@@ -1,0 +1,61 @@
+schema_version = 1
+checklist_id = "protocol-consolidation"
+title = "Protocol Consolidation"
+coordination_repository_id = "viper"
+checklist_path = "checklists/protocol-consolidation.md"
+contract_paths = ["contracts/protocol-consolidation.toml"]
+
+[[phases]]
+number = 1
+title = "Local cleanup"
+requirement_ids = ["PC-REQ-01", "PC-REQ-02", "PC-REQ-03"]
+
+[[phases]]
+number = 2
+title = "Canonical identities and verification"
+requirement_ids = ["PC-REQ-04", "PC-REQ-05"]
+
+[[phases]]
+number = 3
+title = "Bound computation identity"
+requirement_ids = ["PC-REQ-06"]
+
+[[phases]]
+number = 4
+title = "Completion and provenance"
+requirement_ids = ["PC-REQ-07"]
+
+[[phases]]
+number = 5
+title = "Storage separation"
+requirement_ids = ["PC-REQ-08"]
+
+[[phases]]
+number = 6
+title = "Graph compilation"
+requirement_ids = ["PC-REQ-09"]
+
+[[phases]]
+number = 7
+title = "Validation and reduction"
+requirement_ids = ["PC-REQ-10"]
+
+[[repository_bindings]]
+repository_id = "viper"
+checkout = "/Users/machina/Developer/ChatGPT/viper"
+
+[[repository_bindings.executables]]
+command = "python"
+path = "/Users/machina/Developer/ChatGPT/viper/.venv/bin/python"
+
+[[repository_bindings.executables]]
+command = "ruff"
+path = "/Users/machina/Developer/ChatGPT/viper/.venv/bin/ruff"
+
+[[repository_bindings.executables]]
+command = "pyrefly"
+path = "/Users/machina/Developer/ChatGPT/viper/.venv/bin/pyrefly"
+
+[[repository_bindings.executables]]
+command = "git"
+path = "/usr/bin/git"

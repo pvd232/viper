@@ -1,0 +1,22 @@
+# Protocol Consolidation — Work Queue
+
+Original baseline: `4f402f91d62e6c388f2d9de199e963aac7b63e79`.
+Separate baseline type-check repair: `75e2e239aed71558c2d00b6d4b357023ce632e1f`.
+
+PC-PB-01 through PC-PB-06 have reconstructed implementation commits. These
+commits recover review boundaries from accumulated changes; they are not
+historical acceptance receipts. Formal gate and implementation-review
+records remain pending. Later blocks have not been started.
+
+| Block | Work | Implementation commit | Status |
+| --- | --- | --- | --- |
+| PC-PB-01 | Single worker implementation | `48f65ed235e121d6c67f2f98c3990323a8b13401` | Reconstructed; review pending |
+| PC-PB-02 | Snapshot member reference construction | `5319d2f90f1d75ece6b2afad2ef648d1e11d479e` | Reconstructed; review pending |
+| PC-PB-03 | Retire legacy artifact declarations | `88a171388d70e06709ca6d0346c86a544f31eed1` | Reconstructed; review pending |
+| PC-PB-04 | Canonical content and callable identity | `1fb88f064a67b80b29c0ae8338f610988c82b380` | Reconstructed; review pending |
+| PC-PB-05 | Verification consolidation and cost | `cd65b244e32df5dade4c800b77a554d827a12d3a` | Reconstructed; review pending |
+| PC-PB-06 | Bound computation identity | `425d890ef98ab501711b5c72ff08a490c0eb719f` | Reconstructed; review pending |
+| PC-PB-07 | Completion and provenance | — | Pending dependency |
+| PC-PB-08 | Storage-independent scientific identity | — | Pending dependency |
+| PC-PB-09 | Canonical graph compilation | — | Pending dependency |
+| PC-PB-10 | End-to-end reduction and parity | — | Pending dependency |

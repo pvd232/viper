@@ -1,0 +1,77 @@
+# Protocol Consolidation
+
+## Claim
+
+VIPER represents content, computational identity, execution evidence and
+scientific provenance through canonical, nonredundant abstractions while
+preserving its scientific guarantees and reducing maintained implementation
+complexity.
+
+[Canonical package](protocol-consolidation.toml) owns requirements, verifiers
+and block dependencies. [Checklist](../checklists/protocol-consolidation.toml)
+owns placement and checkout bindings. This document states the accepted design
+and scope. All blocks are proposed, not accepted. Verifier bindings in
+`tests/test_protocol_consolidation.py` are planned observations, not existing
+tests. Reuse an existing meaningful observer instead where it establishes the
+same condition; amend bindings explicitly before executing the relevant block.
+
+## Baseline
+
+Implementation baseline: `4f402f91d62e6c388f2d9de199e963aac7b63e79`. Static counts of tracked Python files:
+runtime `src/viper` = 93 files, 40,683 physical lines; tests = 78 files,
+38,426 physical lines. Count raw lines, including blanks and comments, with the
+same roots and method at final acceptance. Exclude planning, evidence,
+documentation and generated copies. Tests are counted separately; meaningful
+checks cannot be sacrificed for reduction. Runtime performance baseline is
+pending: measure representative controlled workflows before PC-PB-05 using the
+same environment, inputs, policy and cache conditions; report repeated timings
+and counts of hashes, retrievals, traversals and worker launches.
+
+## Design boundary
+
+- Byte identity is independent of scientific role and storage location.
+- A callable reference pins a source path, symbol and byte identity. Stage
+  dependencies and loader defaults remain distinct where required.
+- A bound computation identifies declared scientific arguments, logical
+  materialization and effective execution requirements. Stage, run and attempt
+  IDs remain graph/provenance metadata, not scientific arguments. Change the
+  identity algorithm only under a new version; retain historical verification.
+- A result occurrence distinguishes actual execution from reuse. Content
+  equality is neither provenance equivalence nor evidence of independent
+  execution. Preserve distinct attempt and benchmark evidence.
+- Integrity and trust checks may share work only within the appropriate
+  immutable identity, policy and freshness boundaries. Preserve Git membership,
+  safe publication/retention, source closure and independent verification.
+- No symbolic shape system, recursive scheduler, or unrelated new capability
+  is in scope. No new claim of hermetic execution.
+
+## Requirements and ownership
+
+| Requirement | PairBlock | Contribution |
+| --- | --- | --- |
+| PC-REQ-01 | PC-PB-01 | Single worker implementation |
+| PC-REQ-02 | PC-PB-02 | Snapshot member reference construction |
+| PC-REQ-03 | PC-PB-03 | Retire legacy artifact declarations |
+| PC-REQ-04 | PC-PB-04 | Canonical content and callable identity |
+| PC-REQ-05 | PC-PB-05 | Verification consolidation and cost |
+| PC-REQ-06 | PC-PB-06 | Bound computation identity |
+| PC-REQ-07 | PC-PB-07 | Completion and provenance |
+| PC-REQ-08 | PC-PB-08 | Storage-independent scientific identity |
+| PC-REQ-09 | PC-PB-09 | Canonical graph compilation |
+| PC-REQ-10 | PC-PB-10 | End-to-end reduction and parity |
+
+PC-REQ-04 amendment (owner approved): consolidate loader, metric and HTTP
+references directly into CallableRef, require explicit symbols and simplify
+scalar names without weakening validators. This retires the three former
+public type names; records that already specify symbols retain their wire
+representation. Omitted-symbol historical records require compatibility
+handling if encountered.
+
+## Completion
+
+Use the existing protocol, one dependency-ready block at a time. Keep
+implementation in Git; no speculative source mirrors. Retain actual focused
+gate output, exact tested revision, diff and implementation review. A passing
+test is not approval. Final acceptance requires net runtime reduction,
+preserved scientific behavior and recorded performance comparison. A size
+exception requires the owner's explicit approval, not an altered count.

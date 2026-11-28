@@ -1,0 +1,46 @@
+schema_version = 1
+contract_id = "protocol-consolidation"
+package_sha256 = "660fb92607fa03471b9c7d2e5439f61fda8176f3892d4cac79aeca2ec54b010a"
+pair_block_id = "PC-PB-01"
+baseline_commit = "75e2e239aed71558c2d00b6d4b357023ce632e1f"
+change_summary = ["Remove the duplicate private worker module; retain the canonical worker unchanged."]
+deviation_summary = "No planned deviation from PC-REQ-01."
+
+[[actions]]
+operation = "remove"
+target_path = "src/viper/execution/_process.py"
+
+[[handoff_targets]]
+label = "Removal and focused checks"
+source = "plan"
+path = "README.md"
+line = 1
+
+[gate]
+source_roots = ["src/viper"]
+test_roots = ["tests"]
+
+[[gate.steps]]
+role = "typecheck"
+working_directory = "."
+argv = ["pyrefly", "check", "--python-interpreter-path", "/Users/machina/Developer/ChatGPT/viper/.venv/bin/python"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_worker.py", "tests/test_public_api.py"]
+
+[[gate.steps]]
+role = "documentation"
+working_directory = "."
+argv = ["ruff", "check", "--select", "D", "src/viper", "tests"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "format", "--check", "src/viper", "tests"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "check", "src/viper", "tests"]

@@ -1,0 +1,26 @@
+{
+  "python": "3.14.6",
+  "trials": [
+    {
+      "seconds": 9.380016916024033,
+      "source_sha256": 9,
+      "git_file_reads": 4,
+      "config_worker_calls": 1,
+      "metric_check": "pass"
+    },
+    {
+      "seconds": 7.488924292032607,
+      "source_sha256": 9,
+      "git_file_reads": 4,
+      "config_worker_calls": 1,
+      "metric_check": "pass"
+    },
+    {
+      "seconds": 7.70174795796629,
+      "source_sha256": 9,
+      "git_file_reads": 4,
+      "config_worker_calls": 1,
+      "metric_check": "pass"
+    }
+  ]
+}
