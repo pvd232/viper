@@ -777,18 +777,43 @@ def test_freeze_publishes_one_immutable_plan(tmp_path: Path) -> None:
     assert frozen.reference.sha256 == hashlib.sha256(run_raw).hexdigest()
 
 
-def test_preflight_reads_the_published_plan(tmp_path: Path) -> None:
-    """Check plan identity against the published revision instead of Git HEAD."""
+def test_preflight_reads_the_published_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify the immutable plan without duplicating metric source checks."""
     _, draft = _compiled_plan(tmp_path)
     frozen = freeze_run_plan(tmp_path, draft)
     run_path = tmp_path / frozen.reference.stored_at.path
+    source = (tmp_path / "project/plan.py").resolve()
+    raw = source.read_bytes()
+    read_bytes = Path.read_bytes
+    sha256 = hashlib.sha256
+    reads = 0
+    hashes = 0
 
+    def count_reads(path: Path) -> bytes:
+        """Count explicit reads of the shared workspace source."""
+        nonlocal reads
+        if path == source:
+            reads += 1
+        return read_bytes(path)
+
+    def count_hashes(data: bytes = b"", *, usedforsecurity: bool = True):
+        """Count hashes of the exact workspace source payload."""
+        nonlocal hashes
+        if data == raw:
+            hashes += 1
+        return sha256(data, usedforsecurity=usedforsecurity)
+
+    monkeypatch.setattr(Path, "read_bytes", count_reads)
+    monkeypatch.setattr(hashlib, "sha256", count_hashes)
     report = preflight_plan(tmp_path, run_path, plan=frozen.reference)
-    identity = next(
-        check for check in report.checks if check.code == "plan.git_identity"
-    )
-
-    assert identity.status == "pass"
+    checks = {check.code: check.status for check in report.checks}
+    assert checks["plan.git_identity"] == "pass"
+    assert checks["metric.implementation"] == "pass"
+    assert reads <= 5
+    assert hashes <= 8
 
 
 def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:

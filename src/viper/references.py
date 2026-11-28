@@ -233,6 +233,19 @@ StorageRef = Annotated[
 ]
 
 
+def _byte_identity_mismatch(
+    raw: bytes, expected_bytes: int, expected_sha256: str
+) -> tuple[Literal["byte count", "SHA-256"], int | str] | None:
+    """Report the first identity mismatch and its observed value."""
+    size = len(raw)
+    if size != expected_bytes:
+        return "byte count", size
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != expected_sha256:
+        return "SHA-256", digest
+    return None
+
+
 class FileIdentity(ProtocolModel):
     """Identify one exact byte sequence independently of its location."""
 

@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from viper import config
+from tests.fixtures import metric_source, metric_spec
+from viper import config, metrics
 from viper.benchmark import at_least
 from viper.metrics import (
     FloatComparator,
@@ -145,12 +146,38 @@ def test_frozen_metric_matches_decorator_metadata(tmp_path: Path) -> None:
         comparator=FloatComparator(),
     )
 
-    validate_metric_definition(tmp_path, spec)
+    validate_metric_definition(tmp_path, spec, committed_source=source)
     with pytest.raises(MetricError, match="decorator ID differs"):
         validate_metric_definition(
             tmp_path,
             spec.model_copy(update={"metric_id": "other_metric"}),
         )
+
+
+def test_metric_validation_rejects_changed_source_before_import(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep Git equality and frozen-byte validation ahead of execution."""
+    spec = metric_spec("accuracy", "evaluation")
+    source = metric_source("accuracy", "evaluation")
+    path = tmp_path / spec.implementation.path
+    path.parent.mkdir(parents=True)
+    path.write_bytes(source)
+
+    def unexpected_import(*args: object, **kwargs: object) -> None:
+        """Fail if invalid source reaches the module loader."""
+        pytest.fail("invalid metric source was imported")
+
+    monkeypatch.setattr(metrics, "load_metric_object", unexpected_import)
+    with pytest.raises(MetricError, match="differs from committed source"):
+        validate_metric_definition(tmp_path, spec, committed_source=source + b"x")
+    path.write_bytes(source + b"x")
+    with pytest.raises(MetricError, match="byte count differs"):
+        validate_metric_definition(tmp_path, spec, committed_source=source)
+    path.write_bytes(b"x" + source[1:])
+    with pytest.raises(MetricError, match="SHA-256 differs"):
+        validate_metric_definition(tmp_path, spec, committed_source=source)
 
 
 def test_measurement_sink_writes_verifier_compatible_jsonl(tmp_path: Path) -> None:

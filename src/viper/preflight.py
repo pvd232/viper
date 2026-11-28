@@ -608,16 +608,16 @@ def preflight_plan(
             implementation = metric.implementation
             implementation_path = root / implementation.path
             try:
-                raw = implementation_path.read_bytes()
-                if (
-                    not implementation_path.is_file()
-                    or len(raw) != implementation.bytes
-                    or hashlib.sha256(raw).hexdigest() != implementation.sha256
-                    or raw != _git_bytes(root, run.source.commit, implementation.path)
-                ):
+                if not implementation_path.is_file():
                     implementations_valid = False
                     continue
-                validate_metric_definition(root, metric)
+                validate_metric_definition(
+                    root,
+                    metric,
+                    committed_source=_git_bytes(
+                        root, run.source.commit, implementation.path
+                    ),
+                )
             except (OSError, subprocess.CalledProcessError, MetricError):
                 implementations_valid = False
     checks.append(

@@ -41,7 +41,7 @@ from ._schema import (
 )
 from .config import Config, ConfigTypeRef, HttpConfig
 from .ids import HumanId, InputName
-from .references import CallableRef, SnapshotFileRef
+from .references import CallableRef, SnapshotFileRef, _byte_identity_mismatch
 
 HttpHeaderName = Annotated[
     str,
@@ -395,10 +395,8 @@ def _verify_implementation_bytes(
     raw: bytes,
 ) -> None:
     """Compare one workspace HTTP file with its frozen identity."""
-    if len(raw) != reference.bytes:
-        raise HttpRetrievalError("HTTP implementation byte count differs")
-    if hashlib.sha256(raw).hexdigest() != reference.sha256:
-        raise HttpRetrievalError("HTTP implementation SHA-256 differs")
+    if mismatch := _byte_identity_mismatch(raw, reference.bytes, reference.sha256):
+        raise HttpRetrievalError(f"HTTP implementation {mismatch[0]} differs")
 
 
 def _load_workspace_http(
@@ -512,7 +510,7 @@ def _resolve_executable(spec: ExternalExecutableSpec) -> ResolvedExternalExecuta
     if not path.is_file():
         raise HttpRetrievalError("resolved HTTP executable is not a regular file")
     raw = path.read_bytes()
-    if len(raw) != spec.bytes or hashlib.sha256(raw).hexdigest() != spec.sha256:
+    if _byte_identity_mismatch(raw, spec.bytes, spec.sha256):
         raise HttpRetrievalError("resolved HTTP executable identity differs")
     return ResolvedExternalExecutable(spec=spec, path=path)
 

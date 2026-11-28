@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import inspect
 import json
@@ -25,6 +24,7 @@ from ..config import (
     MetricConfig,
     TrainConfig,
 )
+from ..references import _byte_identity_mismatch
 from ..worker import ExecutionPolicy, WorkerRequest, execute_worker
 
 ConfigT = TypeVar("ConfigT", bound=Config)
@@ -63,10 +63,10 @@ def verify_config_type_bytes(
     """Compare retrieved config-type bytes with their frozen identity."""
     if reference.owner == "viper":
         return
-    if len(raw) != reference.bytes:
-        raise ConfigValidationError("config type byte count differs from its reference")
-    if hashlib.sha256(raw).hexdigest() != reference.sha256:
-        raise ConfigValidationError("config type SHA-256 differs from its reference")
+    if mismatch := _byte_identity_mismatch(raw, reference.bytes, reference.sha256):
+        raise ConfigValidationError(
+            f"config type {mismatch[0]} differs from its reference"
+        )
 
 
 def load_config_type(

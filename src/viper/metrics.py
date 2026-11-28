@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import inspect
 import math
@@ -22,7 +21,7 @@ from ._schema import (
 )
 from .config import ConfigTypeRef, MetricConfig
 from .ids import HumanId, MetricId, RunId, StageId
-from .references import CallableRef, ResolvedFileRef
+from .references import CallableRef, ResolvedFileRef, _byte_identity_mismatch
 from .runtime import ExecutionContext, ProcessStartupReceipt, PythonEnvSpec
 
 MetricKind = Literal["training", "evaluation", "diagnostic"]
@@ -287,14 +286,18 @@ def metric_definition(implementation: DecoratedMetric) -> MetricDefinition:
     return definition
 
 
-def validate_metric_definition(repository_root: Path, spec: MetricSpec) -> None:
-    """Match one decorated metric callable with its frozen metric specification."""
+def validate_metric_definition(
+    repository_root: Path, spec: MetricSpec, *, committed_source: bytes | None = None
+) -> None:
+    """Match a metric to its frozen identity and any supplied committed source."""
     path = repository_root.resolve() / spec.implementation.path
     raw = path.read_bytes()
-    if len(raw) != spec.implementation.bytes:
-        raise MetricError("metric implementation byte count differs")
-    if hashlib.sha256(raw).hexdigest() != spec.implementation.sha256:
-        raise MetricError("metric implementation SHA-256 differs")
+    if mismatch := _byte_identity_mismatch(
+        raw, spec.implementation.bytes, spec.implementation.sha256
+    ):
+        raise MetricError(f"metric implementation {mismatch[0]} differs")
+    if committed_source is not None and raw != committed_source:
+        raise MetricError("metric implementation differs from committed source")
     definition = metric_definition(load_metric_object(path, spec.implementation.symbol))
     if definition.metric_id != spec.metric_id:
         raise MetricError("metric decorator ID differs from MetricSpec")
