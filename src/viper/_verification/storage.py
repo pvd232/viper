@@ -420,48 +420,15 @@ def read_snapshot_file(
 ) -> bytes:
     """Retrieve and verify one file from a stage-result snapshot."""
     retrieve = fetch_storage_bytes if fetcher is None else fetcher
-    if isinstance(snapshot, HuggingFaceStageResultSnapshotRef):
-        location: StorageModel = HuggingFaceFileRef(
-            repository=snapshot.repository,
-            commit=snapshot.commit,
-            path=reference.path,
-            repo_type=snapshot.repo_type,
-        )
-    elif isinstance(snapshot, LocalStageResultSnapshotRef):
-        location = LocalFileRef(
-            workspace=snapshot.workspace,
-            store=snapshot.store,
-            commit=snapshot.commit,
-            path=reference.path,
-        )
-    elif isinstance(snapshot, GcsStageResultSnapshotRef):
-        location = GcsFileRef(
-            bucket=snapshot.bucket,
-            prefix=snapshot.prefix,
-            owner=snapshot.owner,
-            workspace=snapshot.workspace,
-            revision=snapshot.revision,
-            path=reference.path,
-        )
-    else:
-        location = ViperCloudFileRef(
-            owner=snapshot.owner,
-            workspace=snapshot.workspace,
-            revision=snapshot.revision,
-            path=reference.path,
-        )
+    resolved_reference = resolve_snapshot_file_ref(snapshot, reference)
     snapshot_observer = getattr(fetcher, "observe_snapshot", None)
     if snapshot_observer is not None:
         snapshot_observer(snapshot, reference)
-    resolved_reference = ResolvedFileRef(
-        sha256=reference.sha256,
-        bytes=reference.bytes,
-        stored_at=location,
-    )
+
     try:
         if isinstance(fetcher, _FileReader):
             return fetcher.read(resolved_reference)
-        raw = retrieve(location)
+        raw = retrieve(resolved_reference.stored_at)
     except Exception as exc:
         raise VerificationError(
             f"artifact.representation: snapshot file is unavailable: {reference.path}"
