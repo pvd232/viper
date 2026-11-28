@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from ._schema import RepoRelPath
+from ._schema import RelPath
 from .ids import InputName, RunId, StageId
 from .inputs import StoredInputMaterialization
 
@@ -166,8 +166,8 @@ def captured_input_path(
     attempt_id: int,
     stage_id: StageId,
     input_name: InputName,
-    source_path: RepoRelPath,
-) -> RepoRelPath:
+    source_path: RelPath,
+) -> RelPath:
     """Return the canonical attempt-owned path for one local input."""
     suffix = Path(source_path).suffix
     return (
@@ -180,8 +180,8 @@ def captured_input_snapshot_path(
     *,
     stage_id: StageId,
     input_name: InputName,
-    source_path: RepoRelPath,
-) -> RepoRelPath:
+    source_path: RelPath,
+) -> RelPath:
     """Return the durable stage-snapshot path for one captured local input."""
     suffix = Path(source_path).suffix
     return f"inputs/{stage_id}/{input_name}{suffix}"
@@ -193,9 +193,9 @@ def stored_input_path(
     attempt_id: int,
     stage_id: StageId,
     input_name: InputName,
-    declared_path: RepoRelPath,
+    declared_path: RelPath,
     materialization: StoredInputMaterialization,
-) -> RepoRelPath:
+) -> RelPath:
     """Resolve the local path promised by one stored-input declaration."""
     if materialization is StoredInputMaterialization.DECLARED_PATH:
         return declared_path

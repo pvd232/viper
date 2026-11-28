@@ -17,7 +17,6 @@ from viper.config import ConfigTypeRef
 from viper.http import (
     BuiltinHttpImplementationSpec,
     ExternalExecutableSpec,
-    HttpImplementationRef,
     HttpRequestSpec,
     HttpRetrievalError,
     HttpRetrievalPolicy,
@@ -30,7 +29,7 @@ from viper.http import (
     resolve_http,
 )
 from viper.http import EnvSecretRef as EnvironmentSecretRef
-from viper.references import SnapshotFileRef
+from viper.references import CallableRef, SnapshotFileRef
 
 
 def _policy(*, host: str, port: int) -> HttpRetrievalPolicy:
@@ -188,7 +187,7 @@ def conforming_http(request: pytest.FixtureRequest) -> TransportFactory:
             root,
             WorkspaceHttpImplementationSpec(
                 id="conforming",
-                implementation=HttpImplementationRef(
+                implementation=CallableRef(
                     path="project/conforming_transport.py",
                     symbol="transfer",
                     sha256=hashlib.sha256(implementation_raw).hexdigest(),
@@ -501,7 +500,7 @@ def test_project_http_receives_typed_configs_and_exact_destination(
     implementation_path.write_bytes(implementation_raw)
     spec = WorkspaceHttpImplementationSpec(
         id="project_http",
-        implementation=HttpImplementationRef(
+        implementation=CallableRef(
             path="project/transport.py",
             symbol="transfer",
             sha256=hashlib.sha256(implementation_raw).hexdigest(),
@@ -709,7 +708,7 @@ def test_project_http_rejects_returned_path_escape(tmp_path: Path) -> None:
     implementation_path.write_bytes(implementation_raw)
     spec = WorkspaceHttpImplementationSpec(
         id="escape",
-        implementation=HttpImplementationRef(
+        implementation=CallableRef(
             path="project/escape.py",
             symbol="transfer",
             sha256=hashlib.sha256(implementation_raw).hexdigest(),

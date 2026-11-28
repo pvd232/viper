@@ -13,7 +13,7 @@ from pydantic import Field, ValidationError
 
 import viper._subprocess as subprocess
 
-from ._schema import ProtocolModel, RepoRelPath
+from ._schema import ProtocolModel, RelPath
 from .references import GitSource
 
 PACKAGE_PATTERN = re.compile(r"[a-z][a-z0-9_]*\Z")
@@ -115,7 +115,7 @@ def read_source(root: Path | None = None, *, remote: str = "origin") -> GitSourc
 
 def resolve_path(
     repository_root: Path,
-    path: RepoRelPath,
+    path: RelPath,
     *,
     operation: PathOperation,
 ) -> Path:

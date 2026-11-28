@@ -21,7 +21,7 @@ from ._cloud import (
     ViperCloudRepository,
     validate_snapshot_copy,
 )
-from ._schema import ProtocolModel, RepoRelPath
+from ._schema import ProtocolModel, RelPath
 from .gcs import GcsProgressSink, GcsProvider
 from .huggingface import HuggingFaceProvider
 from .references import (
@@ -262,7 +262,7 @@ class ViperCloud:
     def publish(
         self,
         destination: ViperCloudDestination,
-        sources: Mapping[RepoRelPath, PublicationSource],
+        sources: Mapping[RelPath, PublicationSource],
         *,
         attempts: int = 3,
     ) -> tuple[CloudStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
@@ -272,8 +272,8 @@ class ViperCloud:
     def resolved_files(
         self,
         destination: ViperCloudDestination,
-        sources: Mapping[RepoRelPath, PublicationSource],
-    ) -> dict[RepoRelPath, ResolvedFileRef]:
+        sources: Mapping[RelPath, PublicationSource],
+    ) -> dict[RelPath, ResolvedFileRef]:
         """Publish related files and return exact references by canonical path."""
         snapshot, files = self.publish(destination, sources)
         return {
@@ -289,11 +289,11 @@ class ViperCloud:
         self,
         *,
         destination: ViperCloudDestination,
-        resolved_stage_path: RepoRelPath,
+        resolved_stage_path: RelPath,
         resolved_stage: bytes,
         source_snapshot: CloudStageResultSnapshotRef,
-        files: Mapping[RepoRelPath, SnapshotFileRef],
-        source_bytes: Mapping[RepoRelPath, bytes],
+        files: Mapping[RelPath, SnapshotFileRef],
+        source_bytes: Mapping[RelPath, bytes],
     ) -> CloudStageResultSnapshotRef:
         """Publish remapped files through the provider's optimized path."""
         service = self._service_for(source_snapshot)
@@ -342,7 +342,7 @@ class ViperCloud:
     def file_ref(
         self,
         snapshot: CloudStageResultSnapshotRef,
-        path: RepoRelPath,
+        path: RelPath,
     ) -> CloudFileRef:
         """Return the provider-specific file reference inside one snapshot."""
         service = self._service_for(snapshot)

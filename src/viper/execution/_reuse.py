@@ -10,7 +10,7 @@ import yaml
 
 from .._cloud import PublicationSource, source_file
 from .._offload import current_session
-from .._schema import ArtifactName, RepoRelPath
+from .._schema import ArtifactName, RelPath
 from .._source import RunFetcher
 from .._verification.storage import read_snapshot_file
 from ..artifacts import (
@@ -69,7 +69,7 @@ class ReuseStageResult:
 
     resolved: ResolvedInternalSpec
     snapshot: StageResultSnapshotRef
-    files: dict[RepoRelPath, SnapshotFileRef]
+    files: dict[RelPath, SnapshotFileRef]
 
 
 def _remap_artifacts(
@@ -78,14 +78,14 @@ def _remap_artifacts(
 ) -> tuple[
     dict[ArtifactName, ResolvedArtifact],
     tuple[ReusedStageFile, ...],
-    dict[RepoRelPath, SnapshotFileRef],
+    dict[RelPath, SnapshotFileRef],
 ]:
     """Map source artifact bytes onto the target run's declared paths."""
     if set(source.artifacts) != set(target.outputs.keys()):
         raise ValueError("reuse source artifact names differ from the target")
     artifacts: dict[ArtifactName, ResolvedArtifact] = {}
     receipt_files = []
-    publication_files: dict[RepoRelPath, SnapshotFileRef] = {}
+    publication_files: dict[RelPath, SnapshotFileRef] = {}
     for name in sorted(source.artifacts):
         source_artifact = source.artifacts[name]
         target_spec = target.outputs[name]
@@ -290,7 +290,7 @@ def reuse_stage(
                 attempt.metric_verification_files,
                 fetcher,
             )
-        source_bytes: dict[RepoRelPath, PublicationSource] = {}
+        source_bytes: dict[RelPath, PublicationSource] = {}
         managed = current_session() is not None and isinstance(fetcher, RunFetcher)
         for target_path, member in publication_files.items():
             if managed and isinstance(fetcher, RunFetcher):

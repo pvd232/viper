@@ -22,9 +22,8 @@ from ._schema import (
     SHA256,
     ArtifactName,
     ProtocolModel,
-    PythonRepoRelPath,
-    PythonSymbol,
-    RepoRelPath,
+    PythonPath,
+    RelPath,
     repo_file_paths_overlap,
 )
 from .artifacts import (
@@ -58,6 +57,7 @@ from .inputs import (
 )
 from .metrics import MetricHandle, MetricObjectiveSpec
 from .outputs import OutputSpec, StageOutputs
+from .references import CallableRef
 from .reuse import StageCompletion, StageReuseMode
 from .runtime import (
     EnvSpec,
@@ -95,20 +95,16 @@ class StageContext(Generic[ConfigT]):
 
 
 class StageDependencyRef(ProtocolModel):
-    """Identify one workspace module used by a stage callable."""
+    """Identify a stage callable and its workspace dependencies."""
 
-    path: PythonRepoRelPath
+    path: PythonPath
     sha256: SHA256
     bytes: int = Field(gt=0)
 
 
-class StageImplementationRef(ProtocolModel):
+class StageImplementationRef(CallableRef):
     """Identify one workspace-owned top-level stage callable by exact file bytes."""
 
-    path: PythonRepoRelPath
-    symbol: PythonSymbol
-    sha256: SHA256
-    bytes: int = Field(gt=0)
     dependencies: tuple[StageDependencyRef, ...] = ()
 
 
@@ -121,8 +117,8 @@ class StageContextBinding(ProtocolModel):
     stage_id: StageId
     config_type: ConfigTypeRef
     config_digest: SHA256
-    inputs: dict[InputName, RepoRelPath]
-    outputs: dict[OutputName, RepoRelPath]
+    inputs: dict[InputName, RelPath]
+    outputs: dict[OutputName, RelPath]
     metric_ids: tuple[MetricId, ...]
     numpy_generator_names: tuple[HumanId, ...]
 
@@ -134,12 +130,12 @@ class StageFileAccessReceipt(ProtocolModel):
         default=1,
         description="Schema used to decode this stage file-access record.",
     )
-    reads: tuple[RepoRelPath, ...] = Field(
+    reads: tuple[RelPath, ...] = Field(
         description=(
             "Declared paths of files successfully opened for reading during the stage."
         )
     )
-    writes: tuple[RepoRelPath, ...] = Field(
+    writes: tuple[RelPath, ...] = Field(
         description=(
             "Declared paths of files successfully opened for writing during the stage."
         )
@@ -195,7 +191,7 @@ class BaseSpec(ProtocolModel):
         if len(set(self.metric_ids)) != len(self.metric_ids):
             raise ValueError("stage metric IDs must be unique")
 
-        output_roots: dict[RepoRelPath, OutputName] = {}
+        output_roots: dict[RelPath, OutputName] = {}
         for name, output in self.outputs.items():
             parts = output.path.split("/")
             if (
@@ -291,7 +287,7 @@ class InternalSpec(ParameterizedSpec):
             name: ref for name, ref in self.inputs.items() if ref.kind == "stored"
         }
 
-        materialization_paths: dict[RepoRelPath, InputName] = {}
+        materialization_paths: dict[RelPath, InputName] = {}
 
         for name, ref in stored_inputs.items():
             for previous_path, previous_name in materialization_paths.items():

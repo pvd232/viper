@@ -12,7 +12,7 @@ from ._schema import (
     BenchmarkId,
     NonEmptyStr,
     ProtocolModel,
-    RepoRelPath,
+    RelPath,
     RNGSeed,
 )
 from .artifacts import StageArtifactRef
@@ -189,7 +189,7 @@ class RunStageRef(ProtocolModel):
     """Identifies and verifies one stage spec in a run-plan snapshot."""
 
     stage_id: StageId
-    spec: RepoRelPath
+    spec: RelPath
     sha256: SHA256
     bytes: int = Field(ge=0)
 

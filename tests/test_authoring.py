@@ -17,10 +17,7 @@ import viper.config as config
 from examples.cpu_quickstart import training as example_training
 from viper import _subprocess as subprocess
 from viper._source_closure import workspace_dependency_refs
-from viper.artifacts import (
-    ArtifactLoaderRef,
-    StageArtifactRef,
-)
+from viper.artifacts import StageArtifactRef
 from viper.authoring import (
     RunIdMap,
     RunPlanDraft,
@@ -67,7 +64,6 @@ from viper.keys import Train as TrainKeys
 from viper.metrics import (
     FloatComparator,
     MetricDependency,
-    MetricImplementationRef,
     MetricSpec,
     measure,
     metric,
@@ -75,7 +71,7 @@ from viper.metrics import (
 )
 from viper.outputs import EvalOutputs, OutputDraft, StageOutputs, output
 from viper.preflight import preflight_plan
-from viper.references import GitSource, LocalFileRef, ResolvedRunRef
+from viper.references import CallableRef, GitSource, LocalFileRef, ResolvedRunRef
 from viper.resume import DataLoaderConfiguration
 from viper.runs import RunSpec
 from viper.runtime import (
@@ -118,9 +114,9 @@ def load_generated(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def loader_ref(path: str) -> ArtifactLoaderRef:
+def loader_ref(path: str) -> CallableRef:
     """Identify the shared test loader by its exact source bytes."""
-    return ArtifactLoaderRef(
+    return CallableRef(
         path=path,
         symbol="load",
         sha256=hashlib.sha256(LOADER_RAW).hexdigest(),
@@ -363,7 +359,7 @@ class RunPlanAuthoringTests(unittest.TestCase):
         metric = MetricSpec(
             config_type=config.type_ref(config.MetricConfig),
             metric_id="training_loss",
-            implementation=MetricImplementationRef(
+            implementation=CallableRef(
                 path="project_code/metrics/training_loss.py",
                 symbol="compute",
                 sha256="a" * 64,

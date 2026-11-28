@@ -14,7 +14,7 @@ import yaml
 from pydantic import TypeAdapter
 
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
-from .._schema import RepoRelPath, repo_file_paths_overlap
+from .._schema import RelPath, repo_file_paths_overlap
 from ..artifacts import ResolvedSingleFileArtifact
 from ..evidence import (
     StorageFetcher,
@@ -112,11 +112,11 @@ def _logical_input_paths(
     stage_id: StageId,
     stage: BaseSpec,
     stage_specs: Mapping[StageId, BaseSpec],
-) -> dict[InputName, RepoRelPath]:
+) -> dict[InputName, RelPath]:
     """Reconstruct the repository-relative input paths delivered to one stage."""
     if not isinstance(stage, InternalSpec):
         return {}
-    paths: dict[InputName, RepoRelPath] = {}
+    paths: dict[InputName, RelPath] = {}
     for name, reference in stage.inputs.items():
         if isinstance(reference, FutureInputRef):
             producer = stage_specs[reference.producer_stage_id]

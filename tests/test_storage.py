@@ -12,7 +12,7 @@ from pydantic import HttpUrl, ValidationError
 
 from viper import execution
 from viper._cloud import GcsRepository, ViperCloudProvider, manifest_revision
-from viper._schema import SHA256, RepoRelPath
+from viper._schema import SHA256, RelPath
 from viper._source import RunFetcher, run_git
 from viper._verification.storage import (
     read_resolved_file,
@@ -886,7 +886,7 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         owner: HumanId,
         workspace: HumanId,
         revision: SHA256,
-        path: RepoRelPath,
+        path: RelPath,
         source: PublicationSource,
         sha256: SHA256,
         bytes: int,
@@ -972,7 +972,7 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         *,
         destination: ViperCloudDestination,
         revision: SHA256,
-        sources: Mapping[RepoRelPath, PublicationSource],
+        sources: Mapping[RelPath, PublicationSource],
         files: tuple[SnapshotFileRef, ...],
     ) -> GcsStageResultSnapshotRef:
         """Publish one revision through the same upload-then-seal protocol."""
@@ -1005,7 +1005,7 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
     def file_ref(
         self,
         snapshot: CloudStageResultSnapshotRef,
-        path: RepoRelPath,
+        path: RelPath,
     ) -> GcsFileRef:
         """Address one file inside an in-memory snapshot."""
         assert isinstance(snapshot, GcsStageResultSnapshotRef)
@@ -1022,11 +1022,11 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         self,
         *,
         destination: ViperCloudDestination,
-        resolved_stage_path: RepoRelPath,
+        resolved_stage_path: RelPath,
         resolved_stage: bytes,
         source_snapshot: CloudStageResultSnapshotRef,
-        files: Mapping[RepoRelPath, SnapshotFileRef],
-        source_bytes: Mapping[RepoRelPath, bytes],
+        files: Mapping[RelPath, SnapshotFileRef],
+        source_bytes: Mapping[RelPath, bytes],
     ) -> GcsStageResultSnapshotRef:
         """Model the GCS provider's server-side reuse optimization."""
         del source_bytes

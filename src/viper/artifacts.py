@@ -10,12 +10,9 @@ from pydantic import (
 )
 
 from ._schema import (
-    SHA256,
     ArtifactName,
     ProtocolModel,
-    PythonRepoRelPath,
-    PythonSymbol,
-    RepoRelPath,
+    RelPath,
     repo_file_paths_overlap,
 )
 from .ids import StageId
@@ -42,20 +39,11 @@ class ArtifactPointer(ProtocolModel):
     benchmark_result: ResolvedBenchmarkResultRef | None = None
 
 
-class ArtifactLoaderRef(ProtocolModel):
-    """Identify one workspace-owned artifact loader by exact file bytes."""
-
-    path: PythonRepoRelPath
-    symbol: PythonSymbol = "load"
-    sha256: SHA256
-    bytes: int = Field(gt=0)
-
-
 class ResolvedSingleFileArtifact(ProtocolModel):
     """Record the exact file representing one artifact."""
 
     kind: Literal["file"] = "file"
-    relative_path: RepoRelPath = Field(
+    relative_path: RelPath = Field(
         description="Workspace-relative path declared for artifact materialization."
     )
     file: SnapshotFileRef = Field(
@@ -66,7 +54,7 @@ class ResolvedSingleFileArtifact(ProtocolModel):
 class ResolvedBundleMember(ProtocolModel):
     """Record one exact file beneath a bundle artifact's directory root."""
 
-    relative_path: RepoRelPath
+    relative_path: RelPath
     file: SnapshotFileRef
 
 
@@ -74,7 +62,7 @@ class ResolvedBundleArtifact(ProtocolModel):
     """Record every exact file representing one bundle artifact."""
 
     kind: Literal["bundle"] = "bundle"
-    relative_path: RepoRelPath = Field(
+    relative_path: RelPath = Field(
         description="Workspace-relative root declared for bundle materialization."
     )
     members: tuple[ResolvedBundleMember, ...] = Field(
@@ -106,7 +94,6 @@ ResolvedArtifact = Annotated[
 
 
 __all__ = [
-    "ArtifactLoaderRef",
     "ArtifactPointer",
     "ResolvedArtifact",
     "ResolvedBundleArtifact",

@@ -11,7 +11,7 @@ from threading import Lock
 from types import TracebackType
 from typing import Self
 
-from ._schema import RepoRelPath, validate_repo_rel_path
+from ._schema import RelPath, validate_repo_rel_path
 from .references import FileIdentity
 from .repository import resolve_path
 
@@ -19,9 +19,7 @@ from .repository import resolve_path
 class PayloadLocks:
     """Share read locks between workflows and give cleanup exclusive access."""
 
-    def __init__(
-        self, repository_root: Path, store: RepoRelPath = ".viper/store"
-    ) -> None:
+    def __init__(self, repository_root: Path, store: RelPath = ".viper/store") -> None:
         """Keep lock files separate from the files cleanup may delete."""
         self.repository_root = repository_root.resolve(strict=True)
         self.store = validate_repo_rel_path(store)

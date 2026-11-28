@@ -39,7 +39,6 @@ from viper._schema import DataRole
 from viper._verification.attempt import verify_external_inputs
 from viper._workers.stages import _planned_stage_context
 from viper.artifacts import (
-    ArtifactLoaderRef,
     ArtifactPointer,
     ResolvedArtifact,
     ResolvedBundleArtifact,
@@ -105,7 +104,6 @@ from viper.metrics import (
     Measurement,
     MetricDependency,
     MetricExecutionReceipt,
-    MetricImplementationRef,
     MetricObjectiveSpec,
     MetricSpec,
     MetricVerificationReceipt,
@@ -115,6 +113,7 @@ from viper.metrics import (
 from viper.outputs import EvalOutputs, OutputSpec
 from viper.references import (
     ArtifactPointerRef,
+    CallableRef,
     GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
@@ -254,10 +253,10 @@ def loader_source(loader_id: str, *, bundle: bool = False) -> bytes:
     return b"def load(path):\n    return path.read_bytes()\n"
 
 
-def loader_ref(loader_id: str, *, bundle: bool = False) -> ArtifactLoaderRef:
+def loader_ref(loader_id: str, *, bundle: bool = False) -> CallableRef:
     """Identify one simulated loader by its exact source bytes."""
     raw = loader_source(loader_id, bundle=bundle)
-    return ArtifactLoaderRef(
+    return CallableRef(
         path=loader_path(loader_id),
         symbol="load",
         sha256=sha256(raw),
@@ -3781,7 +3780,7 @@ def test_stage_reuse_rejects_each_severed_relationship() -> None:
     metric = MetricSpec.model_construct(
         schema_version=1,
         metric_id="score",
-        implementation=MetricImplementationRef(
+        implementation=CallableRef(
             path="project/metrics/score.py",
             symbol="compute",
             sha256="c" * 64,

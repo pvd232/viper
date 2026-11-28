@@ -15,7 +15,7 @@ from typing import Any
 import yaml
 from pydantic import TypeAdapter, ValidationError
 
-from .._schema import SHA256, RepoRelPath
+from .._schema import SHA256, RelPath
 from .._source import RunFetcher
 from .._verified_cache import verify_resolved_file_bytes
 from ..config import Config, ConfigTypeRef
@@ -63,7 +63,7 @@ def _source_key(source: Mapping[str, Any]) -> str:
 
 def _snapshot_location(
     snapshot: StageResultSnapshotRef,
-    path: RepoRelPath,
+    path: RelPath,
 ) -> StorageModel:
     """Build the concrete storage location of one snapshot member."""
     if isinstance(snapshot, HuggingFaceStageResultSnapshotRef):
@@ -98,7 +98,7 @@ class _RecordingFetcher:
         self.delegate = delegate
         self.payloads: dict[str, tuple[dict[str, Any], bytes]] = {}
         self.snapshots: dict[str, tuple[str, ...]] = {}
-        self.snapshot_paths: dict[str, tuple[RepoRelPath, ...]] = {}
+        self.snapshot_paths: dict[str, tuple[RelPath, ...]] = {}
 
     def __call__(self, location: StorageModel) -> bytes:
         """Retrieve and retain one payload by its complete storage locator."""
@@ -176,7 +176,7 @@ class _RecordingFetcher:
     def list_snapshot_files(
         self,
         snapshot: StageResultSnapshotRef,
-    ) -> tuple[RepoRelPath, ...]:
+    ) -> tuple[RelPath, ...]:
         """Record the complete ordered membership of one immutable snapshot."""
         source = snapshot.model_dump(mode="json")
         snapshot_key = _source_key(source)
@@ -222,7 +222,7 @@ class _BundleFetcher:
         self.snapshots = {
             snapshot.source_sha256: snapshot.members for snapshot in manifest.snapshots
         }
-        self.consumed_paths: set[RepoRelPath] = set()
+        self.consumed_paths: set[RelPath] = set()
         self.consumed_snapshots: set[SHA256] = set()
 
     def __call__(self, location: StorageModel) -> bytes:
@@ -288,7 +288,7 @@ class _BundleFetcher:
     def list_snapshot_files(
         self,
         snapshot: StageResultSnapshotRef,
-    ) -> tuple[RepoRelPath, ...]:
+    ) -> tuple[RelPath, ...]:
         """Return the complete retained membership of one snapshot."""
         key = _source_key(snapshot.model_dump(mode="json"))
         try:
@@ -342,7 +342,7 @@ def _model_or_none(adapter: TypeAdapter[Any], value: object) -> Any | None:
 
 
 def _entry(
-    path: RepoRelPath,
+    path: RelPath,
     source: dict[str, Any],
     raw: bytes,
 ) -> RunBundleEntry:
@@ -426,9 +426,9 @@ def export_run(
     )
     payloads = recording.payloads
     entries = [_entry("root/resolved.yaml", {"kind": "root_run"}, terminal_raw)]
-    objects: dict[RepoRelPath, bytes] = {"root/resolved.yaml": terminal_raw}
+    objects: dict[RelPath, bytes] = {"root/resolved.yaml": terminal_raw}
     for key, (source, raw) in sorted(payloads.items()):
-        path: RepoRelPath = f"objects/{key[:2]}/{key}"
+        path: RelPath = f"objects/{key[:2]}/{key}"
         entries.append(_entry(path, source, raw))
         objects[path] = raw
     snapshots = tuple(

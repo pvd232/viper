@@ -17,15 +17,12 @@ from typing import Any, Generic, Literal, TypeVar, cast
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from ._schema import (
-    SHA256,
     DataRole,
     ProtocolModel,
-    PythonRepoRelPath,
-    PythonSymbol,
 )
 from .config import ConfigTypeRef, MetricConfig
 from .ids import HumanId, MetricId, RunId, StageId
-from .references import ResolvedFileRef
+from .references import CallableRef, ResolvedFileRef
 from .runtime import ExecutionContext, ProcessStartupReceipt, PythonEnvSpec
 
 MetricKind = Literal["training", "evaluation", "diagnostic"]
@@ -51,15 +48,6 @@ class FloatComparator(ProtocolModel):
         return self
 
 
-class MetricImplementationRef(ProtocolModel):
-    """Identify one workspace-owned metric callable by exact file bytes."""
-
-    path: PythonRepoRelPath
-    symbol: PythonSymbol
-    sha256: SHA256
-    bytes: int = Field(gt=0)
-
-
 class MetricDependency(ProtocolModel):
     """Select one stage value and the data role accepted by a metric."""
 
@@ -75,7 +63,7 @@ class MetricSpec(ProtocolModel):
 
     schema_version: Literal[1] = 1
     metric_id: MetricId
-    implementation: MetricImplementationRef
+    implementation: CallableRef
     config_type: ConfigTypeRef
     config: MetricConfig
     mode: MetricMode
@@ -119,7 +107,7 @@ class MetricExecutionReceipt(ProtocolModel):
     metric_id: MetricId
     stage_id: StageId
     purpose: Literal["measurement", "verification"]
-    implementation: MetricImplementationRef
+    implementation: CallableRef
     config_type: ConfigTypeRef
     config: MetricConfig
     dependencies: tuple[ResolvedMetricDependency, ...] = Field(min_length=1)

@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from ._schema import SHA256, NonEmptyStr, ProtocolModel, RepoRelPath
+from ._schema import SHA256, NonEmptyStr, ProtocolModel, RelPath
 from .ids import HumanId
 from .references import (
     CloudFileRef,
@@ -47,7 +47,7 @@ class GcsRepository(ProtocolModel):
 
     provider: Literal["gcs"] = "gcs"
     bucket: NonEmptyStr
-    prefix: RepoRelPath = "viper"
+    prefix: RelPath = "viper"
 
 
 class HuggingFaceRepository(ProtocolModel):
@@ -131,7 +131,7 @@ class SnapshotInventory(ProtocolModel):
 class LocalSource(ProtocolModel):
     """Record a known local path and the file last observed there."""
 
-    path: RepoRelPath = Field(
+    path: RelPath = Field(
         description="Actual file path relative to the registered workspace root."
     )
     observed_stat: tuple[int, int, int, int] = Field(
@@ -155,7 +155,7 @@ class SnapshotSources(ProtocolModel):
     inventory: SnapshotInventory = Field(
         description="Validated original snapshot and complete file identities."
     )
-    locations: dict[RepoRelPath, tuple[LocalSource, ...]] = Field(
+    locations: dict[RelPath, tuple[LocalSource, ...]] = Field(
         default_factory=dict,
         description="Local locations grouped by original snapshot member path.",
     )
@@ -233,7 +233,7 @@ def resolve_publication_source(root: Path, source: PublicationSource) -> bytes |
 
 def source_file(
     root: Path,
-    path: RepoRelPath,
+    path: RelPath,
     source: PublicationSource,
 ) -> SnapshotFileRef:
     """Hash one source without loading a path-backed payload into memory."""
@@ -258,7 +258,7 @@ class ViperCloudProvider(ABC):
     def publish(
         self,
         destination: ViperCloudDestination,
-        sources: Mapping[RepoRelPath, PublicationSource],
+        sources: Mapping[RelPath, PublicationSource],
         *,
         attempts: int = 3,
     ) -> tuple[CloudStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
@@ -292,7 +292,7 @@ class ViperCloudProvider(ABC):
         *,
         destination: ViperCloudDestination,
         revision: SHA256,
-        sources: Mapping[RepoRelPath, PublicationSource],
+        sources: Mapping[RelPath, PublicationSource],
         files: tuple[SnapshotFileRef, ...],
     ) -> CloudStageResultSnapshotRef:
         """Atomically expose one fully identified revision."""
@@ -301,7 +301,7 @@ class ViperCloudProvider(ABC):
     def file_ref(
         self,
         snapshot: CloudStageResultSnapshotRef,
-        path: RepoRelPath,
+        path: RelPath,
     ) -> CloudFileRef:
         """Address one canonical path inside a provider snapshot."""
 
@@ -338,15 +338,15 @@ class ViperCloudProvider(ABC):
         self,
         *,
         destination: ViperCloudDestination,
-        resolved_stage_path: RepoRelPath,
+        resolved_stage_path: RelPath,
         resolved_stage: bytes,
         source_snapshot: CloudStageResultSnapshotRef,
-        files: Mapping[RepoRelPath, SnapshotFileRef],
-        source_bytes: Mapping[RepoRelPath, bytes],
+        files: Mapping[RelPath, SnapshotFileRef],
+        source_bytes: Mapping[RelPath, bytes],
     ) -> CloudStageResultSnapshotRef:
         """Publish remapped verified files, with providers free to avoid downloads."""
         del source_snapshot
-        sources: dict[RepoRelPath, PublicationSource] = {
+        sources: dict[RelPath, PublicationSource] = {
             resolved_stage_path: resolved_stage
         }
         for target_path, source_file_ref in files.items():

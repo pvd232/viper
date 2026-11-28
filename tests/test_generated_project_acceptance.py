@@ -20,11 +20,7 @@ from tests.test_run_execution import http_source as execution_http_source
 from viper import _subprocess as subprocess
 from viper import config
 from viper._schema import DataRole
-from viper.artifacts import (
-    ArtifactLoaderRef,
-    ArtifactPointer,
-    StageArtifactRef,
-)
+from viper.artifacts import ArtifactPointer, StageArtifactRef
 from viper.authoring import (
     write_benchmark_spec,
     write_experiment_spec,
@@ -51,13 +47,13 @@ from viper.keys import Train as TrainKeys
 from viper.metrics import (
     FloatComparator,
     MetricDependency,
-    MetricImplementationRef,
     MetricObjectiveSpec,
     MetricSpec,
 )
 from viper.outputs import OutputSpec
 from viper.references import (
     ArtifactPointerRef,
+    CallableRef,
     GitFileRef,
     GitSource,
     ResolvedArtifactPointerRef,
@@ -114,11 +110,11 @@ def _config_type(root: Path, symbol: str) -> ConfigTypeRef:
     )
 
 
-def _loader(root: Path, name: str = "bytes_file") -> ArtifactLoaderRef:
+def _loader(root: Path, name: str = "bytes_file") -> CallableRef:
     """Identify one generated artifact loader by its exact bytes."""
     path = f"src/sample_project/artifact_loaders/{name}.py"
     raw = (root / path).read_bytes()
-    return ArtifactLoaderRef(
+    return CallableRef(
         path=path,
         symbol="load",
         sha256=hashlib.sha256(raw).hexdigest(),
@@ -290,7 +286,7 @@ def test_generated_project_uses_runner_owned_downloads(
     training_metric = MetricSpec(
         config_type=config.type_ref(config.MetricConfig),
         metric_id="training_loss",
-        implementation=MetricImplementationRef(
+        implementation=CallableRef(
             path=training_metric_path,
             symbol="training_loss",
             sha256=hashlib.sha256(training_metric_raw).hexdigest(),
@@ -462,7 +458,7 @@ def test_generated_project_uses_runner_owned_downloads(
     metric = MetricSpec(
         config_type=config.type_ref(config.MetricConfig),
         metric_id="prediction_bytes",
-        implementation=MetricImplementationRef(
+        implementation=CallableRef(
             path=metric_path,
             symbol="prediction_bytes",
             sha256=hashlib.sha256(metric_raw).hexdigest(),

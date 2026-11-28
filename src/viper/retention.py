@@ -23,7 +23,7 @@ from ._offload import (
     read_publication_receipt,
     start_publication_worker,
 )
-from ._schema import ProtocolModel, RepoRelPath
+from ._schema import ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks
 from ._storage_registry import RetentionPreference
 from ._verified_cache import VerifiedObjectCache
@@ -511,10 +511,10 @@ def evict_cloud_backed_run_files(
 def set_artifact_retention(
     repository_root: Path,
     source: StageResultSnapshotRef,
-    selection: StageArtifactRef | RepoRelPath,
+    selection: StageArtifactRef | RelPath,
     preference: RetentionPreference,
     *,
-    store: RepoRelPath = ".viper/store",
+    store: RelPath = ".viper/store",
 ) -> None:
     """Save an artifact preference and resolve all its files when keeping locally.
 

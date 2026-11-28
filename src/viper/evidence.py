@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ._schema import DataRole, RepoRelPath
+from ._schema import DataRole, RelPath
 from .artifacts import ResolvedArtifact
 from .benchmark import BenchmarkResult, BenchmarkSpec
 from .experiments import ExperimentSpec, VariantSpec
@@ -70,7 +70,7 @@ class VerifiedArtifact:
 class VerifiedInput:
     """A verified artifact and the local path where a stage consumes it."""
 
-    path: RepoRelPath
+    path: RelPath
     data_role: DataRole
     artifact: ResolvedArtifact
     files: tuple[VerifiedSnapshotFile, ...]

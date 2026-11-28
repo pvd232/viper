@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from ._schema import DataRole, ProtocolModel, RepoRelPath, repo_file_paths_overlap
+from ._schema import DataRole, ProtocolModel, RelPath, repo_file_paths_overlap
 from .http import HttpRequestSpec
 from .ids import InputName, OutputName, RunId, StageId
 from .references import (
@@ -30,7 +30,7 @@ class LocalSource(ProtocolModel):
     """Identify one repository-local file selected by the user."""
 
     kind: Literal["local"] = "local"
-    path: RepoRelPath
+    path: RelPath
 
 
 class ExternalInputRef(ProtocolModel):
@@ -53,7 +53,7 @@ class ResolvedExternalInputRef(ProtocolModel):
 PointerRef = ArtifactPointerRef | ResolvedArtifactPointerRef
 
 
-def validate_stored_input_path(path: RepoRelPath) -> RepoRelPath:
+def validate_stored_input_path(path: RelPath) -> RelPath:
     """Return a stored-input path rooted beneath the consumer's inputs directory."""
     if not str(path).startswith("inputs/"):
         raise ValueError("stored input path must be beneath inputs/")
@@ -74,7 +74,7 @@ def pointer_location_matches(pointer: PointerRef, location: StorageModel) -> boo
     )
 
 
-def pointer_path(pointer: PointerRef) -> RepoRelPath:
+def pointer_path(pointer: PointerRef) -> RelPath:
     """Return the path containing one artifact pointer."""
     return pointer_location(pointer).path
 
@@ -84,7 +84,7 @@ class StoredInputRef(ProtocolModel):
 
     kind: Literal["stored"] = "stored"
     pointer: PointerRef
-    path: RepoRelPath
+    path: RelPath
     data_role: DataRole
     materialization: StoredInputMaterialization = (
         StoredInputMaterialization.DECLARED_PATH

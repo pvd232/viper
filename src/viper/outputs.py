@@ -9,12 +9,12 @@ from typing import Any, Generic, Literal, Self, TypeVar, cast
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-from ._schema import DataRole, ProtocolModel, RepoRelPath
-from .artifacts import ArtifactLoaderRef
+from ._schema import DataRole, ProtocolModel, RelPath
 from .ids import OutputName, StageId
+from .references import CallableRef
 
 OutputT = TypeVar("OutputT")
-REPO_REL_PATH = TypeAdapter(RepoRelPath)
+REPO_REL_PATH = TypeAdapter(RelPath)
 
 
 class OutputDraft(BaseModel):
@@ -27,7 +27,7 @@ class OutputDraft(BaseModel):
     )
 
     kind: Literal["file", "bundle"] = "file"
-    path: RepoRelPath
+    path: RelPath
     loader: Callable[[Path], Any]
     data_role: DataRole
 
@@ -36,13 +36,13 @@ class OutputSpec(ProtocolModel):
     """Declare one output using an exact loader reference."""
 
     kind: Literal["file", "bundle"] = "file"
-    path: RepoRelPath = Field(
+    path: RelPath = Field(
         description="Declared output path; StageContext supplies its local write path."
     )
-    relative_path: RepoRelPath = Field(
+    relative_path: RelPath = Field(
         description="Output path chosen by the stage author before run namespacing."
     )
-    loader: ArtifactLoaderRef
+    loader: CallableRef
     data_role: DataRole
 
     @model_validator(mode="after")
@@ -135,7 +135,7 @@ class EvalOutputs(StageOutputs[OutputT], Generic[OutputT]):
 
 def output(
     *,
-    path: RepoRelPath,
+    path: RelPath,
     loader: Callable[[Path], Any],
     data_role: DataRole,
     kind: Literal["file", "bundle"] = "file",
@@ -153,8 +153,8 @@ def run_output_path(
     *,
     stage_id: StageId,
     output_name: OutputName,
-    relative_path: RepoRelPath,
-) -> RepoRelPath:
+    relative_path: RelPath,
+) -> RelPath:
     """Generate the run-relative path owned by one named stage output."""
     return REPO_REL_PATH.validate_python(
         f"artifacts/{stage_id}/{output_name}/{relative_path}"

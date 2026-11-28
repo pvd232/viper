@@ -22,13 +22,9 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, model_v
 from . import keys
 from ._graph import enroll_run
 from ._offload import current_session
-from ._schema import DataRole, RepoRelPath, RNGSeed
+from ._schema import DataRole, RelPath, RNGSeed
 from ._source_closure import workspace_dependency_refs
-from .artifacts import (
-    ArtifactLoaderRef,
-    ArtifactPointer,
-    StageArtifactRef,
-)
+from .artifacts import ArtifactPointer, StageArtifactRef
 from .benchmark import (
     BenchmarkDraft,
     BenchmarkSpec,
@@ -65,7 +61,6 @@ from .http import (
     BuiltinHttpImplementationSpec,
     HttpDefinition,
     HttpDraft,
-    HttpImplementationRef,
     HttpImplementationSpec,
     HttpRequestSpec,
     HttpRetrievalPolicy,
@@ -93,7 +88,6 @@ from .inputs import (
 )
 from .metrics import (
     MetricDraft,
-    MetricImplementationRef,
     MetricObjectiveDraft,
     MetricObjectiveSpec,
     MetricSpec,
@@ -101,6 +95,7 @@ from .metrics import (
 )
 from .outputs import OutputDraft, OutputSpec, StageOutputs, run_output_path
 from .references import (
+    CallableRef,
     GitSource,
     LocalFileRef,
     ResolvedArtifactPointerRef,
@@ -172,7 +167,7 @@ def _freeze_http(root: Path, draft: HttpDraft) -> HttpImplementationSpec:
     config_raw = config_path.read_bytes()
     return WorkspaceHttpImplementationSpec(
         id=definition.id,
-        implementation=HttpImplementationRef(
+        implementation=CallableRef(
             path=implementation_path.relative_to(root).as_posix(),
             symbol=draft.implementation.__name__,
             sha256=hashlib.sha256(implementation_raw).hexdigest(),
@@ -204,7 +199,7 @@ class ExternalInputDraft(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: InputName = Field(description="Key used to read this file in context.inputs.")
-    path: RepoRelPath
+    path: RelPath
     data_role: DataRole
 
 
@@ -836,8 +831,8 @@ class _CompiledPlan(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     run: RunSpec
-    run_path: RepoRelPath
-    files: dict[RepoRelPath, bytes]
+    run_path: RelPath
+    files: dict[RelPath, bytes]
 
 
 def expand_http_url(
@@ -1075,7 +1070,7 @@ def _freeze_output(
         kind=draft.kind,
         path=f"{run_root}/{relative_output_path}",
         relative_path=draft.path,
-        loader=ArtifactLoaderRef(
+        loader=CallableRef(
             path=path.relative_to(root).as_posix(),
             symbol=draft.loader.__name__,
             sha256=hashlib.sha256(raw).hexdigest(),
@@ -1218,7 +1213,7 @@ def _freeze_stage(
 
 @overload
 def input(
-    name: InputName, *, path: RepoRelPath, data_role: DataRole
+    name: InputName, *, path: RelPath, data_role: DataRole
 ) -> ExternalInputDraft: ...
 
 
@@ -1231,7 +1226,7 @@ def input(
 def input(
     name: InputName,
     *,
-    path: RepoRelPath | None = None,
+    path: RelPath | None = None,
     data_role: DataRole | None = None,
     source: RunArtifactDraft | StageDraftOutputRef | None = None,
 ) -> ExternalInputDraft | InputBinding:
@@ -1285,7 +1280,7 @@ def run_artifact(
     run: ResolvedRunRef,
     artifact: StageArtifactRef,
     *,
-    path: RepoRelPath,
+    path: RelPath,
     data_role: DataRole,
 ) -> RunArtifactDraft:
     """Select a completed run's artifact as an input or benchmark target.
@@ -1442,7 +1437,7 @@ def _compile_metric(root: Path, draft: MetricDraft[Any]) -> MetricSpec:
         )
     return MetricSpec(
         metric_id=definition.metric_id,
-        implementation=MetricImplementationRef(
+        implementation=CallableRef(
             path=implementation_path.relative_to(root).as_posix(),
             symbol=draft.implementation.__name__,
             sha256=hashlib.sha256(implementation_raw).hexdigest(),
@@ -1573,7 +1568,7 @@ def _compile_plan(
         f"experiments/{experiment_draft.experiment_id}/runs/"
         f"{draft.variant}/{draft.run_id}"
     )
-    files: dict[RepoRelPath, bytes] = {
+    files: dict[RelPath, bytes] = {
         f"experiments/{experiment_draft.experiment_id}/spec.yaml": serialize_document(
             experiment_spec
         )

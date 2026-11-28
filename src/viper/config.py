@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from ._schema import SHA256, ProtocolModel, PythonSourceRelPath, PythonSymbol
+from ._schema import SHA256, ProtocolModel, PythonPath, Symbol
 
 JSON_VALUE = TypeAdapter(JsonValue)
 
@@ -79,8 +79,8 @@ class ConfigTypeRef(ProtocolModel):
     """Identify one config class by owner, source bytes, and symbol."""
 
     owner: ConfigOwner
-    path: PythonSourceRelPath
-    symbol: PythonSymbol
+    path: PythonPath
+    symbol: Symbol
     sha256: SHA256
     bytes: int = Field(gt=0)
     definition_sha256: SHA256 | None = None

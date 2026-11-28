@@ -23,7 +23,7 @@ from .._config.validation import (
     ConfigValidationError,
     validate_stage_config,
 )
-from .._schema import ArtifactName, RepoRelPath
+from .._schema import ArtifactName, RelPath
 from ..artifacts import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
@@ -98,10 +98,10 @@ class StageWorkerContext(BaseModel):
     stage_spec_path: Path
     binding: StageContextBinding
     result_path: Path
-    physical_inputs: dict[str, RepoRelPath] | None = None
+    physical_inputs: dict[str, RelPath] | None = None
     reader_files: tuple[FileIdentity, ...] = ()
-    reader_store: RepoRelPath = ".viper/store"
-    physical_outputs: dict[str, RepoRelPath] | None = Field(
+    reader_store: RelPath = ".viper/store"
+    physical_outputs: dict[str, RelPath] | None = Field(
         default=None,
         description="Attempt-owned paths to the files the stage writes.",
     )
@@ -127,7 +127,7 @@ class StageProcessResult:
     started_at: datetime
     completed_at: datetime
     artifacts: dict[ArtifactName, ResolvedArtifact]
-    publication_sources: dict[RepoRelPath, Path]
+    publication_sources: dict[RelPath, Path]
     execution_context: ExecutionContext
     python_env: PythonEnvSpec
     startup: ProcessStartupReceipt
@@ -342,7 +342,7 @@ def _logical_input_paths(
 def _artifact_publication_sources(
     artifact: ResolvedArtifact,
     physical_root: Path,
-) -> dict[RepoRelPath, Path]:
+) -> dict[RelPath, Path]:
     """Map logical snapshot paths to the physical files produced by the stage."""
     if artifact.kind == "file":
         return {artifact.file.path: physical_root}
@@ -362,7 +362,7 @@ def execute_stage_process(
     input_paths: dict[str, Path] | None = None,
     timeout_seconds: float | None = None,
     reader_files: tuple[FileIdentity, ...] = (),
-    reader_store: RepoRelPath = ".viper/store",
+    reader_store: RelPath = ".viper/store",
 ) -> StageProcessResult:
     """Invoke one frozen callable and hash every declared output file."""
     root = repository_root.resolve()

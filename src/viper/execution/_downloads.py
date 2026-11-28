@@ -8,7 +8,7 @@ import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
-from .._schema import SHA256, RepoRelPath
+from .._schema import SHA256, RelPath
 from ..references import SnapshotFileRef
 from .errors import RunError
 
@@ -17,7 +17,7 @@ def publish_download_body(
     *,
     repository_root: Path,
     source: Path,
-    destination: RepoRelPath,
+    destination: RelPath,
     expected_sha256: SHA256,
     expected_bytes: int,
     physical_destination: Path | None = None,

@@ -26,7 +26,7 @@ from ._cloud import (
     canonical_json_bytes,
     validate_snapshot_copy,
 )
-from ._schema import SHA256, ProtocolModel, RepoRelPath
+from ._schema import SHA256, ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
 from .cloud import PublicationReceipt, PublicationTarget, ViperCloud
@@ -73,7 +73,7 @@ class Operation(ProtocolModel):
 
     operation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     repository_root: Path
-    store: RepoRelPath
+    store: RelPath
     targets: tuple[PublicationTarget, ...]
     closed: bool = False
     science_succeeded: bool = True
@@ -203,7 +203,7 @@ class PublicationSession:
         self,
         root: Path,
         targets: tuple[PublicationTarget, ...] = (),
-        store: RepoRelPath = ".viper/store",
+        store: RelPath = ".viper/store",
     ) -> None:
         """Create recovery metadata without constructing any cloud provider."""
         self.root = root.resolve(strict=True)
@@ -253,7 +253,7 @@ class PublicationSession:
         self,
         reference: FileIdentity,
         repository_root: Path | None = None,
-        store: RepoRelPath = ".viper/store",
+        store: RelPath = ".viper/store",
     ) -> None:
         """Protect these bytes through the entire owning workflow."""
         root = (repository_root or self.root).resolve(strict=True)
@@ -326,7 +326,7 @@ class PublicationSession:
         reference: ResolvedFileRef,
         path: Path,
         repository_root: Path | None = None,
-        store: RepoRelPath = ".viper/store",
+        store: RelPath = ".viper/store",
     ) -> None:
         """Select the actual verified local copy, without claiming foreign files."""
         root = (repository_root or self.root).resolve(strict=True)
@@ -444,7 +444,7 @@ def session_scope(
     *,
     targets: tuple[PublicationTarget, ...] = (),
     session: PublicationSession | None = None,
-    store: RepoRelPath = ".viper/store",
+    store: RelPath = ".viper/store",
 ) -> Generator[PublicationSession, None, None]:
     """Borrow the outer workflow or establish one owner at the native boundary."""
     root = root.resolve(strict=True)

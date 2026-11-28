@@ -52,7 +52,6 @@ from viper._verification.storage import (
     read_snapshot_file,
 )
 from viper.artifacts import (
-    ArtifactLoaderRef,
     ArtifactPointer,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
@@ -90,6 +89,7 @@ from viper.metrics import MetricDependency, MetricObjectiveSpec, MetricSpec
 from viper.outputs import OutputSpec
 from viper.references import (
     ArtifactPointerRef,
+    CallableRef,
     GitFileRef,
     GitSource,
     HuggingFaceFileRef,
@@ -212,7 +212,7 @@ def loader_path(name: str) -> str:
 def loader_ref(
     name: str,
     raw: bytes = DEFAULT_ARTIFACT_LOADER_SOURCE,
-) -> ArtifactLoaderRef:
+) -> CallableRef:
     """Return one exact user-repository artifact-loader reference."""
     return artifact_loader_ref(loader_path(name), raw)
 

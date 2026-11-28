@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .._schema import SHA256, RepoRelPath
+from .._schema import SHA256, RelPath
 from ..benchmark import BenchmarkResult
 from ..ids import ReplicateId, RunId, StageId, VariantId
 from ..references import (
@@ -71,7 +71,7 @@ class RunBundleEntry(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    path: RepoRelPath
+    path: RelPath
     bytes: int = Field(ge=0)
     sha256: SHA256
     source: dict[str, Any]
@@ -83,7 +83,7 @@ class RunBundleSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     source_sha256: SHA256
-    members: tuple[RepoRelPath, ...] = Field(min_length=1)
+    members: tuple[RelPath, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_members(self) -> "RunBundleSnapshot":
@@ -99,7 +99,7 @@ class RunBundleManifest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     schema_version: Literal[1] = 1
-    root_run: RepoRelPath
+    root_run: RelPath
     entries: tuple[RunBundleEntry, ...] = Field(min_length=1)
     snapshots: tuple[RunBundleSnapshot, ...] = ()
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import builtins
+import hashlib
 import re
 from typing import Annotated, Literal
 
@@ -13,7 +15,9 @@ from ._schema import (
     GitCommit,
     NonEmptyStr,
     ProtocolModel,
-    RepoRelPath,
+    PythonPath,
+    RelPath,
+    Symbol,
 )
 from .ids import HumanId, OutputName, StageId
 
@@ -29,10 +33,10 @@ class GitSource(ProtocolModel):
 class GitFileRef(GitSource):
     """A file stored at an exact Git revision."""
 
-    path: RepoRelPath
+    path: RelPath
 
 
-def _validate_pointer_path(path: RepoRelPath) -> None:
+def _validate_pointer_path(path: RelPath) -> None:
     """Require the canonical path for one run-output pointer."""
     parts = path.split("/")
     selection = parts[4].removesuffix(".pointer.yaml") if len(parts) == 5 else ""
@@ -56,7 +60,7 @@ def output_pointer_path(
     run_digest: SHA256,
     producer_stage_id: StageId,
     output_name: OutputName,
-) -> RepoRelPath:
+) -> RelPath:
     """Generate the pointer path for one completed run output."""
     path = (
         f".viper/pointers/{run_digest}/{producer_stage_id}/{output_name}.pointer.yaml"
@@ -81,7 +85,7 @@ class HuggingFaceFileRef(ProtocolModel):
     kind: Literal["huggingface"] = "huggingface"
     repository: NonEmptyStr
     commit: GitCommit
-    path: RepoRelPath
+    path: RelPath
     repo_type: Literal["model", "dataset", "space"]
 
 
@@ -96,9 +100,9 @@ class LocalFileRef(ProtocolModel):
     workspace: AbsolutePath = Field(
         description="Absolute root of the workspace that owns the local store."
     )
-    store: RepoRelPath = ".viper/store"
+    store: RelPath = ".viper/store"
     commit: SHA256
-    path: RepoRelPath
+    path: RelPath
 
 
 class LocalStageResultSnapshotRef(ProtocolModel):
@@ -114,7 +118,7 @@ class LocalStageResultSnapshotRef(ProtocolModel):
     workspace: AbsolutePath = Field(
         description="Absolute workspace directory beneath which store is located."
     )
-    store: RepoRelPath = Field(
+    store: RelPath = Field(
         default=".viper/store", description="Store directory relative to workspace."
     )
     commit: SHA256 = Field(
@@ -147,11 +151,11 @@ class GcsFileRef(ProtocolModel):
 
     kind: Literal["gcs"] = "gcs"
     bucket: NonEmptyStr
-    prefix: RepoRelPath = "viper"
+    prefix: RelPath = "viper"
     owner: HumanId
     workspace: HumanId
     revision: SHA256
-    path: RepoRelPath
+    path: RelPath
 
 
 class ViperCloudFileRef(ProtocolModel):
@@ -161,7 +165,7 @@ class ViperCloudFileRef(ProtocolModel):
     owner: HumanId
     workspace: HumanId
     revision: SHA256
-    path: RepoRelPath
+    path: RelPath
 
 
 class GcsStageResultSnapshotRef(ProtocolModel):
@@ -175,7 +179,7 @@ class GcsStageResultSnapshotRef(ProtocolModel):
         default="gcs", description="Select the Google Cloud Storage backend."
     )
     bucket: NonEmptyStr = Field(description="GCS bucket containing the collection.")
-    prefix: RepoRelPath = Field(
+    prefix: RelPath = Field(
         default="viper", description="Object-key prefix preceding owner/workspace."
     )
     owner: HumanId = Field(description="Owner namespace beneath prefix.")
@@ -235,6 +239,23 @@ class FileIdentity(ProtocolModel):
     sha256: SHA256 = Field(description="SHA-256 digest of the file bytes.")
     bytes: int = Field(ge=0, description="Number of bytes in the file.")
 
+    @staticmethod
+    def from_bytes(raw: builtins.bytes) -> FileIdentity:
+        """Identify an exact byte sequence."""
+        return FileIdentity(
+            sha256=hashlib.sha256(raw).hexdigest(),
+            bytes=len(raw),
+        )
+
+
+class CallableRef(ProtocolModel):
+    """Identify a Python callable by its exact source bytes."""
+
+    path: PythonPath
+    symbol: Symbol
+    sha256: SHA256
+    bytes: int = Field(gt=0)
+
 
 class ResolvedFileRef(FileIdentity):
     """Identify exact file bytes and the reference used to retrieve them."""
@@ -249,7 +270,7 @@ class SnapshotFileRef(FileIdentity):
     The snapshot supplies the storage address; ``path`` selects its member.
     """
 
-    path: RepoRelPath = Field(description="File path within the snapshot.")
+    path: RelPath = Field(description="File path within the snapshot.")
 
 
 class ResolvedGitFileRef(ResolvedFileRef):
@@ -310,6 +331,7 @@ class ResolvedBenchmarkResultRef(ResolvedFileRef):
 
 __all__ = [
     "ArtifactPointerRef",
+    "CallableRef",
     "CloudFileRef",
     "CloudStageResultSnapshotRef",
     "FileIdentity",
@@ -340,7 +362,7 @@ __all__ = [
 ]
 
 
-def storage_file(location: StorageModel, path: RepoRelPath) -> StorageModel:
+def storage_file(location: StorageModel, path: RelPath) -> StorageModel:
     """Address another file in the same immutable revision."""
     values = location.model_dump()
     values["path"] = path

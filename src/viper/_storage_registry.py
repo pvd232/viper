@@ -23,7 +23,7 @@ from ._cloud import (
     validate_snapshot_copy,
 )
 from ._git_proof import GitFileProof, verify_git_file_proof
-from ._schema import SHA256, ProtocolModel, RepoRelPath
+from ._schema import SHA256, ProtocolModel, RelPath
 from .artifacts import (
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
@@ -138,7 +138,7 @@ _PUBLICATION_SCHEMA = (
 
 RetentionPreference = Literal["inherit", "keep", "offload"]
 
-_ArtifactSelection = StageArtifactRef | RepoRelPath
+_ArtifactSelection = StageArtifactRef | RelPath
 _RETENTION_ADAPTER = TypeAdapter(RetentionPreference)
 
 
@@ -168,9 +168,7 @@ class StorageRegistryError(RuntimeError):
 class StorageRegistry:
     """Track snapshot contents and known local file paths in one database."""
 
-    def __init__(
-        self, repository_root: Path, store: RepoRelPath = ".viper/store"
-    ) -> None:
+    def __init__(self, repository_root: Path, store: RelPath = ".viper/store") -> None:
         """Choose the database path without creating the database or files."""
         self.repository_root = repository_root.resolve(strict=True)
         self.store = store
@@ -307,7 +305,7 @@ class StorageRegistry:
                 "WHERE m.snapshot_key = ? ORDER BY m.path, b.path",
                 (document_digest(source),),
             ).fetchall()
-            locations: dict[RepoRelPath, list[LocalSource]] = {}
+            locations: dict[RelPath, list[LocalSource]] = {}
             for row in rows:
                 locations.setdefault(row["member_path"], []).append(self._location(row))
             return SnapshotSources(
@@ -635,7 +633,7 @@ class StorageRegistry:
             for row in rows
         )
 
-    def register_backing(self, copy: SnapshotCopy, proof_path: RepoRelPath) -> None:
+    def register_backing(self, copy: SnapshotCopy, proof_path: RelPath) -> None:
         """Index an immutable proof of a verified, unchanged cloud copy.
 
         The publisher or verified receipt importer must establish cloud verification
@@ -764,7 +762,7 @@ class StorageRegistry:
             is not None
         )
 
-    def binding(self, identity: FileIdentity, path: RepoRelPath) -> LocalSource | None:
+    def binding(self, identity: FileIdentity, path: RelPath) -> LocalSource | None:
         """Read the current record for this exact local copy."""
         if not self.path.exists():
             return None

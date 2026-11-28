@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
-from .._schema import RepoRelPath, repo_file_paths_overlap
+from .._schema import RelPath, repo_file_paths_overlap
 from .._source import RunFetcher
 from ..artifacts import ResolvedBundleArtifact, ResolvedSingleFileArtifact
 from ..cloud import ViperCloud
@@ -53,7 +53,7 @@ class _IndexedFile(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
 
     reference: ResolvedFileRef
-    declared_path: RepoRelPath
+    declared_path: RelPath
 
 
 _RESOLVED_SPEC = TypeAdapter(ResolvedSpec)
@@ -219,7 +219,7 @@ def _destination(
     *,
     root: Path,
     reference: ResolvedFileRef,
-    declared_path: RepoRelPath,
+    declared_path: RelPath,
     selector_count: int,
     bundle: bool,
     output: Path | None,

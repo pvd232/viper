@@ -12,7 +12,6 @@ import httpx
 
 from viper import config
 from viper._schema import DataRole
-from viper.artifacts import ArtifactLoaderRef
 from viper.config import ConfigTypeRef
 from viper.evidence import VerificationPolicy
 from viper.http import (
@@ -20,13 +19,7 @@ from viper.http import (
     HttpRequestSpec,
     HttpRetrievalPolicy,
 )
-from viper.metrics import (
-    FloatComparator,
-    MetricDependency,
-    MetricImplementationRef,
-    MetricKind,
-    MetricSpec,
-)
+from viper.metrics import FloatComparator, MetricDependency, MetricKind, MetricSpec
 from viper.randomness import (
     LegacyNumPyRNGState,
     MainProcessRNGState,
@@ -35,6 +28,7 @@ from viper.randomness import (
     PCG64InternalState,
     PythonRNGState,
 )
+from viper.references import CallableRef
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -120,9 +114,9 @@ def artifact_loader_ref(
     raw: bytes = DEFAULT_ARTIFACT_LOADER_SOURCE,
     *,
     symbol: str = "load",
-) -> ArtifactLoaderRef:
+) -> CallableRef:
     """Build one exact synthetic artifact-loader identity for tests."""
-    return ArtifactLoaderRef(
+    return CallableRef(
         path=path,
         symbol=symbol,
         sha256=hashlib.sha256(raw).hexdigest(),
@@ -218,7 +212,7 @@ def metric_spec(
 ) -> MetricSpec:
     """Build one metric bound to an exact user-repository implementation path."""
     source = metric_source(metric_id, kind)
-    implementation = MetricImplementationRef(
+    implementation = CallableRef(
         path=f"project/metrics/{kind}/{metric_id}.py",
         symbol="compute",
         sha256=hashlib.sha256(source).hexdigest(),

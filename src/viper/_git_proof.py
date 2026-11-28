@@ -8,7 +8,7 @@ from typing import Self
 
 from pydantic import Field, model_validator
 
-from ._schema import ProtocolModel, RepoRelPath
+from ._schema import ProtocolModel, RelPath
 from ._verified_cache import verify_resolved_file_bytes
 from .evidence import VerificationError
 from .references import GitFileRef, ResolvedGitFileRef
@@ -125,7 +125,7 @@ def verify_git_file_proof(proof: GitFileProof, raw: bytes) -> None:
         raise VerificationError("Git file differs from the named commit and path")
 
 
-def proof_member_path(reference: ResolvedGitFileRef | GitFileRef) -> RepoRelPath:
+def proof_member_path(reference: ResolvedGitFileRef | GitFileRef) -> RelPath:
     """Name the proof metadata carried beside source files in an existing snapshot."""
     location = reference if isinstance(reference, GitFileRef) else reference.stored_at
     return f"{GIT_PROOF_PREFIX}{document_digest(location)}.json"

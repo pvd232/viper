@@ -14,7 +14,6 @@ from viper.metrics import (
     MetricContext,
     MetricDependency,
     MetricError,
-    MetricImplementationRef,
     MetricSpec,
     StatefulMetric,
     compare_metric_values,
@@ -25,6 +24,7 @@ from viper.metrics import (
     metric,
     validate_metric_definition,
 )
+from viper.references import CallableRef
 
 
 @metric(metric_id="mean_value", mode="stateless")
@@ -127,7 +127,7 @@ def test_frozen_metric_matches_decorator_metadata(tmp_path: Path) -> None:
     spec = MetricSpec(
         config_type=config.type_ref(config.MetricConfig),
         metric_id="accuracy",
-        implementation=MetricImplementationRef(
+        implementation=CallableRef(
             path="accuracy.py",
             symbol="compute",
             sha256=hashlib.sha256(source).hexdigest(),

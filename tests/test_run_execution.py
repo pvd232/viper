@@ -56,7 +56,6 @@ from viper.api import CompareRunsRequest, RunSuccess
 from viper.api import compare_runs as compare_runs_application
 from viper.api import run as run_stage
 from viper.artifacts import (
-    ArtifactLoaderRef,
     ArtifactPointer,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
@@ -134,7 +133,6 @@ from viper.metrics import (
     FloatComparator,
     Measurement,
     MetricDependency,
-    MetricImplementationRef,
     MetricObjectiveSpec,
     MetricSpec,
     measure,
@@ -144,6 +142,7 @@ from viper.metrics import (
 )
 from viper.outputs import OutputDraft, OutputSpec, StageOutputs, output
 from viper.references import (
+    CallableRef,
     GcsFileRef,
     GitFileRef,
     GitSource,
@@ -257,7 +256,7 @@ def test_bundle_resolution_sorts_serialized_member_paths(tmp_path: Path) -> None
         kind="bundle",
         path="runs/selected/artifacts/train/training",
         relative_path="training",
-        loader=ArtifactLoaderRef(
+        loader=CallableRef(
             path="loaders.py",
             symbol="load_training",
             sha256="0" * 64,
@@ -593,7 +592,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     parameter_bytes = MetricSpec(
         config_type=config.type_ref(config.MetricConfig),
         metric_id="parameter_bytes",
-        implementation=MetricImplementationRef(
+        implementation=CallableRef(
             path="project/metrics/parameter_bytes.py",
             symbol="compute",
             sha256=hashlib.sha256(metric_source).hexdigest(),
@@ -613,7 +612,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     epoch_mean = MetricSpec(
         config_type=config.type_ref(config.MetricConfig),
         metric_id="epoch_mean",
-        implementation=MetricImplementationRef(
+        implementation=CallableRef(
             path="project/metrics/epoch_mean.py",
             symbol="EpochMean",
             sha256=hashlib.sha256(stateful_metric_source).hexdigest(),
@@ -725,7 +724,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
             "prior": OutputSpec(
                 path=f"{RUN_ROOT}/artifacts/download/prior/prior.bin",
                 relative_path="prior.bin",
-                loader=ArtifactLoaderRef(
+                loader=CallableRef(
                     path="project/loaders/bytes_file.py",
                     symbol="load",
                     sha256=hashlib.sha256(
@@ -768,7 +767,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
             TrainKeys.MODEL: OutputSpec(
                 path=f"{RUN_ROOT}/artifacts/train/model/model.bin",
                 relative_path="model.bin",
-                loader=ArtifactLoaderRef(
+                loader=CallableRef(
                     path="project/loaders/bytes_file.py",
                     symbol="load",
                     sha256=hashlib.sha256(
@@ -781,7 +780,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
             TrainKeys.RESUME_STATE: OutputSpec(
                 path=f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.bin",
                 relative_path="resume_state.bin",
-                loader=ArtifactLoaderRef(
+                loader=CallableRef(
                     path="project/loaders/resume_state.py",
                     symbol="load",
                     sha256=hashlib.sha256(
@@ -1110,7 +1109,7 @@ def test_train_stage_captures_local_external_input(
     parameter_bytes = MetricSpec(
         config_type=config.type_ref(config.MetricConfig),
         metric_id="parameter_bytes",
-        implementation=MetricImplementationRef(
+        implementation=CallableRef(
             path="project/metrics/parameter_bytes.py",
             symbol="compute",
             sha256=hashlib.sha256(metric_source).hexdigest(),
@@ -1130,7 +1129,7 @@ def test_train_stage_captures_local_external_input(
     epoch_mean = MetricSpec(
         config_type=config.type_ref(config.MetricConfig),
         metric_id="epoch_mean",
-        implementation=MetricImplementationRef(
+        implementation=CallableRef(
             path="project/metrics/epoch_mean.py",
             symbol="EpochMean",
             sha256=hashlib.sha256(stateful_metric_source).hexdigest(),
@@ -1258,7 +1257,7 @@ def test_train_stage_captures_local_external_input(
             TrainKeys.MODEL: OutputSpec(
                 path=f"{RUN_ROOT}/artifacts/train/model/model.bin",
                 relative_path="model.bin",
-                loader=ArtifactLoaderRef(
+                loader=CallableRef(
                     path="project/loaders/bytes_file.py",
                     symbol="load",
                     sha256=hashlib.sha256(
@@ -1271,7 +1270,7 @@ def test_train_stage_captures_local_external_input(
             TrainKeys.RESUME_STATE: OutputSpec(
                 path=f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.bin",
                 relative_path="resume_state.bin",
-                loader=ArtifactLoaderRef(
+                loader=CallableRef(
                     path="project/loaders/resume_state.py",
                     symbol="load",
                     sha256=hashlib.sha256(

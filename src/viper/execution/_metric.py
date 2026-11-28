@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import viper._subprocess as subprocess
 
-from .._schema import ArtifactName, RepoRelPath
+from .._schema import ArtifactName, RelPath
 from ..artifacts import ResolvedArtifact, ResolvedSingleFileArtifact
 from ..experiments import ExperimentSpec
 from ..ids import InputName, StageId
@@ -69,7 +69,7 @@ class MetricWorkerContext(BaseModel):
     artifact_paths: dict[ArtifactName, Path]
     dependencies: tuple[ResolvedMetricDependency, ...]
     result_path: Path
-    reader_store: RepoRelPath = ".viper/store"
+    reader_store: RelPath = ".viper/store"
 
 
 class MetricWorkerResult(BaseModel):
@@ -103,7 +103,7 @@ def execute_metric_process(
     artifact_paths: dict[ArtifactName, Path],
     dependencies: tuple[ResolvedMetricDependency, ...],
     timeout_seconds: float | None = None,
-    reader_store: RepoRelPath = ".viper/store",
+    reader_store: RelPath = ".viper/store",
 ) -> MetricProcessResult:
     """Apply startup controls and execute one frozen metric callable."""
     root = repository_root.resolve()
@@ -273,7 +273,7 @@ def run_after_stage_metrics(
     attempt_id: int,
     *,
     artifact_paths: Mapping[str, Path] | None = None,
-    reader_store: RepoRelPath = ".viper/store",
+    reader_store: RelPath = ".viper/store",
 ) -> None:
     """Invoke selected recomputed metrics with existing immutable references."""
     metrics = {metric.metric_id: metric for metric in experiment.metrics}

@@ -45,14 +45,14 @@ def repo_file_paths_overlap(left: str, right: str) -> bool:
     return left == right or left.startswith(f"{right}/") or right.startswith(f"{left}/")
 
 
-RepoRelPath = Annotated[str, AfterValidator(validate_repo_rel_path)]
+RelPath = Annotated[str, AfterValidator(validate_repo_rel_path)]
 AbsolutePath = Annotated[Path, AfterValidator(validate_absolute_path)]
-PythonRepoRelPath = Annotated[
+PythonPath = Annotated[
     str,
     AfterValidator(validate_repo_rel_path),
     AfterValidator(validate_python_file_path),
 ]
-PythonSymbol = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+Symbol = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 SHA256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 NormalizedDistributionName = Annotated[
@@ -75,10 +75,3 @@ class ProtocolModel(BaseModel):
     """Closed, frozen protocol object."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-PythonSourceRelPath = Annotated[
-    str,
-    AfterValidator(validate_repo_rel_path),
-    AfterValidator(validate_python_file_path),
-]

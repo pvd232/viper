@@ -13,7 +13,7 @@ from pydantic import (
     model_validator,
 )
 
-from ._schema import SHA256, BenchmarkId, DataRole, ProtocolModel, RepoRelPath
+from ._schema import SHA256, BenchmarkId, DataRole, ProtocolModel, RelPath
 from .artifacts import StageArtifactRef
 from .ids import EvalId, InputName, MetricId
 from .inputs import validate_stored_input_path
@@ -43,7 +43,7 @@ class RunArtifactDraft(BaseModel):
 
     run: ResolvedRunRef
     artifact: StageArtifactRef
-    path: RepoRelPath
+    path: RelPath
     data_role: DataRole
 
     _validate_input_root = field_validator("path")(validate_stored_input_path)

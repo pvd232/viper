@@ -14,7 +14,7 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from .._offload import current_session
-from .._schema import RepoRelPath
+from .._schema import RelPath
 from .._source import RunFetcher
 from .._verification.storage import snapshot_artifact_files
 from ..artifacts import (
@@ -528,7 +528,7 @@ def artifact_reference(
     reference: ResolvedRunRef,
     selection: StageArtifactRef,
     *,
-    member: RepoRelPath | None = None,
+    member: RelPath | None = None,
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ResolvedFileRef:
@@ -571,7 +571,7 @@ def artifact_path(
     reference: ResolvedRunRef,
     selection: StageArtifactRef,
     *,
-    member: RepoRelPath | None = None,
+    member: RelPath | None = None,
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> Path:

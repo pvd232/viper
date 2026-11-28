@@ -12,7 +12,7 @@ from typing import overload
 import viper._subprocess as subprocess
 
 from .._graph import enroll_run
-from .._schema import SHA256, RepoRelPath
+from .._schema import SHA256, RelPath
 from ..artifacts import StageArtifactRef
 from ..authoring import RunPlanDraft, freeze_run_plan
 from ..references import (
@@ -219,7 +219,7 @@ def artifact_reference(
     reference: ResolvedRunRef,
     selection: StageArtifactRef,
     *,
-    member: RepoRelPath | None = None,
+    member: RelPath | None = None,
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ResolvedFileRef:
@@ -239,7 +239,7 @@ def artifact_path(
     reference: ResolvedRunRef,
     selection: StageArtifactRef,
     *,
-    member: RepoRelPath | None = None,
+    member: RelPath | None = None,
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> Path:

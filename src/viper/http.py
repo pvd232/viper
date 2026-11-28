@@ -38,12 +38,10 @@ from ._schema import (
     SHA256,
     NonEmptyStr,
     ProtocolModel,
-    PythonRepoRelPath,
-    PythonSymbol,
 )
 from .config import Config, ConfigTypeRef, HttpConfig
 from .ids import HumanId, InputName
-from .references import SnapshotFileRef
+from .references import CallableRef, SnapshotFileRef
 
 HttpHeaderName = Annotated[
     str,
@@ -154,15 +152,6 @@ def http_origin(url: HttpUrl) -> HttpOrigin:
     return HttpOrigin(scheme=scheme, host=host.lower().rstrip("."), port=port)
 
 
-class HttpImplementationRef(ProtocolModel):
-    """Identify one workspace-owned HTTP callable by exact file bytes."""
-
-    path: PythonRepoRelPath
-    symbol: PythonSymbol
-    sha256: SHA256
-    bytes: int = Field(gt=0)
-
-
 class ExternalExecutableSpec(ProtocolModel):
     """Freeze the exact executable selected by one workspace HTTP implementation."""
 
@@ -184,7 +173,7 @@ class WorkspaceHttpImplementationSpec(ProtocolModel):
 
     kind: Literal["workspace"] = "workspace"
     id: HumanId
-    implementation: HttpImplementationRef
+    implementation: CallableRef
     config_type: ConfigTypeRef
     config: HttpConfig
     executables: tuple[ExternalExecutableSpec, ...] = ()
@@ -402,7 +391,7 @@ def http(
 
 
 def _verify_implementation_bytes(
-    reference: HttpImplementationRef,
+    reference: CallableRef,
     raw: bytes,
 ) -> None:
     """Compare one workspace HTTP file with its frozen identity."""

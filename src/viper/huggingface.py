@@ -32,7 +32,7 @@ from ._cloud import (
     canonical_json_bytes,
     resolve_publication_source,
 )
-from ._schema import SHA256, RepoRelPath
+from ._schema import SHA256, RelPath
 from .references import (
     CloudFileRef,
     CloudStageResultSnapshotRef,
@@ -41,7 +41,7 @@ from .references import (
     SnapshotFileRef,
 )
 
-_MANIFEST_PATH: RepoRelPath = ".viper/revision-manifest.json"
+_MANIFEST_PATH: RelPath = ".viper/revision-manifest.json"
 
 
 class HuggingFaceProvider(ViperCloudProvider):
@@ -77,7 +77,7 @@ class HuggingFaceProvider(ViperCloudProvider):
         *,
         destination: ViperCloudDestination,
         revision: SHA256,
-        sources: Mapping[RepoRelPath, PublicationSource],
+        sources: Mapping[RelPath, PublicationSource],
         files: tuple[SnapshotFileRef, ...],
     ) -> HuggingFaceStageResultSnapshotRef:
         """Commit payloads and their seal manifest as one repository revision."""
@@ -190,7 +190,7 @@ class HuggingFaceProvider(ViperCloudProvider):
     def file_ref(
         self,
         snapshot: CloudStageResultSnapshotRef,
-        path: RepoRelPath,
+        path: RelPath,
     ) -> HuggingFaceFileRef:
         """Address one canonical path in a Hugging Face commit."""
         if not isinstance(snapshot, HuggingFaceStageResultSnapshotRef):

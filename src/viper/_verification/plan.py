@@ -13,7 +13,7 @@ from pydantic import TypeAdapter
 
 from .. import keys
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
-from .._schema import DataRole, RepoRelPath, repo_file_paths_overlap
+from .._schema import DataRole, RelPath, repo_file_paths_overlap
 from ..artifact_loaders import ArtifactLoaderError, verify_artifact_loader_bytes
 from ..benchmark import BenchmarkSpec
 from ..config import Config, ConfigTypeRef
@@ -65,7 +65,7 @@ _DATA_ROLE_RANK: dict[DataRole, int] = {
 }
 
 
-def _source_file(run: RunSpec, path: RepoRelPath) -> GitFileRef:
+def _source_file(run: RunSpec, path: RelPath) -> GitFileRef:
     """Locate a source file in the run's pinned Git commit."""
     return GitFileRef(
         repository=run.source.repository, commit=run.source.commit, path=path
@@ -719,7 +719,7 @@ def verify_stage_plan(
                 for input_ref in spec.inputs.values()
                 if isinstance(input_ref, StoredInputRef)
             )
-            future_materialization_paths: dict[RepoRelPath, InputName] = {}
+            future_materialization_paths: dict[RelPath, InputName] = {}
 
             for input_name, input_ref in spec.inputs.items():
                 if not isinstance(input_ref, FutureInputRef):

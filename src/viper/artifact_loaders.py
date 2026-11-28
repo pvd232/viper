@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from . import keys
 from ._schema import ArtifactName
-from .artifacts import ArtifactLoaderRef
+from .references import CallableRef
 from .resume import ResumeState, resume_state_load_context
 from .runs import RunSpec
 from .worker import ExecutionPolicy, WorkerRequest, execute_worker
@@ -30,7 +30,7 @@ class ArtifactLoaderWorkerContext(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     workspace_root: Path
-    loader: ArtifactLoaderRef
+    loader: CallableRef
     loader_path: Path
     artifact_name: ArtifactName
     artifact_path: Path
@@ -71,7 +71,7 @@ class ArtifactLoaderWorkerResult(BaseModel):
         return self
 
 
-def verify_artifact_loader_bytes(reference: ArtifactLoaderRef, raw: bytes) -> None:
+def verify_artifact_loader_bytes(reference: CallableRef, raw: bytes) -> None:
     """Compare loader bytes with their frozen byte count and SHA-256."""
     if len(raw) != reference.bytes:
         raise ArtifactLoaderError("artifact.loader: loader byte count differs")
@@ -197,7 +197,7 @@ def execute_artifact_loader(
 
 def materialized_loader_context(
     root: Path,
-    loader: ArtifactLoaderRef,
+    loader: CallableRef,
     artifact_name: ArtifactName,
     artifact_path: Path,
     run: RunSpec,

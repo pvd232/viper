@@ -14,7 +14,7 @@ import viper._subprocess as subprocess
 
 from ._git_proof import capture_git_file_proof, verify_git_file_proof
 from ._offload import current_session
-from ._schema import RepoRelPath
+from ._schema import RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._verification.storage import fetch_git_file_bytes
 from ._verified_cache import VerifiedObjectCache, verify_resolved_file_bytes
@@ -106,7 +106,7 @@ class RunFetcher:
         ] = {}
         self._cloud_services: dict[tuple[str, ...], ViperCloud] = {}
         self._reader_stack = ExitStack()
-        self._reader_holds: dict[tuple[Path, RepoRelPath], WorkflowReaders] = {}
+        self._reader_holds: dict[tuple[Path, RelPath], WorkflowReaders] = {}
         self._reader_mutex = RLock()
         self._reader_closed = False
         self._reader_finalizer = finalize(self, self._reader_stack.close)
@@ -134,7 +134,7 @@ class RunFetcher:
         self.close()
 
     def _reader_hold(
-        self, reference: ResolvedFileRef, root: Path, store: RepoRelPath
+        self, reference: ResolvedFileRef, root: Path, store: RelPath
     ) -> None:
         """Protect the file until its workflow or standalone fetcher closes."""
         with self._reader_mutex:
@@ -459,7 +459,7 @@ class RunFetcher:
     def list_snapshot_files(
         self,
         snapshot: StageResultSnapshotRef,
-    ) -> tuple[RepoRelPath, ...]:
+    ) -> tuple[RelPath, ...]:
         """Return the snapshot's complete list of file paths."""
         if isinstance(
             snapshot,

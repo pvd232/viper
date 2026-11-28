@@ -28,7 +28,7 @@ from ._cloud import (
     manifest_revision,
     resolve_publication_source,
 )
-from ._schema import SHA256, ProtocolModel, RepoRelPath
+from ._schema import SHA256, ProtocolModel, RelPath
 from .ids import HumanId
 from .references import (
     CloudFileRef,
@@ -91,7 +91,7 @@ class GcsProgressEvent(ProtocolModel):
         default=None,
         description="Content-derived Viper revision when known.",
     )
-    path: RepoRelPath | None = Field(
+    path: RelPath | None = Field(
         default=None,
         description="Repository-relative artifact path when known.",
     )
@@ -240,7 +240,7 @@ class GcsProvider(ViperCloudProvider):
         owner: HumanId | None = None,
         workspace: HumanId | None = None,
         revision: SHA256 | None = None,
-        path: RepoRelPath | None = None,
+        path: RelPath | None = None,
         source_key: str | None = None,
         bytes: int | None = None,
         file_count: int | None = None,
@@ -287,7 +287,7 @@ class GcsProvider(ViperCloudProvider):
         owner: HumanId,
         workspace: HumanId,
         revision: SHA256,
-        path: RepoRelPath,
+        path: RelPath,
     ) -> str:
         """Return the object key for one exact workspace-relative path."""
         return f"{self._revision_prefix(owner, workspace, revision)}/{path}"
@@ -311,7 +311,7 @@ class GcsProvider(ViperCloudProvider):
         owner: HumanId | None = None,
         workspace: HumanId | None = None,
         revision: SHA256 | None = None,
-        path: RepoRelPath | None = None,
+        path: RelPath | None = None,
     ) -> None:
         """Create one object once and stream validated file-backed sources."""
         resolved = resolve_publication_source(self.root, source)
@@ -460,7 +460,7 @@ class GcsProvider(ViperCloudProvider):
         owner: HumanId,
         workspace: HumanId,
         revision: SHA256,
-        path: RepoRelPath,
+        path: RelPath,
         source: PublicationSource,
         sha256: SHA256,
         bytes: int,
@@ -629,7 +629,7 @@ class GcsProvider(ViperCloudProvider):
         *,
         destination: ViperCloudDestination,
         revision: SHA256,
-        sources: Mapping[RepoRelPath, PublicationSource],
+        sources: Mapping[RelPath, PublicationSource],
         files: tuple[SnapshotFileRef, ...],
     ) -> GcsStageResultSnapshotRef:
         """Upload all revision members and expose them through one manifest."""
@@ -666,7 +666,7 @@ class GcsProvider(ViperCloudProvider):
     def file_ref(
         self,
         snapshot: CloudStageResultSnapshotRef,
-        path: RepoRelPath,
+        path: RelPath,
     ) -> GcsFileRef:
         """Address one canonical path in a GCS snapshot."""
         if not isinstance(snapshot, GcsStageResultSnapshotRef):
@@ -684,11 +684,11 @@ class GcsProvider(ViperCloudProvider):
         self,
         *,
         destination: ViperCloudDestination,
-        resolved_stage_path: RepoRelPath,
+        resolved_stage_path: RelPath,
         resolved_stage: bytes,
         source_snapshot: CloudStageResultSnapshotRef,
-        files: Mapping[RepoRelPath, SnapshotFileRef],
-        source_bytes: Mapping[RepoRelPath, bytes],
+        files: Mapping[RelPath, SnapshotFileRef],
+        source_bytes: Mapping[RelPath, bytes],
     ) -> GcsStageResultSnapshotRef:
         """Copy sealed GCS payloads server-side and upload only the new stage record."""
         del source_bytes
@@ -768,7 +768,7 @@ class GcsProvider(ViperCloudProvider):
         owner: HumanId,
         workspace: HumanId,
         revision: SHA256,
-        path: RepoRelPath,
+        path: RelPath,
     ) -> bytes:
         """Restore one sealed file and verify its exact byte identity."""
         files = {
@@ -866,7 +866,7 @@ class GcsProvider(ViperCloudProvider):
         owner: HumanId,
         workspace: HumanId,
         revision: SHA256,
-        path: RepoRelPath,
+        path: RelPath,
         expected: SnapshotFileRef,
         destination: Path,
     ) -> Path:
@@ -1179,7 +1179,7 @@ class GcsProvider(ViperCloudProvider):
         owner: HumanId,
         workspace: HumanId,
         revision: SHA256,
-        path: RepoRelPath,
+        path: RelPath,
         sha256: SHA256,
         bytes: int,
     ) -> None:
@@ -1231,7 +1231,7 @@ def probe_gcs_storage(
     provider: GcsProvider,
     receipt_path: Path,
     *,
-    artifact_path: RepoRelPath = ".viper/probes/gcs-storage.bin",
+    artifact_path: RelPath = ".viper/probes/gcs-storage.bin",
 ) -> GcsStorageProbeReceipt:
     """Publish, restore, verify, and record one deterministic GCS probe."""
     payload = b"VIPER GCS storage probe\n"

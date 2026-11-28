@@ -48,7 +48,7 @@ from ._offload import (
 from ._offload import (
     retry_publication as _retry_publication,
 )
-from ._schema import ProtocolModel, RepoRelPath
+from ._schema import ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
 from ._verified_cache import VerifiedObjectCache
@@ -179,9 +179,9 @@ class SnapshotPublisher(Protocol):
     def publish(
         self,
         *,
-        resolved_stage_path: RepoRelPath,
+        resolved_stage_path: RelPath,
         resolved_stage: bytes,
-        files: Mapping[RepoRelPath, Path],
+        files: Mapping[RelPath, Path],
     ) -> tuple[StageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
         """Save stage files and return their snapshot reference and hashes."""
         ...
@@ -189,18 +189,18 @@ class SnapshotPublisher(Protocol):
     def publish_reuse(
         self,
         *,
-        resolved_stage_path: RepoRelPath,
+        resolved_stage_path: RelPath,
         resolved_stage: bytes,
         source_snapshot: StageResultSnapshotRef,
-        files: Mapping[RepoRelPath, SnapshotFileRef],
-        source_bytes: Mapping[RepoRelPath, PublicationSource],
+        files: Mapping[RelPath, SnapshotFileRef],
+        source_bytes: Mapping[RelPath, PublicationSource],
     ) -> StageResultSnapshotRef:
         """Save a new stage record with files reused from an earlier snapshot."""
         ...
 
 
 def content_revision(
-    files: Mapping[RepoRelPath, bytes] | tuple[SnapshotFileRef, ...],
+    files: Mapping[RelPath, bytes] | tuple[SnapshotFileRef, ...],
 ) -> str:
     """Compute a snapshot ID from file paths, byte counts and SHA-256 hashes."""
     if isinstance(files, Mapping):
@@ -214,7 +214,7 @@ class LocalArtifactStore:
     def __init__(
         self,
         repository_root: Path,
-        store: RepoRelPath = ".viper/store",
+        store: RelPath = ".viper/store",
         *,
         cache_root: Path | None = None,
         targets: tuple[PublicationTarget, ...] = (),
@@ -241,14 +241,14 @@ class LocalArtifactStore:
             raise LocalStoreError("file cache must be inside the workspace")
         self.downloads = VerifiedObjectCache(download_root)
 
-    def publish(self, files: Mapping[RepoRelPath, bytes]) -> str:
+    def publish(self, files: Mapping[RelPath, bytes]) -> str:
         """Save the files and return their snapshot ID."""
         commit, _ = self._publish(files)
         return commit
 
     def _publish(
         self,
-        files: Mapping[RepoRelPath, PublicationSource],
+        files: Mapping[RelPath, PublicationSource],
         *,
         path_custody: Literal["output", "cache", "external"] | None = None,
     ) -> tuple[str, tuple[SnapshotFileRef, ...]]:
@@ -276,7 +276,7 @@ class LocalArtifactStore:
         snapshot = LocalStageResultSnapshotRef(
             workspace=self.repository_root, store=self.store, commit=commit
         )
-        locations: dict[RepoRelPath, tuple[LocalSource, ...]] = {}
+        locations: dict[RelPath, tuple[LocalSource, ...]] = {}
         for member in identities:
             reference = resolve_snapshot_file_ref(snapshot, member)
             self.hold(reference)
@@ -424,7 +424,7 @@ class LocalArtifactStore:
 
     def snapshot(
         self,
-        files: Mapping[RepoRelPath, bytes],
+        files: Mapping[RelPath, bytes],
     ) -> LocalStageResultSnapshotRef:
         """Save the files and return their snapshot reference."""
         return LocalStageResultSnapshotRef(
@@ -435,7 +435,7 @@ class LocalArtifactStore:
 
     def resolved_files(
         self,
-        files: Mapping[RepoRelPath, bytes],
+        files: Mapping[RelPath, bytes],
     ) -> tuple[ResolvedFileRef, ...]:
         """Save the files and return a reference for each one."""
         commit, identities = self._publish(files)
@@ -534,7 +534,7 @@ class LocalArtifactStore:
         snapshot: StageResultSnapshotRef,
         *,
         cloud: _CloudSource | None = None,
-    ) -> tuple[RepoRelPath, ...]:
+    ) -> tuple[RelPath, ...]:
         """Return the complete recorded file list, including files absent locally."""
         return tuple(
             member.path for member in self.snapshot_files(snapshot, cloud=cloud)
@@ -908,9 +908,9 @@ class LocalSnapshotPublisher:
     def publish(
         self,
         *,
-        resolved_stage_path: RepoRelPath,
+        resolved_stage_path: RelPath,
         resolved_stage: bytes,
-        files: Mapping[RepoRelPath, Path],
+        files: Mapping[RelPath, Path],
     ) -> tuple[LocalStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
         """Save a stage snapshot, retaining original files inside a workflow."""
         session = current_session()
@@ -919,7 +919,7 @@ class LocalSnapshotPublisher:
                 {resolved_stage_path: resolved_stage, **files}, path_custody="output"
             )
         else:
-            payload: dict[RepoRelPath, bytes] = {resolved_stage_path: resolved_stage}
+            payload: dict[RelPath, bytes] = {resolved_stage_path: resolved_stage}
             for path, source in files.items():
                 payload[path] = read_publication_source(self.root, source)
             commit, members = self.store._publish(payload)
@@ -933,16 +933,16 @@ class LocalSnapshotPublisher:
     def publish_reuse(
         self,
         *,
-        resolved_stage_path: RepoRelPath,
+        resolved_stage_path: RelPath,
         resolved_stage: bytes,
         source_snapshot: StageResultSnapshotRef,
-        files: Mapping[RepoRelPath, SnapshotFileRef],
-        source_bytes: Mapping[RepoRelPath, PublicationSource],
+        files: Mapping[RelPath, SnapshotFileRef],
+        source_bytes: Mapping[RelPath, PublicationSource],
     ) -> LocalStageResultSnapshotRef:
         """Reuse checked local files while preserving their existing ownership."""
         session = current_session()
         managed = session is not None and session.root == self.root
-        payload: dict[RepoRelPath, PublicationSource] = {
+        payload: dict[RelPath, PublicationSource] = {
             resolved_stage_path: resolved_stage
         }
         for target_path, member in files.items():
@@ -1039,7 +1039,7 @@ def _publish_git_sources(root: Path, session: PublicationSession) -> None:
     if not session.targets:
         return
     store = LocalArtifactStore(root, session.store, targets=session.targets)
-    groups: dict[GitSource, dict[RepoRelPath, PublicationSource]] = {}
+    groups: dict[GitSource, dict[RelPath, PublicationSource]] = {}
     for reference in session.used_files():
         location = reference.stored_at
         if not isinstance(location, GitFileRef):
@@ -1177,7 +1177,7 @@ def import_publication_copies(
                     )
             elif cloud.list_files(published) != copy.expected.files:
                 raise VerificationError("cloud inventory differs from its saved proof")
-            locations: dict[RepoRelPath, tuple[LocalSource, ...]] = {}
+            locations: dict[RelPath, tuple[LocalSource, ...]] = {}
             for member in copy.source_files:
                 original = resolve_snapshot_file_ref(copy.source, member)
                 installed = store._download(
@@ -1365,9 +1365,9 @@ class ViperCloudSnapshotPublisher:
     def publish(
         self,
         *,
-        resolved_stage_path: RepoRelPath,
+        resolved_stage_path: RelPath,
         resolved_stage: bytes,
-        files: Mapping[RepoRelPath, Path],
+        files: Mapping[RelPath, Path],
     ) -> tuple[CloudStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
         """Upload stage files and return the snapshot reference and file hashes."""
         return self.cloud.publish(
@@ -1378,11 +1378,11 @@ class ViperCloudSnapshotPublisher:
     def publish_reuse(
         self,
         *,
-        resolved_stage_path: RepoRelPath,
+        resolved_stage_path: RelPath,
         resolved_stage: bytes,
         source_snapshot: StageResultSnapshotRef,
-        files: Mapping[RepoRelPath, SnapshotFileRef],
-        source_bytes: Mapping[RepoRelPath, PublicationSource],
+        files: Mapping[RelPath, SnapshotFileRef],
+        source_bytes: Mapping[RelPath, PublicationSource],
     ) -> CloudStageResultSnapshotRef:
         """Publish checked files reused from an earlier cloud snapshot."""
         if not isinstance(
@@ -1421,8 +1421,8 @@ def create_snapshot_publisher(
 def publish_resolved_files(
     root: Path,
     destination: StorageDestination,
-    files: Mapping[RepoRelPath, PublicationSource],
-) -> dict[RepoRelPath, ResolvedFileRef]:
+    files: Mapping[RelPath, PublicationSource],
+) -> dict[RelPath, ResolvedFileRef]:
     """Save raw file references and queue cloud publication inside a workflow."""
     session = current_session()
     managed = session is not None and session.root == root.resolve(strict=True)
@@ -1520,7 +1520,7 @@ def bind_run_destination(
     return stored
 
 
-def snapshot_file(path: RepoRelPath, raw: bytes) -> SnapshotFileRef:
+def snapshot_file(path: RelPath, raw: bytes) -> SnapshotFileRef:
     """Record a file's path, byte count and SHA-256."""
     return SnapshotFileRef(
         path=path,

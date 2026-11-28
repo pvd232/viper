@@ -14,7 +14,7 @@ import yaml
 
 import viper._subprocess as subprocess
 
-from .._schema import ArtifactName, DataRole, RepoRelPath
+from .._schema import ArtifactName, DataRole, RelPath
 from .._storage_registry import StorageRegistryError
 from .._verified_cache import verify_resolved_file_bytes
 from ..artifact_loaders import (
@@ -236,7 +236,7 @@ def fetch_storage_bytes(location: StorageModel) -> bytes:
 
 def list_huggingface_snapshot_files(
     snapshot: HuggingFaceStageResultSnapshotRef,
-) -> tuple[RepoRelPath, ...]:
+) -> tuple[RelPath, ...]:
     """List one Hugging Face snapshot through the cloud service."""
     try:
         return tuple(
@@ -251,7 +251,7 @@ def list_huggingface_snapshot_files(
 
 def list_local_snapshot_files(
     snapshot: LocalStageResultSnapshotRef,
-) -> tuple[RepoRelPath, ...]:
+) -> tuple[RelPath, ...]:
     """Read the complete snapshot file list through its local store."""
     try:
         return local_artifact_store(snapshot).list_snapshot_files(snapshot)
@@ -275,14 +275,14 @@ def list_snapshot_files(
     snapshot: StageResultSnapshotRef,
     *,
     fetcher: StorageFetcher | None = None,
-) -> tuple[RepoRelPath, ...]:
+) -> tuple[RelPath, ...]:
     """List one snapshot through its custom or installed storage backend."""
     owner = None if fetcher is None else getattr(fetcher, "__self__", fetcher)
     custom = None if owner is None else getattr(owner, "list_snapshot_files", None)
     if callable(custom):
         try:
             custom_listing = cast(
-                Callable[[StageResultSnapshotRef], tuple[RepoRelPath, ...]],
+                Callable[[StageResultSnapshotRef], tuple[RelPath, ...]],
                 custom,
             )
             return tuple(custom_listing(snapshot))
@@ -604,7 +604,7 @@ def load_verified_artifact(
     artifact: VerifiedArtifact,
     *,
     policy: VerificationPolicy,
-    materialization_path: RepoRelPath | None = None,
+    materialization_path: RelPath | None = None,
     fetcher: StorageFetcher | None = None,
 ) -> ArtifactValidationResult:
     """Materialize verified files and establish the artifact guarantee level."""

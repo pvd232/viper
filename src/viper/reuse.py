@@ -15,7 +15,7 @@ from ._schema import (
     ArtifactName,
     DataRole,
     ProtocolModel,
-    RepoRelPath,
+    RelPath,
     RNGSeed,
 )
 from .artifacts import ResolvedArtifact, ResolvedBundleArtifact
@@ -62,7 +62,7 @@ class _VerifiedInput(Protocol):
     """Expose verified input evidence used by reuse-key construction."""
 
     @property
-    def path(self) -> RepoRelPath: ...
+    def path(self) -> RelPath: ...
 
     @property
     def data_role(self) -> DataRole: ...
@@ -124,7 +124,7 @@ class _VerifiedRun(Protocol):
 class ReuseFileIdentity(FileIdentity):
     """Identify one input file independently of its run-specific path."""
 
-    relative_path: RepoRelPath
+    relative_path: RelPath
 
 
 class ReuseInputIdentity(ProtocolModel):
@@ -329,7 +329,7 @@ def input_identity(
 def artifact_input_identity(
     input_name: InputName,
     data_role: DataRole,
-    materialized_path: RepoRelPath,
+    materialized_path: RelPath,
     artifact: ResolvedArtifact,
 ) -> ReuseInputIdentity:
     """Build a reuse identity directly from an artifact receipt."""

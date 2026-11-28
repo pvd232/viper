@@ -43,13 +43,9 @@ from viper.knowledge import (
     RetrievalJudgment,
     RunKnowledgeTarget,
 )
-from viper.metrics import (
-    FloatComparator,
-    MetricDependency,
-    MetricImplementationRef,
-    MetricSpec,
-)
+from viper.metrics import FloatComparator, MetricDependency, MetricSpec
 from viper.references import (
+    CallableRef,
     FileIdentity,
     LocalFileRef,
     ResolvedFileRef,
@@ -73,12 +69,14 @@ from viper.serialization import (
     load_stage_spec,
     parse_yaml_bytes,
     semantic_document_digest,
+    serialize_document,
 )
 from viper.stages import (
     DownloadSpec,
     ParameterizedSpec,
     StageContextBinding,
     StageDependencyRef,
+    StageImplementationRef,
     TrainSpec,
 )
 from viper.stages import EvalSpec as EvaluateSpec
@@ -86,6 +84,66 @@ from viper.stages import EvalSpec as EvaluateSpec
 SHA_A = "a" * 64
 SHA_B = "b" * 64
 GIT_COMMIT = "a" * 40
+
+
+def test_callable_identity_preserves_version_one_serialization() -> None:
+    """Keep explicit callable records byte-for-byte compatible."""
+    raw = b"def load(path): return path.read_bytes()"
+    identity = FileIdentity.from_bytes(raw)
+    assert identity.bytes == len(raw)
+    assert identity.sha256 == hashlib.sha256(raw).hexdigest()
+    assert FileIdentity.from_bytes(b"").bytes == 0
+    expected = {
+        "path": "project/loaders/bytes_file.py",
+        "symbol": "load",
+        "sha256": identity.sha256,
+        "bytes": identity.bytes,
+    }
+    ref = CallableRef.model_validate(expected)
+    assert list(ref.model_dump()) == list(expected)
+    assert serialize_document(ref) == yaml.safe_dump(
+        expected, allow_unicode=True, sort_keys=False
+    ).encode("utf-8")
+    stage = StageImplementationRef(
+        **expected,
+        dependencies=(
+            StageDependencyRef(path="project/helper.py", sha256=SHA_B, bytes=1),
+        ),
+    )
+    assert isinstance(stage, CallableRef)
+    assert list(stage.model_dump()) == [*expected, "dependencies"]
+    assert serialize_document(stage) == yaml.safe_dump(
+        {
+            **expected,
+            "dependencies": [
+                {"path": "project/helper.py", "sha256": SHA_B, "bytes": 1}
+            ],
+        },
+        allow_unicode=True,
+        sort_keys=False,
+    ).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"path": "../load.py"},
+        {"path": "load.txt"},
+        {"symbol": "not-a-symbol"},
+        {"sha256": "invalid"},
+        {"bytes": 0},
+    ],
+)
+def test_callable_identity_rejects_invalid_source_identity(
+    invalid: dict[str, str | int],
+) -> None:
+    """Reject invalid source identities without loader-specific defaults."""
+    payload = {"path": "load.py", "symbol": "load", "sha256": SHA_A, "bytes": 1}
+    with pytest.raises(ValidationError):
+        CallableRef.model_validate({**payload, **invalid})
+    payload.pop("symbol")
+    with pytest.raises(ValidationError):
+        CallableRef.model_validate(payload)
 
 
 def test_file_reference_types_share_exact_byte_identity() -> None:
@@ -593,7 +651,7 @@ class ConfigContractTests(unittest.TestCase):
         metric = MetricSpec(
             config_type=config.type_ref(config.MetricConfig),
             metric_id="pearson_correlation",
-            implementation=MetricImplementationRef(
+            implementation=CallableRef(
                 path="analysis/quality/correlation.py",
                 symbol="compute",
                 sha256=hashlib.sha256(source).hexdigest(),
@@ -619,7 +677,7 @@ class ConfigContractTests(unittest.TestCase):
             MetricSpec(
                 config_type=config.type_ref(config.MetricConfig),
                 metric_id="pearson_correlation",
-                implementation=MetricImplementationRef(
+                implementation=CallableRef(
                     path="analysis/quality/correlation.yaml",
                     symbol="compute",
                     sha256="a" * 64,
@@ -1332,7 +1390,7 @@ def test_stage_reuse_models_form_valid_completion_union() -> None:
     metric = MetricSpec(
         config_type=current_config.type_ref(current_config.MetricConfig),
         metric_id="loss",
-        implementation=MetricImplementationRef(
+        implementation=CallableRef(
             path="analysis/loss.py",
             symbol="compute",
             sha256=hashlib.sha256(source).hexdigest(),

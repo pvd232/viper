@@ -10,7 +10,7 @@ import yaml
 from pydantic import BaseModel, TypeAdapter
 
 from . import keys
-from ._schema import DataRole, RepoRelPath
+from ._schema import DataRole, RelPath
 from ._verification.attempt import (
     verify_attempt_files,
     verify_attempt_journal,
@@ -1135,7 +1135,7 @@ def verify_promoted_artifact(
     *,
     policy: VerificationPolicy,
     expected_data_role: DataRole | None = None,
-    materialization_path: RepoRelPath | None = None,
+    materialization_path: RelPath | None = None,
     fetcher: StorageFetcher | None = None,
 ) -> VerifiedArtifact:
     """Follow a promoted artifact pointer through its completed producer run."""
@@ -1409,7 +1409,7 @@ def verify_artifact_in_run(
     verified_run: VerifiedRunResult | VerifiedProducerRun,
     policy: VerificationPolicy,
     expected_data_role: DataRole | None,
-    materialization_path: RepoRelPath | None,
+    materialization_path: RelPath | None,
     fetcher: StorageFetcher | None,
 ) -> VerifiedArtifact:
     """Verify one pointer selection against its already verified producer run."""
