@@ -338,9 +338,9 @@ class LocalArtifactStore:
         location = reference.stored_at
         if isinstance(location, GitFileRef):
             raise TypeError("Git source retrieval remains with its Git reader")
-        source = TypeAdapter(StageResultSnapshotRef).validate_python(
-            location.model_dump(exclude={"path"})
-        )
+        source = TypeAdapter[StageResultSnapshotRef](
+            StageResultSnapshotRef
+        ).validate_python(location.model_dump(exclude={"path"}))
         record = self.registry.snapshot(source)
         if record is None:
             if isinstance(source, LocalStageResultSnapshotRef):
@@ -1450,9 +1450,9 @@ def publish_resolved_files(
     else:
         references = viper_cloud(root).resolved_files(destination, files)
     first = next(iter(references.values()))
-    snapshot = TypeAdapter(StageResultSnapshotRef).validate_python(
-        first.stored_at.model_dump(exclude={"path"})
-    )
+    snapshot = TypeAdapter[StageResultSnapshotRef](
+        StageResultSnapshotRef
+    ).validate_python(first.stored_at.model_dump(exclude={"path"}))
     members = tuple(
         SnapshotFileRef(path=name, sha256=reference.sha256, bytes=reference.bytes)
         for name, reference in sorted(references.items())
