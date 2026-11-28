@@ -19,10 +19,7 @@ from viper import _subprocess as subprocess
 from viper._source_closure import workspace_dependency_refs
 from viper.artifacts import (
     ArtifactLoaderRef,
-    BundleArtifactDraft,
-    SingleFileArtifactDraft,
     StageArtifactRef,
-    artifact,
 )
 from viper.authoring import (
     RunIdMap,
@@ -428,14 +425,32 @@ class RunPlanAuthoringTests(unittest.TestCase):
             expand_http_url("https://example.test/{missing}")
 
 
-def test_artifact_and_http_drafts_preserve_callable_identity() -> None:
-    """Keep selected Python callables attached to their authoring drafts."""
+def test_output_constructor_selects_file_or_bundle() -> None:
+    """Preserve the declared output representation."""
 
     def load(path: Path) -> bytes:
         return path.read_bytes()
 
+    file = output(path="model.bin", loader=load, data_role="training")
+    bundle = output(
+        path="tokenizer",
+        loader=load,
+        data_role="training",
+        kind="bundle",
+    )
+
+    assert file.kind == "file"
+    assert bundle.kind == "bundle"
+    assert file.loader is load
+    assert bundle.loader is load
+
+
+def test_http_draft_preserves_callable_identity() -> None:
+    """Keep the decorated workspace transport attached to its draft."""
+
     @http(id="dataset")
     def fetch(context: HttpContext[config.HttpConfig]) -> HttpResult:
+        """Return the retrieval destination and its response metadata."""
         return HttpResult(
             body=context.destination,
             response=ObservedHttpResponse(
@@ -445,31 +460,8 @@ def test_artifact_and_http_drafts_preserve_callable_identity() -> None:
             ),
         )
 
-    artifact_draft = artifact(
-        path="artifacts/data.csv", loader=load, data_role="training"
-    )
-    http_draft = CustomHttpDraft(implementation=fetch, config=config.HttpConfig())
-
-    assert artifact_draft.loader is load
-    assert http_draft.implementation is fetch
-
-
-def test_artifact_constructor_selects_file_or_bundle() -> None:
-    """Select the artifact draft type from the explicit kind."""
-
-    def load(path: Path) -> bytes:
-        return path.read_bytes()
-
-    file = artifact(path="artifacts/model.bin", loader=load, data_role="training")
-    bundle = artifact(
-        path="artifacts/tokenizer",
-        loader=load,
-        data_role="training",
-        kind="bundle",
-    )
-
-    assert isinstance(file, SingleFileArtifactDraft)
-    assert isinstance(bundle, BundleArtifactDraft)
+    draft = CustomHttpDraft(implementation=fetch, config=config.HttpConfig())
+    assert draft.implementation is fetch
 
 
 def test_python_stage_drafts_replace_yaml_authoring() -> None:
