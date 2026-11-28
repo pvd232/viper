@@ -372,9 +372,6 @@ def main(argv: list[str] | None = None) -> int:
         for output_path in output_paths.values():
             output_path.parent.mkdir(parents=True, exist_ok=True)
         context = StageContext(
-            run_id=binding.run_id,
-            attempt_id=binding.attempt_id,
-            stage_id=binding.stage_id,
             config=config,
             inputs=MappingProxyType(input_paths),
             outputs=MappingProxyType(output_paths),

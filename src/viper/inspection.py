@@ -15,7 +15,7 @@ from .evidence import VerifiedRunResult
 from .ids import RunId, StageId
 from .inputs import ExternalInputRef, FutureInputRef, StoredInputRef, pointer_path
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
-from .reuse import StageReuseReceipt
+from .reuse import StageReuseReceipt, stage_reuse_key_sha256
 from .runs import RunSpec
 from .serialization import document_digest, load_stage_spec, parse_yaml_bytes
 from .stages import InternalSpec
@@ -331,18 +331,20 @@ def lineage(
         stage_id = str(stage_reference.stage_id)
         stage = verified.plan.stages[stage_reference.stage_id]
         stage_node = f"stage:{stage_id}"
+        receipt = reuse.get(stage_reference.stage_id)
+        key_digest = None
+        if receipt is not None:
+            key_digest = (
+                document_digest(receipt.key)
+                if receipt.key.schema_version == 1
+                else stage_reuse_key_sha256(receipt.key)
+            )
         nodes[stage_node] = LineageNode(
             node_id=stage_node,
             kind="stage",
             path=stage_reference.spec,
-            reuse_key_sha256=(
-                document_digest(reuse[stage_reference.stage_id].key)
-                if stage_reference.stage_id in reuse
-                else None
-            ),
+            reuse_key_sha256=key_digest,
         )
-
-        receipt = reuse.get(stage_reference.stage_id)
         if receipt is not None:
             source_node = f"source-run:{receipt.source_run.sha256}"
             nodes[source_node] = LineageNode(

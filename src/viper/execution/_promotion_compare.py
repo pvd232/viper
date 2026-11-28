@@ -228,7 +228,8 @@ class GraphComparison:
             original = self._source_document(key)
             expected_stage = self._expected(original, self.containers[key])
             result["key"]["stage_sha256"] = stage_spec_sha256(
-                _SPEC.validate_python(expected_stage["spec"])
+                _SPEC.validate_python(expected_stage["spec"]),
+                schema_version=value["key"].get("schema_version", 1),
             )
         if {"roots", "nodes", "edges"} <= value.keys():
             for node in result["nodes"]:

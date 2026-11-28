@@ -423,9 +423,6 @@ def test_documented_config_stage_writes_the_selected_rows(tmp_path: Path) -> Non
     for count in (1, 2):
         namespace["limit_rows"](
             StageContext(
-                run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
-                attempt_id=1,
-                stage_id="build",
                 config=namespace["RowLimit"](rows=count),
                 inputs={"dataset": source},
                 outputs={"dataset": destination},
@@ -498,9 +495,6 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
     split.write_text("[0, 2]")
     namespace["predict"](
         StageContext(
-            run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            attempt_id=1,
-            stage_id="eval",
             config=namespace["EvalConfig"](),
             inputs={"model": model, "test": data, "holdout": split},
             outputs={"predictions": predictions},

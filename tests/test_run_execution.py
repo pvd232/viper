@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -2355,7 +2356,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify promoted reuse when a local input pointer's document hash changes."""
+    """Verify that v2 bound identity survives a promoted pointer document."""
     producer_root = tmp_path / "producer"
     producer_plan = _freeze_retry_plan(producer_root)
     with pytest.raises(RunError):
@@ -2409,8 +2410,8 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     )
     old_key = local.reuse["prepare"].key
     new_key = verified.reuse["prepare"].key
-    assert old_key.stage_sha256 != new_key.stage_sha256
-    assert old_key.model_copy(update={"stage_sha256": new_key.stage_sha256}) == new_key
+    assert old_key.schema_version == 2
+    assert old_key == new_key
     assert (root / "build_calls.txt").read_bytes() == calls_before == b"1\n"
     assert (
         local.resolved_stages["prepare"].artifacts
@@ -2911,6 +2912,16 @@ def test_verified_reuse_skips_stage_process(
         policy=policy,
         fetcher=fetcher,
     )
+    assert first_verified.attempt_context_versions[1]["train"] == 3
+    assert all(
+        candidate.key.schema_version == 2
+        for candidate in catalog_reuse_candidates(first.reference, first_verified)
+    )
+    legacy_source = replace(first_verified, attempt_context_versions={})
+    assert all(
+        candidate.key.schema_version == 1
+        for candidate in catalog_reuse_candidates(first.reference, legacy_source)
+    )
     if scenario == "manual":
         Catalog(root).refresh(
             runs=(
@@ -2964,6 +2975,7 @@ def test_verified_reuse_skips_stage_process(
         assert (root / "worker_calls.txt").read_text(encoding="utf-8") == "1\n"
         assert tuple(second_verified.reuse) == ("train",)
         assert second_verified.reuse["train"].source_run == first.reference
+        assert second_verified.reuse["train"].key.schema_version == 2
     else:
         assert not isinstance(completion, ReusedStageCompletion)
         assert len(second_verified.attempts[-1].invocations) == 1

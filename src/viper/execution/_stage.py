@@ -424,6 +424,7 @@ def execute_stage_process(
         output_root=attempt_root / "stages" / stage_reference.stage_id,
     )
     binding = StageContextBinding(
+        schema_version=3,
         run_id=run.run_id,
         attempt_id=attempt_id,
         stage_id=stage_reference.stage_id,

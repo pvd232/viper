@@ -83,9 +83,6 @@ class StageContext(Generic[ConfigT]):
     numpy_generators supplies the named generators selected by the run plan.
     """
 
-    run_id: RunId
-    attempt_id: int
-    stage_id: StageId
     config: ConfigT
     inputs: Mapping[InputName, Path]
     outputs: Mapping[OutputName, Path]
@@ -110,7 +107,7 @@ class StageImplementationRef(CallableRef):
 class StageContextBinding(ProtocolModel):
     """Persist the stable values used to construct one live stage context."""
 
-    schema_version: Literal[2] = 2
+    schema_version: Literal[2, 3] = 2
     run_id: RunId
     attempt_id: int = Field(ge=1)
     stage_id: StageId

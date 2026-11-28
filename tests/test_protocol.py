@@ -8,6 +8,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal, TypedDict
 
 import pytest
 import yaml
@@ -16,6 +17,7 @@ from pydantic import ValidationError
 from tests.fixtures import (
     artifact_loader_ref,
     config_type_ref,
+    metric_spec,
     stage_implementation_ref,
 )
 from viper import config
@@ -49,6 +51,7 @@ from viper.references import (
     FileIdentity,
     LocalFileRef,
     ResolvedFileRef,
+    ResolvedGitFileRef,
     ResolvedRunRef,
     SnapshotFileRef,
 )
@@ -56,6 +59,8 @@ from viper.reuse import (
     ReusedStageFile,
     ReuseFileIdentity,
     ReuseInputIdentity,
+    StageReuseKey,
+    bound_computation_sha256,
     build_stage_reuse_key,
     stage_reuse_key_sha256,
 )
@@ -1565,3 +1570,176 @@ def test_stage_reuse_key_uses_semantic_source_and_lockfile_identity() -> None:
     assert moved_input_key == original
     assert changed_lockfile != original
     assert changed_dependency != original
+
+
+class _BoundKeyArguments(TypedDict):
+    """Type the mutable arguments used in bound-key metamorphic tests."""
+
+    schema_version: Literal[1, 2]
+    stage_id: str
+    stage: TrainSpec
+    inputs: tuple[ReuseInputIdentity, ...]
+    seed: int
+    env: GCEEnvironmentSpec
+    reproducibility: ReproducibilitySpec
+    metrics: dict[str, MetricSpec]
+    lockfile: ResolvedGitFileRef | None
+
+
+def _bound_key_arguments() -> _BoundKeyArguments:
+    """Build one complete synthetic scientific binding."""
+    stage = TrainSpec.model_validate(train_payload())
+    metric = metric_spec("training_loss", "training")
+    env = GCEEnvironmentSpec.model_validate(environment())
+    return {
+        "schema_version": 2,
+        "stage_id": "train",
+        "stage": stage,
+        "inputs": (
+            ReuseInputIdentity(
+                input_name="training_dataset",
+                data_role="training",
+                files=(
+                    ReuseFileIdentity(
+                        relative_path="dataset.h5ad", sha256=SHA_A, bytes=7
+                    ),
+                ),
+            ),
+        ),
+        "seed": 42,
+        "env": env,
+        "reproducibility": ReproducibilitySpec.model_validate(reproducibility()),
+        "metrics": {metric.metric_id: metric},
+        "lockfile": ResolvedGitFileRef(sha256=SHA_A, bytes=7, stored_at=env.lockfile),
+    }
+
+
+def test_bound_computation_identity_ignores_execution_identifiers() -> None:
+    """Keep physical and producer addresses outside the scientific digest."""
+    args = _bound_key_arguments()
+    original = build_stage_reuse_key(**args)
+    stage = args["stage"].model_dump(mode="json")
+    for output in stage["outputs"].values():
+        output["path"] = output["path"].replace(
+            RUN_ROOT + "/artifacts/train/",
+            RUN_ROOT.replace(RUN_ID, "other_run") + "/artifacts/renamed/",
+        )
+    stage["reuse"] = "never"
+    stage["inputs"]["training_dataset"] = {
+        "kind": "future",
+        "producer_stage_id": "other_producer",
+        "name": "dataset",
+    }
+    stage["input_roots"] = "download"
+    lockfile = args["lockfile"]
+    assert lockfile is not None
+    moved_lockfile = lockfile.stored_at.model_copy(
+        update={"commit": "b" * 40, "path": "other/environment.yml"}
+    )
+    moved_env = args["env"].model_copy(update={"lockfile": moved_lockfile})
+    stage["env"] = moved_env.model_dump(mode="json")
+    moved_args = args.copy()
+    moved_args["stage_id"] = "renamed"
+    moved_args["stage"] = TrainSpec.model_validate(stage)
+    moved_args["env"] = moved_env
+    moved_args["lockfile"] = lockfile.model_copy(update={"stored_at": moved_lockfile})
+    moved = build_stage_reuse_key(**moved_args)
+    assert moved.schema_version == 2
+    assert bound_computation_sha256(moved) == bound_computation_sha256(original)
+    # Catalog reuse remains scoped to the stage name for receipt ownership.
+    assert stage_reuse_key_sha256(moved) != stage_reuse_key_sha256(original)
+    assert StageReuseKey.model_validate_json(original.model_dump_json()) == original
+    args["schema_version"] = 1
+    legacy = build_stage_reuse_key(**args)
+    legacy_mapping = legacy.model_dump(mode="json")
+    assert (
+        stage_reuse_key_sha256(legacy)
+        == hashlib.sha256(
+            json.dumps(legacy_mapping, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+    )
+    assert StageReuseKey.model_validate(legacy_mapping) == legacy
+    with pytest.raises(ValueError, match="legacy reuse keys"):
+        bound_computation_sha256(legacy)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "input",
+        "structure",
+        "config",
+        "implementation",
+        "dependency",
+        "output",
+        "seed",
+        "environment",
+        "lockfile",
+        "controls",
+        "metric",
+    ],
+)
+def test_bound_computation_identity_rejects_changed_argument(field: str) -> None:
+    """Make every declared scientific argument influence the digest."""
+    args = _bound_key_arguments()
+    original = bound_computation_sha256(build_stage_reuse_key(**args))
+    stage = args["stage"].model_dump(mode="json")
+    if field in ("input", "structure"):
+        selected = args["inputs"][0]
+        changes = (
+            {"sha256": SHA_B} if field == "input" else {"relative_path": "other.h5ad"}
+        )
+        args["inputs"] = (
+            selected.model_copy(
+                update={"files": (selected.files[0].model_copy(update=changes),)}
+            ),
+        )
+    elif field == "config":
+        stage["config"]["epochs"] += 1
+    elif field == "implementation":
+        stage["implementation"]["sha256"] = SHA_B
+    elif field == "dependency":
+        stage["implementation"]["dependencies"] = [
+            {"path": "project/helper.py", "sha256": SHA_B, "bytes": 1}
+        ]
+    elif field == "output":
+        output = stage["outputs"]["model"]
+        output["path"] = output["path"].replace(output["relative_path"], "other.bin")
+        output["relative_path"] = "other.bin"
+    elif field == "seed":
+        args["seed"] += 1
+    elif field == "environment":
+        args["env"] = args["env"].model_copy(update={"machine_type": "n2-standard-16"})
+    elif field == "lockfile":
+        lockfile = args["lockfile"]
+        assert lockfile is not None
+        args["lockfile"] = lockfile.model_copy(update={"sha256": SHA_B})
+    elif field == "controls":
+        controls = args["reproducibility"].model_dump(mode="json")
+        controls["parallelism"]["torch_intraop_threads"] += 1
+        args["reproducibility"] = ReproducibilitySpec.model_validate(controls)
+    elif field == "metric":
+        metric = args["metrics"]["training_loss"]
+        args["metrics"] = {
+            "training_loss": metric.model_copy(
+                update={
+                    "implementation": metric.implementation.model_copy(
+                        update={"sha256": SHA_B}
+                    )
+                }
+            )
+        }
+    args["stage"] = TrainSpec.model_validate(stage)
+    assert bound_computation_sha256(build_stage_reuse_key(**args)) != original
+
+
+def test_bound_computation_requires_complete_inputs_and_lockfile() -> None:
+    """Do not bind incomplete or unverified arguments."""
+    args = _bound_key_arguments()
+    incomplete = args.copy()
+    incomplete["inputs"] = ()
+    with pytest.raises(ValueError, match="every declared input once"):
+        build_stage_reuse_key(**incomplete)
+    args["lockfile"] = None
+    with pytest.raises(ValueError, match="verified lockfile identity"):
+        build_stage_reuse_key(**args)

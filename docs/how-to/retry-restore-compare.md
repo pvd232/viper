@@ -7,10 +7,10 @@ in one complete program.
 ## Retry a failed run
 
 Run [the recovery example](../../examples/recovery.py) with
-`python -m examples.recovery`. It deliberately fails its first training attempt,
-retries the same plan, indexes the successful result, and reuses it in a new run.
-The training function computes the model on the second attempt; reuse avoids
-calling it again.
+`python -m examples.recovery`. It deliberately imposes a short worker deadline
+on its first attempt, then retries the same plan without that deadline, indexes
+the successful result, and reuses it in a new run. The scientific function is
+unchanged across attempts.
 
 A retry creates another attempt of the saved plan. It preserves earlier
 attempt records. Use it after a transient failure has been resolved. Changes

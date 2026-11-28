@@ -429,7 +429,11 @@ class RunGraphPromoter(RunGraphReader):
             if name != "key"
         }
         updates["key"] = value.key.model_copy(
-            update={"stage_sha256": stage_spec_sha256(spec)}
+            update={
+                "stage_sha256": stage_spec_sha256(
+                    spec, schema_version=value.key.schema_version
+                )
+            }
         )
         return value.model_copy(update=updates)
 

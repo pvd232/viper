@@ -8,7 +8,7 @@ import re
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import yaml
 from pydantic import TypeAdapter
@@ -268,6 +268,7 @@ def _verify_stage_invocation(
             f"stage {stage_id!r} invocation receipt is invalid"
         ) from exc
     expected_binding = StageContextBinding(
+        schema_version=receipt.context.schema_version,
         run_id=run.run_id,
         attempt_id=attempt.attempt_id,
         stage_id=stage_id,
@@ -466,6 +467,7 @@ def _verify_unresolved_stage_invocation(
             f"stage {stage_id!r} invocation receipt is invalid"
         ) from exc
     expected_binding = StageContextBinding(
+        schema_version=receipt.context.schema_version,
         run_id=run.run_id,
         attempt_id=attempt.attempt_id,
         stage_id=stage_id,
@@ -655,6 +657,7 @@ def verify_attempt_stages(
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
     verify_payloads: bool = True,
+    context_versions: dict[StageId, Literal[2, 3]] | None = None,
 ) -> dict[StageId, ResolvedBaseSpec]:
     """Verify the ordered resolved-stage prefix retained by one attempt.
 
@@ -755,7 +758,7 @@ def verify_attempt_stages(
                     raise VerificationError(
                         "attempt invocation receipt does not match its executed stage"
                     )
-                _verify_stage_invocation(
+                invocation_receipt = _verify_stage_invocation(
                     invocation_reference,
                     attempt=attempt,
                     run=run,
@@ -765,6 +768,10 @@ def verify_attempt_stages(
                     resolved_stage=resolved_spec,
                     fetcher=fetcher,
                 )
+                if context_versions is not None:
+                    context_versions[stage_reference.stage_id] = (
+                        invocation_receipt.context.schema_version
+                    )
 
                 completion = _executed_completion(resolved_spec)
                 source_location = completion.source.stored_at

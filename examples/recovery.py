@@ -3,26 +3,15 @@
 from examples.cpu_quickstart import fit, load_json, load_state, mse
 from viper import execution
 from viper.authoring import experiment, input, plan, replicate, stage, variant
-from viper.config import TrainConfig
 from viper.execution.errors import RunError
 from viper.metrics import min
 from viper.outputs import TrainOutputs, output
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
 from viper.runtime import LocalEnvSpec, observe_python_env
-from viper.stages import StageContext, train
-
-
-@train(config=TrainConfig)
-def fit_after_failure(context: StageContext[TrainConfig]) -> None:
-    """Simulate a transient first-attempt failure, then perform real training."""
-    if context.attempt_id == 1:
-        raise RuntimeError("Demonstration: first attempt is intentionally unavailable")
-    fit(context)
-
 
 training = stage(
-    fit_after_failure,
+    fit,
     stage_id="train",
     inputs=(input("dataset", path="examples/data/tiny.csv", data_role="training"),),
     outputs=TrainOutputs(
@@ -60,9 +49,9 @@ def main() -> None:
         env=environment,
     )
     try:
-        execution.run(draft)
+        execution.run(draft, timeout_seconds=0.001)
     except RunError:
-        # Retry the saved plan after the simulated first-attempt failure.
+        # Retry the identical computation after removing the worker deadline.
         plan_path = (
             root / f"experiments/recovery/runs/baseline/{draft.run_id}/spec.yaml"
         )

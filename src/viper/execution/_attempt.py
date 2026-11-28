@@ -556,6 +556,7 @@ def execute_attempt(
                             reproducibility=run.reproducibility,
                             metrics=metric_specs,
                             lockfile=resolved_lockfile,
+                            schema_version=2,
                         )
                         resolved_path = (
                             f"experiments/{run.experiment_id}/runs/{run.variant_id}/"

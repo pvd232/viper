@@ -24,9 +24,10 @@ validated `BuildConfig` as `context.config`.
 | `outputs` | Mapping from the names in the stage's output declaration to destination `Path` objects. VIPER creates the parent directories; your function writes the files. |
 | `metrics` | Mapping from each attached stage-recorded metric's `metric_id` to a `MetricHandle`. Call its `record()` method to compute and save a measurement. Metrics configured for recomputation run separately. |
 | `numpy_generators` | Mapping from generator names in the run's reproducibility settings to initialized NumPy generators. Use these generators for random sampling and checkpoint their state when saving training progress. |
-| `run_id` | Identifier of the run being executed. |
-| `attempt_id` | Attempt number within that run; retries receive a new attempt number. |
-| `stage_id` | Name assigned to this stage in the variant's `stages` tuple. |
+
+Run, attempt and stage identifiers belong to execution evidence, not the
+scientific context. Use declared config values when a setting must affect
+computation.
 
 The dictionary keys come from your declarations. In the build example below,
 an input named `source` supplies `context.inputs["source"]`, and
@@ -352,6 +353,11 @@ result is indexed. Existing specifications that record `reuse="never"` retain
 that policy. After saving a successful verified run, VIPER automatically
 adds its stages to the workspace catalog and retains earlier entries.
 A later run discovers an identical stage through that automatic registration.
+The v2 bound-computation digest describes the resolved scientific binding, not
+its stage name or storage address. The current catalog still requires a matching
+stage name for reuse so measurement ownership remains explicit. Older v1
+records can be inspected and verified, but are not automatically promoted to v2
+reuse candidates.
 Runs completed before automatic registration, imported runs, and a deleted
 catalog still need [a catalog refresh](catalog-knowledge-mcp.md#build-the-local-catalog).
 

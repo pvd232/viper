@@ -120,6 +120,11 @@ class _VerifiedRun(Protocol):
     @property
     def attempt_reuse(self) -> Mapping[int, Mapping[StageId, StageReuseReceipt]]: ...
 
+    @property
+    def attempt_context_versions(
+        self,
+    ) -> Mapping[int, Mapping[StageId, Literal[2, 3]]]: ...
+
 
 class ReuseFileIdentity(FileIdentity):
     """Identify one input file independently of its run-specific path."""
@@ -136,9 +141,9 @@ class ReuseInputIdentity(ProtocolModel):
 
 
 class StageReuseKey(ProtocolModel):
-    """Describe every recorded value allowed to affect a reusable stage."""
+    """Bind one versioned computation to its stage-scoped reuse selection."""
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 1
     stage_id: StageId
     stage_sha256: SHA256
     inputs: tuple[ReuseInputIdentity, ...]
@@ -237,16 +242,25 @@ def _canonical_sha256(value: BaseModel | dict[str, object]) -> SHA256:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _normalized_stage(stage: _ParameterizedStage) -> dict[str, object]:
-    """Remove run-specific paths and the permission flag from a stage spec."""
+def _normalized_stage(
+    stage: _ParameterizedStage, schema_version: Literal[1, 2] = 1
+) -> dict[str, object]:
+    """Normalize one stage according to its historical or current key version."""
     payload = stage.model_dump(mode="json")
     payload.pop("reuse", None)
     inputs = payload.get("inputs")
     if not isinstance(inputs, dict):
         raise ValueError("stage inputs are invalid")
-    payload["inputs"] = {
-        name: _normalized_input(reference) for name, reference in sorted(inputs.items())
-    }
+    if schema_version == 1:
+        payload["inputs"] = {
+            name: _normalized_input(reference)
+            for name, reference in sorted(inputs.items())
+        }
+    else:
+        # Bound input names, roles and file structure are recorded in key.inputs.
+        # Producer references and root admissibility are verified independently.
+        for field in ("inputs", "input_roots", "env"):
+            payload.pop(field, None)
     config_type = payload.get("config_type")
     if isinstance(config_type, dict) and config_type.get("definition_sha256"):
         config_type.pop("sha256", None)
@@ -257,11 +271,15 @@ def _normalized_stage(stage: _ParameterizedStage) -> dict[str, object]:
     for output in outputs.values():
         if not isinstance(output, dict) or not isinstance(output.get("path"), str):
             raise ValueError("stage output path is invalid")
-        path = output["path"]
-        marker = "/artifacts/"
-        if marker not in path:
-            raise ValueError("stage output path has no run-relative boundary")
-        output["path"] = f"artifacts/{path.split(marker, 1)[1]}"
+        if schema_version == 2:
+            # The named output and its author-selected relative path remain.
+            output.pop("path")
+        else:
+            path = output["path"]
+            marker = "/artifacts/"
+            if marker not in path:
+                raise ValueError("stage output path has no run-relative boundary")
+            output["path"] = f"artifacts/{path.split(marker, 1)[1]}"
     return payload
 
 
@@ -286,10 +304,15 @@ def _normalized_input(reference: object) -> dict[str, object]:
 def _normalized_environment(
     env: EnvSpec,
     lockfile: FileIdentity | None,
+    schema_version: Literal[1, 2] = 1,
 ) -> dict[str, object]:
     """Separate immutable lockfile content from its Git storage address."""
     payload = env.model_dump(mode="json")
-    if lockfile is not None:
+    if schema_version == 2:
+        if lockfile is None:
+            raise ValueError("bound computation requires verified lockfile identity")
+        payload["lockfile"] = {"sha256": lockfile.sha256, "bytes": lockfile.bytes}
+    elif lockfile is not None:
         payload["lockfile"] = lockfile.model_dump(mode="json")
     return payload
 
@@ -380,28 +403,52 @@ def build_stage_reuse_key(
     reproducibility: ReproducibilitySpec,
     metrics: Mapping[MetricId, MetricSpec],
     lockfile: FileIdentity | None = None,
+    schema_version: Literal[1, 2] = 1,
 ) -> StageReuseKey:
-    """Build the canonical key for one frozen stage and its selected inputs."""
+    """Build a historical v1 or current v2 key for one bound stage."""
+    if schema_version == 2:
+        names = tuple(item.input_name for item in inputs)
+        if len(set(names)) != len(names) or set(names) != set(stage.inputs):
+            raise ValueError("bound computation requires every declared input once")
     selected_metrics = tuple(metrics[metric_id] for metric_id in stage.metric_ids)
     return StageReuseKey(
+        schema_version=schema_version,
         stage_id=stage_id,
-        stage_sha256=stage_spec_sha256(stage),
+        stage_sha256=stage_spec_sha256(stage, schema_version=schema_version),
         inputs=tuple(sorted(inputs, key=lambda item: item.input_name)),
         seed=seed,
-        env_sha256=_canonical_sha256(_normalized_environment(env, lockfile)),
+        env_sha256=_canonical_sha256(
+            _normalized_environment(env, lockfile, schema_version)
+        ),
         reproducibility_sha256=_canonical_sha256(reproducibility),
         metric_sha256s=tuple(_canonical_sha256(metric) for metric in selected_metrics),
     )
 
 
-def stage_spec_sha256(stage: _ParameterizedStage) -> SHA256:
-    """Hash the normalized stage definition, including stored pointer identities."""
-    return _canonical_sha256(_normalized_stage(stage))
+def stage_spec_sha256(
+    stage: _ParameterizedStage, *, schema_version: Literal[1, 2] = 1
+) -> SHA256:
+    """Hash the stage definition under the specified key-version contract."""
+    return _canonical_sha256(_normalized_stage(stage, schema_version))
+
+
+def bound_computation_sha256(key: StageReuseKey) -> SHA256:
+    """Identify a v2 bound computation independently of its stage lookup scope."""
+    if key.schema_version != 2:
+        raise ValueError("legacy reuse keys are not bound computation identities")
+    return _canonical_sha256(key.model_dump(mode="json", exclude={"stage_id"}))
 
 
 def stage_reuse_key_sha256(key: StageReuseKey) -> SHA256:
-    """Return the catalog identity for one complete reuse key."""
-    return _canonical_sha256(key)
+    """Index a versioned computation within the admitted stage-name scope."""
+    if key.schema_version == 1:
+        return _canonical_sha256(key)
+    return _canonical_sha256(
+        {
+            "stage_id": key.stage_id,
+            "computation_sha256": bound_computation_sha256(key),
+        }
+    )
 
 
 def attempt_reuse_candidates(
@@ -460,6 +507,14 @@ def attempt_reuse_candidates(
                 reproducibility=verified.plan.run.reproducibility,
                 metrics=metrics,
                 lockfile=completion.env.lockfile,
+                schema_version=(
+                    2
+                    if verified.attempt_context_versions.get(attempt_id, {}).get(
+                        stage_id
+                    )
+                    == 3
+                    else 1
+                ),
             )
         candidates.append(
             StageReuseCandidate(
@@ -500,6 +555,7 @@ __all__ = [
     "StageReuseReceipt",
     "artifact_input_identity",
     "attempt_reuse_candidates",
+    "bound_computation_sha256",
     "build_stage_reuse_key",
     "catalog_reuse_candidates",
     "input_identity",

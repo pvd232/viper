@@ -61,9 +61,6 @@ def test_stage_context_keeps_live_values_outside_pydantic() -> None:
     """Carry paths and generator objects through the frozen runtime dataclass."""
     generator = np.random.Generator(np.random.PCG64(7))
     context = StageContext(
-        run_id="01JABCDEFGHJKMNPQRSTVWXYZ0",
-        attempt_id=1,
-        stage_id="train",
         config=ExampleTrainConfig(epochs=3),
         inputs=MappingProxyType({"dataset": Path("inputs/data.bin")}),
         outputs=MappingProxyType({"parameters": Path("artifacts/model.bin")}),
@@ -73,6 +70,9 @@ def test_stage_context_keeps_live_values_outside_pydantic() -> None:
 
     assert context.config.epochs == 3
     assert context.numpy_generators["augmentation"] is generator
+    assert not any(
+        hasattr(context, name) for name in ("run_id", "attempt_id", "stage_id")
+    )
 
 
 def test_stage_loader_requires_exact_decorated_top_level_callable(

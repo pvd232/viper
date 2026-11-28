@@ -834,6 +834,7 @@ def _rebuilt_reuse_key(
     stage_id: StageId,
     inputs: Sequence[ReuseInputIdentity],
     lockfile: FileIdentity | None,
+    schema_version: Literal[1, 2] = 1,
 ) -> StageReuseKey:
     """Rebuild one stage key from its verified plan values and input files."""
     stage = plan.stages.get(stage_id)
@@ -850,6 +851,7 @@ def _rebuilt_reuse_key(
             reproducibility=plan.run.reproducibility,
             metrics=metrics,
             lockfile=lockfile,
+            schema_version=schema_version,
         )
     except (KeyError, ValueError) as exc:
         raise VerificationError("stage reuse key cannot be rebuilt") from exc
@@ -914,11 +916,19 @@ def verify_stage_reuse(
     if isinstance(source_completion, ReusedStageCompletion):
         source_key = receipt.key if source_reuse is None else source_reuse.key
     elif isinstance(source_completion, ExecutedStageCompletion):
+        if receipt.key.schema_version == 2 and (
+            source.attempt_context_versions.get(source_attempt.attempt_id, {}).get(
+                receipt.stage_id
+            )
+            != 3
+        ):
+            raise VerificationError("v2 reuse requires an ID-independent invocation")
         source_key = _rebuilt_reuse_key(
             source.plan,
             receipt.stage_id,
             source_inputs,
             source_completion.env.lockfile,
+            receipt.key.schema_version,
         )
     else:
         source_key = _rebuilt_reuse_key(
@@ -926,6 +936,7 @@ def verify_stage_reuse(
             receipt.stage_id,
             source_inputs,
             None,
+            receipt.key.schema_version,
         )
     target_completion = getattr(target_result, "completion", None)
     target_lockfile = (
@@ -938,6 +949,7 @@ def verify_stage_reuse(
         receipt.stage_id,
         target_inputs,
         target_lockfile,
+        receipt.key.schema_version,
     )
     if target_result.spec != target_plan.stages.get(receipt.stage_id):
         raise VerificationError("reuse target result differs from its plan")
@@ -2094,6 +2106,7 @@ def _verify_run_result(
     successful_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
     attempt_stages: dict[int, dict[StageId, ResolvedBaseSpec]] = {}
     all_attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = {}
+    attempt_context_versions: dict[int, dict[StageId, Literal[2, 3]]] = {}
     stage_result_snapshots: set[tuple[str, ...]] = set()
     attempt_file_snapshots: set[tuple[str, ...]] = set()
 
@@ -2131,6 +2144,7 @@ def _verify_run_result(
     for attempt in attempts:
         complete = attempt.status == "succeeded"
         verify_attempt_journal(attempt, plan.run, fetcher=fetcher)
+        context_versions: dict[StageId, Literal[2, 3]] = {}
         verified_stages = verify_attempt_stages(
             attempt,
             plan.run,
@@ -2138,7 +2152,9 @@ def _verify_run_result(
             require_complete=complete,
             policy=policy,
             fetcher=fetcher,
+            context_versions=context_versions,
         )
+        attempt_context_versions[attempt.attempt_id] = context_versions
         stored_inputs = verify_stored_inputs(
             verified_stages,
             policy=policy,
@@ -2261,4 +2277,5 @@ def _verify_run_result(
         attempt_stages=attempt_stages,
         attempt_inputs=all_attempt_inputs,
         attempt_reuse=attempt_reuse,
+        attempt_context_versions=attempt_context_versions,
     )
