@@ -235,7 +235,7 @@ def metric(
         if mode == "stateless" and inspect.isclass(value):
             raise MetricError("stateless metrics must be functions")
         setattr(value, "__viper_metric__", definition)
-        return cast(DecoratedMetricT, value)
+        return value
 
     return decorate
 
