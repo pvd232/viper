@@ -660,6 +660,14 @@ class StorageRegistry:
                 ),
             )
 
+    def _proof_bytes(self, row: sqlite3.Row, label: str) -> bytes:
+        """Read confined proof bytes and compare the saved registry digest."""
+        path = resolve_path(self.repository_root, row["proof_path"], operation="read")
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != row["proof_sha256"]:
+            raise StorageRegistryError(f"saved {label} proof changed")
+        return raw
+
     def backings(
         self,
         source: StageResultSnapshotRef | GitSource,
@@ -692,12 +700,7 @@ class StorageRegistry:
                 ).fetchall()
         copies = []
         for row in rows:
-            path = resolve_path(
-                self.repository_root, row["proof_path"], operation="read"
-            )
-            raw = path.read_bytes()
-            if hashlib.sha256(raw).hexdigest() != row["proof_sha256"]:
-                raise StorageRegistryError("saved cloud proof changed")
+            raw = self._proof_bytes(row, "cloud")
             copy = validate_snapshot_copy(
                 SnapshotCopy.model_validate(parse_yaml_bytes(raw))
             )
@@ -786,46 +789,37 @@ class StorageRegistry:
         )
         key = document_digest(base)
         relative = f"{self.store}/proofs/files/{key}.json"
-        proof = resolve_path(self.repository_root, relative, operation="write")
-        raw = canonical_json_bytes(base)
-        write_synchronized(proof, raw)
-        with self._transaction(write=True) as cnx:
-            cnx.execute(
-                "INSERT OR IGNORE INTO payloads VALUES (?, ?)",
-                (base.sha256, base.bytes),
-            )
-            cnx.execute(
-                "INSERT OR IGNORE INTO verified_files VALUES (?, ?, ?, ?, ?)",
-                (
-                    key,
-                    base.sha256,
-                    base.bytes,
-                    relative,
-                    hashlib.sha256(raw).hexdigest(),
-                ),
-            )
+        self._register_file_proof(base, key, relative, canonical_json_bytes(base))
 
     def register_git_file(self, proof: GitFileProof, raw: bytes) -> None:
         """Retain Git address membership only after its objects and bytes verify."""
         verify_git_file_proof(proof, raw)
-        reference = proof.reference
-        coordinate = document_digest(reference.stored_at)
-        key = f"git:{coordinate}"
-        relative = f"{self.store}/proofs/git/{coordinate}.json"
+        coordinate = document_digest(proof.reference.stored_at)
+        self._register_file_proof(
+            proof.reference,
+            f"git:{coordinate}",
+            f"{self.store}/proofs/git/{coordinate}.json",
+            canonical_json_bytes(proof),
+        )
+
+    def _register_file_proof(
+        self, reference: ResolvedFileRef, key: str, relative: RelPath, raw: bytes
+    ) -> None:
+        """Persist checked proof bytes before indexing their exact identity."""
         path = resolve_path(self.repository_root, relative, operation="write")
-        encoded = canonical_json_bytes(proof)
-        write_synchronized(path, encoded)
+        write_synchronized(path, raw)
         with self._transaction(write=True) as cnx:
-            previous = cnx.execute(
-                "SELECT sha256, bytes FROM verified_files WHERE key = ?", (key,)
-            ).fetchone()
-            if previous is not None and tuple(previous) != (
-                reference.sha256,
-                reference.bytes,
-            ):
-                raise StorageRegistryError(
-                    "Git address has conflicting file identities"
-                )
+            if key.startswith("git:"):
+                previous = cnx.execute(
+                    "SELECT sha256, bytes FROM verified_files WHERE key = ?", (key,)
+                ).fetchone()
+                if previous is not None and tuple(previous) != (
+                    reference.sha256,
+                    reference.bytes,
+                ):
+                    raise StorageRegistryError(
+                        "Git address has conflicting file identities"
+                    )
             cnx.execute(
                 "INSERT OR IGNORE INTO payloads VALUES (?, ?)",
                 (reference.sha256, reference.bytes),
@@ -837,7 +831,7 @@ class StorageRegistry:
                     reference.sha256,
                     reference.bytes,
                     relative,
-                    hashlib.sha256(encoded).hexdigest(),
+                    hashlib.sha256(raw).hexdigest(),
                 ),
             )
 
@@ -865,10 +859,7 @@ class StorageRegistry:
             ).fetchone()
         if row is None:
             return None
-        path = resolve_path(self.repository_root, row["proof_path"], operation="read")
-        raw = path.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != row["proof_sha256"]:
-            raise StorageRegistryError("saved Git file proof changed")
+        raw = self._proof_bytes(row, "Git file")
         proof = GitFileProof.model_validate_json(raw)
         if (
             f"git:{document_digest(proof.reference.stored_at)}" != key
@@ -899,12 +890,7 @@ class StorageRegistry:
             ).fetchall()
         result = []
         for row in rows:
-            proof = resolve_path(
-                self.repository_root, row["proof_path"], operation="read"
-            )
-            raw = proof.read_bytes()
-            if hashlib.sha256(raw).hexdigest() != row["proof_sha256"]:
-                raise StorageRegistryError("saved cloud file proof changed")
+            raw = self._proof_bytes(row, "cloud file")
             reference = ResolvedFileRef.model_validate(parse_yaml_bytes(raw))
             if (
                 reference.sha256 != identity.sha256

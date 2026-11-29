@@ -44,6 +44,7 @@ from .references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from .repository import PathError, resolve_path
 from .runs import RunAttempt, RunResult
@@ -67,13 +68,6 @@ class RunFileEviction(ProtocolModel):
     )
     attempt_workspace_bytes_released: int = Field(
         ge=0, description="Removed managed bytes inside the selected attempt workspace."
-    )
-
-
-def _snapshot(reference: ResolvedFileRef) -> StageResultSnapshotRef | GitSource:
-    """Derive the containing snapshot from the file reference."""
-    return TypeAdapter(StageResultSnapshotRef | GitSource).validate_python(
-        reference.stored_at.model_dump(exclude={"path"})
     )
 
 
@@ -102,10 +96,7 @@ def _completed(
         return False
     except PublicationError as error:
         raise RunFileEvictionError("final publication receipt is invalid") from error
-    if any(
-        getattr(receipt, name) != getattr(operation, name)
-        for name in ("operation_id", "targets", "science_succeeded", "used")
-    ):
+    if not operation.matches_receipt(receipt):
         raise RunFileEvictionError("final receipt differs from the closed operation")
     if sorted(document_digest(copy) for copy in receipt.copies) != sorted(
         document_digest(copy) for copy in copies
@@ -122,14 +113,10 @@ def _backed(
     copies: tuple[SnapshotCopy, ...],
 ) -> bool:
     """Find verified cloud bytes with the requested size and hash."""
-    source = _snapshot(reference)
+    source = snapshot_for(reference.stored_at)
     if not isinstance(source, GitSource):
         record = storage.registry.snapshot(source)
-        member = SnapshotFileRef(
-            path=reference.stored_at.path,
-            bytes=reference.bytes,
-            sha256=reference.sha256,
-        )
+        member = reference.snapshot_member()
         if (record is None and source.kind == "local") or (
             record is not None and member not in record.inventory.source_files
         ):
@@ -301,11 +288,7 @@ def _cleanup(
         elif result:
             removed.append(
                 (
-                    SnapshotFileRef(
-                        path=reference.stored_at.path,
-                        sha256=reference.sha256,
-                        bytes=reference.bytes,
-                    ),
+                    reference.snapshot_member(),
                     location,
                 )
             )
@@ -331,7 +314,7 @@ def _ensure_backing(storage: LocalArtifactStore, reference: ResolvedFileRef) -> 
     """Reuse saved proof or verify an existing cloud snapshot for manual cleanup."""
     if _backed(storage, reference, ()):
         return
-    source = _snapshot(reference)
+    source = snapshot_for(reference.stored_at)
     if isinstance(source, GitSource) or source.kind == "local":
         raise RunFileEvictionError("selected run file has no verified cloud copy")
     cloud = ViperCloud.for_snapshot(storage.repository_root, source)

@@ -16,7 +16,7 @@ from threading import RLock
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import Field, TypeAdapter
+from pydantic import Field
 
 import viper._subprocess as subprocess
 
@@ -43,6 +43,7 @@ from .references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from .repository import resolve_path
 from .serialization import (
@@ -53,7 +54,6 @@ from .serialization import (
     write_synchronized,
 )
 
-_SOURCE = TypeAdapter(StageResultSnapshotRef | GitSource)
 _CURRENT: ContextVar[PublicationSession | None] = ContextVar(
     "viper_publication_session", default=None
 )
@@ -105,6 +105,15 @@ class Operation(ProtocolModel):
     final_ready_at: float = 0.0
     error: str | None = None
     cleanup_complete: bool = False
+
+    def matches_receipt(self, receipt: PublicationReceipt) -> bool:
+        """Check the receipt's binding to this observed operation."""
+        return (
+            receipt.operation_id == self.operation_id
+            and receipt.targets == self.targets
+            and receipt.science_succeeded == self.science_succeeded
+            and receipt.used == self.used
+        )
 
 
 class PublicationJob(ProtocolModel):
@@ -509,9 +518,7 @@ class PublicationSession:
             if identity in seen:
                 continue
             seen.add(identity)
-            source = _SOURCE.validate_python(
-                reference.stored_at.model_dump(exclude={"path"})
-            )
+            source = snapshot_for(reference.stored_at)
             if registry.backings(source, identity=reference) or registry.file_backings(
                 reference
             ):
@@ -695,9 +702,8 @@ def build_receipt(
     }
     file_copies: dict[str, ResolvedFileRef] = {}
     for reference in operation.used:
-        source = _SOURCE.validate_python(
-            reference.stored_at.model_dump(exclude={"path"})
-        )
+        source = snapshot_for(reference.stored_at)
+        member = reference.snapshot_member()
         key = document_digest(source)
         if key not in inventories:
             record = registry.snapshot(source)
@@ -708,11 +714,6 @@ def build_receipt(
                 reference.stored_at, (GitFileRef, GcsFileRef, HuggingFaceFileRef)
             ):
                 raise PublicationError("used snapshot inventory is unavailable")
-        member = SnapshotFileRef(
-            path=reference.stored_at.path,
-            sha256=reference.sha256,
-            bytes=reference.bytes,
-        )
         if key in members and member not in members[key]:
             raise PublicationError(
                 "used reference differs from its immutable inventory"
@@ -756,15 +757,9 @@ def _validate_receipt_members(receipt: PublicationReceipt) -> None:
         for copy in receipt.copies
     )
     for reference in receipt.used:
-        source = _SOURCE.validate_python(
-            reference.stored_at.model_dump(exclude={"path"})
-        )
+        source = snapshot_for(reference.stored_at)
+        member = reference.snapshot_member()
         inventory = inventories.get(document_digest(source))
-        member = SnapshotFileRef(
-            path=reference.stored_at.path,
-            sha256=reference.sha256,
-            bytes=reference.bytes,
-        )
         if inventory is None:
             if isinstance(
                 reference.stored_at, (GitFileRef, GcsFileRef, HuggingFaceFileRef)
@@ -775,6 +770,24 @@ def _validate_receipt_members(receipt: PublicationReceipt) -> None:
             raise PublicationError("receipt is missing a used snapshot member")
 
 
+def _verify_copy_targets(
+    copies: tuple[SnapshotCopy, ...],
+    targets: tuple[PublicationTarget, ...],
+    subject: str,
+) -> None:
+    """Require an exact one-to-one match between verified copies and destinations."""
+    remaining = list(targets)
+    for copy in copies:
+        for target in remaining:
+            if copy_matches_target(copy, target):
+                remaining.remove(target)
+                break
+        else:
+            raise PublicationError(f"{subject} was published to a different target")
+    if remaining:
+        raise PublicationError(f"{subject} publication is missing a target")
+
+
 def read_publication_receipt(path: Path) -> PublicationReceipt:
     """Validate the immutable local receipt and every final cloud proof."""
     path = path.absolute()
@@ -783,12 +796,7 @@ def read_publication_receipt(path: Path) -> PublicationReceipt:
         raise PublicationError("publication has not completed")
     raw = publication_member_path(path, "receipt.json").read_bytes()
     receipt = PublicationReceipt.model_validate(parse_yaml_bytes(raw))
-    if (
-        receipt.operation_id != operation.operation_id
-        or receipt.targets != operation.targets
-        or receipt.science_succeeded != operation.science_succeeded
-        or receipt.used != operation.used
-    ):
+    if not operation.matches_receipt(receipt):
         raise PublicationError("receipt differs from the closed operation")
     _validate_receipt_members(receipt)
     recorded = {document_digest(copy) for copy in receipt.copies}
@@ -804,18 +812,9 @@ def read_publication_receipt(path: Path) -> PublicationReceipt:
             )
         ):
             raise PublicationError("receipt publication is incomplete")
-        remaining = list(operation.targets)
-        for copy in job.copies:
-            if document_digest(copy) not in recorded:
-                raise PublicationError("receipt is missing a completed publication")
-            for target in remaining:
-                if copy_matches_target(copy, target):
-                    remaining.remove(target)
-                    break
-            else:
-                raise PublicationError("snapshot was published to a different target")
-        if remaining:
-            raise PublicationError("snapshot publication is missing a target")
+        if any(document_digest(copy) not in recorded for copy in job.copies):
+            raise PublicationError("receipt is missing a completed publication")
+        _verify_copy_targets(job.copies, operation.targets, "snapshot")
     member = SnapshotFileRef(
         path=path.with_name("receipt.json")
         .relative_to(operation.repository_root)
@@ -823,18 +822,10 @@ def read_publication_receipt(path: Path) -> PublicationReceipt:
         bytes=len(raw),
         sha256=hashlib.sha256(raw).hexdigest(),
     )
-    remaining = list(operation.targets)
     for copy in operation.final_receipts:
         if copy.source_files != (member,) or copy.expected.files != (member,):
             raise PublicationError("final proof contains different receipt bytes")
-        for target in remaining:
-            if copy_matches_target(copy, target):
-                remaining.remove(target)
-                break
-        else:
-            raise PublicationError("final proof was published to another target")
-    if remaining:
-        raise PublicationError("final receipt publication is missing a target")
+    _verify_copy_targets(operation.final_receipts, operation.targets, "final receipt")
     return receipt
 
 

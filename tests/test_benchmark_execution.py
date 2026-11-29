@@ -301,8 +301,8 @@ def test_benchmark_reuses_verified_execution(
     run_git(tmp_path, "remote", "add", "origin", str(SOURCE_REPOSITORY))
     monkeypatch.setitem(
         benchmark.__globals__,
-        "resolve_run_reference",
-        lambda root, path, *, fetcher=None: fixture.run,
+        "read_local_run_terminal",
+        lambda root, path, *, fetcher=None: (fixture.run, candidate),
     )
 
     enroll = Mock(return_value=())

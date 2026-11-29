@@ -17,6 +17,7 @@ from viper._config.validation import (
     verify_config_type_bytes,
 )
 from viper.config import ConfigTypeRef
+from viper.execution._stage import StageProcessInterrupted
 from viper.inputs import StoredInputRef
 from viper.keys import Train as TrainKeys
 from viper.metrics import MetricObjectiveSpec
@@ -305,3 +306,21 @@ def test_stage_config_validation_runs_in_a_worker(tmp_path: Path) -> None:
             stage_path,
             stage_identity=FileIdentity.from_bytes(stage_path.read_bytes()),
         )
+
+
+@pytest.mark.parametrize("status", ["cancelled", "preempted"])
+def test_stage_config_validation_propagates_interruption(tmp_path, monkeypatch, status):
+    """Do not convert an attempt interruption into invalid config evidence."""
+    interruption = StageProcessInterrupted(status)
+
+    def interrupt(*args, **kwargs):
+        raise interruption
+
+    monkeypatch.setattr("viper._config.validation.execute_worker", interrupt)
+    with pytest.raises(StageProcessInterrupted) as caught:
+        validate_stage_config(
+            tmp_path,
+            tmp_path / "stage.yaml",
+            stage_identity=FileIdentity.from_bytes(b""),
+        )
+    assert caught.value is interruption

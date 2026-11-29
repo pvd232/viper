@@ -937,13 +937,10 @@ def interrupted_metric_stage(
 
 def attempt_snapshot_footprint(
     attempt: RunAttempt,
-) -> tuple[set[tuple[str, ...]], set[tuple[str, ...]]]:
+) -> tuple[set[StageResultSnapshotRef], set[StageResultSnapshotRef]]:
     """Return distinct stage-result and attempt-file snapshot identities."""
     return (
-        {
-            storage.snapshot_identity(stage.snapshot)
-            for stage in attempt.resolved_stages
-        },
+        {stage.snapshot for stage in attempt.resolved_stages},
         {
             identity
             for reference in (

@@ -95,7 +95,7 @@ def test_repeated_output_detaches_readonly_snapshot_inode(tmp_path: Path) -> Non
         }
     )
     resolved = _resolved_output_paths(
-        tmp_path, {"model": declaration}, output_root=tmp_path / "outputs"
+        tmp_path, {"model": f"outputs/model/{declaration.relative_path}"}
     )
     assert resolved["model"].read_bytes() == b"original measurement"
     output_path.write_bytes(b"new measurement")
@@ -136,7 +136,7 @@ def test_output_preparation_rejects_symlinks_without_touching_store(
     )
     with pytest.raises(StageExecutionError, match="symlink"):
         _resolved_output_paths(
-            tmp_path, {"model": declaration}, output_root=tmp_path / "outputs"
+            tmp_path, {"model": f"outputs/model/{declaration.relative_path}"}
         )
     assert stored.read_bytes() == b"immutable result"
     assert stored.stat().st_ino == inode

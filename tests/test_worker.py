@@ -7,10 +7,17 @@ from pathlib import Path
 
 import pytest
 
+from viper._source import RunFetcher
 from viper._workers.objects import LiveOutputObjects, local_object
 from viper.artifacts import FileObject
+from viper.execution._recovery import (
+    read_abandoned_attempts,
+    reconcile_abandoned_attempts,
+)
 from viper.journal import DurableJournal, JournalEntry
+from viper.references import GitFileRef, RunPlanRef
 from viper.reuse import input_identity
+from viper.storage import LocalArtifactStore, LocalStorageDestination
 from viper.worker import (
     ExecutionPolicy,
     WorkerError,
@@ -276,3 +283,48 @@ def test_bundle_identity_preserves_members_not_single_file_names(
     renamed = first.rename(tmp_path / "other.bin")
     assert before == input_identity("data", "training", renamed)
     assert original_tree != input_identity("data", "training", tmp_path)
+
+
+@pytest.mark.parametrize("change", ["journal", "terminal"])
+def test_abandoned_allocation_rejects_changed_evidence(
+    tmp_path: Path, change: str
+) -> None:
+    """Recovery may not replace evidence that appeared after plan selection."""
+    run_id = "01JABCDEFGHJKMNPQRSTVWXYZ"
+    run_root = f"experiments/demo/runs/baseline/{run_id}"
+    workspace_root = tmp_path / ".viper/workspaces"
+    repository = "https://github.com/example/project"
+    plan = RunPlanRef(
+        sha256="a" * 64,
+        bytes=1,
+        stored_at=GitFileRef(
+            repository=repository, commit="b" * 40, path=f"{run_root}/spec.yaml"
+        ),
+    )
+    with RunWorkspaceLock.for_run(workspace_root, run_id):
+        workspace = AttemptWorkspace.create(workspace_root, run_id, 1)
+        journal = DurableJournal(workspace.control / "journal.jsonl")
+        journal.append(
+            "allocated",
+            "allocate",
+            recorded_at=datetime.now(UTC),
+            details={"purpose": "run", "plan": plan.model_dump(mode="json")},
+        )
+        with RunFetcher(tmp_path, LocalArtifactStore(tmp_path), repository) as fetcher:
+            abandoned = read_abandoned_attempts({1: workspace.root}, {}, fetcher)
+        terminal = tmp_path / run_root / "attempts/1/resolved.yaml"
+        if change == "journal":
+            journal.append(
+                "preflighting", "new evidence", recorded_at=datetime.now(UTC)
+            )
+        else:
+            terminal.parent.mkdir(parents=True)
+            terminal.write_bytes(b"new terminal evidence")
+        raw = journal.path.read_bytes()
+        with pytest.raises(WorkspaceError, match="evidence changed|appeared"):
+            reconcile_abandoned_attempts(
+                tmp_path, run_root, LocalStorageDestination(), plan, abandoned
+            )
+        assert journal.path.read_bytes() == raw
+        if change == "terminal":
+            assert terminal.read_bytes() == b"new terminal evidence"

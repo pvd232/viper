@@ -193,7 +193,7 @@ tests = [
 ]
 
 [[declarations]]
-id = "src/viper/_workers/stages.py:load_stage_callable"
+id = "src/viper/_workers/stages.py:validate_stage_definition"
 fallback_domain = "domain_execution"
 tests = [
   "tests/test_run_execution.py::test_two_stage_local_run_writes_and_verifies_terminal_result",

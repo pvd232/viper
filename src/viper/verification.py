@@ -90,6 +90,7 @@ from .references import (
     RunResultRef,
     SnapshotFileRef,
     StageResultRef,
+    StageResultSnapshotRef,
     storage_file,
 )
 from .reuse import (
@@ -2060,8 +2061,8 @@ def _verify_run_result(
     successful_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
     attempt_stages: dict[int, dict[StageId, StageResult]] = {}
     all_attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = {}
-    stage_result_snapshots: set[tuple[str, ...]] = set()
-    attempt_file_snapshots: set[tuple[str, ...]] = set()
+    stage_result_snapshots: set[StageResultSnapshotRef] = set()
+    attempt_file_snapshots: set[StageResultSnapshotRef] = set()
 
     for attempt in attempts:
         current_stage_result_snapshots, current_attempt_file_snapshots = (

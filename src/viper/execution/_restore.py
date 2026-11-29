@@ -7,14 +7,14 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict
 from yaml import YAMLError
 
 from .._schema import RelPath, repo_file_paths_overlap
 from .._source import RunFetcher
 from .._storage_registry import StorageRegistryError
 from .._verification.attempt import verify_stage_application
-from .._verification.paths import run_root
+from .._verification.paths import benchmark_mirror_path, run_root
 from .._verification.storage import read_resolved_file
 from ..artifacts import artifact_members
 from ..benchmark import BenchmarkResult
@@ -28,8 +28,8 @@ from ..references import (
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     RunResultRef,
-    StageResultSnapshotRef,
     resolve_snapshot_file_ref,
+    snapshot_for,
     snapshot_location,
 )
 from ..repository import PathError, RootError, read_source, resolve_path
@@ -140,9 +140,10 @@ def _terminal_reference(
         member.sha256,
     ):
         raise RestoreError("stored terminal reference differs from terminal identity")
-    source = TypeAdapter(StageResultSnapshotRef).validate_python(
-        reference.stored_at.model_dump(exclude={"path"})
-    )
+    location = reference.stored_at
+    if not isinstance(location, (GcsFileRef, HuggingFaceFileRef, LocalFileRef)):
+        raise RestoreError("stored terminal reference differs from terminal identity")
+    source = snapshot_for(location)
     record = fetcher.store.registry.snapshot(source)
     if record is None or record.inventory.source_files != (member,):
         raise RestoreError("terminal reference has no exact registered inventory")
@@ -228,15 +229,8 @@ def read_local_benchmark_terminal(
         if result.run.stored_at.path != f"{relative}/resolved.yaml":
             raise RestoreError("benchmark candidate path is not canonical")
         canonical = root / relative / "benchmark.result.yaml"
-        mirror = (
-            root
-            / "benchmarks"
-            / str(plan.benchmark_id)
-            / "runs"
-            / plan.experiment_id
-            / plan.variant_id
-            / plan.run_id
-            / "benchmark.result.yaml"
+        mirror = root / benchmark_mirror_path(
+            str(plan.benchmark_id), plan.experiment_id, plan.variant_id, plan.run_id
         )
         if plan.benchmark_id is None or selected not in (canonical, mirror):
             raise RestoreError("benchmark result path is not canonical")

@@ -14,6 +14,7 @@ from typing import Literal
 from .._graph import enroll_plan_inputs, register_stage_artifacts
 from .._offload import PublicationSession
 from .._source import RunFetcher, resolve_git_file
+from .._verification.paths import run_root as canonical_run_root
 from .._verification.paths import stage_invocation_path
 from ..artifacts import artifact_members
 from ..catalog import Catalog, CatalogRunSource
@@ -23,7 +24,6 @@ from ..evidence import (
     VerifiedRunResult,
     attempt_reuse_candidates,
     build_stage_reuse_key,
-    catalog_reuse_candidates,
 )
 from ..experiments import ExperimentSpec
 from ..http import HttpRetrievalError, ResolvedHttpRetrieval
@@ -111,14 +111,14 @@ from ._publication import (
     publish_terminal_result,
     write_attempt_document,
 )
-from ._recovery import abandoned_plan_reference, reconcile_abandoned_attempts
+from ._recovery import read_abandoned_attempts, reconcile_abandoned_attempts
 from ._resolution import (
     resolve_download_stage,
     resolve_env,
     resolve_runner_env,
     resolve_stage,
 )
-from ._restore import resolve_run_reference
+from ._restore import read_local_run_terminal
 from ._reuse import reuse_stage
 from ._stage import (
     StageExecutionError,
@@ -136,13 +136,7 @@ def _index_completed_run(
 ) -> None:
     """Index reusable stages after closure while preserving the saved run."""
     try:
-        Catalog(root).register_run(
-            CatalogRunSource(
-                reference=reference,
-                verified=verified,
-                reuse_candidates=catalog_reuse_candidates(reference, verified),
-            )
-        )
+        Catalog(root).register_run(CatalogRunSource.from_verified(reference, verified))
     except (Exception, KeyboardInterrupt) as exc:
         # The saved run is authoritative; a derived-index failure must never
         # invalidate completed measurements or require another worker execution.
@@ -198,14 +192,15 @@ def _allocate_attempt(
     previous_run = None
     previous_reference = None
     verified_previous = None
+    abandoned = None
     if terminal_path.is_file():
         try:
-            previous_run = RunResult.model_validate(
-                parse_yaml_bytes(terminal_path.read_bytes())
+            previous_reference, previous_run = read_local_run_terminal(
+                root, terminal_path, fetcher=fetcher
             )
-        except (OSError, ValueError) as error:
+        except (RestoreError, OSError, ValueError) as error:
             raise RunAdmissionError(
-                "prior terminal record is unreadable",
+                f"prior attempt history failed verification: {error}",
                 reason="corrupt_history",
                 run_id=run.run_id,
             ) from error
@@ -231,7 +226,11 @@ def _allocate_attempt(
                 run_id=run.run_id,
             )
         try:
-            plan = abandoned_plan_reference(workspaces, evidence, fetcher)
+            abandoned = read_abandoned_attempts(workspaces, evidence, fetcher)
+            plans = {item.plan for item in abandoned}
+            if len(plans) > 1:
+                raise WorkspaceError("abandoned attempts reference different plans")
+            plan = next(iter(plans), None)
         except (WorkspaceError, VerificationError, OSError, ValueError) as error:
             raise RunAdmissionError(
                 "abandoned attempt plan cannot be established",
@@ -264,20 +263,10 @@ def _allocate_attempt(
                 run_id=run.run_id,
             )
         try:
-            previous_reference = resolve_run_reference(
-                root, terminal_path, fetcher=fetcher
-            )
-            if (
-                RunResult.model_validate(
-                    parse_yaml_bytes(fetcher.read(previous_reference))
-                )
-                != previous_run
-            ):
-                raise VerificationError("terminal reference differs from saved history")
             verified_previous = verify_run_result(
                 previous_run, policy=policy, fetcher=fetcher
             )
-        except (RestoreError, VerificationError, OSError, ValueError) as error:
+        except (VerificationError, OSError, ValueError) as error:
             raise RunAdmissionError(
                 f"prior attempt history failed verification: {error}",
                 reason="corrupt_history",
@@ -287,8 +276,10 @@ def _allocate_attempt(
     known = () if verified_previous is None else verified_previous.attempts
     previous_refs = () if previous_run is None else previous_run.attempts
     try:
+        if abandoned is None:
+            abandoned = read_abandoned_attempts(workspaces, evidence, fetcher, known)
         recovered = reconcile_abandoned_attempts(
-            root, run_root, destination, plan, fetcher, workspaces, evidence, known
+            root, run_root, destination, plan, abandoned
         )
         if recovered:
             previous_refs += tuple(reference for _, reference in recovered)
@@ -396,7 +387,7 @@ def execute_attempt(
             root, run.run_id, load_storage_settings(root).destination
         )
         snapshot_publisher = create_snapshot_publisher(root, destination)
-        run_root = f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}"
+        run_root = canonical_run_root(run)
         owns_signals = current_thread() is main_thread()
         previous_sigint = signal.getsignal(signal.SIGINT)
         previous_sigterm = signal.getsignal(signal.SIGTERM)

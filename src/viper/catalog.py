@@ -38,11 +38,11 @@ from .evidence import (
 from .ids import ExperimentId, MetricId, ReplicateId, RunId, StageId, VariantId
 from .inspection import RunLineage, lineage
 from .knowledge import (
+    ASSIGNMENT_TYPES,
     AssertionQuery,
     AssignmentQuery,
     CatalogKnowledgeRecord,
     CatalogPrimitive,
-    DeclaredPrimitiveAssignment,
     DiagnosticQuery,
     DiagnosticSignature,
     EffectEstimate,
@@ -50,7 +50,6 @@ from .knowledge import (
     ImpactAssessment,
     ImpactPolicy,
     ImpactQuery,
-    InferredPrimitiveAssignment,
     JournalAssertion,
     KnowledgeManifest,
     KnowledgePage,
@@ -1388,11 +1387,6 @@ class KnowledgeCatalog:
     ) -> set[str]:
         """Resolve primitive IDs named by one modulation's assignments."""
         identifiers: set[str] = set()
-        assignment_types = (
-            DeclaredPrimitiveAssignment,
-            InferredPrimitiveAssignment,
-            ReviewedPrimitiveAssignment,
-        )
         for change in modulation.changes:
             for reference in (
                 change.baseline_assignment,
@@ -1401,7 +1395,7 @@ class KnowledgeCatalog:
                 if reference is None:
                     continue
                 assignment = cls._value(index, reference)
-                if not isinstance(assignment, assignment_types):
+                if not isinstance(assignment, ASSIGNMENT_TYPES):
                     raise ValueError("modulation reference is not an assignment")
                 identifiers.add(str(assignment.primitive.primitive_id))
         return identifiers
@@ -1459,15 +1453,10 @@ class KnowledgeCatalog:
 
     def assignments(self, query: AssignmentQuery = AssignmentQuery()) -> KnowledgePage:
         """Return primitive assignments matching exact provenance fields."""
-        assignment_types = (
-            DeclaredPrimitiveAssignment,
-            InferredPrimitiveAssignment,
-            ReviewedPrimitiveAssignment,
-        )
         values = tuple(
             item
             for item in self._records()
-            if isinstance(item.record.value, assignment_types)
+            if isinstance(item.record.value, ASSIGNMENT_TYPES)
             and (not query.origins or item.record.value.origin in query.origins)
             and (
                 not query.primitive_ids
@@ -1639,11 +1628,7 @@ class KnowledgeCatalog:
                 assignment = self._value(index, evidence.reference)
                 if isinstance(
                     assignment,
-                    (
-                        DeclaredPrimitiveAssignment,
-                        InferredPrimitiveAssignment,
-                        ReviewedPrimitiveAssignment,
-                    ),
+                    ASSIGNMENT_TYPES,
                 ):
                     identifiers.add(str(assignment.primitive.primitive_id))
             return identifiers
@@ -1722,11 +1707,7 @@ class KnowledgeCatalog:
             if query.primitive_ids and not (
                 isinstance(
                     source_value,
-                    (
-                        DeclaredPrimitiveAssignment,
-                        InferredPrimitiveAssignment,
-                        ReviewedPrimitiveAssignment,
-                    ),
+                    ASSIGNMENT_TYPES,
                 )
                 and source_value.primitive.primitive_id in query.primitive_ids
             ):

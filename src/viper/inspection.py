@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
@@ -17,8 +16,9 @@ from .inputs import ExternalInputRef, FutureInputRef, StoredInputRef, pointer_pa
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
 from .reuse import StageReuseReceipt, stage_reuse_key_sha256
 from .runs import RunPlan
-from .serialization import load_stage_document, parse_yaml_bytes
+from .serialization import parse_yaml_bytes
 from .stages import ComputationApplication
+from .workspace import WorkspaceError, checked_stage_document
 
 
 class InspectionError(RuntimeError):
@@ -134,18 +134,11 @@ def _load_plan(
     stages: dict[str, Any] = {}
     for reference in run.stages:
         stage_path = repository_root / reference.spec
-        raw = stage_path.read_bytes()
-        if len(raw) != reference.bytes:
-            raise InspectionError(
-                f"stage {reference.stage_id!r} byte count differs from RunPlan"
-            )
-        if hashlib.sha256(raw).hexdigest() != reference.sha256:
-            raise InspectionError(
-                f"stage {reference.stage_id!r} digest differs from RunPlan"
-            )
-        stages[str(reference.stage_id)] = load_stage_document(
-            parse_yaml_bytes(raw)
-        ).model_dump(mode="json")
+        try:
+            stage = checked_stage_document(reference, stage_path.read_bytes())
+        except WorkspaceError as exc:
+            raise InspectionError(f"stage {reference.stage_id!r}: {exc}") from exc
+        stages[str(reference.stage_id)] = stage.model_dump(mode="json")
     document = {
         "run": run.model_dump(mode="json"),
         "stage_specs": stages,
@@ -173,6 +166,32 @@ def _flatten(value: Any, path: str = "") -> dict[str, Any]:
     return {path: value}
 
 
+_Change = TypeVar("_Change", PlanChange, RunChange)
+
+
+def _compare_leaves(
+    left_document: dict[str, Any],
+    right_document: dict[str, Any],
+    change: type[_Change],
+) -> tuple[_Change, ...]:
+    """Compare the flattened documents in stable path order."""
+    left = _flatten(left_document)
+    right = _flatten(right_document)
+    changes: list[_Change] = []
+    for path in sorted(left.keys() | right.keys()):
+        left_value = left.get(path, _MISSING)
+        right_value = right.get(path, _MISSING)
+        if left_value is _MISSING:
+            changes.append(change(path=path, kind="added", right=right_value))
+        elif right_value is _MISSING:
+            changes.append(change(path=path, kind="removed", left=left_value))
+        elif left_value != right_value:
+            changes.append(
+                change(path=path, kind="changed", left=left_value, right=right_value)
+            )
+    return tuple(changes)
+
+
 def plan_diff(
     left_repository_root: Path,
     left_run_spec: Path,
@@ -182,30 +201,12 @@ def plan_diff(
     """Compare two complete frozen plans and return every changed JSON leaf."""
     left_run, left_document = _load_plan(left_repository_root, left_run_spec)
     right_run, right_document = _load_plan(right_repository_root, right_run_spec)
-    left = _flatten(left_document)
-    right = _flatten(right_document)
-    changes: list[PlanChange] = []
-    for path in sorted(left.keys() | right.keys()):
-        left_value = left.get(path, _MISSING)
-        right_value = right.get(path, _MISSING)
-        if left_value is _MISSING:
-            changes.append(PlanChange(path=path, kind="added", right=right_value))
-        elif right_value is _MISSING:
-            changes.append(PlanChange(path=path, kind="removed", left=left_value))
-        elif left_value != right_value:
-            changes.append(
-                PlanChange(
-                    path=path,
-                    kind="changed",
-                    left=left_value,
-                    right=right_value,
-                )
-            )
+    changes = _compare_leaves(left_document, right_document, PlanChange)
     return PlanDiff(
         left_run_id=left_run.run_id,
         right_run_id=right_run.run_id,
         identical=not changes,
-        changes=tuple(changes),
+        changes=changes,
     )
 
 
@@ -288,30 +289,16 @@ def compare_runs(
     right_reuse: Mapping[StageId, StageReuseReceipt] | None = None,
 ) -> RunComparison:
     """Compare every connected value in two verified terminal runs."""
-    left_values = _flatten(_verified_run_document(left, left_reuse))
-    right_values = _flatten(_verified_run_document(right, right_reuse))
-    changes: list[RunChange] = []
-    for path in sorted(left_values.keys() | right_values.keys()):
-        left_value = left_values.get(path, _MISSING)
-        right_value = right_values.get(path, _MISSING)
-        if left_value is _MISSING:
-            changes.append(RunChange(path=path, kind="added", right=right_value))
-        elif right_value is _MISSING:
-            changes.append(RunChange(path=path, kind="removed", left=left_value))
-        elif left_value != right_value:
-            changes.append(
-                RunChange(
-                    path=path,
-                    kind="changed",
-                    left=left_value,
-                    right=right_value,
-                )
-            )
+    changes = _compare_leaves(
+        _verified_run_document(left, left_reuse),
+        _verified_run_document(right, right_reuse),
+        RunChange,
+    )
     return RunComparison(
         left_run_id=left.plan.run.run_id,
         right_run_id=right.plan.run.run_id,
         identical=not changes,
-        changes=tuple(changes),
+        changes=changes,
     )
 
 
