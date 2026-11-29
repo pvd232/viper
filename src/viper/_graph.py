@@ -84,7 +84,13 @@ class PromotionInventory(ProtocolModel):
         min_length=1, description="Runs to publish."
     )
     supporting_roots: tuple[
-        SerializeAsAny[ResolvedStageRef | ResolvedFileRef | ResolvedRunRef], ...
+        SerializeAsAny[
+            ResolvedStageRef
+            | ResolvedFileRef
+            | ResolvedRunRef
+            | ResolvedBenchmarkResultRef
+        ],
+        ...,
     ] = Field(
         default=(),
         description="Additional saved runs, stages, and source files.",

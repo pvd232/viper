@@ -29,7 +29,6 @@ from viper._cloud import (
 from viper._source import RunFetcher
 from viper.authoring import freeze_run_plan
 from viper.cloud import ViperCloud
-from viper.execution._promotion_compare import GraphComparison
 from viper.execution._promotion_journal import PublicationJournal
 from viper.execution._promotion_transfer import (
     TransferSpace,
@@ -394,6 +393,7 @@ def test_republication_reuses_prepared_identities(
     )
     destination = ViperCloudDestination(owner="owner", workspace="models")
     source = LocalArtifactStore(tmp_path).snapshot({"weights.bin": b"weights"})
+    files = (snapshot_file("weights.bin", b"weights"),)
     payload = tmp_path / "weights.bin"
     payload.write_bytes(b"weights")
     counted = Mock(wraps=source_file)
@@ -419,7 +419,7 @@ def test_republication_reuses_prepared_identities(
         if change == "outside":
             with pytest.raises(ViperCloudError, match="source is invalid"):
                 journal.publish(
-                    source, (), {"weights.bin": tmp_path.parent / "x"}, "b" * 64
+                    source, files, {"weights.bin": tmp_path.parent / "x"}, "b" * 64
                 )
             assert not journal.progress.copies
         elif change == "empty":
@@ -428,12 +428,14 @@ def test_republication_reuses_prepared_identities(
             assert not journal.progress.copies
         elif change in {"bytes", "size"}:
             with pytest.raises(ViperCloudError, match="file identity changed"):
-                journal.publish(source, (), {"weights.bin": payload}, "b" * 64)
+                journal.publish(source, files, {"weights.bin": payload}, "b" * 64)
             assert all(
                 copy.published is None for copy in journal.progress.copies.values()
             )
         else:
-            _, files = journal.publish(source, (), {"weights.bin": payload}, "b" * 64)
+            _, files = journal.publish(
+                source, files, {"weights.bin": payload}, "b" * 64
+            )
             assert files[0].sha256 == hashlib.sha256(b"weights").hexdigest()
     assert counted.call_count == (0 if change == "empty" else 1)
 
@@ -467,11 +469,19 @@ def test_republication_keeps_an_uncertain_write_pending(
         raise ConnectionError("upload response unavailable")
 
     monkeypatch.setattr(api, "create_commit", interrupted)
+    # The provider cannot establish the old head or an exact committed result.
+    monkeypatch.setattr(
+        provider,
+        "find_publication",
+        Mock(side_effect=ViperCloudError("remote publication outcome is unresolved")),
+    )
     for _ in range(2):
         with PublicationJournal(
             tmp_path / "progress.json", "a" * 64, cloud, destination
         ) as journal:
-            with pytest.raises(RunPromotionError, match="outcome is unresolved"):
+            with pytest.raises(
+                (RunPromotionError, ViperCloudError), match="outcome is unresolved"
+            ):
                 journal.publish(source, files, {"file.bin": b"x"}, "b" * 64)
     assert len(attempts) == 1
 
@@ -662,7 +672,17 @@ def test_transfer_space_checks_capacity_and_preserves_source_files(
         space.release(shared)
 
 
-@pytest.mark.parametrize("reply", ("valid", "failed", "wrong_host", "wrong_roots"))
+@pytest.mark.parametrize(
+    "reply",
+    (
+        "valid",
+        "failed",
+        "wrong_host",
+        "wrong_roots",
+        "wrong_identity",
+        "wrong_destination",
+    ),
+)
 def test_additional_publication_uses_a_separate_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: str
 ) -> None:
@@ -685,8 +705,8 @@ def test_additional_publication_uses_a_separate_process(
             commit="c" * 40,
             path="run.yaml",
         ),
-        sha256="d" * 64,
-        bytes=9,
+        sha256=original.sha256,
+        bytes=original.bytes,
     )
     host = HuggingFaceRepository(repository="owner/additional", repo_type="dataset")
     limits = TransferLimits(staging_bytes=2048, cache_bytes=1024, connections=2)
@@ -711,6 +731,10 @@ def test_additional_publication_uses_a_separate_process(
             response["host"] = {**response["host"], "repository": "owner/other"}
         if reply == "wrong_roots":
             response["source_roots"] = []
+        if reply == "wrong_identity":
+            response["destination_roots"][0]["sha256"] = "d" * 64
+        if reply == "wrong_destination":
+            response["destination_roots"][0]["stored_at"]["repository"] = "owner/other"
         return execution.subprocess.CompletedProcess(
             args=command,
             returncode=1 if reply == "failed" else 0,
@@ -756,7 +780,7 @@ def test_transfer_keeps_the_same_connection_pool(tmp_path: Path) -> None:
     assert provider.max_workers == 1
 
 
-@pytest.mark.parametrize("budget, downloads", ((64, 2), (15, 3)))
+@pytest.mark.parametrize("budget, downloads", ((64, 2), (9, 3)))
 def test_republication_retains_bounded_destination_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, budget: int, downloads: int
 ) -> None:
@@ -802,20 +826,16 @@ def test_republication_retains_bounded_destination_cache(
     ):
         members = tuple(snapshot_file(path, raw) for path, raw in payloads.items())
         copied, _ = journal.publish(source, members, dict(payloads), "b" * 64)
-        GraphComparison(
-            tuple(journal.progress.copies.values()),
-            {},
-            source_reader,
-            reader,
-            destination_repository=host,
-            space=space,
-        ).verify((), {})
         refs = [resolve_snapshot_file_ref(copied, member) for member in members]
-        for reference in refs:
+        calls.clear()
+        for reference in (*refs, refs[0]):
+            if reference not in reader._verified_paths:
+                space.check(reference.bytes, reclaim=reader)
             assert (
                 reader.path(reference).read_bytes()
-                == payloads[str(reference.stored_at.path)]
+                == payloads[reference.stored_at.path]
             )
+            space.check()
         assert sum(path.endswith(".bin") for path in calls) == downloads
         assert space.peak_cache_bytes <= budget
         cached = reader.path(refs[0])

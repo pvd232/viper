@@ -125,6 +125,7 @@ class TransferSpace:
         """Configure the source clients used by the selected graph."""
         if not fetcher.cache_root.is_relative_to(self.cache):
             raise RunPromotionError("source reader must use the copy's cache")
+        fetcher._prepare_cloud = self.configure_cloud
         for cloud in fetcher._cloud_services.values():
             self.configure_cloud(cloud)
 

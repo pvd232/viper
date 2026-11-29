@@ -4497,3 +4497,50 @@ def test_download_source_records_are_shared_across_one_audit(
             hf_file(snapshot_revision(stage.snapshot), stage.resolved_spec.path)
         )
         assert decoded[raw] == 1
+
+
+def test_mixed_storage_verification_requires_reachable_attempt(tmp_path: Path) -> None:
+    """Reject missing evidence, not the combination of local and cloud addresses."""
+    run, store, _ = build_complete_fixture()
+    assert len(run.attempts) == 1
+    spec = run.spec.model_copy(
+        update={
+            "stored_at": GcsFileRef(
+                bucket="test-bucket",
+                owner="owner",
+                workspace="runs",
+                revision="a" * 64,
+                path=run.spec.stored_at.path,
+            )
+        }
+    )
+    plan_key = store.key(run.spec.stored_at)
+    for key, raw in tuple(store.documents.items()):
+        if (key[:3], key[4]) == (plan_key[:3], plan_key[4]):
+            store.put(spec.stored_at.model_copy(update={"path": key[3]}), raw)
+    original = run.attempts[0]
+    local = original.model_copy(
+        update={
+            "stored_at": LocalFileRef(
+                workspace=tmp_path,
+                commit="b" * 64,
+                path=original.stored_at.path,
+            )
+        }
+    )
+    mixed = run.model_copy(update={"spec": spec, "attempts": (local,)})
+
+    def fetch(location: StorageModel) -> bytes:
+        """Require the exact attempt to be reachable through its binding."""
+        if location == local.stored_at and store.key(location) not in store.documents:
+            raise VerificationError("attempt evidence unavailable")
+        return store.fetch(location)
+
+    with pytest.raises(
+        VerificationError, match="attempt document is invalid"
+    ) as raised:
+        verify_run_result(mixed, policy=POLICY, fetcher=fetch)
+    assert "attempt evidence unavailable" in str(raised.value.__cause__)
+
+    store.put(local.stored_at, store.fetch(original.stored_at))
+    assert verify_run_result(mixed, policy=POLICY, fetcher=store.fetch).result == mixed

@@ -138,8 +138,6 @@ class PublicationJournal:
         source_files: tuple[SnapshotFileRef, ...],
         sources: dict[str, PublicationSource],
         dependencies_sha256: SHA256,
-        *,
-        exact_bytes: bool = False,
     ) -> tuple[CloudStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
         """Upload files with saved progress and verify them before returning."""
         if self._lock is None:
@@ -165,8 +163,7 @@ class PublicationJournal:
             dependencies_sha256=dependencies_sha256,
             previous_head=None,
         )
-        if exact_bytes:
-            validate_exact_snapshot_copy(candidate)
+        validate_exact_snapshot_copy(candidate)
 
         key = document_digest(source)
         saved = self.progress.copies.get(key)
@@ -183,9 +180,7 @@ class PublicationJournal:
 
             published = saved.published
             if published is None:
-                if not exact_bytes:
-                    published = self._recover(saved)
-                elif isinstance(self.cloud.provider, HuggingFaceProvider):
+                if isinstance(self.cloud.provider, HuggingFaceProvider):
                     if saved.previous_head is None:
                         raise RunPromotionError("publication journal differs")
                     published = self.cloud.provider.find_publication(
@@ -218,27 +213,6 @@ class PublicationJournal:
         self.progress.copies[key] = saved.model_copy(update={"published": published})
         self._save()
         return published, files
-
-    def _recover(self, saved: SnapshotCopy) -> CloudStageResultSnapshotRef:
-        """Find an earlier successful copy using its exact manifest."""
-        provider = self.cloud.provider
-        if isinstance(provider, HuggingFaceProvider):
-            if saved.previous_head is None:
-                raise RunPromotionError("publication journal differs")
-            published = provider.find_publication(saved.expected, saved.previous_head)
-            if published is not None:
-                return published
-        else:
-            repository = self.cloud.repository
-            if isinstance(repository, GcsRepository):
-                return GcsStageResultSnapshotRef(
-                    bucket=repository.bucket,
-                    prefix=repository.prefix,
-                    owner=saved.expected.owner,
-                    workspace=saved.expected.workspace,
-                    revision=saved.expected.revision,
-                )
-        raise RunPromotionError("remote publication outcome is unresolved")
 
     def verify_destination(
         self,
@@ -322,6 +296,5 @@ def publish_captured_snapshot(
         inventory.source_files,
         sources,
         dependencies,
-        exact_bytes=True,
     )
     return validate_exact_snapshot_copy(journal.progress.copies[key])

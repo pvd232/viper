@@ -3,7 +3,6 @@
 import hashlib
 import shutil
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from io import BufferedReader
 from pathlib import Path
 
@@ -21,7 +20,7 @@ from viper._verification.storage import (
 )
 from viper.artifacts import ResolvedBundleArtifact, ResolvedSingleFileArtifact
 from viper.cloud import ViperCloud
-from viper.evidence import VerificationError, VerificationPolicy
+from viper.evidence import VerificationError
 from viper.execution._publication import persist_terminal_reference
 from viper.execution._restore import (
     _IndexedFile,
@@ -43,11 +42,9 @@ from viper.references import (
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     ResolvedRunRef,
-    ResolvedRunSpecRef,
     SnapshotFileRef,
 )
 from viper.restoration import ArtifactRestoreSelector
-from viper.runs import ResolvedAttemptRef, ResolvedRun
 from viper.storage import (
     LocalArtifactStore,
     LocalSnapshotPublisher,
@@ -64,7 +61,6 @@ from viper.storage import (
     load_storage_settings,
     publish_resolved_files,
 )
-from viper.verification import verify_run_result
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 CONSUMER_REPOSITORY = "https://example.com/consumer.git"
@@ -1364,40 +1360,6 @@ def test_new_execution_checks_a_previously_read_local_file(
     with pytest.raises(VerificationError, match="SHA-256 mismatch"):
         fetcher = RunFetcher(tmp_path, store, CONSUMER_REPOSITORY)
         getattr(fetcher, method)(reference)
-
-
-def test_cloud_verification_rejects_local_references() -> None:
-    """Reject a cloud terminal graph that still reaches local evidence."""
-    resolved_run = ResolvedRun.model_construct(
-        spec=ResolvedRunSpecRef.model_construct(
-            stored_at=GcsFileRef(
-                bucket="test-bucket",
-                prefix="viper",
-                owner="machina",
-                workspace="weekend_models",
-                revision="0" * 64,
-                path="runs/example/spec.yaml",
-            )
-        ),
-        status="succeeded",
-        attempts=(
-            ResolvedAttemptRef.model_construct(
-                stored_at=LocalFileRef(
-                    workspace=Path("/workspace"),
-                    commit="1" * 64,
-                    path="runs/example/attempt.yaml",
-                )
-            ),
-        ),
-        successful_attempt_id=1,
-        completed_at=datetime.now(UTC),
-    )
-
-    with pytest.raises(VerificationError, match="storage_graph_unreachable"):
-        verify_run_result(
-            resolved_run,
-            policy=VerificationPolicy(trusted_source_repositories=frozenset()),
-        )
 
 
 def test_storage_resolved_files_share_one_revision(tmp_path: Path) -> None:

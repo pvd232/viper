@@ -2719,7 +2719,6 @@ def test_pointer_producer_structure_skips_unselected_payloads(
         "viper.verification.ResolvedRun.model_validate",
         lambda raw: resolved_run,
     )
-    monkeypatch.setattr("viper.verification._verify_cloud_graph", lambda run: None)
     monkeypatch.setattr(
         "viper.verification.verify_run_plan",
         lambda *args, **kwargs: plan,

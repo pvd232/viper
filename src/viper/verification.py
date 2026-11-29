@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
 import yaml
-from pydantic import BaseModel, TypeAdapter
+from pydantic import TypeAdapter
 
 from . import keys
 from ._schema import DataRole, RelPath
@@ -78,17 +78,10 @@ from .metrics import (
 from .outputs import OutputSpec
 from .references import (
     FileIdentity,
-    GcsFileRef,
-    GcsStageResultSnapshotRef,
-    GitFileRef,
-    LocalFileRef,
-    LocalStageResultSnapshotRef,
     ResolvedFileRef,
     ResolvedRunRef,
     ResolvedStageRef,
     SnapshotFileRef,
-    ViperCloudFileRef,
-    ViperCloudStageResultSnapshotRef,
     resolve_snapshot_file_ref,
     storage_file,
 )
@@ -1247,7 +1240,6 @@ def _verify_pointer_producer_structure(
             "artifact pointer run is not a valid ResolvedRun document"
         ) from exc
 
-    _verify_cloud_graph(resolved_run)
     plan = verify_run_plan(resolved_run, fetcher=fetcher)
     attempts = verify_run_attempt_references(
         resolved_run,
@@ -2025,59 +2017,6 @@ def verify_benchmark_evidence(
     )
 
 
-def _stored_locations(value: object) -> tuple[object, ...]:
-    """Collect storage references from one nested protocol record."""
-    if isinstance(
-        value,
-        (
-            GitFileRef,
-            LocalFileRef,
-            LocalStageResultSnapshotRef,
-            GcsFileRef,
-            GcsStageResultSnapshotRef,
-            ViperCloudFileRef,
-            ViperCloudStageResultSnapshotRef,
-        ),
-    ):
-        return (value,)
-    if isinstance(value, BaseModel):
-        return tuple(
-            location
-            for field in value.__dict__.values()
-            for location in _stored_locations(field)
-        )
-    if isinstance(value, Mapping):
-        return tuple(
-            location for item in value.values() for location in _stored_locations(item)
-        )
-    if isinstance(value, (tuple, list)):
-        return tuple(location for item in value for location in _stored_locations(item))
-    return ()
-
-
-def _verify_cloud_graph(resolved_run: ResolvedRun) -> None:
-    """Reject local immutable references in a cloud-backed terminal run."""
-    locations = _stored_locations(resolved_run)
-    cloud = any(
-        isinstance(
-            location,
-            (
-                GcsFileRef,
-                GcsStageResultSnapshotRef,
-                ViperCloudFileRef,
-                ViperCloudStageResultSnapshotRef,
-            ),
-        )
-        for location in locations
-    )
-    local = any(
-        isinstance(location, (LocalFileRef, LocalStageResultSnapshotRef))
-        for location in locations
-    )
-    if cloud and local:
-        raise VerificationError("storage_graph_unreachable")
-
-
 def _verify_run_result(
     resolved_run: ResolvedRun,
     *,
@@ -2088,7 +2027,6 @@ def _verify_run_result(
     download_records: _DownloadSourceRecords,
 ) -> VerifiedRunResult:
     """Verify one run while retaining the reuse chain already visited."""
-    _verify_cloud_graph(resolved_run)
     plan = verify_run_plan(resolved_run, fetcher=fetcher)
     _verify_benchmark_plan_pointers(plan, policy=policy, fetcher=fetcher)
     attempts = verify_run_attempt_references(

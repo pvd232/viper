@@ -14,28 +14,24 @@ from .._graph import PromotionInventory
 from .._schema import AbsolutePath, ProtocolModel
 from .._source import RunFetcher
 from ..cloud import ViperCloud
-from ..evidence import VerificationPolicy
-from ..references import ResolvedRunRef
-from ..runs import ResolvedRun, RunSpec
-from ..serialization import document_digest, parse_yaml_bytes, replace_synchronized
+from ..serialization import document_digest, replace_synchronized
 from ..storage import (
     LocalArtifactStore,
     RunPromotionPolicy,
     TransferLimits,
     ViperCloudDestination,
 )
-from ..verification import verify_run_result
-from ._promotion import RunGraphPromoter
-from ._promotion_compare import GraphComparison
+from ._promotion import publish_exact_graph
 from ._promotion_journal import PublicationJournal
 from ._promotion_transfer import TransferSpace
-from .errors import RunPromotionError
 
 
 class CopyRequest(ProtocolModel):
     """Describe one additional publication and its required source files."""
 
-    schema_version: Literal[1] = Field(default=1, description="Copy request format.")
+    schema_version: Literal[2] = Field(
+        default=2, description="Exact-copy request format."
+    )
     repository_root: AbsolutePath = Field(
         description="Workspace used to read the original run and source code."
     )
@@ -58,7 +54,7 @@ class CopyRequest(ProtocolModel):
 
 
 def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:
-    """Copy and compare graphs, or recheck a complete journal without publishing."""
+    """Publish exact graphs per host using isolated, bounded transfer caches."""
     root = request.repository_root.resolve(strict=True)
     operation = document_digest(request)
     directory = root / ".viper/promotion" / operation
@@ -71,143 +67,51 @@ def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:
             target_directory = directory / document_digest(host)
             target_directory.mkdir(parents=True, exist_ok=True)
             cloud = ViperCloud(root, host)
-            space.configure_cloud(cloud)
-            fetcher = RunFetcher(
-                root, LocalArtifactStore(root), "", cache_root=space.cache / "source"
-            )
-            with PublicationJournal(
-                target_directory / "progress.json",
-                operation,
-                cloud,
-                request.destination,
-            ) as journal:
-                promoter = RunGraphPromoter(
+            with (
+                RunFetcher(
                     root,
+                    LocalArtifactStore(root),
+                    "",
+                    cache_root=space.cache / "source",
+                ) as fetcher,
+                PublicationJournal(
+                    target_directory / "progress.json",
+                    operation,
                     cloud,
                     request.destination,
+                ) as journal,
+            ):
+                journal.space = space
+                receipt, published, receipt_reference = publish_exact_graph(
+                    request.inventory,
                     fetcher=fetcher,
                     journal=journal,
-                    space=space,
+                    trusted_source_repositories=request.trusted_source_repositories,
+                    verify_only=verify_only,
                 )
-                order = promoter.discover_inventory(request.inventory)
-                if verify_only:
-                    expected = {
-                        snapshot
-                        for snapshot in order
-                        if snapshot in promoter.source_members
-                        or snapshot in promoter.documents
-                    }
-                    copies = tuple(journal.progress.copies.values())
-                    if {copy.source for copy in copies} != expected or any(
-                        copy.published is None for copy in copies
-                    ):
-                        raise RunPromotionError("publication is incomplete")
-                    for copy in copies:
-                        assert copy.published is not None
-                        promoter.snapshots[copy.source] = copy.published
-                        promoter.snapshot_files[copy.source] = copy.expected.files
-                trusted = set(request.trusted_source_repositories)
-                records = []
-                for reference in request.inventory.roots:
-                    record = ResolvedRun.model_validate(
-                        parse_yaml_bytes(fetcher.read(reference))
-                    )
-                    plan = RunSpec.model_validate(
-                        parse_yaml_bytes(fetcher.read(record.spec))
-                    )
-                    trusted.add(str(plan.source.repository))
-                    if not fetcher.source_repository:
-                        fetcher.source_repository = str(plan.source.repository)
-                    records.append(record)
-                policy = VerificationPolicy(
-                    trusted_source_repositories=frozenset(trusted)
-                )
-                # Ordinary verification may load several related artifacts together.
-                unique_sizes = {}
-                for size, digest in promoter.source_files.values():
-                    if digest is not None:
-                        unique_sizes[digest] = size
-                space.check(sum(unique_sizes.values()))
-                if not verify_only:
-                    for record in records:
-                        verify_run_result(record, policy=policy, fetcher=fetcher)
                 space.check()
                 space.release(fetcher)
-                for snapshot in order:
-                    if (
-                        snapshot in promoter.source_members
-                        or snapshot in promoter.documents
-                    ):
-                        promoter.promote_snapshot(snapshot)
-                published = []
-                for reference in request.inventory.roots:
-                    result = promoter.promote_reference(reference)
-                    published.append(ResolvedRunRef(**result.model_dump()))
-                source_check = RunFetcher(
-                    root,
-                    LocalArtifactStore(root),
-                    fetcher.source_repository,
-                    cache_root=space.cache / "source-check",
-                )
-                destination_check = RunFetcher(
-                    root,
-                    LocalArtifactStore(root),
-                    fetcher.source_repository,
-                    cache_root=space.cache / "destination-check",
-                )
-                documents = {}
-                for copy in journal.progress.copies.values():
-                    for member in copy.source_files:
-                        if member.path in promoter.documents.get(copy.source, {}):
-                            documents[
-                                promoter.file_in_snapshot(copy.source, member).stored_at
-                            ] = type(promoter.documents[copy.source][member.path])
-                comparison = GraphComparison(
-                    tuple(journal.progress.copies.values()),
-                    documents,
-                    source_check,
-                    destination_check,
-                    destination_repository=host,
-                    space=space,
-                ).verify(request.inventory.roots, request.inventory.required_files)
-                # Save the comparison before the more expensive loader checks.
-                replace_synchronized(
-                    target_directory / "comparison.json",
-                    (json.dumps(comparison, sort_keys=True, indent=2) + "\n").encode(),
-                )
-                cached_hashes = {
-                    reference.sha256 for reference in destination_check._verified_paths
-                }
-                missing_sizes = {
-                    member.sha256: member.bytes
-                    for copy in journal.progress.copies.values()
-                    for member in copy.expected.files
-                    if member.sha256 not in cached_hashes
-                }
-                space.check(sum(missing_sizes.values()))
-                for reference in published:
-                    record = ResolvedRun.model_validate(
-                        parse_yaml_bytes(destination_check.read(reference))
-                    )
-                    verify_run_result(record, policy=policy, fetcher=destination_check)
-                space.check()
-                space.release(destination_check)
-                receipt = {
-                    **comparison,
+                result = {
+                    "schema_version": 2,
+                    "passed": True,
+                    "source_roots": [
+                        root.model_dump(mode="json") for root in request.inventory.roots
+                    ],
+                    "destination_roots": [
+                        ref.model_dump(mode="json") for ref in published
+                    ],
+                    "files_checked": len(receipt.used),
+                    "required_files_checked": len(request.inventory.required_files),
                     "operation_sha256": operation,
                     "inventory_sha256": document_digest(request.inventory),
                     "policy_sha256": document_digest(request.policy),
                     "mapping_sha256": document_digest(journal.progress),
                     "host": host.model_dump(mode="json"),
                     "supporting_roots": [
-                        {
-                            "source": item.model_dump(mode="json"),
-                            "destination": promoter.rewrite_typed(item).model_dump(
-                                mode="json"
-                            ),
-                        }
+                        {"source": item.model_dump(mode="json")}
                         for item in request.inventory.supporting_roots
                     ],
+                    "publication_receipt": receipt_reference.model_dump(mode="json"),
                     "peak_staging_bytes": space.peak_bytes,
                     "peak_cache_bytes": space.peak_cache_bytes,
                     "connection_limit": request.limits.connections,
@@ -215,11 +119,11 @@ def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:
                 }
                 replace_synchronized(
                     target_directory / "verified.json",
-                    (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode(),
+                    (json.dumps(result, sort_keys=True, indent=2) + "\n").encode(),
                 )
-                results.append(receipt)
+                results.append(result)
     result = {
-        "schema_version": 1,
+        "schema_version": 2,
         "operation_sha256": operation,
         "publications": results,
     }

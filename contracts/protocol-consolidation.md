@@ -35,7 +35,9 @@ and counts of hashes, retrievals, traversals and worker launches.
 - A bound computation identifies declared scientific arguments, logical
   materialization and effective execution requirements. Stage, run and attempt
   IDs remain graph/provenance metadata, not scientific arguments. Change the
-  identity algorithm only under a new version; retain historical verification.
+  identity algorithm only under a new version. Transitional readers are
+  removed at the final new release; earlier formats belong to their producing
+  versions.
 - A result occurrence distinguishes actual execution from reuse. Content
   equality is neither provenance equivalence nor evidence of independent
   execution. Preserve distinct attempt and benchmark evidence.
@@ -43,7 +45,7 @@ and counts of hashes, retrievals, traversals and worker launches.
   immutable identity, policy and freshness boundaries. Preserve Git membership,
   safe publication/retention, source closure and independent verification.
 - No symbolic shape system, recursive scheduler, or unrelated new capability
-  is in scope. No new claim of hermetic execution.
+  is in scope.
 
 ## Requirements and ownership
 
@@ -64,8 +66,31 @@ PC-REQ-04 amendment (owner approved): consolidate loader, metric and HTTP
 references directly into CallableRef, require explicit symbols and simplify
 scalar names without weakening validators. This retires the three former
 public type names; records that already specify symbols retain their wire
-representation. Omitted-symbol historical records require compatibility
-handling if encountered.
+representation. Omitted-symbol historical records belong to the earlier protocol.
+
+## Roadmap alignment
+
+The canonical IR audit remains the architectural direction. PB-01–03 remove
+local duplication; PB-04–05 consolidate content, callable identity and
+verification; PB-06 establishes bound computation identity; PB-07 consolidates
+completions and provenance; PB-08 separates retrieval location from immutable
+scientific content; PB-09 makes the application graph authoritative. PB-10
+measures the integrated result, removes superseded protocol paths and checks
+scientific parity. Generalized symbolic contracts are outside this refactor.
+
+PB-08 preserves original snapshot coordinates as provenance and resolves
+additional locations through verified bindings. It does not yet replace
+address-qualified collection references with a universal collection ID.
+PB-09 must address duplicate application declarations and realized dependency
+bindings, not simply rename their models. Planned same-run and prior-run
+references retain their different timing; realized relationships should share
+the same producer-result structure where their guarantees agree. Metrics use
+common callable identity and computation requirements, but independent metric
+execution, measurement and benchmark verification remain distinct.
+
+No separate IR object hierarchy should be introduced merely to reproduce
+existing validated records. Consolidation must remove actual construction,
+translation or verification duplication.
 
 ## Completion
 

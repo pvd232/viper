@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
-
-from pydantic import BaseModel, TypeAdapter
 
 from .._cloud import (
     PublicationSource,
@@ -21,454 +17,39 @@ from .._cloud import (
     manifest_revision,
 )
 from .._git_proof import proof_member_path
-from .._graph import PromotionInventory, RunGraphReader
+from .._graph import PromotionInventory, RunGraphReader, SourceSnapshot
 from .._source import RunFetcher
 from ..benchmark import BenchmarkResult
 from ..cloud import PublicationReceipt, PublicationTarget, ViperCloud
 from ..evidence import VerificationPolicy
-from ..inputs import DownloadSourceClosureReceipt
 from ..references import (
-    ArtifactPointerRef,
-    CloudStageResultSnapshotRef,
-    GcsStageResultSnapshotRef,
     GitFileRef,
     GitSource,
-    HuggingFaceStageResultSnapshotRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
-    ResolvedArtifactPointerRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
     ResolvedRunRef,
-    ResolvedStageRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
-    ViperCloudStageResultSnapshotRef,
     resolve_snapshot_file_ref,
 )
-from ..reuse import ResolvedStageReuseRef, StageReuseReceipt, stage_spec_sha256
 from ..runs import ResolvedRun, RunSpec
 from ..serialization import (
     document_digest,
     parse_yaml_bytes,
-    serialize_document,
     write_synchronized,
 )
-from ..stages import ComputationSpec, Spec, StageResultUnion
 from ..storage import (
     LocalArtifactStore,
     ViperCloudDestination,
-    import_publication_receipt,
+    _import_publication_copies,
     load_storage_settings,
-    local_artifact_store,
 )
 from ..verification import verify_benchmark_result, verify_run_result
 from ._promotion_journal import PublicationJournal, publish_captured_snapshot
-from ._promotion_transfer import TransferSpace
 from ._restore import resolve_run_reference
 from .errors import RunPromotionError
-
-_SPEC_ADAPTER = TypeAdapter(Spec)
-_RESOLVED_SPEC_ADAPTER = TypeAdapter(StageResultUnion)
-_DocumentDecoder = Callable[[object], BaseModel]
-_SourceSnapshotRef = StageResultSnapshotRef | GitSource
-_SNAPSHOT_ADAPTER = TypeAdapter(_SourceSnapshotRef)
-
-
-class RunGraphPromoter(RunGraphReader):
-    """Rewrite one verified local reference DAG from its leaves upward."""
-
-    def __init__(
-        self,
-        root: Path,
-        cloud: ViperCloud,
-        destination: ViperCloudDestination,
-        *,
-        fetcher: RunFetcher,
-        journal: PublicationJournal | None = None,
-        space: TransferSpace | None = None,
-    ) -> None:
-        """Use the shared graph reader and the supplied publication destination."""
-        super().__init__(root, fetcher=fetcher, error_type=RunPromotionError)
-        self.cloud = cloud
-        self.destination = destination
-        self.journal = journal
-        self.space = space
-        self._read_budget = space
-        if space is not None:
-            if journal is None:
-                raise RunPromotionError("bounded copies require a publication journal")
-            journal.space = space
-            space.configure_cloud(cloud)
-        self.files: dict[StorageModel, ResolvedFileRef] = {}
-        self.snapshots: dict[_SourceSnapshotRef, CloudStageResultSnapshotRef] = {}
-        self.snapshot_files: dict[_SourceSnapshotRef, tuple[SnapshotFileRef, ...]] = {}
-        self.promoting: set[_SourceSnapshotRef] = set()
-        self.receipt_hashes: dict[str, str] = {}
-
-    def promote_reference(self, reference: ResolvedFileRef) -> ResolvedFileRef:
-        """Publish a file after updating the documents it depends on."""
-        location = reference.stored_at
-        snapshot = self.snapshot_for(location)
-        if self.inventory is None and not isinstance(location, LocalFileRef):
-            return reference
-        if isinstance(location, GitFileRef) and location.path not in self.documents.get(
-            snapshot, {}
-        ):
-            return reference
-        remembered = self.files.get(location)
-        if remembered is not None:
-            return remembered
-        promoted_snapshot = self.promote_snapshot(snapshot)
-        identity = next(
-            (
-                file
-                for file in self.snapshot_files[snapshot]
-                if file.path == location.path
-            ),
-            None,
-        )
-        if identity is None:
-            raise RunPromotionError("source run graph is unavailable")
-        promoted = ResolvedFileRef(
-            sha256=identity.sha256,
-            bytes=identity.bytes,
-            stored_at=self.cloud.file_ref(promoted_snapshot, identity.path),
-        )
-        self.files[location] = promoted
-        return promoted
-
-    def promote_snapshot(
-        self, snapshot: _SourceSnapshotRef
-    ) -> CloudStageResultSnapshotRef:
-        """Publish a complete snapshot after updating its saved references."""
-        remembered = self.snapshots.get(snapshot)
-        if remembered is not None:
-            return remembered
-        if snapshot in self.promoting:
-            raise RunPromotionError("storage cycle")
-        self.promoting.add(snapshot)
-        try:
-            self.discover_snapshot(snapshot)
-            for child in sorted(
-                self.dependencies.get(snapshot, ()),
-                key=lambda item: item.model_dump_json(),
-            ):
-                if not isinstance(child, GitSource) or child in self.documents:
-                    self.promote_snapshot(child)
-            if isinstance(snapshot, GitSource):
-                locations = tuple(
-                    file
-                    for file in self.source_files
-                    if self.snapshot_for(file) == snapshot
-                    and file.path in self.documents[snapshot]
-                )
-            else:
-                locations = self.source_members[snapshot]
-            if self.space is not None:
-                sizes = [self.source_files[file][0] for file in locations]
-                self.space.check(sum(sizes), max(sizes, default=0))
-            original: dict[str, PublicationSource] = {}
-            identities = []
-            for location in locations:
-                size, digest = self.source_files[location]
-                if isinstance(location, LocalFileRef):
-                    source = local_artifact_store(location).path(location)
-                    identity = self.source_identity(location.path, source)
-                    self._record_file(location, identity.bytes, identity.sha256)
-                else:
-                    if digest is None:
-                        raise RunPromotionError("source file hash is missing")
-                    identity = SnapshotFileRef(
-                        path=location.path, bytes=size, sha256=digest
-                    )
-                    reference = ResolvedFileRef(
-                        stored_at=location, bytes=size, sha256=digest
-                    )
-                    source = self.fetcher.path(reference)
-                original[location.path] = source
-                identities.append(identity)
-            if (
-                isinstance(snapshot, LocalStageResultSnapshotRef)
-                and manifest_revision(tuple(identities)) != snapshot.commit
-            ):
-                raise RunPromotionError("source snapshot files changed")
-            sources = self.rewrite_snapshot_documents(snapshot, original)
-            promoted, files = self._publish_sources(
-                sources, snapshot=snapshot, source_files=tuple(identities)
-            )
-            self.snapshots[snapshot] = promoted
-            self.snapshot_files[snapshot] = files
-            if self.space is not None:
-                self.space.check()
-                self.space.release(self.fetcher)
-            return promoted
-        except RunPromotionError:
-            raise
-        except Exception as error:
-            raise RunPromotionError("source run graph is unavailable") from error
-        finally:
-            self.promoting.remove(snapshot)
-
-    def _publish_sources(
-        self,
-        sources: dict[str, PublicationSource],
-        *,
-        snapshot: _SourceSnapshotRef,
-        source_files: tuple[SnapshotFileRef, ...],
-    ) -> tuple[CloudStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
-        """Stage verified neighboring-store files within the publication root."""
-        staging_root = (
-            self.space.root / "staging"
-            if self.space is not None
-            else self.root / ".viper" / "promotion"
-        )
-        staging_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=staging_root) as temporary:
-            confined: dict[str, PublicationSource] = {}
-            for path, source in sources.items():
-                if isinstance(source, bytes) or source.is_relative_to(self.root):
-                    confined[path] = source
-                    continue
-                staged = Path(temporary) / str(len(confined))
-                try:
-                    os.link(source, staged)
-                except OSError:
-                    shutil.copyfile(source, staged)
-                confined[path] = staged
-            if self.space is not None:
-                self.space.check()
-            if self.journal is not None:
-                children = [
-                    (
-                        child.model_dump(mode="json"),
-                        self.snapshots[child].model_dump(mode="json"),
-                    )
-                    for child in sorted(
-                        self.dependencies.get(snapshot, ()),
-                        key=lambda item: item.model_dump_json(),
-                    )
-                    if child in self.snapshots
-                ]
-                digest = hashlib.sha256(
-                    json.dumps(children, sort_keys=True).encode()
-                ).hexdigest()
-                return self.journal.publish(snapshot, source_files, confined, digest)
-            return self.cloud.publish(self.destination, confined)
-
-    def rewrite_snapshot_documents(
-        self,
-        snapshot: _SourceSnapshotRef,
-        original: dict[str, PublicationSource],
-    ) -> dict[str, PublicationSource]:
-        """Rewrite referenced documents and propagate changed stage identities."""
-        sources = dict(original)
-        documents = self.documents.get(snapshot, {})
-        ordered = sorted(
-            documents.items(),
-            key=lambda item: (isinstance(item[1], RunSpec), item[0]),
-        )
-        for path, document in ordered:
-            rewritten = self.rewrite_typed(document)
-            if isinstance(rewritten, RunSpec):
-                stages = tuple(
-                    stage.model_copy(
-                        update={
-                            "sha256": identity.sha256,
-                            "bytes": identity.bytes,
-                        }
-                    )
-                    for stage in rewritten.stages
-                    for identity in (
-                        self.source_identity(stage.spec, sources[stage.spec]),
-                    )
-                )
-                rewritten = rewritten.model_copy(update={"stages": stages})
-            if _contains_local_reference(rewritten):
-                raise RunPromotionError("promoted run graph retains local storage")
-            if rewritten != document:
-                sources[path] = serialize_document(rewritten)
-
-        return sources
-
-    def promote_stage_reference(self, value: ResolvedStageRef) -> ResolvedStageRef:
-        """Promote one stage snapshot and bind its rewritten resolved record."""
-        if self.inventory is None and not isinstance(
-            value.snapshot, LocalStageResultSnapshotRef
-        ):
-            return value
-        promoted_snapshot = self.promote_snapshot(value.snapshot)
-        matches = tuple(
-            file
-            for file in self.snapshot_files[value.snapshot]
-            if file.path == value.resolved_spec.path
-        )
-        if len(matches) != 1:
-            raise RunPromotionError("source run graph is unavailable")
-        self.receipt_hashes[value.resolved_spec.sha256] = matches[0].sha256
-        return ResolvedStageRef(
-            stage_id=value.stage_id,
-            snapshot=promoted_snapshot,
-            resolved_spec=matches[0],
-        )
-
-    def _rewrite_source_node_id(self, node_id: str) -> str:
-        """Replace only receipt hashes in canonical source-graph identities."""
-        if node_id.startswith(("pointer:", "reuse:")):
-            kind, digest = node_id.split(":", 1)
-            return f"{kind}:{self.receipt_hashes.get(digest, digest)}"
-        prefix, separator, suffix = node_id.partition("/receipt:")
-        if not separator:
-            return node_id
-        digest, slash, direction = suffix.partition("/")
-        return (
-            f"{prefix}{separator}{self.receipt_hashes.get(digest, digest)}"
-            f"{slash}{direction}"
-        )
-
-    def _rewrite_source_closure(
-        self, value: DownloadSourceClosureReceipt
-    ) -> DownloadSourceClosureReceipt:
-        """Keep source-graph links aligned with promoted immutable receipts."""
-        roots = {
-            name: tuple(
-                sorted(
-                    (self.rewrite_typed(root) for root in selected),
-                    key=lambda root: (
-                        root.run_id,
-                        root.attempt_id,
-                        root.stage_id,
-                        root.input_name,
-                        root.stage_receipt.resolved_spec.sha256,
-                    ),
-                )
-            )
-            for name, selected in value.roots.items()
-        }
-        nodes = {
-            rewritten: node.model_copy(update={"node_id": rewritten})
-            for node in value.nodes
-            for rewritten in (self._rewrite_source_node_id(node.node_id),)
-        }
-        edges = {
-            (source, target, edge.relation): edge.model_copy(
-                update={"source": source, "target": target}
-            )
-            for edge in value.edges
-            for source, target in (
-                (
-                    self._rewrite_source_node_id(edge.source),
-                    self._rewrite_source_node_id(edge.target),
-                ),
-            )
-        }
-        return DownloadSourceClosureReceipt(
-            roots=roots,
-            nodes=tuple(nodes[key] for key in sorted(nodes)),
-            edges=tuple(edges[key] for key in sorted(edges)),
-        )
-
-    def rewrite_typed(self, value: Any) -> Any:
-        """Promote storage references while preserving protocol model types."""
-        if isinstance(value, ArtifactPointerRef) and self.inventory is not None:
-            size, digest = self.source_files[value]
-            if digest is None:
-                raise RunPromotionError("source file hash is missing")
-            original = ResolvedArtifactPointerRef(
-                stored_at=value, bytes=size, sha256=digest
-            )
-            rewritten = self.promote_reference(original)
-            self.receipt_hashes[digest] = rewritten.sha256
-            return ResolvedArtifactPointerRef(**rewritten.model_dump())
-        if isinstance(value, StageReuseReceipt):
-            return self._rewrite_reuse_receipt(value)
-        if isinstance(value, ResolvedStageRef):
-            return self.promote_stage_reference(value)
-        if isinstance(value, ResolvedFileRef):
-            promoted = self.promote_reference(value)
-            if isinstance(value, (ResolvedArtifactPointerRef, ResolvedStageReuseRef)):
-                self.receipt_hashes[value.sha256] = promoted.sha256
-            payload = value.model_dump(mode="python")
-            payload.update(promoted.model_dump(mode="python"))
-            return type(value).model_validate(payload)
-        if isinstance(value, LocalStageResultSnapshotRef):
-            return self.promote_snapshot(value)
-        if self.inventory is not None and isinstance(
-            value,
-            (
-                GcsStageResultSnapshotRef,
-                HuggingFaceStageResultSnapshotRef,
-                ViperCloudStageResultSnapshotRef,
-            ),
-        ):
-            return self.promote_snapshot(value)
-        if isinstance(value, DownloadSourceClosureReceipt):
-            return self._rewrite_source_closure(value)
-        if isinstance(value, BaseModel):
-            updates = {
-                name: self.rewrite_typed(getattr(value, name))
-                for name in type(value).model_fields
-            }
-            updates.update(
-                {
-                    name: self.rewrite_typed(item)
-                    for name, item in (value.model_extra or {}).items()
-                }
-            )
-            return value.model_copy(update=updates)
-        if isinstance(value, tuple):
-            return tuple(self.rewrite_typed(item) for item in value)
-        if isinstance(value, list):
-            return [self.rewrite_typed(item) for item in value]
-        if isinstance(value, dict):
-            return {key: self.rewrite_typed(item) for key, item in value.items()}
-        return value
-
-    def _rewrite_reuse_receipt(self, value: StageReuseReceipt) -> StageReuseReceipt:
-        """Bind the reuse key to its promoted source stage's pointer identities."""
-        source = value.source_stage
-        if self.inventory is None and not isinstance(
-            source.snapshot, LocalStageResultSnapshotRef
-        ):
-            return value
-        original = self.documents[source.snapshot][source.resolved_spec.path]
-        rewritten_source = self.rewrite_typed(original)
-        spec = getattr(rewritten_source, "spec", None)
-        if not isinstance(spec, ComputationSpec):
-            raise RunPromotionError("reuse source is not an internal stage")
-        updates = {
-            name: self.rewrite_typed(getattr(value, name))
-            for name in type(value).model_fields
-            if name != "key"
-        }
-        updates["key"] = value.key.model_copy(
-            update={
-                "stage_sha256": stage_spec_sha256(
-                    spec, schema_version=value.key.schema_version
-                )
-            }
-        )
-        return value.model_copy(update=updates)
-
-
-def _contains_local_reference(value: Any) -> bool:
-    """Return whether a typed protocol graph still names local storage."""
-    if isinstance(value, (LocalFileRef, LocalStageResultSnapshotRef)):
-        return True
-    if isinstance(value, BaseModel):
-        return any(
-            _contains_local_reference(item)
-            for item in (
-                *value.__dict__.values(),
-                *(value.model_extra or {}).values(),
-            )
-        )
-    if isinstance(value, (list, tuple)):
-        return any(_contains_local_reference(item) for item in value)
-    if isinstance(value, dict):
-        return any(_contains_local_reference(item) for item in value.values())
-    return False
 
 
 class _ImportedReader:
@@ -526,56 +107,131 @@ def publish_exact_graph(
     fetcher: RunFetcher,
     journal: PublicationJournal,
     trusted_source_repositories: frozenset[str] = frozenset(),
+    verify_only: bool = False,
 ) -> tuple[PublicationReceipt, tuple[ResolvedRunRef, ...], ResolvedFileRef]:
-    """Publish unchanged graph members and verify them using only the imported copy."""
+    """Copy complete snapshots and independently verify the unchanged graph."""
     root = fetcher.repository_root
     store = fetcher.store
     cloud = journal.cloud
+    space = journal.space
     target = PublicationTarget(
         repository=cloud.repository, destination=journal.destination
     )
+    receipt_path = journal.path.parent / "receipt.json"
+    receipt_ref_path = receipt_path.with_suffix(".ref.json")
+    if verify_only and (
+        not receipt_path.is_file()
+        or not receipt_ref_path.is_file()
+        or not journal.progress.copies
+        or any(copy.published is None for copy in journal.progress.copies.values())
+    ):
+        raise RunPromotionError("publication is incomplete")
     reader = RunGraphReader(root, fetcher=fetcher, error_type=RunPromotionError)
+    reader._read_budget = space
+    if space is not None:
+        space.prepare_reader(fetcher)
+        space.configure_cloud(cloud)
+
     trusted = set(trusted_source_repositories)
     records = []
     try:
         for reference in inventory.roots:
             record = ResolvedRun.model_validate(
-                parse_yaml_bytes(fetcher.read(reference))
+                parse_yaml_bytes(reader.read_document(reference))
             )
-            run = RunSpec.model_validate(parse_yaml_bytes(fetcher.read(record.spec)))
+            run = RunSpec.model_validate(
+                parse_yaml_bytes(reader.read_document(record.spec))
+            )
             trusted.add(str(run.source.repository))
             if not fetcher.source_repository:
                 fetcher.source_repository = str(run.source.repository)
             records.append(record)
+        order = reader.discover_inventory(inventory)
         policy = VerificationPolicy(trusted_source_repositories=frozenset(trusted))
+        if space is not None:
+            # Preserve the bounded worker's preflight before loading artifacts.
+            unique = {
+                (digest, size): size
+                for size, digest in reader.source_files.values()
+                if digest is not None
+            }
+            space.check(sum(unique.values()))
         for record in records:
             verify_run_result(record, policy=policy, fetcher=fetcher)
-        order = reader.discover_inventory(inventory)
         benchmarks = tuple(
-            document
-            for documents in reader.documents.values()
-            for document in documents.values()
-            if isinstance(document, BenchmarkResult)
+            (location, document)
+            for location in reader.source_files
+            if isinstance(
+                document := reader.documents.get(reader.snapshot_for(location), {}).get(
+                    location.path
+                ),
+                BenchmarkResult,
+            )
         )
-        for benchmark in benchmarks:
+        for _, benchmark in benchmarks:
             verify_benchmark_result(benchmark, policy=policy, fetcher=fetcher)
+        for reference in inventory.supporting_roots:
+            if isinstance(reference, ResolvedRunRef):
+                record = ResolvedRun.model_validate(
+                    parse_yaml_bytes(fetcher.read(reference))
+                )
+                verify_run_result(record, policy=policy, fetcher=fetcher)
+                records.append(record)
+    except RunPromotionError:
+        raise
     except Exception as error:
         raise RunPromotionError("source run graph is unavailable") from error
 
-    # The verifier also reads bare pinned Git addresses. Retain those alongside
-    # graph references, with the commit/tree proofs required by portable import.
+    # Bare pinned Git references read by verification also need portable proofs.
     for reference in tuple(fetcher._verified_paths):
         if isinstance(reference.stored_at, GitFileRef):
             reader._record_file(reference.stored_at, reference.bytes, reference.sha256)
+    if space is not None:
+        space.check()
+        space.release(fetcher)
 
-    copies: dict[_SourceSnapshotRef, SnapshotCopy] = {}
+    copies: dict[SourceSnapshot, SnapshotCopy] = {}
     used: dict[StorageModel, ResolvedFileRef] = {}
-    git_groups: dict[GitSource, dict[str, PublicationSource]] = {}
-
+    git_groups: dict[GitSource, list[GitFileRef]] = {}
     for location, (size, digest) in sorted(
         reader.source_files.items(), key=lambda item: item[0].model_dump_json()
     ):
         if isinstance(location, GitFileRef):
+            source = GitSource.model_validate(location.model_dump(exclude={"path"}))
+            git_groups.setdefault(source, []).append(location)
+        else:
+            if digest is None:
+                raise RunPromotionError("source file hash is missing")
+            used[location] = ResolvedFileRef(
+                stored_at=location, bytes=size, sha256=digest
+            )
+
+    for snapshot in order:
+        if isinstance(snapshot, GitSource):
+            continue
+        members = fetcher.snapshot_files(snapshot)
+        original = SnapshotInventory(source=snapshot, source_files=members)
+        if space is not None:
+            space.check(
+                sum(member.bytes for member in members),
+                max(member.bytes for member in members),
+            )
+        sources: dict[str, PublicationSource] = {}
+        for member in members:
+            reference = resolve_snapshot_file_ref(snapshot, member)
+            reader._record_file(reference.stored_at, member.bytes, member.sha256)
+            sources[member.path] = fetcher.path(reference)
+        copies[snapshot] = _copy_snapshot(
+            journal, store, original, sources, verify_only=verify_only
+        )
+        if space is not None:
+            space.check()
+            space.release(fetcher)
+
+    for source, locations in git_groups.items():
+        files: dict[str, PublicationSource] = {}
+        members = []
+        for location in locations:
             raw = fetcher(location)
             identity = SnapshotFileRef(
                 path=location.path,
@@ -589,8 +245,6 @@ def publish_exact_graph(
             proof = store.registry.git_file_proof(location)
             if proof is None or proof.reference != reference:
                 raise RunPromotionError("Git source has no verified membership proof")
-            source = GitSource.model_validate(location.model_dump(exclude={"path"}))
-            files = git_groups.setdefault(source, {})
             metadata_path = proof_member_path(reference)
             if location.path in files or metadata_path in files:
                 raise RunPromotionError(
@@ -598,139 +252,191 @@ def publish_exact_graph(
                 )
             files[location.path] = fetcher.path(reference)
             files[metadata_path] = canonical_json_bytes(proof)
-        else:
-            if digest is None:
-                raise RunPromotionError("source file hash is missing")
-            reference = ResolvedFileRef(stored_at=location, bytes=size, sha256=digest)
-        used[location] = reference
-
-    def copy_snapshot(
-        snapshot: _SourceSnapshotRef,
-        original: SnapshotInventory,
-        sources: dict[str, PublicationSource],
-    ) -> SnapshotCopy:
-        """Use the same exact-byte journal as native offloading."""
-        staging_root = journal.path.parent / "staging"
-        staging_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=staging_root) as temporary:
-            confined: dict[str, PublicationSource] = {}
-            for path, source in sources.items():
-                if isinstance(source, bytes) or source.is_relative_to(root):
-                    confined[path] = source
-                else:
-                    staged = Path(temporary) / str(len(confined))
-                    try:
-                        os.link(source, staged)
-                    except OSError:
-                        shutil.copyfile(source, staged)
-                    confined[path] = staged
-            copy = publish_captured_snapshot(journal, original, confined)
-        # Persist the verified binding without modifying any original document.
-        proof_path = f".viper/promotion/proofs/{document_digest(copy)}.json"
-        write_synchronized(root / proof_path, canonical_json_bytes(copy))
-        store.registry.register_backing(copy, proof_path)
-        copies[snapshot] = copy
-        return copy
-
-    for snapshot in order:
-        if isinstance(snapshot, GitSource):
-            continue
-        members = fetcher.snapshot_files(snapshot)
-        original = SnapshotInventory(source=snapshot, source_files=members)
-        sources: dict[str, PublicationSource] = {}
-        for member in members:
-            reference = resolve_snapshot_file_ref(snapshot, member)
-            reader._record_file(reference.stored_at, member.bytes, member.sha256)
-            sources[member.path] = fetcher.path(reference)
-        copy_snapshot(snapshot, original, sources)
-
-    for source, files in sorted(
-        git_groups.items(), key=lambda item: item[0].model_dump_json()
-    ):
-        # Git proof metadata is not itself a Git tree member. Carry it in an
-        # ordinary content-addressed snapshot, exactly as native publication does.
-        members = tuple(
-            reader.source_identity(path, content)
-            for path, content in sorted(files.items())
-        )
+            members.extend(
+                (identity, reader.source_identity(metadata_path, files[metadata_path]))
+            )
+            used[location] = reference
+            if space is not None:
+                space.check()
+        # Proof metadata is not a Git tree member; use the same content-addressed
+        # local envelope that native publication uses for pinned source evidence.
+        ordered = tuple(sorted(members, key=lambda member: member.path))
         original = SnapshotInventory(
             source=LocalStageResultSnapshotRef(
-                workspace=root, store=store.store, commit=manifest_revision(members)
+                workspace=root, store=store.store, commit=manifest_revision(ordered)
             ),
-            source_files=members,
+            source_files=ordered,
         )
-        copy_snapshot(source, original, files)
+        copies[source] = _copy_snapshot(
+            journal, store, original, files, verify_only=verify_only
+        )
+        if space is not None:
+            space.check()
+            space.release(fetcher)
 
     receipt = PublicationReceipt(
         operation_id=journal.progress.operation_sha256,
         targets=(target,),
-        science_succeeded=all(record.status == "succeeded" for record in records),
+        science_succeeded=all(record.status == "succeeded" for record in records)
+        and all(benchmark.status != "failed" for _, benchmark in benchmarks),
         used=tuple(
             used[key] for key in sorted(used, key=lambda key: key.model_dump_json())
         ),
         copies=tuple(copies.values()),
     )
-    with tempfile.TemporaryDirectory(
-        dir=journal.path.parent, prefix="verify-"
-    ) as temporary:
-        verification_root = Path(temporary)
-        # This importer verifies remote inventories and bytes again and writes
-        # the original bindings into a fresh registry.
-        import_publication_receipt(verification_root, receipt)
-        restored = _ImportedReader(LocalArtifactStore(verification_root))
-        for reference in inventory.roots:
-            record = ResolvedRun.model_validate(
-                parse_yaml_bytes(restored.read(reference))
-            )
-            verify_run_result(record, policy=policy, fetcher=restored)
-        for benchmark in benchmarks:
-            verify_benchmark_result(benchmark, policy=policy, fetcher=restored)
-        for reference in receipt.used:
-            original = restored._reference(reference.stored_at)
-            if (original.sha256, original.bytes) != (
-                reference.sha256,
-                reference.bytes,
-            ):
-                raise RunPromotionError(
-                    "publication contains a conflicting source identity"
-                )
-        for reference in inventory.required_files.values():
-            restored.path(reference)
-
-    published = []
-    for reference in inventory.roots:
-        copy = copies[reader.snapshot_for(reference.stored_at)]
-        assert copy.published is not None
-        member = next(
-            file for file in copy.source_files if file.path == reference.stored_at.path
-        )
-        if (member.sha256, member.bytes) != (reference.sha256, reference.bytes):
-            raise RunPromotionError("published root identity differs")
-        published.append(
-            ResolvedRunRef.model_validate(
-                resolve_snapshot_file_ref(copy.published, member).model_dump()
-            )
-        )
+    _verify_imported_graph(
+        receipt, inventory, benchmarks, policy=policy, journal=journal
+    )
+    for copy in receipt.copies:
+        _register_verified_copy(store, copy)
+    published = tuple(
+        ResolvedRunRef.model_validate(_copied_file(reference, copies).model_dump())
+        for reference in inventory.roots
+    )
 
     receipt_raw = canonical_json_bytes(receipt)
-    receipt_path = journal.path.parent / "receipt.json"
+    if verify_only and receipt_path.read_bytes() != receipt_raw:
+        raise RunPromotionError("saved publication receipt differs")
     write_synchronized(receipt_path, receipt_raw)
     relative = receipt_path.relative_to(root).as_posix()
     member = reader.source_identity(relative, receipt_raw)
     receipt_source = LocalStageResultSnapshotRef(
         workspace=root, store=store.store, commit=manifest_revision((member,))
     )
-    final = copy_snapshot(
-        receipt_source,
+    expected_keys = {document_digest(copy.source) for copy in receipt.copies}
+    expected_keys.add(document_digest(receipt_source))
+    if set(journal.progress.copies) - expected_keys:
+        raise RunPromotionError("publication journal contains unexpected copies")
+    final = _copy_snapshot(
+        journal,
+        store,
         SnapshotInventory(source=receipt_source, source_files=(member,)),
         {relative: receipt_path},
+        verify_only=verify_only,
     )
     assert final.published is not None
+    # A resumed publication must recheck the receipt payload too, not just its manifest.
+    journal._verify(final.published, final.expected)
+    _register_verified_copy(store, final)
     receipt_reference = resolve_snapshot_file_ref(final.published, member)
-    write_synchronized(
-        receipt_path.with_suffix(".ref.json"), canonical_json_bytes(receipt_reference)
+    if (
+        verify_only
+        and ResolvedFileRef.model_validate_json(receipt_ref_path.read_bytes())
+        != receipt_reference
+    ):
+        raise RunPromotionError("saved publication receipt reference differs")
+    write_synchronized(receipt_ref_path, canonical_json_bytes(receipt_reference))
+    return receipt, published, receipt_reference
+
+
+def _copy_snapshot(
+    journal: PublicationJournal,
+    store: LocalArtifactStore,
+    inventory: SnapshotInventory,
+    sources: dict[str, PublicationSource],
+    *,
+    verify_only: bool = False,
+) -> SnapshotCopy:
+    """Publish exact bytes with confined staging."""
+    root = store.repository_root
+    space = journal.space
+    saved = journal.progress.copies.get(document_digest(inventory.source))
+    if verify_only and (saved is None or saved.published is None):
+        raise RunPromotionError("publication is incomplete")
+    staging_root = (
+        space.root / "staging" if space is not None else journal.path.parent / "staging"
     )
-    return receipt, tuple(published), receipt_reference
+    staging_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=staging_root) as temporary:
+        confined: dict[str, PublicationSource] = {}
+        for path, source in sources.items():
+            if isinstance(source, bytes) or source.is_relative_to(root):
+                confined[path] = source
+                continue
+            if space is not None:
+                space.check(largest_file=source.stat().st_size)
+            staged = Path(temporary) / str(len(confined))
+            try:
+                os.link(source, staged)
+            except OSError:
+                shutil.copyfile(source, staged)
+            confined[path] = staged
+            if space is not None:
+                space.check()
+        return publish_captured_snapshot(journal, inventory, confined)
+
+
+def _register_verified_copy(store: LocalArtifactStore, copy: SnapshotCopy) -> None:
+    """Persist a binding only after independent verification of the remote bytes."""
+    proof_path = f".viper/promotion/proofs/{document_digest(copy)}.json"
+    write_synchronized(store.repository_root / proof_path, canonical_json_bytes(copy))
+    store.registry.register_backing(copy, proof_path)
+
+
+def _copied_file(
+    reference: ResolvedFileRef, copies: Mapping[SourceSnapshot, SnapshotCopy]
+) -> ResolvedFileRef:
+    """Locate a copy without changing the original content identity."""
+    copy = copies[RunGraphReader.snapshot_for(reference.stored_at)]
+    assert copy.published is not None
+    member = next(
+        file for file in copy.source_files if file.path == reference.stored_at.path
+    )
+    if (member.sha256, member.bytes) != (reference.sha256, reference.bytes):
+        raise RunPromotionError("published root identity differs")
+    return resolve_snapshot_file_ref(copy.published, member)
+
+
+def _verify_imported_graph(
+    receipt: PublicationReceipt,
+    inventory: PromotionInventory,
+    benchmarks: tuple[tuple[StorageModel, BenchmarkResult], ...],
+    *,
+    policy: VerificationPolicy,
+    journal: PublicationJournal,
+) -> None:
+    """Import verified copies into an isolated store and recheck their science."""
+    space = journal.space
+    directory = space.cache if space is not None else journal.path.parent
+    directory.mkdir(parents=True, exist_ok=True)
+    if space is not None:
+        unique = {
+            (member.sha256, member.bytes): member.bytes
+            for copy in receipt.copies
+            for member in copy.source_files
+        }
+        space.check(sum(unique.values()), max(unique.values(), default=0))
+    with tempfile.TemporaryDirectory(dir=directory, prefix="verify-") as temporary:
+        verification_root = Path(temporary)
+        # Both native restoration and promotion use this exact-copy importer.
+        _import_publication_copies(
+            verification_root,
+            receipt.copies,
+            check_space=None if space is None else space.check,
+            prepare_cloud=None if space is None else space.configure_cloud,
+        )
+        restored = _ImportedReader(LocalArtifactStore(verification_root))
+        for reference in (*inventory.roots, *inventory.supporting_roots):
+            if isinstance(reference, ResolvedRunRef):
+                record = ResolvedRun.model_validate(
+                    parse_yaml_bytes(restored.read(reference))
+                )
+                verify_run_result(record, policy=policy, fetcher=restored)
+        for location, _ in benchmarks:
+            benchmark = BenchmarkResult.model_validate(
+                parse_yaml_bytes(restored(location))
+            )
+            verify_benchmark_result(benchmark, policy=policy, fetcher=restored)
+        for reference in receipt.used:
+            original = restored._reference(reference.stored_at)
+            if (original.sha256, original.bytes) != (reference.sha256, reference.bytes):
+                raise RunPromotionError(
+                    "publication contains a conflicting source identity"
+                )
+        for reference in inventory.required_files.values():
+            restored.path(reference)
+        if space is not None:
+            space.check()
 
 
 def promote_run_to_cloud(
@@ -748,7 +454,7 @@ def promote_run_to_cloud(
     inventory = PromotionInventory(roots=(reference,), required_files={})
     target = PublicationTarget(repository=settings.repository, destination=destination)
     operation = hashlib.sha256(
-        b"exact-graph-v1:"
+        b"exact-graph-v2:"
         + canonical_json_bytes(inventory)
         + canonical_json_bytes(target)
     ).hexdigest()

@@ -405,7 +405,10 @@ from pathlib import Path
 
 from viper._source import RunFetcher
 from viper.execution import restore
-from viper.references import ResolvedRunRef
+from viper.references import ResolvedFileRef, ResolvedRunRef
+from viper.cloud import PublicationReceipt, ViperCloud
+from viper.storage import import_publication_receipt
+from viper._verified_cache import verify_resolved_file_bytes
 from viper.restoration import ArtifactRestoreSelector
 
 root = Path.cwd()
@@ -426,6 +429,10 @@ output = root / "prediction.json"
 if not output.exists():
     assert not (root / ".viper/cache").exists()
     assert not (root / "hf").exists()
+    receipt_ref = ResolvedFileRef.model_validate(settings["receipt"])
+    cloud = ViperCloud.for_reference(root, receipt_ref.stored_at)
+    raw = verify_resolved_file_bytes(receipt_ref, cloud.fetch(receipt_ref.stored_at))
+    import_publication_receipt(root, PublicationReceipt.model_validate_json(raw))
     restored = restore(
         root, ResolvedRunRef.model_validate(settings["run"]),
         artifacts=(

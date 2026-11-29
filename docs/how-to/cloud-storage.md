@@ -282,8 +282,13 @@ under that pool's control. Source file paths and shared caches remain intact.
 Progress is saved under `.viper/promotion/<request-digest>/`. Repeating the exact
 request checks saved publication intents and reuses completed destination
 commits. An uncertain upload stays recorded until its outcome can be verified.
-The source-to-destination comparison is saved before the final loader checks.
-`result.json` records the completed additional publications.
+Each host has its own journal, `receipt.json`, cloud `receipt.ref.json`, and
+`verified.json`. `result.json` records the completed additional publications and
+their cloud receipt references. The receipt restores original snapshot identities
+and pinned Git membership, and every copied file must retain its exact bytes.
+A temporary isolated import verifies the complete selected graph, including
+supporting benchmark results, before reporting success. Keep both the returned
+cloud run references and the receipt references.
 
 The three-argument call retains its single-reference result and workspace-selected
 destination. The additional-host path is opt-in.

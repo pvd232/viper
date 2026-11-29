@@ -1129,6 +1129,18 @@ def import_publication_copies(
     registered. Downloaded files remain in the shared cache. Identical proofs
     already verified here are reused. Importing does not complete a workflow.
     """
+    _import_publication_copies(repository_root, copies, targets=targets)
+
+
+def _import_publication_copies(
+    repository_root: Path,
+    copies: Sequence[SnapshotCopy | Mapping[str, object]],
+    *,
+    targets: tuple[PublicationTarget, ...] = (),
+    check_space: Callable[[int], None] | None = None,
+    prepare_cloud: Callable[[ViperCloud], None] | None = None,
+) -> None:
+    """Import exact copies, optionally checking a dedicated transfer budget."""
     root = repository_root.resolve(strict=True)
     normalized = tuple(
         validate_snapshot_copy(SnapshotCopy.model_validate(value)) for value in copies
@@ -1170,6 +1182,8 @@ def import_publication_copies(
                 if matched is not None
                 else ViperCloud.for_snapshot(root, published)
             )
+            if prepare_cloud is not None:
+                prepare_cloud(cloud)
             if isinstance(cloud.provider, HuggingFaceProvider):
                 if cloud.provider.read_manifest(published) != copy.expected:
                     raise VerificationError(
@@ -1179,6 +1193,8 @@ def import_publication_copies(
                 raise VerificationError("cloud inventory differs from its saved proof")
             locations: dict[RelPath, tuple[LocalSource, ...]] = {}
             for member in copy.source_files:
+                if check_space is not None:
+                    check_space(member.bytes)
                 original = resolve_snapshot_file_ref(copy.source, member)
                 installed = store._download(
                     original,
@@ -1187,6 +1203,8 @@ def import_publication_copies(
                     store._objects,
                 )
                 locations[member.path] = (store._observe(installed, custody="cache"),)
+                if check_space is not None:
+                    check_space(0)
             registry.register_snapshot(
                 SnapshotSources(
                     inventory=SnapshotInventory(
@@ -1200,6 +1218,8 @@ def import_publication_copies(
             write_synchronized(path, canonical_json_bytes(copy))
             registry.register_backing(copy, proof)
             _import_git_file_proofs(store, copy)
+            if check_space is not None:
+                check_space(0)
             for member in copy.source_files:
                 original = resolve_snapshot_file_ref(copy.source, member)
                 store.record_path(original, store._objects.path(original))

@@ -124,14 +124,14 @@ completion_evidence = ["implementation_review"]
 
 [[requirements]]
 id = "PC-REQ-06"
-claim = "Introduce an explicitly versioned bound atomic computation identity derived from implementation and dependencies, configuration, resolved values and logical input/output structure, effective environment, seed, numerical controls and selected metric definitions. Stage, run and attempt IDs, timestamps, physical storage locations and reuse permission are not computational arguments. Remove direct execution identifiers from the scientific callable context; preserve them internally for provenance, recovery and measurement ownership. Keep v1 reuse verification and catalog semantics readable, and enforce source admissibility separately. No claim of hermeticity or mathematical equivalence."
+claim = "Introduce an explicitly versioned bound atomic computation identity derived from implementation and dependencies, configuration, resolved values and logical input/output structure, effective environment, seed, numerical controls and selected metric definitions. Stage, run and attempt IDs, timestamps, physical storage locations and reuse permission are not computational arguments. Remove direct execution identifiers from the scientific callable context; preserve them internally for provenance, recovery and measurement ownership. Keep v1 reuse verification and catalog semantics readable during the transition only; retire superseded algorithms in PC-PB-10. Enforce source admissibility separately."
 depends_on = ["PC-REQ-05"]
 verifier_ids = ["PC-VR-06"]
 
 [[verifiers]]
 id = "PC-VR-06"
 requirement_ids = ["PC-REQ-06"]
-acceptance_conditions = ["New-version identities match for equivalent bindings across stage names, run/attempt IDs and storage addresses, but change for scientifically relevant inputs or requirements; old v1 keys and receipts remain verifiable.", "Different bindings or inadmissible provenance cannot authorize reuse; benchmark confirmation still independently executes; recovery remains supported without scientific dependence on attempt ID."]
+acceptance_conditions = ["New-version identities match for equivalent bindings across stage names, run/attempt IDs and storage addresses, but change for scientifically relevant inputs or requirements; old v1 keys and receipts remain verifiable during the transition.", "Different bindings or inadmissible provenance cannot authorize reuse; benchmark confirmation still independently executes; recovery remains supported without scientific dependence on attempt ID."]
 success_case = { repository_id = "viper", path = "tests/test_protocol.py", symbol = "test_bound_computation_identity_ignores_execution_identifiers" }
 rejection_cases = [
   { repository_id = "viper", path = "tests/test_protocol.py", symbol = "test_bound_computation_identity_rejects_changed_argument" },
@@ -173,7 +173,7 @@ completion_evidence = ["implementation_review"]
 
 [[requirements]]
 id = "PC-REQ-08"
-claim = "Make canonical content and scientific record identity independent of physical retrieval addresses, using verified registry bindings and existing publication infrastructure. Preserve legacy reference readers, source membership, exact inventories, safe custody and retention, recovery, export completeness and independent confirmation evidence. Do not rewrite historical immutable records."
+claim = "Make canonical content and scientific record identity independent of physical retrieval addresses, using verified registry bindings and existing publication infrastructure. Preserve source membership, exact inventories, safe custody and retention, recovery, export completeness and independent confirmation evidence. Historical-format readers are transitional, not a final compatibility requirement. Do not rewrite historical immutable records."
 depends_on = ["PC-REQ-07"]
 verifier_ids = ["PC-VR-08"]
 
@@ -181,9 +181,12 @@ verifier_ids = ["PC-VR-08"]
 id = "PC-VR-08"
 requirement_ids = ["PC-REQ-08"]
 acceptance_conditions = ["Moving or adding a verified copy preserves scientific identity and exact payloads; export and restoration recover full required evidence.", "Wrong payload or membership, incomplete copy, active readers, keep preferences and missing proof cannot authorize retrieval or eviction."]
-success_case = { repository_id = "viper", path = "tests/test_protocol_consolidation.py", symbol = "test_relocation_preserves_scientific_identity_and_provenance" }
+success_case = { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_republication_preserves_files_and_follows_new_references" }
 rejection_cases = [
-  { repository_id = "viper", path = "tests/test_protocol_consolidation.py", symbol = "test_relocation_rejects_unverified_binding" },
+  { repository_id = "viper", path = "tests/test_offload_recovery.py", symbol = "test_exact_promotion_rejects_unverified_binding" },
+  { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_republication_rejects_changed_snapshot" },
+  { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_mixed_storage_verification_requires_reachable_attempt" },
+  { repository_id = "viper", path = "tests/test_offload_cleanup.py", symbol = "test_every_target_needs_final_and_data_proof" },
   { repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_corrupt_registered_original_is_reported" },
 ]
 
@@ -197,7 +200,7 @@ completion_evidence = ["implementation_review"]
 
 [[requirements]]
 id = "PC-REQ-09"
-claim = "Make the application graph authoritative for concrete configuration, named dependencies, selected outputs and execution order. Derive variant views and eliminate redundant declarations; preserve experimental factors, replicates, effective requirements, diagnostic terminality, cross-run selection and execution of required nodes not reachable from the estimator."
+claim = "Make the application graph authoritative for concrete configuration, named dependencies, selected outputs and execution order. Derive variant views and eliminate redundant declarations. Consolidate realized same-run and prior-run result bindings while retaining planned dependency distinctions and exact producing occurrences. Reuse common callable and binding primitives for metrics where this removes duplication, retaining specialized measurement and benchmark guarantees. Preserve experimental factors, replicates, effective requirements, diagnostic terminality, cross-run selection and execution of required nodes not reachable from the estimator."
 depends_on = ["PC-REQ-08"]
 verifier_ids = ["PC-VR-09"]
 
@@ -220,7 +223,7 @@ completion_evidence = ["implementation_review"]
 
 [[requirements]]
 id = "PC-REQ-10"
-claim = "Demonstrate a net decrease in maintained VIPER runtime Python lines relative to the audited baseline, with tests counted separately; never remove meaningful guarantees, tests or semantic documentation for size credit. Compare the same controlled workloads for verification operation counts and elapsed time; retain exact commands, revisions, raw observations and review decisions. Verify representative JEP integration and available RICO integration; disclose any unavailable validation. Optional generalized symbolic types are excluded. Any exception to the reduction requirement requires explicit owner approval."
+claim = "Demonstrate a net decrease in maintained VIPER runtime Python lines relative to the audited baseline, with tests counted separately; never remove meaningful guarantees, tests or semantic documentation for size credit. Compare the same controlled workloads for verification operation counts and elapsed time; retain exact commands, revisions, raw observations and review decisions. Verify representative JEP integration and available RICO integration; disclose any unavailable validation. Retire superseded protocol readers, old identity algorithms and compatibility-only paths at the final new release; older records remain tied to their producing releases. Do not invent missing scientific evidence. Optional generalized symbolic types are excluded. Any exception to the reduction requirement requires explicit owner approval."
 depends_on = ["PC-REQ-09"]
 verifier_ids = ["PC-VR-10"]
 

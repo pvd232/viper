@@ -46,11 +46,13 @@ from viper import config
 from viper._cloud import (
     GcsRepository,
     HuggingFaceRepository,
+    PublicationSource,
     RevisionManifest,
+    SnapshotInventory,
     manifest_revision,
     resolve_publication_source,
 )
-from viper._graph import PromotionInventory
+from viper._graph import PromotionInventory, RunGraphReader
 from viper._source import RunFetcher
 from viper._verification.storage import read_attempt_reference, snapshot_identity
 from viper.api import CompareRunsRequest, RunSuccess
@@ -97,9 +99,11 @@ from viper.execution._materialization import (
 )
 from viper.execution._metric import MetricWorkerResult
 from viper.execution._offload_worker import drain_once
-from viper.execution._promotion import RunGraphPromoter
-from viper.execution._promotion_compare import GraphComparison
-from viper.execution._promotion_journal import PublicationJournal
+from viper.execution._promotion import _copy_snapshot, publish_exact_graph
+from viper.execution._promotion_journal import (
+    PublicationJournal,
+    publish_captured_snapshot,
+)
 from viper.execution._promotion_transfer import (
     TransferSpace,
     directory_bytes,
@@ -152,6 +156,7 @@ from viper.references import (
     LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedArtifactPointerRef,
+    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
     ResolvedRunRef,
@@ -184,7 +189,6 @@ from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
 from viper.runtime import LocalEnvSpec as LocalEnvironmentSpec
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import (
-    BuildSpec,
     ComputationResult,
     DownloadSpec,
     StageImplementationRef,
@@ -198,6 +202,7 @@ from viper.storage import (
     RunPromotionPolicy,
     TransferLimits,
     ViperCloudDestination,
+    import_publication_copies,
     import_publication_receipt,
     load_storage_settings,
     publication_receipt,
@@ -2271,6 +2276,22 @@ def test_cloud_native_retry_replaces_the_verified_terminal_reference(
     assert execution_module.resolve_run_reference(root, result.path) == result.reference
 
 
+def test_promotion_inventory_preserves_supporting_root_types(tmp_path: Path) -> None:
+    """Keep plain files and typed provenance roots distinct across the worker."""
+    (reference,) = LocalArtifactStore(tmp_path).resolved_files({"data.bin": b"data"})
+    run = ResolvedRunRef.model_validate(reference.model_dump())
+    benchmark = ResolvedBenchmarkResultRef.model_validate(reference.model_dump())
+    inventory = PromotionInventory(
+        roots=(run,), supporting_roots=(reference, run, benchmark), required_files={}
+    )
+    decoded = PromotionInventory.model_validate_json(inventory.model_dump_json())
+    assert tuple(map(type, decoded.supporting_roots)) == (
+        ResolvedFileRef,
+        ResolvedRunRef,
+        ResolvedBenchmarkResultRef,
+    )
+
+
 def test_promotion_document_reader_uses_fetcher(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2282,15 +2303,7 @@ def test_promotion_document_reader_uses_fetcher(
     error = OSError("source unavailable")
     read = Mock(side_effect=[b"status: succeeded\n", error])
     monkeypatch.setattr(fetcher, "read", read)
-    cloud = install_in_memory_cloud(
-        monkeypatch, tmp_path, InMemoryViperCloudProvider(tmp_path)
-    )
-    promoter = RunGraphPromoter(
-        tmp_path,
-        cloud,
-        ViperCloudDestination(owner="machina", workspace="models"),
-        fetcher=fetcher,
-    )
+    promoter = RunGraphReader(tmp_path, fetcher=fetcher, error_type=RunPromotionError)
 
     assert promoter.read_document(reference) == b"status: succeeded\n"
     read.assert_called_once_with(reference)
@@ -2502,36 +2515,48 @@ def test_cloud_promotion_stages_verified_neighboring_store(
     snapshot = store.snapshot({"artifacts/measurement.bin": payload})
     provider = InMemoryViperCloudProvider(root)
     cloud = install_in_memory_cloud(monkeypatch, root, provider)
-    original_publish = cloud.publish
+    original_publish = provider.publish_revision
     staged_paths: list[Path] = []
 
-    def confined_publish(destination, sources):
+    def confined_publish(**kwargs):
         """Apply the real publisher's path boundary before the in-memory upload."""
-        for source in sources.values():
+        for source in kwargs["sources"].values():
             resolved = resolve_publication_source(root, source)
             if isinstance(resolved, Path):
                 staged_paths.append(resolved)
-        return original_publish(destination, sources)
+        return original_publish(**kwargs)
 
     def cross_device_link(source, destination):
         """Exercise the streaming-copy fallback for distinct filesystems."""
         raise OSError("cross-device link")
 
-    monkeypatch.setattr(cloud, "publish", confined_publish)
+    monkeypatch.setattr(provider, "publish_revision", confined_publish)
     if copy_required:
         monkeypatch.setattr("viper.execution._promotion.os.link", cross_device_link)
-    promoter = RunGraphPromoter(
-        root,
-        cloud,
-        ViperCloudDestination(owner="machina", workspace="models"),
-        fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+    members = store.snapshot_files(snapshot)
+    member = members[0]
+    destination = ViperCloudDestination(owner="machina", workspace="models")
+    with PublicationJournal(
+        root / ".viper/promotion/progress.json", "a" * 64, cloud, destination
+    ) as journal:
+        copy = _copy_snapshot(
+            journal,
+            LocalArtifactStore(root),
+            SnapshotInventory(source=snapshot, source_files=members),
+            {
+                member.path: store.path(
+                    resolve_snapshot_file_ref(snapshot, member).stored_at
+                )
+            },
+        )
+    assert copy.published is not None
+    assert copy.expected.files == members
+    assert (
+        cloud.fetch(cloud.file_ref(copy.published, "artifacts/measurement.bin"))
+        == payload
     )
-    promoted = promoter.promote_snapshot(snapshot)
-
-    assert cloud.fetch(cloud.file_ref(promoted, "artifacts/measurement.bin")) == payload
     assert staged_paths and all(not path.exists() for path in staged_paths)
     assert store.list_snapshot_files(snapshot) == ("artifacts/measurement.bin",)
-    assert not tuple((root / ".viper" / "promotion").iterdir())
 
 
 def test_download_source_failure_prevents_consumer_process_start(
@@ -3063,21 +3088,18 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
     completed = execute_retry(root, frozen.files[-1])
     provider = InMemoryViperCloudProvider(root)
     cloud = ViperCloud(root, GcsRepository(bucket=provider.bucket), provider=provider)
-    promoter = RunGraphPromoter(
-        root,
-        cloud,
+    record = completed.record
+    assert len(record.attempts) == 2
+    store = LocalArtifactStore(root)
+    first, attempt = record.attempts
+    first_copy = cloud.resolved_files(
         ViperCloudDestination(owner="machina", workspace="models"),
-        fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+        {first.stored_at.path: store.read(first)},
+    )[first.stored_at.path]
+    first = type(first).model_validate(
+        {**first.model_dump(), **first_copy.model_dump()}
     )
-    promoter.discover_reference(completed.reference, ResolvedRun.model_validate)
-    published = promoter.promote_reference(completed.reference)
-    assert isinstance(published.stored_at, GcsFileRef)
-    record = ResolvedRun.model_validate(
-        parse_yaml_bytes(cloud.fetch(published.stored_at))
-    )
-    attempt = record.attempts[-1]
-    assert isinstance(attempt.stored_at, GcsFileRef)
-    attempt_raw = cloud.fetch(attempt.stored_at)
+    attempt_raw = store.read(attempt)
     hf_location = HuggingFaceFileRef(
         repository="owner/attempts",
         repo_type="dataset",
@@ -3085,7 +3107,7 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
         path=attempt.stored_at.path,
     )
     changed = attempt.model_copy(update={"stored_at": hf_location})
-    record = record.model_copy(update={"attempts": (*record.attempts[:-1], changed)})
+    record = record.model_copy(update={"attempts": (first, changed)})
     raw = serialize_document(record)
     (local,) = LocalArtifactStore(root).resolved_files({"selected/run.yaml": raw})
     selected = ResolvedRunRef(**local.model_dump(exclude={"kind"}))
@@ -3157,12 +3179,7 @@ def test_promotion_discovers_mixed_cloud_ancestors(
         return original(location)
 
     monkeypatch.setattr(case.cloud, "fetch", metadata_only)
-    promoter = RunGraphPromoter(
-        tmp_path,
-        destination,
-        ViperCloudDestination(owner="machina", workspace="models"),
-        fetcher=fetcher,
-    )
+    promoter = RunGraphReader(tmp_path, fetcher=fetcher, error_type=RunPromotionError)
     inventory = PromotionInventory(roots=(case.selected,), required_files={})
     order = promoter.discover_inventory(inventory)
     assert {snapshot.kind for snapshot in order} >= {"local", "gcs", "huggingface"}
@@ -3218,12 +3235,7 @@ def test_promotion_rejects_missing_legacy_settings(tmp_path: Path) -> None:
     )
     cloud = Mock(spec=ViperCloud)
     fetcher = Mock(spec=RunFetcher)
-    promoter = RunGraphPromoter(
-        tmp_path,
-        cloud,
-        ViperCloudDestination(owner="machina", workspace="models"),
-        fetcher=fetcher,
-    )
+    promoter = RunGraphReader(tmp_path, fetcher=fetcher, error_type=RunPromotionError)
     with pytest.raises(RunPromotionError, match="legacy source binding is required"):
         promoter.discover_inventory(
             PromotionInventory(roots=(reference,), required_files={})
@@ -3237,75 +3249,79 @@ def test_republication_preserves_files_and_follows_new_references(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify an HF publication after blocking the original cloud clients."""
+    """Verify unchanged HF copies with the original workspace and hosts blocked."""
     case = promotion_graph
     api = MemoryHub(tmp_path / "hub-cache")
+    repository = HuggingFaceRepository(
+        repository="owner/additional", repo_type="dataset"
+    )
     provider = HuggingFaceProvider(
-        tmp_path, "owner/additional", "dataset", api=cast(Any, api)
+        tmp_path, repository.repository, "dataset", api=cast(Any, api)
     )
     monkeypatch.setattr(provider, "_download", api.download)
-    target = ViperCloud(
-        tmp_path,
-        HuggingFaceRepository(repository="owner/additional", repo_type="dataset"),
-        provider=provider,
-    )
+    target = ViperCloud(tmp_path, repository, provider=provider)
 
     def choose_cloud(root, reference):
-        """Read from the repository named by each reference."""
+        """Read only the repository named by each original or copied reference."""
         if reference.kind == "huggingface":
-            return target if reference.repository == "owner/additional" else case.hf
+            return target if reference.repository == repository.repository else case.hf
         return case.cloud
 
     monkeypatch.setattr(ViperCloud, "for_reference", choose_cloud)
     monkeypatch.setattr(ViperCloud, "for_snapshot", choose_cloud)
-    promoter = RunGraphPromoter(
-        tmp_path,
-        target,
-        ViperCloudDestination(owner="machina", workspace="models"),
-        fetcher=RunFetcher(tmp_path, LocalArtifactStore(tmp_path), REPOSITORY),
-    )
     inventory = PromotionInventory(roots=(case.selected,), required_files={})
-    promoter.discover_inventory(inventory)
     before = case.cloud.provider.uploads.copy()
-    published = promoter.promote_reference(case.selected)
-    assert isinstance(published.stored_at, HuggingFaceFileRef)
-    for snapshot, locations in promoter.source_members.items():
-        copied = promoter.snapshots[snapshot]
-        for location in locations:
-            if location.path in promoter.documents.get(snapshot, {}):
-                continue
-            raw = target.fetch(target.file_ref(copied, location.path))
-            size, digest = promoter.source_files[location]
-            assert len(raw) == size
-            assert hashlib.sha256(raw).hexdigest() == digest
-
-    def destination_only(root, reference):
-        """Fail any attempted read from an original cloud repository."""
-        assert reference.kind == "huggingface"
-        assert reference.repository == "owner/additional"
-        reader_provider = HuggingFaceProvider(
-            root, "owner/additional", "dataset", api=cast(Any, api)
-        )
-        monkeypatch.setattr(reader_provider, "_download", api.download)
-        return ViperCloud(root, target.repository, provider=reader_provider)
-
-    monkeypatch.setattr(ViperCloud, "for_reference", destination_only)
-    monkeypatch.setattr(ViperCloud, "for_snapshot", destination_only)
-    record = ResolvedRun.model_validate(
-        parse_yaml_bytes(target.fetch(published.stored_at))
-    )
+    destination = ViperCloudDestination(owner="machina", workspace="models")
     with httpx.Client(transport=httpx.MockTransport(api.response)) as client:
         monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
-        verified = verify_run_result(
-            record,
-            policy=VerificationPolicy(
-                trusted_source_repositories=frozenset({REPOSITORY})
-            ),
-            fetcher=RunFetcher(case.root, LocalArtifactStore(case.root), REPOSITORY),
+        with (
+            RunFetcher(tmp_path, LocalArtifactStore(tmp_path), REPOSITORY) as fetcher,
+            PublicationJournal(
+                tmp_path / "progress.json", "a" * 64, target, destination
+            ) as journal,
+        ):
+            receipt, (published,), receipt_ref = publish_exact_graph(
+                inventory, fetcher=fetcher, journal=journal
+            )
+        assert isinstance(published.stored_at, HuggingFaceFileRef)
+        assert published.sha256 == case.selected.sha256
+        assert published.bytes == case.selected.bytes
+        assert all(copy.source_files == copy.expected.files for copy in receipt.copies)
+        assert isinstance(receipt_ref.stored_at, HuggingFaceFileRef)
+        assert (
+            target.fetch(receipt_ref.stored_at)
+            == (tmp_path / "receipt.json").read_bytes()
         )
-    assert verified is not None
+
+        def destination_only(root, reference):
+            """Fail any attempt to read an original cloud repository."""
+            assert reference.kind == "huggingface"
+            assert reference.repository == repository.repository
+            return target
+
+        monkeypatch.setattr(ViperCloud, "for_reference", destination_only)
+        monkeypatch.setattr(ViperCloud, "for_snapshot", destination_only)
+        fresh = tmp_path / "restored"
+        fresh.mkdir()
+        offline = case.root.with_name(case.root.name + "-offline")
+        case.root.rename(offline)
+        try:
+            import_publication_receipt(fresh, receipt)
+            with RunFetcher(fresh, LocalArtifactStore(fresh), REPOSITORY) as fetcher:
+                raw = fetcher.read(case.selected)
+                assert hashlib.sha256(raw).hexdigest() == published.sha256
+                verified = verify_run_result(
+                    ResolvedRun.model_validate(parse_yaml_bytes(raw)),
+                    policy=VerificationPolicy(
+                        trusted_source_repositories=frozenset({REPOSITORY})
+                    ),
+                    fetcher=fetcher,
+                )
+                assert len(verified.attempts) == 2
+                assert verified.reuse
+        finally:
+            offline.rename(case.root)
     assert before == case.cloud.provider.uploads
-    assert promoter.promote_reference(case.selected) == published
 
 
 @pytest.mark.parametrize("interrupted", (False, True))
@@ -3338,7 +3354,9 @@ def test_republication_obeys_resource_limits(
 
     def choose_cloud(root, reference):
         """Keep the original graph's clients separate from the additional host."""
-        return case.hf if reference.kind == "huggingface" else case.cloud
+        if reference.kind == "huggingface":
+            return target if reference.repository == "owner/additional" else case.hf
+        return case.cloud
 
     monkeypatch.setattr(ViperCloud, "for_reference", choose_cloud)
     monkeypatch.setattr(ViperCloud, "for_snapshot", choose_cloud)
@@ -3349,30 +3367,22 @@ def test_republication_obeys_resource_limits(
     before = case.cloud.provider.uploads.copy()
     progress = tmp_path / "progress.json"
     with client, PublicationJournal(progress, "a" * 64, target, destination) as journal:
-        promoter = RunGraphPromoter(
-            tmp_path,
-            target,
-            destination,
-            fetcher=fetcher,
-            journal=journal,
-            space=space,
-        )
-        promoter.discover_inventory(
-            PromotionInventory(roots=(case.selected,), required_files={})
-        )
+        journal.space = space
+        inventory = PromotionInventory(roots=(case.selected,), required_files={})
         if interrupted:
             with pytest.raises(RunPromotionError, match="outcome is unresolved"):
-                promoter.promote_reference(case.selected)
+                publish_exact_graph(inventory, fetcher=fetcher, journal=journal)
             assert progress.is_file()
             assert any(
                 copy.published is None for copy in journal.progress.copies.values()
             )
         else:
-            published = promoter.promote_reference(case.selected)
-            assert isinstance(published.stored_at, HuggingFaceFileRef)
-            assert all(
-                copy.published is not None for copy in journal.progress.copies.values()
+            receipt, (published,), _ = publish_exact_graph(
+                inventory, fetcher=fetcher, journal=journal
             )
+            assert isinstance(published.stored_at, HuggingFaceFileRef)
+            assert published.sha256 == case.selected.sha256
+            assert all(copy.published is not None for copy in receipt.copies)
             assert directory_bytes(fetcher._verified_objects.root) == 0
         space.check()
     assert 0 < space.peak_bytes <= limits.staging_bytes
@@ -3387,227 +3397,99 @@ def test_republication_obeys_resource_limits(
         "metadata",
         "ancestor",
         "missing",
-        "legacy",
-        "legacy-changed-default",
-        "legacy-missing-default",
-        "legacy-extra",
-        "legacy-config",
+        "added-default",
+        "changed-default",
+        "missing-default",
+        "extra",
+        "config",
+        "reencoded",
     ),
 )
-def test_republication_compares_source_and_destination(
-    promotion_graph: SimpleNamespace,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    change: str,
+def test_republication_rejects_changed_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    """Compare both graphs and reject altered fields or substituted valid records."""
-    case = promotion_graph
-    api = MemoryHub(tmp_path / "hub")
-    repository = HuggingFaceRepository(
-        repository="owner/additional", repo_type="dataset"
-    )
-    provider = HuggingFaceProvider(
-        tmp_path, repository.repository, "dataset", api=cast(Any, api)
-    )
-    monkeypatch.setattr(provider, "_download", api.download)
-    target = ViperCloud(tmp_path, repository, provider=provider)
-    client = httpx.Client(transport=httpx.MockTransport(api.response))
-    monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
-
-    def choose_cloud(root, reference):
-        """Give each reader its own workspace and the selected storage client."""
-        if (
-            reference.kind == "huggingface"
-            and reference.repository == repository.repository
-        ):
-            reader = HuggingFaceProvider(
-                root, repository.repository, "dataset", api=cast(Any, api)
-            )
-            monkeypatch.setattr(reader, "_download", api.download)
-            return ViperCloud(root, repository, provider=reader)
-        return case.hf if reference.kind == "huggingface" else case.cloud
-
-    monkeypatch.setattr(ViperCloud, "for_reference", choose_cloud)
-    monkeypatch.setattr(ViperCloud, "for_snapshot", choose_cloud)
-    destination = ViperCloudDestination(owner="machina", workspace="models")
-    with (
-        client,
-        PublicationJournal(
-            tmp_path / "progress.json", "a" * 64, target, destination
-        ) as journal,
-    ):
-        promoter = RunGraphPromoter(
-            tmp_path,
-            target,
-            destination,
-            fetcher=RunFetcher(tmp_path, LocalArtifactStore(tmp_path), REPOSITORY),
-            journal=journal,
-        )
-        inventory = PromotionInventory(roots=(case.selected,), required_files={})
-        promoter.discover_inventory(inventory)
-        published = promoter.promote_reference(case.selected)
-        documents = {}
-        for copy in journal.progress.copies.values():
-            for member in copy.source_files:
-                if member.path in promoter.documents.get(copy.source, {}):
-                    documents[
-                        promoter.file_in_snapshot(copy.source, member).stored_at
-                    ] = type(promoter.documents[copy.source][member.path])
-
-        if change.startswith("legacy"):
-            stage = next(
-                document
-                for snapshot_documents in promoter.documents.values()
-                for document in snapshot_documents.values()
-                if isinstance(document, BuildSpec)
-            )
-            legacy = stage.model_dump(mode="json")
-            legacy["inputs"] = {}
-            legacy["config"]["preserved_value"] = 7
-            del legacy["input_roots"]
-            del legacy["implementation"]["dependencies"]
-            del legacy["config_type"]["definition_sha256"]
-            del legacy["config_type"]["schema_sha256"]
-            path = "legacy-stage.yaml"
-            legacy_snapshot, legacy_files = target.publish(
-                destination, {path: yaml.safe_dump(legacy).encode()}
-            )
-            canonical = type(stage).model_validate(legacy).model_dump(mode="json")
-            if change == "legacy-changed-default":
-                canonical["input_roots"] = "download"
-            elif change == "legacy-missing-default":
-                del canonical["implementation"]["dependencies"]
-            elif change == "legacy-extra":
-                canonical["unexpected"] = None
-            elif change == "legacy-config":
-                canonical["config"]["preserved_value"] = 8
-            journal.publish(
-                legacy_snapshot,
-                legacy_files,
-                {path: yaml.safe_dump(canonical).encode()},
-                "b" * 64,
-            )
-            documents[target.file_ref(legacy_snapshot, path)] = type(stage)
-
-        copies = list(journal.progress.copies.values())
-
-        if change in {"metadata", "ancestor"}:
-            selected = None
-            if change == "metadata":
-                for index, copy in enumerate(copies):
-                    for path, document in promoter.documents.get(
-                        copy.source, {}
-                    ).items():
-                        if isinstance(document, RunSpec):
-                            selected = (index, path)
-                            break
-                    if selected is not None:
-                        break
-            else:
-                snapshot = promoter.snapshot_for(case.selected.stored_at)
-                selected = (
-                    next(i for i, copy in enumerate(copies) if copy.source == snapshot),
-                    case.selected.stored_at.path,
-                )
-            assert selected is not None
-            index, path = selected
-            copy = copies[index]
-            copied_snapshot = copy.published
-            assert isinstance(copied_snapshot, HuggingFaceStageResultSnapshotRef)
-            files = {
-                member.path: api.commits[copied_snapshot.commit][member.path]
-                for member in copy.expected.files
-            }
-            document = parse_yaml_bytes(files[path])
-            if change == "metadata":
-                document["seed"] += 1
-            else:
-                plan_location = HuggingFaceFileRef.model_validate(
-                    document["spec"]["stored_at"]
-                )
-                plan_manifest = provider.read_manifest(
-                    HuggingFaceStageResultSnapshotRef(
-                        repository=plan_location.repository,
-                        repo_type=plan_location.repo_type,
-                        commit=plan_location.commit,
+    """No changed metadata, relationship, defaults, or payload may pass as a copy."""
+    root = tmp_path
+    store = LocalArtifactStore(root)
+    document: dict[str, Any] = {
+        "seed": 7,
+        "spec": {"stored_at": {"kind": "git", "path": "source.py"}},
+        "config": {"threshold": 7},
+        "defaults": {"policy": "declared"},
+    }
+    originals = {
+        "run.yaml": yaml.safe_dump(document, sort_keys=False).encode(),
+        "weights.bin": b"weights",
+    }
+    source = store.snapshot(originals)
+    members = store.snapshot_files(source)
+    inventory = SnapshotInventory(source=source, source_files=members)
+    provider = InMemoryViperCloudProvider(root)
+    cloud = install_in_memory_cloud(monkeypatch, root, provider)
+    destination = ViperCloudDestination(owner="owner", workspace="copies")
+    changed: dict[str, PublicationSource] = dict(originals)
+    if change == "metadata":
+        document["seed"] = 8
+    elif change == "ancestor":
+        document["spec"]["stored_at"]["path"] = "another.py"
+    elif change == "missing":
+        del changed["weights.bin"]
+    elif change == "added-default":
+        document["defaults"]["additional"] = True
+    elif change == "changed-default":
+        document["defaults"]["policy"] = "other"
+    elif change == "missing-default":
+        del document["defaults"]["policy"]
+    elif change == "extra":
+        document["unexpected"] = None
+    elif change == "config":
+        document["config"]["threshold"] = 8
+    if change != "valid":
+        changed["run.yaml"] = yaml.safe_dump(
+            document, sort_keys=change == "reencoded"
+        ).encode()
+        assert changed != originals
+    with PublicationJournal(
+        root / "progress.json", "a" * 64, cloud, destination
+    ) as journal:
+        if change == "valid":
+            copy = publish_captured_snapshot(journal, inventory, changed)
+            fresh = root / "fresh"
+            fresh.mkdir()
+            import_publication_copies(fresh, (copy,))
+            for member in members:
+                assert (
+                    LocalArtifactStore(fresh).read(
+                        resolve_snapshot_file_ref(source, member)
                     )
+                    == originals[member.path]
                 )
-                plan_files = {
-                    member.path: api.commits[plan_location.commit][member.path]
-                    for member in plan_manifest.files
-                }
-                clone, _ = target.publish(destination, plan_files)
-                document["spec"]["stored_at"] = target.file_ref(
-                    clone, plan_location.path
-                ).model_dump(mode="json")
-            files[path] = yaml.safe_dump(document, sort_keys=False).encode()
-            revised, members = target.publish(destination, files)
-            expected = RevisionManifest(
-                owner=destination.owner,
-                workspace=destination.workspace,
-                revision=manifest_revision(members),
-                files=members,
-            )
-            copies[index] = copy.model_copy(
-                update={"published": revised, "expected": expected}
-            )
-            if change == "ancestor":
-                record = ResolvedRun.model_validate(document)
-                verify_run_result(
-                    record,
-                    policy=VerificationPolicy(
-                        trusted_source_repositories=frozenset({REPOSITORY})
-                    ),
-                    fetcher=RunFetcher(
-                        case.root, LocalArtifactStore(case.root), REPOSITORY
-                    ),
-                )
-
-        source = RunFetcher(
-            tmp_path,
-            LocalArtifactStore(tmp_path),
-            REPOSITORY,
-            cache_root=tmp_path / "source-check",
-        )
-        destination_reader = RunFetcher(
-            tmp_path,
-            LocalArtifactStore(tmp_path),
-            REPOSITORY,
-            cache_root=tmp_path / "destination-check",
-        )
-        comparison = GraphComparison(
-            copies,
-            documents,
-            source,
-            destination_reader,
-            destination_repository=repository,
-        )
-        required = {}
-        if change == "missing":
-            required["missing"] = ResolvedFileRef(
-                stored_at=case.selected.stored_at.model_copy(
-                    update={"path": "missing.bin"}
-                ),
-                sha256="0" * 64,
-                bytes=1,
-            )
-        if change in {"valid", "legacy"}:
-            result = comparison.verify(inventory.roots, required)
-            assert result["passed"]
-            assert result["files_checked"] == len(comparison.files)
-            assert result["destination_roots"][0]["sha256"] == published.sha256
         else:
-            message = {
-                "metadata": "unexpected metadata change",
-                "ancestor": "graph relationship changed",
-                "missing": "inventory item is unreachable",
-                "legacy-changed-default": "unexpected metadata change",
-                "legacy-missing-default": "unexpected metadata change",
-                "legacy-extra": "unexpected metadata change",
-                "legacy-config": "unexpected metadata change",
-            }[change]
-            with pytest.raises(RunPromotionError, match=message):
-                comparison.verify(inventory.roots, required)
+            with pytest.raises(RunPromotionError, match="inventory differs"):
+                publish_captured_snapshot(journal, inventory, changed)
+            assert not provider.upload_calls
+            assert not journal.progress.copies
+            # Even a real, sealed remote snapshot cannot establish a forged binding.
+            published, files = cloud.publish(destination, changed)
+            original_copy = publish_captured_snapshot(
+                journal, inventory, dict(originals)
+            )
+            forged = original_copy.model_copy(
+                update={
+                    "published": published,
+                    "expected": RevisionManifest(
+                        owner=destination.owner,
+                        workspace=destination.workspace,
+                        revision=manifest_revision(files),
+                        files=files,
+                    ),
+                }
+            )
+            fresh = root / "fresh"
+            fresh.mkdir()
+            with pytest.raises(ValueError, match="cloud copy contains different files"):
+                import_publication_copies(fresh, (forged,))
+            assert LocalArtifactStore(fresh).registry.snapshot(source) is None
 
 
 @pytest.mark.parametrize("change", ("none", "owner", "workspace", "revision", "files"))
@@ -3656,26 +3538,25 @@ def test_republication_reads_manifest_once(
             manifest = manifest.model_copy(update={change: value})
         read = Mock(return_value=manifest)
         monkeypatch.setattr(provider, "read_manifest", read)
-        comparison = GraphComparison(
-            [copy],
-            {},
-            RunFetcher(tmp_path, store, REPOSITORY, cache_root=tmp_path / "source"),
-            RunFetcher(
-                tmp_path, store, REPOSITORY, cache_root=tmp_path / "destination"
+        fresh = tmp_path / "fresh"
+        fresh.mkdir()
+        for verify, error_type, message in (
+            (
+                lambda: journal._verify(published, copy.expected),
+                RunPromotionError,
+                "destination snapshot differs",
             ),
-            destination_repository=repository,
-        )
-        for verify in (
-            lambda: journal._verify(published, copy.expected),
-            lambda: comparison.verify((), {}),
+            (
+                lambda: import_publication_copies(fresh, (copy,)),
+                VerificationError,
+                "cloud inventory differs",
+            ),
         ):
             read.reset_mock()
             if change == "none":
                 verify()
             else:
-                with pytest.raises(
-                    RunPromotionError, match="destination snapshot differs"
-                ):
+                with pytest.raises(error_type, match=message):
                     verify()
             assert read.call_count == 1
 
@@ -3839,28 +3720,29 @@ def test_copy_worker_resumes_and_restores_a_model(
     target = ViperCloud(case.root, repository)
     valid_root = ResolvedRunRef.model_validate(publication["destination_roots"][0])
     assert isinstance(valid_root.stored_at, HuggingFaceFileRef)
-    valid_record = ResolvedRun.model_validate(
-        parse_yaml_bytes(target.fetch(valid_root.stored_at))
+    assert valid_root.sha256 == case.selected.sha256
+    assert valid_root.bytes == case.selected.bytes
+    receipt_ref = ResolvedFileRef.model_validate(publication["publication_receipt"])
+    assert isinstance(receipt_ref.stored_at, HuggingFaceFileRef)
+    receipt = PublicationReceipt.model_validate_json(
+        target.fetch(receipt_ref.stored_at)
     )
-    attempt_raw = case.hf.fetch(case.hf_location)
-    copied_attempt = target.resolved_files(
-        request.destination,
-        {case.hf_location.path: attempt_raw},
-    )[case.hf_location.path]
-    changed_attempt = type(valid_record.attempts[-1]).model_validate(
-        {
-            **valid_record.attempts[-1].model_dump(),
-            **copied_attempt.model_dump(),
+    assert all(copy.source_files == copy.expected.files for copy in receipt.copies)
+    assert target.fetch(valid_root.stored_at) == original_raw
+    # Removing the original HF attempt binding must prevent independent recovery.
+    missing_source = RunGraphReader.snapshot_for(case.hf_location)
+    bad_receipt = receipt.model_copy(
+        update={
+            "copies": tuple(
+                copy for copy in receipt.copies if copy.source != missing_source
+            )
         }
     )
-    bad_record = valid_record.model_copy(
-        update={"attempts": (*valid_record.attempts[:-1], changed_attempt)}
-    )
-    copied_bad_root = target.resolved_files(
+    assert len(bad_receipt.copies) == len(receipt.copies) - 1
+    bad_receipt_ref = target.resolved_files(
         request.destination,
-        {"bad/run.yaml": serialize_document(bad_record)},
-    )["bad/run.yaml"]
-    bad_root = ResolvedRunRef(**copied_bad_root.model_dump())
+        {"bad/receipt.json": bad_receipt.model_dump_json().encode()},
+    )["bad/receipt.json"]
     reads = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), hub_handler(api, reads))
     server.daemon_threads = True
@@ -3877,9 +3759,10 @@ def test_copy_worker_resumes_and_restores_a_model(
             recovery.mkdir()
             (recovery / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
             settings = {
-                "run": (bad_root if failure == "source" else valid_root).model_dump(
-                    mode="json"
-                ),
+                "run": valid_root.model_dump(mode="json"),
+                "receipt": (
+                    bad_receipt_ref if failure == "source" else receipt_ref
+                ).model_dump(mode="json"),
                 "inputs": [3.0, -2.0, 0.0],
                 "expected": [7.0, -4.0, 0.0]
                 if failure == "prediction"

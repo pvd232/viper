@@ -15,7 +15,10 @@ from .._graph import enroll_run
 from .._schema import SHA256, RelPath
 from ..artifacts import StageArtifactRef
 from ..authoring import RunPlanDraft, freeze_run_plan
+from ..cloud import ViperCloud
 from ..references import (
+    GcsFileRef,
+    HuggingFaceFileRef,
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     ResolvedRunRef,
@@ -66,7 +69,11 @@ def promote_run_to_cloud(
     limits: TransferLimits,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
     supporting_roots: tuple[
-        ResolvedRunRef | ResolvedStageRef | ResolvedFileRef, ...
+        ResolvedRunRef
+        | ResolvedBenchmarkResultRef
+        | ResolvedStageRef
+        | ResolvedFileRef,
+        ...,
     ] = (),
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> tuple[ResolvedRunRef, ...]: ...
@@ -81,18 +88,24 @@ def promote_run_to_cloud(
     limits: TransferLimits | None = None,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
     supporting_roots: tuple[
-        ResolvedRunRef | ResolvedStageRef | ResolvedFileRef, ...
+        ResolvedRunRef
+        | ResolvedBenchmarkResultRef
+        | ResolvedStageRef
+        | ResolvedFileRef,
+        ...,
     ] = (),
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ResolvedRunRef | tuple[ResolvedRunRef, ...]:
-    """Publish saved runs and return their additional cloud references.
+    """Publish exact saved run bytes and return their additional cloud references.
 
     The three-argument call publishes one local run through workspace settings.
     policy selects additional hosts; limits bounds the separate copy process.
     That form accepts several roots, checks required_files, and returns references
     in host order and then source-root order. Original publications and workspace
     settings remain unchanged. supporting_roots includes separately recorded source
-    builds and files. Progress and checks are saved under .viper/promotion.
+    builds, benchmarks and files. Portable receipts, progress and verification
+    records are saved under .viper/promotion. Import the receipt before retrieving
+    unchanged original dependencies on a new machine.
     """
     root = repository_root.resolve(strict=True)
     if policy is None:
@@ -160,10 +173,30 @@ def promote_run_to_cloud(
                 raise ValueError("publication roots changed")
             if not result["passed"] or len(result["destination_roots"]) != len(roots):
                 raise ValueError("publication is incomplete")
-            published.extend(
-                ResolvedRunRef.model_validate(item)
-                for item in result["destination_roots"]
-            )
+            for source_root, item in zip(
+                roots, result["destination_roots"], strict=True
+            ):
+                copied = ResolvedRunRef.model_validate(item)
+                location = copied.stored_at
+                if (
+                    (copied.sha256, copied.bytes, location.path)
+                    != (
+                        source_root.sha256,
+                        source_root.bytes,
+                        source_root.stored_at.path,
+                    )
+                    or not isinstance(location, (GcsFileRef, HuggingFaceFileRef))
+                    or ViperCloud._repository_for(location) != host
+                    or (
+                        isinstance(location, GcsFileRef)
+                        and (
+                            location.owner != destination.owner
+                            or location.workspace != destination.workspace
+                        )
+                    )
+                ):
+                    raise ValueError("publication changed the selected root")
+                published.append(copied)
         return tuple(published)
     except (ValueError, KeyError, IndexError, TypeError) as error:
         raise RunPromotionError("publication result is invalid") from error

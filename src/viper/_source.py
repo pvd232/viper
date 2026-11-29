@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 from threading import RLock
@@ -105,6 +106,7 @@ class RunFetcher:
             VerifiedProducerRun,
         ] = {}
         self._cloud_services: dict[tuple[str, ...], ViperCloud] = {}
+        self._prepare_cloud: Callable[[ViperCloud], None] | None = None
         self._reader_stack = ExitStack()
         self._reader_holds: dict[tuple[Path, RelPath], WorkflowReaders] = {}
         self._reader_mutex = RLock()
@@ -204,6 +206,8 @@ class RunFetcher:
             cloud.provider, HuggingFaceProvider
         ):
             cloud.provider.cache_dir = self.cache_root / "hub"
+        if self._prepare_cloud is not None:
+            self._prepare_cloud(cloud)
         self._cloud_services[key] = cloud
         return cloud
 
