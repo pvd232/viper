@@ -8,10 +8,6 @@ import sys
 from pathlib import Path
 
 import viper._schema as schema
-import viper.config as config
-import viper.outputs as outputs
-import viper.repository as repository
-import viper.stages as stages
 from tests._documentation import dotted_name, python_blocks
 from viper import _subprocess as subprocess
 
@@ -37,14 +33,6 @@ DISCOURAGED_DOC_IMPORTS = (
     "config.MetricConfig",
     "config.TrainConfig",
 )
-
-
-def test_public_modules_expose_the_approved_authoring_vocabulary() -> None:
-    """Present config, output, diagnostic, workspace, and repository names."""
-    assert hasattr(config, "TrainConfig")
-    assert hasattr(outputs, "TrainOutputs")
-    assert hasattr(stages, "diagnostic")
-    assert hasattr(repository, "init_workspace")
 
 
 def test_public_documents_do_not_teach_retired_authoring_terms() -> None:
@@ -107,17 +95,6 @@ def test_public_documents_import_config_classes_directly() -> None:
     assert offenders == []
 
 
-def test_package_imports_are_declared_at_module_scope() -> None:
-    """Reject function-local and conditional imports in package source."""
-    offenders: list[str] = []
-    for path in sorted((ROOT / "src" / "viper").rglob("*.py")):
-        tree = ast.parse(path.read_text(), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Import, ast.ImportFrom)) and node.col_offset != 0:
-                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
-    assert offenders == []
-
-
 def test_builtin_output_names_have_one_definition() -> None:
     """Keep canonical stage names in viper.keys rather than the shared schema."""
     assert not any(
@@ -143,17 +120,6 @@ def test_public_examples_use_direct_owner_module_imports() -> None:
     assert "viper.outputs.TrainOutputs" not in readme
 
 
-def test_generated_workspace_uses_final_public_names(tmp_path: Path) -> None:
-    """Generate examples with the same vocabulary users read in the docs."""
-    repository.init_workspace(tmp_path)
-    generated = "\n".join(path.read_text() for path in sorted(tmp_path.rglob("*.py")))
-    assert "TrainConfig" in generated
-    assert "TrainOutputs" in generated
-    assert "config=" in generated
-    assert "outputs=" in generated
-    assert not any(term in generated for term in RETIRED_AUTHORING_TERMS)
-
-
 def test_capabilities_include_diagnostic_and_config_vocabulary() -> None:
     """Keep machine-readable discovery aligned with the Python API."""
     completed = subprocess.run(
@@ -169,16 +135,3 @@ def test_capabilities_include_diagnostic_and_config_vocabulary() -> None:
     assert "config" in rendered
     assert "parameter_model" not in rendered
     assert "stage_params" not in rendered
-
-
-def test_checked_in_schemas_use_version_two_authoring_names() -> None:
-    """Keep generated schema documents synchronized with the final protocol."""
-    offenders: list[str] = []
-    for path in sorted((ROOT / "schemas").rglob("*.json")):
-        text = path.read_text()
-        if '"schema_version"' in text and '"const": 2' not in text:
-            offenders.append(f"{path.relative_to(ROOT)}:schema_version")
-        for term in ("parameter_model", "stage_params"):
-            if term in text:
-                offenders.append(f"{path.relative_to(ROOT)}:{term}")
-    assert offenders == []

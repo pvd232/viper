@@ -72,14 +72,6 @@ def test_generated_pointer_paths_use_run_stage_and_output_identity() -> None:
     assert path == (".viper/pointers/" + "a" * 64 + "/train/model.pointer.yaml")
 
 
-def test_generated_paths_do_not_contain_retired_categories() -> None:
-    """Exclude datasets, models, priors, and evals from generated identity."""
-    path = run_output_path(
-        stage_id="build", output_name="features", relative_path="values.bin"
-    )
-    assert not {"datasets", "models", "priors", "evals"} & set(path.split("/"))
-
-
 def test_repeated_output_detaches_readonly_snapshot_inode(tmp_path: Path) -> None:
     """Allow a new attempt to write without mutating retained artifact bytes."""
     stored = tmp_path / "immutable.bin"

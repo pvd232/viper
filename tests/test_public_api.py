@@ -60,28 +60,6 @@ from viper.execution.results import (
 )
 from viper.stages import eval
 
-PUBLIC_MODULES = (
-    api,
-    artifacts,
-    benchmark,
-    cloud,
-    evidence,
-    execution,
-    experiments,
-    http,
-    metrics,
-    config,
-    randomness,
-    references,
-    resume,
-    runs,
-    runtime,
-    serialization,
-    stages,
-    storage,
-    verification,
-)
-
 PUBLIC_MODULES_BY_NAME = {
     module.__name__: module
     for module in (
@@ -133,41 +111,13 @@ PUBLIC_MODULES_BY_NAME = {
 }
 
 
-def _root_package_statements(path: Path) -> list[ast.stmt]:
-    """Return package-root statements after the module docstring."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    body = list(tree.body)
-    if ast.get_docstring(tree) is not None:
-        body.pop(0)
-    return body
-
-
 def test_root_package_defines_no_forwarding_exports() -> None:
     """Require callers to import each public name from its defining module."""
     package_root = Path(viper.__file__)
     tree = ast.parse(package_root.read_text(encoding="utf-8"))
 
     assert ast.get_docstring(tree) == "VIPER package."
-    assert _root_package_statements(package_root) == []
-
-
-def test_root_package_rejects_a_forwarding_import(tmp_path: Path) -> None:
-    """Reject a package-root import of a name owned by a public module."""
-    package_root = tmp_path / "__init__.py"
-    package_root.write_text(
-        '"""VIPER package."""\n\nfrom .stages import StageContext\n',
-        encoding="utf-8",
-    )
-
-    statements = _root_package_statements(package_root)
-
-    assert len(statements) == 1
-    assert isinstance(statements[0], ast.ImportFrom)
-
-
-def test_every_public_module_imports() -> None:
-    """Import every module promised by the public API inventory."""
-    assert all(module is not None for module in PUBLIC_MODULES)
+    assert len(tree.body) == 1
 
 
 def test_execution_namespace_owns_only_operations() -> None:

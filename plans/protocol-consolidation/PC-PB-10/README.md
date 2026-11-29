@@ -59,3 +59,22 @@ Runtime count after review repairs: 39,448 physical Python lines against
 40,683 original (-1,235, approximately 3.04%). Release is not accepted,
 tagged or published. Draft PR #26 preserves the candidate for exact-revision
 validation, downstream compatibility work and fresh independent review.
+
+
+## Test retirement and consolidation
+
+The final test cleanup removes the duplicate complete-resident inventory case,
+the weaker duplicate partial-residency case, the vacuous checked-in schema
+inventory assertion (there are no checked-in schemas), and repeated package
+imports, workspace-vocabulary, generated-path and API smoke assertions.
+It retains direct current-schema rejection and replaces the version-1 migration
+diagnostics with normal schema validation. Shared import and workspace generator
+checks retain the useful assertions in their existing owners. The v3 identity
+suite now uses one fixture, retaining pointer relocation invariance and the
+separate changed-argument cases. The current storage adoption, tampering,
+recovery, and independent-confirmation tests remain.
+
+Compared with c26008f: 290 fewer tracked test Python lines and 22 fewer runtime
+Python lines (before documentation). Focused cleanup selection: 182 passed,
+7 subtests passed, 25.14 seconds; Ruff and Pyrefly passed. Final independent
+review and full gate results remain to be recorded.

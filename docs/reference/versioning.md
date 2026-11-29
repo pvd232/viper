@@ -41,7 +41,7 @@ See [the complete journal workflow](../how-to/journals.md).
 ## Compatibility in 0.1.0a4
 
 Stage documents use schema version 2. Regenerate version-1 stage documents with the
-current authoring API; the parser rejects them with a migration error. Other record
+current authoring API; the parser rejects retired schema versions. Other record
 types have their own schema versions. Query the installed schema before constructing a
 record directly.
 

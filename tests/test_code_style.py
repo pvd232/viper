@@ -25,6 +25,11 @@ def test_python_imports_are_declared_at_module_scope() -> None:
 
             for node in ast.walk(tree):
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    if source_root == ROOT / "src" and node.col_offset != 0:
+                        violations.append(
+                            f"{path.relative_to(ROOT)}:{node.lineno}:non-module import"
+                        )
+                        continue
                     parent = parents.get(node)
                     while parent is not None:
                         if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):

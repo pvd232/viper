@@ -8,19 +8,6 @@ from viper.references import LocalStageResultSnapshotRef
 from viper.storage import LocalArtifactStore, LocalStoreError, content_revision
 
 
-def test_new_snapshot_listing_survives_missing_payload_and_restart(
-    tmp_path: Path,
-) -> None:
-    """Removing a resident member cannot shrink the declared snapshot inventory."""
-    store = LocalArtifactStore(tmp_path)
-    files = {"bundle/a.bin": b"first", "bundle/b.bin": b"second"}
-    source = store.snapshot(files)
-    reference = store.resolved_files(files)[0]
-    store.path(reference.stored_at).unlink()
-
-    assert LocalArtifactStore(tmp_path).list_snapshot_files(source) == tuple(files)
-
-
 def test_legacy_adoption_rejects_incomplete_original_membership(
     tmp_path: Path,
 ) -> None:

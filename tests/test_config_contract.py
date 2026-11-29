@@ -179,6 +179,8 @@ def test_workspace_generator_uses_config_vocabulary(tmp_path: Path) -> None:
     source = "\n".join(path.read_text() for path in sorted(target.rglob("*.py")))
     assert "viper.config" in source or "from viper import config" in source
     assert "TrainConfig" in source
+    assert "TrainOutputs" in source
+    assert "outputs=" in source
     assert "config=" in source
     assert "context.config" in source
     assert "ParameterSet" not in source

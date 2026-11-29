@@ -151,26 +151,6 @@ def test_listing_survives_partial_residency_and_restart(tmp_path: Path) -> None:
     assert restarted.read(references[1]) == b"weights"
 
 
-def test_complete_legacy_snapshot_is_adopted_before_partial_residency(
-    tmp_path: Path,
-) -> None:
-    """Existing resident snapshots gain validated inventory without rewritten refs."""
-    files = {"bundle/a.bin": b"first", "bundle/b.bin": b"second"}
-    source = LocalStageResultSnapshotRef(
-        workspace=tmp_path, commit=content_revision(files)
-    )
-    directory = tmp_path / ".viper/store" / source.commit
-    for name, raw in files.items():
-        path = directory / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(raw)
-    store = LocalArtifactStore(tmp_path)
-
-    assert store.list_snapshot_files(source) == tuple(files)
-    (directory / "bundle/a.bin").unlink()
-    assert LocalArtifactStore(tmp_path).list_snapshot_files(source) == tuple(files)
-
-
 def test_corrupt_registered_original_is_reported(tmp_path: Path) -> None:
     """An original with changed bytes is not silently replaced by another copy."""
     original = tmp_path / "original.bin"

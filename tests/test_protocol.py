@@ -21,7 +21,6 @@ from tests.fixtures import (
     stage_implementation_ref,
 )
 from viper import config
-from viper import config as current_config
 from viper._schema import DataRole
 from viper.artifacts import ResolvedBundleArtifact
 from viper.authoring import RunPlanDraft, VariantDraft
@@ -71,6 +70,7 @@ from viper.runs import (
 from viper.runtime import CUDABackendContext, ReproducibilitySpec
 from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
 from viper.serialization import (
+    load_stage_document,
     load_stage_spec,
     parse_yaml_bytes,
     semantic_document_digest,
@@ -1397,6 +1397,13 @@ def test_python_stage_drafts_freeze_to_protocol_specs(tmp_path: Path) -> None:
     assert "spec_source" not in RunPlanDraft.model_fields
 
 
+def test_stage_document_rejects_retired_version() -> None:
+    """Reject a previously supported version at the current loading boundary."""
+    payload = train_payload()
+    with pytest.raises(ValidationError, match="schema_version"):
+        load_stage_document({**payload, "schema_version": 1})
+
+
 def test_stored_input_rejects_retired_shared_materialization() -> None:
     """A stored input cannot materialize into an unisolated declared path."""
     raw = stored_input("inputs/dataset.bin", "inputs/data/current.pointer.yaml")
@@ -1407,52 +1414,10 @@ def test_stored_input_rejects_retired_shared_materialization() -> None:
 
 def test_stage_reuse_models_form_valid_completion_union() -> None:
     """Bind reuse permission, canonical inputs, and remapped file identity."""
-    payload = train_payload()
-    payload["metric_ids"] = ["loss"]
-    payload["objective"] = {"metric_id": "loss", "direction": "min"}
-    stage = TrainApplication.model_validate(payload)
-    enabled = stage.model_copy(update={"reuse": "verified"})
-    selected_input = ReuseInputIdentity(
-        input_name="training_dataset",
-        logical_path="inputs/datasets/replogle/dataset.h5ad",
-        data_role="training",
-        files=(
-            ReuseFileIdentity(
-                relative_path="dataset.h5ad",
-                sha256=SHA_A,
-                bytes=7,
-            ),
-        ),
-    )
-    source = b"def compute(context):\n    return 0.0\n"
-    metric = MetricSpec(
-        config_type=current_config.type_ref(current_config.MetricConfig),
-        metric_id="loss",
-        implementation=CallableRef(
-            path="analysis/loss.py",
-            symbol="compute",
-            sha256=hashlib.sha256(source).hexdigest(),
-            bytes=len(source),
-        ),
-        config=current_config.MetricConfig(),
-        mode="stateless",
-    )
-    env_payload = environment()
-    key = build_stage_reuse_key(
-        stage_id="train",
-        stage=enabled,
-        inputs=(selected_input,),
-        seed=42,
-        env=GCEEnvironmentSpec.model_validate(env_payload),
-        reproducibility=ReproducibilitySpec.model_validate(reproducibility()),
-        metrics={metric.metric_id: metric},
-        lockfile=FileIdentity(sha256=SHA_A, bytes=7),
-    )
-
-    assert stage.reuse == "verified"
-    assert enabled.reuse == "verified"
+    args = _bound_key_arguments()
+    key = build_stage_reuse_key(**args)
     assert len(stage_reuse_key_sha256(key)) == 64
-    assert key.inputs == (selected_input,)
+    assert key.inputs == args["inputs"]
 
     source_file = SnapshotFileRef(path="old/model.bin", sha256=SHA_A, bytes=7)
     target = SnapshotFileRef(path="new/model.bin", sha256=SHA_A, bytes=7)
@@ -1516,102 +1481,6 @@ def test_stage_context_digest_ignores_absent_schema_extensions() -> None:
         )
 
 
-def test_stage_reuse_key_uses_semantic_source_and_lockfile_identity() -> None:
-    """Ignore storage addresses while retaining selected source-byte identities."""
-    payload = train_payload()
-    stage = TrainApplication.model_validate(payload).model_copy(
-        update={"reuse": "verified", "metric_ids": ()}
-    )
-    selected_input = ReuseInputIdentity(
-        input_name="training_dataset",
-        logical_path="inputs/datasets/replogle/dataset.h5ad",
-        data_role="training",
-        files=(ReuseFileIdentity(relative_path="dataset.h5ad", sha256=SHA_A, bytes=7),),
-    )
-    env = GCEEnvironmentSpec.model_validate(environment())
-    moved_env = env.model_copy(
-        update={"lockfile": env.lockfile.model_copy(update={"commit": "b" * 40})}
-    )
-    lockfile = FileIdentity(sha256=SHA_A, bytes=7)
-    controls = ReproducibilitySpec.model_validate(reproducibility())
-    original = build_stage_reuse_key(
-        stage_id="train",
-        stage=stage,
-        inputs=(selected_input,),
-        seed=42,
-        env=env,
-        reproducibility=controls,
-        metrics={},
-        lockfile=lockfile,
-    )
-    moved = build_stage_reuse_key(
-        stage_id="train",
-        stage=stage,
-        inputs=(selected_input,),
-        seed=42,
-        env=moved_env,
-        reproducibility=controls,
-        metrics={},
-        lockfile=lockfile,
-    )
-    training_input = stage.inputs["training_dataset"]
-    assert isinstance(training_input, StoredInputRef)
-    moved_input = training_input.model_copy(
-        update={
-            "pointer": training_input.pointer.model_copy(update={"commit": "b" * 40}),
-        }
-    )
-    moved_input_key = build_stage_reuse_key(
-        stage_id="train",
-        stage=stage.model_copy(update={"inputs": {"training_dataset": moved_input}}),
-        inputs=(selected_input,),
-        seed=42,
-        env=env,
-        reproducibility=controls,
-        metrics={},
-        lockfile=lockfile,
-    )
-    changed_lockfile = build_stage_reuse_key(
-        stage_id="train",
-        stage=stage,
-        inputs=(selected_input,),
-        seed=42,
-        env=moved_env,
-        reproducibility=controls,
-        metrics={},
-        lockfile=FileIdentity(sha256=SHA_B, bytes=7),
-    )
-    changed_dependency = build_stage_reuse_key(
-        stage_id="train",
-        stage=stage.model_copy(
-            update={
-                "implementation": stage.implementation.model_copy(
-                    update={
-                        "dependencies": (
-                            StageDependencyRef(
-                                path="src/viper/domain.py",
-                                sha256=SHA_B,
-                                bytes=7,
-                            ),
-                        )
-                    }
-                )
-            }
-        ),
-        inputs=(selected_input,),
-        seed=42,
-        env=env,
-        reproducibility=controls,
-        metrics={},
-        lockfile=lockfile,
-    )
-
-    assert moved == original
-    assert moved_input_key == original
-    assert changed_lockfile != original
-    assert changed_dependency != original
-
-
 class _BoundKeyArguments(TypedDict):
     """Type the mutable arguments used in bound-key metamorphic tests."""
 
@@ -1658,6 +1527,11 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
     args = _bound_key_arguments()
     original = build_stage_reuse_key(**args)
     stage = args["stage"].model_dump(mode="json")
+    moved_pointer = args.copy()
+    stored = stage["inputs"]["training_dataset"]
+    stored["pointer"]["commit"] = "b" * 40
+    moved_pointer["stage"] = TrainApplication.model_validate(stage)
+    assert build_stage_reuse_key(**moved_pointer) == original
     for output in stage["outputs"].values():
         output["path"] = output["path"].replace(
             RUN_ROOT + "/artifacts/train/",

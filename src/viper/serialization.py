@@ -64,30 +64,8 @@ _APPLICATION_ADAPTER = TypeAdapter(StageApplicationUnion)
 _RESULT_ADAPTER = TypeAdapter(StageResultUnion)
 
 
-class MigrationRequiredError(ValueError):
-    """Explain how to update a retired version-1 authoring document."""
-
-
 def load_stage_document(value: object) -> StageApplicationUnion:
-    """Validate one stage mapping with targeted version-1 migration errors."""
-    if isinstance(value, dict) and value.get("schema_version") == 1:
-        retired_config_fields = (
-            field
-            for field in ("params", "parameter_model", "stage_params")
-            if field in value
-        )
-        retired = next(retired_config_fields, None)
-        if retired is not None:
-            raise MigrationRequiredError(
-                f"schema version 1 field {retired!r} was replaced by config vocabulary"
-            )
-        if "artifacts" in value:
-            raise MigrationRequiredError(
-                "schema version 1 field 'artifacts' was replaced by 'outputs'"
-            )
-        raise MigrationRequiredError(
-            "schema version 1 stage documents must be regenerated with VIPER 0.1.0a3"
-        )
+    """Validate one current stage application mapping."""
     return _APPLICATION_ADAPTER.validate_python(value)
 
 
