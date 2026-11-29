@@ -311,14 +311,6 @@ def build_parser() -> ArgumentParser:
         command = commands.add_parser(name, help=help_text)
         command.add_argument("path", type=Path)
 
-    freeze = commands.add_parser(
-        "freeze-run",
-        help="write canonical stage specs and a hash-bound RunPlan",
-    )
-    freeze.add_argument("draft", type=Path)
-    add_root(freeze)
-    _add_source_trust(freeze)
-
     preflight = commands.add_parser(
         "preflight",
         help="inspect every applicable check before local execution",
@@ -611,9 +603,6 @@ def _human_success(result: SuccessModel) -> str:
         return f"valid resolved {getattr(result, 'stage_kind')} stage"
     if result.operation == "validate_run_spec":
         return "valid run plan"
-    if result.operation == "freeze_run":
-        files = getattr(result, "files")
-        return f"froze run {getattr(result, 'run_id')} in {len(files)} files"
     if result.operation == "preflight":
         checks = getattr(result, "checks")
         failures = sum(check.status == "failure" for check in checks)

@@ -473,7 +473,12 @@ def test_documented_http_request_identifies_the_example_file() -> None:
 def test_documented_checkpoint_round_trip(capsys: pytest.CaptureFixture[str]) -> None:
     """Execute the complete checkpoint example as printed in the recovery guide."""
     blocks = python_blocks(Path("docs/how-to/retry-restore-compare.md").read_text())
-    exec(blocks[-1], {})
+    exec(
+        next(
+            block for block in blocks if "Restored model and next batch match." in block
+        ),
+        {},
+    )
     assert "Restored model and next batch match." in capsys.readouterr().out
 
 

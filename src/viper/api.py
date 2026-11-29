@@ -32,7 +32,6 @@ from .artifacts import (
     ArtifactPointer,
     ResolvedArtifact,
 )
-from .authoring import freeze_run_plan, load_run_plan_draft
 from .benchmark import BenchmarkResult
 from .catalog import (
     ArtifactPage,
@@ -179,7 +178,6 @@ OperationName = Literal[
     "validate_stage",
     "validate_resolved_stage",
     "validate_run_spec",
-    "freeze_run",
     "preflight",
     "execute_stage",
     "run",
@@ -362,25 +360,6 @@ class _OptionalSourceTrust(APIModel):
     trusted_source_repositories: frozenset[str] = Field(
         default=frozenset(),
         description="Additional repository URLs approved to supply code.",
-    )
-
-
-class FreezeRunRequest(_OptionalSourceTrust):
-    """Select one run-plan draft and its workspace root."""
-
-    draft: Path
-    root: Path
-
-
-class FreezeRunSuccess(SuccessModel):
-    """Report the canonical documents written for one frozen plan."""
-
-    operation: Literal["freeze_run"] = "freeze_run"  # pyright: ignore[reportIncompatibleVariableOverride]
-    run_id: RunId
-    files: tuple[Path, ...]
-
-    publication_path: Path | None = Field(
-        default=None, description="Durable background publication operation."
     )
 
 
@@ -1075,25 +1054,6 @@ def validate_run_spec(request: ValidateRunSpecRequest) -> ValidateRunSpecSuccess
     )
 
 
-def freeze_run(request: FreezeRunRequest) -> FreezeRunSuccess:
-    """Freeze one draft into canonical stage and run documents."""
-    repository_root = _root(request.root, "freeze_run")
-    try:
-        draft = load_run_plan_draft(request.draft)
-        frozen = freeze_run_plan(
-            repository_root,
-            draft,
-            trusted_source_repositories=request.trusted_source_repositories,
-        )
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise _document_error("freeze_run", request.draft, exc) from exc
-    return FreezeRunSuccess(
-        run_id=frozen.run.run_id,
-        files=frozen.files,
-        publication_path=frozen.publication_path,
-    )
-
-
 def preflight(request: PreflightRequest) -> PreflightSuccess:
     """Check a committed plan and its host requirements before execution.
 
@@ -1205,9 +1165,10 @@ def _run_failure(
     message: str,
     run_spec: Path | None = None,
 ) -> ViperError:
-    """Project the executor's durable failure and recovery identity."""
+    """Return the executor's durable failure and recovery identity."""
     result = error.result
     details: dict[str, Any] = {}
+    attempt = None
     code: ErrorCode = "execution_failed"
     if result is not None:
         attempt = result.latest_attempt
@@ -1228,11 +1189,6 @@ def _run_failure(
         except ValueError:
             # An executor result without verified identity still has recovery paths.
             pass
-        if attempt.failure is not None:
-            details["failure_code"] = attempt.failure.code
-            details["stage_id"] = attempt.failure.stage_id
-        if attempt.status == "cancelled":
-            code = "cancelled"
     elif error.confirmation is not None:
         confirmation = error.confirmation
         attempt = confirmation.attempt
@@ -1243,6 +1199,7 @@ def _run_failure(
             "journal": confirmation.journal_path.as_posix(),
             "reference": confirmation.attempt_reference.model_dump(mode="json"),
         }
+    if attempt is not None:
         if attempt.failure is not None:
             details["failure_code"] = attempt.failure.code
             details["stage_id"] = attempt.failure.stage_id
@@ -2204,7 +2161,6 @@ _OPERATION_REGISTRY: dict[
         "excluded",
     ),
     "validate_run_spec": (ValidateRunSpecRequest, validate_run_spec, "excluded"),
-    "freeze_run": (FreezeRunRequest, freeze_run, "excluded"),
     "preflight": (PreflightRequest, preflight, "execute"),
     "execute_stage": (ExecuteStageRequest, execute_stage, "excluded"),
     "run": (RunRequest, run_request, "execute"),
@@ -2306,7 +2262,7 @@ SCHEMA_REGISTRY.update(
 
 
 def request_failure(operation: OperationName, error: ValueError) -> ViperFailure:
-    """Project safe request rejection details and redact supplied values."""
+    """Return safe request rejection details and redact supplied values."""
     return ViperFailure(
         operation=operation,
         origin="request",
@@ -2583,8 +2539,6 @@ __all__ = [
     "ExportRunSuccess",
     "ErrorCode",
     "FailureOrigin",
-    "FreezeRunRequest",
-    "FreezeRunSuccess",
     "InitWorkspaceRequest",
     "InitWorkspaceSuccess",
     "LineageRequest",
@@ -2649,7 +2603,6 @@ __all__ = [
     "execute_stage",
     "execute_benchmark",
     "restore_artifacts",
-    "freeze_run",
     "get_capabilities",
     "init_workspace",
     "get_schema",

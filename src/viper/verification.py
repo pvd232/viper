@@ -1664,7 +1664,7 @@ def benchmark_comparisons(
     *,
     session: VerificationSession,
 ) -> tuple[tuple[ArtifactComparisonReceipt, ...], tuple[BenchmarkMetricResult, ...]]:
-    """Project comparison receipts from independently checked occurrences."""
+    """Build comparison receipts from independently checked occurrences."""
     selected = next(
         (
             attempt

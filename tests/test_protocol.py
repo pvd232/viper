@@ -47,9 +47,12 @@ from viper.knowledge import (
 )
 from viper.metrics import FloatComparator, MetricDependency, MetricSpec
 from viper.references import (
+    ArtifactPointerRef,
     CallableRef,
     FileIdentity,
+    GitFileRef,
     LocalFileRef,
+    ResolvedArtifactPointerRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
     RunResultRef,
@@ -184,6 +187,16 @@ def test_file_reference_types_share_exact_byte_identity() -> None:
         "bytes": 7,
         "relative_path": "value.bin",
     }
+
+    pointer = ArtifactPointerRef(
+        repository="https://github.com/example/viper-project",
+        commit=GIT_COMMIT,
+        path=f".viper/pointers/{SHA_A}/download/data.pointer.yaml",
+    )
+    for model in (ResolvedGitFileRef, ResolvedArtifactPointerRef):
+        reference = model(stored_at=pointer, sha256=SHA_B, bytes=7)
+        assert type(reference.stored_at) is GitFileRef
+        assert reference == model.model_validate_json(reference.model_dump_json())
 
 
 REPOSITORY = "https://github.com/example/viper-project"

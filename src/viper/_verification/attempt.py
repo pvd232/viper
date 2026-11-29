@@ -938,7 +938,7 @@ def interrupted_metric_stage(
 def attempt_snapshot_footprint(
     attempt: RunAttempt,
 ) -> tuple[set[tuple[str, ...]], set[tuple[str, ...]]]:
-    """Project distinct stage-result and attempt-file snapshot identities."""
+    """Return distinct stage-result and attempt-file snapshot identities."""
     return (
         {
             storage.snapshot_identity(stage.snapshot)

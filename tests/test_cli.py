@@ -279,7 +279,6 @@ class CommandLineTests(unittest.TestCase):
                 "missing.yaml",
             ],
             "validate-run": ["validate-run", "missing.yaml"],
-            "freeze-run": ["freeze-run", "missing.yaml"],
             "preflight": ["preflight", "missing.yaml"],
             "execute-stage": ["execute-stage", "missing.yaml", "train"],
             "run": ["run", "missing.yaml"],
@@ -352,7 +351,6 @@ class CommandLineTests(unittest.TestCase):
 @pytest.mark.parametrize(
     "argv,required",
     (
-        (["freeze-run", "draft.yaml"], False),
         (["preflight", "spec.yaml"], False),
         (["run", "spec.yaml"], False),
         (["retry", "spec.yaml"], False),

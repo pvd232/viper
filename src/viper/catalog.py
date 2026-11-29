@@ -297,7 +297,7 @@ class CatalogRunSource:
     def from_verified(
         cls, reference: RunResultRef, verified: VerifiedRunResult
     ) -> CatalogRunSource:
-        """Project reuse candidates from independently verified run evidence."""
+        """Collect reuse candidates from independently verified run evidence."""
         return cls(reference, verified, catalog_reuse_candidates(reference, verified))
 
 

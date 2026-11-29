@@ -567,7 +567,7 @@ def _jobs(path: Path, operation: Operation) -> tuple[PublicationJob, ...]:
 def _status(
     path: Path, operation: Operation, jobs: tuple[PublicationJob, ...]
 ) -> PublicationStatus:
-    """Project the observed operation and job states once."""
+    """Summarize the observed operation and job states once."""
     if operation.publication_complete and any(job.status != "complete" for job in jobs):
         raise PublicationError("completed publication contains unfinished jobs")
     errors = [job.error for job in jobs if job.status == "failed"]

@@ -123,7 +123,6 @@ from .runtime import (
 )
 from .serialization import (
     load_stage_document,
-    parse_yaml_bytes,
     serialize_document,
     write_synchronized,
 )
@@ -977,11 +976,6 @@ def write_variant_spec(repository_root: Path, variant: VariantSpec) -> Path:
 def write_benchmark_spec(repository_root: Path, benchmark: BenchmarkSpec) -> Path:
     """Write one benchmark definition at its canonical identity path."""
     return _write_spec(repository_root, benchmark)
-
-
-def load_run_plan_draft(path: Path) -> RunPlanDraft:
-    """Load one duplicate-key-safe run-plan draft."""
-    return RunPlanDraft.model_validate(parse_yaml_bytes(path.read_bytes()))
 
 
 def _freeze_input(

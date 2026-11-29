@@ -90,7 +90,7 @@ def benchmark(
             else root / resolved_run_path
         )
         candidate_path = resolve_path(
-            root, selected.relative_to(root).as_posix(), operation="read"
+            root, selected.relative_to(root).as_posix(), operation="write"
         )
         candidate_raw = candidate_path.read_bytes()
         candidate = RunResult.model_validate(parse_yaml_bytes(candidate_raw))

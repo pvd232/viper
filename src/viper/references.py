@@ -7,7 +7,7 @@ import hashlib
 import re
 from typing import Annotated, Literal
 
-from pydantic import Field, HttpUrl, model_validator
+from pydantic import ConfigDict, Field, HttpUrl, model_validator
 
 from ._schema import (
     SHA256,
@@ -32,6 +32,9 @@ class GitSource(ProtocolModel):
 
 class GitFileRef(GitSource):
     """A file stored at an exact Git revision."""
+
+    # Physical Git addresses do not retain a logical pointer subtype.
+    model_config = ConfigDict(revalidate_instances="subclass-instances")
 
     path: RelPath
 

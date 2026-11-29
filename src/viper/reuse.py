@@ -218,7 +218,7 @@ def member_input_identity(
     data_role: DataRole,
     members: Mapping[RelPath | None, FileIdentity],
 ) -> ReuseInputIdentity:
-    """Project an ordered immutable member mapping into a named input identity."""
+    """Convert an ordered immutable member mapping to a named input identity."""
     return ReuseInputIdentity(
         input_name=input_name,
         data_role=data_role,
