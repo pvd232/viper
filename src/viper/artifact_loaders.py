@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from . import keys
 from ._schema import ArtifactName
-from .references import CallableRef, _byte_identity_mismatch
+from .references import CallableRef, byte_identity_mismatch
 from .resume import ResumeState, resume_state_load_context
 from .runs import RunPlan
 from .worker import ExecutionPolicy, WorkerRequest, execute_worker
@@ -72,7 +72,7 @@ class ArtifactLoaderWorkerResult(BaseModel):
 
 def verify_artifact_loader_bytes(reference: CallableRef, raw: bytes) -> None:
     """Compare loader bytes with their frozen byte count and SHA-256."""
-    if mismatch := _byte_identity_mismatch(raw, reference.bytes, reference.sha256):
+    if mismatch := byte_identity_mismatch(raw, reference.bytes, reference.sha256):
         raise ArtifactLoaderError(f"artifact.loader: loader {mismatch[0]} differs")
 
 

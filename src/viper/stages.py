@@ -55,7 +55,7 @@ from .inputs import (
 )
 from .metrics import MetricHandle, MetricObjectiveSpec
 from .outputs import OutputSpec, StageOutputs
-from .references import CallableRef, ResolvedFileRef, _byte_identity_mismatch
+from .references import CallableRef, ResolvedFileRef, byte_identity_mismatch
 from .reuse import StageCompletion, StageReuseMode
 from .runtime import (
     EnvSpec,
@@ -649,7 +649,7 @@ def verify_stage_implementation_bytes(
     raw: bytes,
 ) -> None:
     """Compare one implementation file with its frozen byte identity."""
-    if mismatch := _byte_identity_mismatch(raw, reference.bytes, reference.sha256):
+    if mismatch := byte_identity_mismatch(raw, reference.bytes, reference.sha256):
         raise StageDefinitionError(
             f"stage implementation {mismatch[0]} differs from its reference"
         )
@@ -658,7 +658,7 @@ def verify_stage_implementation_bytes(
 def verify_stage_dependency_bytes(root: Path, reference: StageDependencyRef) -> None:
     """Compare one workspace dependency with its frozen byte identity."""
     raw = (root / reference.path).read_bytes()
-    if _byte_identity_mismatch(raw, reference.bytes, reference.sha256):
+    if byte_identity_mismatch(raw, reference.bytes, reference.sha256):
         raise StageDefinitionError(
             f"stage dependency differs from its reference: {reference.path}"
         )

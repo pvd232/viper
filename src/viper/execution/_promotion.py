@@ -43,7 +43,7 @@ from ..serialization import (
 from ..storage import (
     LocalArtifactStore,
     ViperCloudDestination,
-    _import_publication_copies,
+    import_publication_copies,
     load_storage_settings,
 )
 from ..verification import verify_benchmark_result, verify_run_result
@@ -409,7 +409,7 @@ def _verify_imported_graph(
     with tempfile.TemporaryDirectory(dir=directory, prefix="verify-") as temporary:
         verification_root = Path(temporary)
         # Both native restoration and promotion use this exact-copy importer.
-        _import_publication_copies(
+        import_publication_copies(
             verification_root,
             receipt.copies,
             check_space=None if space is None else space.check,

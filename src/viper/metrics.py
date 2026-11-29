@@ -21,7 +21,7 @@ from ._schema import (
 )
 from .config import ConfigTypeRef, MetricConfig
 from .ids import HumanId, MetricId, RunId, StageId
-from .references import CallableRef, ResolvedFileRef, _byte_identity_mismatch
+from .references import CallableRef, ResolvedFileRef, byte_identity_mismatch
 from .runtime import ExecutionContext, ProcessStartupReceipt, PythonEnvSpec
 
 MetricKind = Literal["training", "evaluation", "diagnostic"]
@@ -292,7 +292,7 @@ def validate_metric_definition(
     """Match a metric to its frozen identity and any supplied committed source."""
     path = repository_root.resolve() / spec.implementation.path
     raw = path.read_bytes()
-    if mismatch := _byte_identity_mismatch(
+    if mismatch := byte_identity_mismatch(
         raw, spec.implementation.bytes, spec.implementation.sha256
     ):
         raise MetricError(f"metric implementation {mismatch[0]} differs")

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .evidence import VerificationError
-from .references import ResolvedFileRef, _byte_identity_mismatch
+from .references import ResolvedFileRef, byte_identity_mismatch
 
 
 def verify_resolved_file_bytes(
@@ -20,7 +20,7 @@ def verify_resolved_file_bytes(
     if not isinstance(raw, bytes):
         raise TypeError("retrieved file content must be bytes")
 
-    if mismatch := _byte_identity_mismatch(raw, reference.bytes, reference.sha256):
+    if mismatch := byte_identity_mismatch(raw, reference.bytes, reference.sha256):
         field, actual = mismatch
         if field == "byte count":
             raise VerificationError(

@@ -198,7 +198,7 @@ StorageRef = Annotated[
 ]
 
 
-def _byte_identity_mismatch(
+def byte_identity_mismatch(
     raw: bytes, expected_bytes: int, expected_sha256: str
 ) -> tuple[Literal["byte count", "SHA-256"], int | str] | None:
     """Report the first identity mismatch and its observed value."""

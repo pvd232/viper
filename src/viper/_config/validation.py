@@ -24,7 +24,7 @@ from ..config import (
     MetricConfig,
     TrainConfig,
 )
-from ..references import _byte_identity_mismatch
+from ..references import byte_identity_mismatch
 from ..worker import ExecutionPolicy, WorkerRequest, execute_worker
 
 ConfigT = TypeVar("ConfigT", bound=Config)
@@ -63,7 +63,7 @@ def verify_config_type_bytes(
     """Compare retrieved config-type bytes with their frozen identity."""
     if reference.owner == "viper":
         return
-    if mismatch := _byte_identity_mismatch(raw, reference.bytes, reference.sha256):
+    if mismatch := byte_identity_mismatch(raw, reference.bytes, reference.sha256):
         raise ConfigValidationError(
             f"config type {mismatch[0]} differs from its reference"
         )

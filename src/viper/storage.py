@@ -1118,25 +1118,16 @@ def import_publication_copies(
     copies: Sequence[SnapshotCopy | Mapping[str, object]],
     *,
     targets: tuple[PublicationTarget, ...] = (),
-) -> None:
-    """Restore complete portable cloud copies and retain their original references.
-
-    A new copy's full inventory and bytes are checked before its cloud proof is
-    registered. Downloaded files remain in the shared cache. Identical proofs
-    already verified here are reused. Importing does not complete a workflow.
-    """
-    _import_publication_copies(repository_root, copies, targets=targets)
-
-
-def _import_publication_copies(
-    repository_root: Path,
-    copies: Sequence[SnapshotCopy | Mapping[str, object]],
-    *,
-    targets: tuple[PublicationTarget, ...] = (),
     check_space: Callable[[int], None] | None = None,
     prepare_cloud: Callable[[ViperCloud], None] | None = None,
 ) -> None:
-    """Import exact copies, optionally checking a dedicated transfer budget."""
+    """Restore complete portable cloud copies and retain their original references.
+
+    Verify the full inventory and bytes before registering a new backing proof;
+    keep downloaded files in the shared cache and reuse identical verified proofs.
+    Optional transfer hooks enforce a dedicated budget. Importing does not
+    complete a workflow.
+    """
     root = repository_root.resolve(strict=True)
     normalized = tuple(
         validate_snapshot_copy(SnapshotCopy.model_validate(value)) for value in copies
