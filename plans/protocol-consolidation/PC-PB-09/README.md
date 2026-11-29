@@ -109,3 +109,29 @@ controller, job 021363922c2348cab7c902640bb3a3a5. No approval is established
 by submission. PC-VR-09 observer binding and formal acceptance, and PC-PB-10
 controlled performance comparison, complete release validation, JEP/RICO
 integration and legacy identity retirement remain outstanding.
+
+## Step 3 review repair
+
+First candidate: 69f31c3 (frozen implementation diff identified above).
+Independent GPT-6.2 Thinking Max reviewer returned request_changes: a nested
+prior-run producer could contain an unchecked stored binding. Review receipt:
+.viper/audits/pb09-producer/independent-review.json; native conversation
+6b0ba0a4-ea60-83ea-b09f-f11291bdef62. Before editing, interrupted the old
+candidate's broader gates: unit/contract 458 passed, 4 skipped, 256 deselected;
+fan-out/evaluation selection 1 passed (fan-out), evaluation interrupted.
+These are incomplete superseded-candidate results, not final passes.
+
+The repair validates stored pointer selection metadata throughout the reachable
+producer graph using the same occurrence selector as full verification. It
+caches only completed proofs under the verification policy and rejects an
+active-run cycle. It does not read artifact payloads or execute nested
+benchmark verification; full consumption retains the existing benchmark and
+payload checks. This preserves the bounded structural verification boundary.
+The focused selection (nested valid/forged bindings, cache reuse, direct
+binding checks and structural payload exclusion) passed 15 tests, 90 deselected
+in 60.07s. The separate active-cycle observer passed. Ruff and Pyrefly passed
+(zero errors). Repair diff SHA-256:
+2d0bd09d5cb8d72305ac95a3f3a26472b03ad875e31b6923f2f14fed634d7338.
+Runtime now 39,881 lines (91 files), net reduction 802 lines from original
+baseline. Tests 39,120 lines (78 files). Final candidate review and full
+validation remain open; the original reviewer has not approved the repair.

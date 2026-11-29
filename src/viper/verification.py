@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
@@ -1189,19 +1189,33 @@ def verify_pointer_producer(
 ) -> VerifiedProducerRun:
     """Verify one producer structure without restoring unrelated payloads."""
     cache = _verified_producer_cache(fetcher)
-    if cache is not None:
-        cached = cache.read_verified_producer(pointer.run, policy)
-        if cached is not None:
-            return cached
+    verified: dict[ResolvedRunRef, VerifiedProducerRun] = {}
+    active: set[ResolvedRunRef] = set()
 
-    producer = _verify_pointer_producer_structure(
-        pointer,
-        policy=policy,
-        fetcher=fetcher,
-    )
-    if cache is not None:
-        cache.remember_verified_producer(pointer.run, policy, producer)
-    return producer
+    def visit(selected: ArtifactPointer) -> VerifiedProducerRun:
+        reference = selected.run
+        if reference in active:
+            raise VerificationError("cycle in stored producer relationships")
+        if reference in verified:
+            return verified[reference]
+        if cache is not None:
+            cached = cache.read_verified_producer(reference, policy)
+            if cached is not None:
+                verified[reference] = cached
+                return cached
+        active.add(reference)
+        try:
+            producer = _verify_pointer_producer_structure(
+                selected, policy=policy, fetcher=fetcher, verify_upstream=visit
+            )
+        finally:
+            active.remove(reference)
+        verified[reference] = producer
+        if cache is not None:
+            cache.remember_verified_producer(reference, policy, producer)
+        return producer
+
+    return visit(pointer)
 
 
 def _verify_pointer_producer_structure(
@@ -1209,8 +1223,9 @@ def _verify_pointer_producer_structure(
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
+    verify_upstream: Callable[[ArtifactPointer], VerifiedProducerRun],
 ) -> VerifiedProducerRun:
-    """Verify the producer records needed to select one immutable artifact."""
+    """Verify producer structure and its stored-input selection metadata."""
     resolved_run_raw = read_resolved_file(pointer.run, fetcher=fetcher)
     try:
         resolved_run = ResolvedRun.model_validate(parse_yaml_bytes(resolved_run_raw))
@@ -1239,6 +1254,30 @@ def _verify_pointer_producer_structure(
             verify_payloads=False,
         )
 
+        for stage_id, resolved_stage in stages.items():
+            if not isinstance(resolved_stage, ComputationResult):
+                continue
+            stage = plan.stages[stage_id]
+            assert isinstance(stage, ComputationSpec)
+            pointers: dict[InputName, ArtifactPointer] = {}
+            for name, declared in stage.inputs.items():
+                if not isinstance(declared, StoredInputRef):
+                    continue
+                binding = resolved_stage.inputs[name]
+                assert isinstance(binding, ResolvedProducerInputRef)
+                upstream = _read_stored_pointer(
+                    name, declared, binding, fetcher=fetcher
+                )
+                pointers[name] = upstream
+                _, occurrence, _, output, _ = _select_artifact_occurrence(
+                    upstream, verify_upstream(upstream)
+                )
+                verify_producer_binding(
+                    binding, occurrence, upstream.artifact.artifact_name
+                )
+                if output.data_role != declared.data_role:
+                    raise VerificationError("stored producer output data role differs")
+            verify_stored_input_selections(stage_id, stage, pointers)
         resolved_stages.update(stages)
 
     if resolved_run.status == "succeeded":
@@ -1291,14 +1330,11 @@ def _verify_benchmark_plan_pointers(
         )
 
 
-def select_artifact_in_run(
+def _select_artifact_occurrence(
     pointer: ArtifactPointer,
-    *,
     verified_run: VerifiedRunResult | VerifiedProducerRun,
-    policy: VerificationPolicy,
-    fetcher: StorageFetcher | None,
 ) -> tuple[RunAttempt, ResolvedStageRef, StageResult, OutputSpec, ResolvedArtifact]:
-    """Check the producer and benchmark selection without reading artifact payloads."""
+    """Select the exact occurrence without loading payload or benchmark evidence."""
     expected_run_path = f"{run_root(verified_run.plan.run)}/resolved.yaml"
     if pointer.run.stored_at.path != expected_run_path:
         raise VerificationError(
@@ -1325,6 +1361,39 @@ def select_artifact_in_run(
         pointer.artifact.artifact_name
     ]
 
+    producer_attempt = next(
+        attempt
+        for attempt in (
+            [
+                a
+                for a in verified_run.attempts
+                if a.attempt_id == verified_run.result.successful_attempt_id
+            ]
+            or reversed(verified_run.attempts)
+        )
+        if any(
+            stage.stage_id == pointer.artifact.stage_id
+            for stage in attempt.resolved_stages
+        )
+    )
+
+    producer_stage = next(
+        stage
+        for stage in producer_attempt.resolved_stages
+        if stage.stage_id == pointer.artifact.stage_id
+    )
+    return producer_attempt, producer_stage, producer_spec, declaration, artifact
+
+
+def select_artifact_in_run(
+    pointer: ArtifactPointer,
+    *,
+    verified_run: VerifiedRunResult | VerifiedProducerRun,
+    policy: VerificationPolicy,
+    fetcher: StorageFetcher | None,
+) -> tuple[RunAttempt, ResolvedStageRef, StageResult, OutputSpec, ResolvedArtifact]:
+    """Check the producer and benchmark selection without reading artifact payloads."""
+    selected = _select_artifact_occurrence(pointer, verified_run)
     if pointer.benchmark_result is not None:
         benchmark_result_raw = read_resolved_file(
             pointer.benchmark_result,
@@ -1362,28 +1431,7 @@ def select_artifact_in_run(
         if pointer.artifact != verified_run.plan.run.estimator:
             raise VerificationError("benchmark promotion must select the run estimator")
 
-    producer_attempt = next(
-        attempt
-        for attempt in (
-            [
-                a
-                for a in verified_run.attempts
-                if a.attempt_id == verified_run.result.successful_attempt_id
-            ]
-            or reversed(verified_run.attempts)
-        )
-        if any(
-            stage.stage_id == pointer.artifact.stage_id
-            for stage in attempt.resolved_stages
-        )
-    )
-
-    producer_stage = next(
-        stage
-        for stage in producer_attempt.resolved_stages
-        if stage.stage_id == pointer.artifact.stage_id
-    )
-    return producer_attempt, producer_stage, producer_spec, declaration, artifact
+    return selected
 
 
 def verify_artifact_in_run(
@@ -1511,6 +1559,25 @@ def verify_stored_input_selections(
                 )
 
 
+def _read_stored_pointer(
+    name: InputName,
+    declared: StoredInputRef,
+    binding: ResolvedProducerInputRef,
+    *,
+    fetcher: StorageFetcher | None,
+) -> ArtifactPointer:
+    """Read the exact pointer authorized by the frozen application."""
+    verify_input_application(name, declared, binding)
+    assert binding.pointer is not None
+    raw = read_resolved_file(binding.pointer, fetcher=fetcher)
+    try:
+        return ArtifactPointer.model_validate(parse_yaml_bytes(raw))
+    except (yaml.YAMLError, ValueError) as exc:
+        raise VerificationError(
+            f"stored input {name!r} pointer is not a valid ArtifactPointer document"
+        ) from exc
+
+
 def verify_stored_inputs(
     resolved_stages: Mapping[StageId, StageResult],
     stage_specs: Mapping[StageId, StageSpec],
@@ -1542,19 +1609,9 @@ def verify_stored_inputs(
                     "resolved stored-input reference"
                 )
 
-            verify_input_application(input_name, spec_input, resolved_input)
-            assert resolved_input.pointer is not None
-            pointer_raw = read_resolved_file(
-                resolved_input.pointer,
-                fetcher=fetcher,
+            pointer = _read_stored_pointer(
+                input_name, spec_input, resolved_input, fetcher=fetcher
             )
-            try:
-                pointer = ArtifactPointer.model_validate(parse_yaml_bytes(pointer_raw))
-            except (yaml.YAMLError, ValueError) as exc:
-                raise VerificationError(
-                    f"stored input {input_name!r} of stage {stage_id!r} pointer "
-                    "is not a valid ArtifactPointer document"
-                ) from exc
 
             parsed_pointers[input_name] = pointer
 

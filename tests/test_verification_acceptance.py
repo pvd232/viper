@@ -4797,3 +4797,94 @@ def test_resolved_producer_binding_preserves_both_selection_forms() -> None:
     assert dataset.name == pointer.artifact.artifact_name
     assert all(binding.kind == "producer" for binding in (model, dataset))
     assert ComputationResult.model_validate(result.model_dump()) == result
+
+
+@pytest.mark.parametrize("change", (None, "digest", "output"))
+def test_bounded_producer_verifies_nested_stored_binding(change: str | None) -> None:
+    """Verify upstream selection metadata without reading any artifact bodies."""
+    run, store, unrelated_payload = build_complete_fixture()
+    attempt = fetch_attempt(store, run.attempts[0])
+    stage = attempt.resolved_stages[-1]
+    raw = store.fetch(
+        hf_file(snapshot_revision(stage.snapshot), stage.resolved_spec.path)
+    )
+    result = ComputationResult.model_validate(yaml.safe_load(raw))
+    binding = result.inputs["test"]
+    assert isinstance(binding, ResolvedProducerInputRef)
+    run_root_path = str(run.spec.stored_at.path).removesuffix("/spec.yaml")
+    if change is not None:
+        if change == "digest":
+            binding = binding.model_copy(
+                update={
+                    "producer": binding.producer.model_copy(
+                        update={
+                            "resolved_spec": binding.producer.resolved_spec.model_copy(
+                                update={"sha256": "0" * 64}
+                            )
+                        }
+                    )
+                }
+            )
+        else:
+            binding = binding.model_copy(update={"name": "different_output"})
+        stage = publish_resolved_stage(
+            store,
+            run_root_path=run_root_path,
+            stage_id=stage.stage_id,
+            snapshot_commit=snapshot_revision(stage.snapshot),
+            resolved_spec=result.model_copy(
+                update={"inputs": {**result.inputs, "test": binding}}
+            ),
+        )
+        run = replace_run_attempts(
+            store,
+            run,
+            (
+                attempt.model_copy(
+                    update={"resolved_stages": (*attempt.resolved_stages[:-1], stage)}
+                ),
+            ),
+        )
+    run_raw = yaml_bytes(run)
+    run_location = hf_file("e" * 40, f"{run_root_path}/resolved.yaml")
+    store.put(run_location, run_raw)
+    pointer = ArtifactPointer(
+        run=ResolvedRunRef(
+            stored_at=run_location, sha256=sha256(run_raw), bytes=len(run_raw)
+        ),
+        artifact=StageArtifactRef(stage_id="evaluate", artifact_name="predictions"),
+    )
+    reads: dict[tuple[str, str, str, str, str], int] = {}
+
+    def fetch(location: StorageModel) -> bytes:
+        key = store.key(location)
+        reads[key] = reads.get(key, 0) + 1
+        assert location != unrelated_payload
+        return store.fetch(location)
+
+    with mock.patch.object(
+        verification,
+        "verify_snapshot_artifact",
+        side_effect=AssertionError("unexpected artifact verification"),
+    ):
+        if change is None:
+            verified = verification.verify_pointer_producer(
+                pointer, policy=POLICY, fetcher=fetch
+            )
+            assert verified.resolved_stages["evaluate"] == result
+            assert binding.pointer is not None
+            upstream = ArtifactPointer.model_validate(
+                yaml.safe_load(store.fetch(binding.pointer.stored_at))
+            )
+            assert reads[store.key(upstream.run.stored_at)] == 1
+        else:
+            with pytest.raises(
+                VerificationError,
+                match=(
+                    "does not identify the completed producer stage|"
+                    "selects a different producer output"
+                ),
+            ):
+                verification.verify_pointer_producer(
+                    pointer, policy=POLICY, fetcher=fetch
+                )

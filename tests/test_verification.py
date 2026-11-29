@@ -2696,6 +2696,7 @@ def test_pointer_producer_structure_skips_unselected_payloads(
         pointer,
         policy=POLICY,
         fetcher=lambda location: resolved_raw,
+        verify_upstream=lambda _: pytest.fail("unexpected upstream producer"),
     )
 
     assert producer.resolved_stages == {"build": stage}
@@ -2726,3 +2727,28 @@ def test_selected_download_retrieval_rejects_unaccepted_status() -> None:
             "dataset",
             fetcher=None,
         )
+
+
+def test_pointer_producer_rejects_active_run_cycle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject a producer graph cycle before caching an incomplete proof."""
+    pointer = ArtifactPointer.model_construct(
+        run=ResolvedRunRef.model_construct(
+            sha256="d" * 64,
+            bytes=1,
+            stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
+        )
+    )
+
+    def visit_self(*args, **kwargs):
+        """Simulate a stored metadata back-edge without a hash collision."""
+        return kwargs["verify_upstream"](pointer)
+
+    monkeypatch.setattr(
+        "viper.verification._verify_pointer_producer_structure", visit_self
+    )
+    with pytest.raises(
+        VerificationError, match="cycle in stored producer relationships"
+    ):
+        verify_pointer_producer(pointer, policy=POLICY, fetcher=None)
