@@ -301,17 +301,23 @@ defaults to false, independently of publication destinations. The shared resolve
 resident originals or cache before restoring missing bytes from verified backing.
 
 Older synchronous cloud publications may retain `resolved.ref.yaml` beside their
-terminal record. `execution.promote_run_to_cloud()` still rewrites and verifies older
-local run graphs and returns completed cloud references. It performs no training.
-The caller supplies an explicit `ViperCloudDestination`; new native cloud-managed
-runs use direct queued publication instead of that migration path.
+terminal record. The three-argument `execution.promote_run_to_cloud()` copies a
+completed graph without rewriting its documents or rerunning computation. The
+returned cloud run reference has the original byte count and SHA-256. The portable
+`receipt.json` and its cloud `receipt.ref.json` are saved under
+`.viper/promotion/<operation-digest>/`. On another machine, import the receipt
+with `storage.import_publication_receipt()` before resolving the run's unchanged
+dependencies. Publication independently verifies the graph in a temporary
+workspace; the source workspace and its retention settings are not changed.
+New native cloud-managed runs use direct queued publication.
 
 `execution.promote_run_to_cloud()` also accepts `policy=RunPromotionPolicy(...)`
 and `limits=TransferLimits(...)`. Both types are defined in `viper.storage`.
 The policy's `hosts` tuple names the additional repositories. The limits supply
 `staging_bytes`, `cache_bytes`, and `connections`. This form accepts one source
 run or a tuple of source runs and returns a tuple of additional `ResolvedRunRef`
-objects, ordered by host and then by source run. `required_files` names exact
+objects, ordered by host and then by source run. This bounded form still uses
+the older graph-rewriting implementation. `required_files` names exact
 files that discovery must reach. `trusted_source_repositories` permits additional
 pinned code used by the verifier. A separate process owns its caches, connection
 pool, durable progress, and independent graph comparison. Existing publications

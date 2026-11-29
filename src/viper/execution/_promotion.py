@@ -13,44 +13,58 @@ from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
-from .._cloud import PublicationSource, manifest_revision
-from .._graph import RunGraphReader
+from .._cloud import (
+    PublicationSource,
+    SnapshotCopy,
+    SnapshotInventory,
+    canonical_json_bytes,
+    manifest_revision,
+)
+from .._git_proof import proof_member_path
+from .._graph import PromotionInventory, RunGraphReader
 from .._source import RunFetcher
-from ..cloud import ViperCloud
+from ..benchmark import BenchmarkResult
+from ..cloud import PublicationReceipt, PublicationTarget, ViperCloud
 from ..evidence import VerificationPolicy
 from ..inputs import DownloadSourceClosureReceipt
 from ..references import (
     ArtifactPointerRef,
     CloudStageResultSnapshotRef,
-    GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
     GitSource,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedArtifactPointerRef,
     ResolvedFileRef,
+    ResolvedGitFileRef,
     ResolvedRunRef,
     ResolvedStageRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
     ViperCloudStageResultSnapshotRef,
+    resolve_snapshot_file_ref,
 )
 from ..reuse import ResolvedStageReuseRef, StageReuseReceipt, stage_spec_sha256
 from ..runs import ResolvedRun, RunSpec
-from ..serialization import parse_yaml_bytes, serialize_document
+from ..serialization import (
+    document_digest,
+    parse_yaml_bytes,
+    serialize_document,
+    write_synchronized,
+)
 from ..stages import ComputationSpec, Spec, StageResultUnion
 from ..storage import (
     LocalArtifactStore,
     ViperCloudDestination,
+    import_publication_receipt,
     load_storage_settings,
     local_artifact_store,
 )
-from ..verification import verify_run_result
-from ._promotion_journal import PublicationJournal
+from ..verification import verify_benchmark_result, verify_run_result
+from ._promotion_journal import PublicationJournal, publish_captured_snapshot
 from ._promotion_transfer import TransferSpace
 from ._restore import resolve_run_reference
 from .errors import RunPromotionError
@@ -438,18 +452,6 @@ class RunGraphPromoter(RunGraphReader):
         return value.model_copy(update=updates)
 
 
-def _source_repository(root: Path, run: ResolvedRun) -> str:
-    """Read the source repository from a local run's immutable plan."""
-    location = run.spec.stored_at
-    if isinstance(location, GitFileRef):
-        return str(location.repository)
-    if isinstance(location, LocalFileRef):
-        raw = local_artifact_store(location).fetch(location)
-    else:
-        raw = RunFetcher(root, LocalArtifactStore(root), "")(location)
-    return str(RunSpec.model_validate(parse_yaml_bytes(raw)).source.repository)
-
-
 def _contains_local_reference(value: Any) -> bool:
     """Return whether a typed protocol graph still names local storage."""
     if isinstance(value, (LocalFileRef, LocalStageResultSnapshotRef)):
@@ -469,66 +471,298 @@ def _contains_local_reference(value: Any) -> bool:
     return False
 
 
+class _ImportedReader:
+    """Verify the imported graph without retrieving any original address."""
+
+    def __init__(self, store: LocalArtifactStore) -> None:
+        self.store = store
+
+    def _reference(self, location: StorageModel) -> ResolvedFileRef:
+        """Require an exact imported Git proof or original snapshot member."""
+        if isinstance(location, GitFileRef):
+            proof = self.store.registry.git_file_proof(location)
+            if proof is not None:
+                return proof.reference
+        else:
+            snapshot = RunGraphReader.snapshot_for(location)
+            record = self.store.registry.snapshot(snapshot)
+            if record is not None:
+                for member in record.inventory.source_files:
+                    if member.path == location.path:
+                        return resolve_snapshot_file_ref(snapshot, member)
+        raise RunPromotionError("publication omits an original file binding")
+
+    def path(self, reference: ResolvedFileRef) -> Path:
+        """Return a checked imported payload, never a fallback source path."""
+        original = self._reference(reference.stored_at)
+        if (original.sha256, original.bytes) != (reference.sha256, reference.bytes):
+            raise RunPromotionError(
+                "publication contains a conflicting source identity"
+            )
+        path = self.store._objects.verified_path(reference)
+        if path is None:
+            raise RunPromotionError("publication omits a verified payload")
+        return path
+
+    def read(self, reference: ResolvedFileRef) -> bytes:
+        """Read the exact imported bytes."""
+        return self.path(reference).read_bytes()
+
+    def __call__(self, location: StorageModel) -> bytes:
+        """Resolve an original address from imported evidence only."""
+        return self.read(self._reference(location))
+
+    def list_snapshot_files(self, snapshot: StageResultSnapshotRef) -> tuple[str, ...]:
+        """Return the original immutable inventory carried by the publication."""
+        record = self.store.registry.snapshot(snapshot)
+        if record is None:
+            raise RunPromotionError("publication omits an original snapshot inventory")
+        return tuple(member.path for member in record.inventory.source_files)
+
+
+def publish_exact_graph(
+    inventory: PromotionInventory,
+    *,
+    fetcher: RunFetcher,
+    journal: PublicationJournal,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> tuple[PublicationReceipt, tuple[ResolvedRunRef, ...], ResolvedFileRef]:
+    """Publish unchanged graph members and verify them using only the imported copy."""
+    root = fetcher.repository_root
+    store = fetcher.store
+    cloud = journal.cloud
+    target = PublicationTarget(
+        repository=cloud.repository, destination=journal.destination
+    )
+    reader = RunGraphReader(root, fetcher=fetcher, error_type=RunPromotionError)
+    trusted = set(trusted_source_repositories)
+    records = []
+    try:
+        for reference in inventory.roots:
+            record = ResolvedRun.model_validate(
+                parse_yaml_bytes(fetcher.read(reference))
+            )
+            run = RunSpec.model_validate(parse_yaml_bytes(fetcher.read(record.spec)))
+            trusted.add(str(run.source.repository))
+            if not fetcher.source_repository:
+                fetcher.source_repository = str(run.source.repository)
+            records.append(record)
+        policy = VerificationPolicy(trusted_source_repositories=frozenset(trusted))
+        for record in records:
+            verify_run_result(record, policy=policy, fetcher=fetcher)
+        order = reader.discover_inventory(inventory)
+        benchmarks = tuple(
+            document
+            for documents in reader.documents.values()
+            for document in documents.values()
+            if isinstance(document, BenchmarkResult)
+        )
+        for benchmark in benchmarks:
+            verify_benchmark_result(benchmark, policy=policy, fetcher=fetcher)
+    except Exception as error:
+        raise RunPromotionError("source run graph is unavailable") from error
+
+    # The verifier also reads bare pinned Git addresses. Retain those alongside
+    # graph references, with the commit/tree proofs required by portable import.
+    for reference in tuple(fetcher._verified_paths):
+        if isinstance(reference.stored_at, GitFileRef):
+            reader._record_file(reference.stored_at, reference.bytes, reference.sha256)
+
+    copies: dict[_SourceSnapshotRef, SnapshotCopy] = {}
+    used: dict[StorageModel, ResolvedFileRef] = {}
+    git_groups: dict[GitSource, dict[str, PublicationSource]] = {}
+
+    for location, (size, digest) in sorted(
+        reader.source_files.items(), key=lambda item: item[0].model_dump_json()
+    ):
+        if isinstance(location, GitFileRef):
+            raw = fetcher(location)
+            identity = SnapshotFileRef(
+                path=location.path,
+                bytes=len(raw),
+                sha256=hashlib.sha256(raw).hexdigest(),
+            )
+            reader._record_file(location, identity.bytes, identity.sha256)
+            reference = ResolvedGitFileRef(
+                stored_at=location, sha256=identity.sha256, bytes=identity.bytes
+            )
+            proof = store.registry.git_file_proof(location)
+            if proof is None or proof.reference != reference:
+                raise RunPromotionError("Git source has no verified membership proof")
+            source = GitSource.model_validate(location.model_dump(exclude={"path"}))
+            files = git_groups.setdefault(source, {})
+            metadata_path = proof_member_path(reference)
+            if location.path in files or metadata_path in files:
+                raise RunPromotionError(
+                    "Git proof snapshot contains a conflicting path"
+                )
+            files[location.path] = fetcher.path(reference)
+            files[metadata_path] = canonical_json_bytes(proof)
+        else:
+            if digest is None:
+                raise RunPromotionError("source file hash is missing")
+            reference = ResolvedFileRef(stored_at=location, bytes=size, sha256=digest)
+        used[location] = reference
+
+    def copy_snapshot(
+        snapshot: _SourceSnapshotRef,
+        original: SnapshotInventory,
+        sources: dict[str, PublicationSource],
+    ) -> SnapshotCopy:
+        """Use the same exact-byte journal as native offloading."""
+        staging_root = journal.path.parent / "staging"
+        staging_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=staging_root) as temporary:
+            confined: dict[str, PublicationSource] = {}
+            for path, source in sources.items():
+                if isinstance(source, bytes) or source.is_relative_to(root):
+                    confined[path] = source
+                else:
+                    staged = Path(temporary) / str(len(confined))
+                    try:
+                        os.link(source, staged)
+                    except OSError:
+                        shutil.copyfile(source, staged)
+                    confined[path] = staged
+            copy = publish_captured_snapshot(journal, original, confined)
+        # Persist the verified binding without modifying any original document.
+        proof_path = f".viper/promotion/proofs/{document_digest(copy)}.json"
+        write_synchronized(root / proof_path, canonical_json_bytes(copy))
+        store.registry.register_backing(copy, proof_path)
+        copies[snapshot] = copy
+        return copy
+
+    for snapshot in order:
+        if isinstance(snapshot, GitSource):
+            continue
+        members = fetcher.snapshot_files(snapshot)
+        original = SnapshotInventory(source=snapshot, source_files=members)
+        sources: dict[str, PublicationSource] = {}
+        for member in members:
+            reference = resolve_snapshot_file_ref(snapshot, member)
+            reader._record_file(reference.stored_at, member.bytes, member.sha256)
+            sources[member.path] = fetcher.path(reference)
+        copy_snapshot(snapshot, original, sources)
+
+    for source, files in sorted(
+        git_groups.items(), key=lambda item: item[0].model_dump_json()
+    ):
+        # Git proof metadata is not itself a Git tree member. Carry it in an
+        # ordinary content-addressed snapshot, exactly as native publication does.
+        members = tuple(
+            reader.source_identity(path, content)
+            for path, content in sorted(files.items())
+        )
+        original = SnapshotInventory(
+            source=LocalStageResultSnapshotRef(
+                workspace=root, store=store.store, commit=manifest_revision(members)
+            ),
+            source_files=members,
+        )
+        copy_snapshot(source, original, files)
+
+    receipt = PublicationReceipt(
+        operation_id=journal.progress.operation_sha256,
+        targets=(target,),
+        science_succeeded=all(record.status == "succeeded" for record in records),
+        used=tuple(
+            used[key] for key in sorted(used, key=lambda key: key.model_dump_json())
+        ),
+        copies=tuple(copies.values()),
+    )
+    with tempfile.TemporaryDirectory(
+        dir=journal.path.parent, prefix="verify-"
+    ) as temporary:
+        verification_root = Path(temporary)
+        # This importer verifies remote inventories and bytes again and writes
+        # the original bindings into a fresh registry.
+        import_publication_receipt(verification_root, receipt)
+        restored = _ImportedReader(LocalArtifactStore(verification_root))
+        for reference in inventory.roots:
+            record = ResolvedRun.model_validate(
+                parse_yaml_bytes(restored.read(reference))
+            )
+            verify_run_result(record, policy=policy, fetcher=restored)
+        for benchmark in benchmarks:
+            verify_benchmark_result(benchmark, policy=policy, fetcher=restored)
+        for reference in receipt.used:
+            original = restored._reference(reference.stored_at)
+            if (original.sha256, original.bytes) != (
+                reference.sha256,
+                reference.bytes,
+            ):
+                raise RunPromotionError(
+                    "publication contains a conflicting source identity"
+                )
+        for reference in inventory.required_files.values():
+            restored.path(reference)
+
+    published = []
+    for reference in inventory.roots:
+        copy = copies[reader.snapshot_for(reference.stored_at)]
+        assert copy.published is not None
+        member = next(
+            file for file in copy.source_files if file.path == reference.stored_at.path
+        )
+        if (member.sha256, member.bytes) != (reference.sha256, reference.bytes):
+            raise RunPromotionError("published root identity differs")
+        published.append(
+            ResolvedRunRef.model_validate(
+                resolve_snapshot_file_ref(copy.published, member).model_dump()
+            )
+        )
+
+    receipt_raw = canonical_json_bytes(receipt)
+    receipt_path = journal.path.parent / "receipt.json"
+    write_synchronized(receipt_path, receipt_raw)
+    relative = receipt_path.relative_to(root).as_posix()
+    member = reader.source_identity(relative, receipt_raw)
+    receipt_source = LocalStageResultSnapshotRef(
+        workspace=root, store=store.store, commit=manifest_revision((member,))
+    )
+    final = copy_snapshot(
+        receipt_source,
+        SnapshotInventory(source=receipt_source, source_files=(member,)),
+        {relative: receipt_path},
+    )
+    assert final.published is not None
+    receipt_reference = resolve_snapshot_file_ref(final.published, member)
+    write_synchronized(
+        receipt_path.with_suffix(".ref.json"), canonical_json_bytes(receipt_reference)
+    )
+    return receipt, tuple(published), receipt_reference
+
+
 def promote_run_to_cloud(
     repository_root: Path,
     source: Path | ResolvedRunRef,
     destination: ViperCloudDestination,
 ) -> ResolvedRunRef:
-    """Verify and promote one local run graph to the required destination."""
+    """Copy a completed run without rewriting or rerunning its provenance."""
     root = repository_root.resolve(strict=True)
     reference = resolve_run_reference(root, source)
-    if not isinstance(reference.stored_at, LocalFileRef):
-        raise RunPromotionError("source run graph is unavailable")
-    try:
-        raw = local_artifact_store(reference.stored_at).fetch(reference.stored_at)
-        record = ResolvedRun.model_validate(parse_yaml_bytes(raw))
-        source_repository = _source_repository(root, record)
-        fetcher = RunFetcher(root, LocalArtifactStore(root), source_repository)
-        verify_run_result(
-            record,
-            policy=VerificationPolicy(
-                trusted_source_repositories=frozenset({source_repository})
-            ),
-            fetcher=fetcher,
-        )
-    except Exception as error:
-        raise RunPromotionError("source run graph is unavailable") from error
     settings = load_storage_settings(root)
     if settings.repository is None:
         raise RunPromotionError("cloud destination is not configured")
-    promoter = RunGraphPromoter(
-        root,
-        ViperCloud(root, settings.repository),
-        destination,
-        fetcher=fetcher,
-    )
-    promoter.discover_reference(reference, ResolvedRun.model_validate)
-    promoted = promoter.promote_reference(reference)
-    result = ResolvedRunRef.model_validate(promoted.model_dump(mode="python"))
-    if not isinstance(result.stored_at, (GcsFileRef, HuggingFaceFileRef)):
-        raise RunPromotionError("promoted run graph is not cloud-backed")
-    try:
-        promoted_raw = promoter.cloud.fetch(result.stored_at)
-        if (
-            len(promoted_raw) != result.bytes
-            or hashlib.sha256(promoted_raw).hexdigest() != result.sha256
-        ):
-            raise RunPromotionError("promoted run reference identity changed")
-        promoted_record = ResolvedRun.model_validate(parse_yaml_bytes(promoted_raw))
-        verify_run_result(
-            promoted_record,
-            policy=VerificationPolicy(
-                trusted_source_repositories=frozenset({source_repository})
-            ),
-            fetcher=RunFetcher(
-                root,
-                LocalArtifactStore(root),
-                source_repository,
-            ),
+    cloud = ViperCloud(root, settings.repository)
+    inventory = PromotionInventory(roots=(reference,), required_files={})
+    target = PublicationTarget(repository=settings.repository, destination=destination)
+    operation = hashlib.sha256(
+        b"exact-graph-v1:"
+        + canonical_json_bytes(inventory)
+        + canonical_json_bytes(target)
+    ).hexdigest()
+    directory = root / ".viper/promotion" / operation
+    with (
+        RunFetcher(root, LocalArtifactStore(root), "") as fetcher,
+        PublicationJournal(
+            directory / "progress.json", operation, cloud, destination
+        ) as journal,
+    ):
+        _, published, _ = publish_exact_graph(
+            inventory, fetcher=fetcher, journal=journal
         )
-    except Exception as error:
-        raise RunPromotionError("promoted run graph failed verification") from error
-    return result
+    return published[0]
 
 
 __all__ = ["promote_run_to_cloud"]

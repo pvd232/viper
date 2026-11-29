@@ -223,10 +223,14 @@ print(promoted.model_dump_json())
 print(restored.artifacts[0].files[0].path)
 ```
 
-Replace the owner and workspace names. Promotion returns a new immutable
-`ResolvedRunRef`; retain that reference for later retrieval. It rewrites and
-verifies the saved graph and uploads its files. It performs no training or model
-inference. The original local reference remains a distinct local object.
+Replace the owner and workspace names. The returned `ResolvedRunRef` locates
+an exact cloud copy of the original run record, with the same SHA-256 and size.
+No provenance document is rewritten, and no training or inference is performed.
+Keep the matching `receipt.json` and `receipt.ref.json` from
+`.viper/promotion/<operation-digest>/`. To restore on another machine, import the
+portable receipt with `storage.import_publication_receipt()` as described above,
+then use either the original or the returned run reference. The receipt preserves
+the original snapshot inventories and pinned Git membership evidence.
 
 ## Explicit cleanup of older cloud-backed runs
 

@@ -76,7 +76,7 @@ from viper.authoring import (
 )
 from viper.authoring import input as external_input
 from viper.catalog import Catalog, CatalogRunSource
-from viper.cloud import PublicationTarget, ViperCloud
+from viper.cloud import PublicationReceipt, PublicationTarget, ViperCloud
 from viper.config import ConfigTypeRef
 from viper.evidence import (
     VerificationError,
@@ -2346,11 +2346,43 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
     assert promoted.stored_at.owner == destination.owner
     assert promoted.stored_at.workspace == destination.workspace
     assert execution_module.resolve_run_reference(root, promoted) == promoted
+    assert (promoted.sha256, promoted.bytes) == (
+        result.reference.sha256,
+        result.reference.bytes,
+    )
+    assert cloud.fetch(promoted.stored_at) == result.path.read_bytes()
+    (receipt_path,) = (root / ".viper/promotion").glob("*/receipt.json")
+    receipt = PublicationReceipt.model_validate_json(receipt_path.read_bytes())
+    assert all(copy.source_files == copy.expected.files for copy in receipt.copies)
+    assert receipt.targets[0].destination == destination
     assert not result.path.with_name("resolved.ref.yaml").exists()
     assert (
         (root / "build_calls.txt").read_text(encoding="utf-8"),
         (root / "embed_calls.txt").read_text(encoding="utf-8"),
     ) == calls_before
+
+    original_bytes = result.path.read_bytes()
+    offline = root.with_name("original-offline")
+    fresh = tmp_path / "restored"
+    fresh.mkdir()
+    root.rename(offline)
+    try:
+        import_publication_receipt(fresh, receipt)
+        with RunFetcher(fresh, LocalArtifactStore(fresh), REPOSITORY) as fetcher:
+            raw = fetcher.read(result.reference)
+            assert raw == original_bytes
+            restored = verify_run_result(
+                ResolvedRun.model_validate(parse_yaml_bytes(raw)),
+                policy=VerificationPolicy(
+                    trusted_source_repositories=frozenset({REPOSITORY})
+                ),
+                fetcher=fetcher,
+            )
+            assert len(restored.attempts) == 2
+            assert restored.attempts[-1] == result.latest_attempt
+            assert restored.reuse
+    finally:
+        offline.rename(root)
 
 
 def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(

@@ -18,6 +18,6 @@ records remain pending. PC-PB-07 has its own implementation commit and
 | PC-PB-05 | Verification consolidation and cost | `cd65b244e32df5dade4c800b77a554d827a12d3a` | Reconstructed; review pending |
 | PC-PB-06 | Bound computation identity | `425d890ef98ab501711b5c72ff08a490c0eb719f` | Reconstructed; review pending |
 | PC-PB-07 | Completion and provenance | `8aa3e4935dbc1f64fd84a0e95b71810d79478057` | Implemented; focused checks passed; review pending |
-| PC-PB-08 | Storage-independent scientific identity | — | Pending dependency |
+| PC-PB-08 | Storage-independent scientific identity | Step 1 only | Single-run exact publication tested; bounded multi-host integration pending |
 | PC-PB-09 | Canonical graph compilation | — | Pending dependency |
 | PC-PB-10 | End-to-end reduction and parity | — | Pending dependency |

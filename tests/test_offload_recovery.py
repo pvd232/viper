@@ -32,6 +32,8 @@ from viper._storage_registry import StorageRegistryError
 from viper.cloud import PublicationReceipt, PublicationTarget, ViperCloud
 from viper.evidence import VerificationError
 from viper.execution._offload_worker import drain_once
+from viper.execution._promotion import _ImportedReader
+from viper.execution.errors import RunPromotionError
 from viper.references import (
     CloudFileRef,
     CloudStageResultSnapshotRef,
@@ -184,6 +186,30 @@ def test_import_restores_unchanged_references_once(
 
     import_publication_copies(tmp_path, (copy,))
     assert cloud.downloads == 2
+
+
+def test_exact_promotion_rejects_unverified_binding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Shared bytes do not prove a different snapshot's membership."""
+    copy, cloud = _copy(tmp_path, {"weights.bin": b"weights"})
+    _services(monkeypatch, cloud)
+    import_publication_copies(tmp_path, (copy,))
+    reference = resolve_snapshot_file_ref(copy.source, copy.source_files[0])
+    reader = _ImportedReader(LocalArtifactStore(tmp_path))
+    assert reader.read(reference) == b"weights"
+    unknown = reference.model_copy(
+        update={
+            "stored_at": reference.stored_at.model_copy(
+                update={"path": "different.bin"}
+            )
+        }
+    )
+    with pytest.raises(RunPromotionError, match="original file binding"):
+        reader.read(unknown)
+    wrong = reference.model_copy(update={"sha256": "0" * 64})
+    with pytest.raises(RunPromotionError, match="conflicting source identity"):
+        reader.read(wrong)
 
 
 @pytest.mark.parametrize("payload", [b"", b"shared weights"])
