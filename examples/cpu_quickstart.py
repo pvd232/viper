@@ -99,6 +99,7 @@ mse = measure(mean_squared_error)
 training = stage(
     fit,
     stage_id="train",
+    file_access="declared",
     inputs=(input("dataset", path="examples/data/tiny.csv", data_role="training"),),
     outputs=TrainOutputs(
         model=output(

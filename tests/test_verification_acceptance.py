@@ -187,6 +187,7 @@ from viper.stages import (
     DownloadResult,
     StageApplication,
     StageContextBinding,
+    StageFileAccessReceipt,
     StageInvocationReceipt,
     TrainApplication,
 )
@@ -624,6 +625,14 @@ def publish_invocation(
         started_at=started_at,
         completed_at=completed_at,
         outcome="succeeded",
+        file_access=(
+            StageFileAccessReceipt(
+                reads=tuple(sorted(set(binding.inputs.values()))),
+                writes=tuple(sorted(set(binding.outputs.values()))),
+            )
+            if stage.file_access == "declared"
+            else None
+        ),
     )
     raw = yaml_bytes(receipt)
     root = f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}"
@@ -1324,6 +1333,7 @@ def build_complete_fixture(
     *,
     benchmark_enabled: bool = False,
     benchmark_threshold: float = 0.9,
+    unrestricted_stage: str | None = None,
     producer_evaluation_role: DataRole | None = None,
     plan_in_gcs: bool = False,
     external_training: bytes | None = None,
@@ -1388,6 +1398,9 @@ def build_complete_fixture(
     run_root = f"experiments/model_eval/runs/baseline/{run_id}"
     external_source = LocalSource(path="inputs/raw/benchmark-training.bin")
     build = BuildApplication(
+        file_access="declared"
+        if benchmark_enabled and unrestricted_stage != "build"
+        else "unrestricted",
         implementation=stage_implementation_ref(
             "features/build_prior.py",
             BUILD_SOURCE,
@@ -1416,6 +1429,9 @@ def build_complete_fixture(
         },
     )
     train = TrainApplication(
+        file_access="declared"
+        if benchmark_enabled and unrestricted_stage != "train"
+        else "unrestricted",
         metric_ids=("training_loss",),
         objective=MetricObjectiveSpec(
             metric_id="training_loss",
@@ -1455,6 +1471,9 @@ def build_complete_fixture(
         },
     )
     evaluate = EvaluateSpec(
+        file_access="declared"
+        if benchmark_enabled and unrestricted_stage != "evaluate"
+        else "unrestricted",
         implementation=stage_implementation_ref(
             "evaluation/predict.py",
             EVALUATE_SOURCE,
@@ -1883,6 +1902,7 @@ def build_benchmark_fixture(
     threshold: float = 0.9,
     external_training: bytes | None = None,
     confirmation_training: bytes | None = None,
+    unrestricted_stage: str | None = None,
 ) -> tuple[
     BenchmarkResult,
     RunResult,
@@ -1892,6 +1912,7 @@ def build_benchmark_fixture(
     resolved_run, store, _ = build_complete_fixture(
         benchmark_enabled=True,
         benchmark_threshold=threshold,
+        unrestricted_stage=unrestricted_stage,
         external_training=external_training,
     )
     selected_attempt = fetch_attempt(store, resolved_run.attempts[-1])
@@ -4347,6 +4368,16 @@ def test_policy_rejects_reused_producer_reading() -> None:
         VerificationError, match="startup.controls: deterministic_algorithms"
     ):
         verify_run_result(changed_target, policy=POLICY, fetcher=store.fetch)
+
+
+@pytest.mark.parametrize("stage_id", ("build", "train", "evaluate"))
+def test_benchmark_rejects_unrestricted_computation(stage_id: str) -> None:
+    """Reject certification even when unrestricted computation results agree."""
+    result, _, store = build_benchmark_fixture(unrestricted_stage=stage_id)
+    with pytest.raises(
+        VerificationError, match=f"benchmark stage '{stage_id}' requires"
+    ):
+        verify_benchmark_result(result, policy=POLICY, fetcher=store.fetch)
 
 
 def test_benchmark_verification_shares_immutable_proofs() -> None:

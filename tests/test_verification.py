@@ -2080,8 +2080,9 @@ class RunPlanRelationshipTests(unittest.TestCase):
 
     def test_benchmark_matches_evaluation_inputs_splits_and_metrics(self) -> None:
         """Verify that benchmark matches evaluation inputs splits and metrics."""
-        train = train_spec()
+        train = train_spec().model_copy(update={"file_access": "declared"})
         evaluation = EvalApplication(
+            file_access="declared",
             implementation=stage_implementation_ref(
                 "analysis/predict.py",
                 b"def predict(context):\n    pass\n",
@@ -2251,7 +2252,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 {"train": train, "evaluate": evaluation},
             )
 
-        other_train = train_spec()
+        other_train = train_spec().model_copy(update={"file_access": "declared"})
         wrong_evaluation_payload = evaluation.model_dump(mode="python")
         wrong_evaluation_payload["inputs"]["model"]["producer_stage_id"] = "other_train"
         wrong_evaluation = EvalApplication.model_validate(wrong_evaluation_payload)

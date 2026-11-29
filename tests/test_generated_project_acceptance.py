@@ -538,6 +538,7 @@ def test_generated_project_uses_runner_owned_downloads(
         },
     )
     candidate_build = BuildApplication(
+        file_access="declared",
         implementation=_stage_implementation(root, "build"),
         config_type=_config_type(root, "BuildConfig"),
         inputs={
@@ -557,6 +558,7 @@ def test_generated_project_uses_runner_owned_downloads(
         },
     )
     candidate_embed = EmbedApplication(
+        file_access="declared",
         implementation=_stage_implementation(root, "embed"),
         config_type=_config_type(root, "EmbedConfig"),
         inputs={
@@ -576,6 +578,7 @@ def test_generated_project_uses_runner_owned_downloads(
         },
     )
     candidate_train = TrainApplication(
+        file_access="declared",
         implementation=_stage_implementation(root, "train"),
         config_type=_config_type(root, "TrainConfig"),
         metric_ids=("training_loss",),
@@ -607,6 +610,7 @@ def test_generated_project_uses_runner_owned_downloads(
         },
     )
     candidate_evaluate = EvalApplication(
+        file_access="declared",
         implementation=_stage_implementation(root, "eval"),
         config_type=_config_type(root, "EvalConfig"),
         eval_id="starter_eval",

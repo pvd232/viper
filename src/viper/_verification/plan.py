@@ -559,6 +559,15 @@ def verify_run_plan_relationships(
     if benchmark is None:
         return
 
+    for stage_id, stage in stages.items():
+        if (
+            isinstance(stage, ComputationApplication)
+            and stage.file_access != "declared"
+        ):
+            raise VerificationError(
+                f"benchmark stage {stage_id!r} requires file_access='declared'"
+            )
+
     if len(eval_stages) != 1:
         raise VerificationError("benchmark runs require exactly one eval stage")
 

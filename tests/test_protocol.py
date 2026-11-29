@@ -1653,6 +1653,7 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
         "structure",
         "role",
         "config",
+        "file_access",
         "implementation",
         "dependency",
         "output",
@@ -1684,6 +1685,8 @@ def test_bound_computation_identity_rejects_changed_argument(field: str) -> None
         )
     elif field == "config":
         stage["config"]["epochs"] += 1
+    elif field == "file_access":
+        stage["file_access"] = "declared"
     elif field == "implementation":
         stage["implementation"]["sha256"] = SHA_B
     elif field == "dependency":

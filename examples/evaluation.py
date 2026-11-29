@@ -75,6 +75,7 @@ def evaluation_stage(
     return stage(
         predict,
         stage_id="eval",
+        file_access="declared",
         eval_id="holdout",
         inputs=(
             training.outputs["model"],

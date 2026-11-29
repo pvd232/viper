@@ -375,7 +375,12 @@ def test_stage_kinds() -> None:
     }
     for stage, (config_class, decorator, artifact) in stage_definitions.items():
         if stage == "eval":
-            input_read = "    payload = context.inputs['model'].read_bytes()\n"
+            input_read = (
+                "    payload = b''.join(\n"
+                "        context.inputs[name].read_bytes()\n"
+                "        for name in sorted(context.inputs)\n"
+                "    )\n"
+            )
         elif stage == "train":
             input_read = (
                 "    source = next(iter(context.inputs.values()))\n"

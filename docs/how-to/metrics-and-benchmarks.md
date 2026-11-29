@@ -195,7 +195,12 @@ criteria = benchmark(
 ```
 
 The experiment must contain one evaluation stage with the same test input and split
-selections. Add an evaluation stage when extending the CPU training-only quickstart.
+selections. Set `file_access="declared"` on every computation stage in the
+benchmarked plan. The verifier requires matching file-access evidence for the
+original producing invocations, including reused stages. This cooperative
+Python-level check covers observed file opens; hermetic execution requires
+separate operating-system isolation. Add an evaluation stage when extending the
+CPU training-only quickstart.
 Pass `benchmark=criteria` to `plan()` to include the declaration in the frozen plan.
 `execution.run(draft)` saves the benchmark specification along with the plan.
 In the complete example, `root = resolve_root()` selects the workspace directory
