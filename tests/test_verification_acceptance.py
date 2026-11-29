@@ -4246,6 +4246,53 @@ def test_policy_rejects_reused_producer_reading() -> None:
         verify_run_result(changed_target, policy=POLICY, fetcher=store.fetch)
 
 
+def test_benchmark_verification_shares_immutable_proofs() -> None:
+    """Reuse the candidate proof and shared producers, not its execution occurrence."""
+    result, candidate, store = build_benchmark_fixture()
+    raw = yaml_bytes(result)
+    location = hf_file(
+        "3" * 40,
+        str(result.run.stored_at.path).replace(
+            "/resolved.yaml", "/benchmark.result.yaml"
+        ),
+    )
+    store.put(location, raw)
+    reference = ResolvedBenchmarkResultRef(
+        sha256=sha256(raw), bytes=len(raw), stored_at=location
+    )
+    pointer = ArtifactPointer(
+        run=result.run,
+        artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
+        benchmark_result=reference,
+    )
+    with (
+        mock.patch.object(
+            verification, "_verify_run_result", wraps=verification._verify_run_result
+        ) as full,
+        mock.patch.object(
+            verification,
+            "_verify_pointer_producer_structure",
+            wraps=verification._verify_pointer_producer_structure,
+        ) as structural,
+    ):
+        verify_promoted_artifact(pointer, policy=POLICY, fetcher=store.fetch)
+        assert sum(call.args[0] == candidate for call in full.call_args_list) == 1
+        roots = [call.args[0].run for call in structural.call_args_list]
+        assert roots and len(roots) == len(set(roots))
+    session = verification.VerificationSession(
+        POLICY, verification_storage.RecordResolver(store.fetch)
+    )
+    first = session.verify_benchmark_reference(reference)
+    assert session.verify_benchmark_reference(reference) is first
+    assert first.confirmation.attempt_id != candidate.successful_attempt_id
+    assert first.result.status == "passed"
+    assert first.confirmation_measurements[0].value == 0.91
+    # A separate audit must not inherit the completed proof.
+    store.put(location, b"corrupt benchmark")
+    with pytest.raises(VerificationError, match="byte-count|SHA-256"):
+        verify_promoted_artifact(pointer, policy=POLICY, fetcher=store.fetch)
+
+
 def test_benchmark_accepts_reused_evaluation_without_new_measurement() -> None:
     """Bind a reused candidate score to its source receipt and fresh confirmation."""
     result, source, store = build_benchmark_fixture()
@@ -4510,7 +4557,7 @@ def test_download_source_records_are_shared_across_one_audit(
             run=producer,
             artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
         )
-        structural = verification._VerificationSession(POLICY, cache).verify_producer(
+        structural = verification.VerificationSession(POLICY, cache).verify_producer(
             pointer
         )
         assert set(structural.resolved_stages) == {"download", "train"}

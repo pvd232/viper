@@ -146,7 +146,7 @@ from viper.stages import (
 )
 from viper.storage import LocalArtifactStore
 from viper.verification import (
-    _VerificationSession,
+    VerificationSession,
     _verify_pointer_producer_structure,
     verify_attempt_future_inputs,
     verify_pointer_producer,
@@ -2713,7 +2713,7 @@ def test_pointer_producer_structure_skips_unselected_payloads(
 
     producer = _verify_pointer_producer_structure(
         pointer,
-        session=_VerificationSession(
+        session=VerificationSession(
             POLICY, RecordResolver(lambda location: resolved_raw)
         ),
     )

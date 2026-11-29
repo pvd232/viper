@@ -17,7 +17,7 @@ from .._verification.metrics import (
     benchmark_status,
     eval_metric_receipts,
 )
-from .._verification.storage import read_resolved_file
+from .._verification.storage import RecordResolver, read_resolved_file
 from ..artifacts import StageArtifactRef
 from ..benchmark import (
     ArtifactComparisonReceipt,
@@ -42,7 +42,7 @@ from ..storage import (
     publish_resolved_files,
     workflow,
 )
-from ..verification import verify_benchmark_evidence, verify_run_result
+from ..verification import VerificationSession, verify_benchmark_evidence
 from ._run import execute_benchmark_confirmation
 from .errors import BenchmarkExecutionError
 from .results import BenchmarkExecutionResult
@@ -124,11 +124,8 @@ def benchmark(
         policy = VerificationPolicy(
             trusted_source_repositories=frozenset({source_repository})
         )
-        verified_candidate = verify_run_result(
-            candidate,
-            policy=policy,
-            fetcher=fetcher,
-        )
+        verification = VerificationSession(policy, RecordResolver(fetcher))
+        verified_candidate = verification.verify_run(candidate)
         plan = verified_candidate.plan
         destination = bind_run_destination(
             root,
@@ -179,6 +176,7 @@ def benchmark(
             plan_reference=plan.reference,
             policy=policy,
             fetcher=fetcher,
+            records=verification.records,
         )
         selected_attempt = next(
             attempt
@@ -279,6 +277,7 @@ def benchmark(
             policy=policy,
             fetcher=fetcher,
             verified_confirmation=(confirmation, confirmation_stages),
+            session=verification,
         )
         result_raw = serialize_document(result)
         _write_new(result_path, result_raw)

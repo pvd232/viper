@@ -292,10 +292,9 @@ def test_benchmark_reuses_verified_execution(
     monkeypatch.setitem(
         benchmark.__globals__, "RunFetcher", lambda *args, **kwargs: fetch
     )
-    run_check = Mock(wraps=verification.verify_run_result)
+    run_check = Mock(wraps=verification._verify_run_result)
     stage_check = Mock(wraps=verification.verify_attempt_stages)
-    monkeypatch.setitem(benchmark.__globals__, "verify_run_result", run_check)
-    monkeypatch.setattr(verification, "verify_run_result", run_check)
+    monkeypatch.setattr(verification, "_verify_run_result", run_check)
     monkeypatch.setitem(benchmark.__globals__, "verify_attempt_stages", stage_check)
     monkeypatch.setattr(verification, "verify_attempt_stages", stage_check)
     confirm = Mock(
@@ -329,9 +328,9 @@ def test_benchmark_public_verifier_remains_independent(
 ) -> None:
     """Check every public call and reject later corruption or a changed policy."""
     result, candidate, store = build_benchmark_fixture()
-    run_check = Mock(wraps=verification.verify_run_result)
+    run_check = Mock(wraps=verification._verify_run_result)
     stage_check = Mock(wraps=verification.verify_attempt_stages)
-    monkeypatch.setattr(verification, "verify_run_result", run_check)
+    monkeypatch.setattr(verification, "_verify_run_result", run_check)
     monkeypatch.setattr(verification, "verify_attempt_stages", stage_check)
     for _ in range(2):
         verification.verify_benchmark_result(result, policy=POLICY, fetcher=store.fetch)

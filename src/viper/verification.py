@@ -7,8 +7,6 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Generic, Literal, Protocol, TypeVar, runtime_checkable
 
-import yaml
-
 from . import keys
 from ._schema import DataRole, RelPath
 from ._verification.attempt import (
@@ -81,6 +79,7 @@ from .metrics import (
 from .outputs import OutputSpec
 from .references import (
     FileIdentity,
+    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     RunResultRef,
     SnapshotFileRef,
@@ -96,7 +95,7 @@ from .reuse import (
     verified_input_identity,
 )
 from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
-from .serialization import document_digest, parse_yaml_bytes
+from .serialization import document_digest
 from .stages import (
     ComputationApplication,
     ComputationResult,
@@ -828,7 +827,7 @@ def _verify_reused_stages(
     attempts: tuple[RunAttempt, ...],
     stages: Mapping[int, Mapping[StageId, StageResult]],
     inputs: Mapping[int, Mapping[StageId, Mapping[InputName, VerifiedInput]]],
-    session: _VerificationSession,
+    session: VerificationSession,
 ) -> dict[int, dict[StageId, StageReuseReceipt]]:
     """Follow and verify every reuse receipt in every recorded attempt."""
     receipts_by_attempt: dict[int, dict[StageId, StageReuseReceipt]] = {}
@@ -890,9 +889,7 @@ def verify_run_result(
     fetcher: StorageFetcher | None = None,
 ) -> VerifiedRunResult:
     """Verify a terminal run from its RunPlan through every completed attempt."""
-    return _VerificationSession(policy, RecordResolver(fetcher)).verify_run(
-        resolved_run
-    )
+    return VerificationSession(policy, RecordResolver(fetcher)).verify_run(resolved_run)
 
 
 def verify_promoted_artifact(
@@ -904,7 +901,8 @@ def verify_promoted_artifact(
     fetcher: StorageFetcher | None = None,
 ) -> VerifiedArtifact:
     """Follow a promoted artifact pointer through its completed producer run."""
-    verified_run = verify_pointer_run(pointer, policy=policy, fetcher=fetcher)
+    session = VerificationSession(policy, RecordResolver(fetcher))
+    verified_run = session.verify_run_reference(pointer.run)
     return verify_artifact_in_run(
         pointer,
         verified_run=verified_run,
@@ -912,6 +910,7 @@ def verify_promoted_artifact(
         expected_data_role=expected_data_role,
         materialization_path=materialization_path,
         fetcher=fetcher,
+        session=session,
     )
 
 
@@ -922,15 +921,9 @@ def verify_pointer_run(
     fetcher: StorageFetcher | None,
 ) -> VerifiedRunResult:
     """Load and verify the completed run selected by one artifact pointer."""
-    resolved_run_raw = read_resolved_file(pointer.run, fetcher=fetcher)
-    try:
-        resolved_run = RunResult.model_validate(parse_yaml_bytes(resolved_run_raw))
-    except (yaml.YAMLError, ValueError) as exc:
-        raise VerificationError(
-            "artifact pointer run is not a valid RunResult document"
-        ) from exc
-
-    return verify_run_result(resolved_run, policy=policy, fetcher=fetcher)
+    return VerificationSession(policy, RecordResolver(fetcher)).verify_run_reference(
+        pointer.run
+    )
 
 
 @runtime_checkable
@@ -970,12 +963,10 @@ def verify_pointer_producer(
     fetcher: StorageFetcher | None,
 ) -> VerifiedProducerRun:
     """Verify one producer structure without restoring unrelated payloads."""
-    return _VerificationSession(policy, RecordResolver(fetcher)).verify_producer(
-        pointer
-    )
+    return VerificationSession(policy, RecordResolver(fetcher)).verify_producer(pointer)
 
 
-class _VerificationSession:
+class VerificationSession:
     """Own shared records and distinct completed proofs for one verification audit."""
 
     def __init__(self, policy: VerificationPolicy, records: RecordResolver) -> None:
@@ -991,6 +982,36 @@ class _VerificationSession:
             "stage reuse sources form a cycle"
         )
 
+        self.benchmark_proofs = _ProofWalk[
+            ResolvedBenchmarkResultRef, VerifiedBenchmarkResult
+        ]("cycle in benchmark proof dependencies")
+
+    def verify_benchmark(self, result: BenchmarkResult) -> VerifiedBenchmarkResult:
+        """Verify the candidate and its independent confirmation in one audit."""
+        return verify_benchmark_evidence(
+            result,
+            self.verify_run_reference(result.run),
+            policy=self.policy,
+            fetcher=self.fetcher,
+            session=self,
+        )
+
+    def verify_benchmark_reference(
+        self, reference: ResolvedBenchmarkResultRef
+    ) -> VerifiedBenchmarkResult:
+        """Establish the complete benchmark proof once per exact reference."""
+        return self.benchmark_proofs.walk(
+            reference,
+            lambda: self.verify_benchmark(
+                self.records.resolve(
+                    reference,
+                    BenchmarkResult.model_validate,
+                    "artifact pointer benchmark result is invalid",
+                )
+            ),
+            cycle_key=reference.sha256,
+        )
+
     def verify_run(self, run_result: RunResult) -> VerifiedRunResult:
         """Verify a complete run, including the scientific evidence."""
         return _verify_run_result(run_result, session=self)
@@ -1003,7 +1024,8 @@ class _VerificationSession:
                 self.records.resolve(
                     run_result_ref,
                     RunResult.model_validate,
-                    "stage reuse source run is invalid",
+                    "artifact pointer or reuse source run is not a valid "
+                    "RunResult document",
                 )
             ),
             cycle_key=run_result_ref.sha256,
@@ -1032,7 +1054,7 @@ class _VerificationSession:
 def _verify_pointer_producer_structure(
     pointer: ArtifactPointer,
     *,
-    session: _VerificationSession,
+    session: VerificationSession,
 ) -> VerifiedProducerRun:
     """Verify producer structure and its stored-input selection metadata."""
     policy, fetcher, records = session.policy, session.fetcher, session.records
@@ -1090,7 +1112,7 @@ def _verify_pointer_producer_structure(
 
 def _verify_benchmark_plan_pointers(
     plan: VerifiedRunPlan,
-    session: _VerificationSession,
+    session: VerificationSession,
 ) -> None:
     """Verify benchmark pointer payloads reachable before their eval executes."""
     policy, fetcher, records = session.policy, session.fetcher, session.records
@@ -1110,6 +1132,7 @@ def _verify_benchmark_plan_pointers(
             expected_data_role=None,
             materialization_path=None,
             fetcher=fetcher,
+            session=session,
         )
 
 
@@ -1203,30 +1226,21 @@ def select_artifact_in_run(
     fetcher: StorageFetcher | None,
     binding: ResolvedProducerInputRef | None = None,
     expected_data_role: DataRole | None = None,
+    session: VerificationSession | None = None,
 ) -> tuple[RunAttempt, StageResultRef, StageResult, OutputSpec, ResolvedArtifact]:
     """Check the producer and benchmark selection without reading artifact payloads."""
     selected = _select_artifact_occurrence(
         pointer, verified_run, binding=binding, expected_data_role=expected_data_role
     )
     if pointer.benchmark_result is not None:
-        benchmark_result_raw = read_resolved_file(
-            pointer.benchmark_result,
-            fetcher=fetcher,
+        if session is None:
+            session = VerificationSession(policy, RecordResolver(fetcher))
+        elif session.policy != policy or session.fetcher is not fetcher:
+            raise VerificationError("benchmark verification session scope differs")
+        verified_benchmark = session.verify_benchmark_reference(
+            pointer.benchmark_result
         )
-        try:
-            benchmark_result = BenchmarkResult.model_validate(
-                parse_yaml_bytes(benchmark_result_raw)
-            )
-        except (yaml.YAMLError, ValueError) as exc:
-            raise VerificationError(
-                "artifact pointer benchmark result is invalid"
-            ) from exc
-
-        verified_benchmark = verify_benchmark_result(
-            benchmark_result,
-            policy=policy,
-            fetcher=fetcher,
-        )
+        benchmark_result = verified_benchmark.result
         expected_result_path = (
             f"{run_root(verified_run.plan.run)}/benchmark.result.yaml"
         )
@@ -1266,6 +1280,7 @@ def verify_artifact_in_run(
     expected_data_role: DataRole | None,
     materialization_path: RelPath | None,
     fetcher: StorageFetcher | None,
+    session: VerificationSession | None = None,
 ) -> VerifiedArtifact:
     """Verify one pointer selection against its already verified producer run."""
     _, artifact = verify_producer_artifact(
@@ -1275,6 +1290,7 @@ def verify_artifact_in_run(
         expected_data_role=expected_data_role,
         materialization_path=materialization_path,
         fetcher=fetcher,
+        session=session,
     )
     return artifact
 
@@ -1288,6 +1304,7 @@ def verify_producer_artifact(
     materialization_path: RelPath | None,
     fetcher: StorageFetcher | None,
     binding: ResolvedProducerInputRef | None = None,
+    session: VerificationSession | None = None,
 ) -> tuple[StageResultRef, VerifiedArtifact]:
     """Verify one selection and return its exact producing occurrence."""
     producer_attempt, producer_stage, producer_spec, declaration, artifact = (
@@ -1298,6 +1315,7 @@ def verify_producer_artifact(
             fetcher=fetcher,
             binding=binding,
             expected_data_role=expected_data_role,
+            session=session,
         )
     )
     verified_artifact = verify_snapshot_artifact(
@@ -1428,7 +1446,7 @@ def _verify_producer_inputs(
     fetcher: StorageFetcher | None = None,
     kind: Literal["future", "stored"] | None = None,
     verify_payloads: bool = True,
-    session: _VerificationSession | None = None,
+    session: VerificationSession | None = None,
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
     """Verify declared producer edges; retrieve payloads only at the full boundary."""
     positions = (
@@ -1501,6 +1519,7 @@ def _verify_producer_inputs(
                     materialization_path=declared.path,
                     fetcher=fetcher,
                     binding=binding,
+                    session=session,
                 )
                 path = declared.path
                 logical_path = declared.path
@@ -1530,7 +1549,7 @@ def verify_stored_inputs(
     return _verify_producer_inputs(
         resolved_stages,
         stage_specs,
-        session=_VerificationSession(policy, RecordResolver(fetcher)),
+        session=VerificationSession(policy, RecordResolver(fetcher)),
         kind="stored",
     )
 
@@ -1561,18 +1580,7 @@ def verify_benchmark_result(
     fetcher: StorageFetcher | None = None,
 ) -> VerifiedBenchmarkResult:
     """Verify benchmark parity and metric criteria across two executions."""
-    run_raw = read_resolved_file(result.run, fetcher=fetcher)
-    try:
-        resolved_run = RunResult.model_validate(parse_yaml_bytes(run_raw))
-    except (yaml.YAMLError, ValueError) as exc:
-        raise VerificationError(
-            "benchmark result does not reference a valid RunResult"
-        ) from exc
-
-    verified_run = verify_run_result(resolved_run, policy=policy, fetcher=fetcher)
-    return verify_benchmark_evidence(
-        result, verified_run, policy=policy, fetcher=fetcher
-    )
+    return VerificationSession(policy, RecordResolver(fetcher)).verify_benchmark(result)
 
 
 def verify_benchmark_evidence(
@@ -1582,6 +1590,7 @@ def verify_benchmark_evidence(
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
     verified_confirmation: tuple[RunAttempt, dict[StageId, StageResult]] | None = None,
+    session: VerificationSession | None = None,
 ) -> VerifiedBenchmarkResult:
     """Check assembled evidence using records verified in this invocation.
 
@@ -1590,14 +1599,16 @@ def verify_benchmark_evidence(
     the supplied attempt. Independently supplied results enter through
     verify_benchmark_result(), which never accepts preverified records.
     """
+    if session is None:
+        session = VerificationSession(policy, RecordResolver(fetcher))
+    elif session.policy != policy or session.fetcher is not fetcher:
+        raise VerificationError("benchmark verification session scope differs")
     resolved_run = verified_run.result
-    benchmark_raw = read_resolved_file(result.benchmark, fetcher=fetcher)
-    try:
-        benchmark = BenchmarkSpec.model_validate(parse_yaml_bytes(benchmark_raw))
-    except (yaml.YAMLError, ValueError) as exc:
-        raise VerificationError(
-            "benchmark result does not reference a valid BenchmarkSpec"
-        ) from exc
+    benchmark = session.records.resolve(
+        result.benchmark,
+        BenchmarkSpec.model_validate,
+        "benchmark result does not reference a valid BenchmarkSpec",
+    )
 
     if result.completed_at < resolved_run.completed_at:
         raise VerificationError(
@@ -1628,6 +1639,7 @@ def verify_benchmark_evidence(
         result.confirmation,
         verified_run.plan.run,
         fetcher=fetcher,
+        records=session.records,
     )
     if confirmation.status != "succeeded":
         raise VerificationError("benchmark confirmation attempt must succeed")
@@ -1703,7 +1715,7 @@ def verify_benchmark_evidence(
     confirmation_stages, _, confirmation_measurements = _verify_attempt_evidence(
         confirmation,
         verified_run.plan,
-        session=_VerificationSession(policy, RecordResolver(fetcher)),
+        session=session,
         verified_stages=confirmation_stages,
     )
 
@@ -1843,7 +1855,7 @@ def _verify_attempt_evidence(
     attempt: RunAttempt,
     plan: VerifiedRunPlan,
     *,
-    session: _VerificationSession,
+    session: VerificationSession,
     verified_stages: dict[StageId, StageResult] | None = None,
     measurement_references: list[ResolvedFileRef] | None = None,
 ) -> tuple[
@@ -1954,7 +1966,7 @@ def _verify_attempt_evidence(
 def _verify_run_result(
     run_result: RunResult,
     *,
-    session: _VerificationSession,
+    session: VerificationSession,
 ) -> VerifiedRunResult:
     """Verify one run while retaining the reuse chain already visited."""
     fetcher, records = session.fetcher, session.records
