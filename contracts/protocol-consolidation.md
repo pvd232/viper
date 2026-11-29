@@ -10,10 +10,7 @@ complexity.
 [Canonical package](protocol-consolidation.toml) owns requirements, verifiers
 and block dependencies. [Checklist](../checklists/protocol-consolidation.toml)
 owns placement and checkout bindings. This document states the accepted design
-and scope. All blocks are proposed, not accepted. Verifier bindings in
-`tests/test_protocol_consolidation.py` are planned observations, not existing
-tests. Reuse an existing meaningful observer instead where it establishes the
-same condition; amend bindings explicitly before executing the relevant block.
+and scope. Implementation status is recorded in the queue; formal acceptance remains pending. New observing tests for PB-12 through PB-14 are proposed until implemented. Existing meaningful observers remain authoritative.
 
 ## Baseline
 
@@ -60,6 +57,10 @@ and counts of hashes, retrievals, traversals and worker launches.
 | PC-REQ-07 | PC-PB-07 | Completion and provenance |
 | PC-REQ-08 | PC-PB-08 | Storage-independent scientific identity |
 | PC-REQ-09 | PC-PB-09 | Canonical graph compilation |
+| PC-REQ-11 | PC-PB-11 | Scoped immutable artifact access |
+| PC-REQ-12 | PC-PB-12 | Scientific object interface and identity |
+| PC-REQ-13 | PC-PB-13 | On-demand stage materialization |
+| PC-REQ-14 | PC-PB-14 | Benchmark proof consolidation |
 | PC-REQ-10 | PC-PB-10 | End-to-end reduction and parity |
 
 PC-REQ-04 amendment (owner approved): consolidate loader, metric and HTTP
@@ -91,6 +92,39 @@ execution, measurement and benchmark verification remain distinct.
 No separate IR object hierarchy should be introduced merely to reproduce
 existing validated records. Consolidation must remove actual construction,
 translation or verification duplication.
+
+
+## Immutable scientific inputs and confirmation (owner-approved extension)
+
+PC-PB-11 through PC-PB-14 extend the existing consolidation contract, not a
+separate release. They are prerequisites of final PC-PB-10 acceptance. The
+accessor implementation is already in Git; its focused checks are not formal
+acceptance. The remaining interfaces and observing tests are planned.
+
+- A file value is its verified byte identity; a bundle is its named relative
+  members and their verified content. Exact producer and storage references
+  remain independent evidence. A URI is optional syntax, not a new identity.
+- Scientific readers receive objects, not filesystem paths. A single-file name
+  and arbitrary materialization directory stop contributing to reuse identity
+  only after the stage and metric interface migration. This refines the logical
+  structure obligation of PC-REQ-06; bundle member names remain significant.
+  Path-dependent Python behavior outside the declared value interface is not
+  supported by the cooperative reproducibility contract.
+- Bind identities before execution, resolve bytes only as necessary. Opening
+  provides a read-only stream and acquires reader protection; closing releases
+  access without releasing other readers. Existing workflow and offload policy
+  decide eviction. Full scientific verification can still require unread bytes.
+- Keep independent confirmation replay of the benchmarked computational graph
+  on fixed verified inputs. Share completed proof work inside the existing
+  verification session, not independent execution evidence. Preserve policy,
+  exact occurrence, freshness, and proof-scope boundaries.
+
+No new storage backend, persistent verification certificate, or unrestricted
+public filesystem accessor is authorized. Existing output write sinks and
+trusted path-dependent loaders remain internal/explicitly bounded mechanisms.
+Retire obsolete identity formats only when the replacement is implemented.
+Final validation covers the integrated revision; previous validation remains
+regression evidence for its own scope.
 
 ## Completion
 

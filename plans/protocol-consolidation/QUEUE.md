@@ -20,4 +20,8 @@ records remain pending. PC-PB-07 has its own implementation commit and
 | PC-PB-07 | Completion and provenance | `8aa3e49`, `8605145` | Implemented; focused checks passed; review pending |
 | PC-PB-08 | Storage-independent scientific identity | `e839f0a`, `af635c4` | Implemented; focused checks passed; review pending |
 | PC-PB-09 | Canonical graph compilation | 09a: through `822b056`; 09b: `710b910`; 09c: `34cc5e1`; 09d: `0c32ead` | Focused checks passed; independent review and full gates pending |
-| PC-PB-10 | End-to-end reduction and parity | Cleanup and candidate preparation | Focused checks passed; integrated gates, comparative measurements, and independent review pending |
+| [PC-PB-11](PC-PB-11/README.md) | Scoped immutable artifact access | `df88a5a` | Focused 97 tests, Pyrefly and Ruff passed; formal review pending |
+| [PC-PB-12](PC-PB-12/README.md) | Scientific object interface and identity | — | Approved; planned |
+| [PC-PB-13](PC-PB-13/README.md) | On-demand stage materialization | — | Approved; planned |
+| [PC-PB-14](PC-PB-14/README.md) | Benchmark proof consolidation | — | Approved; planned |
+| PC-PB-10 | End-to-end reduction and parity | Cleanup and candidate preparation | Final acceptance depends on 13 and 14; rerun integrated gates |

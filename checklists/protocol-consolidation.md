@@ -3,8 +3,7 @@
 [Contract](../contracts/protocol-consolidation.md) · [Typed workspace](protocol-consolidation.toml) ·
 [Queue](../plans/protocol-consolidation/QUEUE.md)
 
-All requirements are pending. The first plan is declared; no gate or review
-receipt has been produced.
+Implementation progress is recorded in the queue. Formal protocol acceptance remains pending. The new immutable-input blocks precede final PB-10 acceptance.
 
 | Phase | Requirements | Status |
 | --- | --- | --- |
@@ -14,4 +13,6 @@ receipt has been produced.
 | 4. Completion and provenance | PC-REQ-07 | Pending |
 | 5. Storage separation | PC-REQ-08 | Pending |
 | 6. Graph compilation | PC-REQ-09 | Pending |
-| 7. Validation and reduction | PC-REQ-10 | Pending |
+| 7. Immutable scientific input access | PC-REQ-11, PC-REQ-12, PC-REQ-13 | 11 implemented; 12–13 planned |
+| 8. Benchmark proof consolidation | PC-REQ-14 | Planned |
+| 9. Integrated validation and reduction | PC-REQ-10 | Pending new blocks and integrated gates |

@@ -78,3 +78,7 @@ Compared with c26008f: 290 fewer tracked test Python lines and 22 fewer runtime
 Python lines (before documentation). Focused cleanup selection: 182 passed,
 7 subtests passed, 25.14 seconds; Ruff and Pyrefly passed. Final independent
 review and full gate results remain to be recorded.
+
+## Expanded release boundary
+
+Owner-approved PB-11–14 now precede final acceptance of PB-10. Prior focused and full gate observations retain their original scope. Do not publish a separate pre-object candidate. Recheck the integrated runtime reduction, scientific parity, complete gates, review and consumer migration.

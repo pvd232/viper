@@ -37,7 +37,17 @@ requirement_ids = ["PC-REQ-09"]
 
 [[phases]]
 number = 7
-title = "Validation and reduction"
+title = "Immutable scientific input access"
+requirement_ids = ["PC-REQ-11", "PC-REQ-12", "PC-REQ-13"]
+
+[[phases]]
+number = 8
+title = "Benchmark proof consolidation"
+requirement_ids = ["PC-REQ-14"]
+
+[[phases]]
+number = 9
+title = "Integrated validation and reduction"
 requirement_ids = ["PC-REQ-10"]
 
 [[repository_bindings]]
