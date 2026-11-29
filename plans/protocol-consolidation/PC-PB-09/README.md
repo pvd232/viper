@@ -199,3 +199,38 @@ parameterizations passed (1.89 s). Ruff and Pyrefly passed (zero type errors).
 The raw logs are under .viper/audits/pb09b/. No final acceptance claim:
 independent implementation review, full integration and release gates, and
 controlled baseline/candidate performance comparison remain outstanding.
+
+
+## PB-09c: Semantic model naming
+
+Owner-approved names distinguish the entire frozen stage application family
+from its definitions and results. StageApplication, ComputationApplication,
+and the six concrete Application types replace their Spec names.
+StageApplicationUnion replaces Spec. RunPlan, RunResult, RunPlanRef,
+RunResultRef and StageResultRef replace the corresponding earlier names.
+The existing execution wrapper becomes RunExecutionResult to avoid an
+ambiguous second RunResult class. StageId, StageResult, ComputationResult,
+DownloadResult, and scientific identity semantics remain unchanged. No
+compatibility aliases, persisted field changes, or protocol version changes.
+Python imports and CLI/MCP schema lookup names change; the migration is
+recorded in the unreleased notes. Historical records remain intact.
+
+The pinned built-in config source file was left byte-identical to 710b910;
+its legacy EvalSpec diagnostic wording remains intentionally unchanged.
+An initial uncontrolled fixture regeneration yielded differing digests.
+With identical hash seed and pinned source, a fresh fixture audit against
+an exported 710b910 baseline yielded identical digests, sizes, and addresses
+for 59 run and 76 benchmark fixture members, and identical terminal and
+benchmark document digests. Evidence is retained in .viper/audits/pb09c/;
+this is fixture parity, not live cross-version verification of every record.
+
+Ruff and Pyrefly passed. The naming, authoring, schema, documentation and API
+selection passed 229 tests and seven subtests before preservation of the
+config source. The final verification, config, public API and benchmark
+selection passed 92 tests and eight subtests (66 deselected, 96.24 s).
+These selections overlap. Runtime source 39,755 physical lines across 91
+files (+10 from 09b; net -92 over PB-09 and -928 over the original baseline).
+This is semantic readability work rather than a runtime reduction. The
+conditional session restructuring is not included in this commit; it must
+justify its own size and readability impact. Independent review, full
+integration, external consumer migration and PB-10 remain outstanding.

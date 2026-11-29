@@ -15,7 +15,7 @@ from . import keys
 from ._schema import ArtifactName
 from .references import CallableRef, _byte_identity_mismatch
 from .resume import ResumeState, resume_state_load_context
-from .runs import RunSpec
+from .runs import RunPlan
 from .worker import ExecutionPolicy, WorkerRequest, execute_worker
 
 
@@ -33,7 +33,7 @@ class ArtifactLoaderWorkerContext(BaseModel):
     loader_path: Path
     artifact_name: ArtifactName
     artifact_path: Path
-    run: RunSpec
+    run: RunPlan
     result_path: Path
 
     @model_validator(mode="after")
@@ -105,7 +105,7 @@ def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
         ) from exc
 
 
-def _validate_resume_state(value: object, run: RunSpec) -> None:
+def _validate_resume_state(value: object, run: RunPlan) -> None:
     """Validate one loaded resume state against its run-wide controls."""
     try:
         resume_state = ResumeState.model_validate(value)
@@ -197,7 +197,7 @@ def materialized_loader_context(
     loader: CallableRef,
     artifact_name: ArtifactName,
     artifact_path: Path,
-    run: RunSpec,
+    run: RunPlan,
 ) -> ArtifactLoaderWorkerContext:
     """Construct the bounded worker context used by verifier materialization."""
     return ArtifactLoaderWorkerContext(

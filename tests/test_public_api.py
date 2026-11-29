@@ -55,8 +55,8 @@ from viper import evidence
 from viper.execution.errors import BenchmarkExecutionError, RunError, RunExportError
 from viper.execution.results import (
     BenchmarkExecutionResult,
+    RunExecutionResult,
     RunExportResult,
-    RunResult,
 )
 from viper.stages import eval
 
@@ -190,7 +190,7 @@ def test_execution_namespace_owns_only_operations() -> None:
     assert issubclass(RunError, RuntimeError)
     assert issubclass(RunExportError, RuntimeError)
     assert BenchmarkExecutionResult.__module__ == "viper.execution.results"
-    assert RunResult.__module__ == "viper.execution.results"
+    assert RunExecutionResult.__module__ == "viper.execution.results"
     assert RunExportResult.__module__ == "viper.execution.results"
     assert callable(execution.run)
     assert callable(execution.retry)
@@ -201,6 +201,27 @@ def test_execution_namespace_owns_only_operations() -> None:
     assert callable(execution.run_many)
     assert callable(execution.export_run)
     assert callable(execution.verify_run_bundle)
+
+
+def test_canonical_application_and_run_record_names() -> None:
+    """Keep definitions, applications, run plans and results distinct."""
+    assert issubclass(stages.DownloadApplication, stages.StageApplication)
+    for application in (
+        stages.BuildApplication,
+        stages.EmbedApplication,
+        stages.TrainApplication,
+        stages.EvalApplication,
+        stages.DiagnosticApplication,
+    ):
+        assert issubclass(application, stages.ComputationApplication)
+    assert issubclass(stages.ComputationApplication, stages.StageApplication)
+    assert issubclass(stages.ComputationResult, stages.StageResult)
+    assert runs.RunResult is not RunExecutionResult
+    assert runs.RunResult.model_fields["spec"].annotation is references.RunPlanRef
+    assert not hasattr(runs, "RunSpec")
+    assert not hasattr(runs, "ResolvedRun")
+    assert not hasattr(stages, "StageSpec")
+    assert not hasattr(stages, "Spec")
 
 
 def test_stage_interface_names_its_context_and_operations() -> None:

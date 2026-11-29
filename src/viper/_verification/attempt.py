@@ -47,15 +47,15 @@ from ..references import (
     LocalFileRef,
     ResolvedArtifactPointerRef,
     ResolvedFileRef,
-    ResolvedRunSpecRef,
     ResolvedStageInvocationRef,
-    ResolvedStageRef,
+    RunPlanRef,
+    StageResultRef,
     StageResultSnapshotRef,
     ViperCloudFileRef,
     resolve_snapshot_file_ref,
 )
 from ..reuse import ExecutedStageCompletion, ReusedStageCompletion
-from ..runs import RunAttempt, RunSpec
+from ..runs import RunAttempt, RunPlan
 from ..runtime import (
     ComputeBackendContext,
     ComputeSpec,
@@ -72,17 +72,17 @@ from ..runtime import (
 )
 from ..serialization import document_digest, parse_yaml_bytes, semantic_document_digest
 from ..stages import (
+    ComputationApplication,
+    ComputationApplicationUnion,
     ComputationResult,
-    ComputationSpec,
-    ComputationSpecUnion,
+    DownloadApplication,
     DownloadResult,
-    DownloadSpec,
-    EvalSpec,
+    EvalApplication,
+    StageApplication,
     StageContextBinding,
     StageFileAccessReceipt,
     StageInvocationReceipt,
     StageResult,
-    StageSpec,
 )
 from ..workspace import (
     captured_input_path,
@@ -109,14 +109,14 @@ def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _logical_input_paths(
-    run: RunSpec,
+    run: RunPlan,
     attempt_id: int,
     stage_id: StageId,
-    stage: StageSpec,
-    stage_specs: Mapping[StageId, StageSpec],
+    stage: StageApplication,
+    stage_specs: Mapping[StageId, StageApplication],
 ) -> dict[InputName, RelPath]:
     """Reconstruct the repository-relative input paths delivered to one stage."""
-    if not isinstance(stage, ComputationSpec):
+    if not isinstance(stage, ComputationApplication):
         return {}
     paths: dict[InputName, RelPath] = {}
     for name, reference in stage.inputs.items():
@@ -248,10 +248,10 @@ def _verify_stage_invocation(
     reference: ResolvedStageInvocationRef,
     *,
     attempt: RunAttempt,
-    run: RunSpec,
+    run: RunPlan,
     stage_id: StageId,
-    stage: ComputationSpecUnion,
-    stage_specs: Mapping[StageId, StageSpec],
+    stage: ComputationApplicationUnion,
+    stage_specs: Mapping[StageId, StageApplication],
     resolved_stage: ComputationResult,
     fetcher: StorageFetcher | None,
 ) -> StageInvocationReceipt:
@@ -454,10 +454,10 @@ def _verify_unresolved_stage_invocation(
     reference: ResolvedStageInvocationRef,
     *,
     attempt: RunAttempt,
-    run: RunSpec,
+    run: RunPlan,
     stage_id: StageId,
-    stage: ComputationSpecUnion,
-    stage_specs: Mapping[StageId, StageSpec],
+    stage: ComputationApplicationUnion,
+    stage_specs: Mapping[StageId, StageApplication],
     fetcher: StorageFetcher | None,
 ) -> None:
     """Verify the terminal receipt for a started stage that did not resolve."""
@@ -514,9 +514,9 @@ def _verify_unresolved_stage_invocation(
 
 def verify_download_retrieval(
     attempt: RunAttempt,
-    run: RunSpec,
+    run: RunPlan,
     resolved: DownloadResult,
-    stage: DownloadSpec,
+    stage: DownloadApplication,
     snapshot: StageResultSnapshotRef,
     input_name: InputName,
     *,
@@ -632,10 +632,10 @@ def verify_download_retrieval(
 
 def _verify_download_retrievals(
     attempt: RunAttempt,
-    run: RunSpec,
+    run: RunPlan,
     stage_id: StageId,
     resolved: DownloadResult,
-    stage: DownloadSpec,
+    stage: DownloadApplication,
     snapshot: StageResultSnapshotRef,
     *,
     fetcher: StorageFetcher | None,
@@ -695,7 +695,7 @@ def verify_input_application(
 
 
 def verify_producer_binding(
-    binding: ResolvedProducerInputRef, producer: ResolvedStageRef, name: OutputName
+    binding: ResolvedProducerInputRef, producer: StageResultRef, name: OutputName
 ) -> None:
     """Require the exact producing occurrence and selected output."""
     if binding.producer != producer:
@@ -707,7 +707,7 @@ def verify_producer_binding(
 
 
 def verify_stage_application(
-    result: StageResult, stage: StageSpec, application: ResolvedFileRef
+    result: StageResult, stage: StageApplication, application: ResolvedFileRef
 ) -> None:
     """Bind a result to the selected application and verify its declared contract."""
     if result.application != application:
@@ -750,7 +750,7 @@ def verify_stage_application(
                         "its declared bundle root plus relative path"
                     )
 
-    if isinstance(result, DownloadResult) and isinstance(stage, DownloadSpec):
+    if isinstance(result, DownloadResult) and isinstance(stage, DownloadApplication):
         if stage.env is not None:
             _verify_effective_env(
                 "download", stage.env, result.env, result.execution_context
@@ -771,7 +771,7 @@ def verify_stage_application(
         return
 
     if not isinstance(result, ComputationResult) or not isinstance(
-        stage, ComputationSpec
+        stage, ComputationApplication
     ):
         raise VerificationError("result kind does not match its application")
     if isinstance(result.completion, ExecutedStageCompletion) and (
@@ -796,11 +796,11 @@ def verify_stage_application(
 
 def verify_attempt_stages(
     attempt: RunAttempt,
-    run: RunSpec,
-    stage_specs: Mapping[StageId, StageSpec],
+    run: RunPlan,
+    stage_specs: Mapping[StageId, StageApplication],
     *,
     require_complete: bool,
-    plan_reference: ResolvedRunSpecRef,
+    plan_reference: RunPlanRef,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
     verify_payloads: bool = True,
@@ -828,13 +828,13 @@ def verify_attempt_stages(
     planned_invocation_stage_ids = tuple(
         stage_id
         for stage_id in expected_stage_ids
-        if isinstance(stage_specs[stage_id], ComputationSpec)
+        if isinstance(stage_specs[stage_id], ComputationApplication)
     )
     if len(attempt.invocations) > len(planned_invocation_stage_ids):
         raise VerificationError("attempt contains more invocations than planned stages")
 
     verified_stages: dict[StageId, StageResult] = {}
-    completed_refs: dict[StageId, ResolvedStageRef] = {}
+    completed_refs: dict[StageId, StageResultRef] = {}
     invocation_index = 0
     records = records or storage.RecordResolver(fetcher)
 
@@ -874,7 +874,7 @@ def verify_attempt_stages(
             run.stages[stage_index].resolve(plan_reference.stored_at),
         )
 
-        if isinstance(stage_spec, ComputationSpec):
+        if isinstance(stage_spec, ComputationApplication):
             if not isinstance(resolved_spec, ComputationResult):
                 raise VerificationError("workspace stage omitted invocation evidence")
             for name, declared in stage_spec.inputs.items():
@@ -918,7 +918,7 @@ def verify_attempt_stages(
                     attempt=attempt,
                     run=run,
                     stage_id=stage_reference.stage_id,
-                    stage=cast(ComputationSpecUnion, stage_spec),
+                    stage=cast(ComputationApplicationUnion, stage_spec),
                     stage_specs=stage_specs,
                     resolved_stage=resolved_spec,
                     fetcher=fetcher,
@@ -948,7 +948,7 @@ def verify_attempt_stages(
             )
 
         if verify_payloads and isinstance(resolved_spec, DownloadResult):
-            assert isinstance(stage_spec, DownloadSpec)
+            assert isinstance(stage_spec, DownloadApplication)
             _verify_download_retrievals(
                 attempt,
                 run,
@@ -1038,14 +1038,14 @@ def verify_attempt_stages(
     if remaining_invocations == 1:
         stage_id = expected_stage_ids[len(attempt.resolved_stages)]
         stage_spec = stage_specs[stage_id]
-        if not isinstance(stage_spec, ComputationSpec):
+        if not isinstance(stage_spec, ComputationApplication):
             raise VerificationError("unresolved stage invocation is not parameterized")
         _verify_unresolved_stage_invocation(
             attempt.invocations[invocation_index],
             attempt=attempt,
             run=run,
             stage_id=stage_id,
-            stage=cast(ComputationSpecUnion, stage_spec),
+            stage=cast(ComputationApplicationUnion, stage_spec),
             stage_specs=stage_specs,
             fetcher=fetcher,
         )
@@ -1055,7 +1055,7 @@ def verify_attempt_stages(
 
 def verify_attempt_journal(
     attempt: RunAttempt,
-    run: RunSpec,
+    run: RunPlan,
     *,
     fetcher: StorageFetcher | None = None,
 ) -> None:
@@ -1075,9 +1075,9 @@ def verify_attempt_journal(
 
 def verify_attempt_files(
     attempt: RunAttempt,
-    run: RunSpec,
+    run: RunPlan,
     experiment: ExperimentSpec,
-    stage_specs: Mapping[StageId, StageSpec],
+    stage_specs: Mapping[StageId, StageApplication],
     *,
     resolved_stages: Mapping[StageId, StageResult],
     fetcher: StorageFetcher | None = None,
@@ -1187,7 +1187,7 @@ def verify_attempt_files(
     if attempt.status == "succeeded":
         for stage_id in completed_stage_ids:
             stage_spec = stage_specs[stage_id]
-            if not isinstance(stage_spec, EvalSpec):
+            if not isinstance(stage_spec, EvalApplication):
                 continue
             if isinstance(
                 getattr(resolved_stages[stage_id], "completion", None),
@@ -1257,10 +1257,10 @@ def verify_measurement_stage_times(
 
 def verify_external_inputs(
     attempt: RunAttempt,
-    run: RunSpec,
+    run: RunPlan,
     stage_id: StageId,
     resolved: ComputationResult,
-    stage: ComputationSpec,
+    stage: ComputationApplication,
     snapshot: StageResultSnapshotRef,
     *,
     fetcher: StorageFetcher | None,

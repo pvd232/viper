@@ -44,17 +44,19 @@ def test_diagnostic_decorator_binds_the_diagnostic_kind() -> None:
 
 def test_diagnostic_spec_is_in_frozen_and_resolved_unions() -> None:
     """Deserialize diagnostic documents through both stage unions."""
-    spec_mapping = TypeAdapter(stages.Spec).json_schema()["discriminator"]["mapping"]
+    spec_mapping = TypeAdapter(stages.StageApplicationUnion).json_schema()[
+        "discriminator"
+    ]["mapping"]
     resolved_mapping = TypeAdapter(stages.StageResultUnion).json_schema()[
         "discriminator"
     ]["mapping"]
-    assert "DiagnosticSpec" in spec_mapping["diagnostic"]
+    assert "DiagnosticApplication" in spec_mapping["diagnostic"]
     assert "ComputationResult" in resolved_mapping["diagnostic"]
 
 
 def test_diagnostic_spec_has_no_optimization_objective() -> None:
     """Keep diagnostics descriptive rather than optimizing."""
-    assert "objective" not in stages.DiagnosticSpec.model_fields
+    assert "objective" not in stages.DiagnosticApplication.model_fields
 
 
 def test_diagnostic_output_cannot_be_an_estimator() -> None:
@@ -167,4 +169,4 @@ def test_diagnostic_rejects_an_objective_field() -> None:
     """Reject persisted diagnostic documents that request optimization."""
     payload = {"kind": "diagnostic", "schema_version": 1, "objective": {}}
     with pytest.raises(ValidationError, match="objective"):
-        stages.DiagnosticSpec.model_validate(payload)
+        stages.DiagnosticApplication.model_validate(payload)

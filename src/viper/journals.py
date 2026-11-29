@@ -29,9 +29,9 @@ from .knowledge import (
     KnowledgeVector,
     knowledge,
 )
-from .references import ResolvedFileRef, ResolvedRunRef
+from .references import ResolvedFileRef, RunResultRef
 from .repository import read_source, resolve_path, resolve_root
-from .runs import ResolvedRun
+from .runs import RunResult
 from .serialization import document_digest, parse_yaml_bytes
 from .storage import LocalArtifactStore, LocalStorageDestination, publish_resolved_files
 from .verification import verify_run_result
@@ -251,7 +251,7 @@ def encode_journal(
 
 
 def publish_completed_journal(
-    root: Path, run: ResolvedRunRef, verified: VerifiedRunResult
+    root: Path, run: RunResultRef, verified: VerifiedRunResult
 ) -> JournalPublicationResult:
     """Publish current experiment notes after the run's immutable closure.
 
@@ -372,7 +372,7 @@ def publish_run_journal(
     selected = resolved_run if resolved_run.is_absolute() else root / resolved_run
     path = resolve_path(root, selected.relative_to(root).as_posix(), operation="read")
     raw = path.read_bytes()
-    result = ResolvedRun.model_validate(parse_yaml_bytes(raw))
+    result = RunResult.model_validate(parse_yaml_bytes(raw))
     if result.status != "succeeded":
         raise ValueError("journal publication requires a succeeded run")
     source = read_source(root)
@@ -383,14 +383,14 @@ def publish_run_journal(
     reference = LocalArtifactStore(root).resolved_files(
         {path.relative_to(root).as_posix(): raw}
     )[0]
-    run = ResolvedRunRef(
+    run = RunResultRef(
         sha256=reference.sha256, bytes=reference.bytes, stored_at=reference.stored_at
     )
     return publish_completed_journal(root, run, verified)
 
 
 def capture_completed_journal(
-    root: Path, run: ResolvedRunRef, verified: VerifiedRunResult
+    root: Path, run: RunResultRef, verified: VerifiedRunResult
 ) -> None:
     """Warn on journal failure without changing a completed experiment's result."""
     try:

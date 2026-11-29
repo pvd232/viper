@@ -34,11 +34,11 @@ from ..references import (
     GitFileRef,
     LocalFileRef,
     ResolvedFileRef,
-    ResolvedRunRef,
-    ResolvedRunSpecRef,
     ResolvedStageInvocationRef,
-    ResolvedStageRef,
+    RunPlanRef,
+    RunResultRef,
     SnapshotFileRef,
+    StageResultRef,
     ViperCloudFileRef,
     resolve_snapshot_file_ref,
     storage_file,
@@ -53,9 +53,9 @@ from ..reuse import (
 from ..runs import (
     AttemptFailure,
     AttemptPurpose,
-    ResolvedRun,
     RunAttempt,
-    RunSpec,
+    RunPlan,
+    RunResult,
 )
 from ..serialization import (
     load_stage_document,
@@ -65,11 +65,11 @@ from ..serialization import (
     write_synchronized,
 )
 from ..stages import (
+    ComputationApplication,
     ComputationResult,
-    ComputationSpec,
-    DownloadSpec,
+    DownloadApplication,
+    StageApplication,
     StageResult,
-    StageSpec,
 )
 from ..storage import (
     LocalArtifactStore,
@@ -111,13 +111,13 @@ from ._stage import (
     execute_stage_process,
 )
 from .errors import RestoreError, RunError
-from .results import ConfirmationRunResult, RunResult
+from .results import ConfirmationRunResult, RunExecutionResult
 
 _LOGGER = logging.getLogger(__name__)
 
 
 def _index_completed_run(
-    root: Path, reference: ResolvedRunRef, verified: VerifiedRunResult
+    root: Path, reference: RunResultRef, verified: VerifiedRunResult
 ) -> None:
     """Index reusable stages after closure while preserving the saved run."""
     try:
@@ -157,7 +157,7 @@ class _AttemptAllocation:
 
     lock: RunWorkspaceLock
     terminal_path: Path
-    previous_run: ResolvedRun | None
+    previous_run: RunResult | None
     previous_run_raw: bytes | None
     previous_attempts: tuple[RunAttempt, ...]
     attempt_id: int
@@ -169,7 +169,7 @@ def _allocate_attempt(
     *,
     root: Path,
     run_path: Path,
-    run: RunSpec,
+    run: RunPlan,
     run_root: str,
     destination: StorageDestination,
     purpose: AttemptPurpose,
@@ -182,7 +182,7 @@ def _allocate_attempt(
     run_lock.acquire()
     try:
         terminal_path = run_path.parent / "resolved.yaml"
-        previous_run: ResolvedRun | None = None
+        previous_run: RunResult | None = None
         previous_run_raw: bytes | None = None
         if terminal_path.is_file():
             try:
@@ -190,9 +190,7 @@ def _allocate_attempt(
             except RestoreError as error:
                 raise RunError("terminal cloud reference differs") from error
             previous_run_raw = terminal_path.read_bytes()
-            previous_run = ResolvedRun.model_validate(
-                parse_yaml_bytes(previous_run_raw)
-            )
+            previous_run = RunResult.model_validate(parse_yaml_bytes(previous_run_raw))
             if purpose == "run" and not retry:
                 raise RunError("run already has terminal attempt history; use retry")
             if purpose == "run" and previous_run.status == "succeeded":
@@ -245,19 +243,19 @@ def execute_attempt(
     repository_root: Path,
     run_spec_path: Path,
     *,
-    plan: ResolvedRunSpecRef | None = None,
+    plan: RunPlanRef | None = None,
     timeout_seconds: float | None = None,
     retry: bool = False,
     purpose: AttemptPurpose = "run",
     trusted_source_repositories: frozenset[str] = frozenset(),
     _session: PublicationSession | None = None,
-) -> RunResult | ConfirmationRunResult:
+) -> RunExecutionResult | ConfirmationRunResult:
     """Execute one ordinary or benchmark-confirmation attempt."""
     root = repository_root.resolve()
     with workflow(root, session=_session) as publication:
         run_path = run_spec_path.resolve()
         run_raw = run_path.read_bytes()
-        run = RunSpec.model_validate(parse_yaml_bytes(run_raw))
+        run = RunPlan.model_validate(parse_yaml_bytes(run_raw))
         store = LocalArtifactStore(root)
         fetcher = RunFetcher(
             root,
@@ -266,7 +264,7 @@ def execute_attempt(
         )
         origin = run_git(root, "remote", "get-url", "origin").decode().strip()
         if origin != str(run.source.repository):
-            raise RunError("Git origin differs from RunSpec.source.repository")
+            raise RunError("Git origin differs from RunPlan.source.repository")
         enroll_plan_inputs(
             root, run, trusted_source_repositories=trusted_source_repositories
         )
@@ -276,13 +274,13 @@ def execute_attempt(
             # Retry follows that saved reference and verifies its bytes below.
             previous_result = run_path.parent / "resolved.yaml"
             if previous_result.is_file():
-                plan = ResolvedRun.model_validate(
+                plan = RunResult.model_validate(
                     parse_yaml_bytes(previous_result.read_bytes())
                 ).spec
         if plan is None:
             plan_commit = run_git(root, "rev-parse", "HEAD").decode("ascii").strip()
             if run_git(root, "show", f"{plan_commit}:{relative_run_path}") != run_raw:
-                raise RunError("RunSpec bytes are absent from the current Git commit")
+                raise RunError("RunPlan bytes are absent from the current Git commit")
             plan_location = GitFileRef(
                 repository=run.source.repository,
                 commit=plan_commit,
@@ -292,7 +290,7 @@ def execute_attempt(
             if plan.stored_at.path != relative_run_path:
                 raise RunError("run path differs from the immutable plan reference")
             if fetcher.read(plan) != run_raw:
-                raise RunError("RunSpec bytes differ from the immutable plan")
+                raise RunError("RunPlan bytes differ from the immutable plan")
             plan_location = plan.stored_at
         plan_revision = (
             plan_location.revision
@@ -347,11 +345,11 @@ def execute_attempt(
         workspace = allocation.workspace
         journal = allocation.journal
         attempt_started = datetime.now(UTC)
-        resolved_stage_refs: list[ResolvedStageRef] = []
+        resolved_stage_refs: list[StageResultRef] = []
         invocation_refs: list[ResolvedStageInvocationRef] = []
-        completed: dict[StageId, ResolvedStageRef] = {}
+        completed: dict[StageId, StageResultRef] = {}
         completed_results: dict[StageId, StageResult] = {}
-        loaded_stages: dict[StageId, StageSpec] = {}
+        loaded_stages: dict[StageId, StageApplication] = {}
         measurement_paths: list[Path] = []
         metric_verification_paths: list[Path] = []
         log_files: dict[str, bytes] = {}
@@ -412,7 +410,7 @@ def execute_attempt(
                     destination,
                     {terminal_relative_path: previous_run_raw},
                 )[terminal_relative_path]
-                previous_reference = ResolvedRunRef(
+                previous_reference = RunResultRef(
                     sha256=published.sha256,
                     bytes=published.bytes,
                     stored_at=published.stored_at,
@@ -460,7 +458,7 @@ def execute_attempt(
                     details={"stage_id": stage_reference.stage_id},
                 )
 
-                if isinstance(stage, DownloadSpec):
+                if isinstance(stage, DownloadApplication):
                     runner_environment, execution_context = resolve_runner_env(
                         fetcher,
                         effective_environment,
@@ -486,7 +484,7 @@ def execute_attempt(
                         completed_at=stage_completed,
                     )
                 else:
-                    if not isinstance(stage, ComputationSpec):
+                    if not isinstance(stage, ComputationApplication):
                         raise RunError(
                             "workspace stage lacks its parameterized contract"
                         )
@@ -590,7 +588,7 @@ def execute_attempt(
                                 details={"stage_id": stage_reference.stage_id},
                             )
                             resolved_raw = serialize_document(reused.resolved)
-                            resolved_stage_ref = ResolvedStageRef(
+                            resolved_stage_ref = StageResultRef(
                                 stage_id=stage_reference.stage_id,
                                 snapshot=reused.snapshot,
                                 resolved_spec=snapshot_file(
@@ -760,7 +758,7 @@ def execute_attempt(
                             reference.stored_at
                         )
                     fetcher.remember_path(reference, source_path)
-                resolved_stage_ref = ResolvedStageRef(
+                resolved_stage_ref = StageResultRef(
                     stage_id=stage_reference.stage_id,
                     snapshot=snapshot,
                     resolved_spec=snapshot_file(resolved_path, resolved_raw),
@@ -769,7 +767,7 @@ def execute_attempt(
                 completed[stage_reference.stage_id] = resolved_stage_ref
                 completed_results[stage_reference.stage_id] = resolved
                 if isinstance(resolved, ComputationResult):
-                    assert isinstance(stage, ComputationSpec)
+                    assert isinstance(stage, ComputationApplication)
                     run_after_stage_metrics(
                         root,
                         run,
@@ -870,8 +868,8 @@ def execute_attempt(
                 )
                 for value in previous_attempts
             ) + (attempt_reference,)
-            resolved_run = ResolvedRun(
-                spec=ResolvedRunSpecRef(
+            resolved_run = RunResult(
+                spec=RunPlanRef(
                     sha256=hashlib.sha256(run_raw).hexdigest(),
                     bytes=len(run_raw),
                     stored_at=plan_location,
@@ -892,7 +890,7 @@ def execute_attempt(
                 destination,
                 {terminal_path.relative_to(root).as_posix(): terminal_raw},
             )[terminal_path.relative_to(root).as_posix()]
-            run_reference = ResolvedRunRef(
+            run_reference = RunResultRef(
                 sha256=terminal_reference.sha256,
                 bytes=terminal_reference.bytes,
                 stored_at=terminal_reference.stored_at,
@@ -904,7 +902,7 @@ def execute_attempt(
             )
             _index_completed_run(root, run_reference, verified_run)
             capture_completed_journal(root, run_reference, verified_run)
-            return RunResult(
+            return RunExecutionResult(
                 publication_path=publication.operation_path,
                 record=resolved_run,
                 reference=run_reference,
@@ -1009,8 +1007,8 @@ def execute_attempt(
                 )
                 for value in previous_attempts
             ) + (failed_attempt_reference,)
-            failed_run = ResolvedRun(
-                spec=ResolvedRunSpecRef(
+            failed_run = RunResult(
+                spec=RunPlanRef(
                     sha256=hashlib.sha256(run_raw).hexdigest(),
                     bytes=len(run_raw),
                     stored_at=plan_location,
@@ -1029,7 +1027,7 @@ def execute_attempt(
                 destination,
                 {terminal_relative_path: terminal_raw},
             )[terminal_relative_path]
-            run_reference = ResolvedRunRef(
+            run_reference = RunResultRef(
                 sha256=terminal_reference.sha256,
                 bytes=terminal_reference.bytes,
                 stored_at=terminal_reference.stored_at,
@@ -1039,7 +1037,7 @@ def execute_attempt(
                 run_reference,
                 replace_existing=previous_run is not None,
             )
-            result = RunResult(
+            result = RunExecutionResult(
                 publication_path=publication.operation_path,
                 record=failed_run,
                 reference=run_reference,

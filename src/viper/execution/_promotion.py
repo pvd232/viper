@@ -28,13 +28,13 @@ from ..references import (
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    ResolvedRunRef,
+    RunResultRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
 )
-from ..runs import ResolvedRun, RunSpec
+from ..runs import RunPlan, RunResult
 from ..serialization import (
     document_digest,
     parse_yaml_bytes,
@@ -108,7 +108,7 @@ def publish_exact_graph(
     journal: PublicationJournal,
     trusted_source_repositories: frozenset[str] = frozenset(),
     verify_only: bool = False,
-) -> tuple[PublicationReceipt, tuple[ResolvedRunRef, ...], ResolvedFileRef]:
+) -> tuple[PublicationReceipt, tuple[RunResultRef, ...], ResolvedFileRef]:
     """Copy complete snapshots and independently verify the unchanged graph."""
     root = fetcher.repository_root
     store = fetcher.store
@@ -136,10 +136,10 @@ def publish_exact_graph(
     records = []
     try:
         for reference in inventory.roots:
-            record = ResolvedRun.model_validate(
+            record = RunResult.model_validate(
                 parse_yaml_bytes(reader.read_document(reference))
             )
-            run = RunSpec.model_validate(
+            run = RunPlan.model_validate(
                 parse_yaml_bytes(reader.read_document(record.spec))
             )
             trusted.add(str(run.source.repository))
@@ -171,8 +171,8 @@ def publish_exact_graph(
         for _, benchmark in benchmarks:
             verify_benchmark_result(benchmark, policy=policy, fetcher=fetcher)
         for reference in inventory.supporting_roots:
-            if isinstance(reference, ResolvedRunRef):
-                record = ResolvedRun.model_validate(
+            if isinstance(reference, RunResultRef):
+                record = RunResult.model_validate(
                     parse_yaml_bytes(fetcher.read(reference))
                 )
                 verify_run_result(record, policy=policy, fetcher=fetcher)
@@ -290,7 +290,7 @@ def publish_exact_graph(
     for copy in receipt.copies:
         _register_verified_copy(store, copy)
     published = tuple(
-        ResolvedRunRef.model_validate(_copied_file(reference, copies).model_dump())
+        RunResultRef.model_validate(_copied_file(reference, copies).model_dump())
         for reference in inventory.roots
     )
 
@@ -417,8 +417,8 @@ def _verify_imported_graph(
         )
         restored = _ImportedReader(LocalArtifactStore(verification_root))
         for reference in (*inventory.roots, *inventory.supporting_roots):
-            if isinstance(reference, ResolvedRunRef):
-                record = ResolvedRun.model_validate(
+            if isinstance(reference, RunResultRef):
+                record = RunResult.model_validate(
                     parse_yaml_bytes(restored.read(reference))
                 )
                 verify_run_result(record, policy=policy, fetcher=restored)
@@ -441,9 +441,9 @@ def _verify_imported_graph(
 
 def promote_run_to_cloud(
     repository_root: Path,
-    source: Path | ResolvedRunRef,
+    source: Path | RunResultRef,
     destination: ViperCloudDestination,
-) -> ResolvedRunRef:
+) -> RunResultRef:
     """Copy a completed run without rewriting or rerunning its provenance."""
     root = repository_root.resolve(strict=True)
     reference = resolve_run_reference(root, source)

@@ -64,7 +64,7 @@ from viper.mcp import (
     resource_templates,
     tool_registry,
 )
-from viper.references import LocalFileRef, ResolvedRunRef
+from viper.references import LocalFileRef, RunResultRef
 from viper.restoration import (
     ArtifactRestoreSelector,
     RestoredArtifact,
@@ -370,11 +370,11 @@ def test_knowledge_operations_match_python_cli_and_mcp(
 
 def test_api_schema_and_capability_discovery() -> None:
     """Return registered schemas and the installed operation inventory."""
-    schema = get_schema(SchemaRequest(name="RunSpec"))
+    schema = get_schema(SchemaRequest(name="RunPlan"))
     capabilities = get_capabilities(CapabilitiesRequest())
 
-    assert schema.name == "RunSpec"
-    assert schema.json_schema["title"] == "RunSpec"
+    assert schema.name == "RunPlan"
+    assert schema.json_schema["title"] == "RunPlan"
     assert "validate_run_spec" in capabilities.operations
     assert "preflight" in capabilities.operations
     assert "run" in capabilities.operations
@@ -388,7 +388,7 @@ def test_api_schema_and_capability_discovery() -> None:
     assert "analyze_impact" not in capabilities.operations
     assert "catalog_refresh" in capabilities.operations
     assert "search_runs" in capabilities.operations
-    assert "RunSpec" in capabilities.schemas
+    assert "RunPlan" in capabilities.schemas
     assert "CompareRunsRequest" in capabilities.schemas
     assert "ExecuteBenchmarkRequest" in capabilities.schemas
     assert "InitWorkspaceRequest" in capabilities.schemas
@@ -483,7 +483,7 @@ def test_restore_result_matches_python_api_and_cli(
     )
     selector = ArtifactRestoreSelector(stage_id="train", artifact_name="model")
     expected = RestoreResult(
-        run=ResolvedRunRef(
+        run=RunResultRef(
             sha256="a" * 64,
             bytes=12,
             stored_at=LocalFileRef(

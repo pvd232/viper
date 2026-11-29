@@ -21,8 +21,8 @@ from ..references import (
     HuggingFaceFileRef,
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    ResolvedRunRef,
-    ResolvedStageRef,
+    RunResultRef,
+    StageResultRef,
 )
 from ..repository import resolve_root
 from ..storage import (
@@ -46,56 +46,50 @@ from .results import (
     BenchmarkExecutionResult,
     EnrolledRun,
     ExperimentExecutionResult,
+    RunExecutionResult,
     RunExportResult,
-    RunResult,
 )
 
 
 @overload
 def promote_run_to_cloud(
     repository_root: Path,
-    source: Path | ResolvedRunRef,
+    source: Path | RunResultRef,
     destination: ViperCloudDestination,
-) -> ResolvedRunRef: ...
+) -> RunResultRef: ...
 
 
 @overload
 def promote_run_to_cloud(
     repository_root: Path,
-    source: Path | ResolvedRunRef | tuple[ResolvedRunRef, ...],
+    source: Path | RunResultRef | tuple[RunResultRef, ...],
     destination: ViperCloudDestination,
     *,
     policy: RunPromotionPolicy,
     limits: TransferLimits,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
     supporting_roots: tuple[
-        ResolvedRunRef
-        | ResolvedBenchmarkResultRef
-        | ResolvedStageRef
-        | ResolvedFileRef,
+        RunResultRef | ResolvedBenchmarkResultRef | StageResultRef | ResolvedFileRef,
         ...,
     ] = (),
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> tuple[ResolvedRunRef, ...]: ...
+) -> tuple[RunResultRef, ...]: ...
 
 
 def promote_run_to_cloud(
     repository_root: Path,
-    source: Path | ResolvedRunRef | tuple[ResolvedRunRef, ...],
+    source: Path | RunResultRef | tuple[RunResultRef, ...],
     destination: ViperCloudDestination,
     *,
     policy: RunPromotionPolicy | None = None,
     limits: TransferLimits | None = None,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
     supporting_roots: tuple[
-        ResolvedRunRef
-        | ResolvedBenchmarkResultRef
-        | ResolvedStageRef
-        | ResolvedFileRef,
+        RunResultRef | ResolvedBenchmarkResultRef | StageResultRef | ResolvedFileRef,
         ...,
     ] = (),
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> ResolvedRunRef | tuple[ResolvedRunRef, ...]:
+) -> RunResultRef | tuple[RunResultRef, ...]:
     """Publish exact saved run bytes and return their additional cloud references.
 
     The three-argument call publishes one local run through workspace settings.
@@ -176,7 +170,7 @@ def promote_run_to_cloud(
             for source_root, item in zip(
                 roots, result["destination_roots"], strict=True
             ):
-                copied = ResolvedRunRef.model_validate(item)
+                copied = RunResultRef.model_validate(item)
                 location = copied.stored_at
                 if (
                     (copied.sha256, copied.bytes, location.path)
@@ -233,7 +227,7 @@ def verify_run_bundle(
 
 
 def enroll(
-    reference: ResolvedRunRef,
+    reference: RunResultRef,
     *,
     repository_root: Path | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
@@ -249,7 +243,7 @@ def enroll(
 
 def artifact_reference(
     repository_root: Path | None,
-    reference: ResolvedRunRef,
+    reference: RunResultRef,
     selection: StageArtifactRef,
     *,
     member: RelPath | None = None,
@@ -269,7 +263,7 @@ def artifact_reference(
 
 def artifact_path(
     repository_root: Path | None,
-    reference: ResolvedRunRef,
+    reference: RunResultRef,
     selection: StageArtifactRef,
     *,
     member: RelPath | None = None,
@@ -293,12 +287,12 @@ def run(
     repository_root: Path | None = None,
     timeout_seconds: float | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> RunResult:
+) -> RunExecutionResult:
     """Execute a Python draft or a saved run specification.
 
     Discover the workspace from the current directory unless a root is supplied.
-    A draft is frozen before execution; a Path selects an existing RunSpec.
-    Return a verified RunResult with direct status and path attributes.
+    A draft is frozen before execution; a Path selects an existing RunPlan.
+    Return a verified RunExecutionResult with direct status and path attributes.
     Execution and verification failures raise and leave attempt evidence for
     inspection. timeout_seconds bounds each stage or metric worker invocation.
     trusted_source_repositories approves additional repositories whose artifact
@@ -336,7 +330,7 @@ def retry(
     *,
     timeout_seconds: float | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> RunResult:
+) -> RunExecutionResult:
     """Append an attempt to the same frozen plan and verify its result.
 
     Earlier attempts remain available. Source or config changes require a new

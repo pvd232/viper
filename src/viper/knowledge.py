@@ -28,7 +28,7 @@ from .references import (
     LocalFileRef,
     ResolvedArtifactPointerRef,
     ResolvedFileRef,
-    ResolvedRunRef,
+    RunResultRef,
 )
 from .serialization import document_digest, parse_yaml_bytes, serialize_document
 from .storage import (
@@ -57,14 +57,14 @@ class RunKnowledgeTarget(ProtocolModel):
     """Identify one immutable run."""
 
     kind: Literal["run"] = "run"
-    run: ResolvedRunRef
+    run: RunResultRef
 
 
 class StageKnowledgeTarget(ProtocolModel):
     """Identify one stage inside an immutable run."""
 
     kind: Literal["stage"] = "stage"
-    run: ResolvedRunRef
+    run: RunResultRef
     stage_id: StageId
 
 
@@ -72,7 +72,7 @@ class ArtifactKnowledgeTarget(ProtocolModel):
     """Identify one artifact inside an immutable run."""
 
     kind: Literal["artifact"] = "artifact"
-    run: ResolvedRunRef
+    run: RunResultRef
     stage_id: StageId
     artifact_name: ArtifactName
     sha256: SHA256
@@ -82,7 +82,7 @@ class MeasurementKnowledgeTarget(ProtocolModel):
     """Identify one immutable measurement."""
 
     kind: Literal["measurement"] = "measurement"
-    run: ResolvedRunRef
+    run: RunResultRef
     stage_id: StageId
     metric_id: MetricId
     measurement: ResolvedFileRef
@@ -260,8 +260,8 @@ class Modulation(ProtocolModel):
     """Compare two runs and enumerate their scientific changes."""
 
     schema_version: Literal[1] = 1
-    baseline_run: ResolvedRunRef
-    candidate_run: ResolvedRunRef
+    baseline_run: RunResultRef
+    candidate_run: RunResultRef
     changes: tuple[PrimitiveChange, ...] = Field(min_length=1)
     context: ComparisonContext
     created_at: AwareDatetime
@@ -377,7 +377,7 @@ class DiagnosticSignature(ProtocolModel):
     """Store a deterministic metric signature for one stage."""
 
     schema_version: Literal[1] = 1
-    run: ResolvedRunRef
+    run: RunResultRef
     stage_id: StageId
     components: tuple[DiagnosticComponent, ...] = Field(min_length=1)
     component_sha256: SHA256
@@ -799,7 +799,7 @@ class AssignmentQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: ResolvedRunRef | None = None
+    run: RunResultRef | None = None
     stage_ids: tuple[StageId, ...] = ()
     origins: tuple[Literal["declared", "inferred", "reviewed"], ...] = ()
     primitive_ids: tuple[PrimitiveId, ...] = ()
@@ -814,8 +814,8 @@ class ModulationQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    baseline_runs: tuple[ResolvedRunRef, ...] = ()
-    candidate_runs: tuple[ResolvedRunRef, ...] = ()
+    baseline_runs: tuple[RunResultRef, ...] = ()
+    candidate_runs: tuple[RunResultRef, ...] = ()
     dimensions: tuple[NonEmptyStr, ...] = ()
     primitive_ids: tuple[PrimitiveId, ...] = ()
     context_sha256: SHA256 | None = None
@@ -856,7 +856,7 @@ class DiagnosticQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    runs: tuple[ResolvedRunRef, ...] = ()
+    runs: tuple[RunResultRef, ...] = ()
     stage_ids: tuple[StageId, ...] = ()
     metric_ids: tuple[MetricId, ...] = ()
     limit: int = Field(default=50, ge=1, le=500)

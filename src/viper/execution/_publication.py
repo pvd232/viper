@@ -10,8 +10,8 @@ from ..references import (
     GcsFileRef,
     HuggingFaceFileRef,
     ResolvedFileRef,
-    ResolvedRunRef,
     ResolvedStageInvocationRef,
+    RunResultRef,
 )
 from ..runs import AttemptJournalRef, ResolvedAttemptRef, RunAttempt
 from ..serialization import (
@@ -26,7 +26,7 @@ from .errors import RunError
 
 def persist_terminal_reference(
     path: Path,
-    reference: ResolvedRunRef,
+    reference: RunResultRef,
     *,
     replace_existing: bool = False,
 ) -> Path | None:

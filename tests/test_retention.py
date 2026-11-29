@@ -9,15 +9,15 @@ from pathlib import Path
 import pytest
 
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
-from viper.execution.results import RunResult
+from viper.execution.results import RunExecutionResult
 from viper.references import (
-    ResolvedRunRef,
-    ResolvedRunSpecRef,
-    ResolvedStageRef,
+    RunPlanRef,
+    RunResultRef,
     SnapshotFileRef,
+    StageResultRef,
 )
 from viper.retention import RunFileEvictionError, evict_cloud_backed_run_files
-from viper.runs import AttemptJournalRef, ResolvedAttemptRef, ResolvedRun, RunAttempt
+from viper.runs import AttemptJournalRef, ResolvedAttemptRef, RunAttempt, RunResult
 from viper.serialization import serialize_document
 from viper.storage import (
     ViperCloudDestination,
@@ -43,7 +43,7 @@ def _cloud_file(
 def _successful_result(
     root: Path,
     client: InMemoryViperCloudProvider,
-) -> tuple[RunResult, tuple[Path, Path]]:
+) -> tuple[RunExecutionResult, tuple[Path, Path]]:
     """Create one cloud-backed terminal result with a local artifact copy."""
     artifact_path = (
         "experiments/example/runs/selected/01ARZ3NDEKTSV4RRFFQ69G5FAV/"
@@ -90,7 +90,7 @@ def _successful_result(
         started_at=started,
         completed_at=started + timedelta(seconds=1),
         resolved_stages=(
-            ResolvedStageRef(
+            StageResultRef(
                 stage_id="embed",
                 snapshot=snapshot,
                 resolved_spec=SnapshotFileRef(
@@ -125,8 +125,8 @@ def _successful_result(
         bytes=attempt_file.bytes,
         stored_at=attempt_file.stored_at,
     )
-    run = ResolvedRun(
-        spec=ResolvedRunSpecRef(
+    run = RunResult(
+        spec=RunPlanRef(
             sha256=journal_file.sha256,
             bytes=journal_file.bytes,
             stored_at=journal_file.stored_at,
@@ -150,9 +150,9 @@ def _successful_result(
         terminal_raw,
     )
     return (
-        RunResult(
+        RunExecutionResult(
             record=run,
-            reference=ResolvedRunRef(
+            reference=RunResultRef(
                 sha256=terminal_file.sha256,
                 bytes=terminal_file.bytes,
                 stored_at=terminal_file.stored_at,

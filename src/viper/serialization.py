@@ -15,7 +15,7 @@ from yaml.nodes import MappingNode
 from yaml.resolver import BaseResolver
 
 from .stages import (
-    Spec,
+    StageApplicationUnion,
     StageResultUnion,
 )
 
@@ -60,15 +60,15 @@ if yaml.__with_libyaml__:
     )
     _YAML_LOADER = _UniqueKeyCSafeLoader
 
-_SPEC_ADAPTER = TypeAdapter(Spec)
-_RESOLVED_SPEC_ADAPTER = TypeAdapter(StageResultUnion)
+_APPLICATION_ADAPTER = TypeAdapter(StageApplicationUnion)
+_RESULT_ADAPTER = TypeAdapter(StageResultUnion)
 
 
 class MigrationRequiredError(ValueError):
     """Explain how to update a retired version-1 authoring document."""
 
 
-def load_stage_document(value: object) -> Spec:
+def load_stage_document(value: object) -> StageApplicationUnion:
     """Validate one stage mapping with targeted version-1 migration errors."""
     if isinstance(value, dict) and value.get("schema_version") == 1:
         retired_config_fields = (
@@ -88,7 +88,7 @@ def load_stage_document(value: object) -> Spec:
         raise MigrationRequiredError(
             "schema version 1 stage documents must be regenerated with VIPER 0.1.0a3"
         )
-    return _SPEC_ADAPTER.validate_python(value)
+    return _APPLICATION_ADAPTER.validate_python(value)
 
 
 def _synchronize_directory(path: Path) -> None:
@@ -194,11 +194,11 @@ def _load_yaml(path: Path) -> Any:
     return parse_yaml_bytes(path.read_bytes())
 
 
-def load_stage_spec(path: str | Path) -> Spec:
+def load_stage_spec(path: str | Path) -> StageApplicationUnion:
     """Load and validate a VIPER stage spec."""
     return load_stage_document(_load_yaml(Path(path)))
 
 
 def load_resolved_stage(path: str | Path) -> StageResultUnion:
     """Validate a stage result without loading its referenced application."""
-    return _RESOLVED_SPEC_ADAPTER.validate_python(_load_yaml(Path(path)))
+    return _RESULT_ADAPTER.validate_python(_load_yaml(Path(path)))

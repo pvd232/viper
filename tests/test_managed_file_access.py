@@ -31,8 +31,8 @@ from viper.execution._stage import (
 from viper.metrics import MetricDependency, MetricSpec, ResolvedMetricDependency
 from viper.outputs import OutputSpec
 from viper.references import FileIdentity, LocalFileRef, ResolvedFileRef
-from viper.runs import RunSpec
-from viper.stages import ComputationSpec, StageContextBinding, StageSpec
+from viper.runs import RunPlan
+from viper.stages import ComputationApplication, StageApplication, StageContextBinding
 
 _RUN = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
 
@@ -161,14 +161,14 @@ def test_stage_child_holds_inputs_before_validation_and_releases_on_failure(
     context_path = tmp_path / "context.json"
     context_path.write_text(context.model_dump_json())
     context.run_spec_path.write_bytes(b"{}")
-    stage = ComputationSpec.model_construct(
+    stage = ComputationApplication.model_construct(
         implementation=stage_implementation_ref("build.py")
     )
     monkeypatch.setenv("VIPER_CONTEXT_PATH", str(context_path))
     monkeypatch.setattr(
-        RunSpec,
+        RunPlan,
         "model_validate",
-        classmethod(lambda cls, value: RunSpec.model_construct()),
+        classmethod(lambda cls, value: RunPlan.model_construct()),
     )
     monkeypatch.setattr(stage_worker, "load_stage_spec", lambda path: stage)
 
@@ -206,7 +206,7 @@ def test_metric_child_holds_dependency_files_before_validation(
         metric=MetricSpec.model_construct(
             metric_id="score", dependencies=(dependency,)
         ),
-        stage=StageSpec.model_construct(metric_ids=("score",)),
+        stage=StageApplication.model_construct(metric_ids=("score",)),
         dependencies=(
             ResolvedMetricDependency(dependency=dependency, files=(reference,)),
         ),

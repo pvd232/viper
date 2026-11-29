@@ -24,7 +24,7 @@ from viper.outputs import OutputSpec
 from viper.references import ArtifactPointerRef
 from viper.serialization import serialize_document
 from viper.stages import (
-    TrainSpec,
+    TrainApplication,
 )
 
 
@@ -231,7 +231,7 @@ def test_stage_config_validation_runs_in_a_worker(tmp_path: Path) -> None:
     model_path = tmp_path / reference.path
     model_path.parent.mkdir(parents=True)
     model_path.write_bytes(raw)
-    stage = TrainSpec(
+    stage = TrainApplication(
         metric_ids=("training_loss",),
         objective=MetricObjectiveSpec(
             metric_id="training_loss",

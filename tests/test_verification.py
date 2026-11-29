@@ -93,11 +93,11 @@ from viper.references import (
     ResolvedArtifactPointerRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    ResolvedRunRef,
-    ResolvedRunSpecRef,
     ResolvedStageInvocationRef,
-    ResolvedStageRef,
+    RunPlanRef,
+    RunResultRef,
     SnapshotFileRef,
+    StageResultRef,
 )
 from viper.resume import DataLoaderConfiguration
 from viper.reuse import ExecutedStageCompletion
@@ -105,9 +105,9 @@ from viper.runs import (
     AttemptFailure,
     AttemptJournalRef,
     ResolvedAttemptRef,
-    ResolvedRun,
     RunAttempt,
-    RunSpec,
+    RunPlan,
+    RunResult,
     RunStageRef,
 )
 from viper.runtime import (
@@ -135,13 +135,13 @@ from viper.runtime import (
 )
 from viper.serialization import document_digest, semantic_document_digest
 from viper.stages import (
-    BuildSpec,
+    BuildApplication,
     ComputationResult,
-    DiagnosticSpec,
-    EvalSpec,
+    DiagnosticApplication,
+    EvalApplication,
     StageContextBinding,
     StageInvocationReceipt,
-    TrainSpec,
+    TrainApplication,
 )
 from viper.storage import LocalArtifactStore
 from viper.verification import (
@@ -367,7 +367,7 @@ def run_spec(
     *,
     estimator_stage: str = "train",
     estimator_artifact: str = TrainKeys.MODEL,
-) -> tuple[RunSpec, dict[str, bytes]]:
+) -> tuple[RunPlan, dict[str, bytes]]:
     """Build a run plan and the stage-spec files it identifies."""
     documents: dict[str, bytes] = {}
     stage_refs = []
@@ -384,14 +384,14 @@ def run_spec(
                 bytes=len(raw),
             )
         )
-        if isinstance(spec, TrainSpec):
+        if isinstance(spec, TrainApplication):
             documents[str(spec.implementation.path)] = b"def fit(context):\n    pass\n"
-        elif isinstance(spec, BuildSpec):
+        elif isinstance(spec, BuildApplication):
             documents[str(spec.implementation.path)] = (
                 b"def build_prior(context):\n    pass\n"
             )
 
-    run = RunSpec(
+    run = RunPlan(
         run_id=RUN_ID,
         experiment_id="e001_strand",
         variant_id="baseline",
@@ -410,7 +410,7 @@ def run_spec(
     return run, documents
 
 
-def train_spec(*, future_prior: bool = False) -> TrainSpec:
+def train_spec(*, future_prior: bool = False) -> TrainApplication:
     """Build a valid training-stage request."""
     inputs: dict[InputName, InputRef] = {}
     if future_prior:
@@ -427,7 +427,7 @@ def train_spec(*, future_prior: bool = False) -> TrainSpec:
             data_role="training",
         )
 
-    return TrainSpec(
+    return TrainApplication(
         metric_ids=("training_loss",),
         objective=MetricObjectiveSpec(
             metric_id="training_loss",
@@ -462,9 +462,9 @@ def train_spec(*, future_prior: bool = False) -> TrainSpec:
     )
 
 
-def build_spec() -> BuildSpec:
+def build_spec() -> BuildApplication:
     """Build a valid prior-construction request."""
-    return BuildSpec(
+    return BuildApplication(
         implementation=stage_implementation_ref(
             "domain/prior_builder.py",
             b"def build_prior(context):\n    pass\n",
@@ -508,7 +508,7 @@ def resolved_environment(lock_raw: bytes) -> ResolvedGCEEnv:
     )
 
 
-def startup_receipt(run: RunSpec) -> ProcessStartupReceipt:
+def startup_receipt(run: RunPlan) -> ProcessStartupReceipt:
     """Build the minimum valid CPU startup evidence for one test run."""
     generators = [
         GeneratorInitializationReceipt(
@@ -564,9 +564,9 @@ def startup_receipt(run: RunSpec) -> ProcessStartupReceipt:
 
 
 def invocation_evidence(
-    run: RunSpec,
+    run: RunPlan,
     stage_id: str,
-    stage: TrainSpec | BuildSpec,
+    stage: TrainApplication | BuildApplication,
     *,
     inputs: dict[str, str],
     started_at: datetime,
@@ -1078,12 +1078,12 @@ class RunAndStageVerificationTests(unittest.TestCase):
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
         raw = yaml_bytes(run)
-        run_reference = ResolvedRunSpecRef(
+        run_reference = RunPlanRef(
             sha256=sha256(raw),
             bytes=len(raw),
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
         )
-        record = ResolvedRun.model_construct(spec=run_reference)
+        record = RunResult.model_construct(spec=run_reference)
 
         self.assertEqual(
             verify_run_spec(record, fetcher=lambda _: raw),
@@ -1101,7 +1101,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 )
             }
         )
-        with self.assertRaisesRegex(VerificationError, "not a valid RunSpec"):
+        with self.assertRaisesRegex(VerificationError, "not a valid RunPlan"):
             verify_run_spec(duplicate_record, fetcher=lambda _: duplicate_raw)
 
     def test_resolved_run_spec_uses_the_source_repository(self) -> None:
@@ -1112,8 +1112,8 @@ class RunAndStageVerificationTests(unittest.TestCase):
         location = git_file(f"{RUN_ROOT}/spec.yaml").model_copy(
             update={"repository": "https://github.com/example/other"}
         )
-        record = ResolvedRun.model_construct(
-            spec=ResolvedRunSpecRef(
+        record = RunResult.model_construct(
+            spec=RunPlanRef(
                 sha256=sha256(raw),
                 bytes=len(raw),
                 stored_at=location,
@@ -1128,7 +1128,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         build = build_spec()
         train = train_spec(future_prior=True)
         run, documents = run_spec([("build", build), ("train", train)])
-        run_reference = ResolvedRunSpecRef(
+        run_reference = RunPlanRef(
             sha256="f" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -1159,7 +1159,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         first = train_spec()
         second = train_spec()
         run, documents = run_spec([("train", first), ("train_02", second)])
-        run_reference = ResolvedRunSpecRef(
+        run_reference = RunPlanRef(
             sha256="f" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -1190,11 +1190,11 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 "name": TrainKeys.MODEL,
             },
         }
-        consumer = BuildSpec.model_validate(consumer_payload)
+        consumer = BuildApplication.model_validate(consumer_payload)
         run, documents = run_spec(
             [("train", first), ("train_02", second), ("build", consumer)]
         )
-        run_reference = ResolvedRunSpecRef(
+        run_reference = RunPlanRef(
             sha256="f" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -1256,7 +1256,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             ),
             inputs={
                 "training_dataset": ResolvedProducerInputRef(
-                    producer=ResolvedStageRef(
+                    producer=StageResultRef(
                         stage_id="download",
                         snapshot=snapshot(),
                         resolved_spec=SnapshotFileRef(
@@ -1294,7 +1294,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             completed_at=datetime(2026, 8, 21, 12, 30, tzinfo=UTC),
         )
         resolved_raw = yaml_bytes(resolved)
-        stage = ResolvedStageRef(
+        stage = StageResultRef(
             stage_id="train",
             snapshot=snapshot(),
             resolved_spec=SnapshotFileRef(
@@ -1381,7 +1381,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             f'"measured_at":"{measured_at.isoformat()}"}}\n'
         ).encode()
         log_raw = b"training complete\n"
-        stage = ResolvedStageRef(
+        stage = StageResultRef(
             stage_id="train",
             snapshot=snapshot(),
             resolved_spec=SnapshotFileRef(
@@ -1712,7 +1712,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
     def test_plan_rejects_diagnostic_estimator(self) -> None:
         """Reject a hand-edited plan that selects a terminal diagnostic output."""
         build = build_spec()
-        diagnostic = DiagnosticSpec(
+        diagnostic = DiagnosticApplication(
             implementation=build.implementation,
             config_type=config_type_ref("diagnostic"),
             inputs=build.inputs,
@@ -2066,7 +2066,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
     def test_benchmark_matches_evaluation_inputs_splits_and_metrics(self) -> None:
         """Verify that benchmark matches evaluation inputs splits and metrics."""
         train = train_spec()
-        evaluation = EvalSpec(
+        evaluation = EvalApplication(
             implementation=stage_implementation_ref(
                 "analysis/predict.py",
                 b"def predict(context):\n    pass\n",
@@ -2216,7 +2216,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
         ordinary_payload["inputs"]["test"]["data_role"] = "eval"
         ordinary_payload["inputs"]["perturbation_split"]["data_role"] = "eval"
         ordinary_payload["outputs"]["predictions"]["data_role"] = "eval"
-        ordinary_evaluation = EvalSpec.model_validate(ordinary_payload)
+        ordinary_evaluation = EvalApplication.model_validate(ordinary_payload)
         with self.assertRaisesRegex(VerificationError, "must use 'benchmark'"):
             verify_run_plan_relationships(
                 run,
@@ -2239,7 +2239,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
         other_train = train_spec()
         wrong_evaluation_payload = evaluation.model_dump(mode="python")
         wrong_evaluation_payload["inputs"]["model"]["producer_stage_id"] = "other_train"
-        wrong_evaluation = EvalSpec.model_validate(wrong_evaluation_payload)
+        wrong_evaluation = EvalApplication.model_validate(wrong_evaluation_payload)
         wrong_run, _ = run_spec(
             [
                 ("train", train),
@@ -2320,9 +2320,9 @@ class StoredInputSelectionTests(unittest.TestCase):
                 },
             }
         )
-        spec = TrainSpec.model_validate(payload)
+        spec = TrainApplication.model_validate(payload)
 
-        run_reference = ResolvedRunRef(
+        run_reference = RunResultRef(
             sha256="3" * 64,
             bytes=100,
             stored_at=HuggingFaceFileRef(
@@ -2386,7 +2386,7 @@ class FutureInputVerificationTests(unittest.TestCase):
         build_source_raw = b"def build_prior(context):\n    pass\n"
         train_source_raw = b"def fit(context):\n    pass\n"
 
-        producer_stage = ResolvedStageRef(
+        producer_stage = StageResultRef(
             stage_id="build",
             snapshot=snapshot(),
             resolved_spec=SnapshotFileRef(
@@ -2395,7 +2395,7 @@ class FutureInputVerificationTests(unittest.TestCase):
                 bytes=100,
             ),
         )
-        consumer_stage = ResolvedStageRef(
+        consumer_stage = StageResultRef(
             stage_id="train",
             snapshot=snapshot(commit="d" * 40),
             resolved_spec=SnapshotFileRef(
@@ -2437,7 +2437,7 @@ class FutureInputVerificationTests(unittest.TestCase):
             ),
             inputs={
                 "depmap": ResolvedProducerInputRef(
-                    producer=ResolvedStageRef(
+                    producer=StageResultRef(
                         stage_id="download",
                         snapshot=snapshot(),
                         resolved_spec=SnapshotFileRef(
@@ -2552,7 +2552,7 @@ if __name__ == "__main__":
 
 def test_stage_objectives_preserve_identity_and_direction() -> None:
     """Accept matching objective modes and reject a mismatched training metric."""
-    stage = TrainSpec.model_construct(
+    stage = TrainApplication.model_construct(
         metric_ids=("training_loss",),
         objective=MetricObjectiveSpec(
             metric_id="training_loss",
@@ -2597,7 +2597,7 @@ def test_pointer_producer_reuses_structural_proof_without_payloads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Do not recursively reverify one immutable producer in the same execution."""
-    run_reference = ResolvedRunRef.model_construct(
+    run_reference = RunResultRef.model_construct(
         sha256="d" * 64,
         bytes=1,
         stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
@@ -2650,7 +2650,7 @@ def test_pointer_producer_structure_skips_unselected_payloads(
     """Verify producer structure while leaving artifact bytes to the selector."""
     resolved_raw = b"resolved run"
     pointer = ArtifactPointer.model_construct(
-        run=ResolvedRunRef.model_construct(
+        run=RunResultRef.model_construct(
             sha256=hashlib.sha256(resolved_raw).hexdigest(),
             bytes=len(resolved_raw),
             stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
@@ -2673,7 +2673,7 @@ def test_pointer_producer_structure_skips_unselected_payloads(
     received_payload_modes: list[bool] = []
 
     monkeypatch.setattr(
-        "viper.verification.ResolvedRun.model_validate",
+        "viper.verification.RunResult.model_validate",
         lambda raw: resolved_run,
     )
     monkeypatch.setattr(
@@ -2738,7 +2738,7 @@ def test_pointer_producer_rejects_active_run_cycle(
 ) -> None:
     """Reject a producer graph cycle before caching an incomplete proof."""
     pointer = ArtifactPointer.model_construct(
-        run=ResolvedRunRef.model_construct(
+        run=RunResultRef.model_construct(
             sha256="d" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),

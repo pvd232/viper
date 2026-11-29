@@ -71,9 +71,9 @@ from viper.metrics import (
 )
 from viper.outputs import EvalOutputs, OutputDraft, StageOutputs, output
 from viper.preflight import preflight_plan
-from viper.references import CallableRef, GitSource, LocalFileRef, ResolvedRunRef
+from viper.references import CallableRef, GitSource, LocalFileRef, RunResultRef
 from viper.resume import DataLoaderConfiguration
-from viper.runs import RunSpec
+from viper.runs import RunPlan
 from viper.runtime import (
     EnvSpec,
     ParallelismSpec,
@@ -85,7 +85,7 @@ from viper.stages import (
     StageContext,
     StageFileAccessMode,
     StageImplementationRef,
-    TrainSpec,
+    TrainApplication,
     build,
     train,
 )
@@ -198,9 +198,9 @@ def training_spec(
     implementation: StageImplementationRef,
     *,
     commit: str = COMMIT,
-) -> TrainSpec:
+) -> TrainApplication:
     """Build one valid training stage with its terminal checkpoint."""
-    return TrainSpec.model_validate(
+    return TrainApplication.model_validate(
         {
             "kind": "train",
             "metric_ids": ["training_loss"],
@@ -337,7 +337,7 @@ class RunPlanAuthoringTests(unittest.TestCase):
             stage_path = next(path for path in frozen.files if "/stages/" in str(path))
             run_path = frozen.files[-1]
             stage_raw = stage_path.read_bytes()
-            loaded_run = RunSpec.model_validate(parse_yaml_bytes(run_path.read_bytes()))
+            loaded_run = RunPlan.model_validate(parse_yaml_bytes(run_path.read_bytes()))
 
         self.assertEqual(
             loaded_run.stages[0].sha256,
@@ -739,7 +739,9 @@ def test_plan_compiles_complete_protocol_graph(tmp_path: Path) -> None:
     assert "experiments/e001_strand/spec.yaml" in compiled.files
     assert "experiments/e001_strand/variants/baseline.spec.yaml" in compiled.files
     stage_ref = compiled.run.stages[0]
-    frozen = TrainSpec.model_validate(parse_yaml_bytes(compiled.files[stage_ref.spec]))
+    frozen = TrainApplication.model_validate(
+        parse_yaml_bytes(compiled.files[stage_ref.spec])
+    )
     variant_raw = parse_yaml_bytes(
         compiled.files["experiments/e001_strand/variants/baseline.spec.yaml"]
     )
@@ -770,7 +772,7 @@ def test_variant_config_identity_is_stable_across_run_plans(tmp_path: Path) -> N
         parse_yaml_bytes(first.files[variant_path])
     )
     for compiled, reference in ((first, left), (second, right)):
-        selected = TrainSpec.model_validate(
+        selected = TrainApplication.model_validate(
             parse_yaml_bytes(compiled.files[reference.spec])
         )
         assert variant_spec.config_digests["train"] == stage_config_sha256(
@@ -784,7 +786,9 @@ def test_plan_freezes_declared_file_access(tmp_path: Path) -> None:
     stage_path = next(
         path for path in compiled.files if path.endswith("/stages/train/spec.yaml")
     )
-    frozen = TrainSpec.model_validate(parse_yaml_bytes(compiled.files[stage_path]))
+    frozen = TrainApplication.model_validate(
+        parse_yaml_bytes(compiled.files[stage_path])
+    )
 
     assert frozen.file_access == "declared"
 
@@ -795,7 +799,9 @@ def test_plan_retains_the_author_declared_output_path(tmp_path: Path) -> None:
     stage_path = next(
         path for path in compiled.files if path.endswith("/stages/train/spec.yaml")
     )
-    frozen = TrainSpec.model_validate(parse_yaml_bytes(compiled.files[stage_path]))
+    frozen = TrainApplication.model_validate(
+        parse_yaml_bytes(compiled.files[stage_path])
+    )
 
     model = frozen.outputs[TrainKeys.MODEL]
     assert model.relative_path == "model.bin"
@@ -871,7 +877,7 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
         comparator=FloatComparator(),
     )
     prior = RunArtifactDraft(
-        run=ResolvedRunRef(
+        run=RunResultRef(
             sha256="a" * 64,
             bytes=1,
             stored_at=LocalFileRef(
@@ -934,7 +940,7 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
     assert isinstance(training.spec, TrainSpecDraft)
     loss = training.spec.metrics[0]
     dataset = RunArtifactDraft(
-        run=ResolvedRunRef.model_validate(
+        run=RunResultRef.model_validate(
             LocalArtifactStore(tmp_path)
             .resolved_files({"runs/data/resolved.yaml": b"resolved run"})[0]
             .model_dump(mode="python")
@@ -1201,11 +1207,11 @@ def test_policy_persistence_writer_roundtrip(tmp_path: Path) -> None:
     """Save the selected mode and settings and read both back unchanged."""
     compiled, draft = _compiled_plan(tmp_path)
     raw = compiled.files[compiled.run_path]
-    restored = RunSpec.model_validate(parse_yaml_bytes(raw))
+    restored = RunPlan.model_validate(parse_yaml_bytes(raw))
     assert restored.execution_policy == draft.execution_policy
     assert restored.reproducibility == draft.reproducibility
     assert serialize_document(restored) == raw
-    assert RunSpec.model_json_schema()["required"].count("execution_policy") == 1
+    assert RunPlan.model_json_schema()["required"].count("execution_policy") == 1
 
 
 def test_policy_persistence_requires_policy_identity(tmp_path: Path) -> None:
@@ -1214,7 +1220,7 @@ def test_policy_persistence_requires_policy_identity(tmp_path: Path) -> None:
     payload = compiled.run.model_dump(mode="json")
     del payload["execution_policy"]
     with pytest.raises(ValidationError, match="execution_policy"):
-        RunSpec.model_validate(payload)
+        RunPlan.model_validate(payload)
 
 
 def test_policy_persistence_consistency(tmp_path: Path) -> None:
@@ -1227,13 +1233,13 @@ def test_policy_persistence_consistency(tmp_path: Path) -> None:
             execution_policy=policy.model_dump(mode="json"),
             reproducibility=settings.model_dump(mode="json"),
         )
-        restored = RunSpec.model_validate(payload)
+        restored = RunPlan.model_validate(payload)
         assert restored.execution_policy.mode == mode
         assert restored.reproducibility == settings
 
     payload["execution_policy"] = {"mode": "reproducible", "version": 1}
     with pytest.raises(ValidationError, match="saved numerical settings"):
-        RunSpec.model_validate(payload)
+        RunPlan.model_validate(payload)
 
 
 def test_policy_persistence_replay(tmp_path: Path) -> None:
@@ -1245,7 +1251,7 @@ def test_policy_persistence_replay(tmp_path: Path) -> None:
         execution_policy=policy.model_dump(mode="json"),
         reproducibility=settings.model_dump(mode="json"),
     )
-    saved = serialize_document(RunSpec.model_validate(payload))
+    saved = serialize_document(RunPlan.model_validate(payload))
     with (
         patch(
             "viper.runtime.torch.get_num_threads",
@@ -1256,7 +1262,7 @@ def test_policy_persistence_replay(tmp_path: Path) -> None:
             side_effect=AssertionError("saved runs must not consult thread defaults"),
         ),
     ):
-        restored = RunSpec.model_validate(parse_yaml_bytes(saved))
+        restored = RunPlan.model_validate(parse_yaml_bytes(saved))
     assert restored.execution_policy == policy
     assert restored.reproducibility == settings
     assert serialize_document(restored) == saved

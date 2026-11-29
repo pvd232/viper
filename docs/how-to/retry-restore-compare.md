@@ -70,7 +70,7 @@ that overlap or a destination that already contains different bytes.
 
 ## Inspect status and lineage
 
-Use the saved result path and the journal path returned in `RunResult.journal_path`:
+Use the saved result path and the journal path returned in `RunExecutionResult.journal_path`:
 
 ```python
 from pathlib import Path
@@ -145,7 +145,7 @@ executes the training stage again. Preserve the manifest digest separately when
 transferring a bundle so the recipient can check the expected identity.
 
 The export result exposes `bundle_path`, `manifest_path`, `manifest_sha256`,
-`file_count`, and `total_bytes`; it is not a `RunResult` and has no `.path` property.
+`file_count`, and `total_bytes`; it is not a `RunExecutionResult` and has no `.path` property.
 
 ## Resume training from a checkpoint
 

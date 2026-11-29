@@ -134,7 +134,7 @@ def test_metric_dependencies_reuse_snapshot_references() -> None:
     file = references.SnapshotFileRef(
         path="artifacts/predictions.bin", sha256="a" * 64, bytes=4
     )
-    stage_ref = references.ResolvedStageRef(
+    stage_ref = references.StageResultRef(
         stage_id="eval",
         snapshot=references.LocalStageResultSnapshotRef(
             workspace=Path("/workspace"),

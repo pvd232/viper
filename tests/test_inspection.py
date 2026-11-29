@@ -50,10 +50,10 @@ from viper.references import (
     LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedRunRef,
-    ResolvedRunSpecRef,
-    ResolvedStageRef,
+    RunPlanRef,
+    RunResultRef,
     SnapshotFileRef,
+    StageResultRef,
 )
 from viper.reuse import (
     ReusedStageFile,
@@ -66,8 +66,8 @@ from viper.reuse import (
 )
 from viper.runs import (
     ResolvedAttemptRef,
-    ResolvedRun,
-    RunSpec,
+    RunPlan,
+    RunResult,
 )
 from viper.serialization import (
     document_digest,
@@ -75,7 +75,7 @@ from viper.serialization import (
     parse_yaml_bytes,
     serialize_document,
 )
-from viper.stages import DownloadSpec
+from viper.stages import DownloadApplication
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 RUN_ROOT = f"experiments/inspection/runs/baseline/{RUN_ID}"
@@ -83,9 +83,9 @@ COMMIT = "a" * 40
 EXAMPLE_STAGE = Path(__file__).parent / "data/download_stage.yaml"
 
 
-def _run(stage_raw: bytes, *, seed: int) -> RunSpec:
+def _run(stage_raw: bytes, *, seed: int) -> RunPlan:
     """Build one valid plan bound to the supplied stage bytes."""
-    return RunSpec.model_validate(
+    return RunPlan.model_validate(
         {
             "run_id": RUN_ID,
             "experiment_id": "inspection",
@@ -162,7 +162,7 @@ def _write_plan(root: Path, *, seed: int) -> Path:
     for output in stage_data["outputs"].values():
         if output["data_role"] == "evaluation":
             output["data_role"] = "eval"
-    stage_raw = serialize_document(DownloadSpec.model_validate(stage_data))
+    stage_raw = serialize_document(DownloadApplication.model_validate(stage_data))
     stage_path = root / RUN_ROOT / "stages/download/spec.yaml"
     stage_path.parent.mkdir(parents=True)
     stage_path.write_bytes(stage_raw)
@@ -173,11 +173,11 @@ def _write_plan(root: Path, *, seed: int) -> Path:
 
 def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
     """Build the connected verified value used by inspection unit tests."""
-    run = RunSpec.model_validate(parse_yaml_bytes(run_path.read_bytes()))
+    run = RunPlan.model_validate(parse_yaml_bytes(run_path.read_bytes()))
     stage = load_stage_spec(root / RUN_ROOT / "stages/download/spec.yaml")
-    resolved_run = ResolvedRun.model_construct(
+    resolved_run = RunResult.model_construct(
         schema_version=1,
-        spec=ResolvedRunSpecRef(
+        spec=RunPlanRef(
             sha256="b" * 64,
             bytes=1,
             stored_at=GitFileRef.model_validate(
@@ -305,7 +305,7 @@ def test_compare_runs_reports_verified_evidence_changes(tmp_path: Path) -> None:
 def _catalog_source(verified: VerifiedRunResult) -> CatalogRunSource:
     """Bind the verified terminal document to its exact immutable reference."""
     raw = serialize_document(verified.result)
-    reference = ResolvedRunRef(
+    reference = RunResultRef(
         sha256=hashlib.sha256(raw).hexdigest(),
         bytes=len(raw),
         stored_at=GitFileRef.model_validate(
@@ -518,7 +518,7 @@ def _reuse_receipt() -> StageReuseReceipt:
             reproducibility_sha256="f" * 64,
             metric_sha256s=(),
         ),
-        source_run=ResolvedRunRef(
+        source_run=RunResultRef(
             sha256="1" * 64,
             bytes=1,
             stored_at=LocalFileRef(
@@ -536,7 +536,7 @@ def _reuse_receipt() -> StageReuseReceipt:
                 path=f"{RUN_ROOT}/attempts/1/resolved.yaml",
             ),
         ),
-        source_stage=ResolvedStageRef(
+        source_stage=StageResultRef(
             stage_id="download",
             snapshot=LocalStageResultSnapshotRef(
                 workspace=Path("/workspace"),
@@ -610,7 +610,7 @@ def test_catalog_returns_an_exact_stage_reuse_candidate(tmp_path: Path) -> None:
             ),
         ),
         attempt_id=1,
-        source_stage=ResolvedStageRef(
+        source_stage=StageResultRef(
             stage_id="download",
             snapshot=LocalStageResultSnapshotRef(
                 workspace=Path("/workspace"),
@@ -690,7 +690,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
         created_at=created,
     )
     store.publish_ontology(ontology)
-    run = ResolvedRunRef(
+    run = RunResultRef(
         sha256="a" * 64,
         bytes=10,
         stored_at=LocalFileRef(

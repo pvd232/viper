@@ -18,7 +18,7 @@ SUPPORTED_KINDS = {"download", "build", "embed", "train", "eval", "diagnostic"}
 
 def test_frozen_stage_union_contains_every_supported_kind() -> None:
     """Keep every stage discriminator in the public frozen union."""
-    schema = TypeAdapter(stages.Spec).json_schema()
+    schema = TypeAdapter(stages.StageApplicationUnion).json_schema()
     assert set(schema["discriminator"]["mapping"]) == SUPPORTED_KINDS
 
 
@@ -40,7 +40,7 @@ def test_stage_dispatch_has_explicit_unsupported_kind_error() -> None:
 def test_unknown_stage_discriminator_is_rejected_by_name() -> None:
     """Report the received discriminator instead of guessing its subtype."""
     with pytest.raises(ValidationError, match="unknown"):
-        TypeAdapter(stages.Spec).validate_python(
+        TypeAdapter(stages.StageApplicationUnion).validate_python(
             {"kind": "unknown", "schema_version": 2}
         )
     with pytest.raises(ValidationError, match="unknown"):

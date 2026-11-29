@@ -49,7 +49,7 @@ Runs and benchmarks expose the same result attributes:
 | --- | --- |
 | `status` | Outcome recorded by the completed operation. |
 | `path` | Local path of the saved record. |
-| `record` | The parsed `ResolvedRun` or `BenchmarkResult`. |
+| `record` | The parsed `RunResult` or `BenchmarkResult`. |
 | `reference` | Immutable location, byte count, and digest of the saved record. |
 
 A run also exposes `journal_path`, the attempt's state-change log. For example:

@@ -146,7 +146,7 @@ List the available schema names with `viper --json capabilities`, then request o
 schema:
 
 ```bash
-viper --json schema RunSpec
+viper --json schema RunPlan
 ```
 
 The [protocol reference](protocol.md) explains the relationships among records. The

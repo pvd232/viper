@@ -18,13 +18,13 @@ from viper.metrics import MetricObjectiveSpec
 from viper.outputs import OutputSpec
 from viper.preflight import preflight_plan
 from viper.runs import (
-    RunSpec,
+    RunPlan,
     RunStageRef,
 )
 from viper.serialization import serialize_document
 from viper.stages import (
-    DownloadSpec,
-    TrainSpec,
+    DownloadApplication,
+    TrainApplication,
 )
 
 
@@ -41,7 +41,7 @@ def _output(path: str, relative_path: str) -> OutputSpec:
 def test_preflight_reports_all_plan_failures(tmp_path: Path) -> None:
     """Return every independent plan, source, environment, and stage failure."""
     run_root = "experiments/example/runs/baseline/01JABCDEFGHJKMNPQRSTVWXYZ0"
-    stage = TrainSpec(
+    stage = TrainApplication(
         metric_ids=("training_loss",),
         objective=MetricObjectiveSpec(
             metric_id="training_loss",
@@ -72,7 +72,7 @@ def test_preflight_reports_all_plan_failures(tmp_path: Path) -> None:
     target = tmp_path / stage_path
     target.parent.mkdir(parents=True)
     target.write_bytes(raw)
-    run = RunSpec.model_validate(
+    run = RunPlan.model_validate(
         {
             "run_id": "01JABCDEFGHJKMNPQRSTVWXYZ0",
             "experiment_id": "example",
@@ -176,7 +176,7 @@ def test_preflight_reports_all_plan_failures(tmp_path: Path) -> None:
 
 def test_future_input_uses_canonical_producer_path(tmp_path: Path) -> None:
     """Resolve one consumer input to the materialized producer artifact."""
-    producer = DownloadSpec(
+    producer = DownloadApplication(
         inputs={"dataset": http_request(url="https://example.com/data")},
         http=builtin_http(),
         policy=http_policy(),

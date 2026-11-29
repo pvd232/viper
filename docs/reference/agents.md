@@ -69,7 +69,7 @@ async def main() -> None:
     async with Client(server, read_timeout_seconds=30) as client:
         names = {tool.name for tool in (await client.list_tools()).tools}
         assert "search_runs" in names and "run" not in names
-        schema = await client.call_tool("get_schema", {"name": "RunSpec"})
+        schema = await client.call_tool("get_schema", {"name": "RunPlan"})
         assert not schema.is_error
         assert schema.structured_content is not None
         print("schema:", schema.structured_content["json_schema"]["title"])
@@ -104,7 +104,7 @@ path in their configuration.
    `protocol_version` is VIPER's record protocol version; MCP negotiates its
    own version independently.
 3. Call `get_schema` with a returned schema name, such as
-   `{"name": "RunSpec"}`. Use these installed definitions for field names and
+   `{"name": "RunPlan"}`. Use these installed definitions for field names and
    validation. MCP tool schemas omit server-bound root fields; the underlying
    Python request schemas still contain them. Knowledge-search tools expose
    their specific query fields; publication tools constrain `record.record_kind` and its value

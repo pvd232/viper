@@ -54,10 +54,10 @@ from viper.references import (
     GitFileRef,
     GitSource,
     ResolvedArtifactPointerRef,
-    ResolvedRunRef,
+    RunResultRef,
 )
 from viper.repository import init_workspace
-from viper.runs import ResolvedRun, RunSpec, RunStageRef
+from viper.runs import RunPlan, RunResult, RunStageRef
 from viper.runtime import (
     CPUComputeSpec,
     ExecutionPolicyRef,
@@ -67,13 +67,13 @@ from viper.runtime import (
 )
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import (
-    BuildSpec,
-    DownloadSpec,
-    EmbedSpec,
-    EvalSpec,
+    BuildApplication,
+    DownloadApplication,
+    EmbedApplication,
+    EvalApplication,
+    StageApplication,
     StageImplementationRef,
-    StageSpec,
-    TrainSpec,
+    TrainApplication,
 )
 from viper.storage import LocalArtifactStore
 
@@ -171,7 +171,7 @@ def _freeze(
     experiment_id: str,
     seed: int,
     source_commit: str,
-    stages: Mapping[str, StageSpec],
+    stages: Mapping[str, StageApplication],
     benchmark_id: str | None = None,
 ) -> Path:
     """Freeze and commit one complete plan assembled by this acceptance case."""
@@ -190,7 +190,7 @@ def _freeze(
                 bytes=len(raw),
             )
         )
-    run = RunSpec(
+    run = RunPlan(
         run_id=run_id,
         experiment_id=experiment_id,
         variant_id="baseline",
@@ -315,7 +315,7 @@ def test_generated_project_uses_runner_owned_downloads(
     run_git(root, "commit", "--quiet", "-m", "generated acquisition source")
     acquisition_source_commit = run_git(root, "rev-parse", "HEAD")
     acquisition_root = f"experiments/acquisition/runs/baseline/{ACQUISITION_RUN_ID}"
-    acquisition_download = DownloadSpec(
+    acquisition_download = DownloadApplication(
         inputs={
             name: http_request(
                 url=f"http://{host}:{port}/prior",
@@ -347,7 +347,7 @@ def test_generated_project_uses_runner_owned_downloads(
             ),
         },
     )
-    acquisition_train = TrainSpec(
+    acquisition_train = TrainApplication(
         implementation=_stage_implementation(root, "train"),
         config_type=_config_type(root, "TrainConfig"),
         metric_ids=("training_loss",),
@@ -405,7 +405,7 @@ def test_generated_project_uses_runner_owned_downloads(
     )
     assert acquisition_process.returncode == 0, acquisition_process.stderr.decode()
     acquisition_result_path = root / acquisition_root / "resolved.yaml"
-    acquisition_result = ResolvedRun.model_validate(
+    acquisition_result = RunResult.model_validate(
         parse_yaml_bytes(acquisition_result_path.read_bytes())
     )
     assert acquisition_result.status == "succeeded"
@@ -415,7 +415,7 @@ def test_generated_project_uses_runner_owned_downloads(
     resolved_run_file = store.resolved_files(
         {acquisition_result_path.relative_to(root).as_posix(): resolved_run_raw}
     )[0]
-    producer = ResolvedRunRef.model_validate(resolved_run_file.model_dump())
+    producer = RunResultRef.model_validate(resolved_run_file.model_dump())
     evaluation_pointer_path = (
         f".viper/pointers/{producer.sha256}/download/evaluation_dataset.pointer.yaml"
     )
@@ -518,7 +518,7 @@ def test_generated_project_uses_runner_owned_downloads(
     run_git(root, "commit", "--quiet", "-m", "define benchmark candidate")
     candidate_source_commit = run_git(root, "rev-parse", "HEAD")
     candidate_root = f"experiments/starter/runs/baseline/{CANDIDATE_RUN_ID}"
-    candidate_download = DownloadSpec(
+    candidate_download = DownloadApplication(
         inputs={
             "dataset": http_request(
                 url=f"http://{host}:{port}/prior",
@@ -537,7 +537,7 @@ def test_generated_project_uses_runner_owned_downloads(
             )
         },
     )
-    candidate_build = BuildSpec(
+    candidate_build = BuildApplication(
         implementation=_stage_implementation(root, "build"),
         config_type=_config_type(root, "BuildConfig"),
         inputs={
@@ -556,7 +556,7 @@ def test_generated_project_uses_runner_owned_downloads(
             )
         },
     )
-    candidate_embed = EmbedSpec(
+    candidate_embed = EmbedApplication(
         implementation=_stage_implementation(root, "embed"),
         config_type=_config_type(root, "EmbedConfig"),
         inputs={
@@ -575,7 +575,7 @@ def test_generated_project_uses_runner_owned_downloads(
             )
         },
     )
-    candidate_train = TrainSpec(
+    candidate_train = TrainApplication(
         implementation=_stage_implementation(root, "train"),
         config_type=_config_type(root, "TrainConfig"),
         metric_ids=("training_loss",),
@@ -606,7 +606,7 @@ def test_generated_project_uses_runner_owned_downloads(
             ),
         },
     )
-    candidate_evaluate = EvalSpec(
+    candidate_evaluate = EvalApplication(
         implementation=_stage_implementation(root, "eval"),
         config_type=_config_type(root, "EvalConfig"),
         eval_id="starter_eval",
@@ -677,7 +677,7 @@ def test_generated_project_uses_runner_owned_downloads(
         candidate_process.stdout + candidate_process.stderr
     ).decode()
     candidate_result_path = root / candidate_root / "resolved.yaml"
-    candidate_result = ResolvedRun.model_validate(
+    candidate_result = RunResult.model_validate(
         parse_yaml_bytes(candidate_result_path.read_bytes())
     )
     benchmark_process = subprocess.run(

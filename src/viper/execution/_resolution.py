@@ -23,10 +23,10 @@ from ..runtime import (
     observe_python_env,
 )
 from ..stages import (
+    ComputationApplicationUnion,
     ComputationResult,
-    ComputationSpecUnion,
+    DownloadApplication,
     DownloadResult,
-    DownloadSpec,
 )
 from ._stage import StageProcessResult
 from .errors import RunError
@@ -86,7 +86,7 @@ def resolve_runner_env(
 
 
 def resolve_stage(
-    stage: ComputationSpecUnion,
+    stage: ComputationApplicationUnion,
     *,
     application: ResolvedFileRef,
     source: ResolvedGitFileRef,
@@ -120,7 +120,7 @@ def resolve_stage(
 
 
 def resolve_download_stage(
-    stage: DownloadSpec,
+    stage: DownloadApplication,
     *,
     application: ResolvedFileRef,
     env: ResolvedLocalEnv | ResolvedGCEEnv,

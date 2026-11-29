@@ -223,7 +223,7 @@ print(promoted.model_dump_json())
 print(restored.artifacts[0].files[0].path)
 ```
 
-Replace the owner and workspace names. The returned `ResolvedRunRef` locates
+Replace the owner and workspace names. The returned `RunResultRef` locates
 an exact cloud copy of the original run record, with the same SHA-256 and size.
 No provenance document is rewritten, and no training or inference is performed.
 Keep the matching `receipt.json` and `receipt.ref.json` from

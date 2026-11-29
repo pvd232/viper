@@ -10,7 +10,7 @@ from pydantic import AfterValidator, Field
 
 from ._schema import ArtifactName, ProtocolModel
 from .ids import StageId
-from .references import ResolvedRunRef
+from .references import RunResultRef
 
 
 def validate_viper_cloud_run_uri(value: str) -> str:
@@ -66,7 +66,7 @@ class RestoredArtifact(ProtocolModel):
 class RestoreResult(ProtocolModel):
     """Return the immutable run reference and restored artifact files."""
 
-    run: ResolvedRunRef = Field(
+    run: RunResultRef = Field(
         description="Immutable terminal run followed during restore."
     )
     artifacts: tuple[RestoredArtifact, ...] = Field(
@@ -75,7 +75,7 @@ class RestoreResult(ProtocolModel):
     )
 
 
-RestoreRunReference = Path | ViperCloudRunUri | ResolvedRunRef
+RestoreRunReference = Path | ViperCloudRunUri | RunResultRef
 
 __all__ = [
     "ArtifactRestoreSelector",

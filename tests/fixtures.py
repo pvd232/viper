@@ -405,7 +405,7 @@ from pathlib import Path
 
 from viper._source import RunFetcher
 from viper.execution import restore
-from viper.references import ResolvedFileRef, ResolvedRunRef
+from viper.references import ResolvedFileRef, RunResultRef
 from viper.cloud import PublicationReceipt, ViperCloud
 from viper.storage import import_publication_receipt
 from viper._verified_cache import verify_resolved_file_bytes
@@ -434,7 +434,7 @@ if not output.exists():
     raw = verify_resolved_file_bytes(receipt_ref, cloud.fetch(receipt_ref.stored_at))
     import_publication_receipt(root, PublicationReceipt.model_validate_json(raw))
     restored = restore(
-        root, ResolvedRunRef.model_validate(settings["run"]),
+        root, RunResultRef.model_validate(settings["run"]),
         artifacts=(
             ArtifactRestoreSelector(stage_id="embed", artifact_name="embedding"),
         ),

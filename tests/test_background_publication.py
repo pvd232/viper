@@ -59,7 +59,7 @@ from viper.execution.errors import RunPromotionError
 from viper.huggingface import HuggingFaceProvider
 from viper.references import (
     LocalStageResultSnapshotRef,
-    ResolvedRunRef,
+    RunResultRef,
     resolve_snapshot_file_ref,
 )
 from viper.serialization import document_digest
@@ -275,7 +275,7 @@ def test_runtime_subclass_refs_are_saved_as_base_file_refs(tmp_path: Path) -> No
     base = resolve_snapshot_file_ref(
         record.inventory.source, record.inventory.source_files[0]
     )
-    run = ResolvedRunRef(**base.model_dump())
+    run = RunResultRef(**base.model_dump())
     with session_scope(tmp_path) as session:
         session.hold(run)
         session.note_result(False)

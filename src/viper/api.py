@@ -104,7 +104,7 @@ from .knowledge import (
 )
 from .knowledge import knowledge as open_knowledge
 from .preflight import PreflightCheck, preflight_plan
-from .references import LocalFileRef, ResolvedFileRef, ResolvedRunRef
+from .references import LocalFileRef, ResolvedFileRef, RunResultRef
 from .repository import (
     InitError,
     RootError,
@@ -120,14 +120,14 @@ from .restoration import (
 )
 from .reuse import catalog_reuse_candidates
 from .runs import (
-    ResolvedRun,
-    RunSpec,
+    RunPlan,
+    RunResult,
 )
 from .runtime import PythonEnvironmentDiagnosis, diagnose_python_env
 from .serialization import load_resolved_stage, load_stage_spec, parse_yaml_bytes
 from .stages import (
-    ComputationSpec,
-    Spec,
+    ComputationApplication,
+    StageApplicationUnion,
     stage_definition,
     verify_stage_implementation_bytes,
 )
@@ -305,11 +305,11 @@ class ValidateResolvedStageSuccess(SuccessModel):
 
 
 class ValidateRunSpecRequest(PathRequest):
-    """Select one frozen RunSpec document."""
+    """Select one frozen RunPlan document."""
 
 
 class ValidateRunSpecSuccess(SuccessModel):
-    """Report the identity and stage order of one valid RunSpec."""
+    """Report the identity and stage order of one valid RunPlan."""
 
     operation: Literal["validate_run_spec"] = "validate_run_spec"  # pyright: ignore[reportIncompatibleVariableOverride]
     path: Path
@@ -394,7 +394,7 @@ class RunSuccess(SuccessModel):
     resolved_attempt: Path
     resolved_run: Path
     journal: Path
-    reference: ResolvedRunRef
+    reference: RunResultRef
 
     publication_path: Path | None = Field(
         default=None, description="Background publication operation, when present."
@@ -413,7 +413,7 @@ class RetrySuccess(SuccessModel):
     attempt_id: int = Field(ge=2)
     resolved_run: Path
     journal: Path
-    reference: ResolvedRunRef
+    reference: RunResultRef
 
     publication_path: Path | None = Field(
         default=None, description="Background publication operation, when present."
@@ -645,7 +645,7 @@ class ViperCloudRunReference(APIModel):
 
 
 RestoreRequestReference = Annotated[
-    LocalRunPath | ViperCloudRunReference | ResolvedRunRef,
+    LocalRunPath | ViperCloudRunReference | RunResultRef,
     Field(discriminator="kind"),
 ]
 
@@ -887,14 +887,14 @@ SCHEMA_REGISTRY: dict[str, Any] = {
     "StatusSuccess": StatusSuccess,
     "PreflightRequest": PreflightRequest,
     "PreflightSuccess": PreflightSuccess,
-    "ResolvedRun": ResolvedRun,
+    "RunResult": RunResult,
     "RunRequest": RunRequest,
     "RunSuccess": RunSuccess,
     "RunManyRequest": RunManyRequest,
     "RunManySuccess": RunManySuccess,
     "RetryRequest": RetryRequest,
     "RetrySuccess": RetrySuccess,
-    "RunSpec": RunSpec,
+    "RunPlan": RunPlan,
     "SchemaRequest": SchemaRequest,
     "SchemaSuccess": SchemaSuccess,
     "SearchArtifactsRequest": SearchArtifactsRequest,
@@ -905,7 +905,7 @@ SCHEMA_REGISTRY: dict[str, Any] = {
     "SearchMeasurementsSuccess": SearchMeasurementsSuccess,
     "SearchRunsRequest": SearchRunsRequest,
     "SearchRunsSuccess": SearchRunsSuccess,
-    "Spec": Spec,
+    "StageApplicationUnion": StageApplicationUnion,
     "ValidateResolvedStageRequest": ValidateResolvedStageRequest,
     "ValidateResolvedStageSuccess": ValidateResolvedStageSuccess,
     "ValidateRunSpecRequest": ValidateRunSpecRequest,
@@ -1064,12 +1064,12 @@ def validate_resolved_stage(
 
 
 def validate_run_spec(request: ValidateRunSpecRequest) -> ValidateRunSpecSuccess:
-    """Validate one RunSpec document and return its ordered stage identities."""
+    """Validate one RunPlan document and return its ordered stage identities."""
     try:
-        run = _load_model(request.path, RunSpec)
+        run = _load_model(request.path, RunPlan)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise _document_error("validate_run_spec", request.path, exc) from exc
-    assert isinstance(run, RunSpec)
+    assert isinstance(run, RunPlan)
     return ValidateRunSpecSuccess(
         path=request.path,
         run_id=run.run_id,
@@ -1107,8 +1107,8 @@ def execute_stage(request: ExecuteStageRequest) -> ExecuteStageSuccess:
     """Execute one selected stage and identify its declared outputs."""
     repository_root = _root(request.root, "execute_stage")
     try:
-        run = _load_model(request.run_spec, RunSpec)
-        assert isinstance(run, RunSpec)
+        run = _load_model(request.run_spec, RunPlan)
+        assert isinstance(run, RunPlan)
         reference = next(
             (stage for stage in run.stages if stage.stage_id == request.stage_id),
             None,
@@ -1116,7 +1116,7 @@ def execute_stage(request: ExecuteStageRequest) -> ExecuteStageSuccess:
         if reference is None:
             raise ValueError("selected stage is absent from the run plan")
         stage = load_stage_spec(repository_root / reference.spec)
-        if not isinstance(stage, ComputationSpec):
+        if not isinstance(stage, ComputationApplication):
             raise ValueError("runner-owned download stages require execute_attempt")
         result = execute_stage_process(
             repository_root,
@@ -1176,7 +1176,7 @@ def run_request(request: RunRequest) -> RunSuccess:
         ) from exc
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise _document_error("run", request.run_spec, exc) from exc
-    run = RunSpec.model_validate(parse_yaml_bytes(request.run_spec.read_bytes()))
+    run = RunPlan.model_validate(parse_yaml_bytes(request.run_spec.read_bytes()))
     attempt_id = result.record.successful_attempt_id
     assert attempt_id is not None
     return RunSuccess(
@@ -1222,7 +1222,7 @@ def retry_request(request: RetryRequest) -> RetrySuccess:
         ) from exc
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise _document_error("retry", request.run_spec, exc) from exc
-    run_spec = RunSpec.model_validate(parse_yaml_bytes(request.run_spec.read_bytes()))
+    run_spec = RunPlan.model_validate(parse_yaml_bytes(request.run_spec.read_bytes()))
     attempt_id = result.record.successful_attempt_id
     assert attempt_id is not None
     return RetrySuccess(
@@ -1374,8 +1374,8 @@ def verify_run(
     repository_root = _root(request.root, "verify_run")
     fetcher = _local_fetcher(repository_root, fetcher)
     try:
-        resolved = _load_model(request.path, ResolvedRun)
-        assert isinstance(resolved, ResolvedRun)
+        resolved = _load_model(request.path, RunResult)
+        assert isinstance(resolved, RunResult)
         verified = verify_run_result(
             resolved,
             policy=_policy(request.trusted_source_repositories),
@@ -1410,8 +1410,8 @@ def lineage(
     repository_root = _root(request.root, "lineage")
     fetcher = _local_fetcher(repository_root, fetcher)
     try:
-        resolved = _load_model(request.path, ResolvedRun)
-        assert isinstance(resolved, ResolvedRun)
+        resolved = _load_model(request.path, RunResult)
+        assert isinstance(resolved, RunResult)
         verified = verify_run_result(
             resolved,
             policy=_policy(request.trusted_source_repositories),
@@ -1454,10 +1454,10 @@ def compare_runs(
         right_fetcher,
     )
     try:
-        left_resolved = _load_model(request.left_path, ResolvedRun)
-        right_resolved = _load_model(request.right_path, ResolvedRun)
-        assert isinstance(left_resolved, ResolvedRun)
-        assert isinstance(right_resolved, ResolvedRun)
+        left_resolved = _load_model(request.left_path, RunResult)
+        right_resolved = _load_model(request.right_path, RunResult)
+        assert isinstance(left_resolved, RunResult)
+        assert isinstance(right_resolved, RunResult)
         policy = _policy(request.trusted_source_repositories)
         left = verify_run_result(
             left_resolved,
@@ -1711,14 +1711,14 @@ def _catalog_run_source(
     except ValueError as error:
         raise ValueError("catalog run path is outside the workspace root") from error
     raw = selected.read_bytes()
-    resolved = ResolvedRun.model_validate(parse_yaml_bytes(raw))
+    resolved = RunResult.model_validate(parse_yaml_bytes(raw))
     verified = verify_run_result(
         resolved,
         policy=_policy(repositories),
         fetcher=fetcher,
     )
     store = LocalArtifactStore(repository_root)
-    reference = ResolvedRunRef(
+    reference = RunResultRef(
         sha256=hashlib.sha256(raw).hexdigest(),
         bytes=len(raw),
         stored_at=LocalFileRef(
@@ -2240,7 +2240,7 @@ def run(
     if not run_spec_path.is_relative_to(repository_root):
         raise PythonRunError("run specification is outside the workspace root")
 
-    run_spec = RunSpec.model_validate(parse_yaml_bytes(run_spec_path.read_bytes()))
+    run_spec = RunPlan.model_validate(parse_yaml_bytes(run_spec_path.read_bytes()))
     selected = next(
         (stage for stage in run_spec.stages if stage.stage_id == arguments.stage),
         None,
@@ -2257,7 +2257,7 @@ def run(
         raise PythonRunError("selected stage specification differs from RunStageRef")
 
     stage = load_stage_spec(stage_path)
-    if not isinstance(stage, ComputationSpec):
+    if not isinstance(stage, ComputationApplication):
         raise PythonRunError("selected stage is not parameterized")
 
     source_file = getattr(stage_callable, "__viper_source_path__", None)

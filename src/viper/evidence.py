@@ -15,13 +15,13 @@ from .ids import InputName, StageId
 from .metrics import Measurement
 from .references import (
     ResolvedFileRef,
-    ResolvedRunSpecRef,
+    RunPlanRef,
     SnapshotFileRef,
     StorageModel,
 )
 from .reuse import StageReuseReceipt
-from .runs import ResolvedRun, RunAttempt, RunSpec
-from .stages import StageResult, StageSpec
+from .runs import RunAttempt, RunPlan, RunResult
+from .stages import StageApplication, StageResult
 
 
 class VerificationError(ValueError):
@@ -83,19 +83,19 @@ class VerifiedInput:
 class VerifiedRunPlan:
     """The connected records constituting one verified run plan."""
 
-    run: RunSpec
-    reference: ResolvedRunSpecRef
+    run: RunPlan
+    reference: RunPlanRef
     experiment: ExperimentSpec
     variant: VariantSpec
     benchmark: BenchmarkSpec | None
-    stages: dict[StageId, StageSpec]
+    stages: dict[StageId, StageApplication]
 
 
 @dataclass(frozen=True)
 class VerifiedRunResult:
     """A verified terminal run and its connected records."""
 
-    result: ResolvedRun
+    result: RunResult
     plan: VerifiedRunPlan
     attempts: tuple[RunAttempt, ...]
     resolved_stages: dict[StageId, StageResult]
@@ -120,7 +120,7 @@ class VerifiedRunResult:
 class VerifiedProducerRun:
     """Retain verified producer structure without retaining input payload bytes."""
 
-    result: ResolvedRun
+    result: RunResult
     plan: VerifiedRunPlan
     attempts: tuple[RunAttempt, ...]
     resolved_stages: dict[StageId, StageResult]

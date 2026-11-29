@@ -16,9 +16,9 @@ from .ids import RunId, StageId
 from .inputs import ExternalInputRef, FutureInputRef, StoredInputRef, pointer_path
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
 from .reuse import StageReuseReceipt, stage_reuse_key_sha256
-from .runs import RunSpec
+from .runs import RunPlan
 from .serialization import document_digest, load_stage_spec, parse_yaml_bytes
-from .stages import ComputationSpec
+from .stages import ComputationApplication
 
 
 class InspectionError(RuntimeError):
@@ -127,21 +127,21 @@ _MISSING = object()
 
 def _load_plan(
     repository_root: Path, run_spec_path: Path
-) -> tuple[RunSpec, dict[str, Any]]:
-    """Load one RunSpec and the exact stage specifications it identifies."""
+) -> tuple[RunPlan, dict[str, Any]]:
+    """Load one RunPlan and the exact stage specifications it identifies."""
     run_raw = run_spec_path.read_bytes()
-    run = RunSpec.model_validate(parse_yaml_bytes(run_raw))
+    run = RunPlan.model_validate(parse_yaml_bytes(run_raw))
     stages: dict[str, Any] = {}
     for reference in run.stages:
         stage_path = repository_root / reference.spec
         raw = stage_path.read_bytes()
         if len(raw) != reference.bytes:
             raise InspectionError(
-                f"stage {reference.stage_id!r} byte count differs from RunSpec"
+                f"stage {reference.stage_id!r} byte count differs from RunPlan"
             )
         if hashlib.sha256(raw).hexdigest() != reference.sha256:
             raise InspectionError(
-                f"stage {reference.stage_id!r} digest differs from RunSpec"
+                f"stage {reference.stage_id!r} digest differs from RunPlan"
             )
         stages[str(reference.stage_id)] = load_stage_spec(stage_path).model_dump(
             mode="json"
@@ -360,7 +360,7 @@ def lineage(
                 )
             )
 
-        if isinstance(stage, ComputationSpec):
+        if isinstance(stage, ComputationApplication):
             for input_name, input_ref in sorted(stage.inputs.items()):
                 input_node = f"input:{stage_id}:{input_name}"
                 if isinstance(input_ref, FutureInputRef):

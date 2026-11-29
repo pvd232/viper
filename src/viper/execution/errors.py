@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from .results import RunResult
+from .results import RunExecutionResult
 
 
 class RunError(RuntimeError):
     """Report a run failure and retain its terminal result when available."""
 
-    def __init__(self, message: str, *, result: RunResult | None = None) -> None:
+    def __init__(
+        self, message: str, *, result: RunExecutionResult | None = None
+    ) -> None:
         """Attach the failed terminal result without suppressing the exception."""
         super().__init__(message)
         self.result = result

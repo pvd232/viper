@@ -62,7 +62,7 @@ Together they found and corrected these usage gaps:
   absent from the linked complete workflows. Those programs now exercise them.
 - Reused runs need artifact restoration rather than reading an assumed new
   local output copy. The reuse program restores each model before comparing it.
-- `ResolvedRun` exposes its spec reference, not a `.run_id` field. New examples
+- `RunResult` exposes its spec reference, not a `.run_id` field. New examples
   retain the authored draft's run ID. Export returns `.bundle_path`, not `.path`.
 - The CLI command-group summary omitted `env doctor` and `export-run`; both now
   appear alongside the complete operation table.

@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..journal import DurableJournal
-from ..runs import AttemptFailure, RunAttempt, RunSpec
+from ..runs import AttemptFailure, RunAttempt, RunPlan
 from ..serialization import parse_yaml_bytes
 from ..storage import StorageDestination
 from ._publication import publish_attempt_files, write_attempt_document
@@ -15,7 +15,7 @@ from ._publication import publish_attempt_files, write_attempt_document
 def reconcile_abandoned_attempts(
     root: Path,
     workspace_root: Path,
-    run: RunSpec,
+    run: RunPlan,
     run_root: str,
     destination: StorageDestination,
     known_attempts: tuple[RunAttempt, ...],

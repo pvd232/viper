@@ -123,7 +123,7 @@ _PROMPTS = {
     "review_experiment_proposal": (
         "Inspect a proposed saved plan before execution.",
         ("path",),
-        "Read the saved plan using the client's file access and inspect its RunSpec "
+        "Read the saved plan using the client's file access and inspect its RunPlan "
         "schema with get_schema. Check source identity, data roles, execution policy, "
         "and declared outputs. If authorized in execute mode, call preflight. "
         "Report what was checked and request approval before running the plan.",

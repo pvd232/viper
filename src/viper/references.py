@@ -292,7 +292,7 @@ class ResolvedGitFileRef(ResolvedFileRef):
     stored_at: GitFileRef  # pyright: ignore[reportIncompatibleVariableOverride]
 
 
-class ResolvedStageRef(ProtocolModel):
+class StageResultRef(ProtocolModel):
     """Binds one completed stage to its immutable stage-result snapshot."""
 
     stage_id: StageId
@@ -318,13 +318,13 @@ class ResolvedArtifactPointerRef(ResolvedFileRef):
         return self
 
 
-class ResolvedRunSpecRef(ResolvedFileRef):
+class RunPlanRef(ResolvedFileRef):
     """Identify the exact run specification governing one run."""
 
     kind: Literal["run_spec"] = "run_spec"
 
 
-class ResolvedRunRef(ResolvedFileRef):
+class RunResultRef(ResolvedFileRef):
     """Identify one terminal resolved-run document."""
 
     kind: Literal["resolved_run"] = "resolved_run"
@@ -361,10 +361,10 @@ __all__ = [
     "ResolvedBenchmarkSpecRef",
     "ResolvedFileRef",
     "ResolvedGitFileRef",
-    "ResolvedRunRef",
-    "ResolvedRunSpecRef",
+    "RunResultRef",
+    "RunPlanRef",
     "ResolvedStageInvocationRef",
-    "ResolvedStageRef",
+    "StageResultRef",
     "SnapshotFileRef",
     "StageResultSnapshotRef",
     "StorageModel",

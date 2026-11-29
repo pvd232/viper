@@ -43,9 +43,13 @@ from ..reuse import (
     StageReuseReceipt,
     attempt_reuse_candidates,
 )
-from ..runs import ResolvedRun
+from ..runs import RunResult
 from ..serialization import parse_yaml_bytes, serialize_document
-from ..stages import ComputationResult, ComputationSpec, ComputationSpecUnion
+from ..stages import (
+    ComputationApplication,
+    ComputationApplicationUnion,
+    ComputationResult,
+)
 from ..storage import (
     SnapshotPublisher,
     StorageDestination,
@@ -65,7 +69,7 @@ class ReuseStageResult:
 
 def _remap_artifacts(
     source: ComputationResult,
-    target: ComputationSpec,
+    target: ComputationApplication,
 ) -> tuple[
     dict[ArtifactName, ResolvedArtifact],
     tuple[ReusedStageFile, ...],
@@ -179,7 +183,7 @@ def reuse_stage(
     root: Path,
     catalog: Catalog,
     key: StageReuseKey,
-    stage: ComputationSpecUnion,
+    stage: ComputationApplicationUnion,
     application: ResolvedFileRef,
     inputs: dict[InputName, ResolvedInputRef],
     captured_inputs: dict[InputName, SnapshotFileRef],
@@ -205,7 +209,7 @@ def reuse_stage(
         verified = verified_source
         if verified is None:
             raw = fetcher(cast(StorageModel, candidate.source_run.stored_at))
-            source_run = ResolvedRun.model_validate(parse_yaml_bytes(raw))
+            source_run = RunResult.model_validate(parse_yaml_bytes(raw))
             verified = verify_run_result(source_run, policy=policy, fetcher=fetcher)
         rebuilt = next(
             (

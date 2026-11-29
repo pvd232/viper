@@ -115,7 +115,7 @@ def test_live_context_exposes_config_not_params() -> None:
 def test_serialized_protocol_uses_config_fields_only() -> None:
     """Remove retired config spellings from every affected protocol model."""
     modules_and_models = {
-        stages: ("ComputationSpec", "StageContextBinding"),
+        stages: ("ComputationApplication", "StageContextBinding"),
         metrics: ("MetricSpec", "MetricExecutionReceipt"),
         experiments: ("VariantSpec",),
         http: ("WorkspaceHttpImplementationSpec",),
@@ -147,7 +147,14 @@ def test_stage_definition_retains_the_config_class() -> None:
 def test_cli_and_mcp_schemas_use_config_vocabulary() -> None:
     """Expose the same config schema through CLI and MCP."""
     cli = subprocess.run(
-        [sys.executable, "-m", "viper.cli", "--json", "schema", "Spec"],
+        [
+            sys.executable,
+            "-m",
+            "viper.cli",
+            "--json",
+            "schema",
+            "StageApplicationUnion",
+        ],
         cwd=ROOT,
         check=True,
         capture_output=True,
@@ -157,7 +164,7 @@ def test_cli_and_mcp_schemas_use_config_vocabulary() -> None:
         ROOT,
         "read",
         "get_schema",
-        {"name": "Spec"},
+        {"name": "StageApplicationUnion"},
     )
     rendered = cli.stdout + json.dumps(mcp_result.structured_content, sort_keys=True)
     assert "config" in rendered

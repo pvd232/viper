@@ -18,7 +18,7 @@ from ._schema import (
 from .ids import StageId
 from .references import (
     ResolvedBenchmarkResultRef,
-    ResolvedRunRef,
+    RunResultRef,
     SnapshotFileRef,
 )
 
@@ -34,7 +34,7 @@ class ArtifactPointer(ProtocolModel):
     """Select one artifact accepted as a reusable input."""
 
     schema_version: Literal[2] = 2
-    run: ResolvedRunRef
+    run: RunResultRef
     artifact: StageArtifactRef
     benchmark_result: ResolvedBenchmarkResultRef | None = None
 

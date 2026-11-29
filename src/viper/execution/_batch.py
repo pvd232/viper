@@ -7,8 +7,8 @@ from .._graph import enroll_plan_inputs
 from .._offload import PublicationSession
 from ..authoring import RunPlanDraft, freeze_run_plan
 from ..evidence import VerificationError
-from ..references import ResolvedRunSpecRef
-from ..runs import RunSpec
+from ..references import RunPlanRef
+from ..runs import RunPlan
 from ..serialization import parse_yaml_bytes
 from ..storage import workflow
 from ._run import run as execute_run
@@ -19,20 +19,20 @@ from .results import (
     ExperimentRunFailure,
     ExperimentRunFailureCode,
     ExperimentRunResult,
-    RunResult,
+    RunExecutionResult,
 )
 
 
-def _load_run_spec(root: Path, path: Path) -> tuple[Path, RunSpec]:
+def _load_run_spec(root: Path, path: Path) -> tuple[Path, RunPlan]:
     """Resolve and parse one batch input before starting any run."""
     selected = path if path.is_absolute() else root / path
     selected = selected.resolve()
     if not selected.is_relative_to(root):
         raise ValueError("run specification is outside the workspace root")
-    return selected, RunSpec.model_validate(parse_yaml_bytes(selected.read_bytes()))
+    return selected, RunPlan.model_validate(parse_yaml_bytes(selected.read_bytes()))
 
 
-def _failed_run(path: Path, spec: RunSpec, error: Exception) -> ExperimentRunResult:
+def _failed_run(path: Path, spec: RunPlan, error: Exception) -> ExperimentRunResult:
     """Convert one expected run failure into its batch entry."""
     code: ExperimentRunFailureCode
     if isinstance(error, VerificationError):
@@ -75,7 +75,7 @@ def run_many(
 
         # Preserve the immutable store reference when freezing a draft. A path-only
         # request instead identifies a plan committed to Git.
-        inputs: list[tuple[Path, RunSpec, ResolvedRunSpecRef | None]] = []
+        inputs: list[tuple[Path, RunPlan, RunPlanRef | None]] = []
         for item in run_spec_paths:
             if isinstance(item, RunPlanDraft):
                 frozen = freeze_run_plan(root, item)
@@ -96,7 +96,7 @@ def run_many(
         stop = False
 
         with ThreadPoolExecutor(max_workers=max_concurrency) as executor:
-            pending: dict[Future[RunResult], int] = {}
+            pending: dict[Future[RunExecutionResult], int] = {}
             while pending or (next_index < len(inputs) and not stop):
                 while (
                     not stop

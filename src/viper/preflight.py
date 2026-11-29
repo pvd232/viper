@@ -38,9 +38,9 @@ from .metrics import MetricError, validate_metric_definition
 from .references import (
     GitFileRef,
     ResolvedArtifactPointerRef,
-    ResolvedRunSpecRef,
+    RunPlanRef,
 )
-from .runs import RunSpec
+from .runs import RunPlan
 from .runtime import (
     GCEEnvSpec,
     GCEHostContext,
@@ -50,10 +50,10 @@ from .runtime import (
 )
 from .serialization import load_stage_spec, parse_yaml_bytes
 from .stages import (
-    ComputationSpec,
-    DownloadSpec,
+    ComputationApplication,
+    DownloadApplication,
+    StageApplication,
     StageDefinitionError,
-    StageSpec,
     validate_stage_definition,
     verify_stage_implementation_bytes,
 )
@@ -140,14 +140,14 @@ def preflight_plan(
     repository_root: Path,
     run_spec_path: Path,
     *,
-    plan: ResolvedRunSpecRef | None = None,
+    plan: RunPlanRef | None = None,
     fetcher: StorageFetcher | None = None,
 ) -> PreflightReport:
     """Validate plan bytes, host requirements, and same-run dependencies."""
     root = repository_root.resolve()
     checks: list[PreflightCheck] = []
     try:
-        run = RunSpec.model_validate(parse_yaml_bytes(run_spec_path.read_bytes()))
+        run = RunPlan.model_validate(parse_yaml_bytes(run_spec_path.read_bytes()))
     except Exception:
         return PreflightReport(
             run_id=None,
@@ -179,7 +179,7 @@ def preflight_plan(
             plan_raw = _git_bytes(root, plan_commit, relative_run_path)
             # Plan records may be committed after the source they reference.
             # Read companion records from the plan commit, not the source commit.
-            plan = ResolvedRunSpecRef(
+            plan = RunPlanRef(
                 sha256=hashlib.sha256(plan_raw).hexdigest(),
                 bytes=len(plan_raw),
                 stored_at=GitFileRef(
@@ -217,13 +217,13 @@ def preflight_plan(
             "source.repository",
             str(run.source.repository),
             source_repository_matches,
-            "local Git origin differs from RunSpec.source.repository",
+            "local Git origin differs from RunPlan.source.repository",
         )
     )
 
     active_python_env = observe_python_env()
 
-    loaded: dict[StageId, StageSpec] = {}
+    loaded: dict[StageId, StageApplication] = {}
     prior: set[StageId] = set()
     for reference in run.stages:
         target = root / reference.spec
@@ -258,7 +258,7 @@ def preflight_plan(
         checks.append(_check("stage.document", reference.stage_id, True, ""))
         loaded[reference.stage_id] = stage
 
-        if isinstance(stage, ComputationSpec):
+        if isinstance(stage, ComputationApplication):
             implementation_path = root / stage.implementation.path
             try:
                 implementation_raw = implementation_path.read_bytes()
@@ -376,7 +376,7 @@ def preflight_plan(
             )
         )
 
-        if isinstance(stage, ComputationSpec):
+        if isinstance(stage, ComputationApplication):
             config_identity_valid = False
             config_validation_valid = False
             config_reference = stage.config_type
@@ -421,7 +421,7 @@ def preflight_plan(
                 )
             )
 
-        if isinstance(stage, DownloadSpec):
+        if isinstance(stage, DownloadApplication):
             request_policy_valid = True
             credentials_available = True
             for request in stage.inputs.values():
@@ -482,7 +482,7 @@ def preflight_plan(
             )
 
         valid_future_inputs = True
-        if isinstance(stage, ComputationSpec):
+        if isinstance(stage, ComputationApplication):
             for input_ref in stage.inputs.values():
                 if not isinstance(input_ref, FutureInputRef):
                     continue
@@ -502,7 +502,7 @@ def preflight_plan(
             )
         )
         valid_stored_inputs = True
-        if isinstance(stage, ComputationSpec):
+        if isinstance(stage, ComputationApplication):
             policy = VerificationPolicy(
                 trusted_source_repositories=frozenset({str(run.source.repository)})
             )

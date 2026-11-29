@@ -20,9 +20,9 @@ from .ids import ExperimentId, ReplicateId, RunId, StageId, VariantId
 from .references import (
     GitSource,
     ResolvedFileRef,
-    ResolvedRunSpecRef,
     ResolvedStageInvocationRef,
-    ResolvedStageRef,
+    RunPlanRef,
+    StageResultRef,
     StageResultSnapshotRef,
     StorageModel,
     storage_file,
@@ -83,7 +83,7 @@ class RunAttempt(ProtocolModel):
     started_at: AwareDatetime
     completed_at: AwareDatetime
 
-    resolved_stages: tuple[ResolvedStageRef, ...]
+    resolved_stages: tuple[StageResultRef, ...]
     invocations: tuple[ResolvedStageInvocationRef, ...]
     journal: AttemptJournalRef
     measurement_files: tuple[ResolvedFileRef, ...]
@@ -204,7 +204,7 @@ class RunStageRef(ProtocolModel):
         )
 
 
-class RunSpec(ProtocolModel):
+class RunPlan(ProtocolModel):
     """Freeze one run plan, its stages, and its selected result artifact."""
 
     schema_version: Literal[2] = 2
@@ -230,7 +230,7 @@ class RunSpec(ProtocolModel):
     )
 
     @model_validator(mode="after")
-    def validate_common_invariants(self) -> RunSpec:
+    def validate_common_invariants(self) -> RunPlan:
         """Enforce ordered-stage identity and estimator selection invariants."""
         validate_execution_policy(self.execution_policy, self.reproducibility)
         stage_ids = tuple(stage.stage_id for stage in self.stages)
@@ -263,12 +263,12 @@ class RunSpec(ProtocolModel):
         return self
 
 
-class ResolvedRun(ProtocolModel):
+class RunResult(ProtocolModel):
     """Reference every attempt and record the terminal outcome of one run."""
 
     schema_version: Literal[2] = 2
 
-    spec: ResolvedRunSpecRef
+    spec: RunPlanRef
 
     status: Literal["succeeded", "failed", "cancelled"]
 
@@ -278,7 +278,7 @@ class ResolvedRun(ProtocolModel):
     completed_at: AwareDatetime
 
     @model_validator(mode="after")
-    def validate_common_invariants(self) -> ResolvedRun:
+    def validate_common_invariants(self) -> RunResult:
         """Require the success selector only for a successful terminal run."""
         if self.status == "succeeded":
             if self.successful_attempt_id is None:

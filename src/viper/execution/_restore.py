@@ -20,7 +20,7 @@ from ..references import (
     GitFileRef,
     HuggingFaceFileRef,
     ResolvedFileRef,
-    ResolvedRunRef,
+    RunResultRef,
     resolve_snapshot_file_ref,
 )
 from ..repository import PathError, RootError, read_source, resolve_path
@@ -32,7 +32,7 @@ from ..restoration import (
     RestoreRunReference,
     validate_viper_cloud_run_uri,
 )
-from ..runs import ResolvedRun, RunAttempt, RunSpec
+from ..runs import RunAttempt, RunPlan, RunResult
 from ..serialization import load_stage_document, parse_yaml_bytes
 from ..stages import StageResultUnion
 from ..storage import LocalArtifactStore, load_storage_settings
@@ -75,7 +75,7 @@ def _verified_bytes(fetcher: StorageFetcher, reference: ResolvedFileRef) -> byte
     return raw
 
 
-def _local_run_reference(root: Path, path: Path) -> ResolvedRunRef:
+def _local_run_reference(root: Path, path: Path) -> RunResultRef:
     """Reconstruct the immutable terminal reference selected by a local path."""
     candidate = path if path.is_absolute() else root / path
     try:
@@ -87,7 +87,7 @@ def _local_run_reference(root: Path, path: Path) -> ResolvedRunRef:
     sidecar = terminal.with_name("resolved.ref.yaml")
     if sidecar.exists():
         try:
-            reference = ResolvedRunRef.model_validate(
+            reference = RunResultRef.model_validate(
                 parse_yaml_bytes(sidecar.read_bytes())
             )
         except (OSError, ValueError) as error:
@@ -104,14 +104,14 @@ def _local_run_reference(root: Path, path: Path) -> ResolvedRunRef:
         return reference
     store = LocalArtifactStore(root)
     reference = store.resolved_files({relative: raw})[0]
-    return ResolvedRunRef(
+    return RunResultRef(
         sha256=reference.sha256,
         bytes=reference.bytes,
         stored_at=reference.stored_at,
     )
 
 
-def _cloud_run_reference(root: Path, uri: str) -> ResolvedRunRef:
+def _cloud_run_reference(root: Path, uri: str) -> RunResultRef:
     """Resolve one cloud URI through its sealed manifest entry."""
     validate_viper_cloud_run_uri(uri)
     address = uri.removeprefix("viper://")
@@ -133,7 +133,7 @@ def _cloud_run_reference(root: Path, uri: str) -> ResolvedRunRef:
     if len(files) != 1:
         raise RestoreError("Viper Cloud URI does not identify one terminal run")
     file = files[0]
-    return ResolvedRunRef(
+    return RunResultRef(
         sha256=file.sha256,
         bytes=file.bytes,
         stored_at=GcsFileRef(
@@ -150,14 +150,14 @@ def _cloud_run_reference(root: Path, uri: str) -> ResolvedRunRef:
 def resolve_run_reference(
     root: Path,
     selected: RestoreRunReference,
-) -> ResolvedRunRef:
+) -> RunResultRef:
     """Resolve a local path or cloud URI to an immutable terminal-run reference.
 
     The returned reference can connect artifacts from an existing run to a new
     run plan without calling a private restoration helper.
     """
     root = root.resolve(strict=True)
-    if isinstance(selected, ResolvedRunRef):
+    if isinstance(selected, RunResultRef):
         return selected
     if isinstance(selected, Path):
         return _local_run_reference(root, selected)
@@ -165,7 +165,7 @@ def resolve_run_reference(
 
 
 def _successful_attempt(
-    run: ResolvedRun,
+    run: RunResult,
     fetcher: StorageFetcher,
 ) -> RunAttempt:
     """Load the successful attempt named by a terminal run."""
@@ -183,12 +183,12 @@ def _successful_attempt(
 
 def _stage_artifacts(
     attempt: RunAttempt,
-    run: ResolvedRun,
+    run: RunResult,
     fetcher: StorageFetcher,
 ) -> dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]]:
     """Load each resolved stage and index its immutable artifact files."""
     indexed: dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]] = {}
-    plan = RunSpec.model_validate(parse_yaml_bytes(_verified_bytes(fetcher, run.spec)))
+    plan = RunPlan.model_validate(parse_yaml_bytes(_verified_bytes(fetcher, run.spec)))
     applications = {
         item.stage_id: item.resolve(run.spec.stored_at) for item in plan.stages
     }
@@ -358,7 +358,7 @@ def restore(
     )
     fetcher = RunFetcher(root, LocalArtifactStore(root), "")
     terminal_raw = _verified_bytes(fetcher, reference)
-    run = ResolvedRun.model_validate(parse_yaml_bytes(terminal_raw))
+    run = RunResult.model_validate(parse_yaml_bytes(terminal_raw))
     if isinstance(run.spec.stored_at, GitFileRef):
         # Prefer the matching local checkout if available. Imported Git proofs
         # remain sufficient when restoring into a workspace without a checkout.

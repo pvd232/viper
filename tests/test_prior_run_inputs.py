@@ -15,16 +15,16 @@ from viper.references import (
     GcsFileRef,
     LocalFileRef,
     ResolvedArtifactPointerRef,
-    ResolvedRunRef,
+    RunResultRef,
 )
 from viper.serialization import parse_yaml_bytes
 from viper.storage import LocalArtifactStore, ViperCloudDestination
 
 
-def _publish_run(root: Path, path: str, raw: bytes = b"resolved run") -> ResolvedRunRef:
+def _publish_run(root: Path, path: str, raw: bytes = b"resolved run") -> RunResultRef:
     """Publish one terminal document and return its bound local reference."""
     reference = LocalArtifactStore(root).resolved_files({path: raw})[0]
-    return ResolvedRunRef.model_validate(reference.model_dump(mode="python"))
+    return RunResultRef.model_validate(reference.model_dump(mode="python"))
 
 
 def test_prior_run_input_publishes_verified_pointer(tmp_path) -> None:
@@ -80,7 +80,7 @@ def test_prior_run_pointer_uses_the_selected_cloud_destination(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Publish a generated pointer directly to the bound cloud project."""
-    run = ResolvedRunRef(
+    run = RunResultRef(
         sha256="a" * 64,
         bytes=10,
         stored_at=GcsFileRef(
@@ -122,7 +122,7 @@ def test_cloud_pointer_rejects_a_local_producer(
 ) -> None:
     """Stop before publishing a pointer that cannot work off-machine."""
     draft = RunArtifactDraft(
-        run=ResolvedRunRef(
+        run=RunResultRef(
             sha256="a" * 64,
             bytes=10,
             stored_at=LocalFileRef(

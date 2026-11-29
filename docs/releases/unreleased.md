@@ -2,6 +2,26 @@
 
 The current release is [0.3.0](0.3.0.md).
 
+## Canonical plan, application, and result names
+
+The new Python names distinguish planned work from execution evidence:
+`RunPlan` and `RunResult` in `viper.runs`, `RunPlanRef`, `RunResultRef`,
+and `StageResultRef` in `viper.references`, and `StageApplication` with its
+concrete `DownloadApplication`, `BuildApplication`, `EmbedApplication`,
+`TrainApplication`, `EvalApplication`, and `DiagnosticApplication` subclasses
+in `viper.stages`. `ComputationApplication` is the common non-Download
+application base. `StageApplicationUnion` replaces the ambiguous `Spec` union.
+The execution return wrapper in `viper.execution.results` is now
+`RunExecutionResult`; its `record` is a `RunResult`.
+
+Update imports, type annotations, and CLI/MCP schema discovery names. The
+schema lookup names `RunSpec`, `ResolvedRun`, and `Spec` are replaced by
+`RunPlan`, `RunResult`, and `StageApplicationUnion`. The old class aliases
+are not retained. Serialized document fields, discriminator values, versions,
+paths, and identity algorithms are unchanged by this rename. Historical
+immutable evidence is not rewritten. Existing operation names such as
+`validate_run_spec` remain unchanged.
+
 ## Historical 0.2.0 reference changes
 
 See the [0.2.0 release notes](0.2.0.md) for the complete release scope.

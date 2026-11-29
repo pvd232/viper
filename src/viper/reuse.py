@@ -26,12 +26,12 @@ from .references import (
     FileIdentity,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    ResolvedRunRef,
     ResolvedStageInvocationRef,
-    ResolvedStageRef,
+    RunResultRef,
     SnapshotFileRef,
+    StageResultRef,
 )
-from .runs import ResolvedAttemptRef, ResolvedRun, RunAttempt, RunSpec
+from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from .runtime import (
     EnvSpec,
     ExecutionContext,
@@ -75,7 +75,7 @@ class _VerifiedPlan(Protocol):
     """Expose the frozen run and experiment selected for reuse."""
 
     @property
-    def run(self) -> RunSpec: ...
+    def run(self) -> RunPlan: ...
 
     @property
     def experiment(self) -> ExperimentSpec: ...
@@ -98,7 +98,7 @@ class _VerifiedRun(Protocol):
     """Expose terminal evidence needed to discover reusable stages."""
 
     @property
-    def result(self) -> ResolvedRun: ...
+    def result(self) -> RunResult: ...
 
     @property
     def plan(self) -> _VerifiedPlan: ...
@@ -187,9 +187,9 @@ class StageReuseReceipt(ProtocolModel):
     schema_version: Literal[1] = 1
     stage_id: StageId
     key: StageReuseKey
-    source_run: ResolvedRunRef
+    source_run: RunResultRef
     source_attempt: ResolvedAttemptRef
-    source_stage: ResolvedStageRef
+    source_stage: StageResultRef
     files: tuple[ReusedStageFile, ...] = Field(min_length=1)
     metrics: tuple[ReusedMetricEvidence, ...]
     completed_at: AwareDatetime
@@ -231,10 +231,10 @@ class StageReuseCandidate(ProtocolModel):
     """Retain one catalog candidate and every source reference needed to verify it."""
 
     key: StageReuseKey
-    source_run: ResolvedRunRef
+    source_run: RunResultRef
     source_attempt: ResolvedAttemptRef
     attempt_id: int = Field(ge=1)
-    source_stage: ResolvedStageRef
+    source_stage: StageResultRef
     completed_at: AwareDatetime
 
 
@@ -455,7 +455,7 @@ def stage_reuse_key_sha256(key: StageReuseKey) -> SHA256:
 
 
 def attempt_reuse_candidates(
-    source_run: ResolvedRunRef,
+    source_run: RunResultRef,
     verified: _VerifiedRun,
     attempt_id: int,
 ) -> tuple[StageReuseCandidate, ...]:
@@ -533,7 +533,7 @@ def attempt_reuse_candidates(
 
 
 def catalog_reuse_candidates(
-    source_run: ResolvedRunRef,
+    source_run: RunResultRef,
     verified: _VerifiedRun,
 ) -> tuple[StageReuseCandidate, ...]:
     """Build catalog candidates from one fully verified successful run."""

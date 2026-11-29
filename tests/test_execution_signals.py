@@ -53,8 +53,8 @@ from viper.references import (
     resolve_snapshot_file_ref,
 )
 from viper.runs import (
-    ResolvedRun,
-    RunSpec,
+    RunPlan,
+    RunResult,
 )
 from viper.runtime import (
     CPUBackendContext,
@@ -72,7 +72,7 @@ from viper.serialization import (
 from viper.stages import (
     ComputationResult,
     StageInvocationReceipt,
-    TrainSpec,
+    TrainApplication,
 )
 from viper.storage import LocalArtifactStore
 from viper.verification import verify_run_result
@@ -476,10 +476,10 @@ def test_signal_closes_attempt_with_active_stage_evidence(
     for worker_pid in worker_pids:
         _wait_for_process_exit(worker_pid)
 
-    run = ResolvedRun.model_validate(
+    run = RunResult.model_validate(
         parse_yaml_bytes((root / RUN_ROOT / "resolved.yaml").read_bytes())
     )
-    run_spec = RunSpec.model_validate(parse_yaml_bytes(run_path.read_bytes()))
+    run_spec = RunPlan.model_validate(parse_yaml_bytes(run_path.read_bytes()))
     store = LocalArtifactStore(root)
     fetcher = RunFetcher(root, store, REPOSITORY)
     attempt = read_attempt_reference(
@@ -583,7 +583,7 @@ def test_python_adapter_and_cli_share_verification_boundary(
     assert json.loads(cli_process.stdout)["status"] == "ok"
     verified_runs = []
     for root in (python_root, cli_root):
-        resolved = ResolvedRun.model_validate(
+        resolved = RunResult.model_validate(
             parse_yaml_bytes((root / RUN_ROOT / "resolved.yaml").read_bytes())
         )
         store = LocalArtifactStore(root)
@@ -610,7 +610,7 @@ def test_python_adapter_and_cli_share_verification_boundary(
     verified = verified_runs[0]
     attempt = verified.attempts[-1]
     stage = verified.plan.stages["train"]
-    assert isinstance(stage, TrainSpec)
+    assert isinstance(stage, TrainApplication)
     resolved_train = verified.resolved_stages["train"]
     assert isinstance(resolved_train, ComputationResult)
     original_reference = attempt.invocations[-1]

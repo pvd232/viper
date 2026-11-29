@@ -37,10 +37,10 @@ from .references import (
     ResolvedBenchmarkSpecRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    ResolvedRunRef,
-    ResolvedRunSpecRef,
-    ResolvedStageRef,
+    RunPlanRef,
+    RunResultRef,
     SnapshotFileRef,
+    StageResultRef,
     StageResultSnapshotRef,
     StorageModel,
     ViperCloudFileRef,
@@ -48,14 +48,14 @@ from .references import (
 )
 from .repository import read_source
 from .reuse import ResolvedStageReuseRef, StageReuseReceipt
-from .runs import ResolvedAttemptRef, ResolvedRun, RunAttempt, RunSpec
+from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from .serialization import load_stage_spec, parse_yaml_bytes
-from .stages import Spec, StageResult, StageResultUnion
+from .stages import StageApplicationUnion, StageResult, StageResultUnion
 from .storage import LocalArtifactStore, load_storage_settings
 from .verification import verify_pointer_producer
 
-_SPEC_ADAPTER = TypeAdapter(Spec)
-_RESOLVED_SPEC_ADAPTER = TypeAdapter(StageResultUnion)
+_APPLICATION_ADAPTER = TypeAdapter(StageApplicationUnion)
+_RESULT_ADAPTER = TypeAdapter(StageResultUnion)
 _DocumentDecoder = Callable[[object], BaseModel]
 SourceSnapshot = StageResultSnapshotRef | GitSource
 _SNAPSHOT_ADAPTER = TypeAdapter(SourceSnapshot)
@@ -80,15 +80,12 @@ class PromotionInventory(ProtocolModel):
     schema_version: Literal[1] = Field(
         default=1, description="Inventory format version."
     )
-    roots: tuple[ResolvedRunRef, ...] = Field(
+    roots: tuple[RunResultRef, ...] = Field(
         min_length=1, description="Runs to publish."
     )
     supporting_roots: tuple[
         SerializeAsAny[
-            ResolvedStageRef
-            | ResolvedFileRef
-            | ResolvedRunRef
-            | ResolvedBenchmarkResultRef
+            StageResultRef | ResolvedFileRef | RunResultRef | ResolvedBenchmarkResultRef
         ],
         ...,
     ] = Field(
@@ -169,7 +166,7 @@ class RunGraphReader:
         """List the required files and return snapshots in dependency order."""
         self.inventory = inventory
         for reference in inventory.roots:
-            self.discover_reference(reference, ResolvedRun.model_validate)
+            self.discover_reference(reference, RunResult.model_validate)
         for reference in inventory.supporting_roots:
             self.discover_typed(reference)
         for role, reference in inventory.required_files.items():
@@ -234,10 +231,10 @@ class RunGraphReader:
     @staticmethod
     def document_decoder(reference: ResolvedFileRef) -> _DocumentDecoder | None:
         """Select a document schema from the reference's protocol role."""
-        if isinstance(reference, ResolvedRunRef):
-            return ResolvedRun.model_validate
-        if isinstance(reference, ResolvedRunSpecRef):
-            return RunSpec.model_validate
+        if isinstance(reference, RunResultRef):
+            return RunResult.model_validate
+        if isinstance(reference, RunPlanRef):
+            return RunPlan.model_validate
         if isinstance(reference, ResolvedAttemptRef):
             return RunAttempt.model_validate
         if isinstance(reference, ResolvedArtifactPointerRef):
@@ -284,11 +281,11 @@ class RunGraphReader:
         try:
             document = selected_decoder(parse_yaml_bytes(self.read_document(reference)))
             documents[location.path] = document
-            if isinstance(document, RunSpec):
+            if isinstance(document, RunPlan):
                 self.discover_plan_members(snapshot, document)
             if isinstance(document, StageResult):
                 self.discover_reference(
-                    document.application, _SPEC_ADAPTER.validate_python
+                    document.application, _APPLICATION_ADAPTER.validate_python
                 )
             if isinstance(document, RunAttempt):
                 for metric in document.metric_verification_files:
@@ -359,7 +356,7 @@ class RunGraphReader:
     def discover_plan_members(
         self,
         snapshot: _SourceSnapshotRef,
-        run: RunSpec,
+        run: RunPlan,
     ) -> None:
         """Register every typed document selected by one frozen run plan."""
         if self.inventory is not None:
@@ -381,7 +378,7 @@ class RunGraphReader:
                     sha256=stage.sha256,
                     bytes=stage.bytes,
                 ),
-                _SPEC_ADAPTER.validate_python,
+                _APPLICATION_ADAPTER.validate_python,
             )
         if run.benchmark_id is not None:
             self.discover_plan_document(
@@ -390,7 +387,7 @@ class RunGraphReader:
                 BenchmarkSpec.model_validate,
             )
 
-    def discover_stage_reference(self, reference: ResolvedStageRef) -> None:
+    def discover_stage_reference(self, reference: StageResultRef) -> None:
         """Register the resolved stage document selected by a stage reference."""
         if self.inventory is not None or isinstance(
             reference.snapshot, LocalStageResultSnapshotRef
@@ -398,7 +395,7 @@ class RunGraphReader:
             self.discover_snapshot_document(
                 reference.snapshot,
                 reference.resolved_spec,
-                _RESOLVED_SPEC_ADAPTER.validate_python,
+                _RESULT_ADAPTER.validate_python,
             )
 
     def discover_typed(self, value: Any) -> None:
@@ -416,7 +413,7 @@ class RunGraphReader:
             if reference.stored_at in self.source_files:
                 self._record_file(reference.stored_at, value.bytes, value.sha256)
             return
-        if isinstance(value, ResolvedStageRef):
+        if isinstance(value, StageResultRef):
             self.discover_stage_reference(value)
             return
         if isinstance(value, ResolvedFileRef):
@@ -461,7 +458,7 @@ def register_stage_artifacts(
 
 def enroll_run(
     root: Path,
-    reference: ResolvedRunRef,
+    reference: RunResultRef,
     *,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> tuple[StageResultSnapshotRef, ...]:
@@ -475,8 +472,8 @@ def enroll_run(
     store = LocalArtifactStore(root)
     repository = str(read_source(root).repository)
     fetcher = RunFetcher(root, store, repository)
-    terminal = ResolvedRun.model_validate(parse_yaml_bytes(fetcher.read(reference)))
-    plan = RunSpec.model_validate(parse_yaml_bytes(fetcher.read(terminal.spec)))
+    terminal = RunResult.model_validate(parse_yaml_bytes(fetcher.read(reference)))
+    plan = RunPlan.model_validate(parse_yaml_bytes(fetcher.read(terminal.spec)))
     verify_pointer_producer(
         ArtifactPointer(run=reference, artifact=plan.estimator),
         policy=VerificationPolicy(
@@ -555,7 +552,7 @@ def enroll_run(
 
 def enroll_plan_inputs(
     root: Path,
-    run: RunSpec,
+    run: RunPlan,
     *,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> None:
@@ -564,7 +561,7 @@ def enroll_plan_inputs(
         return
     repository = str(read_source(root).repository)
     fetcher = RunFetcher(root, LocalArtifactStore(root), repository)
-    enrolled: set[ResolvedRunRef] = set()
+    enrolled: set[RunResultRef] = set()
     for stage in run.stages:
         spec = load_stage_spec(root / stage.spec)
         for input_ref in getattr(spec, "inputs", {}).values():

@@ -37,7 +37,7 @@ from .references import (
     GitSource,
     HuggingFaceFileRef,
     ResolvedFileRef,
-    ResolvedRunRef,
+    RunResultRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
@@ -230,9 +230,7 @@ class PublicationSession:
         self._readers: dict[tuple[Path, str], WorkflowReaders] = {}
         self._used: dict[str, ResolvedFileRef] = {}
         self._locations: dict[str, _Location] = {}
-        self.enrolled_runs: dict[
-            ResolvedRunRef, tuple[StageResultSnapshotRef, ...]
-        ] = {}
+        self.enrolled_runs: dict[RunResultRef, tuple[StageResultSnapshotRef, ...]] = {}
         try:
             write_synchronized(
                 self.operation_path,

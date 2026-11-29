@@ -42,7 +42,7 @@ from viper.references import (
     HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedRunRef,
+    RunResultRef,
     SnapshotFileRef,
     resolve_snapshot_file_ref,
 )
@@ -687,7 +687,7 @@ def test_additional_publication_uses_a_separate_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: str
 ) -> None:
     """Pass the exact copy request to a child and validate the returned hosts."""
-    original = ResolvedRunRef(
+    original = RunResultRef(
         stored_at=GcsFileRef(
             bucket="original",
             owner="owner",
@@ -698,7 +698,7 @@ def test_additional_publication_uses_a_separate_process(
         sha256="b" * 64,
         bytes=8,
     )
-    copied = ResolvedRunRef(
+    copied = RunResultRef(
         stored_at=HuggingFaceFileRef(
             repository="owner/additional",
             repo_type="dataset",

@@ -37,7 +37,7 @@ from viper.references import (
     ResolvedBenchmarkResultRef,
     ResolvedBenchmarkSpecRef,
     ResolvedFileRef,
-    ResolvedRunRef,
+    RunResultRef,
 )
 from viper.runs import ResolvedAttemptRef
 from viper.storage import LocalArtifactStore
@@ -226,7 +226,7 @@ def test_api_returns_the_verified_benchmark_result(
     run_git(tmp_path, "init")
     result = BenchmarkResult.model_construct(
         benchmark=ResolvedBenchmarkSpecRef.model_construct(),
-        run=ResolvedRunRef.model_construct(),
+        run=RunResultRef.model_construct(),
         confirmation=ResolvedAttemptRef.model_construct(),
         artifacts=(),
         metrics=(),

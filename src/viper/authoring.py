@@ -94,14 +94,14 @@ from .references import (
     GitSource,
     LocalFileRef,
     ResolvedArtifactPointerRef,
-    ResolvedRunRef,
-    ResolvedRunSpecRef,
+    RunPlanRef,
+    RunResultRef,
     output_pointer_path,
 )
 from .repository import resolve_path, resolve_root
 from .reuse import StageReuseMode
 from .runs import (
-    RunSpec,
+    RunPlan,
     RunStageRef,
 )
 from .runtime import (
@@ -113,16 +113,16 @@ from .runtime import (
 )
 from .serialization import parse_yaml_bytes, serialize_document
 from .stages import (
-    BuildSpec,
-    DiagnosticSpec,
-    DownloadSpec,
-    EmbedSpec,
-    EvalSpec,
-    Spec,
+    BuildApplication,
+    DiagnosticApplication,
+    DownloadApplication,
+    EmbedApplication,
+    EvalApplication,
+    StageApplicationUnion,
     StageContext,
     StageFileAccessMode,
     StageImplementationRef,
-    TrainSpec,
+    TrainApplication,
     stage_definition,
 )
 from .storage import (
@@ -808,8 +808,8 @@ class FrozenPlanFiles(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: RunSpec = Field(description="Compiled run specification saved by freezing.")
-    reference: ResolvedRunSpecRef = Field(
+    run: RunPlan = Field(description="Compiled run specification saved by freezing.")
+    reference: RunPlanRef = Field(
         description="Immutable reference to the saved run specification."
     )
     files: tuple[Path, ...] = Field(
@@ -825,7 +825,7 @@ class _CompiledPlan(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: RunSpec
+    run: RunPlan
     run_path: RelPath
     files: dict[RelPath, bytes]
 
@@ -1107,11 +1107,11 @@ def _freeze_stage(
     *,
     destination: StorageDestination | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> Spec:
+) -> StageApplicationUnion:
     """Freeze one Python stage draft into its protocol declaration."""
     outputs = _freeze_declared_outputs(root, run_root, stage_id, draft.outputs)
     if isinstance(draft, DownloadSpecDraft):
-        return DownloadSpec(
+        return DownloadApplication(
             outputs=outputs,
             env=draft.env,
             inputs=draft.inputs,
@@ -1179,9 +1179,9 @@ def _freeze_stage(
         ),
     }
     if isinstance(draft, BuildSpecDraft):
-        return BuildSpec(**common)
+        return BuildApplication(**common)
     if isinstance(draft, DiagnosticSpecDraft):
-        return DiagnosticSpec(**common)
+        return DiagnosticApplication(**common)
     objective = (
         None
         if draft.objective is None
@@ -1193,12 +1193,12 @@ def _freeze_stage(
         )
     )
     if isinstance(draft, EmbedSpecDraft):
-        return EmbedSpec(**common, objective=objective)
+        return EmbedApplication(**common, objective=objective)
     if objective is None:
         raise ValueError("train and eval stages require an objective")
     if isinstance(draft, TrainSpecDraft):
-        return TrainSpec(**common, objective=objective)
-    return EvalSpec(
+        return TrainApplication(**common, objective=objective)
+    return EvalApplication(
         **common,
         objective=objective,
         eval_id=draft.eval_id,
@@ -1272,7 +1272,7 @@ def _stage_inputs(
 
 
 def run_artifact(
-    run: ResolvedRunRef,
+    run: RunResultRef,
     artifact: StageArtifactRef,
     *,
     path: RelPath,
@@ -1532,7 +1532,7 @@ def _compile_plan(
         files[path] = serialize_document(variant_spec)
 
     stage_refs: list[RunStageRef] = []
-    stage_specs: dict[StageId, Spec] = {}
+    stage_specs: dict[StageId, StageApplicationUnion] = {}
     input_cache: dict[int, InputRef] = {}
     for stage_id, stage_draft in variant_draft.stages.items():
         stage_spec = _freeze_stage(
@@ -1601,7 +1601,9 @@ def _compile_plan(
                 raise ValueError("benchmark inputs must select completed-run artifacts")
             resolved_splits[name] = split.pointer
         eval_stages = [
-            stage for stage in stage_specs.values() if isinstance(stage, EvalSpec)
+            stage
+            for stage in stage_specs.values()
+            if isinstance(stage, EvalApplication)
         ]
         if len(eval_stages) != 1:
             raise ValueError("benchmark plans require exactly one eval stage")
@@ -1647,7 +1649,7 @@ def _compile_plan(
             serialize_document(benchmark_spec)
         )
 
-    run = RunSpec(
+    run = RunPlan(
         run_id=draft.run_id,
         experiment_id=experiment_draft.experiment_id,
         variant_id=draft.variant,
@@ -1701,7 +1703,7 @@ def freeze_run_plan(
         run_reference = published[compiled.run_path]
         return FrozenPlanFiles(
             run=compiled.run,
-            reference=ResolvedRunSpecRef(
+            reference=RunPlanRef(
                 sha256=run_reference.sha256,
                 bytes=run_reference.bytes,
                 stored_at=run_reference.stored_at,

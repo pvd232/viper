@@ -29,12 +29,12 @@ from ..references import (
     GitFileRef,
     ResolvedBenchmarkResultRef,
     ResolvedBenchmarkSpecRef,
-    ResolvedRunRef,
+    RunResultRef,
     storage_file,
 )
-from ..runs import ResolvedRun, RunSpec
+from ..runs import RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes, serialize_document
-from ..stages import EvalSpec
+from ..stages import EvalApplication
 from ..storage import (
     LocalArtifactStore,
     bind_run_destination,
@@ -105,7 +105,7 @@ def benchmark(
     with workflow(root, session=_session) as publication:
         candidate_path = resolved_run_path.resolve()
         candidate_raw = candidate_path.read_bytes()
-        candidate = ResolvedRun.model_validate(parse_yaml_bytes(candidate_raw))
+        candidate = RunResult.model_validate(parse_yaml_bytes(candidate_raw))
         run_spec_path = candidate_path.with_name("spec.yaml")
         store = LocalArtifactStore(root)
 
@@ -118,7 +118,7 @@ def benchmark(
         fetcher = RunFetcher(root, store, source_repository)
         run_raw = fetcher.read(run)
         source_repository = str(
-            RunSpec.model_validate(parse_yaml_bytes(run_raw)).source.repository
+            RunPlan.model_validate(parse_yaml_bytes(run_raw)).source.repository
         )
         fetcher.source_repository = source_repository
         policy = VerificationPolicy(
@@ -195,7 +195,7 @@ def benchmark(
         eval_stage_ids = tuple(
             stage_id
             for stage_id, stage in plan.stages.items()
-            if isinstance(stage, EvalSpec)
+            if isinstance(stage, EvalApplication)
         )
         if len(eval_stage_ids) != 1:
             raise BenchmarkExecutionError("benchmark requires one eval stage")
@@ -258,7 +258,7 @@ def benchmark(
                 bytes=len(benchmark_raw),
                 stored_at=benchmark_location,
             ),
-            run=ResolvedRunRef(
+            run=RunResultRef(
                 sha256=candidate_reference.sha256,
                 bytes=candidate_reference.bytes,
                 stored_at=candidate_reference.stored_at,

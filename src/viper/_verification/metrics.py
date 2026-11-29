@@ -34,7 +34,7 @@ from ..metrics import (
 )
 from ..references import GcsFileRef, HuggingFaceFileRef, LocalFileRef, ResolvedFileRef
 from ..reuse import ReusedStageCompletion, StageReuseReceipt
-from ..runs import RunAttempt, RunSpec
+from ..runs import RunAttempt, RunPlan
 from ..runtime import (
     CUDABackendContext,
     GCEEnvSpec,
@@ -42,7 +42,7 @@ from ..runtime import (
     process_environment,
 )
 from ..serialization import parse_yaml_bytes
-from ..stages import StageResult, StageSpec
+from ..stages import StageApplication, StageResult
 from . import storage
 from .paths import run_root
 from .runtime import verify_runtime_controls
@@ -80,8 +80,8 @@ def eval_metric_receipts(
 
 
 def _verify_metric_worker_runtime(
-    run: RunSpec,
-    stage: StageSpec,
+    run: RunPlan,
+    stage: StageApplication,
     receipt: MetricExecutionReceipt,
 ) -> None:
     """Match one metric worker's startup and runtime facts to the run plan."""

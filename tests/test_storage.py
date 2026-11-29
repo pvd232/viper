@@ -41,7 +41,7 @@ from viper.references import (
     LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedRunRef,
+    RunResultRef,
     SnapshotFileRef,
 )
 from viper.restoration import ArtifactRestoreSelector
@@ -137,7 +137,7 @@ def test_resolve_run_reference_identifies_local_terminal_bytes(tmp_path: Path) -
 
     reference = execution.resolve_run_reference(tmp_path, terminal)
 
-    assert isinstance(reference, ResolvedRunRef)
+    assert isinstance(reference, RunResultRef)
     assert reference.sha256 == hashlib.sha256(terminal.read_bytes()).hexdigest()
     assert reference.bytes == terminal.stat().st_size
     assert reference.stored_at.path == "runs/example/resolved.yaml"
@@ -155,7 +155,7 @@ def test_resolve_run_reference_prefers_adjacent_cloud_pointer(tmp_path: Path) ->
     terminal = tmp_path / "runs/example/resolved.yaml"
     terminal.parent.mkdir(parents=True)
     terminal.write_bytes(b"status: succeeded\n")
-    reference = ResolvedRunRef(
+    reference = RunResultRef(
         sha256=hashlib.sha256(terminal.read_bytes()).hexdigest(),
         bytes=terminal.stat().st_size,
         stored_at=GcsFileRef(
@@ -183,7 +183,7 @@ def test_resolve_run_reference_rejects_stale_cloud_pointer(tmp_path: Path) -> No
     terminal = tmp_path / "runs/example/resolved.yaml"
     terminal.parent.mkdir(parents=True)
     terminal.write_bytes(b"status: succeeded\n")
-    reference = ResolvedRunRef(
+    reference = RunResultRef(
         sha256=hashlib.sha256(terminal.read_bytes()).hexdigest(),
         bytes=terminal.stat().st_size,
         stored_at=GcsFileRef(
@@ -207,7 +207,7 @@ def test_terminal_reference_rejects_an_unverified_replacement(tmp_path: Path) ->
     terminal = tmp_path / "runs/example/resolved.yaml"
     terminal.parent.mkdir(parents=True)
     terminal.write_bytes(b"status: failed\n")
-    failed = ResolvedRunRef(
+    failed = RunResultRef(
         sha256=hashlib.sha256(terminal.read_bytes()).hexdigest(),
         bytes=terminal.stat().st_size,
         stored_at=GcsFileRef(

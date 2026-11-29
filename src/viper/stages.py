@@ -168,7 +168,7 @@ class StageInvocationReceipt(ProtocolModel):
         return self
 
 
-class StageSpec(ProtocolModel):
+class StageApplication(ProtocolModel):
     """Execution request recorded before a stage runs."""
 
     kind: str
@@ -180,7 +180,7 @@ class StageSpec(ProtocolModel):
     outputs: StageOutputs[OutputSpec]
 
     @model_validator(mode="after")
-    def validate_output_paths(self) -> StageSpec:
+    def validate_output_paths(self) -> StageApplication:
         """Require each output path to belong to its named stage and output."""
         if len(set(self.metric_ids)) != len(self.metric_ids):
             raise ValueError("stage metric IDs must be unique")
@@ -212,7 +212,7 @@ class StageSpec(ProtocolModel):
         return self
 
 
-class DownloadSpec(StageSpec):
+class DownloadApplication(StageApplication):
     """Request HTTP retrievals into same-named single-file outputs."""
 
     kind: Literal["download"] = "download"  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -221,7 +221,7 @@ class DownloadSpec(StageSpec):
     policy: HttpRetrievalPolicy
 
     @model_validator(mode="after")
-    def validate_download_outputs(self) -> DownloadSpec:
+    def validate_download_outputs(self) -> DownloadApplication:
         """Require one same-named file output for every HTTP request."""
         if set(self.inputs) != set(self.outputs.keys()):
             raise ValueError("download input and output names must match")
@@ -230,7 +230,7 @@ class DownloadSpec(StageSpec):
         return self
 
 
-class ComputationSpec(StageSpec):
+class ComputationApplication(StageApplication):
     """Request a workspace computation with frozen code and declared inputs."""
 
     implementation: StageImplementationRef = Field(
@@ -264,7 +264,7 @@ class ComputationSpec(StageSpec):
     )
 
     @model_validator(mode="after")
-    def validate_implementation_path(self) -> ComputationSpec:
+    def validate_implementation_path(self) -> ComputationApplication:
         """Keep the workspace callable outside every declared artifact root."""
         for name, artifact in self.outputs.items():
             if repo_file_paths_overlap(artifact.path, self.implementation.path):
@@ -274,7 +274,7 @@ class ComputationSpec(StageSpec):
         return self
 
     @model_validator(mode="after")
-    def validate_local_path_collisions(self) -> ComputationSpec:
+    def validate_local_path_collisions(self) -> ComputationApplication:
         """Keep stored inputs, scripts, and artifact paths disjoint."""
         if self.input_roots == "download" and not self.inputs:
             raise ValueError("download input roots require at least one input")
@@ -308,14 +308,14 @@ class ComputationSpec(StageSpec):
         return self
 
 
-class BuildSpec(ComputationSpec):
+class BuildApplication(ComputationApplication):
     """Request a workspace function that prepares data or other input artifacts."""
 
     kind: Literal["build"] = "build"  # pyright: ignore[reportIncompatibleVariableOverride]
     config: BuildConfig
 
 
-class EmbedSpec(ComputationSpec):
+class EmbedApplication(ComputationApplication):
     """Request construction of a workspace-defined embedding artifact."""
 
     kind: Literal["embed"] = "embed"  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -323,7 +323,7 @@ class EmbedSpec(ComputationSpec):
     config: EmbedConfig
 
     @model_validator(mode="after")
-    def validate_objective(self) -> EmbedSpec:
+    def validate_objective(self) -> EmbedApplication:
         """Require a selected embedding objective to occur in metric_ids."""
         if (
             self.objective is not None
@@ -333,14 +333,14 @@ class EmbedSpec(ComputationSpec):
         return self
 
 
-class DiagnosticSpec(ComputationSpec):
+class DiagnosticApplication(ComputationApplication):
     """Request a diagnostic stage whose outputs cannot feed downstream stages."""
 
     kind: Literal["diagnostic"] = "diagnostic"  # pyright: ignore[reportIncompatibleVariableOverride]
     config: DiagnosticConfig
 
 
-class TrainSpec(ComputationSpec):
+class TrainApplication(ComputationApplication):
     """Request training with a measured minimization or maximization objective."""
 
     kind: Literal["train"] = "train"  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -349,7 +349,7 @@ class TrainSpec(ComputationSpec):
     config: TrainConfig
 
     @model_validator(mode="after")
-    def validate_training_contract(self) -> TrainSpec:
+    def validate_training_contract(self) -> TrainApplication:
         """Require a declared objective and matching model and resume-state outputs."""
         if self.objective.metric_id not in self.metric_ids:
             raise ValueError("training objective must occur in stage metric IDs")
@@ -386,7 +386,7 @@ class TrainSpec(ComputationSpec):
         return self
 
 
-class EvalSpec(ComputationSpec):
+class EvalApplication(ComputationApplication):
     """Request prediction and recomputed metrics for one fixed eval."""
 
     kind: Literal["eval"] = "eval"  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -397,7 +397,7 @@ class EvalSpec(ComputationSpec):
     config: EvalConfig
 
     @model_validator(mode="after")
-    def validate_eval_contract(self) -> EvalSpec:
+    def validate_eval_contract(self) -> EvalApplication:
         """Require the objective, fixed inputs, splits, and prediction artifact."""
         if self.objective.metric_id not in self.metric_ids:
             raise ValueError("eval objective must occur in stage metric IDs")
@@ -450,11 +450,17 @@ class EvalSpec(ComputationSpec):
         return self
 
 
-ComputationSpecUnion = BuildSpec | EmbedSpec | DiagnosticSpec | TrainSpec | EvalSpec
+ComputationApplicationUnion = (
+    BuildApplication
+    | EmbedApplication
+    | DiagnosticApplication
+    | TrainApplication
+    | EvalApplication
+)
 
 
-Spec = Annotated[
-    DownloadSpec | ComputationSpecUnion,
+StageApplicationUnion = Annotated[
+    DownloadApplication | ComputationApplicationUnion,
     Field(discriminator="kind"),
 ]
 
@@ -778,7 +784,7 @@ def stage_definition(function: Callable[..., Any]) -> StageDefinition[Any]:
 
 def validate_stage_definition(
     repository_root: Path,
-    stage: ComputationSpec,
+    stage: ComputationApplication,
 ) -> None:
     """Match one decorated callable with its frozen stage and config class."""
     root = repository_root.resolve()

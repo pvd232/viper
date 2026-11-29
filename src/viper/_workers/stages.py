@@ -27,7 +27,7 @@ from ..metrics import (
     bind_stage_metric,
     is_recomputed_metric,
 )
-from ..runs import RunSpec
+from ..runs import RunPlan
 from ..runtime import (
     ProcessStartupReceipt,
     apply_reproducibility,
@@ -43,11 +43,11 @@ from ..serialization import (
     semantic_document_digest,
 )
 from ..stages import (
-    ComputationSpec,
+    ComputationApplication,
+    StageApplication,
     StageContext,
     StageContextBinding,
     StageInvocationReceipt,
-    StageSpec,
     load_stage_callable,
     stage_definition,
 )
@@ -133,13 +133,13 @@ def _write_result(path: Path, result: StageWorkerResult) -> None:
 
 def _planned_stage_context(
     root: Path,
-    run: RunSpec,
+    run: RunPlan,
     stage_id: str,
     attempt_id: int,
-) -> tuple[ComputationSpec, dict[str, str]]:
+) -> tuple[ComputationApplication, dict[str, str]]:
     """Load the selected stage and derive its plan-owned logical input paths."""
-    loaded: dict[str, StageSpec] = {}
-    selected: ComputationSpec | None = None
+    loaded: dict[str, StageApplication] = {}
+    selected: ComputationApplication | None = None
     expected_inputs: dict[str, str] = {}
     for reference in run.stages:
         path = root / reference.spec
@@ -150,7 +150,7 @@ def _planned_stage_context(
             raise ValueError("startup.plan: stage spec identity differs")
         candidate = load_stage_spec(path)
         if reference.stage_id == stage_id:
-            if not isinstance(candidate, ComputationSpec):
+            if not isinstance(candidate, ComputationApplication):
                 raise ValueError("startup.plan: selected stage is not parameterized")
             selected = candidate
             for name, input_reference in candidate.inputs.items():
@@ -183,14 +183,14 @@ def _planned_stage_context(
             break
         loaded[reference.stage_id] = candidate
     if selected is None:
-        raise ValueError("startup.plan: context stage ID is absent from RunSpec")
+        raise ValueError("startup.plan: context stage ID is absent from RunPlan")
     return selected, expected_inputs
 
 
 def _stage_metric_handles(
     root: Path,
-    run: RunSpec,
-    stage: ComputationSpec,
+    run: RunPlan,
+    stage: ComputationApplication,
     binding: StageContextBinding,
     input_paths: Mapping[str, Path] | None = None,
     artifact_paths: Mapping[str, Path] | None = None,
@@ -204,7 +204,7 @@ def _stage_metric_handles(
         parse_yaml_bytes(experiment_path.read_bytes())
     )
     if experiment.experiment_id != run.experiment_id:
-        raise ValueError("startup.plan: experiment ID differs from RunSpec")
+        raise ValueError("startup.plan: experiment ID differs from RunPlan")
     metrics = {metric.metric_id: metric for metric in experiment.metrics}
     inputs = MappingProxyType(
         dict(input_paths)
@@ -264,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         Path(context_path_value).read_text(encoding="utf-8")
     )
     root = worker_context.repository_root.resolve()
-    run = RunSpec.model_validate(
+    run = RunPlan.model_validate(
         parse_yaml_bytes(worker_context.run_spec_path.read_bytes())
     )
     stage = load_stage_spec(worker_context.stage_spec_path)
@@ -275,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
     execution_context = None
     python_env = None
     file_access = None
-    if not isinstance(stage, ComputationSpec):
+    if not isinstance(stage, ComputationApplication):
         raise ValueError("stage worker requires a parameterized stage")
     readers = WorkflowReaders(PayloadLocks(root, worker_context.reader_store))
     try:
@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
             binding.attempt_id,
         )
         if stage != planned_stage:
-            raise ValueError("startup.plan: selected stage differs from RunSpec")
+            raise ValueError("startup.plan: selected stage differs from RunPlan")
         if (
             worker_context.stage_spec_path.resolve()
             != (
@@ -302,7 +302,7 @@ def main(argv: list[str] | None = None) -> int:
         ):
             raise ValueError("startup.plan: selected stage path differs")
         if binding.run_id != run.run_id:
-            raise ValueError("startup.plan: context run ID differs from RunSpec")
+            raise ValueError("startup.plan: context run ID differs from RunPlan")
         if binding.config_type != stage.config_type:
             raise ValueError("startup.context: config type differs")
         if binding.config_digest != document_digest(stage.config):

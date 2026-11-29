@@ -52,7 +52,7 @@ from viper.references import (
     LocalFileRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    ResolvedRunRef,
+    RunResultRef,
     SnapshotFileRef,
 )
 from viper.reuse import (
@@ -66,7 +66,7 @@ from viper.reuse import (
 )
 from viper.runs import (
     RunAttempt,
-    RunSpec,
+    RunPlan,
 )
 from viper.runtime import CUDABackendContext, ReproducibilitySpec
 from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
@@ -77,14 +77,14 @@ from viper.serialization import (
     serialize_document,
 )
 from viper.stages import (
-    ComputationSpec,
-    DownloadSpec,
+    ComputationApplication,
+    DownloadApplication,
     StageContextBinding,
     StageDependencyRef,
     StageImplementationRef,
-    TrainSpec,
+    TrainApplication,
 )
-from viper.stages import EvalSpec as EvaluateSpec
+from viper.stages import EvalApplication as EvaluateSpec
 
 SHA_A = "a" * 64
 SHA_B = "b" * 64
@@ -218,7 +218,7 @@ def test_knowledge_ontology_preserves_assignment_provenance() -> None:
         ),
         created_at=datetime(2026, 1, 1, tzinfo=UTC),
     )
-    run = ResolvedRunRef(
+    run = RunResultRef(
         sha256=SHA_A,
         bytes=10,
         stored_at=LocalFileRef(
@@ -502,7 +502,7 @@ class RunPlanTests(unittest.TestCase):
 
     def test_run_plan_owns_shared_environment_and_reproducibility(self) -> None:
         """Verify that run plan owns shared environment and reproducibility."""
-        run = RunSpec.model_validate(run_payload())
+        run = RunPlan.model_validate(run_payload())
 
         self.assertEqual(run.seed, 42)
         self.assertIsInstance(run.env, GCEEnvironmentSpec)
@@ -512,7 +512,7 @@ class RunPlanTests(unittest.TestCase):
 
     def test_estimator_field_describes_both_selection_roles(self) -> None:
         """Expose benchmarked and unbenchmarked selection in JSON Schema."""
-        field = RunSpec.model_json_schema()["properties"]["estimator"]
+        field = RunPlan.model_json_schema()["properties"]["estimator"]
 
         self.assertEqual(
             field["description"],
@@ -525,7 +525,7 @@ class RunPlanTests(unittest.TestCase):
         payload = run_payload()
         payload["estimator"]["artifact_name"] = "receipt"
 
-        run = RunSpec.model_validate(payload)
+        run = RunPlan.model_validate(payload)
 
         self.assertEqual(run.estimator.artifact_name, "receipt")
 
@@ -536,7 +536,7 @@ class RunPlanTests(unittest.TestCase):
         payload["estimator"]["artifact_name"] = "receipt"
 
         with self.assertRaisesRegex(ValidationError, "benchmarked run.*model"):
-            RunSpec.model_validate(payload)
+            RunPlan.model_validate(payload)
 
     def test_stage_spec_reference_uses_canonical_run_path(self) -> None:
         """Verify that stage spec reference uses canonical run path."""
@@ -544,20 +544,20 @@ class RunPlanTests(unittest.TestCase):
         payload["stages"][0]["spec"] = "stages/train/spec.yaml"
 
         with self.assertRaisesRegex(ValidationError, "canonical run path"):
-            RunSpec.model_validate(payload)
+            RunPlan.model_validate(payload)
 
     def test_global_seed_uses_the_shared_generator_range(self) -> None:
         """Verify that global seed uses the shared generator range."""
         maximum = run_payload()
         maximum["seed"] = 2**32 - 1
-        self.assertEqual(RunSpec.model_validate(maximum).seed, 2**32 - 1)
+        self.assertEqual(RunPlan.model_validate(maximum).seed, 2**32 - 1)
 
         for invalid_seed in (-1, 2**32):
             with self.subTest(seed=invalid_seed):
                 payload = run_payload()
                 payload["seed"] = invalid_seed
                 with self.assertRaises(ValidationError):
-                    RunSpec.model_validate(payload)
+                    RunPlan.model_validate(payload)
 
     def test_successful_attempt_requires_a_completed_stage(self) -> None:
         """Verify that successful attempt requires a completed stage."""
@@ -735,7 +735,7 @@ class TrainingCheckpointTests(unittest.TestCase):
         payload["input_roots"] = "download"
 
         with self.assertRaisesRegex(ValidationError, "require at least one input"):
-            TrainSpec.model_validate(payload)
+            TrainApplication.model_validate(payload)
 
     def test_repository_paths_reject_control_characters(self) -> None:
         """Verify that repository paths reject control characters."""
@@ -743,14 +743,14 @@ class TrainingCheckpointTests(unittest.TestCase):
         payload["implementation"]["path"] = "project/training/fit.py\nother"
 
         with self.assertRaisesRegex(ValidationError, "control character"):
-            TrainSpec.model_validate(payload)
+            TrainApplication.model_validate(payload)
 
     def test_stage_source_path_is_repository_agnostic(self) -> None:
         """Accept any repository-relative Python entrypoint selected by the author."""
         payload = train_payload()
         payload["implementation"]["path"] = "unconventional/layout/run_training.py"
 
-        spec = TrainSpec.model_validate(payload)
+        spec = TrainApplication.model_validate(payload)
 
         self.assertEqual(
             spec.implementation.path, "unconventional/layout/run_training.py"
@@ -761,33 +761,33 @@ class TrainingCheckpointTests(unittest.TestCase):
         invalid_script = train_payload()
         invalid_script["implementation"]["path"] = "project/training/spec.yaml"
         with self.assertRaisesRegex(ValidationError, "Python file"):
-            TrainSpec.model_validate(invalid_script)
+            TrainApplication.model_validate(invalid_script)
 
         alternate_input = train_payload()
         alternate_input["inputs"]["training_dataset"]["path"] = "data/train.h5ad"
         with self.assertRaisesRegex(ValidationError, "beneath inputs"):
-            TrainSpec.model_validate(alternate_input)
+            TrainApplication.model_validate(alternate_input)
 
         invalid_pointer = train_payload()
         invalid_pointer["inputs"]["training_dataset"]["pointer"]["path"] = (
             "inputs/datasets/replogle.pointer.yaml"
         )
         with self.assertRaisesRegex(ValidationError, "output pointer path"):
-            TrainSpec.model_validate(invalid_pointer)
+            TrainApplication.model_validate(invalid_pointer)
 
         invalid_output = train_payload()
         invalid_output["outputs"][TrainKeys.MODEL]["path"] = (
             "artifacts/parameters.safetensors"
         )
         with self.assertRaisesRegex(ValidationError, "stage and output identity"):
-            TrainSpec.model_validate(invalid_output)
+            TrainApplication.model_validate(invalid_output)
 
         wrong_stage_identity = train_payload()
         wrong_stage_identity["outputs"][TrainKeys.MODEL]["path"] = (
             f"{RUN_ROOT}/artifacts/priors/strand/parameters.safetensors"
         )
         with self.assertRaisesRegex(ValidationError, "stage and output identity"):
-            TrainSpec.model_validate(wrong_stage_identity)
+            TrainApplication.model_validate(wrong_stage_identity)
 
     def test_stored_input_path_cannot_overlap_its_pointer_file(self) -> None:
         """Verify that stored input path cannot overlap its pointer file."""
@@ -802,9 +802,9 @@ class TrainingCheckpointTests(unittest.TestCase):
 
                 if path.endswith(".pointer.yaml"):
                     with self.assertRaisesRegex(ValidationError, "pointer-file path"):
-                        TrainSpec.model_validate(payload)
+                        TrainApplication.model_validate(payload)
                 else:
-                    TrainSpec.model_validate(payload)
+                    TrainApplication.model_validate(payload)
 
     def test_artifact_identity_is_independent_of_script_directory(self) -> None:
         """Allow protocol artifact identity to differ from source-code layout."""
@@ -814,7 +814,7 @@ class TrainingCheckpointTests(unittest.TestCase):
         )
         payload["outputs"][TrainKeys.MODEL]["relative_path"] = "alternate.safetensors"
 
-        spec = TrainSpec.model_validate(payload)
+        spec = TrainApplication.model_validate(payload)
 
         self.assertTrue(
             spec.outputs[TrainKeys.MODEL].path.endswith("/alternate.safetensors")
@@ -829,7 +829,7 @@ class TrainingCheckpointTests(unittest.TestCase):
             "json_file",
         )
 
-        spec = TrainSpec.model_validate(payload)
+        spec = TrainApplication.model_validate(payload)
         self.assertIn(EvalKeys.PREDICTIONS, spec.outputs)
 
     def test_train_requires_both_terminal_checkpoint_artifacts(self) -> None:
@@ -838,7 +838,7 @@ class TrainingCheckpointTests(unittest.TestCase):
         del payload["outputs"][TrainKeys.RESUME_STATE]
 
         with self.assertRaisesRegex(ValidationError, "state"):
-            TrainSpec.model_validate(payload)
+            TrainApplication.model_validate(payload)
 
     def test_checkpoint_inputs_select_one_producer_and_both_artifacts(self) -> None:
         """Verify that checkpoint inputs select one producer and both artifacts."""
@@ -858,7 +858,7 @@ class TrainingCheckpointTests(unittest.TestCase):
             }
         )
 
-        spec = TrainSpec.model_validate(payload)
+        spec = TrainApplication.model_validate(payload)
         checkpoint = spec.inputs["model"]
         assert isinstance(checkpoint, FutureInputRef)
         self.assertEqual(
@@ -876,7 +876,7 @@ class TrainingCheckpointTests(unittest.TestCase):
         }
 
         with self.assertRaisesRegex(ValidationError, "declared together"):
-            TrainSpec.model_validate(payload)
+            TrainApplication.model_validate(payload)
 
     def test_checkpoint_inputs_must_select_one_producer(self) -> None:
         """Verify that checkpoint inputs must select one producer."""
@@ -897,7 +897,7 @@ class TrainingCheckpointTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(ValidationError, "one producer stage"):
-            TrainSpec.model_validate(payload)
+            TrainApplication.model_validate(payload)
 
     def test_stored_checkpoint_inputs_use_model_paths(self) -> None:
         """Verify that stored checkpoint inputs use model paths."""
@@ -915,7 +915,7 @@ class TrainingCheckpointTests(unittest.TestCase):
             }
         )
 
-        TrainSpec.model_validate(payload)
+        TrainApplication.model_validate(payload)
 
 
 class EvaluationTests(unittest.TestCase):
@@ -1318,7 +1318,7 @@ class YAMLLoadingTests(unittest.TestCase):
 
             loaded = load_stage_spec(path)
 
-        self.assertIsInstance(loaded, TrainSpec)
+        self.assertIsInstance(loaded, TrainApplication)
 
     def test_duplicate_yaml_keys_are_rejected(self) -> None:
         """Verify that duplicate yaml keys are rejected."""
@@ -1345,8 +1345,8 @@ def test_download_models_use_runner_owned_hierarchy() -> None:
         Path(__file__).parents[1] / "tests" / "data" / "download_stage.yaml"
     )
 
-    assert isinstance(stage, DownloadSpec)
-    assert not isinstance(stage, ComputationSpec)
+    assert isinstance(stage, DownloadApplication)
+    assert not isinstance(stage, ComputationApplication)
     assert "implementation" not in type(stage).model_fields
     assert "config_type" not in type(stage).model_fields
     assert "config" not in type(stage).model_fields
@@ -1402,7 +1402,7 @@ def test_stage_reuse_models_form_valid_completion_union() -> None:
     payload = train_payload()
     payload["metric_ids"] = ["loss"]
     payload["objective"] = {"metric_id": "loss", "direction": "min"}
-    stage = TrainSpec.model_validate(payload)
+    stage = TrainApplication.model_validate(payload)
     enabled = stage.model_copy(update={"reuse": "verified"})
     selected_input = ReuseInputIdentity(
         input_name="training_dataset",
@@ -1465,16 +1465,18 @@ def test_stage_reuse_models_form_valid_completion_union() -> None:
 def test_stage_reuse_default_and_explicit_opt_out_roundtrip() -> None:
     """Default omitted reuse to verified and preserve a recorded recompute policy."""
     payload = train_payload()
-    selected = TrainSpec.model_validate(payload)
+    selected = TrainApplication.model_validate(payload)
     assert selected.reuse == "verified"
-    reuse_schema = ComputationSpec.model_json_schema()["properties"]["reuse"]
+    reuse_schema = ComputationApplication.model_json_schema()["properties"]["reuse"]
     assert reuse_schema["default"] == "verified"
     assert reuse_schema["description"]
 
     payload["reuse"] = "never"
-    recomputed = TrainSpec.model_validate(payload)
+    recomputed = TrainApplication.model_validate(payload)
     assert recomputed.reuse == "never"
-    assert TrainSpec.model_validate_json(recomputed.model_dump_json()) == recomputed
+    assert (
+        TrainApplication.model_validate_json(recomputed.model_dump_json()) == recomputed
+    )
 
 
 def test_stage_context_digest_ignores_absent_schema_extensions() -> None:
@@ -1503,7 +1505,7 @@ def test_stage_context_digest_ignores_absent_schema_extensions() -> None:
 def test_stage_reuse_key_uses_semantic_source_and_lockfile_identity() -> None:
     """Ignore storage addresses while retaining selected source-byte identities."""
     payload = train_payload()
-    stage = TrainSpec.model_validate(payload).model_copy(
+    stage = TrainApplication.model_validate(payload).model_copy(
         update={"reuse": "verified", "metric_ids": ()}
     )
     selected_input = ReuseInputIdentity(
@@ -1601,7 +1603,7 @@ class _BoundKeyArguments(TypedDict):
 
     schema_version: Literal[1, 2]
     stage_id: str
-    stage: TrainSpec
+    stage: TrainApplication
     inputs: tuple[ReuseInputIdentity, ...]
     seed: int
     env: GCEEnvironmentSpec
@@ -1612,7 +1614,7 @@ class _BoundKeyArguments(TypedDict):
 
 def _bound_key_arguments() -> _BoundKeyArguments:
     """Build one complete synthetic scientific binding."""
-    stage = TrainSpec.model_validate(train_payload())
+    stage = TrainApplication.model_validate(train_payload())
     metric = metric_spec("training_loss", "training")
     env = GCEEnvironmentSpec.model_validate(environment())
     return {
@@ -1664,7 +1666,7 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
     stage["env"] = moved_env.model_dump(mode="json")
     moved_args = args.copy()
     moved_args["stage_id"] = "renamed"
-    moved_args["stage"] = TrainSpec.model_validate(stage)
+    moved_args["stage"] = TrainApplication.model_validate(stage)
     moved_args["env"] = moved_env
     moved_args["lockfile"] = lockfile.model_copy(update={"stored_at": moved_lockfile})
     moved = build_stage_reuse_key(**moved_args)
@@ -1753,7 +1755,7 @@ def test_bound_computation_identity_rejects_changed_argument(field: str) -> None
                 }
             )
         }
-    args["stage"] = TrainSpec.model_validate(stage)
+    args["stage"] = TrainApplication.model_validate(stage)
     assert bound_computation_sha256(build_stage_reuse_key(**args)) != original
 
 

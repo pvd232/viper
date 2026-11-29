@@ -52,7 +52,7 @@ def test_protocol_uses_live_schemas_instead_of_repeated_source_models() -> None:
     """Keep exact protocol fields owned by the installed schema registry."""
     text = PROTOCOL.read_text(encoding="utf-8")
 
-    assert "viper --json schema RunSpec" in text
+    assert "viper --json schema RunPlan" in text
     assert "viper --json capabilities" in text
     assert not python_blocks(text)
 

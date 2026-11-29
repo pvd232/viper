@@ -51,9 +51,9 @@ from ..references import (
     ResolvedArtifactPointerRef,
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    ResolvedRunRef,
-    ResolvedStageRef,
+    RunResultRef,
     SnapshotFileRef,
+    StageResultRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
 )
@@ -61,10 +61,10 @@ from ..repository import read_source, resolve_root
 from ..reuse import ReuseFileIdentity, ReuseInputIdentity, artifact_input_identity
 from ..serialization import document_digest, parse_yaml_bytes
 from ..stages import (
-    ComputationSpec,
-    DownloadSpec,
+    ComputationApplication,
+    DownloadApplication,
+    StageApplication,
     StageResult,
-    StageSpec,
 )
 from ..storage import LocalArtifactStore, snapshot_file, workflow
 from ..verification import (
@@ -222,10 +222,10 @@ def resolve_inputs(
     run_id: RunId,
     attempt_id: int,
     stage_id: StageId,
-    stage: ComputationSpec,
-    completed: Mapping[StageId, ResolvedStageRef],
+    stage: ComputationApplication,
+    completed: Mapping[StageId, StageResultRef],
     completed_results: Mapping[StageId, StageResult],
-    stage_specs: Mapping[StageId, StageSpec],
+    stage_specs: Mapping[StageId, StageApplication],
     fetcher: RunFetcher,
     policy: VerificationPolicy,
 ) -> tuple[
@@ -241,7 +241,7 @@ def resolve_inputs(
     captured: dict[InputName, SnapshotFileRef] = {}
     produced: dict[InputName, tuple[ResolvedFileRef, ...]] = {}
     identities: list[ReuseInputIdentity] = []
-    verified_runs: dict[ResolvedRunRef, VerifiedProducerRun] = {}
+    verified_runs: dict[RunResultRef, VerifiedProducerRun] = {}
     for name, input_ref in stage.inputs.items():
         if input_ref.kind == "future":
             producer = completed.get(input_ref.producer_stage_id)
@@ -374,7 +374,7 @@ def retrieve_download_inputs(
     root: Path,
     workspace: AttemptWorkspace,
     stage_id: StageId,
-    stage: DownloadSpec,
+    stage: DownloadApplication,
 ) -> tuple[
     dict[InputName, ResolvedHttpRetrieval],
     dict[str, ResolvedArtifact],
@@ -501,7 +501,7 @@ def capture_external_input(
 
 def _artifact_producer(
     root: Path,
-    reference: ResolvedRunRef,
+    reference: RunResultRef,
     selection: StageArtifactRef,
     benchmark_result: ResolvedBenchmarkResultRef | None,
     trusted_source_repositories: frozenset[str],
@@ -522,7 +522,7 @@ def _artifact_producer(
 
 def artifact_reference(
     repository_root: Path | None,
-    reference: ResolvedRunRef,
+    reference: RunResultRef,
     selection: StageArtifactRef,
     *,
     member: RelPath | None = None,
@@ -565,7 +565,7 @@ def artifact_reference(
 
 def artifact_path(
     repository_root: Path | None,
-    reference: ResolvedRunRef,
+    reference: RunResultRef,
     selection: StageArtifactRef,
     *,
     member: RelPath | None = None,

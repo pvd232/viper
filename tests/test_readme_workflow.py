@@ -20,10 +20,10 @@ from viper.artifacts import StageArtifactRef
 from viper.authoring import run_artifact
 from viper.journals import JournalSettings
 from viper.metrics import MeasurementSink, MetricContext, MetricHandle
-from viper.references import LocalFileRef, ResolvedRunRef
+from viper.references import LocalFileRef, RunResultRef
 from viper.repository import RootError, read_source
 from viper.resume import load_resume_state
-from viper.runs import ResolvedRun, RunAttempt
+from viper.runs import RunAttempt, RunResult
 from viper.serialization import parse_yaml_bytes
 from viper.stages import StageContext
 from viper.storage import LocalArtifactStore, workflow
@@ -56,7 +56,7 @@ def _successful_attempt(root: Path, run: Path) -> RunAttempt:
     """Read the selected successful attempt through its immutable reference."""
     store = LocalArtifactStore(root)
     reference = execution.resolve_run_reference(root, run)
-    result = ResolvedRun.model_validate(parse_yaml_bytes(store.read(reference)))
+    result = RunResult.model_validate(parse_yaml_bytes(store.read(reference)))
     for saved in result.attempts:
         attempt = RunAttempt.model_validate(parse_yaml_bytes(store.read(saved)))
         if attempt.attempt_id == result.successful_attempt_id:
@@ -465,7 +465,7 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
     blocks = python_blocks(Path("docs/how-to/stages.md").read_text())
     exec(blocks[2], namespace)
     # Constructor inputs stand in for the earlier run; this check executes evaluation.
-    reference = ResolvedRunRef(
+    reference = RunResultRef(
         sha256="a" * 64,
         bytes=1,
         stored_at=LocalFileRef(
@@ -545,16 +545,16 @@ from pathlib import Path
 
 from viper._source import RunFetcher
 from viper.references import resolve_snapshot_file_ref
-from viper.runs import ResolvedRun, RunSpec
+from viper.runs import RunResult, RunPlan
 from viper.serialization import parse_yaml_bytes
 from viper.storage import LocalArtifactStore
 from viper.verification import verify_run_result
 from viper.evidence import VerificationPolicy
 
 root = Path(sys.argv[1])
-result = ResolvedRun.model_validate(parse_yaml_bytes(Path(sys.argv[2]).read_bytes()))
+result = RunResult.model_validate(parse_yaml_bytes(Path(sys.argv[2]).read_bytes()))
 store = LocalArtifactStore(root)
-run = RunSpec.model_validate(parse_yaml_bytes(store.fetch(result.spec.stored_at)))
+run = RunPlan.model_validate(parse_yaml_bytes(store.fetch(result.spec.stored_at)))
 fetcher = RunFetcher(root, store, str(run.source.repository))
 policy = VerificationPolicy(
     trusted_source_repositories=frozenset({str(run.source.repository)})
@@ -565,7 +565,7 @@ completion = stage.completion
 if completion.kind == "reused":
     receipt = verified.reuse["train"]
     source_raw = fetcher(receipt.source_run.stored_at)
-    source_result = ResolvedRun.model_validate(parse_yaml_bytes(source_raw))
+    source_result = RunResult.model_validate(parse_yaml_bytes(source_raw))
     original = verify_run_result(source_result, policy=policy, fetcher=fetcher)
     completion = original.resolved_stages["train"].completion
 assert completion.kind == "executed"

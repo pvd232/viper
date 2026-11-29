@@ -13,10 +13,10 @@ from ..benchmark import BenchmarkResult
 from ..ids import ReplicateId, RunId, StageId, VariantId
 from ..references import (
     ResolvedBenchmarkResultRef,
-    ResolvedRunRef,
+    RunResultRef,
     StageResultSnapshotRef,
 )
-from ..runs import ResolvedAttemptRef, ResolvedRun, RunAttempt
+from ..runs import ResolvedAttemptRef, RunAttempt, RunResult
 
 
 @dataclass(frozen=True)
@@ -27,15 +27,13 @@ class EnrolledRun:
     sources: tuple[StageResultSnapshotRef, ...]
 
 
-class RunResult(BaseModel):
+class RunExecutionResult(BaseModel):
     """Return one terminal run, its latest attempt, and local output path."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    record: ResolvedRun = Field(
-        description="Verified terminal record saved by the run."
-    )
-    reference: ResolvedRunRef = Field(
+    record: RunResult = Field(description="Verified terminal record saved by the run.")
+    reference: RunResultRef = Field(
         description="Immutable reference to the saved terminal record."
     )
     path: Path = Field(description="Local path of the terminal record.")
@@ -219,7 +217,7 @@ class ExperimentRunResult(BaseModel):
     run_id: RunId = Field(description="Identity assigned to the selected run.")
     run_spec_path: Path = Field(description="Frozen plan supplied for this entry.")
     status: ExperimentRunStatus = Field(description="Execution outcome of this entry.")
-    result: RunResult | None = Field(
+    result: RunExecutionResult | None = Field(
         default=None, description="Verified run returned when execution succeeded."
     )
     failure: ExperimentRunFailure | None = Field(
@@ -274,5 +272,5 @@ __all__ = [
     "ExperimentExecutionResult",
     "ExperimentRunFailure",
     "ExperimentRunResult",
-    "RunResult",
+    "RunExecutionResult",
 ]

@@ -35,7 +35,7 @@ from ..references import (
     StorageModel,
     StorageRef,
 )
-from ..runs import ResolvedRun, RunSpec
+from ..runs import RunPlan, RunResult
 from ..serialization import parse_yaml_bytes
 from ..storage import LocalArtifactStore
 from ..verification import verify_run_result
@@ -361,7 +361,7 @@ def _manifest_bytes(manifest: RunBundleManifest) -> bytes:
 
 
 def _source_repository(
-    resolved_run: ResolvedRun,
+    resolved_run: RunResult,
     *,
     repository_root: Path,
     store: LocalArtifactStore,
@@ -379,7 +379,7 @@ def _source_repository(
             resolved_run.spec,
             bootstrap(resolved_run.spec.stored_at),
         )
-        run = RunSpec.model_validate(parse_yaml_bytes(raw))
+        run = RunPlan.model_validate(parse_yaml_bytes(raw))
     except (yaml.YAMLError, ValueError, TypeError) as exc:
         raise RunExportError("run specification is invalid") from exc
     return str(run.source.repository)
@@ -402,7 +402,7 @@ def export_run(
         raise RunExportError("bundle output already exists")
     terminal_raw = terminal_path.read_bytes()
     try:
-        resolved_run = ResolvedRun.model_validate(parse_yaml_bytes(terminal_raw))
+        resolved_run = RunResult.model_validate(parse_yaml_bytes(terminal_raw))
     except (yaml.YAMLError, ValueError, TypeError) as exc:
         raise RunExportError("terminal run document is invalid") from exc
     store = LocalArtifactStore(root)
@@ -527,7 +527,7 @@ def verify_run_bundle(
     if manifest.root_run not in {entry.path for entry in manifest.entries}:
         raise RunExportError("bundle root run is absent from the manifest")
     try:
-        resolved_run = ResolvedRun.model_validate(
+        resolved_run = RunResult.model_validate(
             parse_yaml_bytes((root / manifest.root_run).read_bytes())
         )
         fetcher = _BundleFetcher(root, manifest)

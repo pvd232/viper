@@ -40,7 +40,7 @@ from viper.evidence import (
     VerifiedRunPlan,
 )
 from viper.execution.errors import RunError
-from viper.execution.results import RunResult
+from viper.execution.results import RunExecutionResult
 from viper.experiments import ExperimentSpec, VariantSpec
 from viper.metrics import MetricVerificationReceipt
 from viper.outputs import OutputSpec
@@ -50,15 +50,15 @@ from viper.references import (
     LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedRunRef,
-    ResolvedRunSpecRef,
-    ResolvedStageRef,
+    RunPlanRef,
+    RunResultRef,
     SnapshotFileRef,
+    StageResultRef,
     storage_file,
 )
-from viper.runs import ResolvedRun, RunAttempt, RunSpec
+from viper.runs import RunAttempt, RunPlan, RunResult
 from viper.serialization import parse_yaml_bytes, serialize_document
-from viper.stages import ComputationResult, ComputationSpec, TrainSpec
+from viper.stages import ComputationApplication, ComputationResult, TrainApplication
 from viper.storage import (
     LocalArtifactStore,
     LocalSnapshotPublisher,
@@ -81,11 +81,11 @@ def _workspace(root: Path) -> None:
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
 
 
-def _result(root: Path, operation: Path) -> RunResult:
+def _result(root: Path, operation: Path) -> RunExecutionResult:
     """Supply a terminal result to tests of runner ownership."""
-    return RunResult.model_construct(
-        record=ResolvedRun.model_construct(status="succeeded"),
-        reference=ResolvedRunRef.model_construct(),
+    return RunExecutionResult.model_construct(
+        record=RunResult.model_construct(status="succeeded"),
+        reference=RunResultRef.model_construct(),
         path=root / "resolved.yaml",
         journal_path=root / "journal.jsonl",
         latest_attempt=RunAttempt.model_construct(),
@@ -125,7 +125,7 @@ def test_child_completion_does_not_close_parent_workflow(
     _workspace(tmp_path)
     observed = []
 
-    def run(root: Path, path: Path, **kwargs: Any) -> RunResult:
+    def run(root: Path, path: Path, **kwargs: Any) -> RunExecutionResult:
         owner = kwargs["_session"]
         assert current_session() is owner
         observed.append(owner.operation_path)
@@ -147,13 +147,13 @@ def test_failed_batch_does_not_authorize_cleanup(
 ) -> None:
     """Record returned batch failures even though the batch itself returns normally."""
     _workspace(tmp_path)
-    spec = RunSpec.model_construct(
+    spec = RunPlan.model_construct(
         run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV", variant_id="baseline", replicate_id="r1"
     )
     monkeypatch.setattr(batch, "_load_run_spec", lambda root, path: (root / path, spec))
     monkeypatch.setattr(batch, "enroll_plan_inputs", lambda *args, **kwargs: None)
 
-    def fail(*args: Any, **kwargs: Any) -> RunResult:
+    def fail(*args: Any, **kwargs: Any) -> RunExecutionResult:
         raise RunError("scientific run failed")
 
     monkeypatch.setattr(batch, "execute_run", fail)
@@ -171,7 +171,7 @@ def test_queued_input_is_held_before_its_consumer_starts(
     """Protect all admitted inputs before submitting any worker thread."""
     _workspace(tmp_path)
     specs = tuple(
-        RunSpec.model_construct(run_id=run_id, variant_id="baseline", replicate_id="r1")
+        RunPlan.model_construct(run_id=run_id, variant_id="baseline", replicate_id="r1")
         for run_id in ("01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAW")
     )
     identities = tuple(
@@ -185,12 +185,12 @@ def test_queued_input_is_held_before_its_consumer_starts(
 
     with workflow(tmp_path) as owner:
 
-        def admit(root: Path, spec: RunSpec) -> None:
+        def admit(root: Path, spec: RunPlan) -> None:
             index = specs.index(spec)
             owner.hold(identities[index])
             admitted.append(spec.run_id)
 
-        def consume(root: Path, path: Path, **kwargs: Any) -> RunResult:
+        def consume(root: Path, path: Path, **kwargs: Any) -> RunExecutionResult:
             assert kwargs["_session"] is owner
             assert len(admitted) == 2
             with workflow(root, session=kwargs["_session"]):
@@ -223,7 +223,7 @@ def test_post_stage_metrics_receive_the_actual_output_path(
             documents.fetch(attempt.metric_verification_files[0].stored_at)
         )
     )
-    run = RunSpec.model_validate(
+    run = RunPlan.model_validate(
         parse_yaml_bytes(documents.fetch(record.spec.stored_at))
     )
     experiment = ExperimentSpec.model_validate(
@@ -240,7 +240,9 @@ def test_post_stage_metrics_receive_the_actual_output_path(
         for metric in experiment.metrics
         if metric.metric_id == template.metric_id
     )
-    stage = ComputationSpec.model_construct(metric_ids=(selected.metric_id,), inputs={})
+    stage = ComputationApplication.model_construct(
+        metric_ids=(selected.metric_id,), inputs={}
+    )
     resolved = ComputationResult.model_construct()
     actual = tmp_path / ".viper/workspaces/output.bin"
     actual.parent.mkdir(parents=True)
@@ -319,26 +321,24 @@ def _reference_selection(
         )
     )
     selected = StageArtifactRef(stage_id="train", artifact_name="model")
-    run = RunSpec.model_construct(
+    run = RunPlan.model_construct(
         run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
         experiment_id="example",
         variant_id="baseline",
         benchmark_id="holdout" if benchmarked else None,
         estimator=selected,
     )
-    spec = TrainSpec.model_construct(
+    spec = TrainApplication.model_construct(
         outputs={"model": OutputSpec.model_construct(data_role="training")}
     )
     artifact = ResolvedSingleFileArtifact(relative_path="weights.bin", file=member)
-    stage = ResolvedStageRef(
-        stage_id="train", snapshot=snapshot, resolved_spec=resolved
-    )
+    stage = StageResultRef(stage_id="train", snapshot=snapshot, resolved_spec=resolved)
     attempt = RunAttempt.model_construct(attempt_id=1, resolved_stages=(stage,))
     producer = VerifiedProducerRun(
-        result=ResolvedRun.model_construct(successful_attempt_id=1),
+        result=RunResult.model_construct(successful_attempt_id=1),
         plan=VerifiedRunPlan(
             run=run,
-            reference=ResolvedRunSpecRef.model_construct(),
+            reference=RunPlanRef.model_construct(),
             experiment=ExperimentSpec.model_construct(),
             variant=VariantSpec.model_construct(),
             benchmark=None,
@@ -349,7 +349,7 @@ def _reference_selection(
             "train": ComputationResult.model_construct(artifacts={"model": artifact})
         },
     )
-    run_reference = ResolvedRunRef(
+    run_reference = RunResultRef(
         sha256="c" * 64,
         bytes=20,
         stored_at=LocalFileRef(
@@ -558,7 +558,9 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
     compiled, _ = _compiled_plan(tmp_path)
     store = LocalArtifactStore(tmp_path)
     original = compiled.run.stages[0]
-    spec = TrainSpec.model_validate(parse_yaml_bytes(compiled.files[original.spec]))
+    spec = TrainApplication.model_validate(
+        parse_yaml_bytes(compiled.files[original.spec])
+    )
     other = b"def fit(context):\n    return None\n"
     changed_spec = spec.model_copy(
         update={
@@ -587,10 +589,8 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
     files[original.spec] = changed_raw
     files[compiled.run_path] = serialize_document(changed_run)
     references = {ref.stored_at.path: ref for ref in store.resolved_files(files)}
-    terminal = ResolvedRun.model_construct(
-        spec=ResolvedRunSpecRef.model_validate(
-            references[compiled.run_path].model_dump()
-        )
+    terminal = RunResult.model_construct(
+        spec=RunPlanRef.model_validate(references[compiled.run_path].model_dump())
     )
     if cache_unrelated_bytes:
         store.resolved_files({"unrelated/source.py": other})

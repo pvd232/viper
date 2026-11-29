@@ -27,7 +27,7 @@ from viper.knowledge import (
     JournalSource,
     knowledge,
 )
-from viper.references import ResolvedRunRef
+from viper.references import RunResultRef
 from viper.serialization import document_digest
 from viper.storage import (
     LocalArtifactStore,
@@ -153,7 +153,7 @@ def test_optout_does_not_read_journal_or_invoke_encoder(tmp_path: Path) -> None:
     """Disable the entire capture path before resolving experiment files."""
     (tmp_path / "viper.toml").write_text("[journals]\nenabled = false\n")
     result = journals.publish_completed_journal(
-        tmp_path, cast(ResolvedRunRef, None), cast(VerifiedRunResult, None)
+        tmp_path, cast(RunResultRef, None), cast(VerifiedRunResult, None)
     )
     assert result == JournalPublicationResult(skipped=True)
     assert not (tmp_path / ".viper").exists()
@@ -169,7 +169,7 @@ def test_absent_journal_does_not_invoke_encoder(tmp_path: Path) -> None:
         ),
     )
     result = journals.publish_completed_journal(
-        tmp_path, cast(ResolvedRunRef, None), verified
+        tmp_path, cast(RunResultRef, None), verified
     )
     assert result.skipped
     assert not (tmp_path / ".viper").exists()
@@ -189,7 +189,7 @@ def test_capture_failure_warns_without_changing_saved_run(
         VerifiedRunResult,
         SimpleNamespace(plan=SimpleNamespace(run=SimpleNamespace(run_id="saved-run"))),
     )
-    journals.capture_completed_journal(Path.cwd(), cast(ResolvedRunRef, None), verified)
+    journals.capture_completed_journal(Path.cwd(), cast(RunResultRef, None), verified)
     assert "saved-run is saved; journal publication failed" in caplog.text
     assert "without repeating model inference" in caplog.text
 

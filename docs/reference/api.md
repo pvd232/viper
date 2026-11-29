@@ -45,7 +45,7 @@ omitting an ambiguous selection raises `ValueError`.
 
 `viper.authoring.plan()` returns an immutable `RunPlanDraft`. `viper.execution.run()`
 compiles a draft into protocol files, executes the selected stages, checks the
-completed run, and returns `RunResult`. Read `.status` and `.path` directly;
+completed run, and returns `RunExecutionResult`. Read `.status` and `.path` directly;
 `.record` contains the saved run record and `.reference` identifies its
 immutable bytes. See [execution results](../how-to/execution.md).
 
@@ -107,7 +107,7 @@ contain their parallelism. Both types are defined in
 
 The returned draft stores the selected mode in `execution_policy` and concrete
 settings in `reproducibility`. Expansion resolves defaults once for the batch.
-Saved `RunSpec` records require both fields. The verifier checks that the
+Saved `RunPlan` records require both fields. The verifier checks that the
 selected policy agrees with the saved settings and the worker observations.
 
 ## Named declarations
@@ -134,16 +134,18 @@ match that cell; omitted cells and duplicate variant IDs are rejected.
 | --- | --- | --- |
 | `Config` | Values consumed by a stage, metric, or HTTP implementation. | `TrainConfig` |
 | `Draft` | A Python declaration that may contain callables and references to other drafts. | `StageDraft` |
-| `Spec` | A serializable declaration of requested work. | `TrainSpec` |
-| `Resolved` | A record containing identities or observations obtained during execution or retrieval. | `ResolvedRun` |
+| `Application` | A frozen stage request with concrete configuration, inputs and outputs. | `TrainApplication` |
+| `Spec` | A specification of requirements or contracts. | `EnvSpec`, `OutputSpec` |
+| `Plan` | A frozen graph of planned applications and requirements. | `RunPlan` |
+| `Resolved` | An identity or observation obtained during execution or retrieval. | `ResolvedFileRef` |
 | `Ref` | A reference to another object or file. | `GitFileRef` |
 | `Context` | Values and paths supplied to a running function. | `StageContext`, `MetricContext` |
 | `Receipt` | A stored record of an operation. | `StageInvocationReceipt` |
-| `Result` | Values returned by an operation. Execution wrappers also expose local paths. | `RunResult` |
+| `Result` | The outcome of an operation. Execution wrappers additionally expose local paths. | `RunResult`, `RunExecutionResult` |
 
 `RunPlanDraft` is immutable despite its suffix: `plan()` copies and freezes its
 contents. It remains a draft until it is compiled into stored protocol files. In
-`viper.stages`, `Spec` selects the concrete stage specification and
+`viper.stages`, `StageApplicationUnion` selects the concrete stage application and
 `StageResultUnion` selects `DownloadResult` or `ComputationResult`.
 A stage result references its exact frozen specification through `application`
 (a `ResolvedFileRef`) and records the artifacts and execution evidence.
@@ -322,7 +324,7 @@ New native cloud-managed runs use direct queued publication.
 and `limits=TransferLimits(...)`. Both types are defined in `viper.storage`.
 The policy's `hosts` tuple names the additional repositories. The limits supply
 `staging_bytes`, `cache_bytes`, and `connections`. This form accepts one source
-run or a tuple of source runs and returns a tuple of additional `ResolvedRunRef`
+run or a tuple of source runs and returns a tuple of additional `RunResultRef`
 objects, ordered by host and then by source run, preserving each original byte
 count and SHA-256. Both forms use the same exact snapshot publisher and portable
 receipt. `required_files` names exact files that discovery must reach. `trusted_source_repositories` permits additional
@@ -433,7 +435,7 @@ Use the CLI to list installed operations and inspect a schema:
 
 ```bash
 viper --json capabilities
-viper --json schema RunSpec
+viper --json schema RunPlan
 ```
 
 See the [CLI reference](cli.md) for command groups and the [formal

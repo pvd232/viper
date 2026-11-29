@@ -30,7 +30,7 @@ from ._verified_cache import VerifiedObjectCache
 from .artifacts import StageArtifactRef
 from .cloud import ViperCloud
 from .evidence import VerificationError
-from .execution.results import RunResult
+from .execution.results import RunExecutionResult
 from .huggingface import HuggingFaceProvider
 from .ids import RunId
 from .references import (
@@ -40,13 +40,13 @@ from .references import (
     HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedRunRef,
+    RunResultRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
 )
 from .repository import PathError, resolve_path
-from .runs import ResolvedRun, RunAttempt
+from .runs import RunAttempt, RunResult
 from .serialization import document_digest, parse_yaml_bytes, write_synchronized
 from .storage import LocalArtifactStore, load_storage_settings
 from .workspace import RunWorkspaceLock, WorkspaceError
@@ -385,7 +385,7 @@ def _ensure_backing(storage: LocalArtifactStore, reference: ResolvedFileRef) -> 
 
 def evict_cloud_backed_run_files(
     repository_root: Path,
-    run: RunResult | ResolvedRunRef,
+    run: RunExecutionResult | RunResultRef,
 ) -> RunFileEviction:
     """Remove a successful run's eligible managed copies after cloud verification.
 
@@ -396,14 +396,16 @@ def evict_cloud_backed_run_files(
     """
     storage = LocalArtifactStore(repository_root)
     root = storage.repository_root
-    reference = run.reference if isinstance(run, RunResult) else run
+    reference = run.reference if isinstance(run, RunExecutionResult) else run
     if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
         raise RunFileEvictionError("terminal run is not stored in Viper Cloud")
     terminal = storage.read(reference)
     _ensure_backing(storage, reference)
-    record = ResolvedRun.model_validate(parse_yaml_bytes(terminal))
-    if isinstance(run, RunResult) and run.record != record:
-        raise RunFileEvictionError("RunResult differs from its terminal record")
+    record = RunResult.model_validate(parse_yaml_bytes(terminal))
+    if isinstance(run, RunExecutionResult) and run.record != record:
+        raise RunFileEvictionError(
+            "RunExecutionResult differs from its terminal record"
+        )
     if record.status != "succeeded" or record.successful_attempt_id is None:
         raise RunFileEvictionError("only a successful terminal run may be evicted")
     parts = reference.stored_at.path.split("/")

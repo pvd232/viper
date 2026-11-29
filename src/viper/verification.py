@@ -31,8 +31,8 @@ from ._verification.metrics import (
 from ._verification.paths import resolved_stage_spec_path, run_root
 from ._verification.plan import verify_run_plan, verify_run_spec
 from ._verification.storage import (
+    APPLICATION_ADAPTER,
     RESULT_ADAPTER,
-    SPEC_ADAPTER,
     RecordResolver,
     artifact_revision_identity,
     load_verified_artifact,
@@ -82,9 +82,9 @@ from .outputs import OutputSpec
 from .references import (
     FileIdentity,
     ResolvedFileRef,
-    ResolvedRunRef,
-    ResolvedStageRef,
+    RunResultRef,
     SnapshotFileRef,
+    StageResultRef,
     storage_file,
 )
 from .reuse import (
@@ -96,17 +96,17 @@ from .reuse import (
     build_stage_reuse_key,
     verified_input_identity,
 )
-from .runs import ResolvedAttemptRef, ResolvedRun, RunAttempt, RunSpec
+from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from .serialization import document_digest, parse_yaml_bytes
 from .stages import (
+    ComputationApplication,
     ComputationResult,
-    ComputationSpec,
+    DownloadApplication,
     DownloadResult,
-    DownloadSpec,
-    EvalSpec,
+    EvalApplication,
+    StageApplication,
     StageResult,
-    StageSpec,
-    TrainSpec,
+    TrainApplication,
 )
 
 __all__ = [
@@ -158,9 +158,9 @@ class _ProofWalk(Generic[_Key, _Proof]):
 class _StageContext:
     """Access exact stage records within one selected attempt, on demand."""
 
-    run: RunSpec
+    run: RunPlan
     attempt_id: int
-    stage: Callable[[StageId], tuple[ResolvedStageRef, StageSpec, StageResult]]
+    stage: Callable[[StageId], tuple[StageResultRef, StageApplication, StageResult]]
 
 
 def _roots(
@@ -182,13 +182,13 @@ def _roots(
 
 def verify_download_source_closure(
     stage_id: StageId,
-    stage: ComputationSpec,
+    stage: ComputationApplication,
     *,
-    run: RunSpec,
+    run: RunPlan,
     attempt_id: int,
     resolved_inputs: Mapping[InputName, ResolvedInputRef],
-    stage_specs: Mapping[StageId, StageSpec],
-    completed_stages: Mapping[StageId, ResolvedStageRef],
+    stage_specs: Mapping[StageId, StageApplication],
+    completed_stages: Mapping[StageId, StageResultRef],
     completed_results: Mapping[StageId, StageResult],
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
@@ -211,13 +211,13 @@ def verify_download_source_closure(
 
 def _verify_download_source_closure(
     stage_id: StageId,
-    stage: ComputationSpec,
+    stage: ComputationApplication,
     *,
-    run: RunSpec,
+    run: RunPlan,
     attempt_id: int,
     resolved_inputs: Mapping[InputName, ResolvedInputRef],
-    stage_specs: Mapping[StageId, StageSpec],
-    completed_stages: Mapping[StageId, ResolvedStageRef],
+    stage_specs: Mapping[StageId, StageApplication],
+    completed_stages: Mapping[StageId, StageResultRef],
     completed_results: Mapping[StageId, StageResult],
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
@@ -231,20 +231,20 @@ def _verify_download_source_closure(
     if set(resolved_inputs) != set(stage.inputs):
         raise VerificationError("download source closure inputs differ from the stage")
 
-    contexts: dict[tuple[ResolvedRunRef, ResolvedAttemptRef], _StageContext] = {}
+    contexts: dict[tuple[RunResultRef, ResolvedAttemptRef], _StageContext] = {}
     proof = _ProofWalk[
-        tuple[str, int, ResolvedStageRef, str], tuple[VerifiedDownloadSource, ...]
+        tuple[str, int, StageResultRef, str], tuple[VerifiedDownloadSource, ...]
     ]("download source graph contains a cycle")
     nodes: dict[str, DownloadSourceNode] = {}
     edges: dict[tuple[str, str, str], DownloadSourceEdge] = {}
 
     def stage_node(
-        selected_run: RunSpec,
+        selected_run: RunPlan,
         selected_attempt: int,
         selected_stage: StageId,
         direction: str,
         name: str,
-        receipt: ResolvedStageRef | None = None,
+        receipt: StageResultRef | None = None,
     ) -> str:
         receipt_id = "current" if receipt is None else receipt.resolved_spec.sha256
         node_id = (
@@ -273,7 +273,7 @@ def _verify_download_source_closure(
         )
 
     def selected_context(
-        reference: ResolvedRunRef,
+        reference: RunResultRef,
         selected_stage_id: StageId,
         *,
         attempt_reference: ResolvedAttemptRef | None = None,
@@ -281,7 +281,7 @@ def _verify_download_source_closure(
         """Resolve only the selected attempt; its stages are loaded on demand."""
         result = records.resolve(
             reference,
-            ResolvedRun.model_validate,
+            RunResult.model_validate,
             "download source run receipt is invalid",
         )
         selected_run = verify_run_spec(result, fetcher=fetcher, records=records)
@@ -332,7 +332,7 @@ def _verify_download_source_closure(
             @cache
             def stage_at(
                 stage_id: StageId,
-            ) -> tuple[ResolvedStageRef, StageSpec, StageResult]:
+            ) -> tuple[StageResultRef, StageApplication, StageResult]:
                 """Load and check a reached result against its frozen application."""
                 if stage_id not in planned or stage_id not in completed:
                     raise VerificationError("download source producer is unavailable")
@@ -346,7 +346,7 @@ def _verify_download_source_closure(
                 application = planned[stage_id].resolve(result.spec.stored_at)
                 spec = records.resolve(
                     application,
-                    SPEC_ADAPTER.validate_python,
+                    APPLICATION_ADAPTER.validate_python,
                     "download source stage spec is invalid",
                 )
                 resolved = records.resolve(
@@ -362,7 +362,7 @@ def _verify_download_source_closure(
 
     def current_stage(
         stage_id: StageId,
-    ) -> tuple[ResolvedStageRef, StageSpec, StageResult]:
+    ) -> tuple[StageResultRef, StageApplication, StageResult]:
         """Select an already available occurrence from the consuming attempt."""
         if (
             stage_id not in completed_stages
@@ -388,7 +388,7 @@ def _verify_download_source_closure(
             """Establish the Download roots of this selected output."""
             bind_producer(reference, spec, result, selected_output)
             if isinstance(result, DownloadResult):
-                if not isinstance(spec, DownloadSpec):
+                if not isinstance(spec, DownloadApplication):
                     raise VerificationError(
                         "download result differs from its application"
                     )
@@ -419,7 +419,7 @@ def _verify_download_source_closure(
                     ),
                 )
             if not isinstance(result, ComputationResult) or not isinstance(
-                spec, ComputationSpec
+                spec, ComputationApplication
             ):
                 raise VerificationError("download source producer is not traversable")
             output_node = stage_node(
@@ -644,7 +644,7 @@ def _rebuilt_reuse_key(
 ) -> StageReuseKey:
     """Rebuild one stage key from its verified plan values and input files."""
     stage = plan.stages.get(stage_id)
-    if not isinstance(stage, ComputationSpec):
+    if not isinstance(stage, ComputationApplication):
         raise VerificationError("stage reuse requires an internal stage")
     metrics = {metric.metric_id: metric for metric in plan.experiment.metrics}
     try:
@@ -666,11 +666,11 @@ def _rebuilt_reuse_key(
 def verify_stage_reuse(
     receipt: StageReuseReceipt,
     *,
-    source_reference: ResolvedRunRef,
+    source_reference: RunResultRef,
     source: VerifiedRunResult,
     source_inputs: Sequence[ReuseInputIdentity],
     target_plan: VerifiedRunPlan,
-    target_stage: ResolvedStageRef,
+    target_stage: StageResultRef,
     target_result: StageResult,
     target_inputs: Sequence[ReuseInputIdentity],
 ) -> StageReuseReceipt:
@@ -849,12 +849,12 @@ def _input_identities(
 
 def _verify_reused_stages(
     *,
-    result: ResolvedRun,
+    result: RunResult,
     plan: VerifiedRunPlan,
     attempts: tuple[RunAttempt, ...],
     stages: Mapping[int, Mapping[StageId, StageResult]],
     inputs: Mapping[int, Mapping[StageId, Mapping[InputName, VerifiedInput]]],
-    verify_source: Callable[[ResolvedRunRef], VerifiedRunResult],
+    verify_source: Callable[[RunResultRef], VerifiedRunResult],
     records: RecordResolver,
 ) -> dict[int, dict[StageId, StageReuseReceipt]]:
     """Follow and verify every reuse receipt in every recorded attempt."""
@@ -911,33 +911,33 @@ def _verify_reused_stages(
 
 
 def verify_run_result(
-    resolved_run: ResolvedRun,
+    resolved_run: RunResult,
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
 ) -> VerifiedRunResult:
-    """Verify a terminal run from its RunSpec through every completed attempt."""
+    """Verify a terminal run from its RunPlan through every completed attempt."""
     records = RecordResolver(fetcher)
     verify_upstream = _producer_walk(policy=policy, records=records)
-    proofs = _ProofWalk[ResolvedRunRef, VerifiedRunResult](
+    proofs = _ProofWalk[RunResultRef, VerifiedRunResult](
         "stage reuse sources form a cycle"
     )
 
-    def visit(reference: ResolvedRunRef) -> VerifiedRunResult:
+    def visit(reference: RunResultRef) -> VerifiedRunResult:
         """Recursively establish the full scientific proof for a reused source."""
         return proofs.walk(
             reference,
             lambda: verify(
                 records.resolve(
                     reference,
-                    ResolvedRun.model_validate,
+                    RunResult.model_validate,
                     "stage reuse source run is invalid",
                 )
             ),
             cycle_key=reference.sha256,
         )
 
-    def verify(result: ResolvedRun) -> VerifiedRunResult:
+    def verify(result: RunResult) -> VerifiedRunResult:
         """Apply the full proof obligations to one run in this session."""
         return _verify_run_result(
             result,
@@ -980,10 +980,10 @@ def verify_pointer_run(
     """Load and verify the completed run selected by one artifact pointer."""
     resolved_run_raw = read_resolved_file(pointer.run, fetcher=fetcher)
     try:
-        resolved_run = ResolvedRun.model_validate(parse_yaml_bytes(resolved_run_raw))
+        resolved_run = RunResult.model_validate(parse_yaml_bytes(resolved_run_raw))
     except (yaml.YAMLError, ValueError) as exc:
         raise VerificationError(
-            "artifact pointer run is not a valid ResolvedRun document"
+            "artifact pointer run is not a valid RunResult document"
         ) from exc
 
     return verify_run_result(resolved_run, policy=policy, fetcher=fetcher)
@@ -995,7 +995,7 @@ class _VerifiedProducerCache(Protocol):
 
     def read_verified_producer(
         self,
-        reference: ResolvedRunRef,
+        reference: RunResultRef,
         policy: VerificationPolicy,
     ) -> VerifiedProducerRun | None:
         """Return cached producer evidence when available."""
@@ -1003,7 +1003,7 @@ class _VerifiedProducerCache(Protocol):
 
     def remember_verified_producer(
         self,
-        reference: ResolvedRunRef,
+        reference: RunResultRef,
         policy: VerificationPolicy,
         producer: VerifiedProducerRun,
     ) -> None:
@@ -1036,7 +1036,7 @@ def _producer_walk(
 ) -> Callable[[ArtifactPointer], VerifiedProducerRun]:
     """Construct a recursive structural proof in the same record-resolution scope."""
     cache = _verified_producer_cache(records.fetcher)
-    proofs = _ProofWalk[ResolvedRunRef, VerifiedProducerRun](
+    proofs = _ProofWalk[RunResultRef, VerifiedProducerRun](
         "cycle in stored producer relationships"
     )
 
@@ -1077,8 +1077,8 @@ def _verify_pointer_producer_structure(
     records = records or RecordResolver(fetcher)
     resolved_run = records.resolve(
         pointer.run,
-        ResolvedRun.model_validate,
-        "artifact pointer run is not a valid ResolvedRun document",
+        RunResult.model_validate,
+        "artifact pointer run is not a valid RunResult document",
     )
     plan = verify_run_plan(resolved_run, fetcher=fetcher, records=records)
     attempts = verify_run_attempt_references(
@@ -1159,8 +1159,8 @@ def _verify_benchmark_plan_pointers(
 
 
 def bind_producer(
-    producer: ResolvedStageRef,
-    spec: StageSpec,
+    producer: StageResultRef,
+    spec: StageApplication,
     result: StageResult,
     name: OutputName,
     *,
@@ -1187,7 +1187,7 @@ def _select_artifact_occurrence(
     *,
     binding: ResolvedProducerInputRef | None = None,
     expected_data_role: DataRole | None = None,
-) -> tuple[RunAttempt, ResolvedStageRef, StageResult, OutputSpec, ResolvedArtifact]:
+) -> tuple[RunAttempt, StageResultRef, StageResult, OutputSpec, ResolvedArtifact]:
     """Select the exact occurrence without loading payload or benchmark evidence."""
     expected_run_path = f"{run_root(verified_run.plan.run)}/resolved.yaml"
     if pointer.run.stored_at.path != expected_run_path:
@@ -1248,7 +1248,7 @@ def select_artifact_in_run(
     fetcher: StorageFetcher | None,
     binding: ResolvedProducerInputRef | None = None,
     expected_data_role: DataRole | None = None,
-) -> tuple[RunAttempt, ResolvedStageRef, StageResult, OutputSpec, ResolvedArtifact]:
+) -> tuple[RunAttempt, StageResultRef, StageResult, OutputSpec, ResolvedArtifact]:
     """Check the producer and benchmark selection without reading artifact payloads."""
     selected = _select_artifact_occurrence(
         pointer, verified_run, binding=binding, expected_data_role=expected_data_role
@@ -1323,7 +1323,7 @@ def verify_producer_artifact(
     materialization_path: RelPath | None,
     fetcher: StorageFetcher | None,
     binding: ResolvedProducerInputRef | None = None,
-) -> tuple[ResolvedStageRef, VerifiedArtifact]:
+) -> tuple[StageResultRef, VerifiedArtifact]:
     """Verify one selection and return its exact producing occurrence."""
     producer_attempt, producer_stage, producer_spec, declaration, artifact = (
         select_artifact_in_run(
@@ -1343,7 +1343,7 @@ def verify_producer_artifact(
     )
     if isinstance(producer_spec, DownloadResult):
         stage = verified_run.plan.stages[pointer.artifact.stage_id]
-        assert isinstance(stage, DownloadSpec)
+        assert isinstance(stage, DownloadApplication)
         verify_download_retrieval(
             producer_attempt,
             verified_run.plan.run,
@@ -1369,11 +1369,11 @@ def verify_producer_artifact(
 
 def verify_stored_input_selections(
     stage_id: StageId,
-    stage_spec: ComputationSpec,
+    stage_spec: ComputationApplication,
     pointers: Mapping[InputName, ArtifactPointer],
 ) -> None:
     """Verify relationships among stored pointers consumed by one stage."""
-    if isinstance(stage_spec, TrainSpec):
+    if isinstance(stage_spec, TrainApplication):
         model_input = stage_spec.inputs.get(keys.Train.MODEL)
         state_input = stage_spec.inputs.get(keys.Train.RESUME_STATE)
         if isinstance(model_input, StoredInputRef) and isinstance(
@@ -1403,7 +1403,7 @@ def verify_stored_input_selections(
                     "select resume_state"
                 )
 
-    if isinstance(stage_spec, EvalSpec):
+    if isinstance(stage_spec, EvalApplication):
         model_input = stage_spec.inputs[keys.Eval.MODEL]
         if isinstance(model_input, StoredInputRef):
             model_pointer = pointers[keys.Eval.MODEL]
@@ -1432,7 +1432,7 @@ def _read_stored_pointer(
 
 
 def _dependencies(
-    stage: ComputationSpec,
+    stage: ComputationApplication,
     result: ComputationResult,
     *,
     kind: Literal["future", "stored"] | None = None,
@@ -1456,9 +1456,9 @@ def _dependencies(
 
 def _verify_producer_inputs(
     resolved_stages: Mapping[StageId, StageResult],
-    stage_specs: Mapping[StageId, StageSpec],
+    stage_specs: Mapping[StageId, StageApplication],
     *,
-    run: RunSpec | None = None,
+    run: RunPlan | None = None,
     attempt: RunAttempt | None = None,
     policy: VerificationPolicy | None = None,
     fetcher: StorageFetcher | None = None,
@@ -1484,7 +1484,7 @@ def _verify_producer_inputs(
         if not isinstance(result, ComputationResult):
             continue
         stage = stage_specs[stage_id]
-        assert isinstance(stage, ComputationSpec)
+        assert isinstance(stage, ComputationApplication)
         inputs: dict[InputName, VerifiedInput] = {}
         pointers: dict[InputName, ArtifactPointer] = {}
         for name, declared, binding in _dependencies(stage, result, kind=kind):
@@ -1557,7 +1557,7 @@ def _verify_producer_inputs(
 
 def verify_stored_inputs(
     resolved_stages: Mapping[StageId, StageResult],
-    stage_specs: Mapping[StageId, StageSpec],
+    stage_specs: Mapping[StageId, StageApplication],
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
@@ -1570,9 +1570,9 @@ def verify_stored_inputs(
 
 def verify_attempt_future_inputs(
     attempt: RunAttempt,
-    run: RunSpec,
+    run: RunPlan,
     resolved_stages: Mapping[StageId, StageResult],
-    stage_specs: Mapping[StageId, StageSpec],
+    stage_specs: Mapping[StageId, StageApplication],
     *,
     fetcher: StorageFetcher | None = None,
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
@@ -1596,10 +1596,10 @@ def verify_benchmark_result(
     """Verify benchmark parity and metric criteria across two executions."""
     run_raw = read_resolved_file(result.run, fetcher=fetcher)
     try:
-        resolved_run = ResolvedRun.model_validate(parse_yaml_bytes(run_raw))
+        resolved_run = RunResult.model_validate(parse_yaml_bytes(run_raw))
     except (yaml.YAMLError, ValueError) as exc:
         raise VerificationError(
-            "benchmark result does not reference a valid ResolvedRun"
+            "benchmark result does not reference a valid RunResult"
         ) from exc
 
     verified_run = verify_run_result(resolved_run, policy=policy, fetcher=fetcher)
@@ -1784,7 +1784,7 @@ def verify_benchmark_evidence(
     eval_stage_ids = [
         stage_id
         for stage_id, stage in verified_run.plan.stages.items()
-        if isinstance(stage, EvalSpec)
+        if isinstance(stage, EvalApplication)
     ]
     if len(eval_stage_ids) != 1:
         raise VerificationError("benchmark verification requires one eval stage")
@@ -1906,11 +1906,11 @@ def verify_benchmark_evidence(
 
 
 def _verify_run_result(
-    resolved_run: ResolvedRun,
+    resolved_run: RunResult,
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
-    verify_source: Callable[[ResolvedRunRef], VerifiedRunResult],
+    verify_source: Callable[[RunResultRef], VerifiedRunResult],
     verify_upstream: Callable[[ArtifactPointer], VerifiedProducerRun],
     records: RecordResolver,
 ) -> VerifiedRunResult:
@@ -2002,7 +2002,7 @@ def _verify_run_result(
             if not isinstance(resolved_stage, ComputationResult):
                 continue
             stage = plan.stages[stage_id]
-            assert isinstance(stage, ComputationSpec)
+            assert isinstance(stage, ComputationApplication)
             verified_external = verify_external_inputs(
                 attempt,
                 plan.run,
@@ -2019,7 +2019,7 @@ def _verify_run_result(
             stage = plan.stages[stage_id]
             if (
                 not isinstance(resolved_stage, ComputationResult)
-                or not isinstance(stage, ComputationSpec)
+                or not isinstance(stage, ComputationApplication)
                 or stage.input_roots != "download"
             ):
                 continue

@@ -32,14 +32,14 @@ from ..metrics import (
 )
 from ..references import (
     ResolvedFileRef,
-    ResolvedStageRef,
     SnapshotFileRef,
+    StageResultRef,
     resolve_snapshot_file_ref,
 )
-from ..runs import RunSpec
+from ..runs import RunPlan
 from ..runtime import process_environment, select_cuda_device
 from ..serialization import serialize_document, write_synchronized
-from ..stages import ComputationResult, ComputationSpec, StageSpec
+from ..stages import ComputationApplication, ComputationResult, StageApplication
 from .errors import RunError
 
 
@@ -54,10 +54,10 @@ class MetricWorkerContext(BaseModel):
 
     schema_version: Literal[1] = 1
     repository_root: Path
-    run: RunSpec
+    run: RunPlan
     attempt_id: int = Field(ge=1)
     stage_id: StageId
-    stage: StageSpec
+    stage: StageApplication
     metric: MetricSpec
     purpose: Literal["measurement", "verification"]
     input_paths: dict[InputName, Path]
@@ -87,9 +87,9 @@ class MetricProcessResult:
 
 def execute_metric_process(
     repository_root: Path,
-    run: RunSpec,
+    run: RunPlan,
     stage_id: StageId,
-    stage: StageSpec,
+    stage: StageApplication,
     metric: MetricSpec,
     *,
     attempt_id: int = 1,
@@ -191,7 +191,7 @@ def execute_metric_process(
     )
 
 
-def _artifact_paths(root: Path, stage: StageSpec) -> dict[str, Path]:
+def _artifact_paths(root: Path, stage: StageApplication) -> dict[str, Path]:
     """Return the materialized path of each artifact declared by one stage."""
     return {name: root / output.path for name, output in stage.outputs.items()}
 
@@ -205,7 +205,7 @@ def _artifact_files(artifact: ResolvedArtifact) -> tuple[SnapshotFileRef, ...]:
 
 def _resolve_metric_dependencies(
     resolved_stage: ComputationResult,
-    current_stage: ResolvedStageRef,
+    current_stage: StageResultRef,
     metric: MetricSpec,
     producer_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
 ) -> tuple[ResolvedMetricDependency, ...]:
@@ -243,11 +243,11 @@ def _resolve_metric_dependencies(
 
 def run_after_stage_metrics(
     root: Path,
-    run: RunSpec,
+    run: RunPlan,
     stage_id: StageId,
-    stage: ComputationSpec,
+    stage: ComputationApplication,
     resolved_stage: ComputationResult,
-    current_stage: ResolvedStageRef,
+    current_stage: StageResultRef,
     producer_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
     experiment: ExperimentSpec,
     input_paths: Mapping[str, Path],

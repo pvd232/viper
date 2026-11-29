@@ -48,21 +48,21 @@ from ..references import (
     LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedStageRef,
     SnapshotFileRef,
+    StageResultRef,
     StageResultSnapshotRef,
     StorageModel,
     ViperCloudFileRef,
     ViperCloudStageResultSnapshotRef,
     resolve_snapshot_file_ref,
 )
-from ..runs import ResolvedAttemptRef, ResolvedRun, RunAttempt, RunSpec
+from ..runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes
-from ..stages import Spec, StageResultUnion
+from ..stages import StageApplicationUnion, StageResultUnion
 from ..storage import LocalStoreError, local_artifact_store, viper_cloud
 from .paths import run_root
 
-SPEC_ADAPTER = TypeAdapter(Spec)
+APPLICATION_ADAPTER = TypeAdapter(StageApplicationUnion)
 RESULT_ADAPTER = TypeAdapter(StageResultUnion)
 _Record = TypeVar("_Record")
 
@@ -78,12 +78,12 @@ class RecordResolver:
         """Keep decoded records local to the current verification session."""
         self.fetcher = fetcher
         self._records: dict[
-            tuple[ResolvedFileRef | ResolvedStageRef, object], object
+            tuple[ResolvedFileRef | StageResultRef, object], object
         ] = {}
 
     def resolve(
         self,
-        reference: ResolvedFileRef | ResolvedStageRef,
+        reference: ResolvedFileRef | StageResultRef,
         decode: Callable[[object], _Record],
         error: str,
     ) -> _Record:
@@ -94,7 +94,7 @@ class RecordResolver:
                 read_snapshot_file(
                     reference.snapshot, reference.resolved_spec, fetcher=self.fetcher
                 )
-                if isinstance(reference, ResolvedStageRef)
+                if isinstance(reference, StageResultRef)
                 else read_resolved_file(reference, fetcher=self.fetcher)
             )
             try:
@@ -369,7 +369,7 @@ def read_resolved_file(
 
 def read_attempt_reference(
     reference: ResolvedAttemptRef,
-    run: RunSpec,
+    run: RunPlan,
     *,
     fetcher: StorageFetcher | None = None,
     records: RecordResolver | None = None,
@@ -401,8 +401,8 @@ def read_attempt_reference(
 
 
 def verify_run_attempt_references(
-    resolved_run: ResolvedRun,
-    run: RunSpec,
+    resolved_run: RunResult,
+    run: RunPlan,
     *,
     fetcher: StorageFetcher | None = None,
     records: RecordResolver | None = None,
@@ -557,7 +557,7 @@ def artifact_revision_identity(location: StorageModel) -> tuple[str, ...] | None
 
 
 def snapshot_artifact_files(
-    stage: ResolvedStageRef,
+    stage: StageResultRef,
     artifact: ResolvedArtifact,
     *,
     fetcher: StorageFetcher | None = None,
@@ -599,7 +599,7 @@ def snapshot_artifact_files(
 
 
 def verify_snapshot_artifact(
-    stage: ResolvedStageRef,
+    stage: StageResultRef,
     artifact: ResolvedArtifact,
     *,
     data_role: DataRole,
@@ -647,7 +647,7 @@ def verify_snapshot_artifact(
 
 
 def load_verified_artifact(
-    run: RunSpec,
+    run: RunPlan,
     declaration: OutputSpec,
     artifact_name: ArtifactName,
     artifact: VerifiedArtifact,

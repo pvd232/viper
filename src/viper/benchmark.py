@@ -22,8 +22,8 @@ from .references import (
     ResolvedArtifactPointerRef,
     ResolvedBenchmarkSpecRef,
     ResolvedFileRef,
-    ResolvedRunRef,
-    ResolvedStageRef,
+    RunResultRef,
+    StageResultRef,
 )
 from .runs import ResolvedAttemptRef
 
@@ -41,7 +41,7 @@ class RunArtifactDraft(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: ResolvedRunRef
+    run: RunResultRef
     artifact: StageArtifactRef
     path: RelPath
     data_role: DataRole
@@ -116,8 +116,8 @@ class ArtifactComparisonReceipt(ProtocolModel):
     """Record one candidate-to-confirmation artifact comparison."""
 
     artifact: StageArtifactRef
-    candidate_stage: ResolvedStageRef
-    confirmation_stage: ResolvedStageRef
+    candidate_stage: StageResultRef
+    confirmation_stage: StageResultRef
     candidate_digest: SHA256
     confirmation_digest: SHA256
     passed: bool
@@ -163,7 +163,7 @@ class BenchmarkResult(ProtocolModel):
 
     schema_version: Literal[1] = 1
     benchmark: ResolvedBenchmarkSpecRef
-    run: ResolvedRunRef
+    run: RunResultRef
     confirmation: ResolvedAttemptRef
     artifacts: tuple[ArtifactComparisonReceipt, ...] = Field(min_length=2)
     metrics: tuple[BenchmarkMetricResult, ...] = Field(min_length=1)

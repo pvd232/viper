@@ -65,14 +65,14 @@ from .references import (
     LocalFileRef,
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    ResolvedRunRef,
+    RunResultRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
 )
 from .reuse import StageReuseCandidate, StageReuseKey, stage_reuse_key_sha256
 from .runs import RunAttempt
 from .serialization import document_digest, parse_yaml_bytes, serialize_document
-from .stages import ComputationSpec, DownloadSpec
+from .stages import ComputationApplication, DownloadApplication
 from .storage import local_artifact_store
 
 CatalogRunStatus = Literal["succeeded", "failed", "cancelled"]
@@ -87,7 +87,7 @@ class CatalogRun(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: ResolvedRunRef
+    run: RunResultRef
     run_id: RunId
     experiment_id: ExperimentId
     variant_id: VariantId
@@ -115,7 +115,7 @@ class CatalogArtifact(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: ResolvedRunRef
+    run: RunResultRef
     run_id: RunId
     stage_id: StageId
     artifact_name: ArtifactName
@@ -129,7 +129,7 @@ class CatalogMeasurement(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: ResolvedRunRef
+    run: RunResultRef
     measurement: ResolvedFileRef
     run_id: RunId
     stage_id: StageId
@@ -147,7 +147,7 @@ class CatalogBenchmark(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     result: ResolvedBenchmarkResultRef
-    run: ResolvedRunRef
+    run: RunResultRef
     benchmark_id: BenchmarkId
     status: CatalogBenchmarkStatus
     metrics: tuple[BenchmarkMetricResult, ...] = Field(min_length=1)
@@ -158,7 +158,7 @@ class CatalogEdge(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: ResolvedRunRef
+    run: RunResultRef
     source: str
     target: str
     relation: Literal["produces", "selects", "consumes", "reuses"]
@@ -279,7 +279,7 @@ class CatalogRefreshResult(BaseModel):
 class CatalogRunSource:
     """Pair one immutable terminal reference with its verified contents."""
 
-    reference: ResolvedRunRef
+    reference: RunResultRef
     verified: VerifiedRunResult
     reuse_candidates: tuple[StageReuseCandidate, ...] = ()
 
@@ -596,7 +596,7 @@ def _write_run_source(
         for stage_id in source.verified.resolved_stages
         if isinstance(
             stage := source.verified.plan.stages[stage_id],
-            (DownloadSpec, ComputationSpec),
+            (DownloadApplication, ComputationApplication),
         )
     )
     for digest in sorted(set(_digests(inputs))):
@@ -1151,7 +1151,7 @@ class Catalog:
         items, cursor = self._page_values(query, values)
         return BenchmarkPage(items=items, next_cursor=cursor)
 
-    def lineage(self, run: ResolvedRunRef) -> RunLineage:
+    def lineage(self, run: RunResultRef) -> RunLineage:
         """Return the stored lineage graph for one immutable run reference."""
         key = _reference_key(run)
         with closing(sqlite3.connect(self.path)) as connection:

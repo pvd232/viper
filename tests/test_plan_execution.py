@@ -11,7 +11,7 @@ from viper.authoring import RunPlanDraft
 from viper.references import (
     LocalFileRef,
     ResolvedBenchmarkSpecRef,
-    ResolvedRunSpecRef,
+    RunPlanRef,
     storage_file,
 )
 
@@ -66,7 +66,7 @@ def test_source_and_plan_revisions_are_independent(tmp_path: Path) -> None:
     """Keep project code in Git while generated documents use plan storage."""
     compiled, draft = _compiled_plan(tmp_path)
     run_raw = compiled.files[compiled.run_path]
-    plan = ResolvedRunSpecRef(
+    plan = RunPlanRef(
         sha256="b" * 64,
         bytes=len(run_raw),
         stored_at=LocalFileRef(
@@ -83,7 +83,7 @@ def test_source_and_plan_revisions_are_independent(tmp_path: Path) -> None:
 
 def test_plan_documents_share_one_storage_revision() -> None:
     """Address every generated document inside the run's plan revision."""
-    run = ResolvedRunSpecRef(
+    run = RunPlanRef(
         sha256="a" * 64,
         bytes=10,
         stored_at=LocalFileRef(

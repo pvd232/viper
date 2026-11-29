@@ -35,7 +35,7 @@ from viper.knowledge import (
     PrimitiveSpec,
 )
 from viper.mcp import call_tool, get_prompt, prompt_registry, tool_registry
-from viper.references import LocalFileRef, ResolvedFileRef, ResolvedRunRef
+from viper.references import LocalFileRef, ResolvedFileRef, RunResultRef
 from viper.reuse import StageReuseCandidate
 from viper.serialization import document_digest, parse_yaml_bytes
 from viper.storage import (
@@ -60,7 +60,7 @@ def test_documented_mcp_client_uses_the_live_stdio_server(
     monkeypatch.chdir(root)
     exec(compile(program, "documented_mcp_client", "exec"), {"__name__": "__main__"})
     output = capsys.readouterr().out
-    assert "schema: RunSpec" in output
+    assert "schema: RunPlan" in output
     assert "indexed successful runs: 0" in output
     assert "next cursor: None" in output
 
@@ -92,8 +92,8 @@ def test_stdio_discovery_and_calls_use_the_server_workspace(
             assert ("run" in names) == (access == "execute")
             capabilities = await client.call_tool("get_capabilities", {})
             assert set(capabilities.structured_content["operations"]) == names
-            schema = await client.call_tool("get_schema", {"name": "RunSpec"})
-            assert schema.structured_content["json_schema"]["title"] == "RunSpec"
+            schema = await client.call_tool("get_schema", {"name": "RunPlan"})
+            assert schema.structured_content["json_schema"]["title"] == "RunPlan"
             status = await client.call_tool("status", {"path": "attempt.jsonl"})
             assert status.structured_content["state"] == "allocated"
             assert status.structured_content["path"] == str(root / "attempt.jsonl")
@@ -424,7 +424,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
             resolved = Path(result.structured_content["resolved_run"])
             model = artifact_path(
                 root,
-                ResolvedRunRef.model_validate(result.structured_content["reference"]),
+                RunResultRef.model_validate(result.structured_content["reference"]),
                 StageArtifactRef(stage_id="train", artifact_name="model"),
             )
             assert json.loads(model.read_text())["weight"] == pytest.approx(2, abs=1e-5)

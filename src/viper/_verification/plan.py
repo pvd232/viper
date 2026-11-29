@@ -29,22 +29,22 @@ from ..inputs import (
 from ..metrics import is_recomputed_metric
 from ..references import (
     GitFileRef,
-    ResolvedRunSpecRef,
+    RunPlanRef,
     StorageModel,
     storage_file,
 )
-from ..runs import ResolvedRun, RunSpec
+from ..runs import RunPlan, RunResult
 from ..serialization import parse_yaml_bytes
 from ..stages import (
-    BuildSpec,
-    ComputationSpec,
-    DiagnosticSpec,
-    DownloadSpec,
-    EmbedSpec,
-    EvalSpec,
+    BuildApplication,
+    ComputationApplication,
+    DiagnosticApplication,
+    DownloadApplication,
+    EmbedApplication,
+    EvalApplication,
+    StageApplication,
     StageDefinitionError,
-    StageSpec,
-    TrainSpec,
+    TrainApplication,
     verify_stage_implementation_bytes,
 )
 from . import storage
@@ -58,7 +58,7 @@ _DATA_ROLE_RANK: dict[DataRole, int] = {
 }
 
 
-def _source_file(run: RunSpec, path: RelPath) -> GitFileRef:
+def _source_file(run: RunPlan, path: RelPath) -> GitFileRef:
     """Locate a source file in the run's pinned Git commit."""
     return GitFileRef(
         repository=run.source.repository, commit=run.source.commit, path=path
@@ -66,7 +66,7 @@ def _source_file(run: RunSpec, path: RelPath) -> GitFileRef:
 
 
 def _config_type_source(
-    run: RunSpec,
+    run: RunPlan,
     reference: ConfigTypeRef,
     fetcher: StorageFetcher | None,
 ) -> bytes:
@@ -82,7 +82,7 @@ def _config_type_source(
 
 
 def _verify_config_type_reference(
-    run: RunSpec,
+    run: RunPlan,
     reference: ConfigTypeRef,
     *,
     label: str,
@@ -103,8 +103,8 @@ def _verify_config_type_reference(
 
 
 def _verify_http_dependencies(
-    run: RunSpec,
-    spec: DownloadSpec,
+    run: RunPlan,
+    spec: DownloadApplication,
     *,
     fetcher: StorageFetcher | None,
 ) -> None:
@@ -162,16 +162,16 @@ def _verify_http_dependencies(
 
 def _verify_stage_data_roles(
     stage_id: StageId,
-    stage: StageSpec,
-    prior_stages: Mapping[StageId, StageSpec],
+    stage: StageApplication,
+    prior_stages: Mapping[StageId, StageApplication],
 ) -> None:
     """Reject restricted inputs and artifact-role downgrades within a run plan."""
-    if not isinstance(stage, ComputationSpec):
+    if not isinstance(stage, ComputationApplication):
         return
 
     input_roles = _stage_input_roles(stage_id, stage, prior_stages)
 
-    if isinstance(stage, TrainSpec):
+    if isinstance(stage, TrainApplication):
         restricted = {
             name: role
             for name, role in input_roles.items()
@@ -184,7 +184,7 @@ def _verify_stage_data_roles(
                 f"benchmark inputs: {names}"
             )
 
-    if isinstance(stage, EvalSpec):
+    if isinstance(stage, EvalApplication):
         model_role = input_roles[keys.Eval.MODEL]
         if _DATA_ROLE_RANK[model_role] > _DATA_ROLE_RANK["validation"]:
             raise VerificationError(
@@ -226,8 +226,8 @@ def _verify_stage_data_roles(
 
 def _stage_input_roles(
     stage_id: StageId,
-    stage: ComputationSpec,
-    prior_stages: Mapping[StageId, StageSpec],
+    stage: ComputationApplication,
+    prior_stages: Mapping[StageId, StageApplication],
 ) -> dict[InputName, DataRole]:
     """Resolve each internal stage input to its declared data role."""
     input_roles: dict[InputName, DataRole] = {}
@@ -260,16 +260,16 @@ def _stage_input_roles(
 
 
 def verify_run_spec(
-    resolved_run: ResolvedRun,
+    resolved_run: RunResult,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,
-) -> RunSpec:
-    """Retrieve and verify the RunSpec governing a resolved run."""
+) -> RunPlan:
+    """Retrieve and verify the RunPlan governing a resolved run."""
     file_run = (records or storage.RecordResolver(fetcher)).resolve(
         resolved_run.spec,
-        RunSpec.model_validate,
-        "resolved run spec is not a valid RunSpec",
+        RunPlan.model_validate,
+        "resolved run spec is not a valid RunPlan",
     )
 
     expected_path = f"{run_root(file_run)}/spec.yaml"
@@ -289,9 +289,9 @@ def verify_run_spec(
 
 
 def verify_experiment_and_variant(
-    run: RunSpec,
+    run: RunPlan,
     *,
-    plan: ResolvedRunSpecRef | None = None,
+    plan: RunPlanRef | None = None,
     fetcher: StorageFetcher | None = None,
 ) -> tuple[ExperimentSpec, VariantSpec]:
     """Load and verify the experiment and variant selected by a run."""
@@ -406,9 +406,9 @@ def verify_experiment_and_variant(
 
 
 def verify_benchmark_spec(
-    run: RunSpec,
+    run: RunPlan,
     *,
-    plan: ResolvedRunSpecRef | None = None,
+    plan: RunPlanRef | None = None,
     fetcher: StorageFetcher | None = None,
 ) -> BenchmarkSpec | None:
     """Load the benchmark selected by a run, when one is selected."""
@@ -439,11 +439,11 @@ def verify_benchmark_spec(
 
 
 def verify_run_plan_relationships(
-    run: RunSpec,
+    run: RunPlan,
     experiment: ExperimentSpec,
     variant: VariantSpec,
     benchmark: BenchmarkSpec | None,
-    stages: Mapping[StageId, StageSpec],
+    stages: Mapping[StageId, StageApplication],
 ) -> None:
     """Verify plan relationships spanning experiment, variant, and stages."""
 
@@ -463,8 +463,8 @@ def verify_run_plan_relationships(
                 f"env lockfile of stage {stage_id!r}",
             )
 
-    prior_stages: dict[StageId, StageSpec] = {}
-    prior_stages_by_id: dict[StageId, dict[StageId, StageSpec]] = {}
+    prior_stages: dict[StageId, StageApplication] = {}
+    prior_stages_by_id: dict[StageId, dict[StageId, StageApplication]] = {}
     for stage_reference in run.stages:
         stage = stages[stage_reference.stage_id]
         prior_stages_by_id[stage_reference.stage_id] = dict(prior_stages)
@@ -475,7 +475,14 @@ def verify_run_plan_relationships(
         stage_id: stage_config_sha256(stage.kind, stage.config)
         for stage_id, stage in stages.items()
         if isinstance(
-            stage, (BuildSpec, EmbedSpec, DiagnosticSpec, TrainSpec, EvalSpec)
+            stage,
+            (
+                BuildApplication,
+                EmbedApplication,
+                DiagnosticApplication,
+                TrainApplication,
+                EvalApplication,
+            ),
         )
     }
     if set(variant.config_digests) != set(configs):
@@ -492,9 +499,9 @@ def verify_run_plan_relationships(
         or run.estimator.artifact_name not in estimator_stage.outputs
     ):
         raise VerificationError("run estimator must select a declared stage artifact")
-    if isinstance(estimator_stage, DiagnosticSpec):
+    if isinstance(estimator_stage, DiagnosticApplication):
         raise VerificationError("run estimator cannot select a diagnostic stage")
-    if benchmark is not None and not isinstance(estimator_stage, TrainSpec):
+    if benchmark is not None and not isinstance(estimator_stage, TrainApplication):
         raise VerificationError("run estimator must select a training stage")
 
     experiment_metrics = {metric.metric_id: metric for metric in experiment.metrics}
@@ -503,7 +510,9 @@ def verify_run_plan_relationships(
         if undeclared_metrics:
             raise VerificationError(f"stage {stage_id!r} selects undeclared metrics")
 
-    eval_stages = [stage for stage in stages.values() if isinstance(stage, EvalSpec)]
+    eval_stages = [
+        stage for stage in stages.values() if isinstance(stage, EvalApplication)
+    ]
     expected_eval_role: DataRole = "benchmark" if benchmark is not None else "eval"
     for eval in eval_stages:
         dataset_input = eval.inputs[keys.Eval.TEST]
@@ -516,7 +525,7 @@ def verify_run_plan_relationships(
     for stage_id, stage in stages.items():
         input_roles = (
             _stage_input_roles(stage_id, stage, prior_stages_by_id[stage_id])
-            if isinstance(stage, ComputationSpec)
+            if isinstance(stage, ComputationApplication)
             else {}
         )
         for metric_id in stage.metric_ids:
@@ -594,14 +603,14 @@ def verify_run_plan_relationships(
 
 
 def verify_config_type_references(
-    run: RunSpec,
-    stages: Mapping[StageId, StageSpec],
+    run: RunPlan,
+    stages: Mapping[StageId, StageApplication],
     *,
     fetcher: StorageFetcher | None = None,
 ) -> None:
     """Verify each parameterized stage's class against frozen source bytes."""
     for stage_id, stage in stages.items():
-        if not isinstance(stage, ComputationSpec):
+        if not isinstance(stage, ComputationApplication):
             continue
         _verify_config_type_reference(
             run,
@@ -612,14 +621,14 @@ def verify_config_type_references(
 
 
 def verify_stage_plan(
-    run: RunSpec,
-    run_spec_reference: ResolvedRunSpecRef,
+    run: RunPlan,
+    run_spec_reference: RunPlanRef,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,
-) -> dict[StageId, StageSpec]:
+) -> dict[StageId, StageApplication]:
     """Load and verify stage specs from the run-plan snapshot."""
-    loaded_stages: dict[StageId, StageSpec] = {}
+    loaded_stages: dict[StageId, StageApplication] = {}
     records = records or storage.RecordResolver(fetcher)
 
     for stage in run.stages:
@@ -631,7 +640,7 @@ def verify_stage_plan(
         stage_reference = stage.resolve(run_spec_reference.stored_at)
         spec = records.resolve(
             stage_reference,
-            storage.SPEC_ADAPTER.validate_python,
+            storage.APPLICATION_ADAPTER.validate_python,
             f"stage {stage.stage_id!r} file is not a valid stage spec",
         )
 
@@ -648,10 +657,10 @@ def verify_stage_plan(
                         f"{stage.stage_id!r} failed source verification"
                     ) from exc
 
-        if isinstance(spec, DownloadSpec):
+        if isinstance(spec, DownloadApplication):
             _verify_http_dependencies(run, spec, fetcher=fetcher)
 
-        if isinstance(spec, ComputationSpec):
+        if isinstance(spec, ComputationApplication):
             implementation = spec.implementation
             try:
                 retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
@@ -684,7 +693,7 @@ def verify_stage_plan(
                     "is outside the canonical run artifact root"
                 )
 
-        if isinstance(spec, ComputationSpec):
+        if isinstance(spec, ComputationApplication):
             for input_name, input_ref in spec.inputs.items():
                 if isinstance(
                     input_ref, StoredInputRef
@@ -694,7 +703,7 @@ def verify_stage_plan(
                         f"{stage.stage_id!r} is outside inputs"
                     )
 
-        if isinstance(spec, ComputationSpec):
+        if isinstance(spec, ComputationApplication):
             stored_inputs = tuple(
                 input_ref
                 for input_ref in spec.inputs.values()
@@ -768,7 +777,7 @@ def verify_stage_plan(
 
 
 def verify_run_plan(
-    resolved_run: ResolvedRun,
+    resolved_run: RunResult,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,
@@ -812,7 +821,7 @@ def verify_run_plan(
 
 
 def verify_stage_objectives(
-    stages: Mapping[StageId, StageSpec],
+    stages: Mapping[StageId, StageApplication],
     experiment: ExperimentSpec,
 ) -> None:
     """Match every stage objective with one selected metric of an allowed mode."""
@@ -830,9 +839,9 @@ def verify_stage_objectives(
             raise VerificationError(
                 f"objective of stage {stage_id!r} is absent from the experiment"
             )
-        if isinstance(stage, TrainSpec) and is_recomputed_metric(metric):
+        if isinstance(stage, TrainApplication) and is_recomputed_metric(metric):
             raise VerificationError(
                 "training objectives require stage-recorded metrics"
             )
-        if isinstance(stage, EvalSpec) and not is_recomputed_metric(metric):
+        if isinstance(stage, EvalApplication) and not is_recomputed_metric(metric):
             raise VerificationError("evaluation objectives require recomputed metrics")

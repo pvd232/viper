@@ -186,7 +186,7 @@ batch execution with `execution.run_many()`.
 
 ## Read the result
 
-`execution.run()` returns a `RunResult` after verification succeeds:
+`execution.run()` returns a `RunExecutionResult` after verification succeeds:
 
 - `.status` is the run's final status.
 - `.path` is the local path to `resolved.yaml`.

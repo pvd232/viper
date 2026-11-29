@@ -7,7 +7,7 @@ the local knowledge index without dropping runs or reuse candidates.
 
 No journal means no encoder process or model download. Historical notes are
 indexed when a run completes or when you publish its journal explicitly.
-`RunResult.journal_path` remains the separate append-only attempt log.
+`RunExecutionResult.journal_path` remains the separate append-only attempt log.
 
 ## Run the complete example
 

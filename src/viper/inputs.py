@@ -13,8 +13,8 @@ from .ids import InputName, OutputName, RunId, StageId
 from .references import (
     ArtifactPointerRef,
     ResolvedArtifactPointerRef,
-    ResolvedStageRef,
     SnapshotFileRef,
+    StageResultRef,
     StorageModel,
 )
 
@@ -127,7 +127,7 @@ class ResolvedProducerInputRef(ProtocolModel):
     """
 
     kind: Literal["producer"] = "producer"
-    producer: ResolvedStageRef
+    producer: StageResultRef
     name: OutputName
     pointer: ResolvedArtifactPointerRef | None = None
 
@@ -141,7 +141,7 @@ class VerifiedDownloadSource(ProtocolModel):
         description="Attempt that executed the root download stage.",
     )
     stage_id: StageId = Field(description="Download stage that produced the bytes.")
-    stage_receipt: ResolvedStageRef = Field(
+    stage_receipt: StageResultRef = Field(
         description="Exact immutable resolved-stage receipt for the Download root."
     )
     input_name: InputName = Field(

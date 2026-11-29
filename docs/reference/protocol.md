@@ -10,12 +10,12 @@ fields.
 | --- | --- |
 | `ExperimentSpec` | Defines factors, variants, replicates, and metrics. |
 | `VariantSpec` | Selects factor levels and binds each computation stage to its configuration digest. The frozen stage specifications own the configuration values. |
-| `RunSpec` | Selects one variant and replicate, the source revision, runtime, reproducibility settings, estimator, optional benchmark, and ordered stages. |
-| `Spec` | Declares one stage's function, config, inputs, outputs, metrics, objective, runtime override, reuse policy, file-access mode, and input-root policy. |
-| `StageResult` | Records the artifacts of one completed stage and an immutable `application` reference to its frozen `StageSpec`. `DownloadResult` retains retrieval evidence; `ComputationResult` retains execution or reuse evidence and resolved inputs. |
+| `RunPlan` | Selects one variant and replicate, the source revision, runtime, reproducibility settings, estimator, optional benchmark, and ordered stages. |
+| `StageApplication` | Declares one stage's function, config, inputs, outputs, metrics, objective, runtime override, reuse policy, file-access mode, and input-root policy. |
+| `StageResult` | Records the artifacts of one completed stage and an immutable `application` reference to its frozen `StageApplication`. `DownloadResult` retains retrieval evidence; `ComputationResult` retains execution or reuse evidence and resolved inputs. |
 | `StageInvocationReceipt` | Records the executed callable, bound context, timing, outcome, and any governed workspace file accesses. |
 | `RunAttempt` | Records status, timing, completed stages, measurements, logs, and failure evidence for one attempt. |
-| `ResolvedRun` | Records a run's terminal status and the attempt that supports it. |
+| `RunResult` | Records a run's terminal status and the attempt that supports it. |
 
 The model definitions live in [`viper.experiments`](../../src/viper/experiments.py),
 [`viper.runs`](../../src/viper/runs.py), and
@@ -26,8 +26,8 @@ The model definitions live in [`viper.experiments`](../../src/viper/experiments.
 | Before execution | After execution |
 | --- | --- |
 | An **output** declares where a stage must write. | An **artifact** identifies the files written for that output. |
-| A stage `Spec` declares the requested operation. | A `StageResult` records the completed operation. |
-| A `RunSpec` fixes the requested run. | A `ResolvedRun` records its terminal result. |
+| A `StageApplication` declares the requested operation. | A `StageResult` records the completed operation. |
+| A `RunPlan` fixes the requested run. | A `RunResult` records its terminal result. |
 
 Workspace functions therefore write through `context.outputs`. Verification, restore,
 and catalog queries consume artifact records.
@@ -191,11 +191,11 @@ runs and keeps its existing synchronous cloud-reference guarantees.
 
 ## Attempt and terminal states
 
-`retry()` creates another numbered attempt against the same `RunSpec`. Earlier attempts
+`retry()` creates another numbered attempt against the same `RunPlan`. Earlier attempts
 and the run plan remain unchanged.
 
-An attempt ends as `succeeded`, `failed`, `preempted`, or `cancelled`. A `ResolvedRun`
-ends as `succeeded`, `failed`, or `cancelled`. A successful `ResolvedRun` identifies
+An attempt ends as `succeeded`, `failed`, `preempted`, or `cancelled`. A `RunResult`
+ends as `succeeded`, `failed`, or `cancelled`. A successful `RunResult` identifies
 exactly one successful attempt.
 
 ## Inspect exact fields
@@ -203,9 +203,9 @@ exactly one successful attempt.
 Query the schemas installed with the current package:
 
 ```bash
-viper --json schema RunSpec
-viper --json schema ResolvedRun
-viper --json schema Spec
+viper --json schema RunPlan
+viper --json schema RunResult
+viper --json schema StageApplicationUnion
 ```
 
 List every available schema and operation:

@@ -298,7 +298,7 @@ def build_parser() -> ArgumentParser:
 
     freeze = commands.add_parser(
         "freeze-run",
-        help="write canonical stage specs and a hash-bound RunSpec",
+        help="write canonical stage specs and a hash-bound RunPlan",
     )
     freeze.add_argument("draft", type=Path)
     add_root(freeze)
