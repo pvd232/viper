@@ -182,8 +182,22 @@ The marker declarations in `pyproject.toml` are authoritative.
 
 ## Continuous integration
 
-GitHub Actions starts with the fast Python 3.14 gate. A successful fast gate
-starts the four jobs listed below.
+GitHub Actions starts the fast gate, eight integration shards, release-candidate
+acceptance, compatibility builds and minimum-Pydantic checks concurrently.
+Each integration job selects its share of the same marker-filtered collection.
+The coverage job requires all eight successful jobs, identical collected test
+IDs and the exact disjoint assignment. JUnit reports and slow-test durations
+are retained for measuring and improving shard balance. The serial local gates
+remain unchanged; a worker can also run a single shard on an isolated CPU host:
+
+```bash
+python -m pytest tests -q -m "integration and not live_cuda" \
+  --viper-shard=1/8 --viper-shard-manifest=/tmp/viper-shard-1.json \
+  --durations=25
+```
+
+Use indices 1 through 8 for the complete distributed integration gate. A single
+shard is not a complete validation receipt.
 
 Every external action is pinned to a full commit SHA. The adjacent comment
 records the corresponding release line. GitHub identifies a full commit SHA as
@@ -192,7 +206,7 @@ guidance](https://docs.github.com/en/actions/reference/security/secure-use#using
 
 | Job | Required evidence |
 | --- | --- |
-| Integration | Every integration test under Python 3.14 |
+| Integration and coverage | Every integration test under Python 3.14, across eight disjoint shards |
 | Release candidate | Generated-project execution, distribution build, and installed-wheel smoke test under Python 3.14 |
 | Compatibility | Unit and contract tests plus build and wheel checks under Python 3.11, 3.12, and 3.13 |
 | Minimum Pydantic | Workspace-defined config subclasses under Pydantic 2.12.0 |

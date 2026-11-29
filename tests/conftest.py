@@ -1,10 +1,12 @@
 """Classify every test module by validation cost and owned domain."""
 
-from collections.abc import Callable
+import json
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 import pytest
 
+from tests.sharding import parse_shard, shard_nodeids
 from viper import _offload
 
 TIER_BY_MODULE = {
@@ -163,9 +165,17 @@ if TIER_BY_MODULE.keys() != DOMAIN_BY_MODULE.keys():
     raise RuntimeError("test tier and domain manifests must contain the same modules")
 
 
-@pytest.hookimpl(tryfirst=True)
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Attach one declared cost tier and one owned domain to every test."""
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Expose optional disjoint test shards without changing ordinary gates."""
+    parser.addoption("--viper-shard", type=parse_shard, default=None)
+    parser.addoption("--viper-shard-manifest", type=Path, default=None)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> Generator[None, object, object]:
+    """Classify tests, then shard the collection after pytest marker selection."""
     for item in items:
         module = Path(str(item.path)).stem
         if not module.startswith("test_"):
@@ -181,6 +191,37 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
         item.add_marker(getattr(pytest.mark, tier))
         item.add_marker(getattr(pytest.mark, domain))
+
+    result = yield
+    shard = config.getoption("viper_shard")
+    manifest = config.getoption("viper_shard_manifest")
+    if shard is None:
+        if manifest is not None:
+            raise pytest.UsageError("--viper-shard-manifest requires --viper-shard")
+        return result
+    index, count = shard
+    collected = sorted(item.nodeid for item in items)
+    selected = shard_nodeids(collected, index, count)
+    kept = [item for item in items if item.nodeid in selected]
+    deselected = [item for item in items if item.nodeid not in selected]
+    config.hook.pytest_deselected(items=deselected)
+    items[:] = kept
+    if manifest is not None:
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(
+            json.dumps(
+                {
+                    "index": index,
+                    "count": count,
+                    "collected": collected,
+                    "selected": sorted(selected),
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    return result
 
 
 @pytest.fixture(autouse=True)

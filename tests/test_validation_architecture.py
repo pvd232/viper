@@ -1,11 +1,14 @@
 """Tests for validation tiers and Python access boundaries."""
 
+import argparse
 import ast
+import json
 from pathlib import Path
 
 import pytest
 
 from tests.conftest import DOMAIN_BY_MODULE, TIER_BY_MODULE
+from tests.sharding import parse_shard, shard_nodeids, verify_manifests
 from viper.repository import PathError, resolve_path
 
 ROOT = Path(__file__).parents[1]
@@ -160,3 +163,56 @@ def test_operations_resolve_project_root_once() -> None:
             and node.func.id == "_root"
         )
         assert len(calls) == expected, name
+
+
+@pytest.mark.parametrize("value", ["0/8", "9/8", "1/0", "1", "a/8", "1/2/3"])
+def test_invalid_test_shard_is_rejected(value: str) -> None:
+    """Reject invalid selections instead of silently omitting tests."""
+    with pytest.raises(argparse.ArgumentTypeError):
+        parse_shard(value)
+
+
+def test_shards_cover_the_selected_collection(tmp_path: Path) -> None:
+    """Require an exact, balanced partition of the original selected IDs."""
+    nodes = [f"tests/test_workflow.py::test_case[{i}]" for i in range(279)]
+    count = 8
+    paths = []
+    assigned: set[str] = set()
+    sizes = []
+    for index in range(1, count + 1):
+        assert parse_shard(f"{index}/{count}") == (index, count)
+        selected = shard_nodeids(list(reversed(nodes)), index, count)
+        assert not assigned.intersection(selected)
+        assigned.update(selected)
+        sizes.append(len(selected))
+        path = tmp_path / f"{index}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "index": index,
+                    "count": count,
+                    "collected": sorted(nodes),
+                    "selected": sorted(selected),
+                }
+            ),
+            encoding="utf-8",
+        )
+        paths.append(path)
+    assert assigned == set(nodes)
+    assert max(sizes) - min(sizes) <= 1
+    assert verify_manifests(paths, count) == len(nodes)
+
+    with pytest.raises(ValueError, match="missing or extra"):
+        verify_manifests(paths[:-1], count)
+    with pytest.raises(ValueError, match="duplicate or inconsistent"):
+        verify_manifests([paths[0], *paths[:-1]], count)
+    original = json.loads(paths[-1].read_text(encoding="utf-8"))
+    paths[-1].write_text(json.dumps({**original, "selected": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="assignment differs"):
+        verify_manifests(paths, count)
+    paths[-1].write_text(
+        json.dumps({**original, "collected": original["collected"][:-1]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="collected different"):
+        verify_manifests(paths, count)
