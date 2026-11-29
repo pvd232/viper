@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -20,6 +19,7 @@ from ._schema import RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._verification.storage import fetch_git_file_bytes
 from ._verified_cache import VerifiedObjectCache, verify_resolved_file_bytes
+from .artifacts import open_file
 from .cloud import CloudReference, ViperCloud
 from .evidence import VerificationError, VerificationPolicy, VerifiedProducerRun
 from .huggingface import HuggingFaceProvider
@@ -406,14 +406,7 @@ class RunFetcher:
         """Open checked bytes while this fetcher's reader protection is active."""
         # path() acquires the existing workflow/standalone reader hold before
         # materializing anything. Do not expose a filename through the stream.
-        path = self.path(reference)
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        try:
-            stream = os.fdopen(descriptor, "rb")
-        except BaseException:
-            os.close(descriptor)
-            raise
-        with stream:
+        with open_file(self.path(reference)) as stream:
             yield stream
 
     def remember_path(self, reference: ResolvedFileRef, path: Path) -> None:

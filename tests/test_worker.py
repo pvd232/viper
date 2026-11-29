@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from viper._workers.objects import local_object
+from viper.artifacts import FileObject
 from viper.journal import DurableJournal, JournalEntry
+from viper.reuse import input_identity
 from viper.worker import (
     ExecutionPolicy,
     WorkerError,
@@ -169,3 +172,40 @@ def test_trusted_local_worker_enforces_timeout(tmp_path: Path) -> None:
 
     with pytest.raises(WorkerError, match="timeout"):
         execute_worker(request)
+
+
+def test_stage_inputs_are_read_only_objects(tmp_path: Path) -> None:
+    """Expose content and named bundle members without a second copy."""
+    first = tmp_path / "a.bin"
+    second = tmp_path / "b.bin"
+    first.write_bytes(b"same")
+    second.write_bytes(b"same")
+    a = local_object(first, input_identity("data", "training", first).files)
+    b = local_object(second, input_identity("data", "training", second).files)
+    assert isinstance(a, FileObject) and isinstance(b, FileObject)
+    assert a == b
+    with a.open() as stream:
+        assert stream.read() == b"same"
+        assert not stream.writable()
+        assert stream.seekable()
+    assert stream.closed
+    bundle = local_object(tmp_path, input_identity("data", "training", tmp_path).files)
+    assert not isinstance(bundle, FileObject)
+    assert tuple(bundle) == ("a.bin", "b.bin")
+    assert bundle["b.bin"].read_bytes() == b"same"
+
+
+def test_scientific_input_rejects_path_coercion(tmp_path: Path) -> None:
+    """Reject implicit filesystem access and writes through an input value."""
+    path = tmp_path / "data.bin"
+    path.write_bytes(b"data")
+    value = local_object(path, input_identity("data", "training", path).files)
+    assert isinstance(value, FileObject)
+    assert not hasattr(value, "path")
+    assert not hasattr(value, "__fspath__")
+    with pytest.raises(TypeError):
+        Path(value)  # type: ignore[arg-type]
+    with value.open() as stream:
+        with pytest.raises(OSError):
+            stream.write(b"changed")
+    assert path.read_bytes() == b"data"

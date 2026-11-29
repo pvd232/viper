@@ -233,7 +233,6 @@ def test_reuse_identity_preserves_the_consumer_filename(consumer_name: str) -> N
     artifact = ResolvedSingleFileArtifact(relative_path="original.npz", file=reference)
     value = VerifiedInput(
         path=f"inputs/control/{consumer_name}",
-        logical_path=f"inputs/control/{consumer_name}",
         data_role="training",
         artifact=artifact,
         files=(VerifiedSnapshotFile(reference=reference, content=payload),),
@@ -243,9 +242,8 @@ def test_reuse_identity_preserves_the_consumer_filename(consumer_name: str) -> N
 
     assert identity.input_name == "control_program_bank"
     assert identity.data_role == "training"
-    assert identity.logical_path == value.logical_path
     assert len(identity.files) == 1
-    assert identity.files[0].relative_path == consumer_name
+    assert identity.files[0].relative_path is None
     assert identity.files[0].sha256 == hashlib.sha256(payload).hexdigest()
     assert identity.files[0].bytes == len(payload)
 
@@ -1859,8 +1857,10 @@ def _freeze_retry_plan(
         "        budget.write_text(f'{remaining - 1}\\n')\n"
         "        raise RuntimeError('planned transient failure')\n"
         "    target = context.outputs['embedding']\n"
-        "    record_path(\n"
-        "        'encode_features_input_path.txt', context.inputs['features']\n"
+        "    value = context.inputs['features']\n"
+        "    assert not hasattr(value, 'path')\n"
+        "    Path('encode_features_input_sha256.txt').write_text(\n"
+        "        value.identity.sha256, encoding='utf-8'\n"
         "    )\n"
         "    record_path('encode_embedding_output_path.txt', target)\n"
         "    target.parent.mkdir(parents=True, exist_ok=True)\n"
@@ -2068,11 +2068,11 @@ def test_cloud_run_exposes_declared_output_paths_to_stage_context(
     )
 
 
-def test_cloud_run_exposes_destination_independent_input_paths(
+def test_cloud_run_exposes_destination_independent_input_objects(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pass same-run producer artifact paths to consumers under cloud storage."""
+    """Expose the immutable input identity without a physical pathname."""
     root = tmp_path / "project"
     root.mkdir()
     provider = InMemoryViperCloudProvider(root)
@@ -2083,9 +2083,9 @@ def test_cloud_run_exposes_destination_independent_input_paths(
 
     execute_run(frozen.files[-1], repository_root=root)
 
-    assert (root / "encode_features_input_path.txt").read_text(encoding="utf-8") == (
-        f".viper/workspaces/{run_id}/attempt-1/stages/prepare/features/features.bin"
-    )
+    assert (root / "encode_features_input_sha256.txt").read_text(
+        encoding="utf-8"
+    ) == hashlib.sha256(b"features").hexdigest()
     assert not (
         root
         / ".viper/workspaces"
@@ -2124,11 +2124,11 @@ def test_cloud_snapshot_uses_declared_paths_after_context_path_parity(
     )
 
 
-def test_cloud_recomputed_metric_reads_declared_artifact_path(
+def test_cloud_recomputed_metric_reads_immutable_artifact(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Give independent metrics the actual attempt-owned output path."""
+    """Give independent metrics the immutable output value."""
     root = tmp_path / "project"
     root.mkdir()
     provider = InMemoryViperCloudProvider(root)
@@ -2146,12 +2146,13 @@ def test_cloud_recomputed_metric_reads_declared_artifact_path(
         "from viper.stages import StageContext, train\n\n"
         "@metric(metric_id='model_bytes', mode='stateless')\n"
         "def model_bytes(context):\n"
-        "    path = context.artifacts['model']\n"
-        "    Path('metric_model_artifact_path.txt').write_text(\n"
-        "        path.resolve().relative_to(Path.cwd().resolve()).as_posix(),\n"
+        "    value = context.artifacts['model']\n"
+        "    assert not hasattr(value, 'path')\n"
+        "    Path('metric_model_artifact_sha256.txt').write_text(\n"
+        "        value.identity.sha256,\n"
         "        encoding='utf-8',\n"
         "    )\n"
-        "    return float(len(path.read_bytes()))\n\n"
+        "    return float(len(value.read_bytes()))\n\n"
         "@train(config=config.TrainConfig)\n"
         "def train_model(context: StageContext[config.TrainConfig]):\n"
         "    model = context.outputs['model']\n"
@@ -2259,9 +2260,9 @@ def test_cloud_recomputed_metric_reads_declared_artifact_path(
 
     execute_run(frozen.files[-1], repository_root=root)
 
-    assert (root / "metric_model_artifact_path.txt").read_text(encoding="utf-8") == (
-        f".viper/workspaces/{frozen.run.run_id}/attempt-1/stages/train/model/model.bin"
-    )
+    assert (root / "metric_model_artifact_sha256.txt").read_text(
+        encoding="utf-8"
+    ) == hashlib.sha256(b"dataset").hexdigest()
 
 
 def test_cloud_native_retry_replaces_the_verified_terminal_reference(
@@ -2422,7 +2423,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify that v3 bound identity survives a promoted pointer document."""
+    """Verify that v4 bound identity survives a promoted pointer document."""
     producer_root = tmp_path / "producer"
     producer_plan = _freeze_retry_plan(producer_root)
     with pytest.raises(RunError):
@@ -2474,7 +2475,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     )
     old_key = local.reuse["prepare"].key
     new_key = verified.reuse["prepare"].key
-    assert old_key.schema_version == 3
+    assert old_key.schema_version == 4
     assert old_key == new_key
     assert (root / "build_calls.txt").read_bytes() == calls_before == b"1\n"
     assert (
@@ -2990,7 +2991,7 @@ def test_verified_reuse_skips_stage_process(
         fetcher=fetcher,
     )
     assert all(
-        candidate.key.schema_version == 3
+        candidate.key.schema_version == 4
         for candidate in catalog_reuse_candidates(first.reference, first_verified)
     )
     if scenario == "manual":
@@ -3047,7 +3048,7 @@ def test_verified_reuse_skips_stage_process(
         assert (root / "worker_calls.txt").read_text(encoding="utf-8") == "1\n"
         assert tuple(second_verified.reuse) == ("train",)
         assert second_verified.reuse["train"].source_run == first.reference
-        assert second_verified.reuse["train"].key.schema_version == 3
+        assert second_verified.reuse["train"].key.schema_version == 4
     else:
         assert not isinstance(completion, ReusedStageCompletion)
         assert len(second_verified.attempts[-1].invocations) == 1

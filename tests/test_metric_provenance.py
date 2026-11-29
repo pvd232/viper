@@ -10,7 +10,6 @@ import yaml
 from pydantic import Field
 
 import viper._verification.metrics as metric_verification
-import viper._workers.metrics as metric_worker
 import viper.artifacts as artifacts
 import viper.execution._metric as metric_execution
 import viper.metrics as metrics
@@ -32,6 +31,7 @@ from viper.metrics import (
     MetricVerificationReceipt,
     invoke_metric,
 )
+from viper.reuse import input_identity
 from viper.stages import ComputationResult
 from viper.verification import verify_run_result
 
@@ -232,10 +232,28 @@ def test_metric_dependency_hashing_streams_files(
         raise AssertionError(f"whole-file read: {path}")
 
     monkeypatch.setattr(Path, "read_bytes", whole_file_read)
-    assert metric_worker._path_identities(bundle) == expected
-    assert metric_worker._path_identities(bundle / "a.bin") == expected[:1]
+    assert (
+        tuple(
+            (file.sha256, file.bytes)
+            for file in input_identity("data", "training", bundle).files
+        )
+        == expected
+    )
+    assert (
+        tuple(
+            (file.sha256, file.bytes)
+            for file in input_identity("data", "training", bundle / "a.bin").files
+        )
+        == expected[:1]
+    )
     (bundle / "a.bin").write_bytes(b"x" + payloads["a.bin"][1:])
-    assert metric_worker._path_identities(bundle) != expected
+    assert (
+        tuple(
+            (file.sha256, file.bytes)
+            for file in input_identity("data", "training", bundle).files
+        )
+        != expected
+    )
 
 
 @pytest.mark.parametrize("kind", ("missing", "empty", "symlink"))
@@ -251,4 +269,4 @@ def test_metric_dependency_hashing_rejects_invalid_paths(
         original.write_bytes(b"data")
         path.symlink_to(original)
     with pytest.raises(ValueError, match="absent|no regular files|symbolic link"):
-        metric_worker._path_identities(path)
+        input_identity("data", "training", path)

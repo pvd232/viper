@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
+import os
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Annotated, BinaryIO, Literal
 
 from pydantic import (
@@ -113,6 +115,28 @@ class FileObject:
     def open(self) -> AbstractContextManager[BinaryIO]:
         """Access the verified bytes without exposing their filesystem address."""
         return self._opener()
+
+    def read_bytes(self) -> bytes:
+        """Read the complete value through its managed access scope."""
+        with self.open() as stream:
+            return stream.read()
+
+    def read_text(self, encoding: str = "utf-8") -> str:
+        """Decode the complete value without exposing its original filename."""
+        return self.read_bytes().decode(encoding)
+
+
+@contextmanager
+def open_file(path: Path) -> Iterator[BinaryIO]:
+    """Open an already checked local file without exposing its pathname."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        stream = os.fdopen(descriptor, "rb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with stream:
+        yield stream
 
 
 ArtifactObject = FileObject | Mapping[RelPath, FileObject]

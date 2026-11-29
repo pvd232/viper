@@ -32,8 +32,9 @@ from ..artifacts import (
 )
 from ..inputs import ExternalInputRef, FutureInputRef, StoredInputRef
 from ..outputs import OutputSpec
-from ..references import FileIdentity, SnapshotFileRef
+from ..references import SnapshotFileRef
 from ..repository import PathError, resolve_path
+from ..reuse import ReuseInputIdentity
 from ..runs import (
     RunPlan,
     RunStageRef,
@@ -98,7 +99,7 @@ class StageWorkerContext(BaseModel):
     binding: StageContextBinding
     result_path: Path
     physical_inputs: dict[str, RelPath] | None = None
-    reader_files: tuple[FileIdentity, ...] = ()
+    input_identities: tuple[ReuseInputIdentity, ...] = ()
     reader_store: RelPath = ".viper/store"
     physical_outputs: dict[str, RelPath] | None = Field(
         default=None,
@@ -357,7 +358,7 @@ def execute_stage_process(
     attempt_id: int = 1,
     input_paths: dict[str, Path] | None = None,
     timeout_seconds: float | None = None,
-    reader_files: tuple[FileIdentity, ...] = (),
+    input_identities: tuple[ReuseInputIdentity, ...] = (),
     reader_store: RelPath = ".viper/store",
 ) -> StageProcessResult:
     """Invoke one frozen callable and hash every declared output file."""
@@ -403,6 +404,8 @@ def execute_stage_process(
         if not resolved_path.is_relative_to(root):
             raise StageExecutionError("stage input path escapes the repository root")
         physical_inputs[name] = resolved_path.relative_to(root).as_posix()
+    if set(supplied_inputs) != {item.input_name for item in input_identities}:
+        raise StageExecutionError("stage input identities do not match supplied inputs")
     logical_inputs = _logical_input_paths(
         root,
         run,
@@ -473,7 +476,7 @@ def execute_stage_process(
             stage_spec_path=spec_path,
             binding=binding,
             result_path=result_path,
-            reader_files=reader_files,
+            input_identities=input_identities,
             reader_store=reader_store,
             physical_outputs={
                 name: path.relative_to(root).as_posix()

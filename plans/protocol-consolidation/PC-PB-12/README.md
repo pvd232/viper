@@ -14,3 +14,18 @@ Replace paths exposed as scientific input values with FileObject and immutable e
 - `tests/test_verification_acceptance.py::test_stage_reuse_rejects_each_severed_relationship`
 
 No formal acceptance receipt is claimed. Use the exact integrated revision and the existing PairBlock protocol when eligible.
+
+## Implementation evidence
+
+Stage and metric input objects now use FileObject and immutable bundle mappings. The
+worker receives exact bound input identities, opens its verified local files read-only,
+and keeps physical paths internal. StageReuseKey v4 excludes single-file names and
+arbitrary input roots while preserving named bundle members, byte identities and
+roles. Output sinks remain writable paths. The cooperative callable contract does not
+constitute a sandbox. Metric live output views identify the current bytes when selected.
+
+Validation: 126 tests and 7 subtests passed (63.23 s). Three of four real-workflow
+checks passed in the initial run; the metric fixture retained an obsolete local
+variable, which was corrected without changing runtime code. Its explicit rerun
+passed in 120.59 s. Pyrefly and Ruff passed. Formal review, complete integration
+and PB-13 demand-driven producer access remain open.

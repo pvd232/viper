@@ -106,7 +106,7 @@ def mean_squared_error(
 VIPER constructs a `StageContext[TrainConfig]` and passes it to `fit` when the
 stage runs. The declaration in step 3 supplies the names used here:
 
-- `context.inputs["dataset"]` is the local path to the declared CSV input.
+- `context.inputs["dataset"]` is the immutable value of the declared CSV input.
 - `context.outputs["model"]` and `context.outputs["resume_state"]` are the
   destinations for the two output files.
 - `context.metrics["mean_squared_error"]` is the handle for the attached

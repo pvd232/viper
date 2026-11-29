@@ -622,7 +622,7 @@ def execute_attempt(
                             stage,
                             attempt_id=attempt_id,
                             input_paths=input_paths,
-                            reader_files=reader_files,
+                            input_identities=reuse_input_identities,
                             reader_store=store.store,
                             timeout_seconds=timeout_seconds,
                         )

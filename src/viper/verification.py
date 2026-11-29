@@ -1495,7 +1495,6 @@ def _verify_producer_inputs(
                     reference, artifact, data_role=output.data_role, fetcher=fetcher
                 )
                 path = output.path
-                logical_path = output.relative_path
             else:
                 assert session is not None
                 pointer = _read_stored_pointer(
@@ -1522,10 +1521,8 @@ def _verify_producer_inputs(
                     session=session,
                 )
                 path = declared.path
-                logical_path = declared.path
             inputs[name] = VerifiedInput(
                 path=path,
-                logical_path=logical_path,
                 data_role=verified.data_role,
                 artifact=verified.artifact,
                 files=verified.files,

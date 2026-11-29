@@ -59,7 +59,7 @@ Save them together as `examples/cpu_quickstart.py`, commit the file, and run it.
 ### Define the metric and training stage
 
 VIPER calls the training function with a `StageContext`. It supplies the declared
-input and output paths through `context.inputs` and `context.outputs`.
+immutable input values through `context.inputs` and writable output sinks through `context.outputs`.
 Attaching a metric to the stage makes it available by its `metric_id` through
 `context.metrics`; calling `.record()` computes and saves a measurement.
 See [the context attributes](docs/how-to/stages.md#use-the-stage-context).

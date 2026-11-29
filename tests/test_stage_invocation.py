@@ -12,7 +12,9 @@ import pytest
 
 from viper import config
 from viper._workers.file_access import StageFileAccessObserver
+from viper._workers.objects import local_object
 from viper._workers.stages import _activate_workspace_modules
+from viper.reuse import ReuseFileIdentity
 from viper.stages import (
     StageContext,
     StageDefinitionError,
@@ -58,11 +60,18 @@ def test_train_decorator_exposes_stage_kind_and_config_type() -> None:
 
 
 def test_stage_context_keeps_live_values_outside_pydantic() -> None:
-    """Carry paths and generator objects through the frozen runtime dataclass."""
+    """Carry immutable inputs, writable outputs and live generators in the context."""
     generator = np.random.Generator(np.random.PCG64(7))
     context = StageContext(
         config=ExampleTrainConfig(epochs=3),
-        inputs=MappingProxyType({"dataset": Path("inputs/data.bin")}),
+        inputs=MappingProxyType(
+            {
+                "dataset": local_object(
+                    Path("inputs/data.bin"),
+                    (ReuseFileIdentity(sha256="a" * 64, bytes=0),),
+                )
+            }
+        ),
         outputs=MappingProxyType({"parameters": Path("artifacts/model.bin")}),
         metrics=MappingProxyType({}),
         numpy_generators=MappingProxyType({"augmentation": generator}),

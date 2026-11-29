@@ -221,8 +221,7 @@ implementation.
 `execution.artifact_object()` binds a saved artifact to read-only file objects,
 with lazy `.open()` access and exact bundle-member names. See
 [cloud storage](../how-to/cloud-storage.md#restore-on-another-machine) for
-the storage and reader lifetime. Stage contexts still expose paths in this
-increment.
+the storage and reader lifetime. Stage contexts and metric readers use the same object interface; output sinks remain paths.
 
 See [Load local and HTTP inputs](../how-to/inputs.md).
 

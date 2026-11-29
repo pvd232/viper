@@ -94,15 +94,14 @@ catalog is missing that key.
 
 Workspace stages default to `reuse="verified"`, which permits skipping computation
 in a new run. An explicit `reuse="never"` forces computation in that run.
-Lookup uses the complete version-3 `StageReuseKey`, and the verifier checks the
+Lookup uses the complete version-4 `StageReuseKey`, and the verifier checks the
 selected source again before publishing a reuse receipt. Bound computation
 identity includes the verified lockfile, code, configuration, scientific
-inputs (including logical materialization paths), requirements and metric definitions; stage, run and attempt identifiers
+inputs (content and exact bundle membership), requirements and metric definitions; stage, run and attempt identifiers
 are not computational arguments. The stage-scoped lookup and reuse receipt
 preserve the producing occurrence. Reused completion requires its target
-lockfile reference, which must agree with the plan and verified bytes. Version-1 and version-2
-reuse keys and version-2 invocation context bindings are no longer accepted. Stored inputs continue
-to materialize verified filesystem paths. Benchmark confirmation still invokes
+lockfile reference, which must agree with the plan and verified bytes. Version-1 through version-3
+reuse keys and version-2 invocation context bindings are no longer accepted. Scientific readers receive immutable file objects, with physical materialization kept internal. Benchmark confirmation still invokes
 stages independently.
 
 The catalog is a derived index. A registration failure emits a warning and

@@ -16,6 +16,7 @@ import viper._subprocess as subprocess
 
 from .._config.validation import config_type_path, instantiate_config
 from .._storage_locks import PayloadLocks, WorkflowReaders
+from ..artifacts import ArtifactObject
 from ..config import MetricConfig
 from ..execution._stage import StageWorkerContext, StageWorkerResult
 from ..experiments import ExperimentSpec
@@ -53,6 +54,7 @@ from ..stages import (
 )
 from ..workspace import captured_input_path, stored_input_path
 from .file_access import StageFileAccessObserver
+from .objects import LiveOutputObjects, local_object
 
 _MISSING_MODULE = object()
 
@@ -191,8 +193,8 @@ def _stage_metric_handles(
     run: RunPlan,
     stage: ComputationApplication,
     binding: StageContextBinding,
-    input_paths: Mapping[str, Path] | None = None,
-    artifact_paths: Mapping[str, Path] | None = None,
+    inputs: Mapping[str, ArtifactObject],
+    artifact_paths: Mapping[str, Path],
 ) -> dict[str, MetricHandle]:
     """Bind every stage-recorded metric to frozen config and stage paths."""
     if not stage.metric_ids:
@@ -205,16 +207,7 @@ def _stage_metric_handles(
     if experiment.experiment_id != run.experiment_id:
         raise ValueError("startup.plan: experiment ID differs from RunPlan")
     metrics = {metric.metric_id: metric for metric in experiment.metrics}
-    inputs = MappingProxyType(
-        dict(input_paths)
-        if input_paths is not None
-        else _workspace_paths(root, binding.inputs)
-    )
-    outputs = MappingProxyType(
-        dict(artifact_paths)
-        if artifact_paths is not None
-        else _workspace_paths(root, binding.outputs)
-    )
+    outputs = LiveOutputObjects(artifact_paths)
     handles: dict[str, MetricHandle] = {}
     for metric_id in stage.metric_ids:
         spec = metrics.get(metric_id)
@@ -278,8 +271,9 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("stage worker requires a parameterized stage")
     readers = WorkflowReaders(PayloadLocks(root, worker_context.reader_store))
     try:
-        for reference in worker_context.reader_files:
-            readers.hold(reference)
+        for identity in worker_context.input_identities:
+            for reference in identity.files:
+                readers.hold(reference)
         planned_stage, expected_inputs = _planned_stage_context(
             root,
             run,
@@ -353,6 +347,17 @@ def main(argv: list[str] | None = None) -> int:
             if worker_context.physical_inputs is not None
             else _workspace_paths(root, binding.inputs)
         )
+        identities = {item.input_name: item for item in worker_context.input_identities}
+        if len(identities) != len(worker_context.input_identities) or set(
+            identities
+        ) != set(input_paths):
+            raise ValueError("startup.context: input identities differ")
+        input_objects = MappingProxyType(
+            {
+                name: local_object(path, identities[name].files)
+                for name, path in input_paths.items()
+            }
+        )
         output_locations = worker_context.physical_outputs
         if output_locations is None:
             output_locations = binding.outputs
@@ -370,11 +375,11 @@ def main(argv: list[str] | None = None) -> int:
             output_path.parent.mkdir(parents=True, exist_ok=True)
         context = StageContext(
             config=config,
-            inputs=MappingProxyType(input_paths),
+            inputs=input_objects,
             outputs=MappingProxyType(output_paths),
             metrics=MappingProxyType(
                 _stage_metric_handles(
-                    root, run, stage, binding, input_paths, output_paths
+                    root, run, stage, binding, input_objects, output_paths
                 )
             ),
             numpy_generators=MappingProxyType(initialization.numpy_generators),
@@ -400,7 +405,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 observer = StageFileAccessObserver(
                     root,
-                    context.inputs,
+                    input_paths,
                     context.outputs,
                     measurement_paths,
                     _frozen_python_sources(root, run.source.commit),

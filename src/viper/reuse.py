@@ -62,9 +62,6 @@ class _VerifiedInput(Protocol):
     """Expose verified input evidence used by reuse-key construction."""
 
     @property
-    def logical_path(self) -> RelPath: ...
-
-    @property
     def data_role(self) -> DataRole: ...
 
     @property
@@ -127,22 +124,40 @@ class _VerifiedRun(Protocol):
 class ReuseFileIdentity(FileIdentity):
     """Identify one input file independently of its run-specific path."""
 
-    relative_path: RelPath
+    relative_path: RelPath | None = None
 
 
 class ReuseInputIdentity(ProtocolModel):
     """Identify every file selected for one named stage input."""
 
     input_name: InputName
-    logical_path: RelPath
     data_role: DataRole
     files: tuple[ReuseFileIdentity, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_members(self) -> Self:
+        """Distinguish a single unnamed blob from an exact named file tree."""
+        names = tuple(file.relative_path for file in self.files)
+        if names == (None,):
+            return self
+        if any(name is None for name in names):
+            raise ValueError("bundle identity requires named members")
+        paths = tuple(name for name in names if name is not None)
+        if paths != tuple(sorted(set(paths))):
+            raise ValueError("bundle identity members must be unique and sorted")
+        if any(
+            right.startswith(f"{left}/")
+            for i, left in enumerate(paths)
+            for right in paths[i + 1 :]
+        ):
+            raise ValueError("bundle identity members must not overlap")
+        return self
 
 
 class StageReuseKey(ProtocolModel):
     """Bind one versioned computation to its stage-scoped reuse selection."""
 
-    schema_version: Literal[3] = 3
+    schema_version: Literal[4] = 4
     stage_id: StageId
     stage_sha256: SHA256
     inputs: tuple[ReuseInputIdentity, ...]
@@ -281,41 +296,44 @@ def input_identity(
     input_name: InputName,
     data_role: DataRole,
     root: Path,
-    *,
-    logical_path: RelPath,
 ) -> ReuseInputIdentity:
-    """Hash one materialized input file or directory in stable path order."""
+    """Identify local file content and exact relative bundle membership."""
+    if root.is_symlink():
+        raise ValueError("stage input is a symbolic link")
+    if not root.exists():
+        raise ValueError("stage input path is absent")
     selected = root.resolve(strict=True)
-    paths = (selected,) if selected.is_file() else tuple(sorted(selected.rglob("*")))
+    single = selected.is_file()
+    paths = (
+        (selected,)
+        if single
+        else tuple(sorted(selected.rglob("*"), key=lambda path: path.as_posix()))
+    )
     files = []
     for path in paths:
-        if not path.is_file() or path.is_symlink():
+        if path.is_symlink():
+            raise ValueError("stage input contains a symbolic link")
+        if not path.is_file():
             continue
-        raw = path.read_bytes()
-        relative = (
-            path.name if selected.is_file() else path.relative_to(selected).as_posix()
-        )
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
         files.append(
             ReuseFileIdentity(
-                relative_path=relative,
-                sha256=hashlib.sha256(raw).hexdigest(),
-                bytes=len(raw),
+                relative_path=None if single else path.relative_to(selected).as_posix(),
+                sha256=digest,
+                bytes=path.stat().st_size,
             )
         )
     if not files:
         raise ValueError(f"stage input {input_name!r} has no regular files")
     return ReuseInputIdentity(
-        input_name=input_name,
-        logical_path=logical_path,
-        data_role=data_role,
-        files=tuple(files),
+        input_name=input_name, data_role=data_role, files=tuple(files)
     )
 
 
 def artifact_input_identity(
     input_name: InputName,
     data_role: DataRole,
-    logical_path: RelPath,
     artifact: ResolvedArtifact,
 ) -> ReuseInputIdentity:
     """Build a reuse identity directly from an artifact receipt."""
@@ -331,14 +349,12 @@ def artifact_input_identity(
     else:
         files = (
             ReuseFileIdentity(
-                relative_path=Path(logical_path).name,
                 sha256=artifact.file.sha256,
                 bytes=artifact.file.bytes,
             ),
         )
     return ReuseInputIdentity(
         input_name=input_name,
-        logical_path=logical_path,
         data_role=data_role,
         files=files,
     )
@@ -352,7 +368,6 @@ def verified_input_identity(
     return artifact_input_identity(
         input_name,
         value.data_role,
-        value.logical_path,
         value.artifact,
     )
 
@@ -368,15 +383,10 @@ def build_stage_reuse_key(
     metrics: Mapping[MetricId, MetricSpec],
     lockfile: FileIdentity | None,
 ) -> StageReuseKey:
-    """Build the version-three identity of one bound stage."""
+    """Build the version-four identity of one bound stage."""
     names = tuple(item.input_name for item in inputs)
     if len(set(names)) != len(names) or set(names) != set(stage.inputs):
         raise ValueError("bound computation requires every declared input once")
-    declared_inputs = stage.model_dump(mode="json")["inputs"]
-    for item in inputs:
-        declaration = declared_inputs[item.input_name]
-        if declaration["kind"] == "stored" and item.logical_path != declaration["path"]:
-            raise ValueError("bound input logical path differs from its application")
     selected_metrics = tuple(metrics[metric_id] for metric_id in stage.metric_ids)
     return StageReuseKey(
         stage_id=stage_id,
@@ -390,7 +400,7 @@ def build_stage_reuse_key(
 
 
 def bound_computation_sha256(key: StageReuseKey) -> SHA256:
-    """Identify a v3 bound computation independently of its stage lookup scope."""
+    """Identify a v4 bound computation independently of its stage lookup scope."""
     return _canonical_sha256(key.model_dump(mode="json", exclude={"stage_id"}))
 
 

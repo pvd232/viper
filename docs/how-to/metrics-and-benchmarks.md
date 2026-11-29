@@ -25,7 +25,7 @@ metrics that need settings or saved files. For example, the
 `context.artifacts["predictions"]` to locate its prediction file.
 
 For a metric recorded during a stage, `context.inputs` contains the stage's
-input paths and `context.artifacts` contains its output paths. For a recomputed
+immutable inputs and `context.artifacts` provides read-only views of current output values. For a recomputed
 metric, these mappings contain the files selected by `MetricDependency`.
 Their values are local `Path` objects, keyed by the declared names.
 
@@ -105,8 +105,7 @@ The [evaluation stage](stages.md#evaluate-against-saved-test-data) includes
 `[prediction, target]` pairs to the stage's `predictions` output.
 
 Attach the metric below to that stage. `MetricDependency` selects its
-`predictions` output, and `context.artifacts["predictions"]` supplies the file's
-path. For example, `[[2.0, 3.0], [6.0, 7.0]]` gives RMSE `1.0`.
+`predictions` output, and `context.artifacts["predictions"]` supplies the immutable file value. For example, `[[2.0, 3.0], [6.0, 7.0]]` gives RMSE `1.0`.
 
 ```python
 import json

@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 
 from .._storage_locks import PayloadLocks, WorkflowReaders
+from ..artifacts import ArtifactObject
 from ..execution._metric import MetricWorkerContext, MetricWorkerResult
 from ..metrics import (
     MetricContext,
@@ -18,6 +19,7 @@ from ..metrics import (
     load_metric,
     validate_metric_definition,
 )
+from ..reuse import input_identity
 from ..runtime import (
     apply_reproducibility,
     autocast_context,
@@ -25,6 +27,7 @@ from ..runtime import (
     observe_process_startup,
     observe_python_env,
 )
+from .objects import local_object
 
 
 def _write_result(path: Path, result: MetricWorkerResult) -> None:
@@ -43,29 +46,6 @@ def _validated_paths(root: Path, paths: Mapping[str, Path]) -> dict[str, Path]:
             raise ValueError(f"metric dependency {name!r} is absent")
         resolved[name] = value
     return resolved
-
-
-def _path_identities(path: Path) -> tuple[tuple[str, int], ...]:
-    """Return ordered SHA-256 and byte-count pairs for one file or bundle."""
-    if path.is_file():
-        members = (path,)
-    elif path.is_dir():
-        members = tuple(
-            member for member in sorted(path.rglob("*")) if member.is_file()
-        )
-    else:
-        raise ValueError("metric dependency path is absent")
-    if not members:
-        raise ValueError("metric dependency contains no regular files")
-    identities: list[tuple[str, int]] = []
-    for member in members:
-        if member.is_symlink():
-            raise ValueError("metric dependency contains a symbolic link")
-        with member.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            size = os.fstat(stream.fileno()).st_size
-        identities.append((digest, size))
-    return tuple(identities)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -113,17 +93,25 @@ def main(argv: list[str] | None = None) -> int:
         )
         input_paths = _validated_paths(root, context.input_paths)
         artifact_paths = _validated_paths(root, context.artifact_paths)
+        inputs: dict[str, ArtifactObject] = {}
+        artifacts: dict[str, ArtifactObject] = {}
         for binding in context.dependencies:
-            path = (
-                input_paths[binding.dependency.name]
-                if binding.dependency.source == "input"
-                else artifact_paths[binding.dependency.name]
-            )
-            recorded_identities = tuple(
+            dependency = binding.dependency
+            selected = input_paths if dependency.source == "input" else artifact_paths
+            path = selected[dependency.name]
+            identity = input_identity(dependency.name, dependency.data_role, path)
+            if tuple((file.sha256, file.bytes) for file in identity.files) != tuple(
                 (file.sha256, file.bytes) for file in binding.files
-            )
-            if _path_identities(path) != recorded_identities:
+            ):
                 raise ValueError("metric dependency bytes differ from their receipt")
+            if any(
+                file.relative_path is not None
+                and not reference.stored_at.path.endswith(f"/{file.relative_path}")
+                for file, reference in zip(identity.files, binding.files, strict=True)
+            ):
+                raise ValueError("metric bundle member differs from its receipt")
+            values = inputs if dependency.source == "input" else artifacts
+            values[dependency.name] = local_object(path, identity.files)
         with autocast_context(
             context.run.reproducibility, backend=effective_environment.compute.kind
         ):
@@ -135,8 +123,8 @@ def main(argv: list[str] | None = None) -> int:
             value = float(
                 callable_metric(
                     MetricContext(
-                        inputs=input_paths,
-                        artifacts=artifact_paths,
+                        inputs=MappingProxyType(inputs),
+                        artifacts=MappingProxyType(artifacts),
                         config=context.metric.config,
                     )
                 )

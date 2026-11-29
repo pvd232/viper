@@ -16,6 +16,7 @@ import pytest
 from tests._documentation import python_blocks
 from viper import _subprocess as subprocess
 from viper import api, execution
+from viper._workers.objects import LiveOutputObjects
 from viper.artifacts import StageArtifactRef
 from viper.authoring import run_artifact
 from viper.journals import JournalSettings
@@ -424,7 +425,7 @@ def test_documented_config_stage_writes_the_selected_rows(tmp_path: Path) -> Non
         namespace["limit_rows"](
             StageContext(
                 config=namespace["RowLimit"](rows=count),
-                inputs={"dataset": source},
+                inputs=LiveOutputObjects({"dataset": source}),
                 outputs={"dataset": destination},
                 metrics={},
                 numpy_generators={},
@@ -496,7 +497,7 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
     namespace["predict"](
         StageContext(
             config=namespace["EvalConfig"](),
-            inputs={"model": model, "test": data, "holdout": split},
+            inputs=LiveOutputObjects({"model": model, "test": data, "holdout": split}),
             outputs={"predictions": predictions},
             metrics={},
             numpy_generators={},
@@ -504,7 +505,8 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
     )
     assert json.loads(predictions.read_text()) == [[2.0, 3.0], [6.0, 7.0]]
     metric_context = MetricContext(
-        config=namespace["MetricConfig"](), artifacts={"predictions": predictions}
+        config=namespace["MetricConfig"](),
+        artifacts=LiveOutputObjects({"predictions": predictions}),
     )
     assert namespace["rmse"].implementation(metric_context) == 1.0
 

@@ -1299,7 +1299,6 @@ def verify_external_inputs(
                 f"input.local.identity: captured input {input_name!r} differs"
             ) from exc
         verified[input_name] = VerifiedInput(
-            logical_path=Path(expected_path).name,
             path=captured_input_path(
                 run_id=run.run_id,
                 attempt_id=attempt.attempt_id,

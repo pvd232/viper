@@ -19,6 +19,7 @@ from ._schema import (
     DataRole,
     ProtocolModel,
 )
+from .artifacts import ArtifactObject
 from .config import ConfigTypeRef, MetricConfig
 from .ids import HumanId, MetricId, RunId, StageId
 from .references import CallableRef, ResolvedFileRef, byte_identity_mismatch
@@ -200,11 +201,11 @@ class MetricError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class MetricContext(Generic[MetricConfigT]):
-    """Supply verified paths and frozen config to one metric invocation."""
+    """Supply read-only values and frozen config to one metric invocation."""
 
     config: MetricConfigT
-    inputs: Mapping[str, Path] = field(default_factory=dict)
-    artifacts: Mapping[str, Path] = field(default_factory=dict)
+    inputs: Mapping[str, ArtifactObject] = field(default_factory=dict)
+    artifacts: Mapping[str, ArtifactObject] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

@@ -26,6 +26,7 @@ from ._schema import (
     repo_file_paths_overlap,
 )
 from .artifacts import (
+    ArtifactObject,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
 )
@@ -82,7 +83,7 @@ class StageContext(Generic[ConfigT]):
     """
 
     config: ConfigT
-    inputs: Mapping[InputName, Path]
+    inputs: Mapping[InputName, ArtifactObject]
     outputs: Mapping[OutputName, Path]
     metrics: Mapping[MetricId, MetricHandle]
     numpy_generators: Mapping[HumanId, np.random.Generator]

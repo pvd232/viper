@@ -31,6 +31,7 @@ from viper.execution._stage import (
 from viper.metrics import MetricDependency, MetricSpec, ResolvedMetricDependency
 from viper.outputs import OutputSpec
 from viper.references import FileIdentity, LocalFileRef, ResolvedFileRef
+from viper.reuse import ReuseFileIdentity, ReuseInputIdentity
 from viper.runs import RunPlan
 from viper.stages import ComputationApplication, StageApplication, StageContextBinding
 
@@ -155,7 +156,15 @@ def test_stage_child_holds_inputs_before_validation_and_releases_on_failure(
         stage_spec_path=tmp_path / "stage.yaml",
         binding=binding,
         result_path=tmp_path / "result.json",
-        reader_files=(identity,),
+        input_identities=(
+            ReuseInputIdentity(
+                input_name="data",
+                data_role="training",
+                files=(
+                    ReuseFileIdentity(sha256=identity.sha256, bytes=identity.bytes),
+                ),
+            ),
+        ),
         reader_store=store,
     )
     context_path = tmp_path / "context.json"
