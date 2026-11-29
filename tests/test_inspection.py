@@ -652,6 +652,7 @@ def test_catalog_returns_an_exact_stage_reuse_candidate(tmp_path: Path) -> None:
             "inputs": (
                 ReuseInputIdentity(
                     input_name="dataset",
+                    logical_path="inputs/dataset.bin",
                     data_role="training",
                     files=(
                         ReuseFileIdentity(

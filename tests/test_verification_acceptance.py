@@ -116,6 +116,7 @@ from viper.references import (
     LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedArtifactPointerRef,
+    ResolvedBenchmarkResultRef,
     ResolvedBenchmarkSpecRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
@@ -3550,6 +3551,88 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
                 policy=POLICY,
                 fetcher=store.fetch,
             )
+
+    def test_strict_benchmark_rejects_reused_confirmation_computation(self) -> None:
+        """A distinct snapshot cannot turn a reused computation into execution."""
+        result, _, store = build_benchmark_fixture()
+        confirmation = fetch_attempt(store, result.confirmation)
+        build = confirmation.resolved_stages[0]
+        location = hf_file(
+            snapshot_revision(build.snapshot), str(build.resolved_spec.path)
+        )
+        resolved_build = ComputationResult.model_validate(
+            yaml.safe_load(store.fetch(location))
+        )
+        assert isinstance(resolved_build.completion, ExecutedStageCompletion)
+        replacement = resolved_build.model_copy(
+            update={
+                "completion": ReusedStageCompletion(
+                    receipt=ResolvedStageReuseRef(
+                        sha256="a" * 64,
+                        bytes=1,
+                        stored_at=hf_file("a" * 40, "reuse.yaml"),
+                    ),
+                    lockfile=resolved_build.completion.env.lockfile,
+                )
+            }
+        )
+        changed = publish_resolved_stage(
+            store,
+            run_root_path=str(result.run.stored_at.path).removesuffix("/resolved.yaml"),
+            stage_id="build",
+            snapshot_commit=snapshot_revision(build.snapshot),
+            resolved_spec=replacement,
+        )
+        confirmation = confirmation.model_copy(
+            update={
+                "resolved_stages": (changed, *confirmation.resolved_stages[1:]),
+                "invocations": confirmation.invocations[1:],
+            }
+        )
+        with self.assertRaisesRegex(
+            VerificationError, "execute every computation independently"
+        ):
+            verify_benchmark_result(
+                replace_confirmation(store, result, confirmation),
+                policy=POLICY,
+                fetcher=store.fetch,
+            )
+
+    def test_strict_benchmark_rejects_corrupt_confirmation_journal(self) -> None:
+        """An independently executed confirmation still needs terminal evidence."""
+        result, _, store = build_benchmark_fixture()
+        confirmation = fetch_attempt(store, result.confirmation)
+        store.put(confirmation.journal.stored_at, b"corrupted")
+        with self.assertRaisesRegex(VerificationError, "attempt journal is invalid"):
+            verify_benchmark_result(result, policy=POLICY, fetcher=store.fetch)
+
+    def test_benchmarked_estimator_accepts_exact_terminal_copy(self) -> None:
+        """The certificate follows the immutable run, not its storage address."""
+        result, _, store = build_benchmark_fixture()
+        copied_location = hf_file("2" * 40, str(result.run.stored_at.path))
+        store.put(copied_location, store.fetch(result.run.stored_at))
+        copied_run = result.run.model_copy(update={"stored_at": copied_location})
+        raw = yaml_bytes(result)
+        benchmark_location = hf_file(
+            "3" * 40,
+            str(result.run.stored_at.path).replace(
+                "/resolved.yaml", "/benchmark.result.yaml"
+            ),
+        )
+        store.put(benchmark_location, raw)
+        pointer = ArtifactPointer(
+            run=copied_run,
+            artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
+            benchmark_result=ResolvedBenchmarkResultRef(
+                sha256=sha256(raw),
+                bytes=len(raw),
+                stored_at=benchmark_location,
+            ),
+        )
+        verify_promoted_artifact(pointer, policy=POLICY, fetcher=store.fetch)
+        store.put(copied_location, b"not the certified record")
+        with self.assertRaises(VerificationError):
+            verify_promoted_artifact(pointer, policy=POLICY, fetcher=store.fetch)
 
     def test_strict_benchmark_rejects_reused_attempt_file_snapshot(self) -> None:
         """Verify that strict benchmark rejects reused attempt file snapshot."""

@@ -72,6 +72,7 @@ class VerifiedInput:
     """A verified artifact and the local path where a stage consumes it."""
 
     path: RelPath
+    logical_path: RelPath
     data_role: DataRole
     artifact: ResolvedArtifact
     files: tuple[VerifiedSnapshotFile, ...]

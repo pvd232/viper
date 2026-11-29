@@ -353,11 +353,11 @@ result is indexed. Existing specifications that record `reuse="never"` retain
 that policy. After saving a successful verified run, VIPER automatically
 adds its stages to the workspace catalog and retains earlier entries.
 A later run discovers an identical stage through that automatic registration.
-The v2 bound-computation digest describes the resolved scientific binding, not
+The v3 bound-computation digest describes the resolved scientific binding, not
 its stage name or storage address. The current catalog still requires a matching
-stage name for reuse so measurement ownership remains explicit. Older v1
-records can be inspected and verified, but are not automatically promoted to v2
-reuse candidates.
+stage name for reuse so measurement ownership remains explicit. Logical input
+paths are part of the scientific binding. Historical v1 and v2 reuse records
+require their producing release; they are not accepted as v3 reuse candidates.
 Runs completed before automatic registration, imported runs, and a deleted
 catalog still need [a catalog refresh](catalog-knowledge-mcp.md#build-the-local-catalog).
 

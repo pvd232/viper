@@ -883,6 +883,11 @@ def verify_attempt_stages(
                         )
                     verify_producer_binding(binding, producer, declared.name)
             if resolved_spec.completion.kind == "reused":
+                if attempt.purpose == "benchmark_confirmation":
+                    raise VerificationError(
+                        "benchmark confirmation must execute every "
+                        "computation independently"
+                    )
                 invocation_reference = None
             elif invocation_index >= len(attempt.invocations):
                 raise VerificationError(
@@ -1294,6 +1299,7 @@ def verify_external_inputs(
                 f"input.local.identity: captured input {input_name!r} differs"
             ) from exc
         verified[input_name] = VerifiedInput(
+            logical_path=Path(expected_path).name,
             path=captured_input_path(
                 run_id=run.run_id,
                 attempt_id=attempt.attempt_id,

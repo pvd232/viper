@@ -233,6 +233,7 @@ def test_reuse_identity_preserves_the_consumer_filename(consumer_name: str) -> N
     artifact = ResolvedSingleFileArtifact(relative_path="original.npz", file=reference)
     value = VerifiedInput(
         path=f"inputs/control/{consumer_name}",
+        logical_path=f"inputs/control/{consumer_name}",
         data_role="training",
         artifact=artifact,
         files=(VerifiedSnapshotFile(reference=reference, content=payload),),
@@ -242,6 +243,7 @@ def test_reuse_identity_preserves_the_consumer_filename(consumer_name: str) -> N
 
     assert identity.input_name == "control_program_bank"
     assert identity.data_role == "training"
+    assert identity.logical_path == value.logical_path
     assert len(identity.files) == 1
     assert identity.files[0].relative_path == consumer_name
     assert identity.files[0].sha256 == hashlib.sha256(payload).hexdigest()
@@ -2420,7 +2422,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify that v2 bound identity survives a promoted pointer document."""
+    """Verify that v3 bound identity survives a promoted pointer document."""
     producer_root = tmp_path / "producer"
     producer_plan = _freeze_retry_plan(producer_root)
     with pytest.raises(RunError):
@@ -2472,7 +2474,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     )
     old_key = local.reuse["prepare"].key
     new_key = verified.reuse["prepare"].key
-    assert old_key.schema_version == 2
+    assert old_key.schema_version == 3
     assert old_key == new_key
     assert (root / "build_calls.txt").read_bytes() == calls_before == b"1\n"
     assert (
@@ -2988,7 +2990,7 @@ def test_verified_reuse_skips_stage_process(
         fetcher=fetcher,
     )
     assert all(
-        candidate.key.schema_version == 2
+        candidate.key.schema_version == 3
         for candidate in catalog_reuse_candidates(first.reference, first_verified)
     )
     if scenario == "manual":
@@ -3045,7 +3047,7 @@ def test_verified_reuse_skips_stage_process(
         assert (root / "worker_calls.txt").read_text(encoding="utf-8") == "1\n"
         assert tuple(second_verified.reuse) == ("train",)
         assert second_verified.reuse["train"].source_run == first.reference
-        assert second_verified.reuse["train"].key.schema_version == 2
+        assert second_verified.reuse["train"].key.schema_version == 3
     else:
         assert not isinstance(completion, ReusedStageCompletion)
         assert len(second_verified.attempts[-1].invocations) == 1

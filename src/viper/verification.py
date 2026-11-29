@@ -1222,7 +1222,7 @@ def select_artifact_in_run(
                 "artifact pointer benchmark result is invalid"
             ) from exc
 
-        verify_benchmark_result(
+        verified_benchmark = verify_benchmark_result(
             benchmark_result,
             policy=policy,
             fetcher=fetcher,
@@ -1238,10 +1238,20 @@ def select_artifact_in_run(
             raise VerificationError(
                 "artifact pointer benchmark result must have passed"
             )
-        if benchmark_result.run != pointer.run:
+        if (
+            benchmark_result.run.sha256 != pointer.run.sha256
+            or benchmark_result.run.bytes != pointer.run.bytes
+            or verified_benchmark.run.result != verified_run.result
+        ):
             raise VerificationError(
                 "artifact pointer and benchmark result select different runs"
             )
+        if benchmark_result.run != pointer.run:
+            copied_run = read_resolved_file(pointer.run, fetcher=fetcher)
+            if copied_run != read_resolved_file(benchmark_result.run, fetcher=fetcher):
+                raise VerificationError(
+                    "artifact pointer and benchmark result select different runs"
+                )
         if pointer.artifact != verified_run.plan.run.estimator:
             raise VerificationError("benchmark promotion must select the run estimator")
 
@@ -1467,6 +1477,7 @@ def _verify_producer_inputs(
                     reference, artifact, data_role=output.data_role, fetcher=fetcher
                 )
                 path = output.path
+                logical_path = output.relative_path
             else:
                 assert session is not None
                 pointer = _read_stored_pointer(
@@ -1492,8 +1503,10 @@ def _verify_producer_inputs(
                     binding=binding,
                 )
                 path = declared.path
+                logical_path = declared.path
             inputs[name] = VerifiedInput(
                 path=path,
+                logical_path=logical_path,
                 data_role=verified.data_role,
                 artifact=verified.artifact,
                 files=verified.files,
@@ -1682,48 +1695,16 @@ def verify_benchmark_evidence(
             "must be distinct"
         )
 
-    if verified_confirmation is None:
-        confirmation_stages = verify_attempt_stages(
-            confirmation,
-            verified_run.plan.run,
-            verified_run.plan.stages,
-            require_complete=True,
-            plan_reference=verified_run.plan.reference,
-            policy=policy,
-            fetcher=fetcher,
-        )
-    else:
+    confirmation_stages = None
+    if verified_confirmation is not None:
         checked_attempt, confirmation_stages = verified_confirmation
         if checked_attempt != confirmation:
             raise VerificationError("verified confirmation differs from its reference")
-    confirmation_inputs = _verify_producer_inputs(
-        confirmation_stages,
-        verified_run.plan.stages,
-        run=verified_run.plan.run,
-        attempt=confirmation,
-        session=_VerificationSession(policy, RecordResolver(fetcher)),
-    )
-    confirmation_measurements = verify_attempt_files(
-        confirmation,
-        verified_run.plan.run,
-        verified_run.plan.experiment,
-        verified_run.plan.stages,
-        resolved_stages=confirmation_stages,
-        fetcher=fetcher,
-    )
-    verify_measurement_stage_times(
-        confirmation_stages,
-        confirmation_measurements,
-        verified_run.plan.experiment,
-    )
-    verify_recomputed_metrics(
+    confirmation_stages, _, confirmation_measurements = _verify_attempt_evidence(
         confirmation,
         verified_run.plan,
-        confirmation_stages,
-        confirmation_measurements,
-        confirmation_inputs,
-        policy=policy,
-        fetcher=fetcher,
+        session=_VerificationSession(policy, RecordResolver(fetcher)),
+        verified_stages=confirmation_stages,
     )
 
     estimator_ref = verified_run.plan.run.estimator
@@ -1858,13 +1839,125 @@ def verify_benchmark_evidence(
     )
 
 
+def _verify_attempt_evidence(
+    attempt: RunAttempt,
+    plan: VerifiedRunPlan,
+    *,
+    session: _VerificationSession,
+    verified_stages: dict[StageId, StageResult] | None = None,
+    measurement_references: list[ResolvedFileRef] | None = None,
+) -> tuple[
+    dict[StageId, StageResult],
+    dict[StageId, dict[InputName, VerifiedInput]],
+    tuple[Measurement, ...],
+]:
+    """Apply the same evidence obligations to candidate and confirmation attempts."""
+    policy, fetcher, records = session.policy, session.fetcher, session.records
+    complete = attempt.status == "succeeded"
+    verify_attempt_journal(attempt, plan.run, fetcher=fetcher)
+    if verified_stages is None:
+        verified_stages = verify_attempt_stages(
+            attempt,
+            plan.run,
+            plan.stages,
+            require_complete=complete,
+            plan_reference=plan.reference,
+            policy=policy,
+            fetcher=fetcher,
+            records=records,
+        )
+    if attempt.purpose == "benchmark_confirmation" and any(
+        isinstance(stage, ComputationResult)
+        and isinstance(stage.completion, ReusedStageCompletion)
+        for stage in verified_stages.values()
+    ):
+        raise VerificationError(
+            "benchmark confirmation must execute every computation independently"
+        )
+    producer_inputs = _verify_producer_inputs(
+        verified_stages,
+        plan.stages,
+        run=plan.run,
+        attempt=attempt,
+        session=session,
+    )
+    external_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
+    stage_references = {item.stage_id: item for item in attempt.resolved_stages}
+    for stage_id, resolved_stage in verified_stages.items():
+        if not isinstance(resolved_stage, ComputationResult):
+            continue
+        stage = plan.stages[stage_id]
+        assert isinstance(stage, ComputationApplication)
+        verified_external = verify_external_inputs(
+            attempt,
+            plan.run,
+            stage_id,
+            resolved_stage,
+            stage,
+            stage_references[stage_id].snapshot,
+            fetcher=fetcher,
+        )
+        if verified_external:
+            external_inputs[stage_id] = verified_external
+    current_inputs = _merge_stage_inputs(producer_inputs, external_inputs)
+    for stage_id, resolved_stage in verified_stages.items():
+        stage = plan.stages[stage_id]
+        if (
+            not isinstance(resolved_stage, ComputationResult)
+            or not isinstance(stage, ComputationApplication)
+            or stage.input_roots != "download"
+        ):
+            continue
+        rebuilt_closure = _verify_download_source_closure(
+            stage_id,
+            stage,
+            run=plan.run,
+            attempt_id=attempt.attempt_id,
+            resolved_inputs=resolved_stage.inputs,
+            stage_specs=plan.stages,
+            completed_stages=stage_references,
+            completed_results=verified_stages,
+            policy=policy,
+            fetcher=fetcher,
+            records=records,
+        )
+        if rebuilt_closure != resolved_stage.download_source_closure:
+            raise VerificationError(
+                f"stage {stage_id!r} download source closure receipt differs"
+            )
+    attempt_measurements = verify_attempt_files(
+        attempt,
+        plan.run,
+        plan.experiment,
+        plan.stages,
+        resolved_stages=verified_stages,
+        fetcher=fetcher,
+        measurement_references=measurement_references,
+    )
+    verify_measurement_stage_times(
+        verified_stages,
+        attempt_measurements,
+        plan.experiment,
+    )
+    verify_recomputed_metrics(
+        attempt,
+        plan,
+        verified_stages,
+        attempt_measurements,
+        producer_inputs,
+        policy=policy,
+        fetcher=fetcher,
+    )
+    return verified_stages, current_inputs, attempt_measurements
+
+
 def _verify_run_result(
     run_result: RunResult,
     *,
     session: _VerificationSession,
 ) -> VerifiedRunResult:
     """Verify one run while retaining the reuse chain already visited."""
-    policy, fetcher, records = session.policy, session.fetcher, session.records
+    fetcher, records = session.fetcher, session.records
     plan = verify_run_plan(run_result, fetcher=fetcher, records=records)
     _verify_benchmark_plan_pointers(plan, session)
     attempts = verify_run_attempt_references(
@@ -1914,94 +2007,16 @@ def _verify_run_result(
         )
 
     for attempt in attempts:
-        complete = attempt.status == "succeeded"
-        verify_attempt_journal(attempt, plan.run, fetcher=fetcher)
-        verified_stages = verify_attempt_stages(
-            attempt,
-            plan.run,
-            plan.stages,
-            require_complete=complete,
-            plan_reference=plan.reference,
-            policy=policy,
-            fetcher=fetcher,
-            records=records,
-        )
-        producer_inputs = _verify_producer_inputs(
-            verified_stages,
-            plan.stages,
-            run=plan.run,
-            attempt=attempt,
-            session=session,
-        )
-        external_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
-        stage_references = {item.stage_id: item for item in attempt.resolved_stages}
-        for stage_id, resolved_stage in verified_stages.items():
-            if not isinstance(resolved_stage, ComputationResult):
-                continue
-            stage = plan.stages[stage_id]
-            assert isinstance(stage, ComputationApplication)
-            verified_external = verify_external_inputs(
+        verified_stages, current_inputs, attempt_measurements = (
+            _verify_attempt_evidence(
                 attempt,
-                plan.run,
-                stage_id,
-                resolved_stage,
-                stage,
-                stage_references[stage_id].snapshot,
-                fetcher=fetcher,
+                plan,
+                session=session,
+                measurement_references=measurement_references,
             )
-            if verified_external:
-                external_inputs[stage_id] = verified_external
-        current_inputs = _merge_stage_inputs(producer_inputs, external_inputs)
-        for stage_id, resolved_stage in verified_stages.items():
-            stage = plan.stages[stage_id]
-            if (
-                not isinstance(resolved_stage, ComputationResult)
-                or not isinstance(stage, ComputationApplication)
-                or stage.input_roots != "download"
-            ):
-                continue
-            rebuilt_closure = _verify_download_source_closure(
-                stage_id,
-                stage,
-                run=plan.run,
-                attempt_id=attempt.attempt_id,
-                resolved_inputs=resolved_stage.inputs,
-                stage_specs=plan.stages,
-                completed_stages=stage_references,
-                completed_results=verified_stages,
-                policy=policy,
-                fetcher=fetcher,
-                records=records,
-            )
-            if rebuilt_closure != resolved_stage.download_source_closure:
-                raise VerificationError(
-                    f"stage {stage_id!r} download source closure receipt differs"
-                )
+        )
         attempt_stages[attempt.attempt_id] = verified_stages
         all_attempt_inputs[attempt.attempt_id] = current_inputs
-        attempt_measurements = verify_attempt_files(
-            attempt,
-            plan.run,
-            plan.experiment,
-            plan.stages,
-            resolved_stages=verified_stages,
-            fetcher=fetcher,
-            measurement_references=measurement_references,
-        )
-        verify_measurement_stage_times(
-            verified_stages,
-            attempt_measurements,
-            plan.experiment,
-        )
-        verify_recomputed_metrics(
-            attempt,
-            plan,
-            verified_stages,
-            attempt_measurements,
-            producer_inputs,
-            policy=policy,
-            fetcher=fetcher,
-        )
         all_measurements.extend(attempt_measurements)
         if attempt.attempt_id == run_result.successful_attempt_id:
             successful_stages = verified_stages

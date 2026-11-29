@@ -1414,6 +1414,7 @@ def test_stage_reuse_models_form_valid_completion_union() -> None:
     enabled = stage.model_copy(update={"reuse": "verified"})
     selected_input = ReuseInputIdentity(
         input_name="training_dataset",
+        logical_path="inputs/datasets/replogle/dataset.h5ad",
         data_role="training",
         files=(
             ReuseFileIdentity(
@@ -1523,6 +1524,7 @@ def test_stage_reuse_key_uses_semantic_source_and_lockfile_identity() -> None:
     )
     selected_input = ReuseInputIdentity(
         input_name="training_dataset",
+        logical_path="inputs/datasets/replogle/dataset.h5ad",
         data_role="training",
         files=(ReuseFileIdentity(relative_path="dataset.h5ad", sha256=SHA_A, bytes=7),),
     )
@@ -1556,7 +1558,6 @@ def test_stage_reuse_key_uses_semantic_source_and_lockfile_identity() -> None:
     assert isinstance(training_input, StoredInputRef)
     moved_input = training_input.model_copy(
         update={
-            "path": "inputs/renamed/dataset.h5ad",
             "pointer": training_input.pointer.model_copy(update={"commit": "b" * 40}),
         }
     )
@@ -1635,6 +1636,7 @@ def _bound_key_arguments() -> _BoundKeyArguments:
         "inputs": (
             ReuseInputIdentity(
                 input_name="training_dataset",
+                logical_path="inputs/datasets/replogle/dataset.h5ad",
                 data_role="training",
                 files=(
                     ReuseFileIdentity(
@@ -1681,15 +1683,16 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
     moved_args["env"] = moved_env
     moved_args["lockfile"] = lockfile.model_copy(update={"stored_at": moved_lockfile})
     moved = build_stage_reuse_key(**moved_args)
-    assert moved.schema_version == 2
+    assert moved.schema_version == 3
     assert bound_computation_sha256(moved) == bound_computation_sha256(original)
     # Catalog reuse remains scoped to the stage name for receipt ownership.
     assert stage_reuse_key_sha256(moved) != stage_reuse_key_sha256(original)
     assert StageReuseKey.model_validate_json(original.model_dump_json()) == original
-    with pytest.raises(ValidationError, match="schema_version"):
-        StageReuseKey.model_validate(
-            {**original.model_dump(mode="json"), "schema_version": 1}
-        )
+    for version in (1, 2):
+        with pytest.raises(ValidationError, match="schema_version"):
+            StageReuseKey.model_validate(
+                {**original.model_dump(mode="json"), "schema_version": version}
+            )
 
 
 @pytest.mark.parametrize(
@@ -1697,6 +1700,7 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
     [
         "input",
         "structure",
+        "logical_path",
         "config",
         "implementation",
         "dependency",
@@ -1723,6 +1727,10 @@ def test_bound_computation_identity_rejects_changed_argument(field: str) -> None
                 update={"files": (selected.files[0].model_copy(update=changes),)}
             ),
         )
+    elif field == "logical_path":
+        path = "inputs/renamed/dataset.h5ad"
+        stage["inputs"]["training_dataset"]["path"] = path
+        args["inputs"] = (args["inputs"][0].model_copy(update={"logical_path": path}),)
     elif field == "config":
         stage["config"]["epochs"] += 1
     elif field == "implementation":
@@ -1769,6 +1777,14 @@ def test_bound_computation_requires_complete_inputs_and_lockfile() -> None:
     incomplete["inputs"] = ()
     with pytest.raises(ValueError, match="every declared input once"):
         build_stage_reuse_key(**incomplete)
+    mismatched = args.copy()
+    mismatched["inputs"] = (
+        args["inputs"][0].model_copy(
+            update={"logical_path": "inputs/other/dataset.h5ad"}
+        ),
+    )
+    with pytest.raises(ValueError, match="logical path differs"):
+        build_stage_reuse_key(**mismatched)
     args["lockfile"] = None
     with pytest.raises(ValueError, match="verified lockfile identity"):
         build_stage_reuse_key(**args)

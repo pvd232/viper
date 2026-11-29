@@ -266,6 +266,7 @@ def resolve_inputs(
                 fetcher=fetcher,
             )
             materialized_path = output_spec.path
+            logical_path = output_spec.relative_path
             data_role = output_spec.data_role
         elif input_ref.kind == "external":
             resolved_input, captured_path = capture_external_input(
@@ -283,6 +284,7 @@ def resolve_inputs(
             identities.append(
                 ReuseInputIdentity(
                     input_name=name,
+                    logical_path=captured_path.name,
                     data_role=input_ref.data_role,
                     files=(
                         ReuseFileIdentity(
@@ -334,13 +336,12 @@ def resolve_inputs(
                 name=pointer.artifact.artifact_name,
                 pointer=resolved_pointer,
             )
+            logical_path = input_ref.path
             data_role = input_ref.data_role
         paths[name] = materialize_verified_artifact(root, materialized_path, verified)
         produced[name] = verified.references
         identities.append(
-            artifact_input_identity(
-                name, data_role, materialized_path, verified.artifact
-            )
+            artifact_input_identity(name, data_role, logical_path, verified.artifact)
         )
     return (
         resolved,
