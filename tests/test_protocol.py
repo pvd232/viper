@@ -1549,6 +1549,7 @@ def test_stage_context_digest_ignores_absent_schema_extensions() -> None:
         numpy_generator_names=(),
     )
     legacy = binding.model_dump(mode="json")
+    assert "jax_key_names" not in legacy
     config_reference = legacy["config_type"]
     assert isinstance(config_reference, dict)
     config_reference.pop("definition_sha256", None)
@@ -1661,6 +1662,7 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
         "environment",
         "lockfile",
         "controls",
+        "jax_keys",
         "metric",
     ],
 )
@@ -1709,6 +1711,10 @@ def test_bound_computation_identity_rejects_changed_argument(field: str) -> None
         controls = args["reproducibility"].model_dump(mode="json")
         controls["parallelism"]["torch_intraop_threads"] += 1
         args["reproducibility"] = ReproducibilitySpec.model_validate(controls)
+    elif field == "jax_keys":
+        args["reproducibility"] = args["reproducibility"].model_copy(
+            update={"jax_keys": {"training": "threefry2x32"}}
+        )
     elif field == "metric":
         metric = args["metrics"]["training_loss"]
         args["metrics"] = {

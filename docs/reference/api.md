@@ -107,6 +107,10 @@ contain their parallelism. Both types are defined in
 
 The returned draft stores the selected mode in `execution_policy` and concrete
 settings in `reproducibility`. Expansion resolves defaults once for the batch.
+For optional JAX randomness, install `viper-provenance[jax]` and declare
+named PRNG implementations in `ReproducibilitySpec.jax_keys`. Stage workers
+supply the initialized keys through `StageContext.jax_keys` and record each
+key name, implementation, seed, and initial-state digest.
 Saved `RunPlan` records require both fields. The verifier checks that the
 selected policy agrees with the saved settings and the worker observations.
 
@@ -265,7 +269,7 @@ knowledge records. Journal parsing and encoding belong to publication.
 | `viper.benchmark` | Benchmark specifications, criteria, comparisons, and results |
 | `viper.http` | Requests, policies, implementations, retrievals, and HTTP context |
 | `viper.runtime` | Environments, startup controls, and observed runtime context |
-| `viper.randomness` | Python, NumPy, and PyTorch generator-state records |
+| `viper.randomness` | Python, NumPy, PyTorch, and optional JAX randomness state |
 | `viper.resume` | Optimizer, DataLoader, and combined resume-state records |
 | `viper.execution` | Run, retry, batch, benchmark, and restore operations |
 | `viper.execution.results` | Returned records, paths, and per-run batch outcomes |

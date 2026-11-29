@@ -181,6 +181,13 @@ def verify_process_startup(
         raise VerificationError(
             f"{subject} named NumPy generator receipts are duplicated"
         )
+    jax_receipts = tuple(
+        generator for generator in generators if generator.family == "jax_key"
+    )
+    if {
+        item.name: item.jax_implementation for item in jax_receipts
+    } != reproducibility.jax_keys or len(jax_receipts) != len(reproducibility.jax_keys):
+        raise VerificationError(f"{subject} JAX key receipts differ from the plan")
     legacy_count = sum(generator.family == "numpy_legacy" for generator in generators)
     if legacy_count != int(reproducibility.numpy_randomness.capture_legacy_global):
         raise VerificationError(f"{subject} legacy NumPy generator receipt differs")

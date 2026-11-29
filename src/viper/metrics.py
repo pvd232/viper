@@ -6,6 +6,7 @@ import importlib.util
 import inspect
 import math
 import os
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -270,6 +271,7 @@ def load_metric_object(path: Path, symbol: str) -> Callable[..., Any] | type[Any
     if spec is None or spec.loader is None:
         raise MetricError("metric module could not be loaded")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
     spec.loader.exec_module(module)
     value = getattr(module, symbol, None)
     if value is None or not callable(value):

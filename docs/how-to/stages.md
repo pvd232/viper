@@ -24,6 +24,7 @@ validated `BuildConfig` as `context.config`.
 | `outputs` | Mapping from the names in the stage's output declaration to destination `Path` objects. VIPER creates the parent directories; your function writes the files. |
 | `metrics` | Mapping from each attached stage-recorded metric's `metric_id` to a `MetricHandle`. Call its `record()` method to compute and save a measurement. Metrics configured for recomputation run separately. |
 | `numpy_generators` | Mapping from generator names in the run's reproducibility settings to initialized NumPy generators. Use these generators for random sampling and checkpoint their state when saving training progress. |
+| `jax_keys` | Mapping from declared JAX key names to initialized typed PRNG keys. Copy or split keys in the stage and checkpoint the next unused keys. |
 
 Run, attempt and stage identifiers remain in execution evidence. Use declared
 config values when a setting must affect computation.

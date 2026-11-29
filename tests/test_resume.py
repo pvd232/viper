@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 import torch
@@ -16,11 +18,21 @@ from torch.optim import Adam
 from torch.utils.data import TensorDataset
 from torchdata.stateful_dataloader import StatefulDataLoader
 
+from examples.jax_training import (
+    TrainingState,
+    load_checkpoint,
+    restore_state,
+    save_state,
+    update,
+)
 from tests.fixtures import resume_state
 from viper._workers.objects import local_object
 from viper.artifacts import FileObject
 from viper.randomness import (
+    JaxKeyState,
+    capture_jax_key,
     capture_main_process_rng,
+    restore_jax_key,
     restore_main_process_rng,
 )
 from viper.resume import (
@@ -295,3 +307,100 @@ def test_resume_state_from_scoped_checkpoint(tmp_path: Path) -> None:
     assert isinstance(unsafe, FileObject)
     with unsafe.open() as stream, pytest.raises(pickle.UnpicklingError):
         load_resume_state(stream)
+
+
+@pytest.mark.parametrize("implementation", ("threefry2x32", "rbg", "unsafe_rbg"))
+def test_jax_checkpoint_continues_exactly(tmp_path: Path, implementation: str) -> None:
+    """Match uninterrupted updates after restoring model, optimizer and key."""
+    x = jnp.arange(1, 5, dtype=jnp.float32)
+    y = 2 * x
+    initial = TrainingState(
+        weight=jnp.asarray(0.0),
+        velocity=jnp.asarray(0.0),
+        key=jax.random.key(7, impl=implementation),
+        step=jnp.asarray(0, dtype=jnp.int32),
+    )
+    expected = initial
+    for _ in range(8):
+        expected = update(expected, x, y)
+    interrupted = initial
+    for _ in range(3):
+        interrupted = update(interrupted, x, y)
+    model = tmp_path / "model.json"
+    path = tmp_path / "state.pt"
+    save_state(interrupted, model, path)
+    restored = restore_state(model, path, {"training": initial.key})
+    for _ in range(5):
+        restored = update(restored, x, y)
+    np.testing.assert_array_equal(restored.weight, expected.weight)
+    np.testing.assert_array_equal(restored.velocity, expected.velocity)
+    np.testing.assert_array_equal(restored.step, expected.step)
+    assert capture_jax_key(restored.key) == capture_jax_key(expected.key)
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        {"words": (1,)},
+        {"words": (-1, 0)},
+        {"words": (2**32, 0)},
+        {"implementation": "unknown"},
+    ],
+)
+def test_jax_rejects_invalid_key_state(corruption: dict[str, object]) -> None:
+    """Reject malformed key words or unknown algorithms before restoration."""
+    state = capture_jax_key(jax.random.key(7))
+    with pytest.raises(ValidationError):
+        JaxKeyState.model_validate(state.model_dump() | corruption)
+
+
+def test_jax_shared_rng_restore_preserves_other_generators() -> None:
+    """Restore the advanced JAX key alongside NumPy, Python, and Torch state."""
+    key, _ = jax.random.split(jax.random.key(7))
+    generator = np.random.default_rng(42)
+    generator.random()
+    state = capture_main_process_rng(
+        {"sample": generator}, capture_legacy_global=True, jax_keys={"training": key}
+    )
+    expected_python = random.random()
+    expected_numpy = generator.random()
+    expected_torch = torch.rand(1)
+    keys = {"training": jax.random.key(0)}
+    with pytest.raises(ValueError, match="JAX key names"):
+        restore_main_process_rng(state, {"sample": generator})
+    with pytest.raises(ValueError, match="JAX key implementation"):
+        restore_main_process_rng(
+            state,
+            {"sample": generator},
+            jax_keys={"training": jax.random.key(0, impl="rbg")},
+        )
+    restore_main_process_rng(state, {"sample": generator}, jax_keys=keys)
+    assert capture_jax_key(keys["training"]) == capture_jax_key(key)
+    assert (
+        capture_jax_key(restore_jax_key(state.jax_keys["training"]))
+        == state.jax_keys["training"]
+    )
+    assert random.random() == expected_python
+    assert generator.random() == expected_numpy
+    assert torch.equal(torch.rand(1), expected_torch)
+
+
+def test_jax_checkpoint_rejects_sampler_position_mismatch(tmp_path: Path) -> None:
+    """Check the application-owned sampler position against its optimizer."""
+    state = TrainingState(
+        weight=jnp.asarray(0.0),
+        velocity=jnp.asarray(0.0),
+        key=jax.random.key(7),
+        step=jnp.asarray(0, dtype=jnp.int32),
+    )
+    model, path = tmp_path / "model.json", tmp_path / "state.pt"
+    save_state(state, model, path)
+    saved = load_checkpoint(path)
+    save_resume_state(
+        path,
+        saved.model_copy(
+            update={"optimizer_state": saved.optimizer_state | {"step": 123}}
+        ),
+    )
+    with pytest.raises(ValueError, match="sampler position"):
+        load_checkpoint(path)

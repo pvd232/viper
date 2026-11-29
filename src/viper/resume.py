@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
 
@@ -15,6 +15,7 @@ from torchdata.stateful_dataloader import StatefulDataLoader
 
 from ._schema import ProtocolModel
 from .randomness import (
+    JaxKey,
     MainProcessRNGState,
     capture_main_process_rng,
     restore_main_process_rng,
@@ -80,6 +81,7 @@ def capture_resume_state(
     numpy_generators: Mapping[str, np.random.Generator],
     *,
     capture_legacy_global: bool,
+    jax_keys: Mapping[str, JaxKey] | None = None,
 ) -> ResumeState:
     """Capture optimizer, main-process RNG, and DataLoader state."""
     return ResumeState(
@@ -87,6 +89,7 @@ def capture_resume_state(
         main_process_rng=capture_main_process_rng(
             numpy_generators,
             capture_legacy_global=capture_legacy_global,
+            jax_keys=jax_keys,
         ),
         dataloader=DataLoaderResumeState(
             configuration=dataloader_configuration(dataloader),
@@ -100,6 +103,8 @@ def restore_resume_state(
     optimizer: Optimizer,
     dataloader: StatefulDataLoader,
     numpy_generators: Mapping[str, np.random.Generator],
+    *,
+    jax_keys: MutableMapping[str, JaxKey] | None = None,
 ) -> None:
     """Restore a checkpoint after model parameters have been restored."""
     current_configuration = dataloader_configuration(dataloader)
@@ -110,7 +115,9 @@ def restore_resume_state(
 
     optimizer.load_state_dict(cast(dict[str, Any], resume_state.optimizer_state))
     dataloader.load_state_dict(cast(dict[str, Any], resume_state.dataloader.state_dict))
-    restore_main_process_rng(resume_state.main_process_rng, numpy_generators)
+    restore_main_process_rng(
+        resume_state.main_process_rng, numpy_generators, jax_keys=jax_keys
+    )
 
 
 def save_resume_state(

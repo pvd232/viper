@@ -10,7 +10,7 @@ fields.
 | --- | --- |
 | `ExperimentSpec` | Defines factors, variants, replicates, and metrics. |
 | `VariantSpec` (v3) | Selects factor levels and binds each computation stage to its configuration digest. The frozen stage specifications own the configuration values. |
-| `RunPlan` | Selects one variant and replicate, the source revision, runtime, reproducibility settings, estimator, optional benchmark, and ordered stages. |
+| `RunPlan` | Selects one variant and replicate, the source revision, runtime, reproducibility settings, estimator, optional benchmark, and ordered stages. Optional named JAX keys bind their PRNG implementations to the run. |
 | `StageApplication` | Declares one stage's function, config, inputs, outputs, metrics, objective, runtime override, reuse policy, file-access mode, and input-root policy. |
 | `StageResult` | Records the artifacts of one completed stage and an immutable `application` reference to its frozen `StageApplication`. `DownloadResult` retains retrieval evidence; `ComputationResult` retains execution or reuse evidence and resolved inputs. |
 | `StageInvocationReceipt` | Records the executed callable, bound context, timing, outcome, and any governed workspace file accesses. |

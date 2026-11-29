@@ -270,6 +270,8 @@ def main(argv: list[str] | None = None) -> int:
         generator_names = tuple(sorted(initialization.numpy_generators))
         if generator_names != binding.numpy_generator_names:
             raise ValueError("startup.context: NumPy generator names differ")
+        if tuple(sorted(initialization.jax_keys)) != binding.jax_key_names:
+            raise ValueError("startup.context: JAX key names differ")
         python_env = observe_python_env()
         if python_env != effective_environment.python_env:
             raise ValueError("startup.python: installed Python env differs")
@@ -336,6 +338,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             ),
             numpy_generators=MappingProxyType(initialization.numpy_generators),
+            jax_keys=MappingProxyType(initialization.jax_keys),
         )
         runtime_temp_path = Path(os.environ["TMPDIR"]).resolve()
         if not runtime_temp_path.is_relative_to(root):

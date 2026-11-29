@@ -382,4 +382,5 @@ def stage_context_binding(
         numpy_generator_names=tuple(
             sorted(run.reproducibility.numpy_randomness.generators)
         ),
+        jax_key_names=tuple(sorted(run.reproducibility.jax_keys)),
     )

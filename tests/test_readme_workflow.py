@@ -89,6 +89,7 @@ def _lineage(root: Path, run: Path) -> api.LineageSuccess:
         "knowledge_search.py",
         "export_run.py",
         "journal_search.py",
+        "jax_training.py",
     ),
 )
 def test_extended_examples_execute_complete_workflows(
@@ -165,7 +166,10 @@ def test_extended_examples_execute_complete_workflows(
         )
         assert repeated.returncode == 0, repeated.stdout + repeated.stderr
     with workflow(root):
-        if example == "reuse.py":
+        if example == "jax_training.py":
+            assert "status: succeeded" in completed.stdout
+            assert "next key match after checkpoint resume" in completed.stdout
+        elif example == "reuse.py":
             assert "first: succeeded; reused stages: 0" in completed.stdout
             assert "default: succeeded; reused stages: 1" in completed.stdout
             assert "forced: succeeded; reused stages: 0" in completed.stdout

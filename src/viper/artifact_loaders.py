@@ -87,6 +87,7 @@ def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
     if module_spec is None or module_spec.loader is None:
         raise ArtifactLoaderError("artifact.loader: loader module could not be loaded")
     module = importlib.util.module_from_spec(module_spec)
+    sys.modules[module_name] = module
     try:
         module_spec.loader.exec_module(module)
     except Exception as exc:
@@ -129,6 +130,11 @@ def _validate_resume_state(value: object, run: RunPlan) -> None:
         raise ArtifactLoaderError(
             "artifact.semantic.resume_state: legacy NumPy state differs"
         )
+    if {
+        name: key.implementation
+        for name, key in resume_state.main_process_rng.jax_keys.items()
+    } != run.reproducibility.jax_keys:
+        raise ArtifactLoaderError("artifact.semantic.resume_state: JAX keys differ")
 
 
 def validate_artifact_context(

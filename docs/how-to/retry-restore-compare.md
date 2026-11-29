@@ -255,3 +255,41 @@ CPU model uses its own JSON representation.
 
 The loader-configuration checks are defined in
 [`viper.resume`](../../src/viper/resume.py).
+
+### JAX training
+
+Install optional CPU JAX support and run the [complete example](../../examples/jax_training.py)
+from a committed checkout:
+
+```bash
+python -m pip install '.[jax]'
+python -m examples.jax_training
+```
+
+Use the same training-stage and artifact interfaces as PyTorch. Select named
+keys in `ReproducibilitySpec.jax_keys`, for example
+`{"training": "threefry2x32"}`. The worker initializes the keys from the
+replicate seed and binds their implementation and initial-state digest to the
+startup receipt.
+
+Read the initialized keys from `context.jax_keys`. JAX uses explicit keys;
+retain the next unused key after splitting. Pass the advanced key mapping to
+`capture_main_process_rng(..., jax_keys=keys)`. Restore with
+`restore_main_process_rng(..., jax_keys=keys)`, using a mutable copy of the
+context mapping. The helper restores the saved keys alongside Python, NumPy,
+and PyTorch generators. It checks the saved names and PRNG implementations.
+Both `capture_resume_state()` and `restore_resume_state()` also accept the
+`jax_keys` keyword for mixed-framework training.
+
+The example stores application-owned parameters, momentum, and sampler position
+using the existing `ResumeState` and compares eight uninterrupted stochastic
+updates with three updates followed by a checkpoint and five further updates
+in another worker process. The comparison requires equal model and checkpoint
+values, including the next unused key. The checkpoint loader validates the
+sampler position, and VIPER verifies that the saved key declarations match the
+run plan.
+
+JAX compiler settings and accelerator determinism remain application-owned.
+The validated example covers CPU continuation. JAX-specific GPU validation
+remains future work. The PyTorch optimizer and DataLoader helpers remain
+PyTorch-specific.

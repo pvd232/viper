@@ -1,17 +1,26 @@
-"""Capture and restore Python, NumPy, and PyTorch random-generator state."""
+"""Capture and restore Python, NumPy, PyTorch, and optional JAX randomness."""
 
 from __future__ import annotations
 
+import importlib
 import random
-from collections.abc import Mapping
-from typing import Annotated, Any, Literal, cast
+from collections.abc import Mapping, MutableMapping
+from types import ModuleType
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 import numpy as np
 import torch
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from ._schema import ProtocolModel
+from ._schema import ProtocolModel, RNGSeed
 from .ids import HumanId
+
+if TYPE_CHECKING:
+    from jax import Array as JaxKey
+else:
+    JaxKey = Any
+
+JaxPRNGImplementation = Literal["threefry2x32", "rbg", "unsafe_rbg"]
 
 
 class PythonRNGState(ProtocolModel):
@@ -61,6 +70,70 @@ class NumPyRNGState(ProtocolModel):
     legacy_global: LegacyNumPyRNGState | None
 
 
+class JaxKeyState(ProtocolModel):
+    """Serialize one scalar typed JAX random key."""
+
+    implementation: JaxPRNGImplementation
+    words: tuple[UInt32, ...]
+
+    @model_validator(mode="after")
+    def validate_word_count(self) -> JaxKeyState:
+        """Match the key word count to its selected implementation."""
+        expected = 2 if self.implementation == "threefry2x32" else 4
+        if len(self.words) != expected:
+            raise ValueError("JAX key word count differs from its implementation")
+        return self
+
+
+def _jax() -> ModuleType:
+    """Load JAX only when an explicit JAX key requires it."""
+    try:
+        return importlib.import_module("jax")
+    except ModuleNotFoundError as exc:
+        if exc.name != "jax":
+            raise
+        raise ValueError(
+            "JAX keys require the optional viper-provenance[jax] dependency"
+        ) from exc
+
+
+def initialize_jax_keys(
+    seed: RNGSeed, implementations: Mapping[str, JaxPRNGImplementation]
+) -> dict[str, JaxKey]:
+    """Initialize the named scalar keys declared by a run."""
+    if not implementations:
+        return {}
+    jax = _jax()
+    return {
+        name: jax.random.key(seed, impl=implementation)
+        for name, implementation in sorted(implementations.items())
+    }
+
+
+def capture_jax_key(key: JaxKey) -> JaxKeyState:
+    """Record a scalar typed key's implementation and unsigned words."""
+    jax = _jax()
+    if key.shape != () or not jax.dtypes.issubdtype(key.dtype, jax.dtypes.prng_key):
+        raise ValueError("JAX randomness requires a scalar typed key")
+    implementation = str(jax.random.key_impl(key))
+    implementation = {"fry": "threefry2x32", "urbg": "unsafe_rbg"}.get(
+        implementation, implementation
+    )
+    return JaxKeyState.model_validate(
+        {
+            "implementation": implementation,
+            "words": tuple(int(word) for word in jax.random.key_data(key).tolist()),
+        }
+    )
+
+
+def restore_jax_key(state: JaxKeyState) -> JaxKey:
+    """Reconstruct a typed key without restarting its random sequence."""
+    return _jax().random.wrap_key_data(
+        np.asarray(state.words, dtype=np.uint32), impl=state.implementation
+    )
+
+
 class MainProcessRNGState(ProtocolModel):
     """Generator states owned by the main training process."""
 
@@ -68,6 +141,9 @@ class MainProcessRNGState(ProtocolModel):
     numpy: NumPyRNGState
     torch_cpu: bytes = Field(min_length=1)
     torch_cuda: tuple[bytes, ...]
+    jax_keys: dict[HumanId, JaxKeyState] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
 
 def rng_tensor_to_bytes(state: torch.Tensor) -> bytes:
@@ -159,6 +235,7 @@ def capture_main_process_rng(
     numpy_generators: Mapping[str, np.random.Generator],
     *,
     capture_legacy_global: bool,
+    jax_keys: Mapping[str, JaxKey] | None = None,
 ) -> MainProcessRNGState:
     """Capture the main process generator states."""
     python_version, python_internal, python_gaussian = random.getstate()
@@ -178,6 +255,7 @@ def capture_main_process_rng(
                 capture_legacy_numpy_state() if capture_legacy_global else None
             ),
         ),
+        jax_keys={name: capture_jax_key(key) for name, key in (jax_keys or {}).items()},
         torch_cpu=rng_tensor_to_bytes(torch.get_rng_state()),
         torch_cuda=tuple(
             rng_tensor_to_bytes(state) for state in torch.cuda.get_rng_state_all()
@@ -188,8 +266,19 @@ def capture_main_process_rng(
 def restore_main_process_rng(
     state: MainProcessRNGState,
     numpy_generators: Mapping[str, np.random.Generator],
+    *,
+    jax_keys: MutableMapping[str, JaxKey] | None = None,
 ) -> None:
-    """Restore the main process generator states."""
+    """Restore generators and replace explicit JAX keys in the supplied mapping."""
+    if set(state.jax_keys) != set(jax_keys or {}):
+        raise ValueError("saved JAX key names do not match the supplied keys")
+    restored_keys = {}
+    if jax_keys is not None:
+        for name, saved in state.jax_keys.items():
+            if capture_jax_key(jax_keys[name]).implementation != saved.implementation:
+                raise ValueError("saved JAX key implementation differs")
+            restored_keys[name] = restore_jax_key(saved)
+
     saved_names = set(state.numpy.generators)
     supplied_names = set(numpy_generators)
 
@@ -226,3 +315,5 @@ def restore_main_process_rng(
         torch.cuda.set_rng_state_all(
             tuple(rng_bytes_to_tensor(cuda_state) for cuda_state in state.torch_cuda)
         )
+    if jax_keys is not None:
+        jax_keys.update(restored_keys)

@@ -84,6 +84,7 @@ from viper.inputs import (
 from viper.keys import Train as TrainKeys
 from viper.metrics import MetricDependency, MetricObjectiveSpec, MetricSpec
 from viper.outputs import OutputSpec
+from viper.randomness import JaxKeyState
 from viper.references import (
     ArtifactPointerRef,
     CallableRef,
@@ -920,8 +921,8 @@ class FileVerificationTests(unittest.TestCase):
                 fetcher=lambda _: loader_raw,
             )
 
-    def test_resume_state_must_match_run_numpy_controls(self) -> None:
-        """Verify that resume state must match run numpy controls."""
+    def test_resume_state_must_match_run_randomness_controls(self) -> None:
+        """Match the saved generator and key identities to the run."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[TrainKeys.RESUME_STATE]
@@ -945,26 +946,74 @@ class FileVerificationTests(unittest.TestCase):
             ),
         )
         baseline = resume_state()
-        numpy_state = baseline.main_process_rng.numpy
+        rng = baseline.main_process_rng
+        numpy_state = rng.numpy
         mismatches = (
             (
                 "artifact.semantic.resume_state: NumPy generator names differ",
-                numpy_state.model_copy(update={"generators": {}}),
+                run,
+                rng.model_copy(
+                    update={"numpy": numpy_state.model_copy(update={"generators": {}})}
+                ),
             ),
             (
                 "artifact.semantic.resume_state: legacy NumPy state differs",
-                numpy_state.model_copy(update={"legacy_global": None}),
+                run,
+                rng.model_copy(
+                    update={
+                        "numpy": numpy_state.model_copy(update={"legacy_global": None})
+                    }
+                ),
+            ),
+            (
+                "artifact.semantic.resume_state: JAX keys differ",
+                run,
+                rng.model_copy(
+                    update={
+                        "jax_keys": {
+                            "training": JaxKeyState(
+                                implementation="threefry2x32", words=(0, 7)
+                            )
+                        }
+                    }
+                ),
+            ),
+            (
+                "artifact.semantic.resume_state: JAX keys differ",
+                run.model_copy(
+                    update={
+                        "reproducibility": run.reproducibility.model_copy(
+                            update={"jax_keys": {"training": "threefry2x32"}}
+                        )
+                    }
+                ),
+                rng,
+            ),
+            (
+                "artifact.semantic.resume_state: JAX keys differ",
+                run.model_copy(
+                    update={
+                        "reproducibility": run.reproducibility.model_copy(
+                            update={"jax_keys": {"training": "threefry2x32"}}
+                        )
+                    }
+                ),
+                rng.model_copy(
+                    update={
+                        "jax_keys": {
+                            "training": JaxKeyState(
+                                implementation="rbg", words=(0, 7, 0, 7)
+                            )
+                        }
+                    }
+                ),
             ),
         )
 
-        for message, mismatched_numpy in mismatches:
+        for message, selected_run, mismatched_rng in mismatches:
             with self.subTest(message=message):
                 mismatched = baseline.model_copy(
-                    update={
-                        "main_process_rng": baseline.main_process_rng.model_copy(
-                            update={"numpy": mismatched_numpy}
-                        )
-                    }
+                    update={"main_process_rng": mismatched_rng}
                 )
                 value = mismatched.model_dump(mode="python")
                 loader_raw = (f"def load(path):\n    return {value!r}\n").encode()
@@ -974,7 +1023,7 @@ class FileVerificationTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(VerificationError, message):
                     load_verified_artifact(
-                        run,
+                        selected_run,
                         declaration,
                         TrainKeys.RESUME_STATE,
                         verified,

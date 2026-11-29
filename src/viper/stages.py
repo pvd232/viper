@@ -7,7 +7,7 @@ import inspect
 import re
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import RLock
 from types import MappingProxyType, ModuleType
@@ -56,6 +56,7 @@ from .inputs import (
 )
 from .metrics import MetricHandle, MetricObjectiveSpec
 from .outputs import OutputDraft, OutputSpec, StageOutputs
+from .randomness import JaxKey
 from .references import CallableRef, ResolvedFileRef, byte_identity_mismatch
 from .reuse import StageCompletion, StageReuseMode
 from .runtime import (
@@ -79,7 +80,7 @@ class StageContext(Generic[ConfigT]):
     """Give a running stage access to its declared inputs and outputs.
 
     config contains validated stage settings. metrics records measurements;
-    numpy_generators supplies the named generators selected by the run plan.
+    numpy_generators and jax_keys supply the named randomness selected by the plan.
     """
 
     config: ConfigT
@@ -87,6 +88,7 @@ class StageContext(Generic[ConfigT]):
     outputs: Mapping[OutputName, Path]
     metrics: Mapping[MetricId, MetricHandle]
     numpy_generators: Mapping[HumanId, np.random.Generator]
+    jax_keys: Mapping[HumanId, JaxKey] = field(default_factory=dict)
 
 
 class StageDependencyRef(ProtocolModel):
@@ -116,6 +118,9 @@ class StageContextBinding(ProtocolModel):
     outputs: dict[OutputName, RelPath]
     metric_ids: tuple[MetricId, ...]
     numpy_generator_names: tuple[HumanId, ...]
+    jax_key_names: tuple[HumanId, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
 
 
 class StageFileAccessReceipt(ProtocolModel):

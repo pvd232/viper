@@ -33,6 +33,12 @@ from ._schema import (
     RNGSeed,
 )
 from .ids import HumanId
+from .randomness import (
+    JaxKey,
+    JaxPRNGImplementation,
+    capture_jax_key,
+    initialize_jax_keys,
+)
 from .references import GitFileRef, ResolvedGitFileRef
 from .resume import DataLoaderConfiguration
 from .worker import worker_python_path
@@ -212,6 +218,9 @@ class ReproducibilitySpec(ProtocolModel):
     precision: TorchPrecisionSpec
     parallelism: ParallelismSpec
     numpy_randomness: NumPyRandomnessSpec
+    jax_keys: dict[HumanId, JaxPRNGImplementation] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
 
 class ExecutionPolicyRef(ProtocolModel):
@@ -307,6 +316,7 @@ GeneratorFamily = Literal[
     "python",
     "numpy_generator",
     "numpy_legacy",
+    "jax_key",
     "torch_cpu",
     "torch_cuda",
 ]
@@ -320,12 +330,17 @@ class GeneratorInitializationReceipt(ProtocolModel):
     name: HumanId | None = None
     device_index: int | None = Field(default=None, ge=0)
     state_sha256: SHA256
+    jax_implementation: JaxPRNGImplementation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_identity_fields(self) -> GeneratorInitializationReceipt:
         """Match optional identity fields to their generator family."""
-        if (self.family == "numpy_generator") != (self.name is not None):
-            raise ValueError("name is required exactly for a named NumPy generator")
+        if (self.family in ("numpy_generator", "jax_key")) != (self.name is not None):
+            raise ValueError("name is required exactly for a named generator or key")
+        if (self.family == "jax_key") != (self.jax_implementation is not None):
+            raise ValueError("JAX key receipts require their PRNG implementation")
         if (self.family == "torch_cuda") != (self.device_index is not None):
             raise ValueError("device_index is required exactly for a CUDA generator")
         return self
@@ -631,6 +646,7 @@ class RuntimeInitialization:
     """Return the live named generators and the startup evidence for one child."""
 
     numpy_generators: dict[str, np.random.Generator]
+    jax_keys: dict[str, JaxKey]
     generators: tuple[GeneratorInitializationReceipt, ...]
 
 
@@ -853,6 +869,7 @@ def apply_reproducibility(
     reproducibility: ReproducibilitySpec,
 ) -> RuntimeInitialization:
     """Apply run controls and return the exact initialized generator objects."""
+    jax_keys = initialize_jax_keys(seed, reproducibility.jax_keys)
     random.seed(seed)
     receipts = [
         GeneratorInitializationReceipt(
@@ -882,6 +899,18 @@ def apply_reproducibility(
                 family="numpy_legacy",
                 seed=seed,
                 state_sha256=_sha256(pickle.dumps(np.random.get_state(), protocol=5)),
+            )
+        )
+
+    for name, key in jax_keys.items():
+        state = capture_jax_key(key)
+        receipts.append(
+            GeneratorInitializationReceipt(
+                family="jax_key",
+                name=name,
+                seed=seed,
+                jax_implementation=state.implementation,
+                state_sha256=_sha256(state.model_dump_json().encode("utf-8")),
             )
         )
 
@@ -921,7 +950,7 @@ def apply_reproducibility(
     torch.set_num_threads(parallelism.torch_intraop_threads)
     torch.set_num_interop_threads(parallelism.torch_interop_threads)
     return RuntimeInitialization(
-        numpy_generators=named_generators, generators=tuple(receipts)
+        numpy_generators=named_generators, jax_keys=jax_keys, generators=tuple(receipts)
     )
 
 

@@ -12,7 +12,7 @@ import pytest
 
 import viper.runtime as runtime
 from viper import _subprocess
-from viper._verification.runtime import verify_startup_backend
+from viper._verification.runtime import verify_process_startup, verify_startup_backend
 from viper.evidence import VerificationError
 from viper.preflight import _git_bytes
 from viper.resume import DataLoaderConfiguration
@@ -311,3 +311,81 @@ def test_startup_backend_rejects_changed_observed_evidence(
     """Reject each observed backend fact that differs from the frozen request."""
     with pytest.raises(VerificationError, match=message):
         verify_startup_backend("train", compute, backend)
+
+
+def test_named_jax_startup_receipts_and_verification(tmp_path: Path) -> None:
+    """Bind observed JAX key states and reject severed plan relationships."""
+    controls = _controls().model_copy(
+        update={"jax_keys": {"training": "threefry2x32", "evaluation": "rbg"}}
+    )
+    environment = runtime.child_process_environment(7, controls, CPUComputeSpec())
+    program = """
+import hashlib
+from viper.randomness import capture_jax_key
+from viper.runtime import (
+    ReproducibilitySpec, apply_reproducibility, observe_process_startup,
+)
+import sys
+controls = ReproducibilitySpec.model_validate_json(sys.argv[1])
+initialization = apply_reproducibility(7, controls)
+startup = observe_process_startup(initialization, controls, "cpu")
+for item in startup.generators:
+    if item.family == "jax_key":
+        state = capture_jax_key(initialization.jax_keys[item.name])
+        assert state.implementation == item.jax_implementation
+        digest = hashlib.sha256(state.model_dump_json().encode()).hexdigest()
+        assert digest == item.state_sha256
+print(startup.model_dump_json())
+"""
+    completed = _subprocess.run(
+        (sys.executable, "-c", program, controls.model_dump_json()),
+        cwd=tmp_path,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    receipt = runtime.ProcessStartupReceipt.model_validate_json(completed.stdout)
+    verify_process_startup("train", 7, controls, CPUComputeSpec(), receipt)
+    selected = next(item for item in receipt.generators if item.family == "jax_key")
+    for changed in (
+        tuple(item for item in receipt.generators if item != selected),
+        receipt.generators + (selected,),
+        tuple(
+            item.model_copy(update={"jax_implementation": "unsafe_rbg"})
+            if item == selected
+            else item
+            for item in receipt.generators
+        ),
+    ):
+        with pytest.raises(VerificationError, match="JAX key receipts differ"):
+            verify_process_startup(
+                "train",
+                7,
+                controls,
+                CPUComputeSpec(),
+                receipt.model_copy(update={"generators": changed}),
+            )
+
+
+def test_unconfigured_jax_keys_do_not_load_optional_dependency() -> None:
+    """Keep ordinary startup and its serialized controls independent of JAX."""
+    controls = _controls()
+    assert "jax_keys" not in controls.model_dump(mode="json")
+    program = """
+import sys
+from viper.runtime import resolve_execution_policy, apply_reproducibility
+assert "jax" not in sys.modules
+_, controls = resolve_execution_policy()
+initialization = apply_reproducibility(7, controls)
+assert not initialization.jax_keys
+assert "jax" not in sys.modules
+"""
+    completed = _subprocess.run(
+        (sys.executable, "-c", program),
+        env=runtime.child_process_environment(7, controls, CPUComputeSpec()),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr

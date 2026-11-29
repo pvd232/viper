@@ -148,7 +148,15 @@ def test_metric_loader_invokes_top_level_symbol(tmp_path: Path) -> None:
     """Load and invoke a metric from one selected repository-relative file."""
     implementation = tmp_path / "project_metric.py"
     implementation.write_text(
-        "def compute(context):\n    return float(context.config.value)\n",
+        "from __future__ import annotations\n"
+        "from dataclasses import dataclass\n"
+        "import sys\n"
+        "@dataclass\n"
+        "class Observation:\n"
+        "    value: float\n"
+        "def compute(context):\n"
+        "    assert sys.modules[__name__].Observation is Observation\n"
+        "    return Observation(float(context.config.value)).value\n",
         encoding="utf-8",
     )
     loaded = load_metric(implementation, "compute")
