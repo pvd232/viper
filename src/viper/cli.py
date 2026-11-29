@@ -98,7 +98,11 @@ def _compare_summary_noise(path: str) -> bool:
         return True
     if path.endswith((".file.bytes", ".bytes")) and ".artifacts." not in path:
         return True
-    if ".completion.invocation." in path or ".completion.source." in path:
+    if (
+        ".completion.invocation." in path
+        or ".completion.source." in path
+        or re.match(r"resolved_stages\.[^.]+\.application\.", path) is not None
+    ):
         return True
     if ".stored_at.path" in path or ".stored_at.revision" in path:
         return True
@@ -106,7 +110,11 @@ def _compare_summary_noise(path: str) -> bool:
         return True
     if path.endswith((".file.path", ".relative_path")):
         return True
-    if ".spec.outputs." in path and path.endswith(".path"):
+    if (
+        path.startswith("stage_specs.")
+        and ".outputs." in path
+        and path.endswith(".path")
+    ):
         return True
     return False
 
@@ -232,7 +240,8 @@ def _compare_runs_summary(result: SuccessModel) -> dict[str, Any]:
                 "*.stored_at.revision",
                 "*.file.path",
                 "*.relative_path",
-                "*.spec.outputs.*.path",
+                "stage_specs.*.outputs.*.path",
+                "resolved_stages.*.application.*",
             ]
         },
         "first_protocol_change": (

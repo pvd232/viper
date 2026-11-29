@@ -24,6 +24,8 @@ from .references import (
     ResolvedStageInvocationRef,
     ResolvedStageRef,
     StageResultSnapshotRef,
+    StorageModel,
+    storage_file,
 )
 from .runtime import (
     EnvSpec,
@@ -192,6 +194,14 @@ class RunStageRef(ProtocolModel):
     spec: RelPath
     sha256: SHA256
     bytes: int = Field(ge=0)
+
+    def resolve(self, plan: StorageModel) -> ResolvedFileRef:
+        """Locate this application in the exact frozen plan snapshot."""
+        return ResolvedFileRef(
+            sha256=self.sha256,
+            bytes=self.bytes,
+            stored_at=storage_file(plan, self.spec),
+        )
 
 
 class RunSpec(ProtocolModel):

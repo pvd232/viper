@@ -712,6 +712,7 @@ def test_python_adapter_and_cli_share_verification_boundary(
             verified.plan.run,
             verified.plan.stages,
             require_complete=True,
+            plan_reference=verified.plan.reference,
             policy=VerificationPolicy(
                 trusted_source_repositories=frozenset({REPOSITORY})
             ),

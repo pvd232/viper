@@ -34,6 +34,7 @@ from ..inputs import (
     ExternalInputRef,
     FutureInputRef,
     ResolvedExternalInputRef,
+    pointer_location_matches,
 )
 from ..journal import parse_journal_bytes
 from ..metrics import Measurement, is_recomputed_metric
@@ -43,6 +44,7 @@ from ..references import (
     HuggingFaceFileRef,
     LocalFileRef,
     ResolvedFileRef,
+    ResolvedRunSpecRef,
     ResolvedStageInvocationRef,
     StageResultSnapshotRef,
     ViperCloudFileRef,
@@ -70,6 +72,7 @@ from ..stages import (
     ComputationSpec,
     ComputationSpecUnion,
     DownloadResult,
+    DownloadSpec,
     EvalSpec,
     StageContextBinding,
     StageFileAccessReceipt,
@@ -512,6 +515,7 @@ def verify_download_retrieval(
     attempt: RunAttempt,
     run: RunSpec,
     resolved: DownloadResult,
+    stage: DownloadSpec,
     snapshot: StageResultSnapshotRef,
     input_name: InputName,
     *,
@@ -521,20 +525,20 @@ def verify_download_retrieval(
     """Verify one selected HTTP retrieval and its exact artifact body."""
     retrieval = resolved.retrievals[input_name]
     try:
-        validate_request_policy(retrieval.request, resolved.spec.policy)
+        validate_request_policy(retrieval.request, stage.policy)
         terminal_request = retrieval.request.model_copy(
             update={"url": retrieval.response.response_url}
         )
-        validate_request_policy(terminal_request, resolved.spec.policy)
+        validate_request_policy(terminal_request, stage.policy)
     except HttpRetrievalError as exc:
         raise VerificationError(
             f"HTTP retrieval {input_name!r} violates its frozen policy"
         ) from exc
-    if retrieval.response.status not in resolved.spec.policy.accepted_statuses:
+    if retrieval.response.status not in stage.policy.accepted_statuses:
         raise VerificationError(
             f"HTTP retrieval {input_name!r} has an unaccepted status"
         )
-    expected_path = resolved.spec.outputs[input_name].path
+    expected_path = stage.outputs[input_name].path
     if retrieval.body.path != expected_path:
         raise VerificationError(f"HTTP retrieval {input_name!r} body uses another path")
     if body_raw is None:
@@ -630,6 +634,7 @@ def _verify_download_retrievals(
     run: RunSpec,
     stage_id: StageId,
     resolved: DownloadResult,
+    stage: DownloadSpec,
     snapshot: StageResultSnapshotRef,
     *,
     fetcher: StorageFetcher | None,
@@ -640,9 +645,113 @@ def _verify_download_retrievals(
             attempt,
             run,
             resolved,
+            stage,
             snapshot,
             input_name,
             fetcher=fetcher,
+        )
+
+
+def verify_stage_application(
+    result: StageResult, stage: StageSpec, application: ResolvedFileRef
+) -> None:
+    """Bind a result to the selected application and verify its declared contract."""
+    if result.application != application:
+        raise VerificationError("resolved stage application differs from its plan")
+    if result.kind != stage.kind:
+        raise VerificationError("resolved stage kind differs from its specification")
+    if set(result.artifacts) != set(stage.outputs.keys()):
+        raise VerificationError(
+            "resolved artifact names must match declared output names"
+        )
+
+    for name, resolved_artifact in result.artifacts.items():
+        declared_artifact = stage.outputs[name]
+
+        if resolved_artifact.kind != declared_artifact.kind:
+            raise VerificationError(
+                f"resolved artifact {name!r} kind must match its declaration"
+            )
+
+        if declared_artifact.kind == "file" and resolved_artifact.kind == "file":
+            if (
+                resolved_artifact.relative_path != declared_artifact.relative_path
+                or resolved_artifact.file.path != declared_artifact.path
+            ):
+                raise VerificationError(
+                    f"resolved artifact {name!r} paths must match its declaration"
+                )
+            continue
+
+        if declared_artifact.kind == "bundle" and resolved_artifact.kind == "bundle":
+            if resolved_artifact.relative_path != declared_artifact.relative_path:
+                raise VerificationError(
+                    f"resolved artifact {name!r} path must match its declaration"
+                )
+            for member in resolved_artifact.members:
+                expected_path = f"{declared_artifact.path}/{member.relative_path}"
+                if member.file.path != expected_path:
+                    raise VerificationError(
+                        f"resolved artifact {name!r} member path must equal "
+                        "its declared bundle root plus relative path"
+                    )
+
+    if isinstance(result, DownloadResult) and isinstance(stage, DownloadSpec):
+        if stage.env is not None:
+            _verify_effective_env(
+                "download", stage.env, result.env, result.execution_context
+            )
+        if set(result.retrievals) != set(stage.inputs):
+            raise VerificationError(
+                "resolved retrieval names must match download inputs"
+            )
+        for name, retrieval in result.retrievals.items():
+            if retrieval.request != stage.inputs[name]:
+                raise VerificationError(
+                    "resolved retrieval request differs from download input"
+                )
+            if retrieval.http.spec != stage.http:
+                raise VerificationError(
+                    "resolved HTTP implementation differs from stage spec"
+                )
+        return
+
+    if not isinstance(result, ComputationResult) or not isinstance(
+        stage, ComputationSpec
+    ):
+        raise VerificationError("result kind does not match its application")
+    if isinstance(result.completion, ExecutedStageCompletion) and (
+        result.completion.source.stored_at.path != stage.implementation.path
+    ):
+        raise VerificationError(
+            "resolved source entrypoint must match the stage implementation path"
+        )
+    if set(result.inputs) != set(stage.inputs):
+        raise VerificationError(
+            "resolved input names must match the stage spec input names"
+        )
+    for name, resolved in result.inputs.items():
+        declared = stage.inputs[name]
+        if resolved.kind != declared.kind:
+            raise VerificationError(
+                f"resolved input {name!r} kind must match the stage spec input"
+            )
+        if (
+            resolved.kind == "stored"
+            and declared.kind == "stored"
+            and not pointer_location_matches(
+                declared.pointer, resolved.pointer.stored_at
+            )
+        ):
+            raise VerificationError(
+                f"resolved input {name!r} pointer location must match "
+                "the stage spec pointer location"
+            )
+    if stage.input_roots == "download" and result.download_source_closure is None:
+        raise VerificationError("download-rooted stage omitted its closure receipt")
+    if stage.input_roots != "download" and result.download_source_closure is not None:
+        raise VerificationError(
+            "unrestricted stage cannot retain a download closure receipt"
         )
 
 
@@ -652,6 +761,7 @@ def verify_attempt_stages(
     stage_specs: Mapping[StageId, StageSpec],
     *,
     require_complete: bool,
+    plan_reference: ResolvedRunSpecRef,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
     verify_payloads: bool = True,
@@ -722,10 +832,11 @@ def verify_attempt_stages(
                     f"with artifact {artifact_name!r}"
                 )
 
-        if resolved_spec.spec != stage_spec:
-            raise VerificationError(
-                f"stage {stage_reference.stage_id!r} does not embed its stage spec"
-            )
+        verify_stage_application(
+            resolved_spec,
+            stage_spec,
+            run.stages[stage_index].resolve(plan_reference.stored_at),
+        )
 
         if isinstance(stage_spec, ComputationSpec):
             if not isinstance(resolved_spec, ComputationResult):
@@ -791,11 +902,13 @@ def verify_attempt_stages(
             )
 
         if verify_payloads and isinstance(resolved_spec, DownloadResult):
+            assert isinstance(stage_spec, DownloadSpec)
             _verify_download_retrievals(
                 attempt,
                 run,
                 stage_reference.stage_id,
                 resolved_spec,
+                stage_spec,
                 stage_reference.snapshot,
                 fetcher=fetcher,
             )
@@ -1100,6 +1213,7 @@ def verify_external_inputs(
     run: RunSpec,
     stage_id: StageId,
     resolved: ComputationResult,
+    stage: ComputationSpec,
     snapshot: StageResultSnapshotRef,
     *,
     fetcher: StorageFetcher | None,
@@ -1109,7 +1223,7 @@ def verify_external_inputs(
     for input_name, resolved_input in resolved.inputs.items():
         if not isinstance(resolved_input, ResolvedExternalInputRef):
             continue
-        planned_input = resolved.spec.inputs[input_name]
+        planned_input = stage.inputs[input_name]
         if not isinstance(planned_input, ExternalInputRef):
             raise VerificationError(
                 "input.local.identity: resolved input differs from its plan"

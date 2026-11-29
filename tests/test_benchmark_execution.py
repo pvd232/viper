@@ -361,6 +361,7 @@ def test_benchmark_rejects_changed_confirmation_after_stage_verification() -> No
         checked_run.plan.run,
         checked_run.plan.stages,
         require_complete=True,
+        plan_reference=checked_run.plan.reference,
         policy=POLICY,
         fetcher=store.fetch,
     )

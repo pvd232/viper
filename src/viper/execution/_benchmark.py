@@ -176,6 +176,7 @@ def benchmark(
             plan.run,
             plan.stages,
             require_complete=True,
+            plan_reference=plan.reference,
             policy=policy,
             fetcher=fetcher,
         )

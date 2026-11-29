@@ -200,5 +200,5 @@ def load_stage_spec(path: str | Path) -> Spec:
 
 
 def load_resolved_stage(path: str | Path) -> StageResultUnion:
-    """Load and validate an immutable VIPER resolved spec."""
+    """Validate a stage result without loading its referenced application."""
     return _RESOLVED_SPEC_ADAPTER.validate_python(_load_yaml(Path(path)))

@@ -58,7 +58,7 @@ from ..runs import (
     RunSpec,
 )
 from ..serialization import (
-    load_stage_spec,
+    load_stage_document,
     parse_yaml_bytes,
     replace_synchronized,
     serialize_document,
@@ -437,7 +437,8 @@ def execute_attempt(
                             )
             for stage_reference in run.stages:
                 active_stage_id = stage_reference.stage_id
-                stage = load_stage_spec(root / stage_reference.spec)
+                application = stage_reference.resolve(plan_location)
+                stage = load_stage_document(parse_yaml_bytes(fetcher.read(application)))
                 loaded_stages[stage_reference.stage_id] = stage
                 effective_environment = stage.env or run.env
                 resolved_inputs: dict[InputName, ResolvedInputRef] | None = None
@@ -477,6 +478,7 @@ def execute_attempt(
                     stage_completed = datetime.now(UTC)
                     resolved = resolve_download_stage(
                         stage,
+                        application=application,
                         env=runner_environment,
                         execution_context=execution_context,
                         artifacts=resolved_artifacts,
@@ -561,6 +563,7 @@ def execute_attempt(
                             catalog=Catalog(root),
                             key=key,
                             stage=stage,
+                            application=application,
                             inputs=resolved_inputs or {},
                             captured_inputs=captured_inputs,
                             input_paths=input_paths,
@@ -663,6 +666,7 @@ def execute_attempt(
                     stage_completed = datetime.now(UTC)
                     resolved = resolve_stage(
                         stage,
+                        application=application,
                         source=source,
                         env=resolve_env(
                             fetcher,
@@ -765,11 +769,12 @@ def execute_attempt(
                 completed[stage_reference.stage_id] = resolved_stage_ref
                 completed_results[stage_reference.stage_id] = resolved
                 if isinstance(resolved, ComputationResult):
+                    assert isinstance(stage, ComputationSpec)
                     run_after_stage_metrics(
                         root,
                         run,
                         stage_reference.stage_id,
-                        resolved.spec,
+                        stage,
                         resolved,
                         resolved_stage_ref,
                         completed_results,

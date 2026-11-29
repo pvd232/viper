@@ -286,6 +286,10 @@ class RunGraphReader:
             documents[location.path] = document
             if isinstance(document, RunSpec):
                 self.discover_plan_members(snapshot, document)
+            if isinstance(document, StageResult):
+                self.discover_reference(
+                    document.application, _SPEC_ADAPTER.validate_python
+                )
             if isinstance(document, RunAttempt):
                 for metric in document.metric_verification_files:
                     self.discover_reference(

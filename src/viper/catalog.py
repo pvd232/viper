@@ -447,7 +447,7 @@ def _artifact_rows(source: CatalogRunSource) -> tuple[CatalogArtifact, ...]:
     for stage_id, resolved in sorted(source.verified.resolved_stages.items()):
         snapshot = snapshots[stage_id]
         for name, artifact in sorted(resolved.artifacts.items()):
-            declared = resolved.spec.outputs[name]
+            declared = source.verified.plan.stages[stage_id].outputs[name]
             if artifact.kind == "file":
                 files = (CatalogFile(snapshot=snapshot, file=artifact.file),)
             else:
@@ -591,11 +591,13 @@ def _write_run_source(
     )
     for stage_id in source.verified.resolved_stages:
         connection.execute("INSERT INTO stages VALUES (?, ?)", (key, str(stage_id)))
-    resolved_stages = source.verified.resolved_stages.values()
     inputs = tuple(
-        stage.spec.inputs
-        for stage in resolved_stages
-        if isinstance(stage.spec, (DownloadSpec, ComputationSpec))
+        stage.inputs
+        for stage_id in source.verified.resolved_stages
+        if isinstance(
+            stage := source.verified.plan.stages[stage_id],
+            (DownloadSpec, ComputationSpec),
+        )
     )
     for digest in sorted(set(_digests(inputs))):
         connection.execute("INSERT INTO inputs VALUES (?, ?)", (key, digest))

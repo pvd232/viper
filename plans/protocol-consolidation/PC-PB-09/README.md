@@ -34,3 +34,40 @@ exact frozen application, and consolidate realized same-run/prior-run result
 relationships. Preserve all existing scientific validation and execution
 evidence. Final graph compilation, representative benchmark/fan-out parity
 and independent review remain outstanding.
+
+## Step 2: Reference-only stage results
+
+StageResult v3 records application: ResolvedFileRef instead of the full
+StageSpec. Result parsing checks local fields without fetching a specification.
+Scientific verification checks the exact application reference against the
+selected run plan and applies the former cross-record validators to the
+already loaded stage specification. No hidden hydrated specification and no
+legacy embedded-spec reader. Execution and reuse reference the frozen plan
+member; publication follows that reference; restore checks the application
+and the output declarations before materialization. Inspection reports
+configuration differences from the authoritative stage_specs view.
+
+Validation:
+- Broad working-tree selection: 213 passed, 15 subtests; one failure in the
+  original mixed-storage test fixture, which relocated the plan reference
+  without changing its stage application references. The corrected fixture
+  authors the GCS plan at the outset and passed the targeted rerun.
+- Targeted wrong-application and corrected mixed-storage checks: 5 passed.
+  Rejects altered digest, size, address, and substituted application.
+- Final focused protocol/relationship/diagnostic/API selection: 99 passed,
+  13 subtests (overlapping the broad selection).
+- Executable stages.py and evaluation.py: both passed (505.65s combined),
+  including the independent benchmark confirmation.
+- Saved real four-stage pipeline restoration: passed. All four result records
+  have only their exact application reference; no embedded spec.
+  Local audit: .viper/audits/pb09-application/pipeline.json.
+- Pyrefly (0 errors), Ruff, docstrings, formatting and diff checks passed.
+
+Runtime change for this increment: +35 lines; cumulative reduction since
+4f402f9 is 870 lines. Cross-record checks were relocated, not discarded.
+On the four-stage pipeline, equivalent re-encoding with embedded specs
+totals 43,648 bytes, compared with 39,669 actual reference-only bytes.
+This is a representation comparison, not a separate baseline execution.
+
+Unified resolved producer-result bindings remain outstanding. Full-suite
+candidate-bound validation and independent review remain outstanding.

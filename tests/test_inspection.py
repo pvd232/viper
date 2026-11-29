@@ -197,6 +197,7 @@ def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
         result=resolved_run,
         plan=VerifiedRunPlan(
             run=run,
+            reference=resolved_run.spec,
             experiment=ExperimentSpec.model_construct(
                 experiment_id="inspection",
                 factors=(),

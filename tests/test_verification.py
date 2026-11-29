@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -1246,7 +1246,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         )
         resolved = ComputationResult(
             kind="train",
-            spec=spec,
+            application=run.stages[0].resolve(git_file(f"{RUN_ROOT}/spec.yaml")),
             completion=ExecutedStageCompletion(
                 source=resolved_git(source_raw, str(spec.implementation.path)),
                 env=resolved_environment(lock_raw),
@@ -2415,7 +2415,7 @@ class FutureInputVerificationTests(unittest.TestCase):
         )
         resolved_build = ComputationResult(
             kind="build",
-            spec=build,
+            application=run.stages[0].resolve(git_file(f"{RUN_ROOT}/spec.yaml")),
             completion=ExecutedStageCompletion(
                 source=resolved_git(
                     build_source_raw,
@@ -2450,7 +2450,7 @@ class FutureInputVerificationTests(unittest.TestCase):
         )
         resolved_train = ComputationResult(
             kind="train",
-            spec=train,
+            application=run.stages[1].resolve(git_file(f"{RUN_ROOT}/spec.yaml")),
             completion=ExecutedStageCompletion(
                 source=resolved_git(
                     train_source_raw,
@@ -2516,6 +2516,7 @@ class FutureInputVerificationTests(unittest.TestCase):
             failed_attempt,
             run,
             {"build": resolved_build, "train": resolved_train},
+            {"build": build, "train": train},
             fetcher=lambda location: {str(build.outputs["prior"].path): prior_raw}[
                 location.path
             ],
@@ -2643,7 +2644,7 @@ def test_pointer_producer_structure_skips_unselected_payloads(
     run = SimpleNamespace(
         estimator=SimpleNamespace(stage_id="build", artifact_name="dataset")
     )
-    plan = SimpleNamespace(run=run, stages={"build": object()})
+    plan = SimpleNamespace(run=run, reference=object(), stages={"build": object()})
     attempt = SimpleNamespace(attempt_id=1, status="succeeded")
     stage = SimpleNamespace(artifacts={"dataset": object()})
     received_payload_modes: list[bool] = []
@@ -2690,7 +2691,6 @@ def test_selected_download_retrieval_rejects_unaccepted_status() -> None:
         response=SimpleNamespace(response_url=request.url, status=404),
     )
     resolved: Any = SimpleNamespace(
-        spec=SimpleNamespace(policy=http_policy()),
         retrievals={"dataset": retrieval},
     )
     attempt: Any = SimpleNamespace()
@@ -2702,6 +2702,7 @@ def test_selected_download_retrieval_rejects_unaccepted_status() -> None:
             attempt,
             run,
             resolved,
+            cast(Any, SimpleNamespace(policy=http_policy())),
             snapshot,
             "dataset",
             fetcher=None,

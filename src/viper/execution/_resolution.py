@@ -5,11 +5,12 @@ from __future__ import annotations
 from datetime import datetime
 
 from .._source import RunFetcher, resolve_git_file
+from .._verification.attempt import verify_stage_application
 from ..artifacts import ResolvedArtifact
 from ..http import ResolvedHttpRetrieval
 from ..ids import InputName
 from ..inputs import DownloadSourceClosureReceipt, ResolvedInputRef
-from ..references import ResolvedGitFileRef, ResolvedStageInvocationRef
+from ..references import ResolvedFileRef, ResolvedGitFileRef, ResolvedStageInvocationRef
 from ..reuse import ExecutedStageCompletion
 from ..runtime import (
     EnvSpec,
@@ -87,6 +88,7 @@ def resolve_runner_env(
 def resolve_stage(
     stage: ComputationSpecUnion,
     *,
+    application: ResolvedFileRef,
     source: ResolvedGitFileRef,
     env: ResolvedLocalEnv | ResolvedGCEEnv,
     process: StageProcessResult,
@@ -96,9 +98,9 @@ def resolve_stage(
     download_source_closure: DownloadSourceClosureReceipt | None = None,
 ) -> ComputationResult:
     """Record a completed computation with its observed execution evidence."""
-    return ComputationResult(
+    result = ComputationResult(
         kind=stage.kind,
-        spec=stage,
+        application=application,
         completion=ExecutedStageCompletion(
             source=source,
             env=env,
@@ -113,10 +115,14 @@ def resolve_stage(
         download_source_closure=download_source_closure,
     )
 
+    verify_stage_application(result, stage, application)
+    return result
+
 
 def resolve_download_stage(
     stage: DownloadSpec,
     *,
+    application: ResolvedFileRef,
     env: ResolvedLocalEnv | ResolvedGCEEnv,
     execution_context: ExecutionContext,
     artifacts: dict[str, ResolvedArtifact],
@@ -124,11 +130,13 @@ def resolve_download_stage(
     completed_at: datetime,
 ) -> DownloadResult:
     """Construct one runner-owned resolved download record."""
-    return DownloadResult(
-        spec=stage,
+    result = DownloadResult(
+        application=application,
         env=env,
         execution_context=execution_context,
         artifacts=artifacts,
         retrievals=retrievals,
         completed_at=completed_at,
     )
+    verify_stage_application(result, stage, application)
+    return result

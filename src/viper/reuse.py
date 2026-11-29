@@ -80,12 +80,15 @@ class _VerifiedPlan(Protocol):
     @property
     def experiment(self) -> ExperimentSpec: ...
 
+    @property
+    def stages(self) -> Mapping[StageId, object]: ...
+
 
 class _ResolvedStage(Protocol):
     """Expose one resolved stage result used by reuse discovery."""
 
     @property
-    def spec(self) -> object: ...
+    def application(self) -> ResolvedFileRef: ...
 
     @property
     def completed_at(self) -> AwareDatetime: ...
@@ -481,7 +484,7 @@ def attempt_reuse_candidates(
             (ExecutedStageCompletion, ReusedStageCompletion),
         ):
             continue
-        stage = cast("_ParameterizedStage", resolved.spec)
+        stage = cast("_ParameterizedStage", verified.plan.stages[stage_id])
         source_stage = stage_references.get(stage_id)
         if source_stage is None:
             raise ValueError("verified stage has no selected attempt reference")

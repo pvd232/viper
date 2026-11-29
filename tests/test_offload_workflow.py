@@ -339,6 +339,7 @@ def _reference_selection(
         result=ResolvedRun.model_construct(successful_attempt_id=1),
         plan=VerifiedRunPlan(
             run=run,
+            reference=ResolvedRunSpecRef.model_construct(),
             experiment=ExperimentSpec.model_construct(),
             variant=VariantSpec.model_construct(),
             benchmark=None,
@@ -346,9 +347,7 @@ def _reference_selection(
         ),
         attempts=(attempt,),
         resolved_stages={
-            "train": ComputationResult.model_construct(
-                spec=spec, artifacts={"model": artifact}
-            )
+            "train": ComputationResult.model_construct(artifacts={"model": artifact})
         },
     )
     run_reference = ResolvedRunRef(

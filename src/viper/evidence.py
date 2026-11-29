@@ -15,6 +15,7 @@ from .ids import InputName, StageId
 from .metrics import Measurement
 from .references import (
     ResolvedFileRef,
+    ResolvedRunSpecRef,
     SnapshotFileRef,
     StorageModel,
 )
@@ -83,6 +84,7 @@ class VerifiedRunPlan:
     """The connected records constituting one verified run plan."""
 
     run: RunSpec
+    reference: ResolvedRunSpecRef
     experiment: ExperimentSpec
     variant: VariantSpec
     benchmark: BenchmarkSpec | None

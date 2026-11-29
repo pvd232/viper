@@ -145,8 +145,12 @@ match that cell; omitted cells and duplicate variant IDs are rejected.
 contents. It remains a draft until it is compiled into stored protocol files. In
 `viper.stages`, `Spec` selects the concrete stage specification and
 `StageResultUnion` selects `DownloadResult` or `ComputationResult`.
-A computation result retains its concrete specification and records whether
-its artifacts came from execution or verified reuse.
+A stage result references its exact frozen specification through `application`
+(a `ResolvedFileRef`) and records the artifacts and execution evidence.
+It does not embed the specification. `validate_resolved_stage` validates the
+result record without fetching the application. Full run verification checks
+the reference against the frozen plan and verifies the result's relationships
+to the declared stage.
 
 Experiment, variant, factor, level, replicate, stage, input, output, metric, and
 evaluation IDs use lowercase letters, digits, and underscores, beginning with a letter.

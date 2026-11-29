@@ -1055,7 +1055,7 @@ def validate_stage(request: ValidateStageRequest) -> ValidateStageSuccess:
 def validate_resolved_stage(
     request: ValidateResolvedStageRequest,
 ) -> ValidateResolvedStageSuccess:
-    """Validate one resolved stage document."""
+    """Validate a stage result record without verifying its referenced plan."""
     try:
         stage = load_resolved_stage(request.path)
     except (OSError, ValueError, yaml.YAMLError) as exc:

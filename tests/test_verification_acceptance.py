@@ -18,7 +18,7 @@ from unittest import mock
 import pytest
 import torch
 import yaml
-from pydantic import HttpUrl, TypeAdapter, ValidationError
+from pydantic import HttpUrl, TypeAdapter
 
 from tests.fixtures import (
     builtin_http,
@@ -795,26 +795,35 @@ def add_plan_records(
     variant: VariantSpec,
     plan_commit: str,
     benchmark: BenchmarkSpec | None = None,
+    plan_in_gcs: bool = False,
 ) -> ResolvedRunSpecRef:
     """Publish the experiment, variant, metrics, stage specs, and run plan."""
     source_commit = run.source.commit
+
+    def location(path: str) -> StorageModel:
+        if plan_in_gcs:
+            return GcsFileRef(
+                bucket="test-bucket",
+                owner="owner",
+                workspace="runs",
+                revision="a" * 64,
+                path=path,
+            )
+        return git_file(plan_commit, path)
+
     store.put(
-        git_file(plan_commit, f"experiments/{run.experiment_id}/spec.yaml"),
+        location(f"experiments/{run.experiment_id}/spec.yaml"),
         yaml_bytes(experiment),
     )
     store.put(
-        git_file(
-            plan_commit,
-            f"experiments/{run.experiment_id}/variants/{run.variant_id}.spec.yaml",
+        location(
+            f"experiments/{run.experiment_id}/variants/{run.variant_id}.spec.yaml"
         ),
         yaml_bytes(variant),
     )
     if benchmark is not None:
         store.put(
-            git_file(
-                plan_commit,
-                f"benchmarks/{benchmark.benchmark_id}.spec.yaml",
-            ),
+            location(f"benchmarks/{benchmark.benchmark_id}.spec.yaml"),
             yaml_bytes(benchmark),
         )
 
@@ -828,13 +837,13 @@ def add_plan_records(
         )
 
     for run_stage, (_, spec) in zip(run.stages, stage_specs, strict=True):
-        store.put(git_file(plan_commit, str(run_stage.spec)), yaml_bytes(spec))
+        store.put(location(str(run_stage.spec)), yaml_bytes(spec))
 
     run_path = (
         f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}/spec.yaml"
     )
     run_raw = yaml_bytes(run)
-    run_location = git_file(plan_commit, run_path)
+    run_location = location(run_path)
     store.put(run_location, run_raw)
     return ResolvedRunSpecRef(
         sha256=sha256(run_raw),
@@ -1158,7 +1167,7 @@ def publish_producer_run(
         for name, artifact in resolved_download_artifacts.items()
     }
     resolved_download = DownloadResult(
-        spec=download,
+        application=run.stages[0].resolve(run_reference.stored_at),
         env=resolved_env,
         execution_context=execution_context(),
         retrievals=retrievals,
@@ -1224,7 +1233,7 @@ def publish_producer_run(
     )
     resolved_train = ComputationResult(
         kind="train",
-        spec=train,
+        application=run.stages[1].resolve(run_reference.stored_at),
         completion=ExecutedStageCompletion(
             source=train_source,
             env=resolved_env,
@@ -1317,6 +1326,7 @@ def build_complete_fixture(
     benchmark_enabled: bool = False,
     benchmark_threshold: float = 0.9,
     producer_evaluation_role: DataRole | None = None,
+    plan_in_gcs: bool = False,
 ) -> tuple[
     ResolvedRun,
     DocumentStore,
@@ -1547,6 +1557,7 @@ def build_complete_fixture(
         variant=variant,
         plan_commit=MAIN_PLAN_COMMIT,
         benchmark=benchmark,
+        plan_in_gcs=plan_in_gcs,
     )
 
     add_loader(store, MAIN_SOURCE_COMMIT, "prior_bundle", bundle=True)
@@ -1604,7 +1615,7 @@ def build_complete_fixture(
     )
     resolved_build = ComputationResult(
         kind="build",
-        spec=build,
+        application=run.stages[0].resolve(run_reference.stored_at),
         completion=ExecutedStageCompletion(
             source=build_source,
             env=resolved_env,
@@ -1642,7 +1653,7 @@ def build_complete_fixture(
     )
     resolved_train = ComputationResult(
         kind="train",
-        spec=train,
+        application=run.stages[1].resolve(run_reference.stored_at),
         completion=ExecutedStageCompletion(
             source=train_source,
             env=resolved_env,
@@ -1695,7 +1706,7 @@ def build_complete_fixture(
     )
     resolved_evaluate = ComputationResult(
         kind="eval",
-        spec=evaluate,
+        application=run.stages[2].resolve(run_reference.stored_at),
         completion=ExecutedStageCompletion(
             source=evaluate_source,
             env=resolved_env,
@@ -1854,6 +1865,14 @@ def build_benchmark_fixture(
         yaml.safe_load(store.fetch(resolved_run.spec.stored_at))
     )
 
+    build_spec, train_spec, evaluate_spec = (
+        TypeAdapter(ComputationSpecUnion).validate_python(
+            yaml.safe_load(
+                store.fetch(item.resolve(resolved_run.spec.stored_at).stored_at)
+            )
+        )
+        for item in run.stages
+    )
     original_build, original_train, original_evaluate = selected_attempt.resolved_stages
     build_commit = "c" * 40
     train_commit = "d" * 40
@@ -1875,7 +1894,7 @@ def build_benchmark_fixture(
         store,
         run=run,
         stage_id="build",
-        stage=resolved_build.spec,
+        stage=build_spec,
         input_paths={"dataset": "inputs/datasets/toy/current.bin"},
         started_at=datetime(2026, 8, 20, 21, 1, tzinfo=UTC),
         completed_at=datetime(2026, 8, 20, 21, 9, tzinfo=UTC),
@@ -1920,8 +1939,8 @@ def build_benchmark_fixture(
         store,
         run=run,
         stage_id="train",
-        stage=resolved_train.spec,
-        input_paths={"prior": str(resolved_build.spec.outputs["prior"].path)},
+        stage=train_spec,
+        input_paths={"prior": str(build_spec.outputs["prior"].path)},
         started_at=datetime(2026, 8, 20, 21, 11, tzinfo=UTC),
         completed_at=datetime(2026, 8, 20, 21, 29, tzinfo=UTC),
         commit="f" * 40,
@@ -1970,9 +1989,9 @@ def build_benchmark_fixture(
         store,
         run=run,
         stage_id="evaluate",
-        stage=resolved_evaluate.spec,
+        stage=evaluate_spec,
         input_paths={
-            "model": str(resolved_train.spec.outputs[TrainKeys.MODEL].path),
+            "model": str(train_spec.outputs[TrainKeys.MODEL].path),
             "test": "inputs/datasets/toy/evaluation.bin",
             "test_split": "inputs/benchmarks/toy/test_split.json",
         },
@@ -2177,7 +2196,7 @@ def test_download_source_closure_follows_future_input_to_download_receipt() -> N
     assert train.kind == "train"
     receipt = verification.verify_download_source_closure(
         "train",
-        train.spec,
+        cast(TrainSpec, verified.plan.stages["train"]),
         run=verified.plan.run,
         attempt_id=attempt.attempt_id,
         resolved_inputs=train.inputs,
@@ -2489,11 +2508,10 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
     )
     producer_spec = BuildSpec.model_construct(
         inputs={},
-        outputs=source_train.spec.outputs,
+        outputs=verified_source.plan.stages["train"].outputs,
     )
     producer_result = ComputationResult.model_construct(
         kind="build",
-        spec=producer_spec,
         completion=ReusedStageCompletion(receipt=reuse_reference),
         inputs={},
         artifacts=source_train.artifacts,
@@ -2546,7 +2564,7 @@ def test_download_source_closure_rejects_future_cycle() -> None:
     assert isinstance(template_result, ComputationResult)
     assert template_result.kind == "train"
     template_artifact = template_result.artifacts[TrainKeys.MODEL]
-    template_output = template_result.spec.outputs[TrainKeys.MODEL]
+    template_output = verified.plan.stages["train"].outputs[TrainKeys.MODEL]
     stage_a_ref = template_stage_ref.model_copy(update={"stage_id": "stage_a"})
     stage_b_ref = template_stage_ref.model_copy(update={"stage_id": "stage_b"})
     stage_a = BuildSpec.model_construct(
@@ -2569,14 +2587,12 @@ def test_download_source_closure_rejects_future_cycle() -> None:
     )
     result_a = ComputationResult.model_construct(
         kind="build",
-        spec=stage_a,
         completion=template_result.completion,
         inputs={"source": ResolvedFutureInputRef(producer=stage_b_ref)},
         artifacts={"out": template_artifact},
     )
     result_b = ComputationResult.model_construct(
         kind="build",
-        spec=stage_b,
         completion=template_result.completion,
         inputs={"source": ResolvedFutureInputRef(producer=stage_a_ref)},
         artifacts={"out": template_artifact},
@@ -2631,11 +2647,10 @@ def test_download_source_closure_visits_shared_ancestry_once(
                 name: FutureInputRef(producer_stage_id=previous, name=output_name)
                 for name in ("left", "right")
             },
-            outputs={"out": template.spec.outputs[TrainKeys.MODEL]},
+            outputs={"out": specs["train"].outputs[TrainKeys.MODEL]},
         )
         result = ComputationResult.model_construct(
             kind="build",
-            spec=spec,
             completion=template.completion,
             inputs={
                 name: ResolvedFutureInputRef(producer=references[previous])
@@ -2738,11 +2753,15 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
     resolved_raw: dict[str, bytes] = {}
     for suffix, next_suffix in (("a", "b"), ("b", "a")):
         run_root_path = f"experiments/cycle_{suffix}/runs/baseline/{run_ids[suffix]}"
-        output = template_train.spec.outputs[TrainKeys.MODEL].model_copy(
-            update={
-                "path": f"{run_root_path}/artifacts/build/out/model.pt",
-                "relative_path": "model.pt",
-            }
+        output = (
+            verified.plan.stages["train"]
+            .outputs[TrainKeys.MODEL]
+            .model_copy(
+                update={
+                    "path": f"{run_root_path}/artifacts/build/out/model.pt",
+                    "relative_path": "model.pt",
+                }
+            )
         )
         template_artifact = template_train.artifacts[TrainKeys.MODEL]
         assert isinstance(template_artifact, ResolvedSingleFileArtifact)
@@ -2753,7 +2772,9 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
             }
         )
         stage_spec = BuildSpec(
-            implementation=template_train.spec.implementation,
+            implementation=cast(
+                TrainSpec, verified.plan.stages["train"]
+            ).implementation,
             config_type=config_type_ref("build"),
             inputs={
                 "source": StoredInputRef(
@@ -2782,7 +2803,9 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
         )
         stage_result = ComputationResult.model_construct(
             kind="build",
-            spec=stage_spec,
+            application=planned_stage.resolve(
+                hf_file(PRODUCER_RESULT_COMMIT, f"{run_root_path}/spec.yaml")
+            ),
             completion=template_train.completion,
             inputs={"source": ResolvedStoredInputRef(pointer=pointers[next_suffix])},
             artifacts={"out": artifact},
@@ -2927,7 +2950,6 @@ def test_external_input_identity_survives_execution() -> None:
     )
     resolved = ComputationResult.model_construct(
         kind="train",
-        spec=TrainSpec.model_construct(inputs={"dataset": declared}),
         inputs={
             "dataset": ResolvedExternalInputRef(
                 source=source,
@@ -2945,6 +2967,7 @@ def test_external_input_identity_survives_execution() -> None:
         RunSpec.model_construct(run_id=run_id),
         stage_id,
         resolved,
+        TrainSpec.model_construct(inputs={"dataset": declared}),
         snapshot(snapshot_commit),
         fetcher=store.fetch,
     )
@@ -2981,7 +3004,6 @@ def test_external_input_identity_rejects_tampering() -> None:
     )
     resolved = ComputationResult.model_construct(
         kind="train",
-        spec=TrainSpec.model_construct(inputs={"dataset": declared}),
         inputs={
             "dataset": ResolvedExternalInputRef(
                 source=source,
@@ -3000,6 +3022,7 @@ def test_external_input_identity_rejects_tampering() -> None:
             RunSpec.model_construct(run_id=run_id),
             stage_id,
             resolved,
+            TrainSpec.model_construct(inputs={"dataset": declared}),
             snapshot(snapshot_commit),
             fetcher=store.fetch,
         )
@@ -3157,14 +3180,14 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         self.assertIsInstance(resolved_build, ComputationResult)
         assert isinstance(resolved_build, ComputationResult)
         assert resolved_build.kind == "build"
-        dataset_spec = resolved_build.spec.inputs["dataset"]
+        build_spec = cast(BuildSpec, verified.plan.stages["build"])
+        dataset_spec = build_spec.inputs["dataset"]
         dataset_input = resolved_build.inputs["dataset"]
-        repeated_spec = resolved_build.spec.model_copy(
-            update={"inputs": {**resolved_build.spec.inputs, "repeat": dataset_spec}}
+        repeated_spec = build_spec.model_copy(
+            update={"inputs": {**build_spec.inputs, "repeat": dataset_spec}}
         )
         repeated_build = resolved_build.model_copy(
             update={
-                "spec": repeated_spec,
                 "inputs": {**resolved_build.inputs, "repeat": dataset_input},
             }
         )
@@ -3176,6 +3199,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         ) as observed:
             verification.verify_stored_inputs(
                 {"build": repeated_build},
+                {"build": repeated_spec},
                 policy=POLICY,
                 fetcher=store.fetch,
             )
@@ -3848,8 +3872,26 @@ def test_stage_reuse_rejects_each_severed_relationship() -> None:
         env=env,
         reproducibility=reproducibility(),
     )
+    plan_reference = ResolvedRunSpecRef(
+        sha256="a" * 64,
+        bytes=1,
+        stored_at=git_file(
+            MAIN_PLAN_COMMIT,
+            "experiments/model_eval/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAB/spec.yaml",
+        ),
+    )
+    application_raw = yaml_bytes(stage)
+    planned_stage = RunStageRef(
+        stage_id="evaluate",
+        spec=plan_reference.stored_at.path.removesuffix("/spec.yaml")
+        + "/stages/evaluate/spec.yaml",
+        sha256=sha256(application_raw),
+        bytes=len(application_raw),
+    )
+    run = run.model_copy(update={"stages": (planned_stage,)})
     plan = VerifiedRunPlan(
         run=run,
+        reference=plan_reference,
         experiment=ExperimentSpec.model_construct(metrics=(metric,)),
         variant=VariantSpec.model_construct(),
         benchmark=None,
@@ -3866,7 +3908,7 @@ def test_stage_reuse_rejects_each_severed_relationship() -> None:
     )
     source_result = ComputationResult.model_construct(
         kind="eval",
-        spec=stage,
+        application=planned_stage.resolve(plan_reference.stored_at),
         artifacts={"predictions": artifact},
         completed_at=datetime(2026, 8, 20, 21, 40, tzinfo=UTC),
     )
@@ -4202,10 +4244,10 @@ def _policy_reused_evaluation(
         stage_id="evaluate",
         key=build_stage_reuse_key(
             stage_id="evaluate",
-            stage=source_result.spec,
+            stage=cast(EvaluateSpec, verified.plan.stages["evaluate"]),
             inputs=inputs,
             seed=run.seed,
-            env=source_result.spec.env or run.env,
+            env=verified.plan.stages["evaluate"].env or run.env,
             reproducibility=run.reproducibility,
             metrics={
                 metric.metric_id: metric for metric in verified.plan.experiment.metrics
@@ -4335,7 +4377,7 @@ def test_benchmark_accepts_reused_evaluation_without_new_measurement() -> None:
     assert isinstance(reused, ComputationResult)
     assert isinstance(confirmed, ComputationResult)
     assert executed.artifacts == reused.artifacts == confirmed.artifacts
-    assert executed.spec == reused.spec == confirmed.spec
+    assert executed.application == reused.application == confirmed.application
     assert isinstance(executed.completion, ExecutedStageCompletion)
     assert isinstance(reused.completion, ReusedStageCompletion)
     assert isinstance(confirmed.completion, ExecutedStageCompletion)
@@ -4361,8 +4403,72 @@ def test_computation_result_rejects_mismatched_kind() -> None:
     payload = yaml.safe_load(raw)
     result = ComputationResult.model_validate(payload)
     assert result.kind == "eval"
-    with pytest.raises(ValidationError, match="resolved stage kind differs"):
-        ComputationResult.model_validate({**payload, "kind": "build"})
+    changed = ComputationResult.model_validate({**payload, "kind": "build"})
+    application = result.application
+    stage_spec = TypeAdapter(ComputationSpecUnion).validate_python(
+        yaml.safe_load(store.fetch(application.stored_at))
+    )
+    with pytest.raises(VerificationError, match="resolved stage kind differs"):
+        verification.verify_stage_application(changed, stage_spec, application)
+
+
+@pytest.mark.parametrize("change", ("digest", "size", "location", "stage"))
+def test_computation_result_rejects_wrong_application(change: str) -> None:
+    """Require the original frozen application, not a substituted reference."""
+    run, store, _ = build_complete_fixture()
+    attempt = fetch_attempt(store, run.attempts[0])
+    original = attempt.resolved_stages[-1]
+    raw = store.fetch(
+        hf_file(snapshot_revision(original.snapshot), original.resolved_spec.path)
+    )
+    result = ComputationResult.model_validate(yaml.safe_load(raw))
+    assert "spec" not in result.model_dump()
+    assert result.schema_version == 3
+    reference = result.application
+    if change == "digest":
+        forged = reference.model_copy(update={"sha256": "0" * 64})
+    elif change == "size":
+        forged = reference.model_copy(update={"bytes": reference.bytes + 1})
+    elif change == "location":
+        location = reference.stored_at.model_copy(update={"commit": "9" * 40})
+        store.put(location, store.fetch(reference.stored_at))
+        forged = reference.model_copy(update={"stored_at": location})
+    else:
+        train = attempt.resolved_stages[-2]
+        train_result = ComputationResult.model_validate(
+            yaml.safe_load(
+                store.fetch(
+                    hf_file(snapshot_revision(train.snapshot), train.resolved_spec.path)
+                )
+            )
+        )
+        forged = train_result.application
+    changed = ComputationResult.model_validate(
+        {
+            **result.model_dump(mode="json"),
+            "application": forged.model_dump(mode="json"),
+        }
+    )
+    changed_stage = publish_resolved_stage(
+        store,
+        run_root_path=str(run.spec.stored_at.path).removesuffix("/spec.yaml"),
+        stage_id=original.stage_id,
+        snapshot_commit=snapshot_revision(original.snapshot),
+        resolved_spec=changed,
+    )
+    tampered = replace_run_attempts(
+        store,
+        run,
+        (
+            attempt.model_copy(
+                update={
+                    "resolved_stages": (*attempt.resolved_stages[:-1], changed_stage)
+                }
+            ),
+        ),
+    )
+    with pytest.raises(VerificationError, match="application differs from its plan"):
+        verify_run_result(tampered, policy=POLICY, fetcher=store.fetch)
 
 
 def test_download_source_closure_decodes_shared_producer_records_once(
@@ -4487,23 +4593,9 @@ def test_download_source_records_are_shared_across_one_audit(
 
 def test_mixed_storage_verification_requires_reachable_attempt(tmp_path: Path) -> None:
     """Reject missing evidence, not the combination of local and cloud addresses."""
-    run, store, _ = build_complete_fixture()
+    run, store, _ = build_complete_fixture(plan_in_gcs=True)
+    assert isinstance(run.spec.stored_at, GcsFileRef)
     assert len(run.attempts) == 1
-    spec = run.spec.model_copy(
-        update={
-            "stored_at": GcsFileRef(
-                bucket="test-bucket",
-                owner="owner",
-                workspace="runs",
-                revision="a" * 64,
-                path=run.spec.stored_at.path,
-            )
-        }
-    )
-    plan_key = store.key(run.spec.stored_at)
-    for key, raw in tuple(store.documents.items()):
-        if (key[:3], key[4]) == (plan_key[:3], plan_key[4]):
-            store.put(spec.stored_at.model_copy(update={"path": key[3]}), raw)
     original = run.attempts[0]
     local = original.model_copy(
         update={
@@ -4514,7 +4606,7 @@ def test_mixed_storage_verification_requires_reachable_attempt(tmp_path: Path) -
             )
         }
     )
-    mixed = run.model_copy(update={"spec": spec, "attempts": (local,)})
+    mixed = run.model_copy(update={"attempts": (local,)})
 
     def fetch(location: StorageModel) -> bytes:
         """Require the exact attempt to be reachable through its binding."""

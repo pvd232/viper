@@ -18,6 +18,7 @@ from ._verification.attempt import (
     verify_download_retrieval,
     verify_external_inputs,
     verify_measurement_stage_times,
+    verify_stage_application,
 )
 from ._verification.metrics import (
     benchmark_metric_results,
@@ -100,6 +101,7 @@ from .stages import (
     ComputationResult,
     ComputationSpec,
     DownloadResult,
+    DownloadSpec,
     EvalSpec,
     Spec,
     StageResult,
@@ -353,11 +355,7 @@ def _verify_download_source_closure(
                 raise VerificationError(
                     "download source stage receipt is outside its canonical path"
                 )
-            planned_reference = ResolvedFileRef(
-                sha256=planned.sha256,
-                bytes=planned.bytes,
-                stored_at=storage_file(result.spec.stored_at, planned.spec),
-            )
+            planned_reference = planned.resolve(result.spec.stored_at)
             result_reference = resolve_snapshot_file_ref(
                 resolved.snapshot, resolved.resolved_spec
             )
@@ -386,10 +384,7 @@ def _verify_download_source_closure(
                 raise VerificationError(
                     "download source stage receipt is invalid"
                 ) from exc
-            if stage_result.spec != stage_spec:
-                raise VerificationError(
-                    "download source resolved stage differs from its plan"
-                )
+            verify_stage_application(stage_result, stage_spec, planned_reference)
             selected_specs[branch_stage_id] = stage_spec
             selected_refs[branch_stage_id] = resolved
             selected_results[branch_stage_id] = stage_result
@@ -447,14 +442,18 @@ def _verify_download_source_closure(
                 raise VerificationError("download source output is unavailable")
 
             if isinstance(result, DownloadResult):
+                if not isinstance(spec, DownloadSpec):
+                    raise VerificationError(
+                        "download result differs from its application"
+                    )
                 if selected_output not in result.retrievals:
                     raise VerificationError(
                         "download source output has no HTTP retrieval evidence"
                     )
                 retrieval = result.retrievals[selected_output]
                 if (
-                    selected_output not in result.spec.inputs
-                    or retrieval.request != result.spec.inputs[selected_output]
+                    selected_output not in spec.inputs
+                    or retrieval.request != spec.inputs[selected_output]
                 ):
                     raise VerificationError(
                         "download source retrieval differs from its request"
@@ -943,7 +942,11 @@ def verify_stage_reuse(
         target_lockfile,
         receipt.key.schema_version,
     )
-    if target_result.spec != target_plan.stages.get(receipt.stage_id):
+    target_spec = target_plan.stages[receipt.stage_id]
+    target_application = next(
+        item for item in target_plan.run.stages if item.stage_id == receipt.stage_id
+    ).resolve(target_plan.reference.stored_at)
+    if target_result.application != target_application:
         raise VerificationError("reuse target result differs from its plan")
     if receipt.key != source_key or receipt.key != target_key:
         raise VerificationError("reuse receipt key differs from source or target")
@@ -955,7 +958,7 @@ def verify_stage_reuse(
     if received_files != expected_files:
         raise VerificationError("reuse receipt file remapping differs")
 
-    expected_metric_ids = tuple(target_result.spec.metric_ids)
+    expected_metric_ids = tuple(target_spec.metric_ids)
     received_metric_ids = tuple(metric.metric_id for metric in receipt.metrics)
     if received_metric_ids != expected_metric_ids:
         raise VerificationError("reuse receipt metric coverage differs")
@@ -1254,6 +1257,7 @@ def _verify_pointer_producer_structure(
             plan.run,
             plan.stages,
             require_complete=attempt.status == "succeeded",
+            plan_reference=plan.reference,
             policy=policy,
             fetcher=fetcher,
             verify_payloads=False,
@@ -1341,7 +1345,9 @@ def select_artifact_in_run(
     artifact = producer_spec.artifacts.get(pointer.artifact.artifact_name)
     if artifact is None:
         raise VerificationError("artifact pointer selects an undeclared artifact")
-    declaration = producer_spec.spec.outputs[pointer.artifact.artifact_name]
+    declaration = verified_run.plan.stages[pointer.artifact.stage_id].outputs[
+        pointer.artifact.artifact_name
+    ]
 
     if pointer.benchmark_result is not None:
         benchmark_result_raw = read_resolved_file(
@@ -1426,10 +1432,13 @@ def verify_artifact_in_run(
         fetcher=fetcher,
     )
     if isinstance(producer_spec, DownloadResult):
+        stage = verified_run.plan.stages[pointer.artifact.stage_id]
+        assert isinstance(stage, DownloadSpec)
         verify_download_retrieval(
             producer_attempt,
             verified_run.plan.run,
             producer_spec,
+            stage,
             producer_stage.snapshot,
             pointer.artifact.artifact_name,
             body_raw=verified_artifact.files[0].content,
@@ -1504,6 +1513,7 @@ def verify_stored_input_selections(
 
 def verify_stored_inputs(
     resolved_stages: Mapping[StageId, StageResult],
+    stage_specs: Mapping[StageId, StageSpec],
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
@@ -1516,10 +1526,12 @@ def verify_stored_inputs(
         if not isinstance(resolved_stage, ComputationResult):
             continue
 
+        stage = stage_specs[stage_id]
+        assert isinstance(stage, ComputationSpec)
         stage_inputs: dict[InputName, VerifiedInput] = {}
         parsed_pointers: dict[InputName, ArtifactPointer] = {}
 
-        for input_name, spec_input in resolved_stage.spec.inputs.items():
+        for input_name, spec_input in stage.inputs.items():
             if not isinstance(spec_input, StoredInputRef):
                 continue
 
@@ -1577,7 +1589,7 @@ def verify_stored_inputs(
 
         verify_stored_input_selections(
             stage_id,
-            resolved_stage.spec,
+            stage,
             parsed_pointers,
         )
 
@@ -1591,6 +1603,7 @@ def verify_attempt_future_inputs(
     attempt: RunAttempt,
     run: RunSpec,
     resolved_stages: Mapping[StageId, StageResult],
+    stage_specs: Mapping[StageId, StageSpec],
     *,
     fetcher: StorageFetcher | None = None,
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
@@ -1609,7 +1622,9 @@ def verify_attempt_future_inputs(
 
         stage_inputs: dict[InputName, VerifiedInput] = {}
 
-        for input_name, spec_input in resolved_consumer_spec.spec.inputs.items():
+        stage = stage_specs[consumer_stage_id]
+        assert isinstance(stage, ComputationSpec)
+        for input_name, spec_input in stage.inputs.items():
             if not isinstance(spec_input, FutureInputRef):
                 continue
 
@@ -1668,13 +1683,13 @@ def verify_attempt_future_inputs(
                     f"named {artifact_name!r}"
                 )
 
-            if artifact_name not in resolved_producer.spec.outputs:
+            if artifact_name not in stage_specs[producer_stage_id].outputs:
                 raise VerificationError(
                     f"producer stage {producer_stage_id!r} did not declare "
                     f"artifact {artifact_name!r}"
                 )
 
-            declared_artifact = resolved_producer.spec.outputs[artifact_name]
+            declared_artifact = stage_specs[producer_stage_id].outputs[artifact_name]
 
             verified_artifact = verify_snapshot_artifact(
                 producer_stage_reference,
@@ -1843,6 +1858,7 @@ def verify_benchmark_evidence(
             verified_run.plan.run,
             verified_run.plan.stages,
             require_complete=True,
+            plan_reference=verified_run.plan.reference,
             policy=policy,
             fetcher=fetcher,
         )
@@ -1852,6 +1868,7 @@ def verify_benchmark_evidence(
             raise VerificationError("verified confirmation differs from its reference")
     confirmation_stored_inputs = verify_stored_inputs(
         confirmation_stages,
+        verified_run.plan.stages,
         policy=policy,
         fetcher=fetcher,
     )
@@ -1859,6 +1876,7 @@ def verify_benchmark_evidence(
         confirmation,
         verified_run.plan.run,
         confirmation_stages,
+        verified_run.plan.stages,
         fetcher=fetcher,
     )
     confirmation_measurements = verify_attempt_files(
@@ -2084,6 +2102,7 @@ def _verify_run_result(
             plan.run,
             plan.stages,
             require_complete=complete,
+            plan_reference=plan.reference,
             policy=policy,
             fetcher=fetcher,
             context_versions=context_versions,
@@ -2091,6 +2110,7 @@ def _verify_run_result(
         attempt_context_versions[attempt.attempt_id] = context_versions
         stored_inputs = verify_stored_inputs(
             verified_stages,
+            plan.stages,
             policy=policy,
             fetcher=fetcher,
         )
@@ -2098,6 +2118,7 @@ def _verify_run_result(
             attempt,
             plan.run,
             verified_stages,
+            plan.stages,
             fetcher=fetcher,
         )
         external_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
@@ -2105,11 +2126,14 @@ def _verify_run_result(
         for stage_id, resolved_stage in verified_stages.items():
             if not isinstance(resolved_stage, ComputationResult):
                 continue
+            stage = plan.stages[stage_id]
+            assert isinstance(stage, ComputationSpec)
             verified_external = verify_external_inputs(
                 attempt,
                 plan.run,
                 stage_id,
                 resolved_stage,
+                stage,
                 stage_references[stage_id].snapshot,
                 fetcher=fetcher,
             )
@@ -2121,14 +2145,16 @@ def _verify_run_result(
             external_inputs,
         )
         for stage_id, resolved_stage in verified_stages.items():
+            stage = plan.stages[stage_id]
             if (
                 not isinstance(resolved_stage, ComputationResult)
-                or resolved_stage.spec.input_roots != "download"
+                or not isinstance(stage, ComputationSpec)
+                or stage.input_roots != "download"
             ):
                 continue
             rebuilt_closure = _verify_download_source_closure(
                 stage_id,
-                resolved_stage.spec,
+                stage,
                 run=plan.run,
                 attempt_id=attempt.attempt_id,
                 resolved_inputs=resolved_stage.inputs,

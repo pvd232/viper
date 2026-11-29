@@ -30,7 +30,6 @@ from ..inputs import (
 from ..metrics import is_recomputed_metric
 from ..references import (
     GitFileRef,
-    ResolvedFileRef,
     ResolvedRunSpecRef,
     StorageModel,
     storage_file,
@@ -632,13 +631,7 @@ def verify_stage_plan(
                 f"stage {stage.stage_id!r} spec is outside its canonical run path"
             )
 
-        location = storage_file(run_spec_reference.stored_at, stage.spec)
-
-        stage_reference = ResolvedFileRef(
-            sha256=stage.sha256,
-            bytes=stage.bytes,
-            stored_at=location,
-        )
+        stage_reference = stage.resolve(run_spec_reference.stored_at)
         raw = storage.read_resolved_file(stage_reference, fetcher=fetcher)
 
         try:
@@ -814,6 +807,7 @@ def verify_run_plan(
     verify_config_type_references(run, stages, fetcher=fetcher)
     return VerifiedRunPlan(
         run=run,
+        reference=resolved_run.spec,
         experiment=experiment,
         variant=variant,
         benchmark=benchmark,

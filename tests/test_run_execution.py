@@ -190,6 +190,7 @@ from viper.runtime import LocalEnvSpec as LocalEnvironmentSpec
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import (
     ComputationResult,
+    ComputationSpec,
     DownloadSpec,
     StageImplementationRef,
     StageInvocationReceipt,
@@ -965,6 +966,8 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
         policy=VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY})),
         fetcher=fetcher,
     )
+    train_spec = verified_result.plan.stages["train"]
+    assert isinstance(train_spec, ComputationSpec)
     verified_train = verified_result.resolved_stages["train"]
     assert isinstance(verified_train, ComputationResult)
     assert verified_train.kind == "train"
@@ -975,7 +978,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     )
     rebuilt_closure = verify_download_source_closure(
         "train",
-        verified_train.spec,
+        train_spec,
         run=verified_result.plan.run,
         attempt_id=successful_attempt.attempt_id,
         resolved_inputs=verified_train.inputs,
@@ -1047,7 +1050,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     assert confirmation.attempt.purpose == "benchmark_confirmation"
     assert confirmation.attempt.status == "succeeded"
     assert confirmation.attempt_path.is_file()
-    assert verified_train.spec.reuse == "verified"
+    assert train_spec.reuse == "verified"
     assert confirmation.attempt.invocations
     assert result.path.read_bytes() == candidate_run_raw
     candidate_snapshots = {

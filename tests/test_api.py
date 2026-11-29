@@ -160,13 +160,19 @@ def test_compare_runs_summary_filters_noise_and_preserves_artifact_changes() -> 
                 right="experiments/b/runs/base/stages/train/spec.yaml",
             ),
             RunChange(
+                path="resolved_stages.train.application.sha256",
+                kind="changed",
+                left="e" * 64,
+                right="f" * 64,
+            ),
+            RunChange(
                 path="resolved_stages.train.completed_at",
                 kind="changed",
                 left="2026-09-21T01:00:00Z",
                 right="2026-09-21T02:00:00Z",
             ),
             RunChange(
-                path="resolved_stages.build.spec.config.cluster_dimensions",
+                path="stage_specs.build.config.cluster_dimensions",
                 kind="changed",
                 left=None,
                 right=64,
@@ -194,11 +200,11 @@ def test_compare_runs_summary_filters_noise_and_preserves_artifact_changes() -> 
 
     summary = _compare_runs_summary(result)
 
-    assert summary["change_count"] == 9
-    assert summary["filtered_noise_count"] == 6
+    assert summary["change_count"] == 10
+    assert summary["filtered_noise_count"] == 7
     assert summary["semantic_change_count"] == 3
     assert summary["first_protocol_change"]["path"] == (
-        "resolved_stages.build.spec.config.cluster_dimensions"
+        "stage_specs.build.config.cluster_dimensions"
     )
     assert summary["first_artifact_identity_change"]["path"] == (
         "resolved_stages.train.artifacts.model.file.sha256"

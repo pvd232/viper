@@ -12,7 +12,7 @@ fields.
 | `VariantSpec` | Selects factor levels and binds each computation stage to its configuration digest. The frozen stage specifications own the configuration values. |
 | `RunSpec` | Selects one variant and replicate, the source revision, runtime, reproducibility settings, estimator, optional benchmark, and ordered stages. |
 | `Spec` | Declares one stage's function, config, inputs, outputs, metrics, objective, runtime override, reuse policy, file-access mode, and input-root policy. |
-| `StageResult` | Records the artifacts of one completed stage. `DownloadResult` retains retrieval evidence; `ComputationResult` retains execution or reuse evidence and resolved inputs. |
+| `StageResult` | Records the artifacts of one completed stage and an immutable `application` reference to its frozen `StageSpec`. `DownloadResult` retains retrieval evidence; `ComputationResult` retains execution or reuse evidence and resolved inputs. |
 | `StageInvocationReceipt` | Records the executed callable, bound context, timing, outcome, and any governed workspace file accesses. |
 | `RunAttempt` | Records status, timing, completed stages, measurements, logs, and failure evidence for one attempt. |
 | `ResolvedRun` | Records a run's terminal status and the attempt that supports it. |
@@ -31,6 +31,13 @@ The model definitions live in [`viper.experiments`](../../src/viper/experiments.
 
 Workspace functions therefore write through `context.outputs`. Verification, restore,
 and catalog queries consume artifact records.
+
+Stage results use schema version 3. They are validated independently of their
+applications; full verification joins the application reference to the already
+verified run plan, then checks the declared output and input contracts. Restore
+checks the referenced application against the frozen plan before materializing
+artifact bytes. No compatibility reader for the superseded embedded-specification
+format is retained.
 
 ## Input references
 

@@ -52,16 +52,14 @@ from .inputs import (
     DownloadSourceClosureReceipt,
     InputRef,
     ResolvedInputRef,
-    pointer_location_matches,
 )
 from .metrics import MetricHandle, MetricObjectiveSpec
 from .outputs import OutputSpec, StageOutputs
-from .references import CallableRef, _byte_identity_mismatch
+from .references import CallableRef, ResolvedFileRef, _byte_identity_mismatch
 from .reuse import StageCompletion, StageReuseMode
 from .runtime import (
     EnvSpec,
     ExecutionContext,
-    GCEEnvSpec,
     GCEHostContext,
     ResolvedEnv,
     ResolvedGCEEnv,
@@ -464,61 +462,20 @@ Spec = Annotated[
 class StageResult(ProtocolModel):
     """Record one completed stage and the exact output artifacts it provides."""
 
-    schema_version: Literal[2] = 2
+    schema_version: Literal[3] = 3
     kind: str
 
-    spec: StageSpec
+    application: ResolvedFileRef = Field(
+        description="Exact frozen stage specification selected by the run plan."
+    )
     artifacts: dict[ArtifactName, ResolvedArtifact] = Field(min_length=1)
     completed_at: AwareDatetime
-
-    @model_validator(mode="after")
-    def validate_common_invariants(self) -> StageResult:
-        """Match each output artifact to its declared name, kind, and path."""
-        if set(self.artifacts) != set(self.spec.outputs.keys()):
-            raise ValueError("resolved artifact names must match declared output names")
-
-        for name, resolved_artifact in self.artifacts.items():
-            declared_artifact = self.spec.outputs[name]
-
-            if resolved_artifact.kind != declared_artifact.kind:
-                raise ValueError(
-                    f"resolved artifact {name!r} kind must match its declaration"
-                )
-
-            if declared_artifact.kind == "file" and resolved_artifact.kind == "file":
-                if (
-                    resolved_artifact.relative_path != declared_artifact.relative_path
-                    or resolved_artifact.file.path != declared_artifact.path
-                ):
-                    raise ValueError(
-                        f"resolved artifact {name!r} paths must match its declaration"
-                    )
-                continue
-
-            if (
-                declared_artifact.kind == "bundle"
-                and resolved_artifact.kind == "bundle"
-            ):
-                if resolved_artifact.relative_path != declared_artifact.relative_path:
-                    raise ValueError(
-                        f"resolved artifact {name!r} path must match its declaration"
-                    )
-                for member in resolved_artifact.members:
-                    expected_path = f"{declared_artifact.path}/{member.relative_path}"
-                    if member.file.path != expected_path:
-                        raise ValueError(
-                            f"resolved artifact {name!r} member path must equal "
-                            "its declared bundle root plus relative path"
-                        )
-
-        return self
 
 
 class DownloadResult(StageResult):
     """Record a completed download, its retrievals, and the observed runtime."""
 
     kind: Literal["download"] = "download"  # pyright: ignore[reportIncompatibleVariableOverride]
-    spec: DownloadSpec  # pyright: ignore[reportIncompatibleVariableOverride]
     env: ResolvedEnv = Field(description="Resolved environment of the download.")
     execution_context: ExecutionContext = Field(
         description="Host and backend observed while retrieving the inputs."
@@ -529,44 +486,7 @@ class DownloadResult(StageResult):
 
     @model_validator(mode="after")
     def validate_execution_environment(self) -> DownloadResult:
-        """Match the resolved environment to its request and observed host."""
-        requested_environment = self.spec.env
-        if requested_environment is not None:
-            if self.env.kind != requested_environment.kind:
-                raise ValueError("resolved env kind must match its request")
-
-            if isinstance(self.env, ResolvedGCEEnv) and isinstance(
-                requested_environment,
-                GCEEnvSpec,
-            ):
-                if self.env.provisioning != requested_environment.provisioning:
-                    raise ValueError(
-                        "resolved GCE provisioning source must match the stage "
-                        "env override"
-                    )
-                if self.env.machine_type != requested_environment.machine_type:
-                    raise ValueError(
-                        "resolved machine type must match the stage env override"
-                    )
-
-            if self.env.compute != requested_environment.compute:
-                raise ValueError("resolved compute must match the stage env override")
-
-            if self.env.python_env != requested_environment.python_env:
-                raise ValueError(
-                    "resolved Python env must match the stage env override"
-                )
-
-            resolved_lockfile = self.env.lockfile
-            requested_lockfile = requested_environment.lockfile
-
-            if (
-                resolved_lockfile.stored_at.repository != requested_lockfile.repository
-                or resolved_lockfile.stored_at.commit != requested_lockfile.commit
-                or resolved_lockfile.stored_at.path != requested_lockfile.path
-            ):
-                raise ValueError("resolved lockfile must match the stage env override")
-
+        """Require the resolved environment and observed host to agree."""
         host = self.execution_context.host
         if self.env.kind != host.provider:
             raise ValueError("resolved env kind must match the observed host")
@@ -604,19 +524,11 @@ class DownloadResult(StageResult):
     @model_validator(mode="after")
     def validate_download_retrievals(self) -> DownloadResult:
         """Match each retrieval to its request, HTTP implementation, and timing."""
-        if set(self.retrievals) != set(self.spec.inputs):
-            raise ValueError("resolved retrieval names must match download inputs")
         if set(self.artifacts) != set(self.retrievals):
             raise ValueError("resolved download artifacts must match retrievals")
         for input_name, retrieval in self.retrievals.items():
             if retrieval.input_name != input_name:
                 raise ValueError("resolved retrieval input name differs from its key")
-            if retrieval.request != self.spec.inputs[input_name]:
-                raise ValueError(
-                    "resolved retrieval request differs from download input"
-                )
-            if retrieval.http.spec != self.spec.http:
-                raise ValueError("resolved HTTP implementation differs from stage spec")
             artifact = self.artifacts[input_name]
             if not isinstance(artifact, ResolvedSingleFileArtifact):
                 raise ValueError("resolved download artifacts must be single files")
@@ -633,13 +545,6 @@ class ComputationResult(StageResult):
     kind: Literal["build", "embed", "diagnostic", "train", "eval"] = Field(
         description="Kind of the workspace stage that produced this result."
     )
-    spec: Annotated[
-        ComputationSpecUnion,
-        Field(
-            discriminator="kind",
-            description="Frozen stage specification governing this result.",
-        ),
-    ]
     completion: StageCompletion = Field(
         description="Evidence of actual execution or selection of a verified result."
     )
@@ -654,83 +559,13 @@ class ComputationResult(StageResult):
         ),
     )
 
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_legacy_execution(cls, value: object) -> object:
-        """Read existing stage documents into the explicit completion union."""
-        if not isinstance(value, dict) or "completion" in value:
-            return value
-        legacy = {
-            "source",
-            "env",
-            "execution_context",
-            "startup",
-            "invocation",
-            "command",
-        }
-        if not legacy <= set(value):
-            return value
-        payload = dict(value)
-        payload["completion"] = {
-            "kind": "executed",
-            **{name: payload.pop(name) for name in legacy},
-        }
-        return payload
-
     @model_validator(mode="after")
-    def validate_workspace_invocation(self) -> ComputationResult:
-        """Match the resolved source to the selected workspace callable."""
-        if self.completion.kind == "reused":
-            return self
-        if self.completion.source.stored_at.path != self.spec.implementation.path:
-            raise ValueError(
-                "resolved source entrypoint must match the stage implementation path"
-            )
-        return self
-
-    @model_validator(mode="after")
-    def validate_internal_inputs(self) -> ComputationResult:
-        """Match the result kind and each realized input to the frozen request."""
-        if self.kind != self.spec.kind:
-            raise ValueError("resolved stage kind differs from its specification")
-        if set(self.inputs) != set(self.spec.inputs):
-            raise ValueError(
-                "resolved input names must match the stage spec input names"
-            )
-
-        for name, resolved_input in self.inputs.items():
-            spec_input = self.spec.inputs[name]
-
-            if resolved_input.kind != spec_input.kind:
-                raise ValueError(
-                    f"resolved input {name!r} kind must match the stage spec input"
-                )
-
-            if (
-                resolved_input.kind == "stored"
-                and spec_input.kind == "stored"
-                and not pointer_location_matches(
-                    spec_input.pointer,
-                    resolved_input.pointer.stored_at,
-                )
-            ):
-                raise ValueError(
-                    f"resolved input {name!r} pointer location must match "
-                    "the stage spec pointer location"
-                )
-
-        if self.spec.input_roots == "download":
-            if self.download_source_closure is None:
-                raise ValueError("download-rooted stage omitted its closure receipt")
-            if set(self.download_source_closure.roots) != set(self.inputs):
-                raise ValueError(
-                    "download source closure must cover every resolved input"
-                )
-        elif self.download_source_closure is not None:
-            raise ValueError(
-                "unrestricted stage cannot retain a download closure receipt"
-            )
-
+    def validate_closure_coverage(self) -> ComputationResult:
+        """Check coverage of a supplied closure without reading its application."""
+        if self.download_source_closure is not None and set(
+            self.download_source_closure.roots
+        ) != set(self.inputs):
+            raise ValueError("download source closure must cover every resolved input")
         return self
 
 

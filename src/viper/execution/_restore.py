@@ -10,18 +10,20 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from .._schema import RelPath, repo_file_paths_overlap
 from .._source import RunFetcher
+from .._verification.attempt import verify_stage_application
 from ..artifacts import ResolvedBundleArtifact, ResolvedSingleFileArtifact
 from ..cloud import ViperCloud
 from ..evidence import StorageFetcher
 from ..references import (
     GcsFileRef,
     GcsStageResultSnapshotRef,
+    GitFileRef,
     HuggingFaceFileRef,
     ResolvedFileRef,
     ResolvedRunRef,
     resolve_snapshot_file_ref,
 )
-from ..repository import PathError, resolve_path
+from ..repository import PathError, RootError, read_source, resolve_path
 from ..restoration import (
     ArtifactRestoreSelector,
     RestoredArtifact,
@@ -30,8 +32,8 @@ from ..restoration import (
     RestoreRunReference,
     validate_viper_cloud_run_uri,
 )
-from ..runs import ResolvedRun, RunAttempt
-from ..serialization import parse_yaml_bytes
+from ..runs import ResolvedRun, RunAttempt, RunSpec
+from ..serialization import load_stage_document, parse_yaml_bytes
 from ..stages import StageResultUnion
 from ..storage import LocalArtifactStore, load_storage_settings
 from .errors import RestoreError
@@ -181,14 +183,24 @@ def _successful_attempt(
 
 def _stage_artifacts(
     attempt: RunAttempt,
+    run: ResolvedRun,
     fetcher: StorageFetcher,
 ) -> dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]]:
     """Load each resolved stage and index its immutable artifact files."""
     indexed: dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]] = {}
+    plan = RunSpec.model_validate(parse_yaml_bytes(_verified_bytes(fetcher, run.spec)))
+    applications = {
+        item.stage_id: item.resolve(run.spec.stored_at) for item in plan.stages
+    }
     for stage in attempt.resolved_stages:
         stage_reference = resolve_snapshot_file_ref(stage.snapshot, stage.resolved_spec)
         stage_raw = _verified_bytes(fetcher, stage_reference)
         resolved = _RESOLVED_SPEC.validate_python(parse_yaml_bytes(stage_raw))
+        application = applications[stage.stage_id]
+        spec = load_stage_document(
+            parse_yaml_bytes(_verified_bytes(fetcher, application))
+        )
+        verify_stage_application(resolved, spec, application)
         for name, artifact in resolved.artifacts.items():
             selector = ArtifactRestoreSelector(
                 stage_id=stage.stage_id,
@@ -347,8 +359,15 @@ def restore(
     fetcher = RunFetcher(root, LocalArtifactStore(root), "")
     terminal_raw = _verified_bytes(fetcher, reference)
     run = ResolvedRun.model_validate(parse_yaml_bytes(terminal_raw))
+    if isinstance(run.spec.stored_at, GitFileRef):
+        # Prefer the matching local checkout if available. Imported Git proofs
+        # remain sufficient when restoring into a workspace without a checkout.
+        try:
+            fetcher.source_repository = str(read_source(root).repository)
+        except RootError:
+            pass
     attempt = _successful_attempt(run, fetcher)
-    indexed = _stage_artifacts(attempt, fetcher)
+    indexed = _stage_artifacts(attempt, run, fetcher)
     planned = _plan_files(
         root=root,
         indexed=indexed,

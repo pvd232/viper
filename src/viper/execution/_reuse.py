@@ -12,6 +12,7 @@ from .._cloud import PublicationSource, source_file
 from .._offload import current_session
 from .._schema import ArtifactName, RelPath
 from .._source import RunFetcher
+from .._verification.attempt import verify_stage_application
 from .._verification.storage import read_snapshot_file
 from ..artifacts import (
     ResolvedArtifact,
@@ -179,6 +180,7 @@ def reuse_stage(
     catalog: Catalog,
     key: StageReuseKey,
     stage: ComputationSpecUnion,
+    application: ResolvedFileRef,
     inputs: dict[InputName, ResolvedInputRef],
     captured_inputs: dict[InputName, SnapshotFileRef],
     input_paths: dict[str, Path],
@@ -296,7 +298,7 @@ def reuse_stage(
     )
     resolved = ComputationResult(
         kind=stage.kind,
-        spec=stage,
+        application=application,
         completion=ReusedStageCompletion(
             receipt=receipt_reference,
             lockfile=lockfile,
@@ -306,6 +308,7 @@ def reuse_stage(
         completed_at=completed_at,
         download_source_closure=download_source_closure,
     )
+    verify_stage_application(resolved, stage, application)
     snapshot = publisher.publish_reuse(
         resolved_stage_path=resolved_stage_path,
         resolved_stage=serialize_document(resolved),

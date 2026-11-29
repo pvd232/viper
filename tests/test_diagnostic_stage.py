@@ -157,9 +157,10 @@ def test_diagnostic_accepts_descriptive_metrics() -> None:
 def test_diagnostic_dispatch_is_not_an_eval_fallback() -> None:
     """Preserve diagnostic identity within the shared computation result."""
     schema = stages.ComputationResult.model_json_schema()
-    mapping = schema["properties"]["spec"]["discriminator"]["mapping"]
-    assert "DiagnosticSpec" in mapping["diagnostic"]
-    assert mapping["diagnostic"] != mapping["eval"]
+    assert "application" in schema["properties"]
+    assert "spec" not in schema["properties"]
+    assert "diagnostic" in schema["properties"]["kind"]["enum"]
+    assert "eval" in schema["properties"]["kind"]["enum"]
 
 
 def test_diagnostic_rejects_an_objective_field() -> None:
