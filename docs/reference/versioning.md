@@ -17,8 +17,9 @@ parser and validation contract.
 Alpha releases use PEP 440 pre-release versions such as `0.1.0a1`. During the `0.x`
 series, each release note must identify every incompatible change.
 
-The [0.4.0 candidate notes](../releases/0.4.0.md) describe the new protocol
-and retired compatibility paths.
+The [0.4.0 release notes](../releases/0.4.0.md) describe the published protocol.
+[Unreleased](../releases/unreleased.md) records the current source changes,
+including the artifact namespace and canonical data-role vocabulary.
 
 The [0.3.0 release notes](../releases/0.3.0.md) describe background publication
 and its completion boundary. The [0.2.0 release notes](../releases/0.2.0.md)
@@ -58,7 +59,7 @@ Original archived records retain their release's schema.
 Use `viper.serialization.serialize_document()` to encode a validated record. The
 `serialize_record()` alias has been removed.
 
-The 0.4.0 candidate accepts only `materialization: attempt_workspace` for
+The current protocol accepts only `materialization: attempt_workspace` for
 `StoredInputRef`; omission selects that same value. `declared_path` is rejected.
 Inspect historical plans and invocation receipts with their producing release
 and preserve the original records.

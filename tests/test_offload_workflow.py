@@ -17,7 +17,6 @@ import viper.execution as execution
 import viper.execution._batch as batch
 import viper.execution._materialization as materialization
 import viper.execution._metric as metric_execution
-from tests._documentation import ROOT, python_blocks
 from tests.test_authoring import _compiled_plan
 from tests.test_storage import InMemoryViperCloudProvider
 from tests.test_verification_acceptance import build_complete_fixture, fetch_attempt
@@ -496,10 +495,10 @@ def test_artifact_object_binds_before_opening_selected_payload(
 
 
 @pytest.mark.parametrize("offload", (True, False))
-def test_documented_cloud_inference_manages_local_lifetime(
+def test_cloud_checkpoint_inference_manages_local_lifetime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offload: bool
 ) -> None:
-    """Run the printed inference program through managed cloud restoration."""
+    """Load a PyTorch checkpoint through managed cloud restoration."""
     (tmp_path / "viper.toml").write_text(
         "[workspace]\nschema_version = 2\n[storage]\noffload = "
         + str(offload).lower()
@@ -544,20 +543,16 @@ def test_documented_cloud_inference_manages_local_lifetime(
         ),
     )
     monkeypatch.chdir(tmp_path)
-    program = next(
-        block
-        for block in python_blocks((ROOT / "docs/how-to/cloud-storage.md").read_text())
-        if "with artifact(result.path).open()" in block
-    )
-    namespace: dict[str, Any] = {
-        "result": type("SavedRun", (), {"path": pointer.run})(),
-        "batch": batch,
-        "model": torch.nn.Linear(2, 2, bias=False),
-    }
+    model = torch.nn.Linear(2, 2, bias=False)
     assert not provider.fetch_to_path_calls
-    exec(compile(program, "documented_cloud_inference", "exec"), namespace)
-    assert torch.equal(namespace["predictions"], batch)
-    assert namespace["stream"].closed
+    weights = artifact_access.artifact(pointer.run)
+    assert isinstance(weights, FileObject)
+    with weights.open() as stream:
+        model.load_state_dict(torch.load(stream, map_location="cpu", weights_only=True))
+        with torch.inference_mode():
+            predictions = model.eval()(batch)
+    assert torch.equal(predictions, batch)
+    assert stream.closed
     # The single-file read owns its workflow; no manual release is required.
     assert current_session() is None
     store = LocalArtifactStore(tmp_path)

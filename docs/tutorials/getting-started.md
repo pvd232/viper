@@ -9,7 +9,7 @@ which parts VIPER records.
 VIPER requires Python 3.11 or newer.
 
 ```bash
-git clone https://github.com/pvd232/viper.git
+git clone --branch refactor/protocol-consolidation https://github.com/pvd232/viper.git
 cd viper
 python -m venv .venv
 source .venv/bin/activate
@@ -265,10 +265,14 @@ references to its plan and outputs. The model's logical snapshot member is:
 experiments/cpu_quickstart/runs/baseline/<run-id>/artifacts/train/model/model.json
 ```
 
-Read the model through the restored file returned by the quickstart. For read-only
-access, use `artifact(resolved_run.path)` from `viper.artifacts`;
-the resolver locates its current verified bytes. Reused
-outputs may share an earlier run's physical file.
+The quickstart writes a separate restored copy for inspection. For managed
+read-only access, pass the printed YAML path to `viper.artifacts.artifact()`.
+The frozen plan selects the estimator. VIPER finds its current verified bytes
+and handles the reader lifetime. Reused outputs may share an earlier run's
+physical file.
+
+Continue with the [complete cloud training and inference workflow](../how-to/cloud-storage.md#execute-with-cloud-publication)
+to publish the same experiment and retrieve its model in another process.
 
 ## Make it yours
 

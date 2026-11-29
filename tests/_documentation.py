@@ -17,6 +17,7 @@ import viper.artifacts as artifacts
 import viper.authoring as authoring
 import viper.benchmark as benchmark
 import viper.catalog as catalog
+import viper.cloud as cloud
 import viper.config as config
 import viper.execution as execution
 import viper.execution.errors as execution_errors
@@ -50,6 +51,7 @@ DOCUMENTED_MODULES = {
         authoring,
         benchmark,
         catalog,
+        cloud,
         config,
         execution,
         execution_errors,

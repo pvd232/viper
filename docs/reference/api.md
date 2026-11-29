@@ -117,7 +117,11 @@ selected policy agrees with the saved settings and the worker observations.
 ## Named declarations
 
 `variant("baseline", stages=(training,), estimator=training.outputs["model"])`
-collects stages whose `stage_id` values identify them in that variant. Omit
+collects stages whose `stage_id` values identify them in that variant. The
+decorator determines the stage kind; several stages may share a kind, and
+their IDs must be distinct within the variant. Output names are scoped to
+their stage. An exact artifact selection combines the immutable run reference,
+stage ID, and output name. Omit
 `levels` when the experiment’s factor set is empty. Pass variants as a tuple to
 `experiment(variants=...)`.
 
@@ -223,12 +227,31 @@ See [Define metrics and benchmarks](../how-to/metrics-and-benchmarks.md).
 `HttpRequestSpec`, `HttpRetrievalPolicy`, outputs, and an optional workspace HTTP
 implementation.
 
-Import `artifact` from `viper.artifacts`. Pass a saved run path, a run
-reference, or a catalog artifact. A run selects its frozen estimator unless
-both stage and artifact names are supplied. Open a file with `.open()`;
-bundle members use their exact relative names. See
-[cloud storage](../how-to/cloud-storage.md#restore-on-another-machine) for
-the storage and reader lifetime. Stage contexts and metric readers use the same object interface; output sinks remain paths.
+Import `DataRole` from `viper.roles`. Its four values serialize as `train`,
+`validation`, `test`, and `benchmark`. The enum supplies the Python
+members `TRAIN`, `VALIDATION`, `TEST`, and `BENCHMARK`. The roles form
+an ordered restriction hierarchy; output roles preserve at least the
+restrictions of their inputs.
+
+Import `artifact` from `viper.artifacts`:
+
+| Selection | Source of the identity |
+| --- | --- |
+| `artifact(result.path)` | The run result returned by `execution.run()`. |
+| `artifact(saved_yaml_path)` | The printed path to the run's canonical `resolved.yaml`. |
+| `artifact(selected_catalog_row)` | An item returned by `catalog().artifacts(ArtifactQuery(...))`. |
+| `artifact(run_ref, stage_id, artifact_name)` | An exact named output in the selected run. |
+
+The run forms select the frozen estimator when both names are omitted. A
+benchmarked estimator requires its passed benchmark-result reference. Open a
+file with `.open()`; bundle members use their exact relative names. Immutable
+value types live in `viper.artifact_values`. The advanced `artifact_reference()`
+and `artifact_path()` helpers live in `viper.artifacts`. The path helper requires
+an active storage workflow. Stage contexts and metric readers use the same
+file values; output sinks remain paths.
+
+See the [complete training, publication, and inference programs](../how-to/cloud-storage.md#execute-with-cloud-publication)
+for the source of every input and the storage lifetime.
 
 See [Load local and HTTP inputs](../how-to/inputs.md).
 

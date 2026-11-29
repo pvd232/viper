@@ -10,7 +10,19 @@ to the training stage. The sections below explain each declaration.
 
 ## Select a local file
 
-Give `input()` a name, repository-relative path, and data role:
+Give `input()` a name, repository-relative path, and a member of
+`viper.roles.DataRole`. The enum is closed:
+
+| Python value | Serialized value | Scientific use |
+| --- | --- | --- |
+| `DataRole.TRAIN` | `train` | Model fitting. |
+| `DataRole.VALIDATION` | `validation` | Validation during model selection or training. |
+| `DataRole.TEST` | `test` | Held-out evaluation. |
+| `DataRole.BENCHMARK` | `benchmark` | Independent benchmark evidence. |
+
+The order expresses increasing restrictions on downstream use. Stage kinds
+are separate: an evaluation stage has kind `eval`, while held-out data uses
+role `test`.
 
 ```python
 from viper.roles import DataRole

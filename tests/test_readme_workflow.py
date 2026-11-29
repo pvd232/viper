@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -10,17 +11,22 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import viper.artifacts as artifact_access
-from tests._documentation import python_blocks
+from tests._documentation import ROOT, python_blocks
+from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper import _subprocess as subprocess
 from viper import api, execution
 from viper._workers.objects import LiveOutputObjects
 from viper.artifact_values import FileObject, StageArtifactRef
 from viper.authoring import run_artifact
 from viper.catalog import ArtifactQuery, catalog
+from viper.cloud import ViperCloud
+from viper.execution._offload_worker import drain_once
+from viper.execution.results import RunExecutionResult
 from viper.journals import JournalSettings
 from viper.metrics import MeasurementSink, MetricContext, MetricHandle
 from viper.references import LocalFileRef, RunResultRef
@@ -351,6 +357,93 @@ def test_extended_examples_execute_complete_workflows(
                     assert model.read_bytes() == expected_model
 
 
+def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Execute the actual guide's independent programs with simulated cloud storage."""
+    root = tmp_path.resolve()
+    source_path = root / "examples/cpu_quickstart.py"
+    source_path.parent.mkdir()
+    shutil.copy(ROOT / "examples/cpu_quickstart.py", source_path)
+    shutil.copytree(ROOT / "examples/data", root / "examples/data")
+    shutil.copy(ROOT / "pyproject.toml", root / "pyproject.toml")
+    (root / "viper.toml").write_text(
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://researcher/model_runs"\noffload = true\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\nprefix = "viper"\n'
+    )
+    _run(root, "git", "init", "--quiet")
+    _run(root, "git", "config", "user.email", "viper@example.com")
+    _run(root, "git", "config", "user.name", "VIPER Test")
+    _run(root, "git", "remote", "add", "origin", "https://github.com/example/viper")
+    _run(root, "git", "add", ".")
+    _run(root, "git", "commit", "--quiet", "-m", "cloud guide source")
+
+    monkeypatch.chdir(root)
+    monkeypatch.syspath_prepend(str(root))
+    spec = importlib.util.spec_from_file_location(
+        "examples.cpu_quickstart", source_path
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+
+    provider = InMemoryViperCloudProvider(root)
+    cloud = install_in_memory_cloud(monkeypatch, root, provider)
+    monkeypatch.setattr(
+        ViperCloud, "for_target", classmethod(lambda cls, root, target: cloud)
+    )
+    monkeypatch.setattr(
+        "viper._offload.start_publication_worker", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        "viper._offload._wake_if_idle", lambda operation: drain_once(root)
+    )
+
+    programs = python_blocks((ROOT / "docs/how-to/cloud-storage.md").read_text())
+    training: dict[str, Any] = {}
+    exec(compile(programs[0], "train_cloud.py", "exec"), training)
+    result = training["result"]
+    assert isinstance(result, RunExecutionResult)
+    assert training["status"].status == "complete"
+    drain_once(root)
+    assert result.path.is_file()
+
+    rows = (
+        catalog(root=root)
+        .artifacts(
+            ArtifactQuery(experiment_id="cpu_quickstart", artifact_names=("model",))
+        )
+        .items
+    )
+    assert len(rows) == 1
+    model = rows[0].files[0].file
+    store = LocalArtifactStore(root)
+
+    def model_is_local() -> bool:
+        return any(
+            (root / location.path).is_file()
+            for location in store.registry.locations(model)
+        )
+
+    assert not model_is_local()
+    for index, answer in ((1, str(result.path)), (2, "0")):
+        monkeypatch.setattr("builtins.input", lambda prompt, answer=answer: answer)
+        inference: dict[str, Any] = {}
+        before = len(provider.fetch_to_path_calls)
+        exec(compile(programs[index], "infer_cloud.py", "exec"), inference)
+        assert inference["predictions"] == pytest.approx([8.0, 10.0, 12.0], abs=1e-4)
+        assert inference["stream"].closed
+        assert any(
+            ref.path == model.path for ref in provider.fetch_to_path_calls[before:]
+        )
+        assert model_is_local()
+        drain_once(root)
+        assert not model_is_local()
+        assert result.path.is_file()
+
+
 @pytest.mark.parametrize(
     "document", (None, "README.md", "docs/tutorials/getting-started.md")
 )
@@ -588,9 +681,11 @@ def test_documented_stage_declarations_define_their_own_dependencies(
 
 _POLICY_VERIFY_PROGRAM = """
 import hashlib
+import importlib.util
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from viper._source import RunFetcher
 from viper.references import resolve_snapshot_file_ref

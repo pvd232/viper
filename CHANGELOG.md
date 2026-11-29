@@ -8,7 +8,7 @@
   `validation`, `test`, and `benchmark`. Older role names are invalid.
 - Import immutable artifact value types from `viper.artifact_values`.
 
-## 0.4.0 — release candidate
+## 0.4.0 — 2026-11-29
 
 - Make frozen stage applications authoritative for configuration and dependencies.
   Bind completed results to their exact application and producing occurrences.
@@ -17,7 +17,7 @@
 - Preserve original records and snapshot membership during exact-copy publication.
 - Retire transitional reuse identities, invocation contexts, provider-neutral
   cloud references and shared materialization. See the
-  [release candidate and compatibility notes](docs/releases/0.4.0.md).
+  [release and compatibility notes](docs/releases/0.4.0.md).
 
 ## 0.3.0 — 2026-11-25
 

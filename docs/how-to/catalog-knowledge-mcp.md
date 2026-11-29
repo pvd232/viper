@@ -73,6 +73,9 @@ while True:
 Use `index.runs(RunQuery(...))`, `index.artifacts(ArtifactQuery(...))`, and
 `index.benchmarks(BenchmarkQuery(...))` for the other record types. The complete
 example demonstrates run and artifact filters alongside measurement pagination.
+Each artifact row contains the immutable run reference, stage ID, output name,
+and data role. The [catalog inference program](cloud-storage.md#discover-a-model-in-the-catalog)
+shows how to pass a selected row directly to `viper.artifacts.artifact()`.
 
 ## Publish an observation
 

@@ -154,6 +154,20 @@ approved through `trusted_source_repositories`. Verification can import artifact
 loaders from those repositories. A catalog entry alone supplies neither approval
 nor proof that its executable source is safe.
 
+To discover model artifacts from the CPU quickstart, call `search_artifacts`:
+
+```json
+{"query": {"experiment_id": "cpu_quickstart", "artifact_names": ["model"], "data_roles": ["train"], "limit": 20}}
+```
+
+The response contains `page.items` with `run`, `run_id`, `stage_id`,
+`artifact_name`, `data_role`, and file identities. The current role values
+are `train`, `validation`, `test`, and `benchmark`. The Python catalog
+returns the corresponding `CatalogArtifact` object. The
+[managed retrieval guide](../how-to/cloud-storage.md#discover-a-model-in-the-catalog)
+shows Python inference directly from a selected row. For an explicit export
+through MCP, use the advertised restore operation and its live request schema.
+
 For a selected run ID, call `search_measurements` with `query.run_ids` containing
 that ID. A reused stage retains its producer's original measurement references;
 follow its lineage when the selected run has reused stages. A page contains

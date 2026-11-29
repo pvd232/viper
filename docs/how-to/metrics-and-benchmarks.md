@@ -176,7 +176,7 @@ explicit acceptance threshold for approximate parity.
 `execution.benchmark()` runs it. Continue inside `main()` in the complete
 [evaluation example](../../examples/evaluation.py), which defines
 `test_data`, `test_split`, `evaluation`, and the recomputed `rmse` metric.
-That example uses `data_role="benchmark"` for the test data, split, predictions,
+That example uses `data_role=DataRole.BENCHMARK` for the test data, split, predictions,
 and metric dependency.
 Use `eval` for a standalone evaluation; use `benchmark` consistently
 when the plan includes benchmark criteria.

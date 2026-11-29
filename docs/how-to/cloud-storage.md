@@ -1,8 +1,20 @@
-# Publish, restore, and retain cloud-backed runs
+# Train, publish, retrieve, and offload cloud-backed artifacts
 
-Cloud publication is optional. Local execution works with local storage alone.
-Configure and authenticate to an existing cloud repository before selecting a
-cloud destination. Provision any required machine or bucket separately.
+This guide trains the CPU quickstart, publishes its output, and opens that
+same model for inference in a separate Python process. VIPER manages cloud
+transfers, verification, reader protection, and local file removal.
+
+```text
+Train (execution.run)
+    -> saved resolved.yaml + local catalog + queued publication
+    -> verified cloud copy
+    -> artifact(run_path).open()
+    -> inference
+    -> automatic local offload
+```
+
+Work from the root of the [installed source checkout](../../README.md#install-viper).
+Use an existing cloud bucket or repository and authenticate before training.
 
 ## Choose a repository and destination
 
@@ -15,13 +27,16 @@ gcloud auth application-default login
 ```
 
 The GCS client uses [Application Default Credentials](https://cloud.google.com/docs/authentication/set-up-adc-local-dev-environment).
-Select a bucket your account can access. Replace the bucket and destination
-below with your own values:
+Select a bucket your account can access. Save the following as `viper.toml`
+at the workspace root, replacing the bucket and destination with your own values:
 
 ```toml
+[workspace]
+schema_version = 2
+
 [storage]
 destination = "viper://researcher/model_runs"
-offload = false
+offload = true
 
 [viper_cloud]
 provider = "gcs"
@@ -30,16 +45,19 @@ prefix = "viper"
 ```
 
 For Hugging Face, [authenticate with the installed Hub client](https://huggingface.co/docs/huggingface_hub/en/guides/cli#hf-auth-login)
-and select an existing repository you can write:
+and select an existing repository you can write. Use this `viper.toml` instead:
 
 ```bash
 hf auth login
 ```
 
 ```toml
+[workspace]
+schema_version = 2
+
 [storage]
 destination = "viper://researcher/model_runs"
-offload = false
+offload = true
 
 [viper_cloud]
 provider = "huggingface"
@@ -53,54 +71,150 @@ with a cloud repository configured.
 
 ## Execute with cloud publication
 
-After saving `viper.toml`, run your existing experiment as usual. From the VIPER
-repository, you can also run the complete [CPU quickstart](../../examples/cpu_quickstart.py):
+The existing [CPU quickstart](../../examples/cpu_quickstart.py) defines a
+training stage named `train`. Its `TrainOutputs.model` declaration saves
+`model.json`, and its variant selects that output as the estimator.
+The experiment ID is `cpu_quickstart`, the variant ID is `baseline`,
+and VIPER assigns a new run ID when `plan()` is called.
 
-```bash
-python -m examples.cpu_quickstart
-```
-
-Native `plan()` and `execution.run()` calls keep their existing invocation.
-Completed outputs are registered at their original paths and queued for publication.
-Small protocol records use the immutable store. The runner returns after local
-verification and durable admission; network transfer and cloud verification continue
-in a separate process. References, file hashes and run-record bytes stay unchanged.
-Native runs keep their original references and publish verified backing copies.
-Retries retain the destination recorded by the original run.
-
-Set `storage.offload = true` to permit automatic removal of managed payloads.
-The default `false` retains produced and accessed files. Neither setting downloads
-historical artifacts proactively. Cloud destinations control publication independently.
-
-Keep related calls inside one driver lifetime:
+Save this complete training driver as `train_cloud.py` at the workspace root.
+It imports the existing committed experiment, executes it, and waits for the
+verified cloud publication.
 
 ```python
+from examples.cpu_quickstart import study
 from viper import execution
-from viper.storage import publication_status, workflow
+from viper.authoring import plan
+from viper.references import GitFileRef
+from viper.repository import read_source
+from viper.runtime import LocalEnvSpec, observe_python_env
+from viper.storage import publication_status
 
-with workflow(root) as storage_work:
-    candidate = execution.run(draft, repository_root=root)
-    comparison = execution.benchmark(root, candidate.path, benchmark_spec)
+source = read_source()
+environment = LocalEnvSpec(
+    lockfile=GitFileRef(
+        repository=source.repository,
+        commit=source.commit,
+        path="pyproject.toml",
+    ),
+    python_env=observe_python_env(),
+)
+draft = plan(experiment=study, source=source, env=environment)
+result = execution.run(draft)
 
-print(publication_status(storage_work.operation_path).status)
+print("Run ID:", result.run_id)
+print("Run YAML:", result.path)
+assert result.publication_path is not None
+print("Publication operation:", result.publication_path)
+
+status = publication_status(
+    result.publication_path, wait=True, timeout_seconds=600
+)
+if status.status != "complete":
+    raise RuntimeError(status.error or status.status)
+print("Publication:", status.status)
 ```
 
-`draft` is an existing `RunPlanDraft`; `benchmark_spec` is its saved benchmark path.
-Native child calls borrow the driver lifetime. Training, evaluation, diagnostics
-and confirmation can use the same local bytes between calls. Group related calls
-explicitly in the driver scope. A registered whole-driver scope covers its reads.
+```bash
+python train_cloud.py
+```
 
-The result's `publication_path` locates pending, complete or failed publication.
-Use `publication_status(path, wait=True, timeout_seconds=...)` only after the outer
-scope closes when completion is required. `retry_publication(path)` retries saved
-failed uploads using the saved publication work. `publication_copies(path, source,
-wait=True)` observes one enrolled snapshot while the outer scope remains open.
-Existing explicit APIs promising a verified cloud reference continue to wait.
+Copy the actual path printed after `Run YAML:`. It has the following layout:
 
-Upload failure preserves the local sources and the successful scientific result.
-Scope failure prevents automatic deletion. Keep pending bytes and their disk
-available until verification completes. A queued upload requires a surviving
-source or verified backing.
+```text
+experiments/cpu_quickstart/runs/baseline/<run-id>/resolved.yaml
+```
+
+`execution.run()` saves the frozen plan, runs and verifies the computation,
+registers the result in the local catalog, and admits publication to the
+durable worker. The worker uploads the completed outputs and verifies their
+cloud copies. `publication_status(..., wait=True)` waits for that publication.
+Physical cleanup can finish afterward. The run's canonical YAML, immutable
+references, and catalog entries remain available.
+
+## Download, infer, and release
+
+Save the following as `infer_cloud.py` in the workspace root. Paste the
+actual YAML path printed by the training driver when prompted. The quickstart
+saves a JSON object with the fitted coefficient `weight`. The input values
+are defined in this program.
+
+```python
+import json
+from pathlib import Path
+
+from viper.artifacts import artifact
+
+run_path = Path(input("Run YAML path: ").strip())
+batch = [4.0, 5.0, 6.0]
+
+with artifact(run_path).open() as stream:
+    weight = json.load(stream)["weight"]
+    predictions = [weight * x for x in batch]
+
+print(predictions)
+```
+
+```bash
+python infer_cloud.py
+```
+
+The predictions are approximately `[8.0, 10.0, 12.0]`. The same code works
+whether the model bytes are already local or must be retrieved from cloud
+storage. The context protects the file while inference uses it. With offload
+enabled, successful exit makes the local payload eligible for removal once
+the worker's verification, retention, and reader checks pass.
+
+### Discover a model in the catalog
+
+The catalog is a derived index in the training workspace. Use it when the
+run path is unknown. This complete alternative program searches for models
+from the quickstart's declared experiment and output name, prints their run
+IDs, stage IDs, and artifact names, and lets the user choose one.
+
+```python
+import json
+
+from viper.artifacts import artifact
+from viper.catalog import ArtifactQuery, catalog
+from viper.roles import DataRole
+
+index = catalog()
+query = ArtifactQuery(
+    experiment_id="cpu_quickstart",
+    artifact_names=("model",),
+    data_roles=(DataRole.TRAIN,),
+)
+models = []
+while True:
+    page = index.artifacts(query)
+    models.extend(page.items)
+    if page.next_cursor is None:
+        break
+    query = query.model_copy(update={"cursor": page.next_cursor})
+
+if not models:
+    raise RuntimeError("Train and index a quickstart model first")
+for number, candidate in enumerate(models):
+    print(number, candidate.run_id, candidate.stage_id, candidate.artifact_name)
+
+selection = int(input("Model number: "))
+if not 0 <= selection < len(models):
+    raise ValueError("Model number is outside the displayed range")
+
+batch = [4.0, 5.0, 6.0]
+with artifact(models[selection]).open() as stream:
+    weight = json.load(stream)["weight"]
+    predictions = [weight * x for x in batch]
+print(predictions)
+```
+
+A catalog artifact supplies its immutable run reference and exact stage and
+output names. The saved YAML form instead selects the frozen plan's estimator.
+For another output, call `artifact(run_path, stage_id, artifact_name)` with
+both declared names. A benchmarked estimator also requires its passed
+benchmark-result reference; see [benchmark confirmation](metrics-and-benchmarks.md).
+Use `trusted_source_repositories` for additional approved source repositories.
 
 ### Follow an artifact through the workflow
 
@@ -133,50 +247,15 @@ requires current offload permission, completed readers and an unchanged owned fi
 Busy or retained files remain local. Cleanup requires an exact owned file binding.
 Inventory, reference and recovery metadata survive removal.
 
-`artifact_reference(root, run_ref, selection, member=...)` returns an expected
-immutable file reference. `artifact_path(...)` resolves a verified path and
+The advanced helpers in `viper.artifacts` expose immutable references through
+`artifact_reference()` and verified paths through `artifact_path()`. The path helper
 requires the enclosing `workflow`, which protects the file through its
 consumer's use. Ordinary native stages already have that protection. Physical paths may
 change after restoration; serialized references remain unchanged.
 
 
-### Download, infer, and release
-
-The training driver prints the saved run path. With a PyTorch model whose
-architecture matches the saved estimator and an inference batch, read that
-run's `resolved.yaml`:
-
-```python
-import torch
-
-from viper.artifacts import artifact
-
-with artifact(result.path).open() as stream:
-    model.load_state_dict(torch.load(stream, map_location="cpu", weights_only=True))
-    with torch.inference_mode():
-        predictions = model.eval()(batch)
-```
-
-In a separate process, replace `result.path` with the saved YAML path. To
-discover an artifact instead, search the workspace catalog:
-
-```python
-from viper.artifacts import artifact
-from viper.catalog import ArtifactQuery, catalog
-
-page = catalog().artifacts(ArtifactQuery(experiment_id="cpu_quickstart"))
-for index, candidate in enumerate(page.items):
-    print(index, candidate.run_id, candidate.stage_id, candidate.artifact_name)
-
-selected = page.items[int(input("Select artifact: "))]
-value = artifact(selected)
-```
-
-The catalog record supplies the immutable run reference and both names. The
-saved YAML selects the estimator declared in its frozen run plan. Supply a
-stage ID and artifact name to select a different output.
-
-The artifact accessor discovers the current workspace; pass
+For a saved YAML path, the accessor discovers its containing workspace.
+For a reference or catalog row, it discovers the current workspace; pass
 `repository_root=root` to select another workspace. A single file returns a
 `FileObject` with its byte count and SHA-256. A bundle returns a read-only
 mapping of relative names to file objects. Opening a file restores missing
@@ -185,7 +264,7 @@ The stream context owns the read scope. With `storage.offload = true`, successfu
 exit queues eligible local copies for removal. Verified backing, retention and
 active-reader checks govern deletion. Use an enclosing `workflow(root)` to keep
 shared files available across several reads or to publish inference outputs.
-PyTorch manages the loaded model's memory.
+The application manages the loaded model's memory.
 Open each bundle member independently through its relative name. The resolver
 materializes the selected file on demand. Producer and benchmark evidence
 verification still performs its required payload checks.
@@ -197,25 +276,72 @@ preflight can still require eager access. Recomputed metrics receive exact
 immutable dependency references and relative member names; their independent
 workers verify every dependency before measurement using the shared resolver.
 Full-run verification may check unused payloads independently of stage access.
-The existing offload configuration and safety gates remain unchanged.
 
 ### Restore on another machine
 
-`publication_receipt(path)` returns the completed portable receipt after all required
-cloud proofs verify. Copy that small receipt to the new workspace and call
-`import_publication_receipt(root, receipt, targets=...)`. The importer independently
-verifies each new supplied remote copy and retains downloaded bytes for reuse;
-The importer reuses registered verified proofs. Reimporting a known proof
-registers or checks its evidence; the resolver restores evicted payloads on demand.
-The complete inventory remains separate from resident files, including inventories
-whose bytes share another snapshot's backing. Imports use the receiving workspace's
-store. Register original local snapshot inventories through publication or verified
-import; directory contents alone are insufficient evidence of membership.
+The catalog and storage registry are workspace-local. To carry a completed
+cloud-backed run to another machine, export its original reference and
+portable publication receipt. Run this program in the training workspace,
+using the two actual paths printed by `train_cloud.py`.
 
-For a selected set of snapshot proofs use `import_publication_copies(...)`. These are
-verified per-snapshot copies. Whole-workflow completion requires a final receipt.
-Explicit imports are restoration operations and can transfer the complete supplied
-snapshots. Use only the proofs needed for the restoration.
+```python
+from pathlib import Path
+
+from viper import execution
+from viper.repository import resolve_root
+from viper.storage import publication_receipt
+
+root = resolve_root()
+run_path = Path(input("Run YAML path: ").strip())
+operation_path = Path(input("Publication operation path: ").strip())
+run_ref = execution.resolve_run_reference(root, run_path)
+receipt = publication_receipt(operation_path)
+
+handoff = root / "cloud-handoff"
+handoff.mkdir(exist_ok=True)
+(handoff / "run-reference.json").write_text(run_ref.model_dump_json())
+(handoff / "publication.json").write_text(receipt.model_dump_json())
+print(handoff)
+```
+
+Copy the printed `cloud-handoff` directory to the receiving workspace.
+Use the matching source checkout and an authenticated environment with access
+to the published copies. From that workspace, run:
+
+```python
+import json
+from pathlib import Path
+
+from viper.artifacts import artifact
+from viper.cloud import PublicationReceipt
+from viper.references import RunResultRef
+from viper.repository import resolve_root
+from viper.storage import import_publication_receipt
+
+root = resolve_root()
+handoff = Path(input("Copied handoff directory: ").strip())
+receipt = PublicationReceipt.model_validate_json(
+    (handoff / "publication.json").read_text()
+)
+run_ref = RunResultRef.model_validate_json(
+    (handoff / "run-reference.json").read_text()
+)
+import_publication_receipt(root, receipt)
+
+with artifact(run_ref, repository_root=root).open() as stream:
+    weight = json.load(stream)["weight"]
+    predictions = [weight * x for x in [4.0, 5.0, 6.0]]
+print(predictions)
+```
+
+The importer verifies newly supplied remote copies and registers their original
+inventories and backing proofs. It can download entire supplied snapshots.
+Reimporting known proofs reuses their verified records; later file access
+restores evicted payloads on demand. The import preserves original references.
+
+For selected snapshot proofs, use `import_publication_copies()`. Whole-workflow
+completion requires a final receipt. Imported run records can be indexed using
+[the catalog refresh workflow](catalog-knowledge-mcp.md#build-the-local-catalog).
 
 Applications requiring an attached GCP identity can pass explicit `PublicationTarget`
 records to the outer `workflow`. `google_project_id` and `gcp_service_account` select
@@ -224,13 +350,16 @@ targets. Keep credential secrets outside records and configuration.
 
 ## Publish files from an application
 
-An application can use the same workflow for completed files outside an
-experiment. The example assumes the configured cloud destination above and an
-existing `results/diagnostics.json` whose writer has finished and closed it:
+An outer workflow protects related reads and publishes completed files from
+application code. This program uses the saved quickstart model to produce a
+prediction file and publish it under the configured cloud destination.
 
 ```python
+import json
 from pathlib import Path
 
+from viper.artifacts import artifact
+from viper.repository import resolve_root
 from viper.storage import (
     load_storage_settings,
     publication_status,
@@ -238,65 +367,78 @@ from viper.storage import (
     workflow,
 )
 
-root = Path.cwd()
+root = resolve_root()
+run_path = Path(input("Run YAML path: ").strip())
 settings = load_storage_settings(root)
 with workflow(root) as storage_work:
+    with artifact(run_path).open() as stream:
+        weight = json.load(stream)["weight"]
+        predictions = [weight * x for x in [4.0, 5.0, 6.0]]
+
+    path = root / "results/predictions.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(predictions))
     references = publish_resolved_files(
         root,
         settings.destination,
-        {"results/diagnostics.json": root / "results/diagnostics.json"},
+        {"results/predictions.json": path},
     )
 
-print(references["results/diagnostics.json"].model_dump_json())
-print(publication_status(storage_work.operation_path).status)
+status = publication_status(
+    storage_work.operation_path, wait=True, timeout_seconds=600
+)
+if status.status != "complete":
+    raise RuntimeError(status.error or status.status)
+print(references["results/predictions.json"].model_dump_json())
+print(status.status)
 ```
 
-This call enrolls the supplied completed files as managed outputs. With offload
-enabled, VIPER can remove them after the workflow and publication conditions
-pass. Keep the source available and unchanged until publication verifies.
-The returned references identify exact bytes. Wait for verified publication when
-you need a completed cloud reference. Use VIPER's existing status and recovery
-operations for queued work.
+Publication enrolls the completed prediction file as a managed output. Its
+reference survives offload. The outer workflow retains reader protection until
+it closes, and upload failure preserves the local source. Keep the disk
+available until publication completes. A queued upload requires a surviving
+source or verified backing. Use `retry_publication()` with the existing operation
+path after resolving a publication failure.
 
 ## Promote a saved local run
 
-Keep `destination = "local"` and configure either repository above. In the
-[inspection program's](../../examples/inspect_results.py) `main()`, after `left`
-has been produced, use:
+Use this explicit operation for a quickstart run created with
+`destination = "local"`. Configure the cloud repository and retain that local
+destination. Supply the path of the existing run's canonical YAML.
 
 ```python
+import json
+from pathlib import Path
+
 from viper import execution
-from viper.restoration import ArtifactRestoreSelector
+from viper.artifacts import artifact
+from viper.repository import resolve_root
 from viper.storage import ViperCloudDestination
 
+root = resolve_root()
+run_path = Path(input("Run YAML path: ").strip())
+run_ref = execution.resolve_run_reference(root, run_path)
 promoted = execution.promote_run_to_cloud(
     root,
-    left.reference,
+    run_ref,
     ViperCloudDestination(owner="researcher", workspace="model_runs"),
 )
-restored = execution.restore(
-    root,
-    promoted,
-    artifacts=(ArtifactRestoreSelector(stage_id="train", artifact_name="model"),),
-    output=root / "restored" / f"{left.reference.sha256}_cloud.json",
-)
 print(promoted.model_dump_json())
-print(restored.artifacts[0].files[0].path)
+with artifact(promoted, repository_root=root).open() as stream:
+    print(json.load(stream))
 ```
 
-Replace the owner and workspace names. The returned `RunResultRef` locates
-an exact cloud copy of the original run record, with the same SHA-256 and size.
-Promotion preserves the original provenance documents and copies existing output bytes.
-Keep the matching `receipt.json` and `receipt.ref.json` from
-`.viper/promotion/<operation-digest>/`. To restore on another machine, import the
-portable receipt with `storage.import_publication_receipt()` as described above,
-then use either the original or the returned run reference. The receipt preserves
-the original snapshot inventories and pinned Git membership evidence.
+Replace the owner and workspace names with your own. The returned reference
+locates an exact cloud copy of the original run record, retaining its SHA-256
+and size. Promotion copies the existing evidence. Keep the matching
+`receipt.json` and `receipt.ref.json` from
+`.viper/promotion/<operation-digest>/`. Use the portable receipt to register
+original inventory and pinned Git membership in another workspace.
 
 ## Explicit cleanup of older cloud-backed runs
 
-`retention.evict_cloud_backed_run_files(root, result)` remains the explicit compatibility
-API for older runs whose terminal records already contain verified cloud references.
+`retention.evict_cloud_backed_run_files()` accepts a run with an exact cloud
+terminal reference. Native cloud-managed runs use the automatic policy above.
 It uses the same current policy, reader and exact-file deletion checks as automatic
 cleanup. An explicit keep still vetoes removal. Inherited preferences honor this
 explicit cleanup request even if the automatic global default is keep.

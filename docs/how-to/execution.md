@@ -65,8 +65,12 @@ print(resolved_run.reference.sha256)
 print(resolved_run.journal_path)
 ```
 
-The local `path` belongs to the Python result wrapper. The persisted record
-contains portable references so another workspace can retrieve it. See
+The local `path` belongs to the Python result wrapper. Keep the printed
+`resolved.yaml` path for later artifact access. The persisted record references
+the frozen plan and attempts, and the plan identifies the estimator.
+The [cloud training and inference guide](cloud-storage.md#download-infer-and-release)
+opens that estimator directly from its saved YAML path. The catalog also
+retains named artifact selections. See
 [`viper.execution.results`](../../src/viper/execution/results.py) for the return
 models and [the protocol reference](../reference/protocol.md) for stored records.
 

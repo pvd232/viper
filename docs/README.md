@@ -26,7 +26,7 @@ actual measurements and retrieves their diagnostic vectors while retaining index
 | Recover or inspect completed work | [Retry, restore, and compare runs](how-to/retry-restore-compare.md) |
 | Search evidence and publish observations | [Search runs and publish observations](how-to/catalog-knowledge-mcp.md) |
 | Capture structured scientific notes and search learned vectors | [Experiment journals](how-to/journals.md) |
-| Publish to cloud and release verified local copies | [Cloud storage](how-to/cloud-storage.md) |
+| Train, publish, retrieve models for inference, and offload local copies | [Cloud storage](how-to/cloud-storage.md) |
 | Select tests from known declaration relationships | [Test selection](how-to/test-selection.md) |
 | Diagnose a failed command or run | [Troubleshoot VIPER](how-to/troubleshooting.md) |
 
@@ -50,7 +50,9 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
-[0.4.0](releases/0.4.0.md) is the protocol-consolidation release candidate.
+[Unreleased changes](releases/unreleased.md) introduce the managed artifact accessor and canonical data roles.
+
+[0.4.0](releases/0.4.0.md) is the published protocol-consolidation release.
 
 [0.3.0](releases/0.3.0.md) adds background publication of original outputs, shared
 local resolution and optional automatic offload with per-artifact preferences.

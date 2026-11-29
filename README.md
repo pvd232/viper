@@ -25,9 +25,10 @@ verified run evidence
 
 ## Install VIPER
 
-The published release is 0.3.0. The guides in this checkout describe the 0.4.0
-candidate. Install the candidate from its source checkout using the instructions
-below. After 0.4.0 is published, install its released package:
+The published release is [0.4.0](https://pypi.org/project/viper-provenance/0.4.0/).
+This checkout includes unreleased API changes. Use the editable checkout below
+for the examples in these guides. For the published package and its matching
+documentation, use the [v0.4.0 tag](https://github.com/pvd232/viper/tree/v0.4.0):
 
 ```bash
 python -m pip install 'viper-provenance==0.4.0'
@@ -271,12 +272,13 @@ calls queue publication while later computation continues. Set
 after successful workflow completion and verified cloud publication. The default
 `false` retains local files while still publishing to the configured destination.
 
-Artifact references stay the same. VIPER serves available local bytes first and
-restores missing bytes from verified cloud backing when needed. Per-artifact
-preferences let you keep frequently reused data local. An outer workflow scope
-protects files across related training, inference, evaluation and diagnostics
-calls. See [the cloud storage guide](docs/how-to/cloud-storage.md) for the complete
-configuration, status and recovery workflow.
+After training, copy the printed `resolved.yaml` path. The
+[cloud training and inference workflow](docs/how-to/cloud-storage.md#execute-with-cloud-publication)
+shows complete programs for publishing a model and opening it later with
+`viper.artifacts.artifact(run_path).open()`. The catalog provides another
+selection route. VIPER restores missing payloads and automatically offloads
+eligible local copies. The saved YAML and catalog keep the identities required
+for later access.
 
 ## Start your own workspace
 
