@@ -19,6 +19,7 @@ from viper._cloud import (
     canonical_json_bytes,
 )
 from viper._source import RunFetcher
+from viper._storage_locks import PayloadLocks
 from viper._storage_registry import StorageRegistryError
 from viper.cloud import ViperCloud
 from viper.evidence import VerificationError
@@ -458,6 +459,36 @@ def test_bounded_huggingface_restore_keeps_task_cache(
     assert restored != ordinary.resolve(resident)
     assert len(requests) == 1
     assert requests[0].endswith("/weights.bin")
+
+
+def test_scoped_stream_restores_cloud_payload_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stream from the existing disk cache, not from a second payload buffer."""
+    published = MemoryCloud({"weights.bin": b"weights"})
+    reference = resolve_snapshot_file_ref(published.snapshot, published.members[0])
+    monkeypatch.setattr(RunFetcher, "_cloud_service", lambda *_: published)
+    locks = PayloadLocks(tmp_path)
+    with RunFetcher(tmp_path, LocalArtifactStore(tmp_path), "") as fetcher:
+        assert published.downloads == 0
+        with fetcher.open(reference) as stream:
+            assert published.downloads == 1
+            assert stream.read() == b"weights"
+            assert not stream.writable()
+            with locks.exclusive(reference) as acquired:
+                assert not acquired
+        assert stream.closed
+        with fetcher.open(reference) as stream:
+            assert stream.read() == b"weights"
+        assert published.downloads == 1
+    with locks.exclusive(reference) as acquired:
+        assert acquired
+    assert (
+        LocalArtifactStore(tmp_path)
+        .resolve(reference)
+        .is_relative_to(tmp_path / ".viper/store/objects")
+    )
 
 
 def test_registered_cache_hit_does_not_construct_cloud_provider(

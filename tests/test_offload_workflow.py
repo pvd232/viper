@@ -28,6 +28,9 @@ from viper._storage_locks import PayloadLocks
 from viper._verification.plan import verify_run_plan
 from viper.artifacts import (
     ArtifactPointer,
+    FileObject,
+    ResolvedBundleArtifact,
+    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
 )
@@ -54,6 +57,7 @@ from viper.references import (
     RunResultRef,
     SnapshotFileRef,
     StageResultRef,
+    resolve_snapshot_file_ref,
     storage_file,
 )
 from viper.runs import RunAttempt, RunPlan, RunResult
@@ -62,8 +66,10 @@ from viper.stages import ComputationApplication, ComputationResult, TrainApplica
 from viper.storage import (
     LocalArtifactStore,
     LocalSnapshotPublisher,
+    LocalStoreError,
     ViperCloudDestination,
     publication_status,
+    snapshot_file,
     workflow,
 )
 
@@ -299,7 +305,7 @@ def test_post_stage_metrics_receive_the_actual_output_path(
 
 
 def _reference_selection(
-    root: Path, *, benchmarked: bool = False
+    root: Path, *, benchmarked: bool = False, bundle: bool = False
 ) -> tuple[RunFetcher, ArtifactPointer, VerifiedProducerRun, SnapshotFileRef]:
     """Provide verified producer metadata whose selected payload is absent."""
     member = SnapshotFileRef(
@@ -310,7 +316,13 @@ def _reference_selection(
     resolved = SnapshotFileRef(
         path="stages/train/resolved.yaml", sha256="b" * 64, bytes=12
     )
-    members = tuple(sorted((member, resolved), key=lambda file: file.path))
+    other = snapshot_file("artifacts/model/z/config.json", b"{}")
+    members = tuple(
+        sorted(
+            (member, resolved, other) if bundle else (member, resolved),
+            key=lambda file: file.path,
+        )
+    )
     snapshot = LocalStageResultSnapshotRef(
         workspace=root, commit=manifest_revision(members)
     )
@@ -331,7 +343,17 @@ def _reference_selection(
     spec = TrainApplication.model_construct(
         outputs={"model": OutputSpec.model_construct(data_role="training")}
     )
-    artifact = ResolvedSingleFileArtifact(relative_path="weights.bin", file=member)
+    artifact = (
+        ResolvedBundleArtifact(
+            relative_path="model",
+            members=(
+                ResolvedBundleMember(relative_path="weights.bin", file=member),
+                ResolvedBundleMember(relative_path="z/config.json", file=other),
+            ),
+        )
+        if bundle
+        else ResolvedSingleFileArtifact(relative_path="weights.bin", file=member)
+    )
     stage = StageResultRef(stage_id="train", snapshot=snapshot, resolved_spec=resolved)
     attempt = RunAttempt.model_construct(attempt_id=1, resolved_stages=(stage,))
     producer = VerifiedProducerRun(
@@ -391,6 +413,70 @@ def test_artifact_reference_returns_expected_identity_without_restoring_payload(
     assert reference.stored_at.path == member.path
     forbidden.assert_not_called()
     assert not (tmp_path / ".viper/store/objects").exists()
+
+
+@pytest.mark.parametrize("bundle", (False, True))
+def test_artifact_object_binds_before_opening_selected_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bundle: bool
+) -> None:
+    """Keep binding, byte access, and workflow reader lifetime separate."""
+    _workspace(tmp_path)
+    fetcher, pointer, producer, member = _reference_selection(tmp_path, bundle=bundle)
+    policy = VerificationPolicy(trusted_source_repositories=frozenset())
+    monkeypatch.setattr(
+        materialization,
+        "_artifact_producer",
+        lambda *args: (fetcher, policy, pointer, producer),
+    )
+    forbidden = Mock(side_effect=AssertionError("binding materialized the payload"))
+    monkeypatch.setattr(fetcher, "path", forbidden)
+    value = execution.artifact_object(tmp_path, pointer.run, pointer.artifact)
+    forbidden.assert_not_called()
+    assert not (tmp_path / ".viper/store/objects").exists()
+    if bundle:
+        assert not isinstance(value, FileObject)
+        assert tuple(value) == ("weights.bin", "z/config.json")
+        selected = value["weights.bin"]
+    else:
+        assert isinstance(value, FileObject)
+        selected = value
+    assert selected.identity == FileIdentity(sha256=member.sha256, bytes=member.bytes)
+    assert not hasattr(selected, "path")
+    with pytest.raises(LocalStoreError, match="unavailable"), selected.open():
+        pytest.fail("absent bytes must not be served")
+
+    # Populate the existing cache through a distinct immutable occurrence.
+    store = LocalArtifactStore(tmp_path)
+    resident = store.resolved_files({"independent/other.bin": b"weights"})[0]
+    identity = selected.identity
+    with workflow(tmp_path):
+        with selected.open() as stream:
+            assert stream.seekable() and not stream.writable()
+            assert isinstance(stream.name, int)
+            assert stream.read(3) == b"wei"
+            stream.seek(0)
+            assert stream.read() == b"weights"
+            with PayloadLocks(tmp_path).exclusive(identity) as acquired:
+                assert not acquired
+        assert stream.closed
+        with PayloadLocks(tmp_path).exclusive(identity) as acquired:
+            assert not acquired
+        assert store.resolve(resident).read_bytes() == b"weights"
+    with PayloadLocks(tmp_path).exclusive(identity) as acquired:
+        assert acquired
+    if bundle:
+        assert not isinstance(value, FileObject)
+        with (
+            pytest.raises(LocalStoreError, match="unavailable"),
+            value["z/config.json"].open(),
+        ):
+            pytest.fail("unopened bundle members must remain absent")
+
+    # The original producer reference still selects the same immutable member.
+    reference = resolve_snapshot_file_ref(
+        producer.attempts[0].resolved_stages[0].snapshot, member
+    )
+    assert store.resolve(reference) == store.resolve(resident)
 
 
 def test_reference_selection_keeps_the_benchmark_estimator_guard(

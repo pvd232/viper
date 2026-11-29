@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
+from typing import Annotated, BinaryIO, Literal
 
 from pydantic import (
     Field,
@@ -17,6 +20,7 @@ from ._schema import (
 )
 from .ids import StageId
 from .references import (
+    FileIdentity,
     ResolvedBenchmarkResultRef,
     RunResultRef,
     SnapshotFileRef,
@@ -93,8 +97,31 @@ ResolvedArtifact = Annotated[
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class FileObject:
+    """Expose an immutable file value through a scoped, read-only stream.
+
+    Its identity excludes the producing occurrence and storage address.
+    The runtime supplies the opener; constructing a value does not read it.
+    """
+
+    identity: FileIdentity
+    _opener: Callable[[], AbstractContextManager[BinaryIO]] = field(
+        repr=False, compare=False
+    )
+
+    def open(self) -> AbstractContextManager[BinaryIO]:
+        """Access the verified bytes without exposing their filesystem address."""
+        return self._opener()
+
+
+ArtifactObject = FileObject | Mapping[RelPath, FileObject]
+
+
 __all__ = [
+    "ArtifactObject",
     "ArtifactPointer",
+    "FileObject",
     "ResolvedArtifact",
     "ResolvedBundleArtifact",
     "ResolvedBundleMember",

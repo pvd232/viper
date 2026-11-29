@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
-from contextlib import ExitStack
+import os
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import RLock
 from types import TracebackType
-from typing import Self
+from typing import BinaryIO, Self
 from weakref import finalize
 
 import viper._subprocess as subprocess
@@ -399,6 +400,21 @@ class RunFetcher:
         self._record_path(reference, path)
         self._verified_paths[reference] = path
         return path
+
+    @contextmanager
+    def open(self, reference: ResolvedFileRef) -> Iterator[BinaryIO]:
+        """Open checked bytes while this fetcher's reader protection is active."""
+        # path() acquires the existing workflow/standalone reader hold before
+        # materializing anything. Do not expose a filename through the stream.
+        path = self.path(reference)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            stream = os.fdopen(descriptor, "rb")
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with stream:
+            yield stream
 
     def remember_path(self, reference: ResolvedFileRef, path: Path) -> None:
         """Remember a file whose byte count and SHA-256 were checked during publication.

@@ -140,6 +140,31 @@ requires the enclosing `workflow`, so cleanup cannot remove it before its consum
 finishes. Ordinary native stages already have that protection. Physical paths may
 change after restoration; serialized references remain unchanged.
 
+
+For read-only consumers, `execution.artifact_object(root, run_ref, selection)`
+binds the immutable artifact before accessing its payload. A single file
+returns a `FileObject`; a bundle returns a read-only mapping from exact member
+names to file objects. For example:
+
+```python
+from viper.artifacts import FileObject
+from viper import execution
+
+value = execution.artifact_object(root, run_ref, selection)
+assert isinstance(value, FileObject)
+with value.open() as stream:
+    raw = stream.read(1024)
+```
+
+The object exposes the file identity, not its storage address. Opening it
+resolves and verifies its bytes through the existing resolver, using a
+seekable, read-only stream over disk. Closing the stream releases its own
+reader scope; an enclosing workflow retains any necessary shared protection.
+The usual publication, reader and retention gates still govern eviction.
+A bundle member is opened independently, without assembling a bundle
+directory. Producer and benchmark evidence verification may itself require
+payload access; lazy object access does not skip those checks.
+
 ### Restore on another machine
 
 `publication_receipt(path)` returns the completed portable receipt after all required

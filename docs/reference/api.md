@@ -218,6 +218,12 @@ See [Define metrics and benchmarks](../how-to/metrics-and-benchmarks.md).
 `HttpRequestSpec`, `HttpRetrievalPolicy`, outputs, and an optional workspace HTTP
 implementation.
 
+`execution.artifact_object()` binds a saved artifact to read-only file objects,
+with lazy `.open()` access and exact bundle-member names. See
+[cloud storage](../how-to/cloud-storage.md#restore-on-another-machine) for
+the storage and reader lifetime. Stage contexts still expose paths in this
+increment.
+
 See [Load local and HTTP inputs](../how-to/inputs.md).
 
 ## Catalog and knowledge
@@ -253,7 +259,7 @@ without parsing journals or invoking an encoder.
 | `viper.stages` | Stage specifications, decorators, contexts, and invocation evidence |
 | `viper.experiments` | Frozen experiments, variants, factors, levels, and replicates |
 | `viper.runs` | Run plans, attempts, and terminal run records |
-| `viper.artifacts` | Resolved artifacts, loaders, and pointers |
+| `viper.artifacts` | Resolved artifacts, immutable file objects, and pointers |
 | `viper.references` | Hash-bound references to separately stored values |
 | `viper.metrics` | Metric decorators, specifications, measurements, and receipts |
 | `viper.benchmark` | Benchmark specifications, criteria, comparisons, and results |

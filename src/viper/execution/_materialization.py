@@ -6,10 +6,14 @@ import hashlib
 import os
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from types import MappingProxyType
+from typing import BinaryIO
 
 from pydantic import TypeAdapter
 
@@ -18,7 +22,9 @@ from .._schema import RelPath
 from .._source import RunFetcher
 from .._verification.storage import snapshot_artifact_files
 from ..artifacts import (
+    ArtifactObject,
     ArtifactPointer,
+    FileObject,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
@@ -48,6 +54,7 @@ from ..inputs import (
     ResolvedProducerInputRef,
 )
 from ..references import (
+    FileIdentity,
     ResolvedArtifactPointerRef,
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
@@ -520,20 +527,14 @@ def _artifact_producer(
     return fetcher, policy, pointer, producer
 
 
-def artifact_reference(
+def _artifact_members(
     repository_root: Path | None,
     reference: RunResultRef,
     selection: StageArtifactRef,
-    *,
-    member: RelPath | None = None,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-) -> ResolvedFileRef:
-    """Return an expected file reference from verified producer records.
-
-    The resolver checks payload availability and bytes when the file is read.
-    Bundle selections require an exact relative member path.
-    """
+    benchmark_result: ResolvedBenchmarkResultRef | None,
+    trusted_source_repositories: frozenset[str],
+) -> tuple[Path, str, dict[RelPath | None, ResolvedFileRef]]:
+    """Bind the exact producer and inventory without restoring selected files."""
     owner = current_session()
     root = (
         owner.root
@@ -546,21 +547,98 @@ def artifact_reference(
         fetcher, policy, pointer, producer = _artifact_producer(
             root, reference, selection, benchmark_result, trusted_source_repositories
         )
-        _, stage, _, _, artifact = select_artifact_in_run(
-            pointer, verified_run=producer, policy=policy, fetcher=fetcher
-        )
-        files = snapshot_artifact_files(stage, artifact, fetcher=fetcher)
-        inventory = fetcher.snapshot_files(stage.snapshot)
-        if not set(files).issubset(inventory):
-            raise VerificationError("artifact files differ from the snapshot inventory")
-        if artifact.kind == "file":
-            return resolve_snapshot_file_ref(stage.snapshot, artifact.file)
-        if member is None:
-            raise ValueError("select an exact artifact bundle member")
-        for selected in artifact.members:
-            if selected.relative_path == member:
-                return resolve_snapshot_file_ref(stage.snapshot, selected.file)
+        with fetcher:
+            _, stage, _, _, artifact = select_artifact_in_run(
+                pointer, verified_run=producer, policy=policy, fetcher=fetcher
+            )
+            files = snapshot_artifact_files(stage, artifact, fetcher=fetcher)
+            inventory = fetcher.snapshot_files(stage.snapshot)
+            if not set(files).issubset(inventory):
+                raise VerificationError(
+                    "artifact files differ from the snapshot inventory"
+                )
+            members: dict[RelPath | None, ResolvedFileRef]
+            if artifact.kind == "file":
+                members = {
+                    None: resolve_snapshot_file_ref(stage.snapshot, artifact.file)
+                }
+            else:
+                members = {
+                    member.relative_path: resolve_snapshot_file_ref(
+                        stage.snapshot, member.file
+                    )
+                    for member in artifact.members
+                }
+            return root, fetcher.source_repository, members
+
+
+def artifact_reference(
+    repository_root: Path | None,
+    reference: RunResultRef,
+    selection: StageArtifactRef,
+    *,
+    member: RelPath | None = None,
+    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> ResolvedFileRef:
+    """Select an expected immutable file reference without restoring its payload."""
+    _, _, members = _artifact_members(
+        repository_root,
+        reference,
+        selection,
+        benchmark_result,
+        trusted_source_repositories,
+    )
+    if None in members:
+        return members[None]
+    if member is None:
+        raise ValueError("select an exact artifact bundle member")
+    if member not in members:
         raise ValueError("artifact bundle does not contain the selected member")
+    return members[member]
+
+
+@contextmanager
+def _open_object(
+    root: Path, repository: str, reference: ResolvedFileRef
+) -> Iterator[BinaryIO]:
+    """Resolve and protect the exact file only for an opened object."""
+    with (
+        workflow(root),
+        RunFetcher(root, LocalArtifactStore(root), repository) as fetcher,
+        fetcher.open(reference) as stream,
+    ):
+        yield stream
+
+
+def artifact_object(
+    repository_root: Path | None,
+    reference: RunResultRef,
+    selection: StageArtifactRef,
+    *,
+    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> ArtifactObject:
+    """Bind one immutable file or bundle to lazy, path-free access."""
+    root, repository, members = _artifact_members(
+        repository_root,
+        reference,
+        selection,
+        benchmark_result,
+        trusted_source_repositories,
+    )
+    values = {
+        name: FileObject(
+            FileIdentity(sha256=file.sha256, bytes=file.bytes),
+            partial(_open_object, root, repository, file),
+        )
+        for name, file in members.items()
+    }
+    if None in values:
+        return values[None]
+    return MappingProxyType(
+        {name: value for name, value in values.items() if name is not None}
+    )
 
 
 def artifact_path(

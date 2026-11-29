@@ -13,7 +13,7 @@ import viper._subprocess as subprocess
 
 from .._graph import enroll_run
 from .._schema import SHA256, RelPath
-from ..artifacts import StageArtifactRef
+from ..artifacts import ArtifactObject, StageArtifactRef
 from ..authoring import RunPlanDraft, freeze_run_plan
 from ..cloud import ViperCloud
 from ..references import (
@@ -35,6 +35,7 @@ from ._batch import run_many as _run_many
 from ._benchmark import benchmark as _benchmark
 from ._export import export_run as _export_run
 from ._export import verify_run_bundle as _verify_run_bundle
+from ._materialization import artifact_object as _artifact_object
 from ._materialization import artifact_path as _artifact_path
 from ._materialization import artifact_reference as _artifact_reference
 from ._promotion import promote_run_to_cloud as _promote_run_to_cloud
@@ -241,6 +242,24 @@ def enroll(
         return EnrolledRun(publication.operation_path, sources)
 
 
+def artifact_object(
+    repository_root: Path | None,
+    reference: RunResultRef,
+    selection: StageArtifactRef,
+    *,
+    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> ArtifactObject:
+    """Bind one immutable artifact and access its files without public paths."""
+    return _artifact_object(
+        repository_root,
+        reference,
+        selection,
+        benchmark_result=benchmark_result,
+        trusted_source_repositories=trusted_source_repositories,
+    )
+
+
 def artifact_reference(
     repository_root: Path | None,
     reference: RunResultRef,
@@ -394,6 +413,7 @@ def run_many(
 
 
 __all__ = [
+    "artifact_object",
     "artifact_path",
     "artifact_reference",
     "benchmark",
