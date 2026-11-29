@@ -7,14 +7,13 @@ import shutil
 import sys
 from pathlib import Path
 
-import httpx
-from huggingface_hub import constants, set_client_factory
+from huggingface_hub import constants
 from requests.adapters import HTTPAdapter
 
 from .._source import RunFetcher
 from ..cloud import ViperCloud
 from ..gcs import GcsProvider
-from ..huggingface import HuggingFaceProvider
+from ..huggingface import HuggingFaceProvider, configure_hub_network
 from ..storage import TransferLimits
 from .errors import RunPromotionError
 
@@ -149,18 +148,4 @@ class TransferSpace:
         """Use a small shared HTTP pool in the dedicated copy process."""
         if not constants.HF_HUB_DISABLE_XET:
             raise RunPromotionError("copy process requires HF_HUB_DISABLE_XET=1")
-        connections = self.limits.connections
-
-        def client() -> httpx.Client:
-            """Create the HTTP client used for Hub calls and file reads."""
-            return httpx.Client(
-                limits=httpx.Limits(
-                    max_connections=connections,
-                    max_keepalive_connections=connections,
-                    keepalive_expiry=120,
-                ),
-                timeout=httpx.Timeout(120, connect=20),
-                follow_redirects=True,
-            )
-
-        set_client_factory(client)
+        configure_hub_network(self.limits.connections)

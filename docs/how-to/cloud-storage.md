@@ -311,6 +311,8 @@ workspace configuration remain unchanged.
 and `connections`. Choose disk limits from the discovered graph and the available
 working disk. The copy process checks space before loading source artifacts.
 It uses a task-owned cache, serial file transfers, and a shared HTTP pool.
+Hub 0.x uses a bounded requests pool per origin; Hub 1.x and 2.x use their
+respective HTTPX transport.
 The dedicated process sets `HF_HUB_DISABLE_XET=1` to keep transfer connections
 under that pool's control. Source file paths and shared caches remain intact.
 

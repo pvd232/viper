@@ -48,15 +48,15 @@ def test_release_metadata_matches_the_approved_public_identity() -> None:
     }
     assert project["optional-dependencies"]["jax"] == ["jax>=0.4.36,<1"]
     assert project["dependencies"] == [
-        "google-cloud-storage>=3.4,<4",
-        "huggingface_hub>=1,<2",
+        "google-cloud-storage>=2.19,<4",
+        "huggingface_hub>=0.34,<3",
         "httpx>=0.28,<1",
-        "numpy>=2,<3",
+        "numpy>=1.26.4,<3",
         "pydantic>=2.12,<3",
         "PyYAML>=6,<7",
         "torch>=2.6,<3",
         "torchdata==0.11.0",
-        "transformers>=5.19,<6",
+        "transformers>=4.57.1,<6",
     ]
 
 

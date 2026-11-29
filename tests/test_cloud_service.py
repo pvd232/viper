@@ -13,8 +13,11 @@ from typing import Any, cast
 from unittest.mock import Mock
 
 import httpx
+import huggingface_hub
 import pytest
+import requests
 from huggingface_hub.errors import HfHubHTTPError
+from requests.adapters import HTTPAdapter
 
 from tests.fixtures import MemoryHub
 from tests.test_storage import InMemoryViperCloudProvider
@@ -36,7 +39,11 @@ from viper.execution._promotion_transfer import (
 )
 from viper.execution.errors import RunPromotionError
 from viper.gcs import GcsProvider
-from viper.huggingface import HuggingFaceProvider
+from viper.huggingface import (
+    HuggingFaceProvider,
+    configure_hub_network,
+    hub_http_module,
+)
 from viper.references import (
     GcsFileRef,
     HuggingFaceFileRef,
@@ -484,6 +491,75 @@ def test_republication_keeps_an_uncertain_write_pending(
             ):
                 journal.publish(source, files, {"file.bin": b"x"}, "b" * 64)
     assert len(attempts) == 1
+
+
+@pytest.mark.parametrize("status", [200, 404, 429])
+def test_native_hub_transport(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    """Exercise the installed Hub transport, its response type and file checks."""
+    factories = []
+    modern = hasattr(huggingface_hub, "set_client_factory")
+    monkeypatch.setattr(
+        huggingface_hub,
+        "set_client_factory" if modern else "configure_http_backend",
+        factories.append,
+    )
+    configure_hub_network(2)
+    assert len(factories) == 1
+    with factories[0]() as configured:
+        if modern:
+            transport = hub_http_module()
+            assert isinstance(configured, transport.Client)
+
+            def respond(request: Any) -> Any:
+                """Return one native HTTPX response."""
+                return transport.Response(status, content=b"weights")
+
+            configured._transport = transport.MockTransport(respond)
+            configured._mounts = {}
+        else:
+            assert isinstance(configured, requests.Session)
+            response = requests.Response()
+            response.status_code = status
+            response.url = (
+                "https://huggingface.co/datasets/owner/copies/resolve/main/file"
+            )
+            response.request = requests.Request("GET", response.url).prepare()
+            response.raw = BytesIO(b"weights")
+            monkeypatch.setattr(configured, "get", Mock(return_value=response))
+            adapter = configured.get_adapter(response.url)
+            assert isinstance(adapter, HTTPAdapter)
+            assert getattr(adapter, "_pool_maxsize") == 2
+        monkeypatch.setattr("viper.huggingface.get_session", lambda: configured)
+        provider = HuggingFaceProvider(
+            tmp_path,
+            "owner/copies",
+            "dataset",
+            api=huggingface_hub.HfApi(token=False),
+        )
+        provider.stream_files = True
+        location = HuggingFaceFileRef(
+            repository="owner/copies",
+            repo_type="dataset",
+            commit="a" * 40,
+            path="file",
+        )
+        identity = SnapshotFileRef(
+            path="file", bytes=7, sha256=hashlib.sha256(b"weights").hexdigest()
+        )
+        target = tmp_path / "restored"
+        if status == 200:
+            assert (
+                provider.fetch_to_path(location, identity, target).read_bytes()
+                == b"weights"
+            )
+        else:
+            with pytest.raises(HfHubHTTPError) as failure:
+                provider.fetch_to_path(location, identity, target)
+            assert failure.value.response.status_code == status
+            assert not target.exists()
+            assert not list(tmp_path.glob(".restored.*"))
 
 
 @pytest.mark.parametrize("body", (b"weights", b"short", b"WEIGHTS", b"weights-extra"))

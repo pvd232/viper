@@ -3,25 +3,31 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import logging
 import os
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
+from types import ModuleType
 from typing import Literal
 
+import httpx
+import huggingface_hub
+import requests
 from huggingface_hub import (
     CommitOperationAdd,
     HfApi,
     get_session,
     hf_hub_download,
     hf_hub_url,
-    hf_raise_for_status,
 )
 from huggingface_hub.errors import HfHubHTTPError
-from huggingface_hub.utils._headers import build_hf_headers
+from huggingface_hub.utils import build_hf_headers, hf_raise_for_status
+from requests.adapters import HTTPAdapter
 
 from ._cloud import (
     PublicationSource,
@@ -42,6 +48,75 @@ from .references import (
 )
 
 _MANIFEST_PATH: RelPath = ".viper/revision-manifest.json"
+
+
+def hub_http_module() -> ModuleType:
+    """Select the HTTPX generation used by the installed Hub SDK."""
+    if type(huggingface_hub.get_session()).__module__.split(".")[0] == "httpx2":
+        return importlib.import_module("httpx2")
+    return httpx
+
+
+def configure_hub_network(connections: int) -> None:
+    """Configure bounded connections through the installed Hub transport."""
+    factory = getattr(huggingface_hub, "set_client_factory", None)
+    if factory is not None:
+        transport = hub_http_module()
+
+        def client() -> object:
+            """Create the shared client for the installed HTTPX generation."""
+            return transport.Client(
+                limits=transport.Limits(
+                    max_connections=connections,
+                    max_keepalive_connections=connections,
+                    keepalive_expiry=120,
+                ),
+                timeout=transport.Timeout(120, connect=20),
+                follow_redirects=True,
+            )
+
+        factory(client)
+    else:
+        adapter = HTTPAdapter(
+            pool_connections=2,
+            pool_maxsize=connections,
+            pool_block=True,
+        )
+
+        def session() -> requests.Session:
+            """Give Hub 0 thread-local sessions a shared bounded transport."""
+            value = requests.Session()
+            value.mount("https://", adapter)
+            value.mount("http://", adapter)
+            return value
+
+        getattr(huggingface_hub, "configure_http_backend")(session)
+
+
+@contextmanager
+def _stream_hub_file(url: str, headers: dict[str, str]) -> Iterator[Iterator[bytes]]:
+    """Yield chunks from the installed Hub HTTP transport."""
+    session = get_session()
+    if not isinstance(session, requests.Session):
+        with session.stream(
+            "GET",
+            url,
+            headers=headers,
+            follow_redirects=True,
+            timeout=120,
+        ) as response:
+            hf_raise_for_status(response)
+            yield response.iter_bytes(1024 * 1024)
+    else:
+        with session.get(
+            url,
+            headers=headers,
+            allow_redirects=True,
+            stream=True,
+            timeout=(20, 120),
+        ) as response:
+            hf_raise_for_status(response)
+            yield response.iter_content(chunk_size=1024 * 1024)
 
 
 class HuggingFaceProvider(ViperCloudProvider):
@@ -260,15 +335,10 @@ class HuggingFaceProvider(ViperCloudProvider):
                         repo_type=self._api_repo_type,
                         revision=location.commit,
                     )
-                    with get_session().stream(
-                        "GET",
-                        url,
-                        headers=build_hf_headers(token=self.api.token),
-                        follow_redirects=True,
-                        timeout=120,
-                    ) as response:
-                        hf_raise_for_status(response)
-                        for chunk in response.iter_bytes(1024 * 1024):
+                    with _stream_hub_file(
+                        url, build_hf_headers(token=self.api.token)
+                    ) as chunks:
+                        for chunk in chunks:
                             size += len(chunk)
                             if size > identity.bytes:
                                 raise ViperCloudError(

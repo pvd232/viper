@@ -210,6 +210,7 @@ guidance](https://docs.github.com/en/actions/reference/security/secure-use#using
 | Release candidate | Generated-project execution, distribution build, and installed-wheel smoke test under Python 3.14 |
 | Compatibility | Unit and contract tests plus build and wheel checks under Python 3.11, 3.12, and 3.13 |
 | Minimum Pydantic | Workspace-defined config subclasses under Pydantic 2.12.0 |
+| Legacy dependencies | Python 3.11 with NumPy 1.26.4, Torch 2.6.0, JAX 0.4.36, Hub 0.34.0, Transformers 4.57.1 and 4.57.3, and GCS 2.19.0; storage, checkpoint, protocol, and journal execution tests |
 
 The release commit must pass every job. A live hardware report then identifies
 the exact wheel installed on the designated CUDA host and records the resulting

@@ -47,7 +47,7 @@ class _Blob:
         """Create an object only when its key is absent."""
         assert content_type == "application/octet-stream"
         assert if_generation_match == 0
-        assert checksum == "auto"
+        assert checksum == "crc32c"
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
         if self.name in self.bucket.objects:
             raise PreconditionFailed("object exists")
@@ -88,7 +88,7 @@ class _Blob:
         end: int | None = None,
     ) -> bytes:
         """Return the current object bytes."""
-        assert checksum in {"auto", None}
+        assert checksum in {"crc32c", None}
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
         self.bucket.download_calls.append(self.name)
         raw = self.bucket.objects[self.name][0]
@@ -106,7 +106,7 @@ class _Blob:
         timeout: float,
     ) -> None:
         """Model a streamed object download to one local file."""
-        assert checksum == "auto"
+        assert checksum == "crc32c"
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
         self.bucket.file_download_calls.append(self.name)
         with Path(filename).open("wb") as stream:
@@ -121,7 +121,7 @@ class _Blob:
         timeout: float,
     ) -> None:
         """Stream the selected immutable generation to a file-like consumer."""
-        assert checksum == "auto"
+        assert checksum == "crc32c"
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
         self.bucket.stream_download_calls.append(self.name)
         raw, _, generation = self.bucket.objects[self.name]

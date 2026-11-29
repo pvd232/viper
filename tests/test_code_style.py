@@ -59,14 +59,19 @@ def test_python_imports_are_declared_at_module_scope() -> None:
                     and node.func.value.id == "importlib"
                     and node.func.attr == "import_module"
                 ):
-                    optional_jax = (
-                        path.relative_to(ROOT).as_posix() == "src/viper/randomness.py"
-                        and len(node.args) == 1
+                    optional_dependencies = {
+                        "src/viper/randomness.py": "jax",
+                        "src/viper/huggingface.py": "httpx2",
+                    }
+                    optional = (
+                        len(node.args) == 1
                         and isinstance(node.args[0], ast.Constant)
-                        and node.args[0].value == "jax"
+                        and node.args[0].value is not None
+                        and node.args[0].value
+                        == optional_dependencies.get(path.relative_to(ROOT).as_posix())
                         and not node.keywords
                     )
-                    if not optional_jax:
+                    if not optional:
                         violations.append(
                             f"{path.relative_to(ROOT)}:{node.lineno}:dynamic import"
                         )

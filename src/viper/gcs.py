@@ -341,7 +341,7 @@ class GcsProvider(ViperCloudProvider):
                     resolved,
                     content_type="application/octet-stream",
                     if_generation_match=0,
-                    checksum="auto",
+                    checksum="crc32c",
                     timeout=self.operation_timeout,
                 )
             else:
@@ -349,7 +349,7 @@ class GcsProvider(ViperCloudProvider):
                     str(resolved),
                     content_type="application/octet-stream",
                     if_generation_match=0,
-                    checksum="auto",
+                    checksum="crc32c",
                     timeout=self.operation_timeout,
                 )
             self._emit_progress(
@@ -399,7 +399,7 @@ class GcsProvider(ViperCloudProvider):
         blob.download_to_file(
             observed,
             if_generation_match=blob.generation,
-            checksum="auto",
+            checksum="crc32c",
             timeout=self.operation_timeout,
         )
         return observed.bytes == size and observed.digest.hexdigest() == sha256
@@ -432,7 +432,7 @@ class GcsProvider(ViperCloudProvider):
                 revision=revision,
             )
             raw = self.bucket.blob(key).download_as_bytes(
-                checksum="auto", timeout=self.operation_timeout
+                checksum="crc32c", timeout=self.operation_timeout
             )
             manifest = RevisionManifest.model_validate_json(raw)
         except (GoogleAPIError, KeyError, ValidationError) as error:
@@ -952,7 +952,7 @@ class GcsProvider(ViperCloudProvider):
         self._emit_progress("stream_fetch_python_start", key=key)
         self.bucket.blob(key).download_to_filename(
             str(destination),
-            checksum="auto",
+            checksum="crc32c",
             timeout=self.operation_timeout,
         )
         self._emit_progress("stream_fetch_python_done", key=key)
@@ -1158,7 +1158,7 @@ class GcsProvider(ViperCloudProvider):
             blob.download_to_file(
                 observed,
                 if_generation_match=blob.generation,
-                checksum="auto",
+                checksum="crc32c",
                 timeout=self.operation_timeout,
             )
         except GoogleAPIError as error:

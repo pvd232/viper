@@ -8,7 +8,6 @@ from typing import Any, BinaryIO, Literal, cast
 
 import numpy as np
 import torch
-from numpy._core.multiarray import _reconstruct, scalar
 from pydantic import Field, model_validator
 from torch.optim import Optimizer
 from torchdata.stateful_dataloader import StatefulDataLoader
@@ -146,10 +145,13 @@ def resume_state_load_context() -> torch.serialization.safe_globals:
     DataLoader state may contain NumPy counters. Object, structured and custom
     dtypes remain outside this context, as do arbitrary Python globals.
     """
+    multiarray = getattr(getattr(np, "_core", None), "multiarray", None)
+    if multiarray is None:
+        multiarray = getattr(np, "core").multiarray
     return torch.serialization.safe_globals(
         [
-            _reconstruct,
-            scalar,
+            multiarray._reconstruct,
+            multiarray.scalar,
             np.ndarray,
             np.dtype,
             *(
