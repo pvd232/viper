@@ -3,10 +3,10 @@
 Put `JOURNAL.md` in `experiments/<experiment_id>/`. After a successful run is
 verified and saved, VIPER captures that file automatically, publishes its
 paragraphs, encodes their exact text with pinned Qwen3-Embedding-0.6B, and refreshes
-the local knowledge index without dropping runs or reuse candidates.
+the local knowledge index while retaining runs and reuse candidates.
 
-No journal means no encoder process or model download. Historical notes are
-indexed when a run completes or when you publish its journal explicitly.
+The encoder starts only when a journal is present. Historical notes are indexed
+when a run completes or when you publish its journal explicitly.
 `RunExecutionResult.journal_path` remains the separate append-only attempt log.
 
 ## Run the complete example
@@ -21,11 +21,11 @@ The [complete program](../../examples/journal_search.py) creates notes only when
 none exist, executes the CPU training example, retrieves proposed passages
 linked to that run, encodes a search question with the same pinned encoder, and
 prints the nearest passages. Its [input journal](../../examples/data/JOURNAL.md)
-illustrates the scientific structure below. Existing journals are not overwritten.
+illustrates the scientific structure. The program preserves existing journals.
 
 The first invocation downloads about 1.2 GB of weights. Float32 encoding requires
 roughly 2.4 GB for weights plus activation memory. Encoding runs on CPU with one
-thread in a separate process, not on the experiment's GPU. The default
+thread in a separate CPU process. The default
 600-second encoder limit covers the entire passage batch, including download
 time, model loading, and CPU inference. Explicit `timeout_seconds` settings
 still override that limit. Pre-download the immutable
@@ -37,8 +37,8 @@ hf download Qwen/Qwen3-Embedding-0.6B \
   --include '*.safetensors' --include '*.json' --include '*.txt'
 ```
 
-No journal text is sent to an inference service. Hugging Face supplies model
-files; encoding and the SQLite search index remain local.
+Hugging Face supplies model files. Journal text stays local during encoding,
+and the SQLite search index also remains local.
 
 ## Write structured scientific prose
 
@@ -75,21 +75,21 @@ Supersedes: decision-previous
 
 The parser stores each paragraph's exact UTF-8 bytes, original heading, and
 label:value fields. Field names become lowercase with underscores, such as
-`held_constant` and `next_action`; original prose is not rewritten. Hypothesis,
+`held_constant` and `next_action`; the original prose remains byte-exact. Hypothesis,
 observation, and decision headings select claim kinds. Other sections and
-unlabeled prose remain `note`. Code fences remain text and their contents do not
-supply headings or fields. Duplicate fields within a paragraph and non-UTF-8
+unlabeled prose remain `note`. Code fences contribute literal text; only
+headings and fields outside fences contribute structure. Duplicate fields within a paragraph and non-UTF-8
 journals are rejected.
 
 `Metric`, with optional `Stage`, `Epoch`, and `Step`, selects existing saved
 measurements. `Stage`, `Epoch`, and `Step` require a `Metric` field. An unmatched
 selection fails publication before assertions are published. References identify
 whole measurement files; `source.fields` retains selectors for their relevant
-entries. Values remain in saved measurements, not copied from an author's prose.
+entries. The parser obtains values from the linked saved measurements.
 
 Every paragraph links the immutable run, which leads to its plan, source,
-inputs, and runtime. `Supports` and `Supersedes` remain author-written IDs, not
-verified causal or review relationships. Automatic publication always uses
+inputs, and runtime. `Supports` and `Supersedes` store author-written IDs.
+Review and causal evaluation remain separate tasks. Automatic publication always uses
 `status="proposed"`, even if notes say `Review: accepted`. Explicit
 `JournalAssertion` review fields are described in
 [knowledge publication](catalog-knowledge-mcp.md).
@@ -98,8 +98,8 @@ verified causal or review relationships. Automatic publication always uses
 
 The selected revision is `97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3`.
 The [official model card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
-supplies last-token pooling and L2 normalization. VIPER applies no document
-prompt, text normalization, or truncation. Paragraphs over 8192 tokens are
+supplies last-token pooling and L2 normalization. VIPER tokenizes the exact
+paragraph text and rejects inputs beyond the token limit. Paragraphs over 8192 tokens are
 rejected; split them at paragraph boundaries.
 
 `JournalSource` identifies the original Markdown revision and exact byte span.
@@ -108,13 +108,13 @@ Publication checks that the span equals `JournalAssertion.text` byte for byte.
 loaded file hashes, pooling, normalization, float32 CPU execution, eager attention,
 one thread, and observed Python, platform, Transformers, PyTorch, tokenizer,
 and model-file loader versions. The encoder digest is
-the vector view's version. Different encoder/runtime identities are not mixed.
+the vector view's version. Each view version selects a single encoder/runtime identity.
 
 The [MCP regression](../../tests/test_mcp_transport.py) compares retrieved
 vectors with an independent invocation on the exact source using the pinned
-encoder. Manual vector publication still trusts supplied numerical values:
-digest validation alone does not prove inference occurred. Embeddings support
-retrieval, not scientific truth.
+encoder. Manual vector publication trusts the supplied numerical values. Digest
+validation establishes their stored identity; inference requires separate evidence.
+Embeddings rank passages. Scientific conclusions require review of their evidence.
 
 ## Opt out or adjust the timeout
 
@@ -134,10 +134,10 @@ authored_by = "Research team"
 timeout_seconds = 1200
 ```
 
-`Author` overrides attribution for a paragraph; it does not grant reviewer
-approval. Knowledge records remain local even when a run uses cloud storage.
+`Author` overrides paragraph attribution. Reviewer approval uses separate
+review fields. Knowledge records remain local even when a run uses cloud storage.
 
-## Publish an edited or historical journal without rerunning training
+## Publish an edited or historical journal from a saved run
 
 From a workspace with successful indexed runs, this complete program selects
 one run and publishes its current journal revision:
@@ -165,13 +165,14 @@ print("vectors:", len(result.result.vectors))
 print("skipped:", result.result.skipped)
 ```
 
-Review source before granting trust. This verifies saved evidence and can run
-artifact loaders, but never reruns training. `knowledge_refresh` only rebuilds
-the knowledge projection; it does not parse journals. Use `publish_run_journal`
+Review source before granting trust. Publication verifies the saved evidence
+and can execute artifact loaders; it reuses the saved training results.
+`knowledge_refresh` rebuilds the index from published knowledge records.
+Use `publish_run_journal`
 after edits to retain the new revision alongside earlier text.
 Record timestamps use the linked run's completion time. Republishing unchanged
 notes with the same encoder runtime returns identical assertion and vector
-records; it does not create a new scientific revision merely because time passed.
+records. Elapsed time alone leaves the scientific revision unchanged.
 
 The equivalent CLI command is:
 
@@ -231,8 +232,7 @@ for match in matches.items:
 
 `search_similar` through MCP accepts the same query fields, with `values` set to
 the encoded question vector. The tool ranks already-published vectors; callers
-encode their question first. A different encoder/runtime version returns no
-matches from this view. Proposed notes stay proposed when retrieved.
+encode their question first. Matching requires the same encoder/runtime version. Proposed notes stay proposed when retrieved.
 Similarity is a ranking signal. Inspect the returned passage and its saved
 evidence before treating the passage as an answer.
 
@@ -241,4 +241,4 @@ evidence before treating the passage as an answer.
 A parser, download, timeout, or encoder failure emits a warning after the run
 is saved. Its status, artifacts, and measurements remain unchanged. Already
 parsed assertions stay searchable when encoding fails. Repair the cause and
-call `publish_run_journal`; do not repeat training to recover journal search.
+call `publish_run_journal` on the saved run.

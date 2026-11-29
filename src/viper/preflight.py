@@ -143,12 +143,14 @@ def preflight_plan(
     *,
     plan: RunPlanRef | None = None,
     fetcher: StorageFetcher | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> PreflightReport:
     """Validate plan bytes, host requirements, and same-run dependencies."""
     root = repository_root.resolve()
     checks: list[PreflightCheck] = []
     try:
-        run = RunPlan.model_validate(parse_yaml_bytes(run_spec_path.read_bytes()))
+        run_raw = run_spec_path.read_bytes()
+        run = RunPlan.model_validate(parse_yaml_bytes(run_raw))
     except Exception:
         return PreflightReport(
             run_id=None,
@@ -191,7 +193,7 @@ def preflight_plan(
             )
         else:
             plan_raw = fetch(plan.stored_at)
-        plan_is_frozen = plan_raw == run_spec_path.read_bytes()
+        plan_is_frozen = plan_raw == run_raw
     except (OSError, ValueError, subprocess.CalledProcessError):
         plan_is_frozen = False
     checks.append(
@@ -498,7 +500,10 @@ def preflight_plan(
         valid_stored_inputs = True
         if isinstance(stage, ComputationApplication):
             policy = VerificationPolicy(
-                trusted_source_repositories=frozenset({str(run.source.repository)})
+                trusted_source_repositories=(
+                    frozenset({str(run.source.repository)})
+                    | trusted_source_repositories
+                )
             )
             for input_ref in stage.inputs.values():
                 if not isinstance(input_ref, StoredInputRef):

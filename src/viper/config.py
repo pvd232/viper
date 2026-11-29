@@ -53,10 +53,12 @@ class EvalConfig(Config):
 
     @model_validator(mode="after")
     def exclude_shared_fields(self) -> Self:
-        """Keep metric IDs and split inputs on EvalSpec."""
+        """Keep metric IDs and split inputs on EvalApplication."""
         supplied = set(self.model_extra or {})
         if {"metric_ids", "split_inputs"} & supplied:
-            raise ValueError("metric_ids and split_inputs belong directly on EvalSpec")
+            raise ValueError(
+                "metric_ids and split_inputs belong directly on EvalApplication"
+            )
         return self
 
 

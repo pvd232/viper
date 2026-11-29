@@ -11,9 +11,8 @@ The inspection requests below consume those returned values. The catalog's
 query methods return pages; the loop follows `next_cursor` until all indexed
 measurements have been read. In a fresh workspace, the first run computes twenty
 training measurements and the second run reuses that verified stage. The catalog
-therefore contains twenty executed measurements, not forty independent measurements.
-Reuse records link the second run to its producer; they do not invent another
-execution or another set of observations.
+therefore contains twenty executed measurements. The reuse records link the second
+run to the first execution and its original observations.
 
 The two runs can have equal model bytes while their records differ: run IDs,
 timestamps, and measurement locations identify separate executions.

@@ -21,9 +21,9 @@ Each run reads committed source and writes results under `experiments`.
 | [HTTP training](download_training.py) | `python -m examples.download_training` | Downloads the pinned CSV before training. |
 | [Recovery and reuse](recovery.py) | `python -m examples.recovery` | Retries an intentional first-attempt failure, then reuses the verified result. |
 | [Default reuse and forced computation](reuse.py) | `python -m examples.reuse` | Shows skipped versus executed stages and checks exact model-file parity. |
-| [Measured knowledge and vector search](knowledge_search.py) | `python -m examples.knowledge_search` | Publishes actual measurements, a diagnostic vector, and an observation, then retrieves them without dropping run indexes. |
+| [Measured knowledge and vector search](knowledge_search.py) | `python -m examples.knowledge_search` | Publishes actual measurements, a diagnostic vector, and an observation, then retrieves them while retaining run indexes. |
 | [Scientific journals and learned retrieval](journal_search.py) | `python -m examples.journal_search` | Captures exact structured prose by default, pins Qwen3-Embedding-0.6B, and searches the matching encoder/runtime view. |
-| [Portable evidence export](export_run.py) | `python -m examples.export_run` | Exports and independently verifies the saved run graph without repeating training. |
+| [Portable evidence export](export_run.py) | `python -m examples.export_run` | Exports and independently verifies a saved run graph. |
 
 [workflow_functions.py](workflow_functions.py) contains the CSV preparation,
 output loader, prediction, and RMSE functions used by the extended examples.

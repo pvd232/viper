@@ -57,7 +57,7 @@ viper --json capabilities
 JSON mode emits one typed success or failure document. Human mode is intended for
 terminal reading.
 
-## The run succeeded but journal capture failed
+## Journal capture failed after successful execution
 
 The warning names the parser or encoder failure. The saved run and measurements
 remain authoritative. Check UTF-8 encoding, duplicate fields, measurement
@@ -73,5 +73,5 @@ store can also contain the only copy of a locally published file. Keep
 registry database.
 
 External Git checkouts live under `.viper/cache/git-checkouts/`. You can remove
-those checkouts while no VIPER process is using the workspace. A later execution
+those checkouts when the workspace is idle. A later execution
 retrieves the required commits again.

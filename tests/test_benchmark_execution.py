@@ -23,6 +23,7 @@ from viper.benchmark import (
     BenchmarkSpec,
     MetricCriterion,
 )
+from viper.catalog import Catalog
 from viper.evidence import VerificationError, VerificationPolicy
 from viper.execution._benchmark import _benchmark_mirror_path, benchmark
 from viper.execution.results import BenchmarkExecutionResult, ConfirmationRunResult
@@ -40,6 +41,7 @@ from viper.references import (
     RunResultRef,
 )
 from viper.runs import ResolvedAttemptRef
+from viper.serialization import serialize_document
 from viper.storage import LocalArtifactStore
 
 
@@ -266,7 +268,7 @@ def test_benchmark_reuses_verified_execution(
     confirmation = fetch_attempt(store, fixture.confirmation)
     candidate_path = tmp_path / str(fixture.run.stored_at.path)
     candidate_path.parent.mkdir(parents=True)
-    candidate_path.write_bytes(store.fetch(fixture.run.stored_at))
+    candidate_path.write_bytes(serialize_document(candidate))
     benchmark_path = tmp_path / str(fixture.benchmark.stored_at.path)
     benchmark_path.parent.mkdir(parents=True)
     benchmark_path.write_bytes(store.fetch(fixture.benchmark.stored_at))
@@ -310,6 +312,10 @@ def test_benchmark_reuses_verified_execution(
     )
     result = benchmark(tmp_path, candidate_path, benchmark_path)
     assert result.status == "passed"
+    indexed = Catalog(tmp_path).benchmarks().items
+    assert len(indexed) == 1
+    assert indexed[0].result == result.reference
+    assert indexed[0].run == result.record.run
     assert confirm.call_count == 1
     assert sum(call.args[0] == candidate for call in run_check.call_args_list) == 1
     assert sum(call.args[0] == confirmation for call in stage_check.call_args_list) == 1

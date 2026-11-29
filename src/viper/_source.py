@@ -111,7 +111,7 @@ class RunFetcher:
         self._reader_finalizer = finalize(self, self._reader_stack.close)
 
     def close(self) -> None:
-        """Release standalone reader protection when this fetcher is no longer used."""
+        """Release standalone reader protection when the fetcher closes."""
         with self._reader_mutex:
             self._reader_closed = True
             self._reader_finalizer()

@@ -20,7 +20,7 @@ viper --json verify-run path/to/resolved.yaml \
 | Create and inspect a workspace | `init`, `capabilities`, `schema`, `env doctor` |
 | Validate or execute plans | `validate-stage`, `validate-resolved-stage`, `validate-run`, `freeze-run`, `preflight`, `execute-stage`, `run`, `run-many`, `retry` |
 | Verify evidence | `verify-run`, `verify-benchmark`, `verify-pointer`, `execute-benchmark` |
-| Inspect and recover runs | `status`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `export-run` |
+| Inspect and recover runs | `status`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `export-run`, `publication-status`, `retry-publication` |
 | Build and query the catalog | `catalog-refresh`, `search-runs`, `search-artifacts`, `search-measurements`, `search-benchmarks` |
 | Publish and query knowledge | `knowledge refresh`, `knowledge journal`, `knowledge publish`, `knowledge search` |
 | Serve agent clients | `mcp` |
@@ -44,6 +44,15 @@ the run; repeat the option when more than one repository supplies code. Verifica
 load executable workspace code, including artifact loaders. Select repositories whose
 code you have reviewed.
 
+Execution commands `preflight`, `run`, `retry`, `run-many` and
+`execute-benchmark` accept repeated `--trust-source` flags for additional
+approved producer repositories. The current workspace source remains the default.
+
+Use `viper --json status --run-id RUN_ID --root .` to find a run's latest journal.
+For a returned publication path, use `viper --json publication-status PATH --root .`.
+After a failed upload, `viper --json retry-publication PATH --root .` requests
+recovery of the existing upload operation.
+
 ## Knowledge commands
 
 Knowledge operations use nested commands:
@@ -60,7 +69,7 @@ See [catalog and knowledge](../how-to/catalog-knowledge-mcp.md) for indexing and
 publication.
 
 `knowledge journal RESOLVED_RUN --trust-source URL` parses and encodes that
-run's current scientific journal without rerunning training. It honors
+run's current scientific journal from saved evidence. It honors
 `[journals].enabled`; see the [complete journal example](../how-to/journals.md).
 
 ## Exit status

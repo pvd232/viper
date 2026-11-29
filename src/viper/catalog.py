@@ -27,7 +27,11 @@ from ._schema import (
 )
 from .artifacts import artifact_members
 from .benchmark import BenchmarkMetricResult
-from .evidence import VerifiedBenchmarkResult, VerifiedRunResult
+from .evidence import (
+    VerifiedBenchmarkResult,
+    VerifiedRunResult,
+    catalog_reuse_candidates,
+)
 from .ids import ExperimentId, MetricId, ReplicateId, RunId, StageId, VariantId
 from .inspection import RunLineage, lineage
 from .knowledge import (
@@ -70,6 +74,7 @@ from .references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
 )
+from .repository import resolve_path
 from .reuse import StageReuseCandidate, StageReuseKey, stage_reuse_key_sha256
 from .runs import RunAttempt
 from .serialization import document_digest, parse_yaml_bytes, serialize_document
@@ -369,7 +374,7 @@ def _reference_key(reference: BaseModel) -> str:
 
 
 def _source_error(source: CatalogRunSource) -> str | None:
-    """Return why a verified result does not match its terminal reference."""
+    """Explain a mismatch between a verified result and its terminal reference."""
     raw = serialize_document(source.verified.result)
     if len(raw) != source.reference.bytes:
         return "terminal run byte count differs from its immutable reference"
@@ -382,7 +387,7 @@ def _benchmark_error(
     source: CatalogBenchmarkSource,
     accepted_runs: set[str],
 ) -> str | None:
-    """Return why a benchmark cannot enter the current catalog."""
+    """Explain a benchmark's catalog eligibility failure."""
     raw = serialize_document(source.verified.result)
     if len(raw) != source.reference.bytes:
         return "benchmark byte count differs from its immutable reference"
@@ -559,11 +564,29 @@ def _validate_reuse_candidate(
         raise ValueError("reuse candidate stage is absent from its attempt")
 
 
+def catalog_database_path(root: Path) -> Path:
+    """Select the workspace catalog through the existing path confinement check."""
+    return resolve_path(root, ".viper/catalog.sqlite3", operation="write")
+
+
+def connect_catalog_reader(path: Path) -> sqlite3.Connection:
+    """Open the existing catalog for queries with SQLite creation disabled."""
+    if path != catalog_database_path(path.parent.parent):
+        raise ValueError("catalog path differs from its workspace")
+    if not path.is_file():
+        raise FileNotFoundError("catalog is missing; populate it with catalog_refresh")
+    return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+
+
 @contextmanager
 def _catalog_write_lock(path: Path) -> Iterator[None]:
     """Exclude another writer while registering or replacing the catalog."""
+    root = path.parent.parent
+    if path != catalog_database_path(root):
+        raise ValueError("catalog path differs from its workspace")
+    lock = resolve_path(root, ".viper/catalog.lock", operation="write")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.with_suffix(".lock").open("a+b") as stream:
+    with lock.open("a+b") as stream:
         fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             yield
@@ -699,13 +722,45 @@ def _knowledge_chain(
     return tuple(records[key] for key in sorted(records))
 
 
+def _write_benchmark_source(
+    connection: sqlite3.Connection,
+    source: CatalogBenchmarkSource,
+    accepted_runs: set[str],
+) -> bool:
+    """Write the verified benchmark projection using the catalog eligibility checks."""
+    key = _reference_key(source.reference)
+    error = _benchmark_error(source, accepted_runs)
+    connection.execute(
+        "INSERT INTO sources VALUES (?, ?, ?, ?)",
+        (key, _json(source.reference), error is None, error),
+    )
+    if error is not None:
+        return False
+    result = source.verified.result
+    benchmark_id = source.verified.run.plan.run.benchmark_id
+    if benchmark_id is None:
+        raise ValueError("verified benchmark run has no benchmark ID")
+    benchmark = CatalogBenchmark(
+        result=source.reference,
+        run=result.run,
+        benchmark_id=benchmark_id,
+        status=result.status,
+        metrics=result.metrics,
+    )
+    connection.execute(
+        "INSERT INTO benchmarks VALUES (?, ?)",
+        (key, _json(benchmark)),
+    )
+    return True
+
+
 class Catalog:
     """Refresh and query one derived SQLite catalog."""
 
     def __init__(self, root: Path):
         """Bind the catalog to one workspace root."""
         self.root = root.resolve()
-        self.path = self.root / ".viper/catalog.sqlite3"
+        self.path = catalog_database_path(self.root)
 
     def refresh(
         self,
@@ -757,6 +812,48 @@ class Catalog:
                         )
                     _write_run_source(connection, source, preserve_reuse_sources=True)
 
+    def register_benchmark(self, source: CatalogBenchmarkSource) -> None:
+        """Index one verified benchmark while retaining the existing catalog."""
+        with _catalog_write_lock(self.path):
+            with closing(sqlite3.connect(self.path, timeout=0.1)) as connection:
+                with connection:
+                    version = connection.execute("PRAGMA user_version").fetchone()[0]
+                    if version not in (0, 1):
+                        raise ValueError("catalog schema version is unsupported")
+                    schema = _SCHEMA.replace(
+                        "CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "
+                    )
+                    connection.executescript("BEGIN IMMEDIATE;\n" + schema)
+                    accepted_runs = {
+                        row[0]
+                        for row in connection.execute("SELECT source_key FROM runs")
+                    }
+                    candidate = source.verified.result.run
+                    candidate_key = _reference_key(candidate)
+                    if candidate_key not in accepted_runs:
+                        run_source = CatalogRunSource(
+                            reference=candidate,
+                            verified=source.verified.run,
+                            reuse_candidates=catalog_reuse_candidates(
+                                candidate, source.verified.run
+                            ),
+                        )
+                        if not _write_run_source(
+                            connection, run_source, preserve_reuse_sources=True
+                        ):
+                            raise ValueError(
+                                "benchmark candidate could not enter the catalog"
+                            )
+                        accepted_runs.add(candidate_key)
+                    if error := _benchmark_error(source, accepted_runs):
+                        raise ValueError(error)
+                    key = _reference_key(source.reference)
+                    for table in ("sources", "benchmarks"):
+                        connection.execute(
+                            f"DELETE FROM {table} WHERE source_key = ?", (key,)
+                        )
+                    _write_benchmark_source(connection, source, accepted_runs)
+
     def refresh_knowledge(
         self, heads: tuple[ResolvedFileRef, ...] = ()
     ) -> CatalogRefreshResult:
@@ -790,7 +887,7 @@ class Catalog:
             connection = sqlite3.connect(temporary_path)
             try:
                 if preserve_execution and self.path.is_file():
-                    with closing(sqlite3.connect(self.path)) as previous:
+                    with closing(connect_catalog_reader(self.path)) as previous:
                         version = previous.execute("PRAGMA user_version").fetchone()[0]
                         if version != 1:
                             raise ValueError("catalog schema version is unsupported")
@@ -807,31 +904,10 @@ class Catalog:
                     accepted += 1
                     accepted_runs.add(key)
                 for source in benchmarks:
-                    key = _reference_key(source.reference)
-                    error = _benchmark_error(source, accepted_runs)
-                    connection.execute(
-                        "INSERT INTO sources VALUES (?, ?, ?, ?)",
-                        (key, _json(source.reference), error is None, error),
-                    )
-                    if error is not None:
+                    if _write_benchmark_source(connection, source, accepted_runs):
+                        accepted += 1
+                    else:
                         rejected += 1
-                        continue
-                    accepted += 1
-                    result = source.verified.result
-                    benchmark_id = source.verified.run.plan.run.benchmark_id
-                    if benchmark_id is None:
-                        raise ValueError("verified benchmark run has no benchmark ID")
-                    benchmark = CatalogBenchmark(
-                        result=source.reference,
-                        run=result.run,
-                        benchmark_id=benchmark_id,
-                        status=result.status,
-                        metrics=result.metrics,
-                    )
-                    connection.execute(
-                        "INSERT INTO benchmarks VALUES (?, ?)",
-                        (key, _json(benchmark)),
-                    )
                 heads = list(knowledge)
                 local_head = self.root / ".viper/knowledge/head.json"
                 if local_head.is_file():
@@ -900,7 +976,7 @@ class Catalog:
         statement = statements.get(table)
         if statement is None:
             raise ValueError("unknown catalog table")
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(connect_catalog_reader(self.path)) as connection:
             rows = connection.execute(statement).fetchall()
         return tuple(model.model_validate_json(row[0]) for row in rows)
 
@@ -920,7 +996,7 @@ class Catalog:
         statement = statements.get(table)
         if statement is None:
             raise ValueError("unknown catalog digest table")
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(connect_catalog_reader(self.path)) as connection:
             rows = connection.execute(statement).fetchall()
         grouped: dict[str, set[str]] = {}
         for key, digest in rows:
@@ -1157,7 +1233,7 @@ class Catalog:
     def lineage(self, run: RunResultRef) -> RunLineage:
         """Return the stored lineage graph for one immutable run reference."""
         key = _reference_key(run)
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(connect_catalog_reader(self.path)) as connection:
             row = connection.execute(
                 "SELECT lineage_json FROM runs WHERE source_key = ?",
                 (key,),
@@ -1171,7 +1247,7 @@ class Catalog:
         if not self.path.is_file():
             return None
         try:
-            with closing(sqlite3.connect(self.path)) as connection:
+            with closing(connect_catalog_reader(self.path)) as connection:
                 row = connection.execute(
                     """
                     SELECT payload_json
@@ -1206,7 +1282,7 @@ class KnowledgeCatalog:
 
     def _records(self) -> tuple[CatalogKnowledgeRecord, ...]:
         """Load every typed knowledge row in stable reference order."""
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(connect_catalog_reader(self.path)) as connection:
             rows = connection.execute(
                 "SELECT payload_json FROM knowledge_records ORDER BY reference_key"
             ).fetchall()
@@ -1268,7 +1344,7 @@ class KnowledgeCatalog:
 
     def primitives(self, query: PrimitiveQuery = PrimitiveQuery()) -> PrimitivePage:
         """Return ontology primitives matching every exact filter."""
-        with closing(sqlite3.connect(self.path)) as connection:
+        with closing(connect_catalog_reader(self.path)) as connection:
             rows = connection.execute(
                 "SELECT payload_json FROM knowledge_primitives"
             ).fetchall()

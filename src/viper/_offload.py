@@ -119,7 +119,7 @@ def bind_session(session: PublicationSession) -> Generator[None, None, None]:
 
 @contextmanager
 def operation_lock(path: Path) -> Generator[None, None, None]:
-    """Serialize short metadata updates without holding a lock during transfers."""
+    """Lock short metadata updates and release the lock before transfers."""
     descriptor = os.open(
         path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
     )
@@ -208,7 +208,7 @@ class PublicationSession:
         targets: tuple[PublicationTarget, ...] = (),
         store: RelPath = ".viper/store",
     ) -> None:
-        """Create recovery metadata without constructing any cloud provider."""
+        """Create local recovery metadata before provider construction."""
         self.root = root.resolve(strict=True)
         self.store = store
         self.targets = targets
@@ -329,7 +329,7 @@ class PublicationSession:
         repository_root: Path | None = None,
         store: RelPath = ".viper/store",
     ) -> None:
-        """Select the actual verified local copy, without claiming foreign files."""
+        """Select the verified local copy and preserve foreign file ownership."""
         root = (repository_root or self.root).resolve(strict=True)
         self.hold(reference, repository_root=root, store=store)
         if root != self.root or store != self.store:
@@ -365,7 +365,7 @@ class PublicationSession:
             return tuple(used[key] for key in sorted(used))
 
     def close(self, succeeded: bool = True) -> None:
-        """Close collection and release readers without waiting for cloud work."""
+        """Close collection, release readers, and leave cloud work queued."""
         with self._mutex:
             if self._closed:
                 return
@@ -473,7 +473,7 @@ def session_scope(
 
 
 def _status(path: Path) -> dict[str, Any]:
-    """Summarize data and final receipt publication without guessing completion."""
+    """Report observed data and final receipt publication states."""
     operation = load_operation(path)
     if operation.publication_complete:
         return {
@@ -500,7 +500,7 @@ def _status(path: Path) -> dict[str, Any]:
 
 
 def _wake_if_idle(operation: Operation) -> None:
-    """Observation wakes a stopped drainer without adding waiters behind a live one."""
+    """Observation starts a stopped drainer or uses the running drainer."""
     path = resolve_path(
         operation.repository_root,
         ".viper/publications/.worker.lock",
@@ -589,7 +589,7 @@ def copy_matches_target(copy: SnapshotCopy, target: PublicationTarget) -> bool:
 def build_receipt(
     operation: Operation, copies: tuple[SnapshotCopy, ...]
 ) -> PublicationReceipt:
-    """Preserve used inventories and already verified backing without reuploading."""
+    """Reuse existing verified backing and preserve used inventories."""
     registry = StorageRegistry(operation.repository_root, operation.store)
     available = {document_digest(copy): copy for copy in copies}
     inventories = {
@@ -751,7 +751,7 @@ def read_publication_receipt(path: Path) -> PublicationReceipt:
 
 
 def retry_publication(path: Path) -> None:
-    """Retry failed publication without rerunning the scientific workflow."""
+    """Retry failed publication from saved workflow evidence."""
     with operation_lock(path):
         operation = load_operation(path)
         for key in operation.jobs:

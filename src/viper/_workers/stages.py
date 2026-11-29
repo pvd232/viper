@@ -38,6 +38,7 @@ from ..runtime import (
     observe_python_env,
 )
 from ..serialization import (
+    load_stage_document,
     load_stage_spec,
     parse_yaml_bytes,
     semantic_document_digest,
@@ -139,7 +140,7 @@ def _planned_stage_context(
     stage_id: str,
     attempt_id: int,
 ) -> tuple[ComputationApplication, StageContextBinding]:
-    """Load the selected stage and derive its plan-owned logical input paths."""
+    """Load the selected application and derive its frozen invocation binding."""
     loaded: dict[str, StageApplication] = {}
     for reference in run.stages:
         path = root / reference.spec
@@ -148,7 +149,7 @@ def _planned_stage_context(
             reference.sha256
         ):
             raise ValueError("startup.plan: stage spec identity differs")
-        candidate = load_stage_spec(path)
+        candidate = load_stage_document(parse_yaml_bytes(raw))
         if reference.stage_id == stage_id:
             if not isinstance(candidate, ComputationApplication):
                 raise ValueError("startup.plan: selected stage is not parameterized")

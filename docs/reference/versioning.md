@@ -38,12 +38,17 @@ Journal capture is also default-on when an experiment has `JOURNAL.md`.
 spans; learned vectors pin Qwen3-Embedding-0.6B and its numerical runtime.
 See [the complete journal workflow](../how-to/journals.md).
 
-## Compatibility in 0.1.0a4
+## Current 0.4.0 record versions
 
 Stage documents use schema version 2. Regenerate version-1 stage documents with the
 current authoring API; the parser rejects retired schema versions. Other record
 types have their own schema versions. Query the installed schema before constructing a
 record directly.
+
+Stage results use version 4 and refer to their frozen applications. Variants use
+version 3, invocation contexts use version 3, and bound reuse keys use version 4.
+
+## Historical local references
 
 Release 0.1.0a4 introduced required `workspace` and `store_id` fields on local
 references. The [0.2.0 format](../releases/0.2.0.md#compatibility)
@@ -55,8 +60,8 @@ Use `viper.serialization.serialize_document()` to encode a validated record. The
 
 The 0.4.0 candidate accepts only `materialization: attempt_workspace` for
 `StoredInputRef`; omission selects that same value. `declared_path` is rejected.
-Historical plans and invocation receipts must be inspected with the release
-that produced them, not rewritten in place.
+Inspect historical plans and invocation receipts with their producing release
+and preserve the original records.
 
-The [release report](../releases/0.1.0a4.md) lists the Python API and protocol changes
-in this candidate.
+The [0.1.0a4 release report](../releases/0.1.0a4.md) records its historical API
+and protocol changes.

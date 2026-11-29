@@ -11,13 +11,13 @@ class RunError(RuntimeError):
     def __init__(
         self, message: str, *, result: RunExecutionResult | None = None
     ) -> None:
-        """Attach the failed terminal result without suppressing the exception."""
+        """Attach the failed terminal result to the propagated exception."""
         super().__init__(message)
         self.result = result
 
 
 class RunPromotionError(RuntimeError):
-    """Report a local run graph that cannot be promoted without execution."""
+    """Report a promotion failure for a saved local run graph."""
 
 
 class BenchmarkExecutionError(RuntimeError):

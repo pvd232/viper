@@ -170,7 +170,7 @@ class _RecordingFetcher:
 
 
 class _BundleFetcher:
-    """Serve exported evidence without falling back to any original backend."""
+    """Serve evidence exclusively from the exported bundle."""
 
     def __init__(self, root: Path, manifest: RunBundleManifest) -> None:
         self.root = root
@@ -301,7 +301,7 @@ class _BundleFetcher:
 
 
 def _model_or_none(adapter: TypeAdapter[Any], value: object) -> Any | None:
-    """Try one strict protocol model without treating mismatch as an error."""
+    """Return the matching protocol model or the mismatch sentinel."""
     try:
         return adapter.validate_python(value)
     except (TypeError, ValidationError, ValueError):
@@ -333,7 +333,7 @@ def _source_repository(
     repository_root: Path,
     store: LocalArtifactStore,
 ) -> str:
-    """Read the run's own frozen source identity without guessing from trust."""
+    """Read the run's source identity from its frozen plan."""
     if isinstance(resolved_run.spec.stored_at, GitFileRef):
         return str(resolved_run.spec.stored_at.repository)
     bootstrap = RunFetcher(

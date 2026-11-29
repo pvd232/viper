@@ -19,6 +19,7 @@ from mcp.shared.exceptions import MCPError
 
 from tests._documentation import python_blocks
 from viper import _subprocess as subprocess
+from viper._offload import Operation, save_operation
 from viper.artifacts import StageArtifactRef
 from viper.catalog import catalog
 from viper.execution import artifact_path
@@ -34,8 +35,16 @@ from viper.knowledge import (
     OntologySpec,
     PrimitiveSpec,
 )
-from viper.mcp import call_tool, get_prompt, prompt_registry, tool_registry
+from viper.mcp import (
+    MCPAdapter,
+    build_server,
+    call_tool,
+    get_prompt,
+    prompt_registry,
+    tool_registry,
+)
 from viper.references import LocalFileRef, ResolvedFileRef, RunResultRef
+from viper.repository import RootError
 from viper.reuse import StageReuseCandidate
 from viper.serialization import document_digest, parse_yaml_bytes
 from viper.storage import (
@@ -146,6 +155,168 @@ def test_mcp_rejects_symlink_escape_and_disallowed_tools(tmp_path: Path) -> None
     assert result.structured_content["code"] == "invalid_request"
     with pytest.raises(ValueError, match="unavailable"):
         call_tool(root, "read", "run", {})
+
+
+def test_mcp_rejects_nested_startup_root(tmp_path: Path) -> None:
+    """Require the startup path to be the workspace Git root."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    with pytest.raises(RootError, match="exact workspace Git root"):
+        build_server(nested)
+
+
+@pytest.mark.parametrize("directory", (False, True))
+def test_mcp_missing_catalog_search_preserves_filesystem(
+    tmp_path: Path,
+    directory: bool,
+) -> None:
+    """Report an absent catalog and leave the database uncreated."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
+    if directory:
+        (tmp_path / ".viper").mkdir()
+    result = call_tool(tmp_path, "read", "search_runs", {})
+    assert result.is_error
+    assert result.structured_content["code"] == "not_found"
+    assert "catalog_refresh" in result.structured_content["message"]
+    assert not (tmp_path / ".viper/catalog.sqlite3").exists()
+
+
+def test_mcp_catalog_symlink_escape(tmp_path: Path) -> None:
+    """Reject a catalog symlink before serving its source rows."""
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(root)), check=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    catalog(root=outside).refresh()
+    (root / ".viper").symlink_to(outside / ".viper", target_is_directory=True)
+    result = call_tool(root, "read", "search_runs", {})
+    assert result.is_error
+    assert result.structured_content["code"] == "invalid_request"
+    from_paths = (root / ".viper/catalog.sqlite3").resolve()
+    assert from_paths == outside / ".viper/catalog.sqlite3"
+
+
+def test_mcp_invalid_field_returns_location(tmp_path: Path) -> None:
+    """Identify invalid request fields through redacted structured details."""
+    result = call_tool(tmp_path, "execute", "run", {"timeout_seconds": -1})
+    assert result.is_error
+    errors = result.structured_content["details"]["errors"]
+    assert {tuple(error["loc"]) for error in errors} == {
+        ("run_spec",),
+        ("timeout_seconds",),
+    }
+    assert all("input" not in error for error in errors)
+
+
+def test_mcp_latest_attempt_and_publication_recovery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Observe existing attempts and recover publication using their durable paths."""
+    root = tmp_path
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(root)), check=True)
+    run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    for attempt_id in (1, 2):
+        journal = (
+            root
+            / ".viper/workspaces"
+            / run_id
+            / f"attempt-{attempt_id}"
+            / "control/journal.jsonl"
+        )
+        journal.parent.mkdir(parents=True)
+        DurableJournal(journal).append(
+            "allocated", "allocated", recorded_at=datetime.now(UTC)
+        )
+    observed = call_tool(root, "read", "status", {"run_id": run_id})
+    assert observed.structured_content["path"] == str(journal)
+    assert observed.structured_content["state"] == "allocated"
+
+    operation_id = "a" * 32
+    path = root / ".viper/publications" / operation_id / "operation.json"
+    path.parent.mkdir(parents=True)
+    operation = Operation(
+        operation_id=operation_id,
+        repository_root=root,
+        store=".viper/store",
+        targets=(),
+        closed=True,
+        final_attempts=3,
+        error="private provider detail",
+    )
+    save_operation(path, operation)
+    wakes = []
+    monkeypatch.setattr(
+        "viper._offload.start_publication_worker", lambda root: wakes.append(root)
+    )
+    failed = call_tool(
+        root, "read", "publication_status", {"operation_path": str(path)}
+    )
+    assert failed.structured_content["result"]["status"] == "failed"
+    assert isinstance(failed.content[0], types.TextContent)
+    assert "private provider detail" not in failed.content[0].text
+    assert wakes == []
+    with pytest.raises(ValueError, match="unavailable"):
+        call_tool(root, "read", "retry_publication", {"operation_path": str(path)})
+    retried = call_tool(
+        root, "execute", "retry_publication", {"operation_path": str(path)}
+    )
+    assert retried.structured_content["result"]["status"] == "pending"
+    assert wakes == [root]
+    duplicate = call_tool(
+        root, "execute", "retry_publication", {"operation_path": str(path)}
+    )
+    assert duplicate.is_error
+    assert wakes == [root]
+
+
+def test_mcp_resource_pages_cover_large_catalog(tmp_path: Path) -> None:
+    """Return bounded pages and retrieve a selected reference directly."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
+    catalog(root=tmp_path).refresh()
+    with closing(sqlite3.connect(tmp_path / ".viper/catalog.sqlite3")) as connection:
+        with connection:
+            connection.executemany(
+                "INSERT INTO sources VALUES (?, ?, 1, NULL)",
+                [
+                    (f"{index:064x}", json.dumps({"index": index}))
+                    for index in range(205)
+                ],
+            )
+    adapter = MCPAdapter(tmp_path, "read")
+
+    async def exercise() -> None:
+        """Follow server-issued resource cursors to complete enumeration."""
+        cursor = None
+        observed = set()
+        while True:
+            page = await adapter.list_resources(
+                None, types.PaginatedRequestParams(cursor=cursor)
+            )
+            assert len(page.resources) <= 102
+            for resource in page.resources:
+                uri = str(resource.uri)
+                assert uri not in observed
+                observed.add(uri)
+            cursor = page.next_cursor
+            if cursor is None:
+                break
+        assert len(observed) == 207
+        uri = f"viper://evidence/{204:064x}"
+        result = await adapter.read_resource(
+            None, types.ReadResourceRequestParams(uri=uri)
+        )
+        assert isinstance(result.contents[0], types.TextResourceContents)
+        assert json.loads(result.contents[0].text) == {"index": 204}
+
+    anyio.run(exercise)
 
 
 def test_mcp_prompts_require_task_specific_inputs() -> None:

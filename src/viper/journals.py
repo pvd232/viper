@@ -127,7 +127,7 @@ class JournalEncodingResult(ProtocolModel):
 
 
 def load_journal_settings(root: Path) -> JournalSettings:
-    """Read the optional [journals] table without changing workspace settings."""
+    """Read the optional [journals] table from workspace settings."""
     marker = tomllib.loads((root / "viper.toml").read_text(encoding="utf-8"))
     return JournalSettings.model_validate(marker.get("journals", {}))
 
@@ -154,7 +154,7 @@ def parse_journal(raw: bytes) -> tuple[JournalPassage, ...]:
 
     Headings select author-declared claim kinds. Other sections and unlabeled
     prose remain notes. Label:value lines expose structured author statements;
-    parsing never reviews claims or infers scientific conclusions.
+    parsing retains author-written claims and leaves review to the reader.
     """
     raw.decode("utf-8")
     passages: list[JournalPassage] = []
@@ -164,7 +164,7 @@ def parse_journal(raw: bytes) -> tuple[JournalPassage, ...]:
     fence: tuple[bytes, int] | None = None
 
     def flush(end: int) -> None:
-        """Retain one complete span without stripping or normalizing its text."""
+        """Retain the complete original text span byte for byte."""
         nonlocal start
         if start is None:
             return
@@ -221,8 +221,8 @@ def encode_journal(
 ) -> JournalEncodingResult:
     """Encode exact passages in an isolated CPU worker with pinned Qwen weights.
 
-    No query prompt, whitespace rewrite, or truncation is applied. The worker
-    rejects overlong input, records loaded file hashes and numerical settings,
+    The worker encodes the exact supplied text, rejects overlong input,
+    records loaded file hashes and numerical settings,
     and leaves the experiment process's RNG and thread settings unchanged.
     """
     completed = subprocess.run(
@@ -367,7 +367,7 @@ def publish_completed_journal(
 def publish_run_journal(
     root: Path, resolved_run: Path, *, trusted_source_repositories: frozenset[str]
 ) -> JournalPublicationResult:
-    """Verify a saved run and publish its current journal without rerunning stages."""
+    """Verify a saved run and publish its current journal."""
     root = resolve_root(root)
     selected = resolved_run if resolved_run.is_absolute() else root / resolved_run
     path = resolve_path(root, selected.relative_to(root).as_posix(), operation="read")
@@ -392,7 +392,7 @@ def publish_run_journal(
 def capture_completed_journal(
     root: Path, run: RunResultRef, verified: VerifiedRunResult
 ) -> None:
-    """Warn on journal failure without changing a completed experiment's result."""
+    """Warn on journal failure and preserve the completed experiment's result."""
     try:
         publish_completed_journal(root, run, verified)
     except (Exception, KeyboardInterrupt) as error:

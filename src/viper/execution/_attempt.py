@@ -224,6 +224,12 @@ def _allocate_attempt(
             destination,
             known_attempts,
         )
+        if (
+            retry
+            and purpose == "run"
+            and (not previous_attempts or previous_attempts[-1].status == "succeeded")
+        ):
+            raise RunError("retry requires a failed, cancelled or preempted attempt")
         attempt_id = max(
             next_attempt_id(workspace_root, run.run_id),
             max((attempt.attempt_id for attempt in previous_attempts), default=0) + 1,
@@ -409,7 +415,7 @@ def execute_attempt(
         def terminal_record(
             attempt: RunAttempt, reference: ResolvedAttemptRef
         ) -> RunResult:
-            """Build a normal run head without mutating the benchmark candidate."""
+            """Build an ordinary terminal record and preserve benchmark candidates."""
             attempt_references = tuple(
                 write_attempt_document(root, run_root, value, destination)
                 for value in previous_attempts
@@ -480,6 +486,7 @@ def execute_attempt(
                 run_path,
                 plan=plan,
                 fetcher=fetcher,
+                trusted_source_repositories=trusted_source_repositories,
             )
             preflight_path = workspace.control / "preflight.json"
             write_synchronized(

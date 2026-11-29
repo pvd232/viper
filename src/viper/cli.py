@@ -270,7 +270,7 @@ def _compare_runs_summary(result: SuccessModel) -> dict[str, Any]:
 
 
 def _write_json_sidecar(path: Path, value: dict[str, Any]) -> None:
-    """Write one structured CLI sidecar without changing the main result."""
+    """Write a structured CLI sidecar while preserving the main result."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(value, indent=2, sort_keys=True) + "\n",
@@ -310,6 +310,11 @@ def build_parser() -> ArgumentParser:
     )
     preflight.add_argument("run_spec", type=Path)
     add_root(preflight)
+    preflight.add_argument(
+        "--trust-source",
+        action="append",
+        help="Additional source repository URL approved to supply executable code",
+    )
 
     execute = commands.add_parser(
         "execute-stage",
@@ -327,6 +332,11 @@ def build_parser() -> ArgumentParser:
     run_command.add_argument("run_spec", type=Path)
     add_root(run_command)
     run_command.add_argument("--timeout-seconds", type=float)
+    run_command.add_argument(
+        "--trust-source",
+        action="append",
+        help="Additional source repository URL approved to supply executable code",
+    )
 
     run_many = commands.add_parser(
         "run-many",
@@ -337,12 +347,18 @@ def build_parser() -> ArgumentParser:
     run_many.add_argument("--max-concurrency", type=int, default=1)
     run_many.add_argument("--timeout-seconds", type=float)
     run_many.add_argument("--stop-on-failure", action="store_true")
+    run_many.add_argument(
+        "--trust-source",
+        action="append",
+        help="Additional source repository URL approved to supply executable code",
+    )
 
     catalog_refresh = commands.add_parser(
         "catalog-refresh",
         help="verify terminal runs and rebuild the local catalog",
     )
     catalog_refresh.add_argument("run_paths", nargs="+", type=Path)
+    catalog_refresh.add_argument("--benchmark-paths", nargs="*", type=Path, default=[])
     add_root(catalog_refresh)
     catalog_refresh.add_argument(
         "--trust-source",
@@ -455,6 +471,11 @@ def build_parser() -> ArgumentParser:
     retry_command.add_argument("run_spec", type=Path)
     add_root(retry_command)
     retry_command.add_argument("--timeout-seconds", type=float)
+    retry_command.add_argument(
+        "--trust-source",
+        action="append",
+        help="Additional source repository URL approved to supply executable code",
+    )
 
     benchmark_command = commands.add_parser(
         "execute-benchmark",
@@ -464,6 +485,11 @@ def build_parser() -> ArgumentParser:
     benchmark_command.add_argument("benchmark_spec", type=Path)
     add_root(benchmark_command)
     benchmark_command.add_argument("--timeout-seconds", type=float)
+    benchmark_command.add_argument(
+        "--trust-source",
+        action="append",
+        help="Additional source repository URL approved to supply executable code",
+    )
 
     export = commands.add_parser(
         "export-run",
@@ -520,7 +546,18 @@ def build_parser() -> ArgumentParser:
         "status",
         help="read the latest durable state of one local attempt",
     )
-    status.add_argument("path", type=Path)
+    selection = status.add_mutually_exclusive_group(required=True)
+    selection.add_argument("path", nargs="?", type=Path)
+    selection.add_argument("--run-id")
+    add_root(status)
+
+    for name, help_text in (
+        ("publication-status", "inspect saved background publication work"),
+        ("retry-publication", "retry a failed publication operation"),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("operation_path", type=Path)
+        add_root(command)
 
     compare_runs = commands.add_parser(
         "compare-runs",
@@ -672,6 +709,12 @@ def _human_success(result: SuccessModel) -> str:
     if result.operation.startswith("publish_"):
         publication = getattr(result, "publication")
         return f"published knowledge record {publication.record.sha256}"
+    if result.operation in {"publication_status", "retry_publication"}:
+        publication = getattr(result, "result")
+        return (
+            f"publication {publication.status}: "
+            f"{publication.completed}/{publication.total} jobs"
+        )
     if result.operation == "retry":
         return (
             f"completed attempt {getattr(result, 'attempt_id')} for run "

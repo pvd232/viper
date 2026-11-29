@@ -11,7 +11,7 @@ from ..reuse import ReuseFileIdentity, input_identity
 
 
 def local_object(path: Path, files: tuple[ReuseFileIdentity, ...]) -> ArtifactObject:
-    """Bind verified local files without exposing their paths."""
+    """Bind verified local files to read-only values with private openers."""
     return artifact_value(
         {file.relative_path: file for file in files},
         lambda file: open_file(
@@ -25,7 +25,7 @@ def reference_object(
     references: tuple[ResolvedFileRef, ...],
     opener: Callable[[ResolvedFileRef], AbstractContextManager[BinaryIO]],
 ) -> ArtifactObject:
-    """Bind exact references without resolving any payload until open."""
+    """Bind exact references and defer payload resolution until opening."""
     members = {}
     for file, reference in zip(files, references, strict=True):
         if (file.sha256, file.bytes) != (reference.sha256, reference.bytes):

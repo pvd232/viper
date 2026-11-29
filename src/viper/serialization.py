@@ -175,10 +175,10 @@ def load_stage_spec(path: str | Path) -> StageApplicationUnion:
 
 
 def load_stage_result_document(value: object) -> StageResultUnion:
-    """Validate one stage result mapping without loading its application."""
+    """Validate one stage result mapping at the schema boundary."""
     return _RESULT_ADAPTER.validate_python(value)
 
 
 def load_resolved_stage(path: str | Path) -> StageResultUnion:
-    """Validate a stage result without loading its referenced application."""
+    """Validate the stage result record independently of its application."""
     return load_stage_result_document(_load_yaml(Path(path)))

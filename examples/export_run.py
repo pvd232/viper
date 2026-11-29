@@ -9,7 +9,7 @@ from viper.runtime import LocalEnvSpec, observe_python_env
 
 
 def main() -> None:
-    """Export the complete saved graph without repeating stage computation."""
+    """Export the complete saved graph for independent verification."""
     root = resolve_root()
     source = read_source(root)
     environment = LocalEnvSpec(

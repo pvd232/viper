@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from examples.cpu_quickstart import fit, load_json, load_state, mse
 from viper import execution
+from viper.artifacts import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.catalog import MeasurementQuery, RunQuery, catalog
 from viper.config import MetricConfig
@@ -37,7 +38,9 @@ from viper.runtime import LocalEnvSpec, observe_python_env
 @metric(metric_id="slope_error", mode="stateless")
 def slope_error(context: MetricContext[MetricConfig]) -> float:
     """Compare the saved model's slope with the simulated data's true slope."""
-    model = json.loads(context.artifacts["model"].read_text(encoding="utf-8"))
+    artifact = context.artifacts["model"]
+    assert isinstance(artifact, FileObject)
+    model = json.loads(artifact.read_text(encoding="utf-8"))
     return abs(model["weight"] - 2.0)
 
 
@@ -60,6 +63,7 @@ training = stage(
     ),
     metrics=(mse, slope),
     objective=min(mse),
+    reuse="never",
 )
 study = experiment(
     experiment_id="knowledge_search",

@@ -75,7 +75,7 @@ class VerifiedObjectCache:
             return None
 
     def adopt_verified_path(self, reference: ResolvedFileRef, source: Path) -> Path:
-        """Install checked bytes without replacing an existing valid shared file."""
+        """Reuse a valid shared file or install checked bytes."""
         if source.stat().st_size != reference.bytes:
             raise VerificationError(
                 "retrieved file size differs from its resolved reference"

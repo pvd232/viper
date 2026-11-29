@@ -149,7 +149,7 @@ def reuse_stage(
     candidate: StageReuseCandidate | None = None,
     verified_source: VerifiedRunResult | None = None,
 ) -> ReuseStageResult | None:
-    """Verify one catalog hit and materialize it without running a worker."""
+    """Verify a catalog hit and materialize its reused result."""
     del metrics
     candidate = catalog.reuse_candidate(key) if candidate is None else candidate
     if candidate is None:

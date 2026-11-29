@@ -96,7 +96,7 @@ def _write_materialized_file(
     relative_path: str,
     verified_file: VerifiedSnapshotFile,
 ) -> None:
-    """Write one verified input without buffering a path-backed payload."""
+    """Write a verified input using a streamed path-backed copy."""
     target = (root / relative_path).resolve()
     if not target.is_relative_to(root):
         raise RunError("materialized input escapes the repository root")
@@ -225,7 +225,7 @@ def _http_helper(
 def _bound_members(
     stage: StageResultRef, artifact: ResolvedArtifact, fetcher: RunFetcher
 ) -> dict[RelPath | None, ResolvedFileRef]:
-    """Bind exact members of a sealed inventory, without reading payloads."""
+    """Bind exact members from the sealed inventory metadata."""
     files = snapshot_artifact_files(stage, artifact, fetcher=fetcher)
     if not set(files).issubset(fetcher.snapshot_files(stage.snapshot)):
         raise VerificationError("artifact files differ from the snapshot inventory")
@@ -549,7 +549,7 @@ def _artifact_members(
     benchmark_result: ResolvedBenchmarkResultRef | None,
     trusted_source_repositories: frozenset[str],
 ) -> tuple[Path, str, dict[RelPath | None, ResolvedFileRef]]:
-    """Bind the exact producer and inventory without restoring selected files."""
+    """Bind the exact producer and inventory before opening selected files."""
     owner = current_session()
     root = (
         owner.root
@@ -582,7 +582,7 @@ def artifact_reference(
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ResolvedFileRef:
-    """Select an expected immutable file reference without restoring its payload."""
+    """Select the expected immutable file reference before accessing its payload."""
     _, _, members = _artifact_members(
         repository_root,
         reference,

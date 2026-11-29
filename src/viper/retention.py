@@ -71,7 +71,7 @@ class RunFileEviction(ProtocolModel):
 
 
 def _snapshot(reference: ResolvedFileRef) -> StageResultSnapshotRef | GitSource:
-    """Get the containing snapshot without the individual file path."""
+    """Derive the containing snapshot from the file reference."""
     return TypeAdapter(StageResultSnapshotRef | GitSource).validate_python(
         reference.stored_at.model_dump(exclude={"path"})
     )

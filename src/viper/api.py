@@ -23,8 +23,10 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
     field_validator,
+    model_validator,
 )
 
+from ._offload import PublicationError, load_operation
 from ._source import RunFetcher, run_git
 from .artifacts import (
     ArtifactPointer,
@@ -37,6 +39,7 @@ from .catalog import (
     ArtifactQuery,
     BenchmarkPage,
     BenchmarkQuery,
+    CatalogBenchmarkSource,
     CatalogRefreshResult,
     CatalogRunSource,
     MeasurementPage,
@@ -113,10 +116,17 @@ from .knowledge import (
 )
 from .knowledge import knowledge as open_knowledge
 from .preflight import PreflightCheck, preflight_plan
-from .references import LocalFileRef, ResolvedFileRef, RunResultRef
+from .references import (
+    LocalFileRef,
+    ResolvedBenchmarkResultRef,
+    ResolvedFileRef,
+    RunResultRef,
+)
 from .repository import (
     InitError,
+    PathError,
     RootError,
+    resolve_path,
     resolve_root,
 )
 from .repository import (
@@ -144,12 +154,15 @@ from .stages import (
     stage_definition,
     verify_stage_implementation_bytes,
 )
-from .storage import LocalArtifactStore, content_revision
+from .storage import LocalArtifactStore, PublicationStatus, content_revision
+from .storage import publication_status as observe_publication
+from .storage import retry_publication as recover_publication
 from .verification import (
     verify_benchmark_result,
     verify_promoted_artifact,
     verify_run_result,
 )
+from .workspace import WorkspaceError
 
 OperationName = Literal[
     "validate_stage",
@@ -168,6 +181,8 @@ OperationName = Literal[
     "plan_diff",
     "lineage",
     "status",
+    "publication_status",
+    "retry_publication",
     "compare_runs",
     "verify_run",
     "verify_benchmark",
@@ -294,11 +309,11 @@ class PathRequest(APIModel):
 
 
 class ValidateStageRequest(PathRequest):
-    """Select one authored stage specification."""
+    """Select one frozen stage application."""
 
 
 class ValidateStageSuccess(SuccessModel):
-    """Report the kind of one valid authored stage specification."""
+    """Report the kind of a valid stage application."""
 
     operation: Literal["validate_stage"] = "validate_stage"  # pyright: ignore[reportIncompatibleVariableOverride]
     path: Path
@@ -306,11 +321,11 @@ class ValidateStageSuccess(SuccessModel):
 
 
 class ValidateResolvedStageRequest(PathRequest):
-    """Select one resolved stage specification."""
+    """Select one stage result record."""
 
 
 class ValidateResolvedStageSuccess(SuccessModel):
-    """Report the kind of one valid resolved stage specification."""
+    """Report the kind of a valid stage result."""
 
     operation: Literal["validate_resolved_stage"] = "validate_resolved_stage"  # pyright: ignore[reportIncompatibleVariableOverride]
     path: Path
@@ -354,6 +369,10 @@ class PreflightRequest(APIModel):
 
     run_spec: Path
     root: Path
+    trusted_source_repositories: frozenset[str] = Field(
+        default=frozenset(),
+        description="Additional repository URLs approved to supply code.",
+    )
 
 
 class PreflightSuccess(SuccessModel):
@@ -396,6 +415,10 @@ class RunRequest(APIModel):
     run_spec: Path
     root: Path
     timeout_seconds: float | None = Field(default=None, gt=0)
+    trusted_source_repositories: frozenset[str] = Field(
+        default=frozenset(),
+        description="Additional repository URLs approved to supply code.",
+    )
 
 
 class RunSuccess(SuccessModel):
@@ -440,6 +463,10 @@ class ExecuteBenchmarkRequest(APIModel):
     benchmark_spec: Path
     root: Path
     timeout_seconds: float | None = Field(default=None, gt=0)
+    trusted_source_repositories: frozenset[str] = Field(
+        default=frozenset(),
+        description="Additional repository URLs approved to supply code.",
+    )
 
 
 class ExecuteBenchmarkSuccess(SuccessModel):
@@ -489,8 +516,23 @@ class PlanDiffSuccess(SuccessModel):
     changes: tuple[PlanChange, ...]
 
 
-class StatusRequest(PathRequest):
-    """Select one durable local attempt journal."""
+class StatusRequest(APIModel):
+    """Select a durable attempt journal or the latest attempt of a run."""
+
+    path: Path | None = Field(default=None, description="Path to the attempt journal.")
+    run_id: RunId | None = Field(
+        default=None, description="Run whose latest attempt journal is requested."
+    )
+    root: Path | None = None
+
+    @model_validator(mode="after")
+    def validate_selection(self) -> StatusRequest:
+        """Require exactly one journal or run selector."""
+        if (self.path is None) == (self.run_id is None):
+            raise ValueError("select exactly one path or run_id")
+        if self.run_id is not None and self.root is None:
+            raise ValueError("run_id selection requires a workspace root")
+        return self
 
 
 class StatusSuccess(SuccessModel):
@@ -505,6 +547,29 @@ class StatusSuccess(SuccessModel):
     details: dict[str, Any]
     next_states: tuple[AttemptState, ...]
     terminal: bool
+
+
+class PublicationRequest(APIModel):
+    """Select an existing durable background publication operation."""
+
+    root: Path
+    operation_path: Path = Field(
+        description="Publication operation path returned by execution."
+    )
+
+
+class PublicationStatusSuccess(SuccessModel):
+    """Return the stored publication state independently of run completion."""
+
+    operation: Literal["publication_status"] = "publication_status"
+    result: PublicationStatus
+
+
+class RetryPublicationSuccess(SuccessModel):
+    """Return the state after requesting recovery of a failed publication."""
+
+    operation: Literal["retry_publication"] = "retry_publication"
+    result: PublicationStatus
 
 
 class VerificationRequest(PathRequest):
@@ -687,6 +752,10 @@ class RunManyRequest(APIModel):
     max_concurrency: int = Field(default=1, ge=1)
     timeout_seconds: float | None = Field(default=None, gt=0)
     stop_on_failure: bool = False
+    trusted_source_repositories: frozenset[str] = Field(
+        default=frozenset(),
+        description="Additional repository URLs approved to supply code.",
+    )
 
 
 class RunManySuccess(SuccessModel):
@@ -701,6 +770,10 @@ class CatalogRefreshRequest(APIModel):
 
     root: Path
     run_paths: tuple[Path, ...]
+    benchmark_paths: tuple[Path, ...] = Field(
+        default=(),
+        description="Benchmark result files to index with their candidate runs.",
+    )
     trusted_source_repositories: frozenset[str] = Field(min_length=1)
 
 
@@ -884,7 +957,7 @@ def _application_error(
     *,
     details: dict[str, Any] | None = None,
 ) -> ViperError:
-    """Construct the stable application failure envelope without changing its origin."""
+    """Construct the application failure envelope with its original origin."""
     return ViperError(
         ViperFailure(
             operation=operation,
@@ -962,7 +1035,7 @@ def validate_stage(request: ValidateStageRequest) -> ValidateStageSuccess:
 def validate_resolved_stage(
     request: ValidateResolvedStageRequest,
 ) -> ValidateResolvedStageSuccess:
-    """Validate a stage result record without verifying its referenced plan."""
+    """Validate a stage result record at the schema boundary."""
     try:
         stage = load_resolved_stage(request.path)
     except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -1002,7 +1075,11 @@ def freeze_run(request: FreezeRunRequest) -> FreezeRunSuccess:
 def preflight(request: PreflightRequest) -> PreflightSuccess:
     """Inspect one complete local plan before allocating a run attempt."""
     repository_root = _root(request.root, "preflight")
-    report = preflight_plan(repository_root, request.run_spec)
+    report = preflight_plan(
+        repository_root,
+        request.run_spec,
+        trusted_source_repositories=request.trusted_source_repositories,
+    )
     return PreflightSuccess(
         run_id=report.run_id,
         ready=report.ready,
@@ -1056,15 +1133,59 @@ def _execute_run_request(
     request: RunRequest,
     operation: Literal["run", "retry"],
 ) -> RunExecutionResult:
-    """Execute a selected plan and map its failures without reading the plan again."""
+    """Execute a selected plan and map failures using the verified result."""
     try:
         return execute_run(
             repository_root,
             request.run_spec,
             timeout_seconds=request.timeout_seconds,
             retry=operation == "retry",
+            trusted_source_repositories=request.trusted_source_repositories,
         )
-    except (RunError, StageExecutionError) as exc:
+    except RunError as exc:
+        result = exc.result
+        details: dict[str, Any] = {}
+        code: ErrorCode = "execution_failed"
+        if (
+            result is None
+            and str(exc) == "retry requires a failed, cancelled or preempted attempt"
+        ):
+            raise _application_error(
+                operation,
+                "invalid_request",
+                str(exc),
+                details={"run_spec": request.run_spec.as_posix(), "next_action": "run"},
+            ) from exc
+        if result is not None:
+            attempt = result.latest_attempt
+            details = {
+                "run_spec": request.run_spec.as_posix(),
+                "attempt_id": attempt.attempt_id,
+                "attempt_status": attempt.status,
+                "resolved_run": result.path.as_posix(),
+                "journal": result.journal_path.as_posix(),
+                "reference": result.reference.model_dump(mode="json"),
+                "publication_path": (
+                    result.publication_path.as_posix()
+                    if result.publication_path is not None
+                    else None
+                ),
+            }
+            if attempt.failure is not None:
+                details["failure_code"] = attempt.failure.code
+                details["stage_id"] = attempt.failure.stage_id
+            if attempt.status == "cancelled":
+                code = "cancelled"
+        raise _application_error(
+            operation, code, f"{operation} failed", details=details
+        ) from exc
+    except WorkspaceError as exc:
+        raise _application_error(
+            operation,
+            "write_conflict",
+            "run workspace is active; inspect status before another execution",
+        ) from exc
+    except StageExecutionError as exc:
         raise _application_error(
             operation, "execution_failed", f"{operation} failed"
         ) from exc
@@ -1122,6 +1243,7 @@ def execute_benchmark(
             request.resolved_run,
             request.benchmark_spec,
             timeout_seconds=request.timeout_seconds,
+            trusted_source_repositories=request.trusted_source_repositories,
         )
     except BenchmarkExecutionError as exc:
         raise _application_error(
@@ -1180,11 +1302,49 @@ def plan_diff(request: PlanDiffRequest) -> PlanDiffSuccess:
 
 
 def status(request: StatusRequest) -> StatusSuccess:
-    """Return the latest durable state recorded by one attempt journal."""
+    """Read an attempt journal by path or latest durable run identity."""
+    path = request.path
+    if request.run_id is not None:
+        assert request.root is not None
+        root = _root(request.root, "status")
+        directory = root / ".viper/workspaces" / request.run_id
+        try:
+            resolve_path(
+                root, directory.relative_to(root).as_posix(), operation="write"
+            )
+            attempts = sorted(
+                (
+                    (int(item.name.removeprefix("attempt-")), item)
+                    for item in directory.glob("attempt-*")
+                    if item.name.removeprefix("attempt-").isdecimal()
+                ),
+                reverse=True,
+            )
+            if not attempts:
+                raise FileNotFoundError("run has no durable attempts")
+            latest = attempts[0][1] / "control/journal.jsonl"
+            path = resolve_path(
+                root, latest.relative_to(root).as_posix(), operation="read"
+            )
+        except FileNotFoundError as exc:
+            raise _application_error(
+                "status",
+                "not_found",
+                "run has no durable attempts",
+                details={"run_id": request.run_id},
+            ) from exc
+        except (OSError, ValueError) as exc:
+            raise _application_error(
+                "status",
+                "invalid_document",
+                "latest attempt journal is unavailable",
+                details={"run_id": request.run_id},
+            ) from exc
+    assert path is not None
     try:
-        result = inspect_attempt_status(request.path)
+        result = inspect_attempt_status(path)
     except (OSError, ValueError) as exc:
-        raise _document_error("status", request.path, exc) from exc
+        raise _document_error("status", path, exc) from exc
     return StatusSuccess(
         path=result.journal,
         entry_count=result.entry_count,
@@ -1195,6 +1355,83 @@ def status(request: StatusRequest) -> StatusSuccess:
         next_states=result.next_states,
         terminal=result.terminal,
     )
+
+
+def _publication_path(request: PublicationRequest, operation: OperationName) -> Path:
+    """Check the operation and its job records inside the selected workspace."""
+    root = _root(request.root, operation)
+    path = (
+        request.operation_path
+        if request.operation_path.is_absolute()
+        else root / request.operation_path
+    )
+    try:
+        selected = resolve_path(
+            root, path.relative_to(root).as_posix(), operation="read"
+        )
+        record = load_operation(selected)
+        if record.repository_root != root:
+            raise ValueError("publication workspace differs")
+        if operation == "retry_publication":
+            resolve_path(
+                root,
+                selected.with_suffix(".lock").relative_to(root).as_posix(),
+                operation="write",
+            )
+        for key in record.jobs:
+            relative = (selected.parent / "jobs" / f"{key}.json").relative_to(root)
+            resolve_path(root, relative.as_posix(), operation="read")
+        return selected
+    except (OSError, ValueError, PublicationError) as exc:
+        raise _application_error(
+            operation,
+            "invalid_document",
+            "publication operation is unavailable or outside its workspace",
+        ) from exc
+
+
+def publication_status(request: PublicationRequest) -> PublicationStatusSuccess:
+    """Inspect existing publication work; return immediately with its saved state."""
+    path = _publication_path(request, "publication_status")
+    try:
+        result = observe_publication(path, wait=False)
+    except (OSError, ValueError, PublicationError) as exc:
+        raise _application_error(
+            "publication_status",
+            "publication_failed",
+            "publication status could not be read",
+        ) from exc
+    # Provider errors may contain endpoint or credential material. The original
+    # record remains available to the workspace owner for investigation.
+    if result.error is not None:
+        result = result.model_copy(
+            update={"error": "publication failed; inspect the saved operation"}
+        )
+    return PublicationStatusSuccess(result=result)
+
+
+def retry_publication(request: PublicationRequest) -> RetryPublicationSuccess:
+    """Retry failed uploads through the existing durable publication worker."""
+    path = _publication_path(request, "retry_publication")
+    try:
+        current = observe_publication(path, wait=False)
+        if current.status != "failed":
+            raise _application_error(
+                "retry_publication",
+                "invalid_request",
+                "retry requires failed publication work",
+            )
+        recover_publication(path)
+        result = observe_publication(path, wait=False)
+    except (OSError, ValueError, PublicationError) as exc:
+        raise _application_error(
+            "retry_publication", "publication_failed", "publication retry failed"
+        ) from exc
+    if result.error is not None:
+        result = result.model_copy(
+            update={"error": "publication failed; inspect the saved operation"}
+        )
+    return RetryPublicationSuccess(result=result)
 
 
 def export_run(request: ExportRunRequest) -> ExportRunSuccess:
@@ -1431,7 +1668,7 @@ def get_schema(request: SchemaRequest) -> SchemaSuccess:
 
 
 def env_doctor(request: EnvDoctorRequest) -> EnvDoctorSuccess:
-    """Diagnose the active Python environment without starting a run."""
+    """Diagnose the active Python environment independently of execution."""
     del request
     diagnosis = diagnose_python_env()
     if not diagnosis.healthy:
@@ -1521,6 +1758,7 @@ def run_many(request: RunManyRequest) -> RunManySuccess:
             max_concurrency=request.max_concurrency,
             timeout_seconds=request.timeout_seconds,
             stop_on_failure=request.stop_on_failure,
+            trusted_source_repositories=request.trusted_source_repositories,
         )
     except (OSError, ValueError, yaml.YAMLError) as exc:
         path = request.run_specs[0]
@@ -1583,7 +1821,37 @@ def catalog_refresh(
             )
             for path in request.run_paths
         )
-        result = catalog(root=repository_root).refresh(runs=sources)
+        benchmarks = []
+        for path in request.benchmark_paths:
+            selected = (repository_root / path).resolve(strict=True)
+            relative = selected.relative_to(repository_root).as_posix()
+            raw = selected.read_bytes()
+            verified = verify_benchmark_result(
+                BenchmarkResult.model_validate(parse_yaml_bytes(raw)),
+                policy=_policy(request.trusted_source_repositories),
+                fetcher=fetcher,
+            )
+            # The original publication derives its snapshot revision from the
+            # single canonical result file. Verify the registered reference.
+            reference = ResolvedBenchmarkResultRef(
+                sha256=hashlib.sha256(raw).hexdigest(),
+                bytes=len(raw),
+                stored_at=LocalFileRef(
+                    workspace=repository_root,
+                    commit=content_revision({relative: raw}),
+                    path=relative,
+                ),
+            )
+            if LocalArtifactStore(repository_root).read(reference) != raw:
+                raise VerificationError(
+                    "benchmark reference differs from its stored bytes"
+                )
+            benchmarks.append(
+                CatalogBenchmarkSource(reference=reference, verified=verified)
+            )
+        result = catalog(root=repository_root).refresh(
+            runs=sources, benchmarks=tuple(benchmarks)
+        )
     except VerificationError as error:
         raise _application_error(
             operation="catalog_refresh",
@@ -1641,7 +1909,7 @@ def knowledge_refresh(request: KnowledgeRefreshRequest) -> KnowledgeRefreshSucce
 
 
 def publish_run_journal(request: PublishRunJournalRequest) -> PublishRunJournalSuccess:
-    """Parse and encode a saved run's current journal without stage execution."""
+    """Parse and encode the journal of a saved run."""
     root = _root(request.root, "publish_run_journal")
     result = publish_saved_journal(
         root,
@@ -1810,6 +2078,8 @@ _OPERATION_REGISTRY: dict[OperationName, tuple[RequestType, Handler]] = {
     "plan_diff": (PlanDiffRequest, plan_diff),
     "lineage": (LineageRequest, lineage),
     "status": (StatusRequest, status),
+    "publication_status": (PublicationRequest, publication_status),
+    "retry_publication": (PublicationRequest, retry_publication),
     "compare_runs": (CompareRunsRequest, compare_runs),
     "verify_run": (VerifyRunRequest, verify_run),
     "verify_benchmark": (VerifyBenchmarkRequest, verify_benchmark),
@@ -1917,7 +2187,43 @@ def dispatch(
         return HANDLER_REGISTRY[operation](request)
     except ViperError as exc:
         return exc.failure
-    except Exception:
+    except Exception as exc:
+        if operation.startswith("search_"):
+            code: ErrorCode
+            message: str
+            if isinstance(exc, FileNotFoundError):
+                code, message = (
+                    "not_found",
+                    "catalog is missing; populate it with catalog_refresh",
+                )
+            elif isinstance(exc, PathError):
+                code, message = (
+                    "invalid_request",
+                    "catalog path violates workspace confinement",
+                )
+            elif isinstance(exc, (sqlite3.DatabaseError, ValidationError)):
+                code, message = (
+                    "invalid_document",
+                    "catalog is unreadable or invalid; rebuild it with catalog_refresh",
+                )
+            elif isinstance(exc, ValueError):
+                code, message = (
+                    "invalid_request",
+                    "check the catalog query, cursor and vector dimensions",
+                )
+                if str(exc) in {
+                    "catalog cursor is invalid",
+                    "catalog cursor belongs to another query",
+                    "catalog cursor offset is invalid",
+                    "similarity query vector cannot be zero",
+                    "similarity query width differs from its view",
+                }:
+                    message = str(exc)
+            else:
+                code, message = "internal_error", "unexpected application failure"
+            return ViperFailure(
+                operation=operation, origin="application", code=code, message=message
+            )
         return ViperFailure(
             operation=operation,
             origin="internal",
@@ -2066,6 +2372,7 @@ def retry(
     *,
     root: Path,
     timeout_seconds: float | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> RetrySuccess:
     """Append one attempt to a failed frozen run."""
     repository_root = resolve_root(root)
@@ -2078,6 +2385,7 @@ def retry(
             run_spec=selected,
             root=repository_root,
             timeout_seconds=timeout_seconds,
+            trusted_source_repositories=trusted_source_repositories,
         )
     )
 
@@ -2141,6 +2449,9 @@ __all__ = [
     "SearchRunsSuccess",
     "StatusRequest",
     "StatusSuccess",
+    "PublicationRequest",
+    "PublicationStatusSuccess",
+    "RetryPublicationSuccess",
     "SuccessModel",
     "ValidateResolvedStageRequest",
     "ValidateResolvedStageSuccess",
@@ -2201,6 +2512,8 @@ __all__ = [
     "search_runs",
     "search_similar",
     "status",
+    "publication_status",
+    "retry_publication",
     "validate_resolved_stage",
     "validate_run_spec",
     "validate_stage",

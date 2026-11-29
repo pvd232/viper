@@ -46,7 +46,7 @@ class PayloadLocks:
 
     @contextmanager
     def exclusive(self, identity: FileIdentity) -> Generator[bool, None, None]:
-        """Try an exclusive lock without waiting and report whether it succeeded."""
+        """Try an exclusive lock immediately and report whether it succeeded."""
         descriptor = self._open(identity)
         try:
             try:
@@ -62,8 +62,8 @@ class PayloadLocks:
 class WorkflowReaders:
     """Keep files protected until all work in the workflow has finished.
 
-    Share this instance across managed stages. Returning from one read or
-    stage does not release its locks. Close it after all managed work ends.
+    Share the reader scope across managed stages. Close it after all managed
+    work ends.
     """
 
     def __init__(self, locks: PayloadLocks) -> None:

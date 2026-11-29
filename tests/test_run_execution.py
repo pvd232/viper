@@ -223,8 +223,8 @@ RUN_ROOT = f"experiments/example/runs/baseline/{RUN_ID}"
 
 
 @pytest.mark.parametrize("consumer_name", ("original.npz", "bank.npz", "bank"))
-def test_reuse_identity_preserves_the_consumer_filename(consumer_name: str) -> None:
-    """Keep a renamed stored input reusable without changing its byte identity."""
+def test_reuse_identity_ignores_the_consumer_filename(consumer_name: str) -> None:
+    """Keep the content identity stable when a stored input is renamed."""
     payload = b"saved control program bank"
     reference = SnapshotFileRef(
         path="experiments/producer/artifacts/original.npz",
@@ -2822,7 +2822,7 @@ def test_attempt_preflight_reuses_execution_fetcher(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Share verified object state between preflight and materialization."""
+    """Share the execution fetcher and explicit source trust with preflight."""
     root = tmp_path / "project"
     frozen = _freeze_retry_plan(root)
     report = SimpleNamespace(
@@ -2833,14 +2833,32 @@ def test_attempt_preflight_reuses_execution_fetcher(
 
     def record_preflight(*args: object, **kwargs: object) -> object:
         captured["fetcher"] = kwargs["fetcher"]
+        captured["trusted"] = kwargs["trusted_source_repositories"]
         return report
 
     monkeypatch.setattr("viper.execution._attempt.preflight_plan", record_preflight)
 
     with pytest.raises(RunError, match="attempt 1 failed"):
-        execute_attempt(root, frozen.files[-1], plan=frozen.reference)
+        execute_attempt(
+            root,
+            frozen.files[-1],
+            plan=frozen.reference,
+            trusted_source_repositories=frozenset({"https://example.com/trusted"}),
+        )
 
     assert type(captured["fetcher"]) is RunFetcher
+    assert captured["trusted"] == frozenset({"https://example.com/trusted"})
+
+
+def test_retry_unstarted_plan_preserves_attempt_history(tmp_path: Path) -> None:
+    """Reject retry of a new plan before allocating or executing an attempt."""
+    root = tmp_path / "project"
+    frozen = _freeze_retry_plan(root)
+    with pytest.raises(RunError, match="retry requires a failed"):
+        execute_attempt(root, frozen.files[-1], plan=frozen.reference, retry=True)
+    assert not tuple((root / ".viper/workspaces" / frozen.run.run_id).glob("attempt-*"))
+    assert not (root / "build_calls.txt").exists()
+    assert not (root / "embed_calls.txt").exists()
 
 
 def test_retry_reuses_completed_stage_from_failed_attempt(tmp_path: Path) -> None:

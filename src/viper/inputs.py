@@ -60,7 +60,7 @@ def pointer_location(pointer: PointerRef) -> StorageModel:
 
 
 def pointer_location_matches(pointer: PointerRef, location: StorageModel) -> bool:
-    """Compare pointer locations without requiring identical model subclasses."""
+    """Compare pointer address fields across supported model subclasses."""
     return pointer_location(pointer).model_dump(mode="json") == location.model_dump(
         mode="json"
     )
@@ -112,8 +112,8 @@ InputRef = Annotated[
 class ResolvedProducerInputRef(ProtocolModel):
     """Select an exact completed producer and one named output.
 
-    Prior-run selection additionally retains the immutable pointer that
-    authorized the relationship; same-attempt selection needs no pointer.
+    Prior-run selection retains the immutable pointer that
+    authorized the relationship; same-attempt selection uses the producer receipt.
     """
 
     kind: Literal["producer"] = "producer"

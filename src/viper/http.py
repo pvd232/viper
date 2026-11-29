@@ -291,7 +291,7 @@ class HttpRetrievalError(RuntimeError):
 
 
 def _stream_file_identity(path: Path) -> tuple[int, str]:
-    """Return file size and SHA-256 without materializing the body in memory."""
+    """Return file size and SHA-256 using streamed reads."""
     digest = hashlib.sha256()
     size = 0
     with path.open("rb") as stream:
@@ -486,7 +486,7 @@ def _resolve_credential(
     reference: EnvSecretRef | None,
     environment: Mapping[str, str],
 ) -> RuntimeHttpCredential | None:
-    """Resolve one required environment secret without persisting its value."""
+    """Resolve the required environment secret for transient use."""
     if reference is None:
         return None
     value = environment.get(reference.variable)

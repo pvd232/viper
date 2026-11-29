@@ -22,7 +22,7 @@ training = stage(
     ),
     metrics=(mse,),
     objective=min(mse),
-    reuse="verified",
+    reuse="never",
 )
 study = experiment(
     experiment_id="recovery",
@@ -59,9 +59,26 @@ def main() -> None:
     else:
         raise RuntimeError("The demonstration expected its first attempt to fail")
     print(f"successful attempt: {recovered.record.successful_attempt_id}")
+    reusable = stage(
+        fit,
+        stage_id="train",
+        inputs=(input("dataset", path="examples/data/tiny.csv", data_role="training"),),
+        outputs=training.spec.outputs,
+        metrics=(mse,),
+        objective=min(mse),
+    )
+    reuse_study = experiment(
+        experiment_id="recovery_reuse",
+        variants=(
+            variant(
+                "baseline", stages=(reusable,), estimator=reusable.outputs["model"]
+            ),
+        ),
+        replicates=(replicate(seed=7),),
+    )
     second = execution.run(
         plan(
-            experiment=study,
+            experiment=reuse_study,
             source=source,
             env=environment,
         )

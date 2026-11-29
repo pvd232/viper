@@ -44,8 +44,10 @@ training = stage(
 )
 ```
 
-Inside `fit()`, `context.inputs["dataset"]` is the local input path. The authoring name
-and the context lookup must match.
+Inside `fit()`, `context.inputs["dataset"]` is a read-only `FileObject` for the
+captured CSV. Read the bytes with `read_bytes()`, decode text with `read_text()`,
+or use `open()` for a scoped binary stream. The authoring name and context
+lookup must match.
 
 Pass an upstream output directly: `inputs=(prepared.outputs["dataset"],)`.
 It keeps the name `dataset`. To rename it for the receiving function, use
@@ -190,22 +192,23 @@ test_split = run_artifact(
 ```
 
 Here `data_run` is the result of an earlier `execution.run()` that produced the
-named artifacts. Each `path` names the input beneath `inputs/` and preserves
-the selected filename. When the consumer runs, VIPER writes the verified bytes
-beneath `.viper/workspaces/<run-id>/attempt-<number>/inputs/<stage>/<input>/`.
-Different runs and attempts therefore cannot overwrite one another's stored
-inputs. Execution passes the resulting path through `context.inputs`.
+named artifacts. Each `path` declares a logical input location beneath
+`inputs/`. Freezing saves a pointer to the selected artifact. Before running
+the consumer, VIPER checks the exact producer and the selected artifact's
+identity. The consumer receives a file value or an exact-member bundle mapping
+through `context.inputs`.
 
-Freezing saves a pointer to each selected artifact. Execution verifies the
-pointer and retrieves the artifact before invoking the consumer. Every prior-run input materializes inside the consuming attempt workspace;
-its declared path remains the logical input selection. Historical shared-path
-plans are not accepted by the current protocol.
+The resolver reuses verified resident bytes or retrieves the required payload.
+Declared-file observation may create an attempt-owned input path under
+`.viper/workspaces/<run-id>/attempt-<number>/inputs/<stage>/<input>/`. These paths
+keep attempts isolated. Ordinary scientific access uses the file value's stream.
+Current stored-input declarations use the attempt-workspace materialization mode.
 
 A local file reference records the producer's workspace path and store directory.
 VIPER first checks whether the current workspace's registry knows that snapshot.
-Otherwise, it opens the producer's store at the recorded path. The reference
-alone cannot discover an unregistered copy on another machine. Use cloud
-storage when the consumer cannot reach either registered local copy.
+Otherwise, it opens the producer's store at the recorded path. For another
+machine, use verified cloud publication and import the portable receipt to
+register the original inventory and its backing copies.
 
 The selected data role must agree with the stored artifact. Training accepts
 `training` and `validation` inputs. Evaluation test data uses `eval` or

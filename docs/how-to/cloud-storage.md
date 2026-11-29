@@ -1,16 +1,16 @@
 # Publish, restore, and retain cloud-backed runs
 
-Cloud publication is optional. Local execution needs no cloud account. Configure
-an existing repository and authenticate before
-selecting a cloud destination. VIPER does not provision a machine or bucket.
+Cloud publication is optional. Local execution works with local storage alone.
+Configure and authenticate to an existing cloud repository before selecting a
+cloud destination. Provision any required machine or bucket separately.
 
 ## Choose a repository and destination
 
 VIPER installs the GCS client as a base dependency. In your activated Python
-environment, install VIPER and authenticate:
+environment, install the matching [VIPER checkout](../../README.md#install-viper)
+and authenticate:
 
 ```bash
-python -m pip install --upgrade 'viper-provenance==0.3.0'
 gcloud auth application-default login
 ```
 
@@ -65,8 +65,8 @@ Completed outputs are registered at their original paths and queued for publicat
 Small protocol records use the immutable store. The runner returns after local
 verification and durable admission; network transfer and cloud verification continue
 in a separate process. References, file hashes and run-record bytes stay unchanged.
-New native runs do not use graph-rewriting promotion or a cloud `resolved.ref.yaml`.
-Changing the workspace destination still does not change a retry's recorded destination.
+Native runs keep their original references and publish verified backing copies.
+Retries retain the destination recorded by the original run.
 
 Set `storage.offload = true` to permit automatic removal of managed payloads.
 The default `false` retains produced and accessed files. Neither setting downloads
@@ -87,36 +87,35 @@ print(publication_status(storage_work.operation_path).status)
 
 `draft` is an existing `RunPlanDraft`; `benchmark_spec` is its saved benchmark path.
 Native child calls borrow the driver lifetime. Training, evaluation, diagnostics
-and confirmation can use the same local bytes between calls. Separate future Python
-calls are not predicted. Applications that already register their whole driver need
-no extra scope at each read.
+and confirmation can use the same local bytes between calls. Group related calls
+explicitly in the driver scope. A registered whole-driver scope covers its reads.
 
 The result's `publication_path` locates pending, complete or failed publication.
 Use `publication_status(path, wait=True, timeout_seconds=...)` only after the outer
 scope closes when completion is required. `retry_publication(path)` retries saved
-failed uploads without recomputing the experiment. `publication_copies(path, source,
+failed uploads using the saved publication work. `publication_copies(path, source,
 wait=True)` observes one enrolled snapshot while the outer scope remains open.
 Existing explicit APIs promising a verified cloud reference continue to wait.
 
-Upload failure preserves local sources and does not turn successful scientific
-results into failed results. Scope failure prevents automatic deletion. Pending bytes
-and their disk must remain available until verification completes; a queue record
-cannot preserve a disk that is destroyed.
+Upload failure preserves the local sources and the successful scientific result.
+Scope failure prevents automatic deletion. Keep pending bytes and their disk
+available until verification completes. A queued upload requires a surviving
+source or verified backing.
 
 ### Follow an artifact through the workflow
 
 | Point in the workflow | Local payload | Cloud publication |
 | --- | --- | --- |
-| Training finishes writing an output | The completed original is registered without a mandatory second payload copy. | The durable worker can begin uploading while later computation continues. |
+| Training finishes writing an output | VIPER registers the completed original in place. | The durable worker can begin uploading while later computation continues. |
 | Inference, evaluation or diagnostics still use it | Readers use the available local bytes. | Upload and verification continue independently. |
 | The whole driver succeeds | Current readers and keep preferences still protect required bytes. | Collection closes; required objects and final receipts must verify. |
 | Offload becomes eligible | The worker may delete the exact managed local copy. Inventory and references remain. | Verified backing supplies future restoration. |
 | A later workflow requests an absent payload | The resolver downloads, verifies and installs it in the store before returning a path. | The existing published artifact is reused. |
 
 The worker queues cleanup for reconsideration; it checks current policy and
-readers when removing a file. Finishing one training or read call does not by
-itself authorize deletion. Keep all related calls in the same outer workflow
-when their local files should remain available between calls.
+readers when removing a file. Cleanup requires successful closure of the whole
+driver and all publication and reader conditions. Keep related calls in the same
+outer workflow when their local files should remain available between calls.
 
 ### Local availability and retention
 
@@ -126,18 +125,18 @@ and `offload`; `inherit` follows the current global setting. Use
 `retention.set_artifact_retention(root, snapshot, selection, preference)` for an
 explicit override. A bundle preference covers its complete membership. `keep` saves
 the preference before resolving every member and returns only after local availability.
-One keep subscriber preserves shared bytes; reading adds no permanent subscription.
+One keep subscriber preserves shared bytes. Reads add temporary reader holds.
 
 Automatic cleanup runs in the same worker after successful whole-driver completion,
 closed publication collection, verified required copies and final receipts. It also
 requires current offload permission, completed readers and an unchanged owned file.
-Busy or retained files remain local. Cleanup never treats a directory name as permission
-to delete its contents. Inventory, reference and recovery metadata survive removal.
+Busy or retained files remain local. Cleanup requires an exact owned file binding.
+Inventory, reference and recovery metadata survive removal.
 
 `execution.artifact_reference(root, run_ref, selection, member=...)` returns an expected
 immutable file reference. `execution.artifact_path(...)` resolves a verified path and
-requires the enclosing `workflow`, so cleanup cannot remove it before its consumer
-finishes. Ordinary native stages already have that protection. Physical paths may
+requires the enclosing `workflow`, which protects the file through its
+consumer's use. Ordinary native stages already have that protection. Physical paths may
 change after restoration; serialized references remain unchanged.
 
 
@@ -156,22 +155,21 @@ with value.open() as stream:
     raw = stream.read(1024)
 ```
 
-The object exposes the file identity, not its storage address. Opening it
-resolves and verifies its bytes through the existing resolver, using a
-seekable, read-only stream over disk. Closing the stream releases its own
+The object exposes its byte count and SHA-256. Opening it resolves and verifies
+its bytes and returns a seekable, read-only stream over disk. Physical storage
+addresses remain internal to the resolver. Closing the stream releases its own
 reader scope; an enclosing workflow retains any necessary shared protection.
 The usual publication, reader and retention gates still govern eviction.
-A bundle member is opened independently, without assembling a bundle
-directory. Producer and benchmark evidence verification may itself require
-payload access; lazy object access does not skip those checks.
+Open each bundle member independently through its relative name. The resolver
+materializes the selected file on demand. Producer and benchmark evidence
+verification still performs its required payload checks.
 
 Unrestricted stages bind same-run producer inputs from their sealed snapshot
 inventories and resolve payloads when the scientific function opens them.
 Declared-file observation, external input capture and prior-run evidence
 preflight can still require eager access. Recomputed metrics receive exact
 immutable dependency references and relative member names; their independent
-workers verify every dependency before measurement without assembling a
-separate input directory.
+workers verify every dependency before measurement using the shared resolver.
 Full-run verification may check unused payloads independently of stage access.
 The existing offload configuration and safety gates remain unchanged.
 
@@ -181,19 +179,21 @@ The existing offload configuration and safety gates remain unchanged.
 cloud proofs verify. Copy that small receipt to the new workspace and call
 `import_publication_receipt(root, receipt, targets=...)`. The importer independently
 verifies each new supplied remote copy and retains downloaded bytes for reuse;
-already registered verified proofs are reused. Reimporting a known proof does not
-prefetch its evicted payloads; the resolver restores requested files. Complete inventory remains separate
-from resident files, including inventories whose bytes share another snapshot's backing.
-It does not recreate the previous machine's absolute directories. Local snapshot inventories must be registered by publication or verified import; old unregistered directories are not adopted automatically.
+The importer reuses registered verified proofs. Reimporting a known proof
+registers or checks its evidence; the resolver restores evicted payloads on demand.
+The complete inventory remains separate from resident files, including inventories
+whose bytes share another snapshot's backing. Imports use the receiving workspace's
+store. Register original local snapshot inventories through publication or verified
+import; directory contents alone are insufficient evidence of membership.
 
 For a selected set of snapshot proofs use `import_publication_copies(...)`. These are
-verified per-snapshot copies; they do not assert that a still-open driver has finished.
+verified per-snapshot copies. Whole-workflow completion requires a final receipt.
 Explicit imports are restoration operations and can transfer the complete supplied
 snapshots. Use only the proofs needed for the restoration.
 
 Applications requiring an attached GCP identity can pass explicit `PublicationTarget`
 records to the outer `workflow`. `google_project_id` and `gcp_service_account` select
-attached credentials without a key or ADC fallback; nested default scopes inherit those
+the named attached credentials exclusively; nested default scopes inherit those
 targets. Keep credential secrets outside records and configuration.
 
 ## Publish files from an application
@@ -228,11 +228,11 @@ print(publication_status(storage_work.operation_path).status)
 This call enrolls the supplied completed files as managed outputs. With offload
 enabled, VIPER can remove them after the workflow and publication conditions
 pass. Keep the source available and unchanged until publication verifies.
-The returned references identify exact bytes; pending work is not a completed
-cloud reference. Applications use the native status and recovery operations
-instead of starting another uploader or maintaining another publication queue.
+The returned references identify exact bytes. Wait for verified publication when
+you need a completed cloud reference. Use VIPER's existing status and recovery
+operations for queued work.
 
-## Promote a completed local run without rerunning it
+## Promote a saved local run
 
 Keep `destination = "local"` and configure either repository above. In the
 [inspection program's](../../examples/inspect_results.py) `main()`, after `left`
@@ -260,7 +260,7 @@ print(restored.artifacts[0].files[0].path)
 
 Replace the owner and workspace names. The returned `RunResultRef` locates
 an exact cloud copy of the original run record, with the same SHA-256 and size.
-No provenance document is rewritten, and no training or inference is performed.
+Promotion preserves the original provenance documents and copies existing output bytes.
 Keep the matching `receipt.json` and `receipt.ref.json` from
 `.viper/promotion/<operation-digest>/`. To restore on another machine, import the
 portable receipt with `storage.import_publication_receipt()` as described above,
@@ -276,8 +276,8 @@ cleanup. An explicit keep still vetoes removal. Inherited preferences honor this
 explicit cleanup request even if the automatic global default is keep.
 
 Native runs retain their original local references and use their finalized publication
-operation for automatic cleanup. Passing a promoted reference does not replace an
-older local terminal record. Explicit promotion remains useful for migrating existing
+operation for automatic cleanup. A promoted reference identifies a separate copy
+of the original local terminal record. Explicit promotion remains useful for migrating existing
 local runs; new cloud-managed runs use direct queued publication.
 
 ## Plan an additional cloud publication

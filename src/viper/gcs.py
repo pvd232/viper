@@ -128,7 +128,7 @@ def format_gcs_progress_event(event: GcsProgressEvent) -> str:
 
 
 def stderr_gcs_progress(event: GcsProgressEvent) -> None:
-    """Write one GCS progress event to stderr without touching command stdout."""
+    """Write GCS progress events exclusively to stderr."""
     print(format_gcs_progress_event(event), file=sys.stderr, flush=True)
 
 
@@ -298,7 +298,7 @@ class GcsProvider(ViperCloudProvider):
         workspace: HumanId,
         revision: SHA256,
     ) -> str:
-        """Return the seal object stored beside, rather than inside, the revision."""
+        """Return the seal object stored beside the revision."""
         return f"{self._revision_prefix(owner, workspace, revision)}.manifest.json"
 
     def _upload_exact(
@@ -486,7 +486,7 @@ class GcsProvider(ViperCloudProvider):
         sha256: SHA256,
         bytes: int,
     ) -> None:
-        """Copy one sealed source object without downloading its payload."""
+        """Copy a sealed source object through the provider's server-side operation."""
         source_files = {
             file.path: file
             for file in self._load_manifest(
@@ -1125,7 +1125,7 @@ class GcsProvider(ViperCloudProvider):
         ).files
 
     def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> None:
-        """Stream and hash one sealed GCS file without retaining a local copy."""
+        """Stream and hash a sealed GCS file with bounded memory."""
         if not isinstance(reference, GcsFileRef):
             raise TypeError("GcsProvider requires a GcsFileRef")
         owner, workspace, revision, path = (

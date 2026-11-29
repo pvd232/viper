@@ -1,4 +1,4 @@
-"""Launch child processes without calling ``fork()`` on macOS."""
+"""Launch macOS child processes through posix_spawn."""
 
 from __future__ import annotations
 
@@ -176,7 +176,7 @@ def __getattr__(name: str) -> Any:
 
 
 def _close_inherited_descriptors() -> None:
-    """Close inheritable descriptors not assigned to standard streams."""
+    """Close inheritable descriptors outside the standard stream set."""
     descriptor_root = Path("/dev/fd")
     if not descriptor_root.is_dir():
         return

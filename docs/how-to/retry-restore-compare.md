@@ -8,8 +8,9 @@ in one complete program.
 
 Run [the recovery example](../../examples/recovery.py) with
 `python -m examples.recovery`. It deliberately imposes a short worker deadline
-on its first attempt, then retries the same plan without that deadline, indexes
-the successful result, and reuses it in a new run. The scientific function is
+on its first attempt, then retries the same plan with the deadline removed, indexes
+the successful result, and uses verified reuse in a second experiment. The
+first study forces execution so an existing catalog candidate is skipped. The scientific function is
 unchanged across attempts.
 
 A retry creates another attempt of the saved plan. It preserves earlier
@@ -140,12 +141,11 @@ python -m examples.export_run
 The program trains once, calls `execution.export_run()` with the saved result
 path and explicit source trust, then calls `execution.verify_run_bundle()` with
 the returned `bundle_path` and `manifest_sha256`. Verification uses the exported
-files rather than the original workspace or immutable store. Neither operation
-executes the training stage again. Preserve the manifest digest separately when
+files as its source of evidence. Both operations reuse the saved training outputs. Preserve the manifest digest separately when
 transferring a bundle so the recipient can check the expected identity.
 
 The export result exposes `bundle_path`, `manifest_path`, `manifest_sha256`,
-`file_count`, and `total_bytes`; it is not a `RunExecutionResult` and has no `.path` property.
+`file_count`, and `total_bytes`. Use `bundle_path` to locate the exported directory.
 
 ## Resume training from a checkpoint
 
@@ -233,7 +233,10 @@ with TemporaryDirectory() as directory:
 
 Within a VIPER stage, write the checkpoint to `context.outputs["model"]` and
 `context.outputs["resume_state"]`; a resumed stage reads the corresponding
-`context.inputs` paths. Pass `context.numpy_generators` to capture and restore
+`context.inputs` file values. For PyTorch weights, open the file value and pass
+the binary stream to `torch.load(..., weights_only=True)`. For saved VIPER resume
+state, use its trusted loader when restoring the checkpoint. Pass
+`context.numpy_generators` to capture and restore
 when the plan declares named NumPy generators. Construct the matching model,
 optimizer, and loader before restoring, and restore before creating the next
 loader iterator. This example uses PyTorch state dictionaries; the introductory

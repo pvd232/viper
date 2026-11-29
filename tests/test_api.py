@@ -14,6 +14,7 @@ import pytest
 from mcp import types
 from pydantic import TypeAdapter, ValidationError
 
+from viper import _subprocess as subprocess
 from viper import api
 from viper.api import (
     HANDLER_REGISTRY,
@@ -618,8 +619,10 @@ def test_run_many_result_matches_python_api_and_cli(
         max_concurrency: int,
         timeout_seconds: float | None,
         stop_on_failure: bool,
+        trusted_source_repositories: frozenset[str],
     ) -> ExperimentExecutionResult:
         """Record normalized batch arguments and return one result."""
+        assert trusted_source_repositories == frozenset()
         calls.append(
             (
                 repository_root,
@@ -689,8 +692,11 @@ def test_catalog_result_matches_python_api_and_cli(
     class FakeCatalog:
         """Record refresh inputs and return the fixed catalog result."""
 
-        def refresh(self, *, runs: tuple[object, ...]) -> CatalogRefreshResult:
+        def refresh(
+            self, *, runs: tuple[object, ...], benchmarks: tuple[object, ...]
+        ) -> CatalogRefreshResult:
             """Return the fixed result after recording one source tuple."""
+            assert benchmarks == ()
             calls.append(tuple(Path(str(item)) for item in runs))
             return expected
 
@@ -742,6 +748,8 @@ def test_mcp_advertises_installed_distribution_version(
     tmp_path: Path, access: str
 ) -> None:
     """Advertise the installed package version in either startup mode."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     server = build_server(tmp_path, cast(Any, access))
     assert server.version == version("viper-provenance")
 
@@ -776,7 +784,12 @@ def test_run_api_uses_verified_execution_identity(
     )
 
     def execute(
-        root: Path, path: Path, *, timeout_seconds: float | None, retry: bool
+        root: Path,
+        path: Path,
+        *,
+        timeout_seconds: float | None,
+        retry: bool,
+        trusted_source_repositories: frozenset[str],
     ) -> Any:
         """Simulate the execution owner's verified nonserialized handoff."""
         assert (root, path, timeout_seconds, retry) == (
@@ -785,6 +798,7 @@ def test_run_api_uses_verified_execution_identity(
             4.0,
             operation == "retry",
         )
+        assert trusted_source_repositories == frozenset()
         if delete_plan:
             plan.unlink()
         else:
@@ -864,6 +878,52 @@ def test_run_api_preserves_failure_envelopes(
     assert raised.value.__cause__ is error
     assert raised.value.failure == expected
     assert dispatch(operation, payload) == expected
+
+
+def test_api_failed_run_retains_durable_recovery_handles(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Expose the failed attempt's actual paths and reference through dispatch."""
+    journal = tmp_path / "journal.jsonl"
+    DurableJournal(journal).append(
+        "allocated", "allocated", recorded_at=datetime.now(UTC)
+    )
+    reference = RunResultRef(
+        sha256="a" * 64,
+        bytes=1,
+        stored_at=LocalFileRef(
+            workspace=tmp_path, commit="b" * 64, path="resolved.yaml"
+        ),
+    )
+    attempt = SimpleNamespace(
+        attempt_id=2,
+        status="failed",
+        failure=SimpleNamespace(code="execution_failed", stage_id="train"),
+    )
+    result = RunExecutionResult.model_construct(
+        latest_attempt=attempt,
+        path=tmp_path / "resolved.yaml",
+        journal_path=journal,
+        reference=reference,
+        publication_path=None,
+    )
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        """Retain the failed run emitted by the executor."""
+        raise RunError("private error", result=result)
+
+    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "execute_run", fail)
+    failed = dispatch("run", {"root": tmp_path, "run_spec": tmp_path / "spec.yaml"})
+    assert isinstance(failed, ViperFailure)
+    assert failed.details["journal"] == str(journal)
+    assert failed.details["attempt_id"] == 2
+    assert failed.details["reference"] == reference.model_dump(mode="json")
+    assert failed.details["stage_id"] == "train"
+    observed = dispatch("status", {"path": failed.details["journal"]})
+    assert isinstance(observed, api.StatusSuccess)
+    assert observed.state == "allocated"
 
 
 def test_python_entrypoint_parses_checked_stage_bytes(

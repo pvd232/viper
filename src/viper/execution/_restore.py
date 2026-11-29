@@ -148,7 +148,7 @@ def resolve_run_reference(
     """Resolve a local path or cloud URI to an immutable terminal-run reference.
 
     The returned reference can connect artifacts from an existing run to a new
-    run plan without calling a private restoration helper.
+    run plan through the public restoration boundary.
     """
     root = root.resolve(strict=True)
     if isinstance(selected, RunResultRef):

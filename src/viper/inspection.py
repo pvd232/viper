@@ -1,4 +1,4 @@
-"""Inspect and compare frozen VIPER plans without executing them."""
+"""Inspect and compare frozen VIPER plan records."""
 
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ _MISSING = object()
 def _load_plan(
     repository_root: Path, run_spec_path: Path
 ) -> tuple[RunPlan, dict[str, Any]]:
-    """Load one RunPlan and the exact stage specifications it identifies."""
+    """Load a RunPlan and the exact stage applications it identifies."""
     run_raw = run_spec_path.read_bytes()
     run = RunPlan.model_validate(parse_yaml_bytes(run_raw))
     stages: dict[str, Any] = {}

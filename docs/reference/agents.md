@@ -47,8 +47,8 @@ own settings. `viper mcp --root ... --access read` is an equivalent launcher.
 
 After completing the CPU quickstart, run this program from that experiment
 workspace with the server's environment active. It starts a read-only server,
-discovers its tools and live schema, then queries the saved runs. It supplies no
-client-side `root` request field and executes no experiment:
+discovers its tools and live schema, then queries saved runs. The server startup
+arguments establish the workspace; the client supplies the tool query:
 
 ```python
 import sys
@@ -89,7 +89,8 @@ if __name__ == "__main__":
     anyio.run(main)
 ```
 
-The count depends on the workspace catalog. Continue pagination with the same
+The count depends on the workspace catalog. An absent catalog returns a
+structured missing-catalog error; populate it through an approved refresh. Continue pagination with the same
 filters and the returned cursor as described below. The client and server run
 from the same verified interpreter; external agent clients use its absolute
 path in their configuration.
@@ -123,13 +124,14 @@ contains contributor instructions for modifying VIPER itself.
 Successful execution registers its verified result in the workspace catalog.
 When its experiment contains `JOURNAL.md`, default-on capture also indexes the
 original prose and its pinned learned vectors. Use `publish_run_journal` in
-execute mode to capture later edits without rerunning the experiment; see
+execute mode to capture later edits from the saved run; see
 [journal JSON requests and exact-source behavior](../how-to/journals.md).
 Search tools query that index. To index older or imported runs, rebuild a deleted
 catalog, or recover from a registration warning, the user can follow the
 [inspection tutorial](../tutorials/inspect-results.md) or grant execute access
-for `catalog_refresh`. Refresh replaces the index's contents, so include every
-run that should remain searchable. Registration supplies candidates;
+for `catalog_refresh`. Refresh rebuilds the index from supplied run paths, optional benchmark paths,
+and published knowledge records. Include every run and benchmark that should
+remain searchable. Registration supplies candidates;
 [verified reuse](../how-to/stages.md#reuse-a-verified-stage-result) is the default
 for workspace stages. Set `reuse="never"` to force fresh computation in a new run.
 
@@ -139,7 +141,9 @@ Call `search_runs` with:
 {"query": {"statuses": ["succeeded"], "limit": 10}}
 ```
 
-Read the returned `page.items`. Use each item's `run` reference to identify its saved
+Results are ordered by completion time and run ID, oldest first. Follow every
+page to find the latest matching indexed run. Restart pagination when the
+catalog changes. Read the returned `page.items`. Use each item's `run` reference to identify its saved
 run. Local references contain the record's path under `stored_at.path`.
 Call `verify_run` with that path and the source repository URLs the user has
 approved through `trusted_source_repositories`. Verification can import artifact
@@ -147,7 +151,9 @@ loaders from those repositories. A catalog entry alone supplies neither approval
 nor proof that its executable source is safe.
 
 For a selected run ID, call `search_measurements` with `query.run_ids` containing
-that ID. A page contains `items` and `next_cursor`. Request the next page using
+that ID. A reused stage retains its producer's original measurement references;
+follow its lineage when the selected run has reused stages. A page contains
+`items` and `next_cursor`. Request the next page using
 the same filters and `query.cursor=next_cursor`. Stop when `next_cursor` is null.
 Use `lineage` for producer and reuse relationships; use `compare_runs` with
 `left_path` and `right_path` for differences between saved run records.
@@ -181,8 +187,43 @@ commit the saved plan files, then use `run` with that path in `run_spec`.
 Path-based execution reads those plan files from the workspace's Git commit.
 Check `preflight.ready` when inspecting a saved
 plan before execution. A completed `run_many` request can contain failed or
-skipped entries; inspect every entry's status. A retry preserves the saved plan;
-changes to source, inputs, or settings require a new plan.
+skipped entries; inspect every entry's status. A retry preserves the saved plan; changes to source, inputs, or settings require
+a new plan. Pass additional approved repository URLs in
+`trusted_source_repositories` when preflight, run, retry, batch execution or
+benchmark confirmation needs external producer code.
+
+### Observe and recover execution
+
+Run, retry and benchmark requests return after their synchronous execution.
+If a client disconnects or times out, the execution outcome is uncertain. Use
+a separate read connection to inspect the original run ID or journal path
+before submitting further work.
+
+```json
+{"run_id": "<RUN_ID>"}
+```
+
+Send that request to `status`. Its path identifies the latest attempt journal,
+and its terminal flag describes the last durable state. Confirm process
+liveness separately before retrying an interrupted run. Failed run responses
+include the existing journal, attempt ID, terminal record and immutable reference
+when execution saved them. Inspect these details before recovering.
+
+For a non-null `publication_path`, call `publication_status` with
+`{"operation_path": "<PUBLICATION_PATH>"}`. This passive observer reports
+pending, failed or complete and the completed and total upload jobs. A failed
+publication can be recovered with `retry_publication` in execute mode after
+resolving the cause. Both operations refer to the existing publication; retain
+its local source files until verification completes.
+
+### Inspect a benchmark
+
+Use `execute_benchmark` with a saved candidate and its frozen benchmark
+specification. Inspect `result.status` for the scientific outcome, then retain
+`result_path`. Successful verification of a completed comparison indexes its
+result for `search_benchmarks`. Call `verify_benchmark` with the result path and
+approved source URLs. Use the returned benchmark status and metric evidence
+to judge the criteria.
 
 ## Read tool results and errors
 
@@ -208,7 +249,8 @@ With a catalog present, `viper://catalog/head` reports its current digest and
 accepted source count. It changes when the catalog is rebuilt.
 
 The `run`, `benchmark`, and `evidence` resource templates use `{source_key}`.
-Copy URIs from `resources/list`: the key identifies the catalog source and
+Follow `nextCursor` in `resources/list` for further bounded pages. Copy URIs from
+the returned resources: the key identifies the catalog source and
 is distinct from the underlying file digest. Reading one returns its immutable
 reference as JSON. These resources expose references; search tools return the
 indexed artifact and measurement rows. Re-list resources after a catalog refresh.

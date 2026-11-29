@@ -142,7 +142,7 @@ class _ProofWalk(Generic[_Key, _Proof]):
         *,
         cycle_key: Hashable | None = None,
     ) -> _Proof:
-        """Evaluate one proof once; never cache an incomplete or failed proof."""
+        """Evaluate each proof once and cache successful complete results."""
         identity = key if cycle_key is None else cycle_key
         if identity in self.active:
             raise VerificationError(self.cycle_error)
@@ -826,7 +826,7 @@ def verify_stage_reuse(
 def _merge_stage_inputs(
     *groups: Mapping[StageId, Mapping[InputName, VerifiedInput]],
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
-    """Combine independently verified input kinds without overwriting a name."""
+    """Combine independently verified input kinds and reject name collisions."""
     merged: dict[StageId, dict[InputName, VerifiedInput]] = {}
     for group in groups:
         for stage_id, inputs in group.items():
@@ -971,7 +971,7 @@ class _VerifiedProducerCache(Protocol):
         policy: VerificationPolicy,
         producer: VerifiedProducerRun,
     ) -> None:
-        """Retain producer evidence without artifact payload bytes."""
+        """Retain producer metadata separately from artifact payload bytes."""
         ...
 
 
@@ -989,7 +989,7 @@ def verify_pointer_producer(
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
 ) -> VerifiedProducerRun:
-    """Verify one producer structure without restoring unrelated payloads."""
+    """Verify the selected producer's immutable execution structure."""
     return VerificationSession(policy, RecordResolver(fetcher)).verify_producer(pointer)
 
 
@@ -1193,7 +1193,7 @@ def _select_artifact_occurrence(
     binding: ResolvedProducerInputRef | None = None,
     expected_data_role: DataRole | None = None,
 ) -> tuple[RunAttempt, StageResultRef, StageResult, OutputSpec, ResolvedArtifact]:
-    """Select the exact occurrence without loading payload or benchmark evidence."""
+    """Select the exact producing occurrence from its structural evidence."""
     expected_run_path = f"{run_root(verified_run.plan.run)}/resolved.yaml"
     if pointer.run.stored_at.path != expected_run_path:
         raise VerificationError(
@@ -1255,7 +1255,7 @@ def select_artifact_in_run(
     expected_data_role: DataRole | None = None,
     session: VerificationSession | None = None,
 ) -> tuple[RunAttempt, StageResultRef, StageResult, OutputSpec, ResolvedArtifact]:
-    """Check the producer and benchmark selection without reading artifact payloads."""
+    """Check producer and benchmark selection before opening the artifact."""
     selected = _select_artifact_occurrence(
         pointer, verified_run, binding=binding, expected_data_role=expected_data_role
     )
@@ -1662,7 +1662,7 @@ def verify_benchmark_evidence(
     The caller binds result.run to verified_run and uses the same policy and
     fetcher for both prior checks. Optional confirmation stages must belong to
     the supplied attempt. Independently supplied results enter through
-    verify_benchmark_result(), which never accepts preverified records.
+    verify_benchmark_result(), which begins a fresh verification session.
     """
     if session is None:
         session = VerificationSession(policy, RecordResolver(fetcher))

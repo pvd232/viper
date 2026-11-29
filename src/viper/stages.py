@@ -334,7 +334,7 @@ class EmbedApplication(ComputationApplication):
 
 
 class DiagnosticApplication(ComputationApplication):
-    """Request a diagnostic stage whose outputs cannot feed downstream stages."""
+    """Request a diagnostic stage with terminal outputs."""
 
     kind: Literal["diagnostic"] = "diagnostic"  # pyright: ignore[reportIncompatibleVariableOverride]
     config: DiagnosticConfig
@@ -565,7 +565,7 @@ class ComputationResult(StageResult):
 
     @model_validator(mode="after")
     def validate_closure_coverage(self) -> ComputationResult:
-        """Check coverage of a supplied closure without reading its application."""
+        """Check the supplied closure's recorded input coverage."""
         if self.download_source_closure is not None and set(
             self.download_source_closure.roots
         ) != set(self.inputs):

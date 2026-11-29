@@ -1,4 +1,4 @@
-"""Drain durable original-file uploads without blocking experiment execution."""
+"""Drain durable original-file uploads in the publication worker."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ _ATTEMPTS = 3
 
 
 def _owner_alive(path: Path) -> bool:
-    """Use the operating system's workflow lock rather than guessing from a PID."""
+    """Use the operating system's workflow lock to establish live ownership."""
     descriptor = os.open(
         path.parent / "owner.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
     )

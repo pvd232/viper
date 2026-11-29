@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import tempfile
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ from ..benchmark import (
     BenchmarkResult,
     BenchmarkSpec,
 )
+from ..catalog import Catalog, CatalogBenchmarkSource
 from ..evidence import VerificationPolicy
 from ..references import (
     GitFileRef,
@@ -50,7 +52,7 @@ from .results import BenchmarkExecutionResult
 
 
 def _write_new(path: Path, raw: bytes) -> None:
-    """Atomically create one benchmark result without replacing prior evidence."""
+    """Atomically create a benchmark result and preserve existing evidence."""
     if path.exists():
         raise BenchmarkExecutionError("benchmark result already exists")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -99,6 +101,7 @@ def benchmark(
     benchmark_spec_path: Path,
     *,
     timeout_seconds: float | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
     _session: PublicationSession | None = None,
 ) -> BenchmarkExecutionResult:
     """Execute, assemble, verify, and publish one benchmark confirmation."""
@@ -123,7 +126,9 @@ def benchmark(
         )
         fetcher.source_repository = source_repository
         policy = VerificationPolicy(
-            trusted_source_repositories=frozenset({source_repository})
+            trusted_source_repositories=(
+                frozenset({source_repository}) | trusted_source_repositories
+            )
         )
         verification = VerificationSession(policy, RecordResolver(fetcher))
         verified_candidate = verification.verify_run(candidate)
@@ -167,6 +172,7 @@ def benchmark(
             plan=candidate.spec,
             _session=publication,
             timeout_seconds=timeout_seconds,
+            trusted_source_repositories=trusted_source_repositories,
         )
         confirmation = confirmation_result.attempt
         confirmation_stages = verify_attempt_stages(
@@ -245,7 +251,7 @@ def benchmark(
         )
         if read_resolved_file(result.run, fetcher=fetcher) != candidate_raw:
             raise BenchmarkExecutionError("published candidate bytes differ")
-        verify_benchmark_evidence(
+        verified_benchmark = verify_benchmark_evidence(
             result,
             verified_candidate,
             policy=policy,
@@ -264,13 +270,23 @@ def benchmark(
             {result_relative_path: result_raw},
         )[result_relative_path]
         publication.note_result(result.status != "failed")
+        reference = ResolvedBenchmarkResultRef(
+            sha256=result_reference.sha256,
+            bytes=result_reference.bytes,
+            stored_at=result_reference.stored_at,
+        )
+        try:
+            Catalog(root).register_benchmark(
+                CatalogBenchmarkSource(reference=reference, verified=verified_benchmark)
+            )
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Benchmark catalog registration failed: %s. Preserve its result path.",
+                exc,
+            )
         return BenchmarkExecutionResult(
             publication_path=publication.operation_path,
             record=result,
-            reference=ResolvedBenchmarkResultRef(
-                sha256=result_reference.sha256,
-                bytes=result_reference.bytes,
-                stored_at=result_reference.stored_at,
-            ),
+            reference=reference,
             path=result_path,
         )

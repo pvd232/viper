@@ -36,8 +36,8 @@ Stage results use schema version 4. They are validated independently of their
 applications; full verification joins the application reference to the already
 verified run plan, then checks the declared output and input contracts. Restore
 checks the referenced application against the frozen plan before materializing
-artifact bytes. No compatibility reader for the superseded embedded-specification
-format or the version-3 split producer bindings is retained.
+artifact bytes. Use the producing release for historical embedded specifications
+and version-3 split producer bindings.
 
 ## Input references
 
@@ -50,11 +50,11 @@ format or the version-3 split producer bindings is retained.
 Once resolved, both planned producer inputs become a
 [`ResolvedProducerInputRef`](../../src/viper/inputs.py). Its `producer`
 identifies the exact immutable stage-result receipt and snapshot, and `name`
-selects the output in that result. A prior-run binding additionally retains
-the exact resolved pointer; a same-run binding has no pointer. The verifier
-joins the binding to the earlier completed stage or to the verified pointer's
-selected run, attempt, stage, and artifact. Equal artifact bytes alone cannot
-substitute for the producer receipt. Captured local files remain
+selects the output in that result. A prior-run binding also retains the exact
+resolved pointer; a same-run binding uses its completed producer receipt.
+The verifier joins the binding to the earlier completed stage or to the verified
+pointer's selected run, attempt, stage, and artifact. Equal bytes establish
+content identity; producer identity requires the exact receipt. Captured local files remain
 `ResolvedExternalInputRef` records. Parsing neither retrieves the producer
 nor hydrates its application.
 
@@ -66,8 +66,8 @@ stage, `verify_download_source_closure()` follows same-run `FutureInputRef` prod
 prior-run `StoredInputRef` producers, and exact stage-reuse sources. It rejects
 `ExternalInputRef` leaves and accepts the stage only when every terminal leaf is a
 `DownloadResult` receipt whose request, body reference, and artifact reference
-agree. The walk reads only the selected receipt branch; it does not read artifact bodies,
-other attempts, or unrelated stages. The retained `DownloadSourceClosureReceipt` records
+agree. The walk reads the selected receipt branch. Payload and unrelated-stage
+verification belong to their own checks. The retained `DownloadSourceClosureReceipt` records
 every visited node and edge plus the Download roots for each direct consumer input.
 Terminal run verification repeats the receipt walk and rejects a substituted receipt.
 
@@ -77,10 +77,9 @@ A source reference such as `GitFileRef` selects a repository, revision, and path
 resolved file reference adds the byte count and SHA-256 digest, which VIPER checks when
 retrieving the file. A local storage reference identifies its producer workspace,
 store directory, content-derived revision, and path. This lets another local
-workspace retrieve the referenced bytes without confusing the producer store with its
-own. Git and Hugging Face references use repository commits. GCS references
+workspace locate the correct producer store and retrieve the referenced bytes. Git and Hugging Face references use repository commits. GCS references
 include the bucket and prefix; provider-neutral legacy cloud addresses are
-rejected instead of resolving them through ambient workspace configuration. See
+rejected. Each GCS address carries its own storage identity. See
 [`viper.references`](../../src/viper/references.py).
 
 ## Automatic reuse discovery
@@ -97,12 +96,13 @@ in a new run. An explicit `reuse="never"` forces computation in that run.
 Lookup uses the complete version-4 `StageReuseKey`, and the verifier checks the
 selected source again before publishing a reuse receipt. Bound computation
 identity includes the verified lockfile, code, configuration, scientific
-inputs (content and exact bundle membership), requirements and metric definitions; stage, run and attempt identifiers
-are not computational arguments. The stage-scoped lookup and reuse receipt
+inputs (content and exact bundle membership), requirements and metric definitions.
+Stage, run and attempt identifiers belong to execution evidence. The stage-scoped lookup and reuse receipt
 preserve the producing occurrence. Reused completion requires its target
-lockfile reference, which must agree with the plan and verified bytes. Version-1 through version-3
-reuse keys and version-2 invocation context bindings are no longer accepted. Scientific readers receive immutable file objects, with physical materialization kept internal. Benchmark confirmation still invokes
-stages independently.
+lockfile reference, which must agree with the plan and verified bytes. Earlier reuse
+keys and invocation context versions require their producing releases. Scientific
+readers receive immutable file objects; VIPER manages their physical storage.
+Benchmark confirmation invokes stages independently.
 
 The catalog is a derived index. A registration failure emits a warning and
 preserves the successful run. `catalog_refresh` can index that saved result or
@@ -153,8 +153,7 @@ gs://<bucket>/<prefix>/<owner>/<workspace>/<content-revision>/<workspace-relativ
 gs://<bucket>/<prefix>/<owner>/<workspace>/<content-revision>.manifest.json
 ```
 
-Everything after `<content-revision>/` is the exact workspace-relative path. VIPER does
-not rename an artifact to `datasets/`, `models/`, or another cloud-only category. The
+Everything after `<content-revision>/` preserves the exact workspace-relative path. The
 manifest is the revision's seal: readers list and restore only paths named by that
 manifest, then verify the restored byte count and SHA-256 digest.
 
@@ -164,32 +163,33 @@ Immutable references identify exact bytes and snapshot membership. The registry 
 complete inventory, current local bindings and retention preferences separately.
 A reference's embedded workspace is its original address; the current workspace's
 registered bindings and verified cloud copies take precedence after relocation.
-Serialized `<commit>/<path>` addressing does not require a physical payload at that
-location. Original files and equal-content store payloads can satisfy the same identity.
+Serialized `<commit>/<path>` addressing identifies an original member independently
+of its current physical location. Original files and equal-content store payloads can satisfy the same identity.
 
 Native cloud publication is durably queued before acceptance. Cloud completion is
-separate from local scientific success; the original references and records do not
-change when publication completes. Final portable receipts cover the closed collection
+separate from local scientific success. The original references and records
+remain unchanged when publication completes. Final portable receipts cover the closed collection
 at every required destination. Existing explicit cloud-return APIs still verify before
 returning. Older direct-cloud terminal references may retain `resolved.ref.yaml`.
 
 With `storage.offload = true`, successful outer workflow completion requests cleanup.
 The worker requires verified backing, complete required publication, unanimous current
 retention permission, finished readers and the exact owned physical copy. It rechecks
-permission under reader exclusion and a short registry transaction. There is no network
-transfer or full file hash under that final transaction. Shared-reader protection covers
+permission under reader exclusion and a short registry transaction. Network
+transfer and full-file hashing occur outside the final transaction. Shared-reader protection covers
 admitted later actions and queued inputs, including gaps between child calls.
 
 Cleanup preserves inventory, preferences, references and recovery records. It removes
 only selected owned payloads; unknown files and external outputs remain protected.
 Explicit keep saves its preference before restoring complete bundle availability.
 Download and upload failures retain the recoverable local sources. Later cleanup reuses
-verified proof rather than uploading or verifying all remote bytes again.
+the existing verified proof.
 
 The shared resolver prefers resident verified originals and payloads. Restores verify
 size and SHA-256 in a temporary file before atomic installation. Full snapshot import
 verifies and materializes its supplied copies into the current store. Individually
-verified file proofs certify only those files, never an unexamined bundle.
+verified file proofs certify the selected files; a bundle requires full membership
+verification.
 
 The legacy `retention.evict_cloud_backed_run_files()` API applies the same deletion
 decision to older cloud-terminal runs. Native stable-local references use their

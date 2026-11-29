@@ -115,7 +115,7 @@ class FileObject:
     """Expose an immutable file value through a scoped, read-only stream.
 
     Its identity excludes the producing occurrence and storage address.
-    The runtime supplies the opener; constructing a value does not read it.
+    The runtime supplies an opener that resolves the payload on access.
     """
 
     identity: FileIdentity
@@ -124,7 +124,7 @@ class FileObject:
     )
 
     def open(self) -> AbstractContextManager[BinaryIO]:
-        """Access the verified bytes without exposing their filesystem address."""
+        """Access verified bytes through a scoped read-only stream."""
         return self._opener()
 
     def read_bytes(self) -> bytes:
@@ -133,13 +133,13 @@ class FileObject:
             return stream.read()
 
     def read_text(self, encoding: str = "utf-8") -> str:
-        """Decode the complete value without exposing its original filename."""
+        """Decode the entire verified file value as text."""
         return self.read_bytes().decode(encoding)
 
 
 @contextmanager
 def open_file(path: Path) -> Iterator[BinaryIO]:
-    """Open an already checked local file without exposing its pathname."""
+    """Open a checked local file as a read-only descriptor stream."""
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         stream = os.fdopen(descriptor, "rb")
@@ -160,7 +160,7 @@ def artifact_value(
     members: Mapping[RelPath | None, _File],
     opener: Callable[[_File], AbstractContextManager[BinaryIO]],
 ) -> ArtifactObject:
-    """Build one read-only scientific value without resolving its payload."""
+    """Build a read-only value whose opener resolves its payload on demand."""
     values = {
         name: FileObject(
             FileIdentity(sha256=file.sha256, bytes=file.bytes), partial(opener, file)

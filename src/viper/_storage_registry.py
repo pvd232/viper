@@ -169,7 +169,7 @@ class StorageRegistry:
     """Track snapshot contents and known local file paths in one database."""
 
     def __init__(self, repository_root: Path, store: RelPath = ".viper/store") -> None:
-        """Choose the database path without creating the database or files."""
+        """Select the database path before initialization."""
         self.repository_root = repository_root.resolve(strict=True)
         self.store = store
         self._synchronized_directories: set[Path] = set()
@@ -522,7 +522,7 @@ class StorageRegistry:
         return key
 
     def retire_materialization(self, expected: LocalSource) -> bool:
-        """Mark the file record unusable without deleting the file."""
+        """Retire the file binding and retain the physical file."""
         with self._transaction(write=True) as cnx:
             changed = cnx.execute(
                 "UPDATE local_bindings SET retired = 1 WHERE path = ? "
@@ -629,8 +629,8 @@ class StorageRegistry:
         """Index an immutable proof of a verified, unchanged cloud copy.
 
         The publisher or verified receipt importer must establish cloud verification
-        before calling this method. The registry keeps only the proof's address and
-        hash, so it cannot become a second authority for publication status.
+        before indexing the proof. The registry stores the proof's address and hash;
+        the publication receipt remains authoritative for publication status.
         """
         validate_snapshot_copy(copy)
         if copy.published is None:
@@ -772,8 +772,8 @@ class StorageRegistry:
     def register_verified_file(self, reference: ResolvedFileRef) -> None:
         """Remember a cloud file after its downloaded bytes pass verification.
 
-        This proves availability of this file only. It does not claim that any
-        other member of the cloud snapshot was downloaded or verified.
+        The proof establishes availability for the selected file only. Verify the
+        other snapshot members separately.
         """
         if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
             raise StorageRegistryError(

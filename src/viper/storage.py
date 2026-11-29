@@ -347,7 +347,7 @@ class LocalArtifactStore:
     def adopt_verified_reference(
         self, reference: ResolvedFileRef, source_path: Path
     ) -> Path:
-        """Keep a verified foreign file here without changing its reference."""
+        """Adopt a verified foreign file while retaining its original reference."""
         self.hold(reference)
         location = reference.stored_at
         if isinstance(location, GitFileRef):
@@ -811,7 +811,7 @@ class LocalArtifactStore:
         *,
         error_type: type[Exception] = StorageConfigurationError,
     ) -> PublicationTarget | None:
-        """Select ordinary read credentials without falling back across identities."""
+        """Select ordinary read credentials for the requested identity."""
         session = current_session()
         targets = self.targets or (() if session is None else session.targets)
         repository = ViperCloud._repository_for(location)
@@ -954,7 +954,7 @@ def workflow(
     session: PublicationSession | None = None,
     targets: tuple[PublicationTarget, ...] | None = None,
 ) -> Generator[PublicationSession, None, None]:
-    """Keep related work together and queue publication without waiting for uploads."""
+    """Keep related work together and queue publication asynchronously."""
     root = repository_root.resolve(strict=True)
     owner = session or current_session()
     if targets is not None and owner is not None and targets != owner.targets:
@@ -1022,7 +1022,7 @@ def publication_status(
 
 
 def retry_publication(operation_path: Path) -> None:
-    """Retry failed uploads from saved work without rerunning the experiment."""
+    """Retry failed uploads using saved publication work."""
     _retry_publication(operation_path)
 
 
@@ -1073,8 +1073,8 @@ def import_publication_copies(
 
     Verify the full inventory and bytes before registering a new backing proof;
     keep downloaded files in the shared cache and reuse identical verified proofs.
-    Optional transfer hooks enforce a dedicated budget. Importing does not
-    complete a workflow.
+    Optional transfer hooks enforce a dedicated budget. Workflow completion
+    remains a separate operation.
     """
     root = repository_root.resolve(strict=True)
     normalized = tuple(

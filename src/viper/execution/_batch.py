@@ -61,6 +61,7 @@ def run_many(
     max_concurrency: int = 1,
     timeout_seconds: float | None = None,
     stop_on_failure: bool = False,
+    trusted_source_repositories: frozenset[str] = frozenset(),
     _session: PublicationSession | None = None,
 ) -> ExperimentExecutionResult:
     """Execute frozen plans with bounded concurrency and stable result order."""
@@ -78,7 +79,9 @@ def run_many(
         inputs: list[tuple[Path, RunPlan, RunPlanRef | None]] = []
         for item in run_spec_paths:
             if isinstance(item, RunPlanDraft):
-                frozen = freeze_run_plan(root, item)
+                frozen = freeze_run_plan(
+                    root, item, trusted_source_repositories=trusted_source_repositories
+                )
                 inputs.append(
                     (
                         root / frozen.reference.stored_at.path,
@@ -90,7 +93,9 @@ def run_many(
                 path, spec = _load_run_spec(root, item)
                 inputs.append((path, spec, None))
         for _, spec, _ in inputs:
-            enroll_plan_inputs(root, spec)
+            enroll_plan_inputs(
+                root, spec, trusted_source_repositories=trusted_source_repositories
+            )
         outcomes: list[ExperimentRunResult | None] = [None] * len(inputs)
         next_index = 0
         stop = False
@@ -112,6 +117,7 @@ def run_many(
                             plan=plan,
                             _session=publication,
                             timeout_seconds=timeout_seconds,
+                            trusted_source_repositories=trusted_source_repositories,
                         )
                     ] = next_index
                     next_index += 1

@@ -20,14 +20,27 @@ validated `BuildConfig` as `context.config`.
 | Attribute | Value supplied to the stage |
 | --- | --- |
 | `config` | Validated settings from `stage(config=...)`, using the config class named in the decorator. |
-| `inputs` | Mapping from the names in `stage(inputs=...)` to local `Path` objects for those files. It is empty for a source-and-config stage with no input artifacts. Read declared input files through these paths. |
+| `inputs` | Read-only mapping from declared input names to `FileObject` values or mappings of bundle-member names to file objects. A source-and-config stage receives an empty mapping. |
 | `outputs` | Mapping from the names in the stage's output declaration to destination `Path` objects. VIPER creates the parent directories; your function writes the files. |
 | `metrics` | Mapping from each attached stage-recorded metric's `metric_id` to a `MetricHandle`. Call its `record()` method to compute and save a measurement. Metrics configured for recomputation run separately. |
 | `numpy_generators` | Mapping from generator names in the run's reproducibility settings to initialized NumPy generators. Use these generators for random sampling and checkpoint their state when saving training progress. |
 
-Run, attempt and stage identifiers belong to execution evidence, not the
-scientific context. Use declared config values when a setting must affect
-computation.
+Run, attempt and stage identifiers remain in execution evidence. Use declared
+config values when a setting must affect computation.
+
+For a single-file input named `dataset`, read through its file value:
+
+```text
+value = context.inputs["dataset"]
+assert isinstance(value, FileObject)
+with value.open() as stream:
+    dataset = stream.read()
+```
+
+Import `FileObject` from `viper.artifacts`. For a bundle input, select the
+relative member name from the mapping and open that file value. The resolver
+checks the bytes and supplies a seekable, read-only stream. Output sinks remain
+writable paths. The file value's `identity` holds its SHA-256 and byte count.
 
 The dictionary keys come from your declarations. In the build example below,
 an input named `source` supplies `context.inputs["source"]`, and
@@ -353,11 +366,12 @@ result is indexed. Existing specifications that record `reuse="never"` retain
 that policy. After saving a successful verified run, VIPER automatically
 adds its stages to the workspace catalog and retains earlier entries.
 A later run discovers an identical stage through that automatic registration.
-The v4 bound-computation digest describes the resolved scientific binding, not
-its stage name or storage address. The current catalog still requires a matching
-stage name for reuse so measurement ownership remains explicit. Single-file names and storage paths are not scientific arguments. Bundle-relative
-member names and content are. Historical v1–v3 keys require their producing release;
-they are not accepted as v4 reuse candidates.
+The v4 bound-computation digest identifies the scientific binding independently
+of the stage name and storage address. The catalog also requires a matching
+stage name for reuse so measurement ownership remains explicit. A single-file
+input contributes its byte count and SHA-256; a bundle contributes its exact
+relative member names and content identities. Earlier reuse keys require their
+producing release.
 Runs completed before automatic registration, imported runs, and a deleted
 catalog still need [a catalog refresh](catalog-knowledge-mcp.md#build-the-local-catalog).
 
@@ -371,12 +385,11 @@ It executes the CPU experiment twice with the default, then declares a training
 stage with `reuse="never"` and executes it. It reads reuse keys from lineage,
 verifies each result, restores each referenced model, and asserts that all three
 model files have identical bytes. Reused artifacts are available through the
-saved snapshot; do not assume another materialized copy exists under the new
-run's `artifacts` directory. Use `execution.restore()` with the returned reference.
+saved snapshot. Use `execution.restore()` with the returned reference when you
+need a separately materialized file.
 In a fresh workspace, the first and forced runs each execute training; the second
 run reuses it. An existing matching candidate can make the first run reuse too.
-These results demonstrate worker skipping and exact model parity, not a general
-timing claim. Use fresh run IDs when forcing another execution of a saved plan.
+These results demonstrate worker skipping and exact model parity for the example. Use fresh run IDs when forcing another execution of a saved plan.
 
 Reused stages remain searchable as run evidence. Registration retains an existing
 reuse target to avoid growing chains of reused runs. A successful retry can also
@@ -391,11 +404,11 @@ verify the source and materialize its outputs.
 VIPER looks for a candidate with matching stage, config, inputs, runtime,
 randomness, and metric identities. A matching candidate is verified and its
 artifacts are copied into the new run's snapshot; otherwise the stage executes.
-Input identities use the filenames supplied to the consuming stage. Verification
-uses the declared filename for stored files and the captured filename for local
-inputs; the original source remains in the input receipt. Retries reconstruct the
-same identity even when the original filename differs. This adds no user action
-or artifact read.
+Each input contributes its declared name, data role, and verified content.
+For a single file, changing its filename or storage location preserves the reuse
+identity. Bundles also contribute their exact relative member names. The input
+receipt separately records the original producer and exact selected references.
+VIPER derives these identities automatically from the verified binding.
 The new run records whether each stage executed or reused earlier work. A
 benchmark confirmation executes the candidate stages independently.
 

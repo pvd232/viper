@@ -18,14 +18,15 @@ and defaults, then pass an instance to `stage()`.
 
 This build stage keeps a configured number of CSV data rows and preserves the
 header. VIPER supplies the running function's `StageContext`: `config` contains
-`RowLimit`, `inputs` contains the declared input paths, and `outputs` contains
-the destinations to write. Save the code in an importable workspace module:
+`RowLimit`, `inputs` contains immutable input values, and `outputs` contains
+writable destination paths. Save the code in an importable workspace module:
 
 ```python
 from pathlib import Path
 
 from pydantic import Field
 
+from viper.artifacts import ArtifactObject, FileObject
 from viper.authoring import input, stage
 from viper.config import BuildConfig
 from viper.outputs import StageOutputs, output
@@ -36,8 +37,10 @@ class RowLimit(BuildConfig):
     rows: int = Field(default=2, ge=1)
 
 
-def load_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+def load_text(value: Path | ArtifactObject) -> str:
+    if isinstance(value, (Path, FileObject)):
+        return value.read_text(encoding="utf-8")
+    raise TypeError("expected a single-file artifact")
 
 
 @build(config=RowLimit)
@@ -96,7 +99,7 @@ functions are defined in [`viper.runtime`](../../src/viper/runtime.py).
 Scientific journal publication uses an independent post-run encoder process.
 Configure its default-on capture, attribution, and timeout under `[journals]`
 in `viper.toml`; see [journal configuration](../how-to/journals.md#opt-out-or-adjust-the-timeout).
-It does not change the experiment's reproducibility controls below.
+The experiment's reproducibility controls remain separate.
 
 `plan()` and `expand()` accept `reproducibility` with three choices:
 
@@ -137,7 +140,7 @@ Completed native outputs can remain at their original managed paths while upload
 `offload` controls automatic local retention; it is independent of the publication
 destination. Exact artifact overrides follow the current default or select keep/offload.
 The destination is recorded for each run and remains fixed during retries. A completed
-publication receipt supplies verified cloud locations without rewriting original refs. The supported destination types and configuration parser are in
+publication receipt supplies verified cloud locations and preserves original references. The supported destination types and configuration parser are in
 [`viper.storage`](../../src/viper/storage.py).
 
 ## Inspect a schema

@@ -5,14 +5,17 @@ from pathlib import Path
 
 from pydantic import Field
 
+from viper.artifacts import ArtifactObject, FileObject
 from viper.config import BuildConfig, EvalConfig, MetricConfig
 from viper.metrics import MetricContext, metric
 from viper.stages import StageContext, build, eval
 
 
-def load_text(path: Path) -> str:
-    """Read a saved dataset, split, or predictions file."""
-    return path.read_text(encoding="utf-8")
+def load_text(value: Path | ArtifactObject) -> str:
+    """Read a single-file artifact or the path supplied to its loader."""
+    if isinstance(value, (Path, FileObject)):
+        return value.read_text(encoding="utf-8")
+    raise TypeError("expected a single-file artifact")
 
 
 class RowLimit(BuildConfig):

@@ -219,7 +219,7 @@ def verify_run_bundle(
     trusted_source_repositories: frozenset[str],
     expected_manifest_sha256: SHA256 | None = None,
 ) -> RunExportResult:
-    """Verify one exported run bundle without its source workspace or store."""
+    """Verify an exported run bundle using its enclosed files."""
     return _verify_run_bundle(
         bundle_path,
         trusted_source_repositories=trusted_source_repositories,
@@ -250,7 +250,7 @@ def artifact_object(
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ArtifactObject:
-    """Bind one immutable artifact and access its files without public paths."""
+    """Bind an immutable artifact for scoped read-only access."""
     return _artifact_object(
         repository_root,
         reference,
@@ -269,7 +269,7 @@ def artifact_reference(
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ResolvedFileRef:
-    """Select an expected immutable file reference without materializing its payload."""
+    """Select the immutable file reference before accessing its payload."""
     return _artifact_reference(
         repository_root,
         reference,
@@ -370,6 +370,7 @@ def benchmark(
     benchmark_spec_path: Path,
     *,
     timeout_seconds: float | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> BenchmarkExecutionResult:
     """Execute an independent confirmation and compare it with a completed run.
 
@@ -382,6 +383,7 @@ def benchmark(
         resolved_run_path,
         benchmark_spec_path,
         timeout_seconds=timeout_seconds,
+        trusted_source_repositories=trusted_source_repositories,
     )
 
 
@@ -392,6 +394,7 @@ def run_many(
     max_concurrency: int = 1,
     timeout_seconds: float | None = None,
     stop_on_failure: bool = False,
+    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ExperimentExecutionResult:
     """Execute drafts or Git-committed plans and return outcomes in input order.
 
@@ -409,6 +412,7 @@ def run_many(
         max_concurrency=max_concurrency,
         timeout_seconds=timeout_seconds,
         stop_on_failure=stop_on_failure,
+        trusted_source_repositories=trusted_source_repositories,
     )
 
 

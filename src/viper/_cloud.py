@@ -242,7 +242,7 @@ def source_file(
     path: RelPath,
     source: PublicationSource,
 ) -> SnapshotFileRef:
-    """Hash one source without loading a path-backed payload into memory."""
+    """Hash a path-backed payload in bounded chunks."""
     resolved = resolve_publication_source(root, source)
     if isinstance(resolved, bytes):
         digest = hashlib.sha256(resolved).hexdigest()

@@ -12,7 +12,7 @@ Continue with [a pipeline of stages](tutorials/stages.md) or
 provide complete Python programs.
 
 [Measured knowledge and vector search](tutorials/knowledge-search.md) publishes
-actual measurements and retrieves their diagnostic vectors without dropping runs.
+actual measurements and retrieves their diagnostic vectors while retaining indexed runs.
 
 ## How-to guides
 

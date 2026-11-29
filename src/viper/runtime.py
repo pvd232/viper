@@ -260,7 +260,7 @@ def resolve_execution_policy(
     *,
     parallelism: ParallelismSpec | None = None,
 ) -> tuple[ExecutionPolicyRef, ReproducibilitySpec]:
-    """Return policy identity and validated settings without changing the runtime.
+    """Return policy identity and validated settings for later runtime application.
 
     Explicit settings select custom, even when their values equal a preset.
     Revalidate and copy those settings so caller-owned mappings remain separate.
@@ -538,7 +538,7 @@ class CPUContext(ProtocolModel):
 
 
 class CPUBackendContext(ProtocolModel):
-    """Records that PyTorch executed without a GPU backend."""
+    """Record CPU-only PyTorch execution."""
 
     kind: Literal["cpu"] = "cpu"
     device: Literal["cpu"] = "cpu"
@@ -786,7 +786,7 @@ def _startup_environment() -> dict[StartupVariable, str]:
 
 
 def diagnose_python_env() -> PythonEnvironmentDiagnosis:
-    """Inspect the active interpreter without accepting an ambiguous package set."""
+    """Report the active interpreter and any conflicting package versions."""
     installations: list[PythonDistributionObservation] = []
     for distribution in importlib.metadata.distributions():
         try:
@@ -1121,7 +1121,7 @@ def autocast_context(
     *,
     backend: Literal["cpu", "cuda"] | None = None,
 ) -> Any:
-    """Apply worker precision without caching weights across optimizer steps."""
+    """Apply worker precision with the autocast weight cache disabled."""
     precision = reproducibility.precision
     if not precision.autocast_enabled:
         # A disabled outer autocast still extends the lifetime of nested caches.

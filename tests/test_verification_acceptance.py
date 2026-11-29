@@ -3126,7 +3126,7 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
     stage_path.parent.mkdir(parents=True)
     stage_path.write_bytes(yaml_bytes(stage))
 
-    planned, expected_inputs = _planned_stage_context(
+    planned, binding = _planned_stage_context(
         tmp_path,
         run,
         "train",
@@ -3134,7 +3134,7 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
     )
 
     assert planned == stage
-    assert expected_inputs == {
+    assert binding.inputs == {
         "dataset": captured_input_path(
             run_id=run_id,
             attempt_id=3,
@@ -3174,7 +3174,7 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
     stored_stage_path.parent.mkdir(parents=True)
     stored_stage_path.write_bytes(yaml_bytes(stored_stage))
 
-    planned, expected_inputs = _planned_stage_context(
+    planned, binding = _planned_stage_context(
         tmp_path,
         stored_run,
         "train",
@@ -3182,7 +3182,7 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
     )
 
     assert planned == stored_stage
-    assert expected_inputs == {
+    assert binding.inputs == {
         "reference_predictions": stored_input_path(
             run_id=run_id,
             attempt_id=3,

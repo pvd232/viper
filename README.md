@@ -25,8 +25,12 @@ verified run evidence
 
 ## Install VIPER
 
+The published release is 0.3.0. The guides in this checkout describe the 0.4.0
+candidate. Install the candidate from its source checkout using the instructions
+below. After 0.4.0 is published, install its released package:
+
 ```bash
-python -m pip install 'viper-provenance==0.3.0'
+python -m pip install 'viper-provenance==0.4.0'
 ```
 
 ## Run the CPU quickstart
@@ -35,7 +39,7 @@ VIPER requires Python 3.11 or newer. Clone the repository, create an isolated
 environment, and run the CPU example:
 
 ```bash
-git clone https://github.com/pvd232/viper.git
+git clone --branch refactor/protocol-consolidation https://github.com/pvd232/viper.git
 cd viper
 python -m venv .venv
 source .venv/bin/activate
@@ -65,11 +69,10 @@ Attaching a metric to the stage makes it available by its `metric_id` through
 See [the context attributes](docs/how-to/stages.md#use-the-stage-context).
 
 Every metric function must accept a `MetricContext` as its first argument.
-VIPER supplies it with the metric's settings and file paths. The training
+VIPER supplies it with the metric's settings and immutable file values. The training
 function supplies predictions and targets through `.record()`. This MSE
 calculation needs only those numbers, so `_context` marks the required context
-argument as unused. Metrics that read saved predictions use the context to
-locate those files. The [metric guide](docs/how-to/metrics-and-benchmarks.md)
+argument as unused. Metrics that read saved predictions use the file values in the context. The [metric guide](docs/how-to/metrics-and-benchmarks.md)
 shows both approaches, with complete training and saved-prediction examples.
 
 ```python
@@ -81,6 +84,7 @@ import json
 from pathlib import Path
 
 from viper import execution
+from viper.artifacts import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
@@ -128,11 +132,11 @@ def mean_squared_error(
 @train(config=TrainConfig)
 def fit(context: StageContext[TrainConfig]) -> None:
     """Fit ``y = weight * x`` with gradient descent on the local CPU."""
+    dataset = context.inputs["dataset"]
+    assert isinstance(dataset, FileObject)
     rows = [
         tuple(float(value) for value in line.split(","))
-        for line in context.inputs["dataset"]
-        .read_text(encoding="utf-8")
-        .splitlines()[1:]
+        for line in dataset.read_text(encoding="utf-8").splitlines()[1:]
     ]
     targets = tuple(y for _, y in rows)
     weight = 0.0
@@ -299,8 +303,7 @@ environment and source history.
 
 Replace the generated stage templates with your model's implementation and commit
 the changes before authoring a plan. The generated checkpoint loader reconstructs
-saved state; it does not invent optimizer or RNG values. The commit identifies the
-exact source used by the run.
+the saved optimizer and RNG state. The commit identifies the exact source used by the run.
 
 ## Continue a workflow
 

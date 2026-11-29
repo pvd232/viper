@@ -123,7 +123,7 @@ def save_resume_state(
 
 
 def load_resume_state(path: Path) -> ResumeState:
-    """Load and validate a resume-state artifact without executing its contents."""
+    """Load and validate a resume-state artifact with the restricted weights loader."""
     with resume_state_load_context():
         loaded = torch.load(
             path,

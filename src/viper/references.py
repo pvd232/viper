@@ -284,7 +284,7 @@ class ResolvedArtifactPointerRef(ResolvedFileRef):
 
 
 class RunPlanRef(ResolvedFileRef):
-    """Identify the exact run specification governing one run."""
+    """Identify the exact frozen plan governing one run."""
 
     kind: Literal["run_spec"] = "run_spec"
 
@@ -386,7 +386,7 @@ def resolve_snapshot_file_ref(
     snapshot: StageResultSnapshotRef | GitSource,
     file: SnapshotFileRef,
 ) -> ResolvedFileRef:
-    """Address one snapshot member without reading or republishing its bytes."""
+    """Construct an address for one immutable snapshot member."""
     return ResolvedFileRef(
         sha256=file.sha256,
         bytes=file.bytes,

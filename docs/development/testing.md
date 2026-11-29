@@ -99,8 +99,8 @@ python -m pytest tests/test_run_execution.py -q
 `viper.test_impact.select_tests()` owns repository-neutral test selection. It
 combines dependency relationships, explicit observer links, and declarations
 recognized as tests. It returns the selected test references and every
-declaration that still needs fallback coverage. The function does not interpret
-repository paths, test frameworks, marker expressions, or commands.
+declaration that still needs fallback coverage. Repository-specific adapters
+interpret paths, frameworks, marker expressions, and commands.
 
 `tools/select_impacted_tests.py` adapts that engine to VIPER. It validates the
 version-3 `SourceGraph` emitted by VIPER's CodeQL analyzer and AST-location
@@ -116,8 +116,8 @@ when any changed declaration remains unresolved.
 The adapter starts from the changed `path:symbol` declarations and their direct
 dependents. The selection engine follows further dependents until each path
 reaches a pytest test. `tests/declaration_observers.toml` adds test relationships
-that source analysis cannot prove; these observers supplement rather than
-replace graph-reachable tests.
+that require explicit observer links. Selection includes both these links and
+graph-reachable tests.
 
 When neither source identifies a test for an affected declaration, the adapter
 widens selection to its owning domain. An unmapped path widens selection to
@@ -128,7 +128,7 @@ The analyzer boundary is inherited from source revision
 `4840ee9875b5382d547595b2bee62b8f16365611`: CodeQL locates dependency
 operations, and the lowerer joins each CodeQL binding location to an exact
 Python AST declaration and byte span. The selector preserves those AST binding
-locations in its JSON result; it does not reconstruct source relationships.
+locations in its JSON result; the analyzer supplies the source relationships.
 It recomputes the inherited Python-source manifest digest and rejects a cached
 graph whose source identity differs from the current checkout.
 
@@ -196,8 +196,8 @@ python -m pytest tests -q -m "integration and not live_cuda" \
   --durations=25
 ```
 
-Use indices 1 through 8 for the complete distributed integration gate. A single
-shard is not a complete validation receipt.
+Use all eight indices for the complete distributed integration gate. The coverage
+job combines the eight successful shard manifests.
 
 Every external action is pinned to a full commit SHA. The adjacent comment
 records the corresponding release line. GitHub identifies a full commit SHA as

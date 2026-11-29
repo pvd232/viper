@@ -64,8 +64,8 @@ _Record = TypeVar("_Record")
 class RecordResolver:
     """Decode immutable evidence once within one fixed fetcher scope.
 
-    A cached record proves byte identity and schema validity, not scientific
-    admissibility. Every caller must still check its relationship and policy.
+    A cached record proves byte identity and schema validity. Each caller
+    checks the record's relationship and scientific acceptance policy.
     """
 
     def __init__(self, fetcher: StorageFetcher | None) -> None:
@@ -81,7 +81,7 @@ class RecordResolver:
         decode: Callable[[object], _Record],
         error: str,
     ) -> _Record:
-        """Retrieve and decode an exact record without fetching its dependencies."""
+        """Decode the selected record; callers verify its dependencies."""
         key = (reference, decode)
         if key not in self._records:
             raw = (
@@ -477,7 +477,7 @@ def snapshot_artifact_files(
     *,
     fetcher: StorageFetcher | None = None,
 ) -> tuple[SnapshotFileRef, ...]:
-    """Check the artifact's file list without reading its payloads."""
+    """Check artifact membership using snapshot metadata."""
     if isinstance(artifact, ResolvedSingleFileArtifact):
         references = (artifact.file,)
     elif isinstance(artifact, ResolvedBundleArtifact):

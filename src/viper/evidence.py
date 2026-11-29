@@ -40,7 +40,7 @@ from .stages import (
 
 
 class VerificationError(ValueError):
-    """A referenced file could not be retrieved or failed verification."""
+    """Report a retrieval or verification failure for a referenced file."""
 
 
 @dataclass(frozen=True)
@@ -85,7 +85,7 @@ class VerifiedArtifact:
 
 @dataclass(frozen=True)
 class VerifiedInput:
-    """A verified artifact and the local path where a stage consumes it."""
+    """A verified input artifact with its logical invocation path."""
 
     path: RelPath
     data_role: DataRole
@@ -130,7 +130,7 @@ class VerifiedRunResult:
 
 @dataclass(frozen=True)
 class VerifiedProducerRun:
-    """Retain verified producer structure without retaining input payload bytes."""
+    """Retain verified producer structure separately from input payload bytes."""
 
     result: RunResult
     plan: VerifiedRunPlan

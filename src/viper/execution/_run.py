@@ -62,6 +62,7 @@ def execute_benchmark_confirmation(
     *,
     plan: RunPlanRef | None = None,
     timeout_seconds: float | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
     _session: PublicationSession | None = None,
 ) -> ConfirmationRunResult:
     """Execute one independent confirmation of a successful frozen run."""
@@ -72,6 +73,7 @@ def execute_benchmark_confirmation(
         _session=_session,
         timeout_seconds=timeout_seconds,
         purpose="benchmark_confirmation",
+        trusted_source_repositories=trusted_source_repositories,
     )
     assert isinstance(result, ConfirmationRunResult)
     return result

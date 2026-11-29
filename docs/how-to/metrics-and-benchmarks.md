@@ -22,7 +22,7 @@ The context argument is required even when a calculation needs only the
 numbers passed by its caller. VIPER uses the same calling convention for
 metrics that need settings or saved files. For example, the
 [recomputed RMSE metric below](#recompute-a-stateless-metric) reads
-`context.artifacts["predictions"]` to locate its prediction file.
+the saved prediction bytes through `context.artifacts["predictions"]`.
 
 For a metric recorded during a stage, `context.inputs` contains the stage's
 immutable inputs and `context.artifacts` provides read-only views of current output values. For a recomputed
@@ -31,9 +31,9 @@ Each name selects a read-only `FileObject` or a mapping of bundle-relative names
 to file objects. VIPER binds the original producing references automatically.
 Independent metric receipts retain those exact references, while the storage
 resolver can serve their verified bytes from local or cloud backing copies.
-Identical bytes from an unrelated producing occurrence cannot replace the
-recorded reference. No additional metric declarations or storage-management
-steps are required.
+Verification requires the original producing reference, even when another
+occurrence contains identical bytes. The metric declaration remains the only
+input the author supplies.
 
 The stage itself receives a different object, [`StageContext`](stages.md#use-the-stage-context).
 Its `metrics` mapping contains `MetricHandle` objects for the stage-recorded
@@ -161,7 +161,7 @@ This declaration matches the benchmark-role predictions in the linked evaluation
 example. For standalone evaluation, change the test, split, predictions, and
 dependency roles together to `eval`; changing the dependency alone fails validation.
 For bit-exact score checks, use `FloatComparator(mode="exact")`. A tolerance is an
-explicit acceptance choice, not exact parity.
+explicit acceptance threshold for approximate parity.
 
 ## Add benchmark criteria
 

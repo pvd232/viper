@@ -655,7 +655,7 @@ def variant(
     """Connect an ordered stage graph and select its estimator output.
 
     Insert producers before their consumers in stages. levels selects one
-    declared level for each experiment factor; omit it without factors.
+    declared level for each experiment factor; omit it for a factor-free experiment.
     A tuple contains stages with stage_id set. A mapping assigns names to
     unnamed stages. Duplicate or conflicting names are rejected.
     """
@@ -704,7 +704,7 @@ _DraftT = TypeVar("_DraftT", StageDraft, VariantDraft, ReplicateDraft, FactorDra
 def _named_drafts(
     values: tuple[_DraftT, ...] | dict[str, _DraftT], identity: str
 ) -> dict[str, _DraftT]:
-    """Index named declarations without silently replacing duplicate names."""
+    """Index named declarations and reject duplicate names."""
     result: dict[str, _DraftT] = {}
     entries = (
         values.items()
@@ -797,7 +797,7 @@ def plan(
     unchanged. execution.run() saves and executes the plan. Omit a variant or
     replicate selection when the experiment contains exactly one of that kind.
     Explicit names must exist in the experiment. Resolve settings once;
-    later execution consumes the frozen settings without consulting defaults.
+    later execution consumes the frozen settings as its authority.
     """
     if variant is None:
         if len(experiment.variants) != 1:
@@ -1315,8 +1315,9 @@ def stage(
     are terminal and must be omitted from downstream input selections.
 
     Returned output handles connect this stage to later stages. env overrides
-    the run environment. Verified reuse is the default; `reuse="never"` forces
-    computation in a new run. Benchmark confirmation always executes independently.
+    the run environment. Verified reuse is the default. Select explicit
+    recomputation to force execution in a new run. Benchmark confirmation
+    always executes independently.
     file_access="declared" requires a successful Python read-open for every
     input and checks CPython-visible open attempts against the declared paths.
     input_roots="download" requires every transitive input to end at an immutable
@@ -1409,7 +1410,7 @@ def _compile_variant(
     variant_id: VariantId,
     draft: VariantDraft,
 ) -> VariantSpec:
-    """Bind a variant to its authored stage configurations without copying them."""
+    """Bind a variant to the digests of its authored stage configurations."""
     return VariantSpec(
         experiment_id=experiment_id,
         variant_id=variant_id,

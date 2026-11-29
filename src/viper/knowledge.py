@@ -109,7 +109,7 @@ class PrimitiveSpec(ProtocolModel):
 
     @model_validator(mode="after")
     def validate_order(self) -> Self:
-        """Require stable parent and example order without duplicates."""
+        """Require stable order and unique parents and examples."""
         if self.parents != tuple(sorted(set(self.parents))):
             raise ValueError("primitive parents must be unique and sorted")
         if self.examples != tuple(sorted(set(self.examples))):
@@ -1117,7 +1117,7 @@ class KnowledgeStore:
         return self._publish("assertion", value, value.created_at)
 
     def publish_vector(self, value: KnowledgeVector) -> KnowledgePublicationResult:
-        """Publish one vector without changing its source record."""
+        """Publish a vector linked to its unchanged source record."""
         source = self._record(value.source).value
         expected = (
             DiagnosticSignature

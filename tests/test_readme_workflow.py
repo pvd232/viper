@@ -151,6 +151,19 @@ def test_extended_examples_execute_complete_workflows(
         timeout=timeout_seconds,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
+    # Repeat the workflows that depend on a newly executed measurement or
+    # an intentional failure, with the first invocation's catalog retained.
+    repeated = None
+    if example in {"recovery.py", "knowledge_search.py"}:
+        repeated = subprocess.run(
+            (sys.executable, "-m", f"examples.{Path(example).stem}"),
+            cwd=root,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+        )
+        assert repeated.returncode == 0, repeated.stdout + repeated.stderr
     with workflow(root):
         if example == "reuse.py":
             assert "first: succeeded; reused stages: 0" in completed.stdout
@@ -160,12 +173,15 @@ def test_extended_examples_execute_complete_workflows(
         elif example == "knowledge_search.py":
             assert "observations: 1" in completed.stdout
             assert "similarity matches: 1" in completed.stdout
+            assert repeated is not None
+            assert "observations: 2" in repeated.stdout
+            assert "similarity matches: 2" in repeated.stdout
             assert "The measured run remains indexed" in completed.stdout
             with closing(
                 sqlite3.connect(root / ".viper/catalog.sqlite3")
             ) as connection:
                 assert (
-                    connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+                    connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2
                 )
                 assert (
                     connection.execute(
@@ -211,7 +227,10 @@ def test_extended_examples_execute_complete_workflows(
         elif example == "recovery.py":
             assert "successful attempt: 2" in completed.stdout
             assert "reused run: succeeded" in completed.stdout
-            runs = root.glob("experiments/recovery/runs/baseline/*/resolved.yaml")
+            assert repeated is not None
+            assert "successful attempt: 2" in repeated.stdout
+            assert "reused run: succeeded" in repeated.stdout
+            runs = root.glob("experiments/recovery*/runs/baseline/*/resolved.yaml")
             assert any(
                 node.reuse_key_sha256 is not None
                 for path in runs

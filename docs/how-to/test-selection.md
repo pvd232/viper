@@ -2,8 +2,8 @@
 
 `viper.test_impact.select_tests()` accepts relationships supplied by a source
 analyzer or by the application. It selects observing tests and reports changed
-declarations whose observers remain unknown. It does not run those tests or
-establish that the supplied graph covers every dependency.
+declarations whose observers remain unknown. Run the selected tests separately,
+and establish graph completeness through analyzer validation.
 
 This complete Python example shows a changed training function, a caller, and
 the test that observes that caller:
@@ -36,13 +36,11 @@ assert unknown.unresolved == ("package/native.py:unmapped",)
 print("Run the owning suite when observers remain unresolved.")
 ```
 
-These are declared graph relationships, not evidence extracted from your
-repository. To analyze real Python source, the checkout's
+The example supplies its graph relationships explicitly. To analyze real Python source, the checkout's
 [graph builder](../../tools/build_test_impact_graph.py) invokes CodeQL and binds
 the result to the analyzed bytes. The
 [pytest adapter](../../tools/select_impacted_tests.py) and
 [unittest adapter](../../tools/select_unittest_tests.py) validate that identity,
 translate test names, and return a declared fallback when selection is unresolved.
-These tools require the VIPER checkout and CodeQL; they are not installed CLI
-commands in the wheel. Inspect their `--help` for required analyzed roots and
+Run these tools from the VIPER checkout with CodeQL installed. Inspect their `--help` for required analyzed roots and
 fallbacks. The [testing guide](../development/testing.md) owns contributor gates.

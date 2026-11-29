@@ -58,7 +58,7 @@ from ..workspace import stage_context_binding
 
 
 class StageExecutionError(RuntimeError):
-    """A frozen stage command failed or did not produce its declared files."""
+    """Report a failed stage command or missing declared outputs."""
 
     def __init__(
         self,
@@ -159,7 +159,7 @@ def _stop_process_group(
 
 
 def _workspace_path(repository_root: Path, relative_path: str) -> Path:
-    """Resolve a protocol path without permitting workspace escape."""
+    """Resolve a protocol path confined to the workspace."""
     root = repository_root.resolve()
     path = root / relative_path
     if not path.resolve().is_relative_to(root):
@@ -441,7 +441,7 @@ def execute_stage_process(
         outcome: Literal["failed", "cancelled", "preempted"],
         completed_at: datetime,
     ) -> StageInvocationReceipt:
-        """Record coordinator evidence only when the child cannot supply a receipt."""
+        """Record coordinator evidence when the child receipt is unavailable."""
         return StageInvocationReceipt(
             implementation=stage_spec.implementation,
             context=binding,

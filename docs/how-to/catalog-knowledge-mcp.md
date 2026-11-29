@@ -138,10 +138,10 @@ view. Assess scientific agreement separately.
 
 The [complete measured-vector tutorial](../tutorials/knowledge-search.md) reads
 actual measurements, publishes their signature and vector, searches that exact
-view, and proves the run remains indexed after refresh. It uses diagnostic
-coordinates, not journal embeddings. The [journal guide](journals.md) demonstrates
-default-on exact-source capture, pinned Qwen vectors, opt-out, and publication
-of historical or edited notes without rerunning training.
+view, and proves the run remains indexed after refresh. Its diagnostic coordinates
+are separate from learned journal embeddings. The [journal guide](journals.md)
+demonstrates automatic exact-source capture, pinned Qwen vectors, opt-out, and
+publication of historical or edited notes from saved runs.
 
 ## Query knowledge through MCP
 
@@ -156,9 +156,8 @@ reuse candidates. Then call `search_assertions` with:
 
 Each item returns `reference` and `record`; `record.value` contains the assertion
 and its evidence. For another page, copy `page.next_cursor` into `query.cursor`
-and retain the filters. `search_assertions` does not accept an `assertion_ids`
-filter. Query kind, status, evidence kind, or primitive IDs, then inspect the
-returned assertion IDs.
+and retain the filters. Select assertions by kind, status, evidence kind, or
+primitive IDs, then inspect the assertion IDs returned in the matching rows.
 
 After the knowledge-search example, call `search_diagnostics` with:
 

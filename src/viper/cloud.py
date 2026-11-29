@@ -92,7 +92,7 @@ class PublicationReceipt(ProtocolModel):
 
     @model_validator(mode="after")
     def require_verified_copies(self) -> PublicationReceipt:
-        """Validate copy identities without claiming fresh remote verification."""
+        """Validate the declared copy identities; remote verification is separate."""
         inventories = {inventory.source: inventory for inventory in self.inventories}
         for copy in self.copies:
             validate_snapshot_copy(copy)
@@ -115,7 +115,7 @@ class PublicationReceipt(ProtocolModel):
 
 
 class ViperCloud:
-    """Publish and retrieve artifacts without exposing provider implementations."""
+    """Publish and retrieve artifacts through the selected storage provider."""
 
     def __init__(
         self,
@@ -280,7 +280,7 @@ class ViperCloud:
         return service.provider.file_ref(snapshot, path)
 
     def verify_file(self, reference: ResolvedFileRef) -> None:
-        """Verify one cloud file without changing its artifact identity."""
+        """Verify a cloud file against its original artifact identity."""
         location = reference.stored_at
         if not isinstance(
             location,
@@ -300,7 +300,7 @@ class ViperCloud:
     def manifest_matches(
         self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
     ) -> bool:
-        """Compare provider metadata without claiming payload verification."""
+        """Compare provider metadata; payload verification is separate."""
         if isinstance(self.provider, HuggingFaceProvider):
             return self.provider.read_manifest(snapshot) == expected
         return self.list_files(snapshot) == expected.files

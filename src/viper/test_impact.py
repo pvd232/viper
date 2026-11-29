@@ -1,4 +1,4 @@
-"""Select tests from declaration relationships without repository conventions ."""
+"""Select tests from repository-neutral declaration relationships."""
 
 from __future__ import annotations
 
@@ -26,10 +26,10 @@ def select_tests(
     observers: Mapping[DeclarationId, Collection[TestRef]],
     test_refs_by_declaration: Mapping[DeclarationId, TestRef],
 ) -> TestSelection:
-    """Select every known test that observers the supplied declarations.
+    """Select every known test that observes the supplied declarations.
 
     ``dependents`` maps each declaration to declarations that use it.
-    ``observers`` records relationships that source analysis cannot prove.
+    ``observers`` supplies explicit relationships beyond source analysis.
     ``test_refs_by_declaration`` maps known test declarations to repo-specific refs.
     """
     selected: set[TestRef] = set()

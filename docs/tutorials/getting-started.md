@@ -42,8 +42,8 @@ and targets.
 ### 1. Define the metric and output loaders
 
 Every metric function must accept a `MetricContext` first. VIPER supplies it
-with the metric's settings and file paths; a metric that reads saved
-predictions uses those paths. Here the training function passes predictions
+with the metric's settings and immutable file values; a metric that reads
+saved predictions opens those values. Here the training function passes predictions
 and targets through `.record()`, and MSE needs only those numbers. `_context`
 marks the required context argument as unused. The output loaders read the
 files the training function will write.
@@ -57,6 +57,7 @@ import json
 from pathlib import Path
 
 from viper import execution
+from viper.artifacts import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
@@ -124,11 +125,11 @@ all attributes and their declaration sources.
 @train(config=TrainConfig)
 def fit(context: StageContext[TrainConfig]) -> None:
     """Fit ``y = weight * x`` with gradient descent on the local CPU."""
+    dataset = context.inputs["dataset"]
+    assert isinstance(dataset, FileObject)
     rows = [
         tuple(float(value) for value in line.split(","))
-        for line in context.inputs["dataset"]
-        .read_text(encoding="utf-8")
-        .splitlines()[1:]
+        for line in dataset.read_text(encoding="utf-8").splitlines()[1:]
     ]
     targets = tuple(y for _, y in rows)
     weight = 0.0
@@ -256,11 +257,16 @@ two intra-operation CPU threads and permits nondeterministic algorithms.
 ## Inspect the result
 
 Open the printed `resolved.yaml` to inspect the run status and follow the
-references to its plan and outputs. The model file is under:
+references to its plan and outputs. The model's logical snapshot member is:
 
 ```text
 experiments/cpu_quickstart/runs/baseline/<run-id>/artifacts/train/model/model.json
 ```
+
+Read the model through the restored file returned by the quickstart. For read-only
+access, use `execution.artifact_object()` with the result reference and a
+`StageArtifactRef`; the resolver locates its current verified bytes. Reused
+outputs may share an earlier run's physical file.
 
 ## Make it yours
 

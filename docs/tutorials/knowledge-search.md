@@ -10,8 +10,7 @@ python -m examples.knowledge_search
 Keep [cpu_quickstart.py](../../examples/cpu_quickstart.py) and the example data
 beside the program. It trains the model, records training MSE, and recomputes
 `slope_error` from the saved model with an exact comparator. It then reads the
-actual measurement values and references from the catalog; it does not substitute
-made-up measurements or manually constructed run references.
+actual measurement values and references from the catalog.
 
 ## Bind the vector to measurements
 
@@ -30,32 +29,36 @@ The two coordinates have these meanings:
 `DiagnosticVectorView` fixes the coordinate order, dimension, cosine distance,
 and view version. `KnowledgeVector.source` names the published signature.
 Changing coordinate order or preprocessing requires a different view version.
-The vector does not contain an embedding of journal text.
+The vector contains the defined diagnostic coordinates. Journal embeddings use
+a separate learned encoder view.
 
-## Publish an observation without claiming review
+## Publish an author observation
 
 The program publishes `JournalAssertion(kind="observation", status="proposed")`
 and cites the signature. Its text reports the value read from the saved result.
-Publication preserves the author's statement; it does not review the conclusion.
-Use your author identity rather than the example's `experiment_author`.
+Publication preserves the author's statement with its proposed status.
+Supply your own author identity in `authored_by`.
 
-## Refresh without dropping runs
+## Refresh knowledge and preserve runs
 
 `index.refresh_knowledge()` reads the current manifest head while retaining runs,
-measurements, and reuse candidates. Do not replace this call with `index.refresh()`:
-the latter deliberately rebuilds the whole catalog from its supplied sources.
+measurements, and reuse candidates. Use `index.refresh()` when you intend a full
+catalog rebuild from supplied sources.
 
 The program checks that its measured run remains indexed, then prints the
 proposed assertions and similarity matches. In a fresh workspace each count is 1.
-Earlier publications can increase those counts when you run it again.
+Earlier publications can increase those counts when you run it again. This
+example explicitly forces computation to obtain fresh measurements for each
+new run.
 
 ## Query the same view
 
 `SimilarityQuery` supplies `view_id`, `view_version`, and the two values in the
 declared order. The program uses its observed vector as the query and should find
 its published signature with distance near zero. Cosine calculation can round;
-the vector's saved values are unchanged. This example establishes publication
-and retrieval, not a useful scientific distance between training errors.
+the vector's saved values are unchanged. The example establishes publication
+and retrieval. Validate the coordinate definition and distance separately for
+a scientific retrieval task.
 
 For a real retrieval task, choose coordinates and scaling deliberately, retain
 their definition in the view version, and validate retrieval with reviewed
@@ -80,6 +83,7 @@ from datetime import UTC, datetime
 
 from examples.cpu_quickstart import fit, load_json, load_state, mse
 from viper import execution
+from viper.artifacts import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.catalog import MeasurementQuery, RunQuery, catalog
 from viper.config import MetricConfig
@@ -112,7 +116,9 @@ from viper.runtime import LocalEnvSpec, observe_python_env
 @metric(metric_id="slope_error", mode="stateless")
 def slope_error(context: MetricContext[MetricConfig]) -> float:
     """Compare the saved model's slope with the simulated data's true slope."""
-    model = json.loads(context.artifacts["model"].read_text(encoding="utf-8"))
+    artifact = context.artifacts["model"]
+    assert isinstance(artifact, FileObject)
+    model = json.loads(artifact.read_text(encoding="utf-8"))
     return abs(model["weight"] - 2.0)
 
 
@@ -135,6 +141,7 @@ training = stage(
     ),
     metrics=(mse, slope),
     objective=min(mse),
+    reuse="never",
 )
 study = experiment(
     experiment_id="knowledge_search",

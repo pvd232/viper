@@ -72,7 +72,7 @@ Scientific journal parsing and encoding belong to
 exact-source `JournalPassage` records. `encode_journal(texts)` returns vectors
 and a pinned `JournalEncoderSpec`. `publish_run_journal(root, resolved_run,
 trusted_source_repositories=...)` verifies a saved run and publishes its current
-notes without executing stages. Run completion invokes capture automatically;
+notes from the completed result. Run completion invokes capture automatically;
 `JournalSettings.enabled=False` disables it. The
 [journal guide](../how-to/journals.md) shows complete Python, CLI, and MCP usage.
 
@@ -141,7 +141,7 @@ match that cell; omitted cells and duplicate variant IDs are rejected.
 | `Ref` | A reference to another object or file. | `GitFileRef` |
 | `Context` | Values and paths supplied to a running function. | `StageContext`, `MetricContext` |
 | `Receipt` | A stored record of an operation. | `StageInvocationReceipt` |
-| `Result` | The outcome of an operation. Execution wrappers additionally expose local paths. | `RunResult`, `RunExecutionResult` |
+| `Result` | The outcome of an operation. Execution wrappers also expose local paths. | `RunResult`, `RunExecutionResult` |
 
 `RunPlanDraft` is immutable despite its suffix: `plan()` copies and freezes its
 contents. It remains a draft until it is compiled into stored protocol files. In
@@ -149,12 +149,13 @@ contents. It remains a draft until it is compiled into stored protocol files. In
 `StageResultUnion` selects `DownloadResult` or `ComputationResult`.
 A stage result references its exact frozen specification through `application`
 (a `ResolvedFileRef`) and records the artifacts and execution evidence.
-It does not embed the specification. `validate_resolved_stage` validates the
-result record without fetching the application. Full run verification checks
+The application reference replaces the embedded specification.
+`validate_resolved_stage` validates the result record at the schema boundary.
+Full run verification checks
 the reference against the frozen plan and verifies the result's relationships
 to the declared stage. Both `FutureInputRef` and `StoredInputRef` resolve to
 `ResolvedProducerInputRef` in `viper.inputs`, with the exact producer receipt
-and output name; prior-run selection additionally carries its immutable pointer.
+and output name; prior-run selection also carries its immutable pointer.
 The planned input types and authoring API retain their separate meanings.
 
 Experiment, variant, factor, level, replicate, stage, input, output, metric, and
@@ -191,13 +192,13 @@ A custom config with required fields still requires an instance supplying them.
 Set `input_roots="download"` when every transitive input must originate in a VIPER
 Download stage. Execution calls `verify_download_source_closure()` before stage reuse
 or process startup and retains its `DownloadSourceClosureReceipt` in the resolved stage
-record. The walk reads only immutable provenance receipts; it does not retrieve artifact
-bodies again.
+record. The walk reads the immutable provenance receipts; payload checks belong
+to artifact verification.
 
 The [download-and-training program](../../examples/download_training.py) enables
 this policy. [Declared file access](../how-to/stages.md#enforce-declared-file-access)
-is a separate stage setting: it observes supported Python open calls rather than
-the input's provenance origin.
+is a separate stage setting that observes supported Python open calls.
+Input-root verification establishes provenance origin.
 
 ## Metrics and benchmarks
 
@@ -241,8 +242,8 @@ and stage-reuse indexes. The `knowledge_refresh` API operation uses this path.
 See the [measured-vector program](../tutorials/knowledge-search.md) for complete
 publication and retrieval. [Scientific Markdown journals](../how-to/journals.md)
 are captured after successful runs by default; `publish_run_journal` captures
-edited notes explicitly. `knowledge_refresh` indexes already published records
-without parsing journals or invoking an encoder.
+edited notes explicitly. `knowledge_refresh` indexes the already published
+knowledge records. Journal parsing and encoding belong to publication.
 
 ## Public modules
 
@@ -316,13 +317,13 @@ resident originals or cache before restoring missing bytes from verified backing
 
 Older synchronous cloud publications may retain `resolved.ref.yaml` beside their
 terminal record. The three-argument `execution.promote_run_to_cloud()` copies a
-completed graph without rewriting its documents or rerunning computation. The
+completed graph while preserving its original documents and outputs. The
 returned cloud run reference has the original byte count and SHA-256. The portable
 `receipt.json` and its cloud `receipt.ref.json` are saved under
 `.viper/promotion/<operation-digest>/`. On another machine, import the receipt
 with `storage.import_publication_receipt()` before resolving the run's unchanged
 dependencies. Publication independently verifies the graph in a temporary
-workspace; the source workspace and its retention settings are not changed.
+workspace; it preserves the source workspace and retention settings.
 New native cloud-managed runs use direct queued publication.
 
 `execution.promote_run_to_cloud()` also accepts `policy=RunPromotionPolicy(...)`
@@ -349,7 +350,7 @@ older cloud-terminal runs. It uses the same live deletion predicate.
 The [cloud guide](../how-to/cloud-storage.md) shows provider setup, ordinary
 publication, promotion, restoration, and explicitly requested local eviction.
 The [portable export program](../../examples/export_run.py) demonstrates
-`export_run()` and `verify_run_bundle()` without a cloud account.
+the local `export_run()` and `verify_run_bundle()` workflow.
 
 ## Select observing tests
 
@@ -383,6 +384,8 @@ operations.
 | `plan_diff` | `PlanDiffRequest` | `PlanDiffSuccess` | `plan-diff` |
 | `lineage` | `LineageRequest` | `LineageSuccess` | `lineage` |
 | `status` | `StatusRequest` | `StatusSuccess` | `status` |
+| `publication_status` | `PublicationRequest` | `PublicationStatusSuccess` | `publication-status` |
+| `retry_publication` | `PublicationRequest` | `RetryPublicationSuccess` | `retry-publication` |
 | `compare_runs` | `CompareRunsRequest` | `CompareRunsSuccess` | `compare-runs` |
 | `verify_run` | `VerifyRunRequest` | `VerifyRunSuccess` | `verify-run` |
 | `verify_benchmark` | `VerifyBenchmarkRequest` | `VerifyBenchmarkSuccess` | `verify-benchmark` |

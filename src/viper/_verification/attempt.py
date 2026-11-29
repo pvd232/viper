@@ -320,7 +320,7 @@ def _verify_unresolved_stage_invocation(
     stage_specs: Mapping[StageId, StageApplication],
     fetcher: StorageFetcher | None,
 ) -> None:
-    """Verify the terminal receipt for a started stage that did not resolve."""
+    """Verify the terminal receipt for a started, unresolved stage."""
     receipt, _ = _read_stage_invocation(
         reference,
         attempt=attempt,
@@ -492,7 +492,7 @@ def _verify_download_retrievals(
 def verify_input_application(
     name: InputName, declared: InputRef, resolved: ResolvedInputRef
 ) -> None:
-    """Check the binding form and any pinned selection evidence without fetching."""
+    """Check the binding form and pinned selection metadata."""
     if isinstance(declared, ExternalInputRef):
         if not isinstance(resolved, ResolvedExternalInputRef):
             raise VerificationError(
@@ -644,7 +644,7 @@ def verify_attempt_stages(
 ) -> dict[StageId, StageResult]:
     """Verify the ordered resolved-stage prefix retained by one attempt.
 
-    ``verify_payloads=False`` verifies the immutable execution structure without
+    ``verify_payloads=False`` checks immutable execution structure and skips
     fetching every artifact body.  A consumer uses that bounded path before it
     separately verifies and materializes the one artifact selected by its
     pointer.

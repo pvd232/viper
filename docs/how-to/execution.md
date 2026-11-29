@@ -41,6 +41,10 @@ published by the call; retry follows its saved plan reference.
 several stages can take longer than that limit in total. HTTP requests also
 have the timeout declared by their retrieval policy.
 
+Use `trusted_source_repositories` with preflight, run, retry, batch or benchmark
+when a verified producer comes from another approved source repository.
+VIPER carries that explicit approval through enrollment, preflight and verification.
+
 ## Inspect the returned object
 
 Runs and benchmarks expose the same result attributes:
@@ -51,6 +55,7 @@ Runs and benchmarks expose the same result attributes:
 | `path` | Local path of the saved record. |
 | `record` | The parsed `RunResult` or `BenchmarkResult`. |
 | `reference` | Immutable location, byte count, and digest of the saved record. |
+| `publication_path` | Existing background publication operation, or `None` for a local run. |
 
 A run also exposes `journal_path`, the attempt's state-change log. For example:
 

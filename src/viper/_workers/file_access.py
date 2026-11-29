@@ -249,7 +249,7 @@ class StageFileAccessObserver:
         )
 
     def _is_null_device(self, path: Path) -> bool:
-        """Identify the operating system sink that carries no stage data."""
+        """Identify the operating system's discard sink."""
         return path == self._null_device
 
     def _location(self, path: Path) -> str:

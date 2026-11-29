@@ -1,4 +1,4 @@
-"""Read saved run dependencies without changing references or creating cloud clients."""
+"""Read saved run dependencies through their original references."""
 
 from __future__ import annotations
 

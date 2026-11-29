@@ -39,7 +39,7 @@ class RunWorkspaceLock:
         return cls(workspace_root.resolve() / str(run_id) / ".active.lock")
 
     def acquire(self) -> None:
-        """Acquire the run lock without waiting for another coordinator."""
+        """Acquire the run lock immediately or report an active owner."""
         if self._descriptor is not None:
             raise WorkspaceError("run workspace already has an active owner")
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,7 +135,7 @@ class AttemptWorkspace:
         object.__setattr__(self, "_lock_descriptor", lock._descriptor)
 
     def release(self) -> None:
-        """Release this process's advisory run-workspace lock."""
+        """Release the advisory run-workspace lock held by the process."""
         lock = RunWorkspaceLock(self.lock, self._lock_descriptor)
         lock.release()
         object.__setattr__(self, "_lock_descriptor", lock._descriptor)

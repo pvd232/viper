@@ -54,7 +54,7 @@ from .errors import RunPromotionError
 
 
 class _ImportedReader:
-    """Verify the imported graph without retrieving any original address."""
+    """Verify the imported graph using its registered copy evidence."""
 
     def __init__(self, store: LocalArtifactStore) -> None:
         self.store = store
@@ -75,7 +75,7 @@ class _ImportedReader:
         raise RunPromotionError("publication omits an original file binding")
 
     def path(self, reference: ResolvedFileRef) -> Path:
-        """Return a checked imported payload, never a fallback source path."""
+        """Return a checked payload exclusively from the imported store."""
         original = self._reference(reference.stored_at)
         if (original.sha256, original.bytes) != (reference.sha256, reference.bytes):
             raise RunPromotionError(
@@ -369,7 +369,7 @@ def _register_verified_copy(store: LocalArtifactStore, copy: SnapshotCopy) -> No
 def _copied_file(
     reference: ResolvedFileRef, copies: Mapping[SourceSnapshot, SnapshotCopy]
 ) -> ResolvedFileRef:
-    """Locate a copy without changing the original content identity."""
+    """Locate a verified copy of the original content identity."""
     copy = copies[RunGraphReader.snapshot_for(reference.stored_at)]
     assert copy.published is not None
     member = next(
@@ -437,7 +437,7 @@ def promote_run_to_cloud(
     source: Path | RunResultRef,
     destination: ViperCloudDestination,
 ) -> RunResultRef:
-    """Copy a completed run without rewriting or rerunning its provenance."""
+    """Copy a completed run and preserve its original provenance bytes."""
     root = repository_root.resolve(strict=True)
     reference = resolve_run_reference(root, source)
     settings = load_storage_settings(root)

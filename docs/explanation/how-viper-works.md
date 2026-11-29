@@ -101,8 +101,8 @@ training = stage(
 the quickstart. VIPER reconstructs the validated training settings as
 `context.config` when it calls that function.
 
-- `inputs["dataset"]` selects the CSV file. The worker supplies its local path
-  through `context.inputs["dataset"]`.
+- `inputs["dataset"]` selects the CSV file. The worker supplies its immutable
+  file value through `context.inputs["dataset"]`.
 - `outputs` declares the model and checkpoint files. `fit()` must write both
   files through `context.outputs`; their loaders validate them after the call.
 - `metrics` makes `mse` available through `context.metrics`.
@@ -145,6 +145,10 @@ shows how to expand those combinations into run plans.
 from its entry point:
 
 ```python
+from viper.artifacts import FileObject, StageArtifactRef
+from viper.repository import resolve_root
+
+
 def main() -> None:
     """Run the training experiment with the default reproducible policy."""
     source = read_source()
@@ -160,9 +164,13 @@ def main() -> None:
         env=environment,
     )
     resolved_run = execution.run(draft)
-    model_path = resolved_run.path.parent / "artifacts/train/model/model.json"
+    model = execution.artifact_object(
+        resolve_root(), resolved_run.reference,
+        StageArtifactRef(stage_id="train", artifact_name="model"),
+    )
+    assert isinstance(model, FileObject)
     print(f"status: {resolved_run.status}")
-    print(f"model: {model_path.read_text(encoding='utf-8').strip()}")
+    print(f"model: {model.read_text(encoding='utf-8').strip()}")
     print(f"result: {resolved_run.path}")
 ```
 
