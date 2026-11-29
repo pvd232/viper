@@ -128,7 +128,7 @@ def capture_jax_key(key: JaxKey) -> JaxKeyState:
 
 
 def restore_jax_key(state: JaxKeyState) -> JaxKey:
-    """Reconstruct a typed key without restarting its random sequence."""
+    """Reconstruct a typed key at its saved position in the random sequence."""
     return _jax().random.wrap_key_data(
         np.asarray(state.words, dtype=np.uint32), impl=state.implementation
     )
