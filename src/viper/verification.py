@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
@@ -59,7 +59,7 @@ from .evidence import (
     VerifiedRunPlan,
     VerifiedRunResult,
 )
-from .ids import InputName, MetricId, StageId
+from .ids import InputName, MetricId, OutputName, StageId
 from .inputs import (
     DownloadSourceClosureReceipt,
     DownloadSourceEdge,
@@ -662,19 +662,16 @@ def _verify_download_source_closure(
         producer_spec = selected_specs.get(producer_id)
         if producer is None or producer_ref is None or producer_spec is None:
             raise VerificationError("download source producer is unavailable")
-        verify_producer_binding(resolved_input, producer_ref, artifact_name)
-        if (
-            artifact_name not in producer.artifacts
-            or artifact_name not in producer_spec.outputs
-        ):
-            raise VerificationError("download source selects an undeclared artifact")
-        if (
-            isinstance(input_ref, StoredInputRef)
-            and producer_spec.outputs[artifact_name].data_role != input_ref.data_role
-        ):
-            raise VerificationError(
-                "download source pointer selects an incompatible data role"
-            )
+        bind_producer(
+            producer_ref,
+            producer_spec,
+            producer,
+            artifact_name,
+            binding=resolved_input,
+            expected_data_role=input_ref.data_role
+            if isinstance(input_ref, StoredInputRef)
+            else None,
+        )
         output_node = stage_node(
             selected_run,
             selected_attempt,
@@ -1254,30 +1251,16 @@ def _verify_pointer_producer_structure(
             verify_payloads=False,
         )
 
-        for stage_id, resolved_stage in stages.items():
-            if not isinstance(resolved_stage, ComputationResult):
-                continue
-            stage = plan.stages[stage_id]
-            assert isinstance(stage, ComputationSpec)
-            pointers: dict[InputName, ArtifactPointer] = {}
-            for name, declared in stage.inputs.items():
-                if not isinstance(declared, StoredInputRef):
-                    continue
-                binding = resolved_stage.inputs[name]
-                assert isinstance(binding, ResolvedProducerInputRef)
-                upstream = _read_stored_pointer(
-                    name, declared, binding, fetcher=fetcher
-                )
-                pointers[name] = upstream
-                _, occurrence, _, output, _ = _select_artifact_occurrence(
-                    upstream, verify_upstream(upstream)
-                )
-                verify_producer_binding(
-                    binding, occurrence, upstream.artifact.artifact_name
-                )
-                if output.data_role != declared.data_role:
-                    raise VerificationError("stored producer output data role differs")
-            verify_stored_input_selections(stage_id, stage, pointers)
+        _verify_producer_inputs(
+            stages,
+            plan.stages,
+            run=plan.run,
+            attempt=attempt,
+            policy=policy,
+            fetcher=fetcher,
+            verify_upstream=verify_upstream,
+            verify_payloads=False,
+        )
         resolved_stages.update(stages)
 
     if resolved_run.status == "succeeded":
@@ -1330,9 +1313,35 @@ def _verify_benchmark_plan_pointers(
         )
 
 
+def bind_producer(
+    producer: ResolvedStageRef,
+    spec: StageSpec,
+    result: StageResult,
+    name: OutputName,
+    *,
+    binding: ResolvedProducerInputRef | None = None,
+    expected_data_role: DataRole | None = None,
+) -> tuple[OutputSpec, ResolvedArtifact]:
+    """Join one exact producer occurrence to its declared and realized output."""
+    if binding is not None:
+        verify_producer_binding(binding, producer, name)
+    if name not in spec.outputs.keys() or name not in result.artifacts:
+        raise VerificationError("producer selects an undeclared artifact")
+    output = spec.outputs[name]
+    if expected_data_role is not None and output.data_role != expected_data_role:
+        raise VerificationError(
+            f"selected artifact data_role {output.data_role!r} does not "
+            f"match stored input data_role {expected_data_role!r}"
+        )
+    return output, result.artifacts[name]
+
+
 def _select_artifact_occurrence(
     pointer: ArtifactPointer,
     verified_run: VerifiedRunResult | VerifiedProducerRun,
+    *,
+    binding: ResolvedProducerInputRef | None = None,
+    expected_data_role: DataRole | None = None,
 ) -> tuple[RunAttempt, ResolvedStageRef, StageResult, OutputSpec, ResolvedArtifact]:
     """Select the exact occurrence without loading payload or benchmark evidence."""
     expected_run_path = f"{run_root(verified_run.plan.run)}/resolved.yaml"
@@ -1353,13 +1362,6 @@ def _select_artifact_occurrence(
     producer_spec = verified_run.resolved_stages.get(pointer.artifact.stage_id)
     if producer_spec is None:
         raise VerificationError("artifact pointer selects an absent producer stage")
-
-    artifact = producer_spec.artifacts.get(pointer.artifact.artifact_name)
-    if artifact is None:
-        raise VerificationError("artifact pointer selects an undeclared artifact")
-    declaration = verified_run.plan.stages[pointer.artifact.stage_id].outputs[
-        pointer.artifact.artifact_name
-    ]
 
     producer_attempt = next(
         attempt
@@ -1382,6 +1384,14 @@ def _select_artifact_occurrence(
         for stage in producer_attempt.resolved_stages
         if stage.stage_id == pointer.artifact.stage_id
     )
+    declaration, artifact = bind_producer(
+        producer_stage,
+        verified_run.plan.stages[pointer.artifact.stage_id],
+        producer_spec,
+        pointer.artifact.artifact_name,
+        binding=binding,
+        expected_data_role=expected_data_role,
+    )
     return producer_attempt, producer_stage, producer_spec, declaration, artifact
 
 
@@ -1391,9 +1401,13 @@ def select_artifact_in_run(
     verified_run: VerifiedRunResult | VerifiedProducerRun,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
+    binding: ResolvedProducerInputRef | None = None,
+    expected_data_role: DataRole | None = None,
 ) -> tuple[RunAttempt, ResolvedStageRef, StageResult, OutputSpec, ResolvedArtifact]:
     """Check the producer and benchmark selection without reading artifact payloads."""
-    selected = _select_artifact_occurrence(pointer, verified_run)
+    selected = _select_artifact_occurrence(
+        pointer, verified_run, binding=binding, expected_data_role=expected_data_role
+    )
     if pointer.benchmark_result is not None:
         benchmark_result_raw = read_resolved_file(
             pointer.benchmark_result,
@@ -1468,11 +1482,14 @@ def verify_producer_artifact(
     """Verify one selection and return its exact producing occurrence."""
     producer_attempt, producer_stage, producer_spec, declaration, artifact = (
         select_artifact_in_run(
-            pointer, verified_run=verified_run, policy=policy, fetcher=fetcher
+            pointer,
+            verified_run=verified_run,
+            policy=policy,
+            fetcher=fetcher,
+            binding=binding,
+            expected_data_role=expected_data_role,
         )
     )
-    if binding is not None:
-        verify_producer_binding(binding, producer_stage, pointer.artifact.artifact_name)
     verified_artifact = verify_snapshot_artifact(
         producer_stage,
         artifact,
@@ -1491,14 +1508,6 @@ def verify_producer_artifact(
             pointer.artifact.artifact_name,
             body_raw=verified_artifact.files[0].content,
             fetcher=fetcher,
-        )
-    if (
-        expected_data_role is not None
-        and verified_artifact.data_role != expected_data_role
-    ):
-        raise VerificationError(
-            f"selected artifact data_role {verified_artifact.data_role!r} does not "
-            f"match stored input data_role {expected_data_role!r}"
         )
     if materialization_path is not None:
         load_verified_artifact(
@@ -1578,6 +1587,132 @@ def _read_stored_pointer(
         ) from exc
 
 
+def _dependencies(
+    stage: ComputationSpec,
+    result: ComputationResult,
+    *,
+    kind: Literal["future", "stored"] | None = None,
+) -> Iterator[
+    tuple[InputName, FutureInputRef | StoredInputRef, ResolvedProducerInputRef]
+]:
+    """Enumerate realized producer edges, excluding captured local inputs."""
+    for name, declared in stage.inputs.items():
+        if isinstance(declared, ExternalInputRef) or (
+            kind is not None and declared.kind != kind
+        ):
+            continue
+        binding = result.inputs.get(name)
+        if not isinstance(binding, ResolvedProducerInputRef):
+            raise VerificationError(
+                f"input {name!r} has no resolved producer reference"
+            )
+        verify_input_application(name, declared, binding)
+        yield name, declared, binding
+
+
+def _verify_producer_inputs(
+    resolved_stages: Mapping[StageId, StageResult],
+    stage_specs: Mapping[StageId, StageSpec],
+    *,
+    run: RunSpec | None = None,
+    attempt: RunAttempt | None = None,
+    policy: VerificationPolicy | None = None,
+    fetcher: StorageFetcher | None = None,
+    kind: Literal["future", "stored"] | None = None,
+    verify_payloads: bool = True,
+    verify_upstream: Callable[[ArtifactPointer], VerifiedProducerRun] | None = None,
+) -> dict[StageId, dict[InputName, VerifiedInput]]:
+    """Verify declared producer edges; retrieve payloads only at the full boundary."""
+    positions = (
+        {} if run is None else {ref.stage_id: i for i, ref in enumerate(run.stages)}
+    )
+    completed = (
+        {}
+        if attempt is None
+        else {ref.stage_id: ref for ref in attempt.resolved_stages}
+    )
+    verified_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
+    verified_runs: dict[ResolvedRunRef, VerifiedProducerRun] = {}
+    for stage_id, result in resolved_stages.items():
+        if not isinstance(result, ComputationResult):
+            continue
+        stage = stage_specs[stage_id]
+        assert isinstance(stage, ComputationSpec)
+        inputs: dict[InputName, VerifiedInput] = {}
+        pointers: dict[InputName, ArtifactPointer] = {}
+        for name, declared, binding in _dependencies(stage, result, kind=kind):
+            if isinstance(declared, FutureInputRef):
+                producer_id = declared.producer_stage_id
+                if (
+                    producer_id not in positions
+                    or stage_id not in positions
+                    or positions[producer_id] >= positions[stage_id]
+                ):
+                    raise VerificationError(
+                        f"future input {name!r} must name an earlier stage"
+                    )
+                reference = completed.get(producer_id)
+                producer = resolved_stages.get(producer_id)
+                if reference is None or producer is None:
+                    raise VerificationError("future input producer is unavailable")
+                output, artifact = bind_producer(
+                    reference,
+                    stage_specs[producer_id],
+                    producer,
+                    declared.name,
+                    binding=binding,
+                )
+                if not verify_payloads:
+                    continue
+                verified = verify_snapshot_artifact(
+                    reference, artifact, data_role=output.data_role, fetcher=fetcher
+                )
+                path = output.path
+            else:
+                assert policy is not None
+                pointer = _read_stored_pointer(name, declared, binding, fetcher=fetcher)
+                pointers[name] = pointer
+                if pointer.run not in verified_runs:
+                    verified_runs[pointer.run] = (
+                        verify_upstream(pointer)
+                        if verify_upstream is not None
+                        else verify_pointer_producer(
+                            pointer, policy=policy, fetcher=fetcher
+                        )
+                    )
+                source = verified_runs[pointer.run]
+                if not verify_payloads:
+                    _select_artifact_occurrence(
+                        pointer,
+                        source,
+                        binding=binding,
+                        expected_data_role=declared.data_role,
+                    )
+                    continue
+                _, verified = verify_producer_artifact(
+                    pointer,
+                    verified_run=source,
+                    policy=policy,
+                    expected_data_role=declared.data_role,
+                    materialization_path=declared.path,
+                    fetcher=fetcher,
+                    binding=binding,
+                )
+                path = declared.path
+            inputs[name] = VerifiedInput(
+                path=path,
+                data_role=verified.data_role,
+                artifact=verified.artifact,
+                files=verified.files,
+                references=verified.references,
+            )
+        if kind != "future":
+            verify_stored_input_selections(stage_id, stage, pointers)
+        if inputs:
+            verified_inputs[stage_id] = inputs
+    return verified_inputs
+
+
 def verify_stored_inputs(
     resolved_stages: Mapping[StageId, StageResult],
     stage_specs: Mapping[StageId, StageSpec],
@@ -1585,69 +1720,10 @@ def verify_stored_inputs(
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
-    """Verify every promoted artifact consumed by the resolved stages."""
-    verified_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
-    verified_runs: dict[ResolvedRunRef, VerifiedProducerRun] = {}
-
-    for stage_id, resolved_stage in resolved_stages.items():
-        if not isinstance(resolved_stage, ComputationResult):
-            continue
-
-        stage = stage_specs[stage_id]
-        assert isinstance(stage, ComputationSpec)
-        stage_inputs: dict[InputName, VerifiedInput] = {}
-        parsed_pointers: dict[InputName, ArtifactPointer] = {}
-
-        for input_name, spec_input in stage.inputs.items():
-            if not isinstance(spec_input, StoredInputRef):
-                continue
-
-            resolved_input = resolved_stage.inputs.get(input_name)
-            if not isinstance(resolved_input, ResolvedProducerInputRef):
-                raise VerificationError(
-                    f"stored input {input_name!r} of stage {stage_id!r} has no "
-                    "resolved stored-input reference"
-                )
-
-            pointer = _read_stored_pointer(
-                input_name, spec_input, resolved_input, fetcher=fetcher
-            )
-
-            parsed_pointers[input_name] = pointer
-
-            if pointer.run not in verified_runs:
-                verified_runs[pointer.run] = verify_pointer_producer(
-                    pointer,
-                    policy=policy,
-                    fetcher=fetcher,
-                )
-            _, verified_artifact = verify_producer_artifact(
-                pointer,
-                binding=resolved_input,
-                verified_run=verified_runs[pointer.run],
-                policy=policy,
-                expected_data_role=spec_input.data_role,
-                materialization_path=spec_input.path,
-                fetcher=fetcher,
-            )
-            stage_inputs[input_name] = VerifiedInput(
-                path=spec_input.path,
-                data_role=spec_input.data_role,
-                artifact=verified_artifact.artifact,
-                files=verified_artifact.files,
-                references=verified_artifact.references,
-            )
-
-        verify_stored_input_selections(
-            stage_id,
-            stage,
-            parsed_pointers,
-        )
-
-        if stage_inputs:
-            verified_inputs[stage_id] = stage_inputs
-
-    return verified_inputs
+    """Verify the stored subset of the canonical producer input relationships."""
+    return _verify_producer_inputs(
+        resolved_stages, stage_specs, policy=policy, fetcher=fetcher, kind="stored"
+    )
 
 
 def verify_attempt_future_inputs(
@@ -1658,106 +1734,15 @@ def verify_attempt_future_inputs(
     *,
     fetcher: StorageFetcher | None = None,
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
-    """Verify same-attempt inputs consumed by every completed stage."""
-    stage_positions: dict[StageId, int] = {}
-    for position, stage_reference in enumerate(run.stages):
-        stage_positions[stage_reference.stage_id] = position
-
-    completed_stages = {stage.stage_id: stage for stage in attempt.resolved_stages}
-
-    verified_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
-    for consumer_stage_id, resolved_consumer_spec in resolved_stages.items():
-        # Not checking download specs because they don't have any inputs to verify
-        if not isinstance(resolved_consumer_spec, ComputationResult):
-            continue
-
-        stage_inputs: dict[InputName, VerifiedInput] = {}
-
-        stage = stage_specs[consumer_stage_id]
-        assert isinstance(stage, ComputationSpec)
-        for input_name, spec_input in stage.inputs.items():
-            if not isinstance(spec_input, FutureInputRef):
-                continue
-
-            resolved_input = resolved_consumer_spec.inputs[input_name]
-
-            if not isinstance(resolved_input, ResolvedProducerInputRef):
-                raise VerificationError(
-                    f"future input {input_name!r} of stage "
-                    f"{consumer_stage_id!r} has no resolved future-input "
-                    "reference"
-                )
-
-            verify_input_application(input_name, spec_input, resolved_input)
-            producer_stage_id = spec_input.producer_stage_id
-
-            if consumer_stage_id not in stage_positions:
-                raise VerificationError(
-                    f"consumer stage {consumer_stage_id!r} is not in the run plan"
-                )
-
-            if producer_stage_id not in stage_positions:
-                raise VerificationError(
-                    f"producer stage {producer_stage_id!r} is not in the run plan"
-                )
-
-            if stage_positions[producer_stage_id] >= stage_positions[consumer_stage_id]:
-                raise VerificationError(
-                    f"future input {input_name!r} must name an earlier stage"
-                )
-
-            resolved_producer = resolved_stages.get(producer_stage_id)
-
-            if resolved_producer is None:
-                raise VerificationError(
-                    f"resolved producer stage {producer_stage_id!r} is missing"
-                )
-
-            producer_stage_reference = completed_stages.get(producer_stage_id)
-            if producer_stage_reference is None:
-                raise VerificationError(
-                    f"successful attempt has no resolved stage for "
-                    f"{producer_stage_id!r}"
-                )
-
-            verify_producer_binding(
-                resolved_input, producer_stage_reference, spec_input.name
-            )
-
-            artifact_name = resolved_input.name
-            artifact = resolved_producer.artifacts.get(artifact_name)
-            if artifact is None:
-                raise VerificationError(
-                    f"producer stage {producer_stage_id!r} has no artifact "
-                    f"named {artifact_name!r}"
-                )
-
-            if artifact_name not in stage_specs[producer_stage_id].outputs:
-                raise VerificationError(
-                    f"producer stage {producer_stage_id!r} did not declare "
-                    f"artifact {artifact_name!r}"
-                )
-
-            declared_artifact = stage_specs[producer_stage_id].outputs[artifact_name]
-
-            verified_artifact = verify_snapshot_artifact(
-                producer_stage_reference,
-                artifact,
-                data_role=declared_artifact.data_role,
-                fetcher=fetcher,
-            )
-            stage_inputs[input_name] = VerifiedInput(
-                path=declared_artifact.path,
-                data_role=declared_artifact.data_role,
-                artifact=verified_artifact.artifact,
-                files=verified_artifact.files,
-                references=verified_artifact.references,
-            )
-
-        if stage_inputs:
-            verified_inputs[consumer_stage_id] = stage_inputs
-
-    return verified_inputs
+    """Verify the same-attempt subset of the canonical producer relationships."""
+    return _verify_producer_inputs(
+        resolved_stages,
+        stage_specs,
+        run=run,
+        attempt=attempt,
+        fetcher=fetcher,
+        kind="future",
+    )
 
 
 def verify_benchmark_result(
@@ -1915,17 +1900,12 @@ def verify_benchmark_evidence(
         checked_attempt, confirmation_stages = verified_confirmation
         if checked_attempt != confirmation:
             raise VerificationError("verified confirmation differs from its reference")
-    confirmation_stored_inputs = verify_stored_inputs(
+    confirmation_inputs = _verify_producer_inputs(
         confirmation_stages,
         verified_run.plan.stages,
+        run=verified_run.plan.run,
+        attempt=confirmation,
         policy=policy,
-        fetcher=fetcher,
-    )
-    confirmation_future_inputs = verify_attempt_future_inputs(
-        confirmation,
-        verified_run.plan.run,
-        confirmation_stages,
-        verified_run.plan.stages,
         fetcher=fetcher,
     )
     confirmation_measurements = verify_attempt_files(
@@ -1946,7 +1926,7 @@ def verify_benchmark_evidence(
         verified_run.plan,
         confirmation_stages,
         confirmation_measurements,
-        _merge_stage_inputs(confirmation_stored_inputs, confirmation_future_inputs),
+        confirmation_inputs,
         policy=policy,
         fetcher=fetcher,
     )
@@ -2156,17 +2136,12 @@ def _verify_run_result(
             context_versions=context_versions,
         )
         attempt_context_versions[attempt.attempt_id] = context_versions
-        stored_inputs = verify_stored_inputs(
+        producer_inputs = _verify_producer_inputs(
             verified_stages,
             plan.stages,
+            run=plan.run,
+            attempt=attempt,
             policy=policy,
-            fetcher=fetcher,
-        )
-        future_inputs = verify_attempt_future_inputs(
-            attempt,
-            plan.run,
-            verified_stages,
-            plan.stages,
             fetcher=fetcher,
         )
         external_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
@@ -2187,7 +2162,6 @@ def _verify_run_result(
             )
             if verified_external:
                 external_inputs[stage_id] = verified_external
-        producer_inputs = _merge_stage_inputs(stored_inputs, future_inputs)
         current_inputs = _merge_stage_inputs(producer_inputs, external_inputs)
         for stage_id, resolved_stage in verified_stages.items():
             stage = plan.stages[stage_id]

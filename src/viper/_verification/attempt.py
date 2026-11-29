@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Literal, cast
 
 import yaml
-from pydantic import TypeAdapter
 
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
 from .._schema import RelPath, repo_file_paths_overlap
@@ -83,7 +82,6 @@ from ..stages import (
     StageFileAccessReceipt,
     StageInvocationReceipt,
     StageResult,
-    StageResultUnion,
     StageSpec,
 )
 from ..workspace import (
@@ -98,8 +96,6 @@ from .paths import (
     stage_invocation_path,
 )
 from .runtime import verify_runtime_controls
-
-RESOLVED_SPEC_ADAPTER = TypeAdapter(StageResultUnion)
 
 
 def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -809,6 +805,7 @@ def verify_attempt_stages(
     fetcher: StorageFetcher | None = None,
     verify_payloads: bool = True,
     context_versions: dict[StageId, Literal[2, 3]] | None = None,
+    records: storage.RecordResolver | None = None,
 ) -> dict[StageId, StageResult]:
     """Verify the ordered resolved-stage prefix retained by one attempt.
 
@@ -839,6 +836,7 @@ def verify_attempt_stages(
     verified_stages: dict[StageId, StageResult] = {}
     completed_refs: dict[StageId, ResolvedStageRef] = {}
     invocation_index = 0
+    records = records or storage.RecordResolver(fetcher)
 
     for stage_index, stage_reference in enumerate(attempt.resolved_stages):
         expected_resolved_path = resolved_stage_spec_path(
@@ -851,18 +849,12 @@ def verify_attempt_stages(
                 "its canonical run path"
             )
 
-        raw = storage.read_snapshot_file(
-            stage_reference.snapshot,
-            stage_reference.resolved_spec,
-            fetcher=fetcher,
+        resolved_spec = records.resolve(
+            stage_reference,
+            storage.RESULT_ADAPTER.validate_python,
+            f"stage {stage_reference.stage_id!r} file is not a valid "
+            "resolved stage spec",
         )
-        try:
-            resolved_spec = RESOLVED_SPEC_ADAPTER.validate_python(parse_yaml_bytes(raw))
-        except (yaml.YAMLError, ValueError) as exc:
-            raise VerificationError(
-                f"stage {stage_reference.stage_id!r} file is not a valid "
-                "resolved stage spec"
-            ) from exc
 
         stage_spec = stage_specs[stage_reference.stage_id]
 

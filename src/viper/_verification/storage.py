@@ -8,9 +8,10 @@ import shutil
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol, cast, runtime_checkable
+from typing import Protocol, TypeVar, cast, runtime_checkable
 
 import yaml
+from pydantic import TypeAdapter
 
 import viper._subprocess as subprocess
 
@@ -57,8 +58,51 @@ from ..references import (
 )
 from ..runs import ResolvedAttemptRef, ResolvedRun, RunAttempt, RunSpec
 from ..serialization import document_digest, parse_yaml_bytes
+from ..stages import Spec, StageResultUnion
 from ..storage import LocalStoreError, local_artifact_store, viper_cloud
 from .paths import run_root
+
+SPEC_ADAPTER = TypeAdapter(Spec)
+RESULT_ADAPTER = TypeAdapter(StageResultUnion)
+_Record = TypeVar("_Record")
+
+
+class RecordResolver:
+    """Decode immutable evidence once within one fixed fetcher scope.
+
+    A cached record proves byte identity and schema validity, not scientific
+    admissibility. Every caller must still check its relationship and policy.
+    """
+
+    def __init__(self, fetcher: StorageFetcher | None) -> None:
+        """Keep decoded records local to the current verification session."""
+        self.fetcher = fetcher
+        self._records: dict[
+            tuple[ResolvedFileRef | ResolvedStageRef, object], object
+        ] = {}
+
+    def resolve(
+        self,
+        reference: ResolvedFileRef | ResolvedStageRef,
+        decode: Callable[[object], _Record],
+        error: str,
+    ) -> _Record:
+        """Retrieve and decode an exact record without fetching its dependencies."""
+        key = (reference, decode)
+        if key not in self._records:
+            raw = (
+                read_snapshot_file(
+                    reference.snapshot, reference.resolved_spec, fetcher=self.fetcher
+                )
+                if isinstance(reference, ResolvedStageRef)
+                else read_resolved_file(reference, fetcher=self.fetcher)
+            )
+            try:
+                self._records[key] = decode(parse_yaml_bytes(raw))
+            except (yaml.YAMLError, ValueError) as exc:
+                raise VerificationError(error) from exc
+        return cast(_Record, self._records[key])
+
 
 _ARTIFACT_VALIDATION_CACHE: dict[
     tuple[str, str, str, tuple[tuple[str, str, int], ...]],
@@ -328,6 +372,7 @@ def read_attempt_reference(
     run: RunSpec,
     *,
     fetcher: StorageFetcher | None = None,
+    records: RecordResolver | None = None,
 ) -> RunAttempt:
     """Retrieve one canonical attempt document and verify its path identity."""
     path = reference.stored_at.path
@@ -339,8 +384,10 @@ def read_attempt_reference(
     if not attempt_text.isdecimal() or str(int(attempt_text)) != attempt_text:
         raise VerificationError("attempt.identity: attempt path has an invalid ID")
     try:
-        attempt = RunAttempt.model_validate(
-            parse_yaml_bytes(read_resolved_file(reference, fetcher=fetcher))
+        attempt = (records or RecordResolver(fetcher)).resolve(
+            reference,
+            RunAttempt.model_validate,
+            "attempt.identity: attempt document is invalid",
         )
     except (yaml.YAMLError, ValueError) as exc:
         raise VerificationError(
@@ -358,13 +405,15 @@ def verify_run_attempt_references(
     run: RunSpec,
     *,
     fetcher: StorageFetcher | None = None,
+    records: RecordResolver | None = None,
 ) -> tuple[RunAttempt, ...]:
     """Resolve attempt references and enforce terminal history invariants."""
     locations = tuple(reference.stored_at for reference in resolved_run.attempts)
     if len(set(locations)) != len(locations):
         raise VerificationError("attempt.identity: attempt references are duplicated")
+    records = records or RecordResolver(fetcher)
     attempts = tuple(
-        read_attempt_reference(reference, run, fetcher=fetcher)
+        read_attempt_reference(reference, run, fetcher=fetcher, records=records)
         for reference in resolved_run.attempts
     )
     successful: list[RunAttempt] = []

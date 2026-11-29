@@ -68,6 +68,7 @@ from ..stages import (
 )
 from ..storage import LocalArtifactStore, snapshot_file, workflow
 from ..verification import (
+    bind_producer,
     select_artifact_in_run,
     verify_artifact_in_run,
     verify_pointer_producer,
@@ -252,9 +253,12 @@ def resolve_inputs(
             resolved[name] = ResolvedProducerInputRef(
                 producer=producer, name=input_ref.name
             )
-            producer_spec = stage_specs[input_ref.producer_stage_id]
-            output_spec = producer_spec.outputs[input_ref.name]
-            artifact = producer_result.artifacts[input_ref.name]
+            output_spec, artifact = bind_producer(
+                producer,
+                stage_specs[input_ref.producer_stage_id],
+                producer_result,
+                input_ref.name,
+            )
             verified = verify_snapshot_artifact(
                 producer,
                 artifact,

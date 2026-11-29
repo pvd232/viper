@@ -135,3 +135,28 @@ in 60.07s. The separate active-cycle observer passed. Ruff and Pyrefly passed
 Runtime now 39,881 lines (91 files), net reduction 802 lines from original
 baseline. Tests 39,120 lines (78 files). Final candidate review and full
 validation remain open; the original reviewer has not approved the repair.
+
+
+## Step 4a: Common graph operations checkpoint
+
+Baseline: b0741dc. Common producer output selection now lives in
+bind_producer; full, bounded and same-attempt verification share the producer
+input enumeration and verification operation. Download-source verification
+and execution use the same output selection check. RecordResolver introduces
+session-local immutable record decoding for run plans, stage specifications,
+attempts and stage results. The distinct proof scopes remain unchanged.
+
+This is a checkpoint requested by the owner before broader recursive graph
+verification. No persisted format, computation identity algorithm or scheduler
+change is included. Download ancestry traversal and structural proof traversal
+still retain separate caches and walks; their consolidation is the next step.
+The original narrow public verification operations remain callable.
+
+Validation: Ruff lint/format passed; Pyrefly reported zero errors. The focused
+six-module non-integration selection passed 132 tests and 15 subtests, with one
+failure caused by an incomplete mocked attempt/run fixture. The fixture was
+updated without changing production code and the single failing test passed
+on rerun. Raw logs: .viper/audits/pb09-operations/checkpoint-focused.log and
+checkpoint-fixture-rerun.log. Full integration and independent review remain
+open. Runtime: 39,896 lines, 91 files (+15 from b0741dc; 787 fewer than the
+original 40,683-line baseline). Net reduction for step 4 is not established.

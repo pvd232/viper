@@ -9,7 +9,6 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
-from pydantic import TypeAdapter
 
 from .. import keys
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
@@ -43,7 +42,6 @@ from ..stages import (
     DownloadSpec,
     EmbedSpec,
     EvalSpec,
-    Spec,
     StageDefinitionError,
     StageSpec,
     TrainSpec,
@@ -51,9 +49,6 @@ from ..stages import (
 )
 from . import storage
 from .paths import run_root, stage_spec_path
-
-SPEC_ADAPTER = TypeAdapter(Spec)
-
 
 _DATA_ROLE_RANK: dict[DataRole, int] = {
     "training": 0,
@@ -268,14 +263,14 @@ def verify_run_spec(
     resolved_run: ResolvedRun,
     *,
     fetcher: StorageFetcher | None = None,
+    records: storage.RecordResolver | None = None,
 ) -> RunSpec:
     """Retrieve and verify the RunSpec governing a resolved run."""
-    raw = storage.read_resolved_file(resolved_run.spec, fetcher=fetcher)
-
-    try:
-        file_run = RunSpec.model_validate(parse_yaml_bytes(raw))
-    except (yaml.YAMLError, ValueError) as exc:
-        raise VerificationError("resolved run spec is not a valid RunSpec") from exc
+    file_run = (records or storage.RecordResolver(fetcher)).resolve(
+        resolved_run.spec,
+        RunSpec.model_validate,
+        "resolved run spec is not a valid RunSpec",
+    )
 
     expected_path = f"{run_root(file_run)}/spec.yaml"
     if resolved_run.spec.stored_at.path != expected_path:
@@ -621,9 +616,11 @@ def verify_stage_plan(
     run_spec_reference: ResolvedRunSpecRef,
     *,
     fetcher: StorageFetcher | None = None,
+    records: storage.RecordResolver | None = None,
 ) -> dict[StageId, StageSpec]:
     """Load and verify stage specs from the run-plan snapshot."""
     loaded_stages: dict[StageId, StageSpec] = {}
+    records = records or storage.RecordResolver(fetcher)
 
     for stage in run.stages:
         if stage.spec != stage_spec_path(run, stage.stage_id):
@@ -632,14 +629,11 @@ def verify_stage_plan(
             )
 
         stage_reference = stage.resolve(run_spec_reference.stored_at)
-        raw = storage.read_resolved_file(stage_reference, fetcher=fetcher)
-
-        try:
-            spec = SPEC_ADAPTER.validate_python(parse_yaml_bytes(raw))
-        except (yaml.YAMLError, ValueError) as exc:
-            raise VerificationError(
-                f"stage {stage.stage_id!r} file is not a valid stage spec"
-            ) from exc
+        spec = records.resolve(
+            stage_reference,
+            storage.SPEC_ADAPTER.validate_python,
+            f"stage {stage.stage_id!r} file is not a valid stage spec",
+        )
 
         plan_reader = getattr(fetcher, "read_plan_source", None)
         if plan_reader is not None:
@@ -777,9 +771,11 @@ def verify_run_plan(
     resolved_run: ResolvedRun,
     *,
     fetcher: StorageFetcher | None = None,
+    records: storage.RecordResolver | None = None,
 ) -> VerifiedRunPlan:
     """Retrieve and verify every record constituting a frozen run plan."""
-    run = verify_run_spec(resolved_run, fetcher=fetcher)
+    records = records or storage.RecordResolver(fetcher)
+    run = verify_run_spec(resolved_run, fetcher=fetcher, records=records)
     experiment, variant = verify_experiment_and_variant(
         run,
         plan=resolved_run.spec,
@@ -790,7 +786,7 @@ def verify_run_plan(
         plan=resolved_run.spec,
         fetcher=fetcher,
     )
-    stages = verify_stage_plan(run, resolved_run.spec, fetcher=fetcher)
+    stages = verify_stage_plan(run, resolved_run.spec, fetcher=fetcher, records=records)
     plan_reader = getattr(fetcher, "read_plan_source", None)
     if plan_reader is not None:
         plan_reader(run.env.lockfile)

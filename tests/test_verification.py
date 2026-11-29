@@ -2660,11 +2660,15 @@ def test_pointer_producer_structure_skips_unselected_payloads(
         status="succeeded",
         successful_attempt_id=1,
     )
+    stage_reference = SimpleNamespace(stage_id="build")
     run = SimpleNamespace(
-        estimator=SimpleNamespace(stage_id="build", artifact_name="dataset")
+        estimator=SimpleNamespace(stage_id="build", artifact_name="dataset"),
+        stages=(stage_reference,),
     )
     plan = SimpleNamespace(run=run, reference=object(), stages={"build": object()})
-    attempt = SimpleNamespace(attempt_id=1, status="succeeded")
+    attempt = SimpleNamespace(
+        attempt_id=1, status="succeeded", resolved_stages=(stage_reference,)
+    )
     stage = SimpleNamespace(artifacts={"dataset": object()})
     received_payload_modes: list[bool] = []
 
