@@ -36,6 +36,7 @@ from tests.fixtures import (
 from viper import config, verification
 from viper import config as current_config
 from viper._schema import DataRole
+from viper._verification import storage as verification_storage
 from viper._verification.attempt import verify_external_inputs
 from viper._workers.stages import _planned_stage_context
 from viper.artifacts import (
@@ -2900,7 +2901,7 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
             completed_at=records["run"].completed_at,
         )
 
-    original_read = verification.read_resolved_file
+    original_read = verification_storage.read_resolved_file
 
     def read_selected(reference, *, fetcher=None):
         if isinstance(reference, ResolvedRunRef):
@@ -2914,7 +2915,7 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
             return stage_raw[suffix]
         raise AssertionError(f"unexpected receipt read: {path}")
 
-    monkeypatch.setattr(verification, "read_resolved_file", read_selected)
+    monkeypatch.setattr(verification_storage, "read_resolved_file", read_selected)
     monkeypatch.setattr(
         verification,
         "verify_run_spec",
@@ -2932,7 +2933,7 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
         ),
     )
     monkeypatch.setattr(
-        verification,
+        verification_storage,
         "read_snapshot_file",
         lambda snapshot, _file, **_kwargs: (
             resolved_raw["a"]
@@ -3240,8 +3241,8 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
 
         with mock.patch.object(
             verification,
-            "verify_pointer_producer",
-            wraps=verification.verify_pointer_producer,
+            "_verify_pointer_producer_structure",
+            wraps=verification._verify_pointer_producer_structure,
         ) as observed:
             verification.verify_stored_inputs(
                 {"build": repeated_build},
@@ -4563,13 +4564,13 @@ def test_download_source_closure_decodes_shared_producer_records_once(
             pointer=pointer,
         )
     decoded: dict[bytes, int] = {}
-    parse = verification.parse_yaml_bytes
+    parse = verification_storage.parse_yaml_bytes
 
     def observe_parse(raw: bytes) -> Any:
         decoded[raw] = decoded.get(raw, 0) + 1
         return parse(raw)
 
-    monkeypatch.setattr(verification, "parse_yaml_bytes", observe_parse)
+    monkeypatch.setattr(verification_storage, "parse_yaml_bytes", observe_parse)
     receipt = verification.verify_download_source_closure(
         "consumer",
         BuildSpec.model_construct(inputs=inputs),
@@ -4588,10 +4589,12 @@ def test_download_source_closure_decodes_shared_producer_records_once(
     assert max(decoded.values()) == 1
 
 
+@pytest.mark.parametrize("preverify", (False, True))
 def test_download_source_records_are_shared_across_one_audit(
     monkeypatch: pytest.MonkeyPatch,
+    preverify: bool,
 ) -> None:
-    """Reuse decoded producer stages while retaining both consumers' ancestry."""
+    """Share record decoding across proof scopes and both consumers' ancestry."""
     store = DocumentStore()
     producer, records = publish_producer_run(store, download_rooted=True)
     producer_run = RunSpec.model_validate(
@@ -4628,14 +4631,21 @@ def test_download_source_records_are_shared_across_one_audit(
             pointer=pointer,
         )
     decoded: dict[bytes, int] = {}
-    parse = verification.parse_yaml_bytes
+    parse = verification_storage.parse_yaml_bytes
 
     def observe_parse(raw: bytes) -> Any:
         decoded[raw] = decoded.get(raw, 0) + 1
         return parse(raw)
 
-    monkeypatch.setattr(verification, "parse_yaml_bytes", observe_parse)
-    cache = verification._DownloadSourceRecords()
+    monkeypatch.setattr(verification_storage, "parse_yaml_bytes", observe_parse)
+    cache = verification_storage.RecordResolver(store.fetch)
+    if preverify:
+        pointer = ArtifactPointer(
+            run=producer,
+            artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
+        )
+        structural = verification._producer_walk(policy=POLICY, records=cache)(pointer)
+        assert set(structural.resolved_stages) == {"download", "train"}
     for consumer in ("consumer_a", "consumer_b"):
         receipt = verification._verify_download_source_closure(
             consumer,

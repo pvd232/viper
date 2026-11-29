@@ -137,7 +137,7 @@ baseline. Tests 39,120 lines (78 files). Final candidate review and full
 validation remain open; the original reviewer has not approved the repair.
 
 
-## Step 4a: Common graph operations checkpoint
+## Step 4a: Common graph operations checkpoint (end of PB-09a)
 
 Baseline: b0741dc. Common producer output selection now lives in
 bind_producer; full, bounded and same-attempt verification share the producer
@@ -160,3 +160,42 @@ on rerun. Raw logs: .viper/audits/pb09-operations/checkpoint-focused.log and
 checkpoint-fixture-rerun.log. Full integration and independent review remain
 open. Runtime: 39,896 lines, 91 files (+15 from b0741dc; 787 fewer than the
 original 40,683-line baseline). Net reduction for step 4 is not established.
+
+
+## PB-09b: Recursive graph verification
+
+Owner-approved implementation split: PB-09a ends at 822b056, including the
+canonical representations, producer binding, and initial record resolver.
+PB-09b begins from that exact commit. These are implementation increments
+within the existing PC-PB-09 acceptance boundary, not new accepted contracts.
+
+A single private proof-walk mechanism now memoizes successful recursive
+proofs and detects active dependency cycles. The full reused-run proof,
+bounded structural producer proof, and selected Download-root proof use
+separate instances. They share immutable record decoding within the audit;
+a decoded record is not itself a successful scientific proof. The bounded
+proof still excludes unrelated artifact bodies, and full verification still
+checks all recorded attempts and independently verifies reuse evidence.
+Download-root traversal resolves reached stages lazily, without recursively
+preloading a second copy of the selected ancestry. The existing application
+and binding validators, exact producer selection, pointer evidence, reuse
+relationships, and specialized benchmark checks remain in place.
+
+No persisted graph or new identity algorithm was introduced. Computation,
+provenance, and storage dependency graphs retain their different meanings.
+This is recursive verification, not a recursive scheduler. Full verification
+does not silently turn every stored-input edge into a full scientific audit
+of every upstream run; it composes the existing proof obligations.
+
+Runtime Python physical lines: 39,896 at the end of 09a; 39,745 after 09b
+(151 fewer). PB-09 as a whole is down 102 lines from 39,847. The original IR
+baseline was 40,683, making the cumulative reduction 938 lines. Counts use
+the existing tracked src/viper Python files; tests are counted separately.
+
+Validation: seven-module focused selection passed 146 tests and 15 subtests,
+148 deselected (100.98 s); the shared-record observer was then expanded to
+cover structural preverification plus Download-root traversal, and both
+parameterizations passed (1.89 s). Ruff and Pyrefly passed (zero type errors).
+The raw logs are under .viper/audits/pb09b/. No final acceptance claim:
+independent implementation review, full integration and release gates, and
+controlled baseline/candidate performance comparison remain outstanding.
