@@ -145,8 +145,7 @@ shows how to expand those combinations into run plans.
 from its entry point:
 
 ```python
-from viper.artifacts import FileObject, StageArtifactRef
-from viper.repository import resolve_root
+from viper.artifacts import FileObject
 
 
 def main() -> None:
@@ -164,10 +163,7 @@ def main() -> None:
         env=environment,
     )
     resolved_run = execution.run(draft)
-    model = execution.artifact_object(
-        resolve_root(), resolved_run.reference,
-        StageArtifactRef(stage_id="train", artifact_name="model"),
-    )
+    model = execution.artifact(resolved_run.reference, "train", "model")
     assert isinstance(model, FileObject)
     print(f"status: {resolved_run.status}")
     print(f"model: {model.read_text(encoding='utf-8').strip()}")

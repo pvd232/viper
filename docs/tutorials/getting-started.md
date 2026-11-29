@@ -265,8 +265,8 @@ experiments/cpu_quickstart/runs/baseline/<run-id>/artifacts/train/model/model.js
 ```
 
 Read the model through the restored file returned by the quickstart. For read-only
-access, use `execution.artifact_object()` with the result reference and a
-`StageArtifactRef`; the resolver locates its current verified bytes. Reused
+access, use `execution.artifact(resolved_run.reference, "train", "model")`;
+the resolver locates its current verified bytes. Reused
 outputs may share an earlier run's physical file.
 
 ## Make it yours

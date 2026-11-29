@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Select saved artifacts with `execution.artifact(run_ref, stage_id, artifact_name)`.
+  Opening a file manages restoration and reader lifetime; offload follows storage
+  policy. Existing 0.4.0 calls to `artifact_object()` remain compatible.
+
 ## 0.4.0 — release candidate
 
 - Make frozen stage applications authoritative for configuration and dependencies.

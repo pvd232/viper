@@ -604,7 +604,7 @@ def _open_object(
         yield stream
 
 
-def artifact_object(
+def bind_artifact(
     repository_root: Path | None,
     reference: RunResultRef,
     selection: StageArtifactRef,

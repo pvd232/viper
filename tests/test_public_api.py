@@ -123,6 +123,7 @@ def test_root_package_defines_no_forwarding_exports() -> None:
 def test_execution_namespace_owns_only_operations() -> None:
     """Keep execution records and errors in their defining modules."""
     assert tuple(execution.__all__) == (
+        "artifact",
         "artifact_object",
         "artifact_path",
         "artifact_reference",

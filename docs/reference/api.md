@@ -223,8 +223,8 @@ See [Define metrics and benchmarks](../how-to/metrics-and-benchmarks.md).
 `HttpRequestSpec`, `HttpRetrievalPolicy`, outputs, and an optional workspace HTTP
 implementation.
 
-`execution.artifact_object()` binds a saved artifact to read-only file objects,
-with lazy `.open()` access and exact bundle-member names. See
+`execution.artifact(run_ref, stage_id, artifact_name)` selects a saved file or
+bundle. Open a file with `.open()`; bundle members use their exact relative names. See
 [cloud storage](../how-to/cloud-storage.md#restore-on-another-machine) for
 the storage and reader lifetime. Stage contexts and metric readers use the same object interface; output sinks remain paths.
 

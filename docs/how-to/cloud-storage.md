@@ -140,26 +140,32 @@ consumer's use. Ordinary native stages already have that protection. Physical pa
 change after restoration; serialized references remain unchanged.
 
 
-For read-only consumers, `execution.artifact_object(root, run_ref, selection)`
-binds the immutable artifact before accessing its payload. A single file
-returns a `FileObject`; a bundle returns a read-only mapping from exact member
-names to file objects. For example:
+### Download, infer, and release
+
+Given a saved run reference whose `train` stage produced a single-file
+PyTorch state dict, an initialized model architecture, and an inference batch:
 
 ```python
-from viper.artifacts import FileObject
+import torch
+
 from viper import execution
 
-value = execution.artifact_object(root, run_ref, selection)
-assert isinstance(value, FileObject)
-with value.open() as stream:
-    raw = stream.read(1024)
+with execution.artifact(run_ref, "train", "model").open() as stream:
+    model.load_state_dict(torch.load(stream, map_location="cpu", weights_only=True))
+    with torch.inference_mode():
+        predictions = model.eval()(batch)
 ```
 
-The object exposes its byte count and SHA-256. Opening it resolves and verifies
-its bytes and returns a seekable, read-only stream over disk. Physical storage
-addresses remain internal to the resolver. Closing the stream releases its own
-reader scope; an enclosing workflow retains any necessary shared protection.
-The usual publication, reader and retention gates still govern eviction.
+The artifact accessor discovers the current workspace; pass
+`repository_root=root` to select another workspace. A single file returns a
+`FileObject` with its byte count and SHA-256. A bundle returns a read-only
+mapping of relative names to file objects. Opening a file restores missing
+bytes from verified cloud backing and protects the seekable read-only stream.
+The stream context owns the read scope. With `storage.offload = true`, successful
+exit queues eligible local copies for removal. Verified backing, retention and
+active-reader checks govern deletion. Use an enclosing `workflow(root)` to keep
+shared files available across several reads or to publish inference outputs.
+PyTorch manages the loaded model's memory.
 Open each bundle member independently through its relative name. The resolver
 materializes the selected file on demand. Producer and benchmark evidence
 verification still performs its required payload checks.

@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
+import torch
 
 import viper.execution as execution
 import viper.execution._batch as batch
 import viper.execution._materialization as materialization
 import viper.execution._metric as metric_execution
+from tests._documentation import ROOT, python_blocks
 from tests.test_authoring import _compiled_plan
+from tests.test_storage import InMemoryViperCloudProvider
 from tests.test_verification_acceptance import build_complete_fixture, fetch_attempt
 from viper._cloud import (
     GcsRepository,
@@ -42,6 +47,7 @@ from viper.evidence import (
     VerifiedRunPlan,
     verified_input_identity,
 )
+from viper.execution._offload_worker import drain_once
 from viper.execution.errors import RunError
 from viper.execution.results import RunExecutionResult
 from viper.experiments import ExperimentSpec, VariantSpec
@@ -314,17 +320,15 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
 
 
 def _reference_selection(
-    root: Path, *, benchmarked: bool = False, bundle: bool = False
+    root: Path,
+    *,
+    benchmarked: bool = False,
+    bundle: bool = False,
+    payload: bytes = b"weights",
 ) -> tuple[RunFetcher, ArtifactPointer, VerifiedProducerRun, SnapshotFileRef]:
     """Provide verified producer metadata whose selected payload is absent."""
-    member = SnapshotFileRef(
-        path="artifacts/model/weights.bin",
-        sha256=hashlib.sha256(b"weights").hexdigest(),
-        bytes=7,
-    )
-    resolved = SnapshotFileRef(
-        path="stages/train/resolved.yaml", sha256="b" * 64, bytes=12
-    )
+    member = snapshot_file("artifacts/model/weights.bin", payload)
+    resolved = snapshot_file("stages/train/resolved.yaml", b"stage metadata")
     other = snapshot_file("artifacts/model/z/config.json", b"{}")
     members = tuple(
         sorted(
@@ -424,9 +428,10 @@ def test_artifact_reference_returns_expected_identity_without_restoring_payload(
     assert not (tmp_path / ".viper/store/objects").exists()
 
 
+@pytest.mark.parametrize("legacy", (False, True))
 @pytest.mark.parametrize("bundle", (False, True))
 def test_artifact_object_binds_before_opening_selected_payload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bundle: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bundle: bool, legacy: bool
 ) -> None:
     """Keep binding, byte access, and workflow reader lifetime separate."""
     _workspace(tmp_path)
@@ -439,7 +444,11 @@ def test_artifact_object_binds_before_opening_selected_payload(
     )
     forbidden = Mock(side_effect=AssertionError("binding materialized the payload"))
     monkeypatch.setattr(fetcher, "path", forbidden)
-    value = execution.artifact_object(tmp_path, pointer.run, pointer.artifact)
+    value = (
+        execution.artifact_object(tmp_path, pointer.run, pointer.artifact)
+        if legacy
+        else execution.artifact(pointer.run, "train", "model", repository_root=tmp_path)
+    )
     forbidden.assert_not_called()
     assert not (tmp_path / ".viper/store/objects").exists()
     if bundle:
@@ -486,6 +495,81 @@ def test_artifact_object_binds_before_opening_selected_payload(
         producer.attempts[0].resolved_stages[0].snapshot, member
     )
     assert store.resolve(reference) == store.resolve(resident)
+
+
+@pytest.mark.parametrize("offload", (True, False))
+def test_documented_cloud_inference_manages_local_lifetime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offload: bool
+) -> None:
+    """Run the printed inference program through managed cloud restoration."""
+    (tmp_path / "viper.toml").write_text(
+        "[workspace]\nschema_version = 2\n[storage]\noffload = "
+        + str(offload).lower()
+        + "\n"
+    )
+    run_git(tmp_path, "init", "--quiet")
+    batch = torch.tensor([[1.0, 2.0]])
+    serialized = BytesIO()
+    torch.save({"weight": torch.eye(2)}, serialized)
+    payload = serialized.getvalue()
+    fetcher, pointer, producer, member = _reference_selection(tmp_path, payload=payload)
+    stage = producer.attempts[0].resolved_stages[0]
+    provider = InMemoryViperCloudProvider(tmp_path)
+    cloud = ViperCloud(tmp_path, GcsRepository(bucket="test-bucket"), provider=provider)
+    snapshot, _ = cloud.publish(
+        ViperCloudDestination(owner="owner", workspace="models"),
+        {member.path: payload, stage.resolved_spec.path: b"stage metadata"},
+    )
+    producer = replace(
+        producer,
+        attempts=(
+            producer.attempts[0].model_copy(
+                update={
+                    "resolved_stages": (
+                        stage.model_copy(update={"snapshot": snapshot}),
+                    )
+                }
+            ),
+        ),
+    )
+    reference = resolve_snapshot_file_ref(snapshot, member)
+    monkeypatch.setattr(ViperCloud, "for_reference", lambda *_: cloud)
+    monkeypatch.setattr(ViperCloud, "for_snapshot", lambda *_: cloud)
+    monkeypatch.setattr(
+        materialization,
+        "_artifact_producer",
+        lambda *args: (
+            fetcher,
+            VerificationPolicy(trusted_source_repositories=frozenset()),
+            pointer,
+            producer,
+        ),
+    )
+    monkeypatch.chdir(tmp_path)
+    program = next(
+        block
+        for block in python_blocks((ROOT / "docs/how-to/cloud-storage.md").read_text())
+        if 'with execution.artifact(run_ref, "train", "model").open()' in block
+    )
+    namespace: dict[str, Any] = {
+        "run_ref": pointer.run,
+        "batch": batch,
+        "model": torch.nn.Linear(2, 2, bias=False),
+    }
+    assert not provider.fetch_to_path_calls
+    exec(compile(program, "documented_cloud_inference", "exec"), namespace)
+    assert torch.equal(namespace["predictions"], batch)
+    assert namespace["stream"].closed
+    # The single-file read owns its workflow; no manual release is required.
+    assert current_session() is None
+    store = LocalArtifactStore(tmp_path)
+    cached = store.resolve(reference)
+    assert cached.read_bytes() == payload
+    assert len(provider.fetch_to_path_calls) == 1
+    drain_once(tmp_path)
+    assert cached.exists() is (not offload)
+    assert cloud.fetch(provider.file_ref(snapshot, member.path)) == payload
+    assert len(provider.upload_calls) == 2
 
 
 def test_object_open_rejects_corrupt_payload(tmp_path: Path) -> None:
