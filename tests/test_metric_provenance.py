@@ -27,6 +27,7 @@ from tests.test_verification_acceptance import (
 from viper import config
 from viper.evidence import VerificationError
 from viper.execution._promotion import _ImportedReader
+from viper.journal import JournalEntry
 from viper.metrics import (
     MeasurementSink,
     MetricContext,
@@ -35,9 +36,10 @@ from viper.metrics import (
     invoke_metric,
 )
 from viper.reuse import input_identity
+from viper.runs import AttemptFailure
 from viper.stages import ComputationResult
 from viper.storage import LocalArtifactStore, import_publication_copies
-from viper.verification import verify_run_result
+from viper.verification import executed_reuse_metric_evidence, verify_run_result
 
 
 def test_recomputed_metric_requires_one_verification_receipt() -> None:
@@ -428,3 +430,69 @@ def test_metric_dependency_hashing_rejects_invalid_paths(
         path.symlink_to(original)
     with pytest.raises(ValueError, match="absent|no regular files|symbolic link"):
         input_identity("data", "training", path)
+
+
+@pytest.mark.parametrize("mode", ["before", "between", "corrupt", "wrong_stage"])
+def test_interrupted_metric_phase_verifies_available_evidence(mode: str) -> None:
+    """Distinguish an interrupted metric phase from missing or corrupt evidence."""
+    run, store, _ = build_complete_fixture()
+    attempt = fetch_attempt(store, run.attempts[0])
+    active = "train" if mode == "wrong_stage" else "evaluate"
+    states = (
+        "allocated",
+        "preflighting",
+        "running_stage",
+        "publishing_stage",
+        "terminal",
+    )
+    raw = b"".join(
+        JournalEntry.model_validate(
+            {
+                "sequence": index + 1,
+                "state": state,
+                "recorded_at": attempt.completed_at
+                if state == "terminal"
+                else attempt.started_at,
+                "event": state,
+                "details": {"stage_id": active},
+            }
+        )
+        .model_dump_json()
+        .encode()
+        + b"\n"
+        for index, state in enumerate(states)
+    )
+    store.put(attempt.journal.stored_at, raw)
+    journal = attempt.journal.model_copy(
+        update={"sha256": sha256(raw), "bytes": len(raw)}
+    )
+    if mode == "corrupt":
+        store.put(attempt.metric_verification_files[0].stored_at, b"corrupt")
+    failed = attempt.model_copy(
+        update={
+            "status": "failed",
+            "journal": journal,
+            "failure": AttemptFailure(
+                code="execution_failed",
+                stage_id=active,
+                message="metric worker interrupted",
+                occurred_at=attempt.completed_at,
+            ),
+            "metric_verification_files": attempt.metric_verification_files
+            if mode == "corrupt"
+            else (),
+            "measurement_files": () if mode == "before" else attempt.measurement_files,
+        }
+    )
+    failed_run = replace_run_attempts(store, run, (failed,)).model_copy(
+        update={"status": "failed", "successful_attempt_id": None}
+    )
+    if mode in {"corrupt", "wrong_stage"}:
+        with pytest.raises(VerificationError):
+            verify_run_result(failed_run, policy=POLICY, fetcher=store.fetch)
+        return
+    verified = verify_run_result(failed_run, policy=POLICY, fetcher=store.fetch)
+    with pytest.raises(VerificationError, match="interrupted metric stage"):
+        executed_reuse_metric_evidence(
+            verified, failed, "evaluate", ("pearson_correlation",)
+        )

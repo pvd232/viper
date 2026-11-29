@@ -24,7 +24,7 @@ from ..config import (
     MetricConfig,
     TrainConfig,
 )
-from ..references import byte_identity_mismatch
+from ..references import FileIdentity, byte_identity_mismatch
 from ..worker import ExecutionPolicy, WorkerRequest, execute_worker, worker_python_path
 
 BUILTIN_CONFIG_TYPES = {
@@ -52,6 +52,7 @@ class ConfigValidationContext(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     stage_spec_path: Path
+    stage_identity: FileIdentity
     result_path: Path
 
 
@@ -146,6 +147,7 @@ def validate_stage_config(
     repository_root: Path,
     stage_spec_path: Path,
     *,
+    stage_identity: FileIdentity,
     timeout_seconds: float | None = None,
 ) -> dict[str, JsonValue]:
     """Validate one stage in a separate trusted-local worker process."""
@@ -160,6 +162,7 @@ def validate_stage_config(
         context_path.write_text(
             ConfigValidationContext(
                 stage_spec_path=stage_spec_path.resolve(),
+                stage_identity=stage_identity,
                 result_path=result_path,
             ).model_dump_json(),
             encoding="utf-8",

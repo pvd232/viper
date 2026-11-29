@@ -158,6 +158,9 @@ def test_failed_batch_does_not_authorize_cleanup(
         run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV", variant_id="baseline", replicate_id="r1"
     )
     monkeypatch.setattr(batch, "_load_run_spec", lambda root, path: (root / path, spec))
+    monkeypatch.setattr(
+        batch, "_check_batch_plan", lambda *args: (RunPlanRef.model_construct(), {})
+    )
     monkeypatch.setattr(batch, "enroll_plan_inputs", lambda *args, **kwargs: None)
 
     def fail(*args: Any, **kwargs: Any) -> RunExecutionResult:
@@ -186,19 +189,34 @@ def test_queued_input_is_held_before_its_consumer_starts(
         for index in range(2)
     )
     admitted = []
+    trusted = frozenset({"https://example.com/approved"})
+    plans = tuple(
+        RunPlanRef.model_construct(sha256=identity.sha256) for identity in identities
+    )
+    monkeypatch.setattr(
+        batch,
+        "_check_batch_plan",
+        lambda root, path, spec, plan: (plans[specs.index(spec)], {}),
+    )
     monkeypatch.setattr(
         batch, "_load_run_spec", lambda root, path: (root / path, specs[int(path.stem)])
     )
 
     with workflow(tmp_path) as owner:
 
-        def admit(root: Path, spec: RunPlan) -> None:
+        def admit(
+            root: Path, spec: RunPlan, *, stages, trusted_source_repositories
+        ) -> None:
+            assert stages == {}
+            assert trusted_source_repositories == trusted
             index = specs.index(spec)
             owner.hold(identities[index])
             admitted.append(spec.run_id)
 
         def consume(root: Path, path: Path, **kwargs: Any) -> RunExecutionResult:
             assert kwargs["_session"] is owner
+            assert kwargs["plan"] is plans[int(path.stem)]
+            assert kwargs["trusted_source_repositories"] == trusted
             assert len(admitted) == 2
             with workflow(root, session=kwargs["_session"]):
                 assert current_session() is owner
@@ -213,6 +231,7 @@ def test_queued_input_is_held_before_its_consumer_starts(
             tmp_path,
             (Path("0.yaml"), Path("1.yaml")),
             max_concurrency=2,
+            trusted_source_repositories=trusted,
             _session=owner,
         )
         assert all(entry.status == "succeeded" for entry in result.runs)

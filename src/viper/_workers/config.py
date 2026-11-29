@@ -11,7 +11,8 @@ from .._config.validation import (
     config_type_path,
     validate_config,
 )
-from ..serialization import load_stage_spec
+from ..references import byte_identity_mismatch
+from ..serialization import load_stage_document, parse_yaml_bytes
 from ..stages import ComputationApplication
 
 
@@ -23,7 +24,12 @@ def main() -> int:
     context = ConfigValidationContext.model_validate_json(
         Path(context_path).read_text(encoding="utf-8")
     )
-    stage = load_stage_spec(context.stage_spec_path)
+    raw = context.stage_spec_path.read_bytes()
+    if byte_identity_mismatch(
+        raw, context.stage_identity.bytes, context.stage_identity.sha256
+    ):
+        raise ValueError("config worker stage differs from its frozen identity")
+    stage = load_stage_document(parse_yaml_bytes(raw))
     if not isinstance(stage, ComputationApplication):
         raise ValueError("config validation requires a parameterized stage")
     reference = stage.config_type

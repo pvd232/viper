@@ -11,6 +11,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypeVar
 
+from ._local_scope import LOCAL_SCOPE_ENV, local_scope_root
+
 _Text = TypeVar("_Text", str, bytes)
 _BRIDGE_ARGUMENT = "--viper-spawn-bridge"
 
@@ -95,6 +97,11 @@ class Popen(_stdlib_subprocess.Popen[_Text]):
     ) -> None:
         """Preserve ``subprocess.Popen`` behavior for VIPER's supported options."""
         original_arguments = _command_arguments(args)
+        if (scope := local_scope_root()) is not None:
+            supplied = kwargs.get("env")
+            environment = dict(os.environ if supplied is None else supplied)
+            environment[LOCAL_SCOPE_ENV] = str(scope)
+            kwargs["env"] = environment
         if _use_spawn_bridge():
             if kwargs.get("shell", False):
                 raise ValueError("spawn-safe child commands require shell=False")

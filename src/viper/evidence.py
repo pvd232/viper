@@ -11,7 +11,7 @@ from .artifacts import ResolvedArtifact
 from .benchmark import BenchmarkResult, BenchmarkSpec
 from .experiments import ExperimentSpec, VariantSpec
 from .ids import InputName, MetricId, StageId
-from .metrics import Measurement, MetricSpec
+from .metrics import Measurement, MetricSpec, is_recomputed_metric
 from .references import (
     FileIdentity,
     ResolvedFileRef,
@@ -161,10 +161,9 @@ def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:
     # Producer references and root admissibility are verified independently.
     for name in ("reuse", "inputs", "input_roots", "env"):
         payload.pop(name, None)
-    config_type = payload.get("config_type")
-    if isinstance(config_type, dict) and config_type.get("definition_sha256"):
-        config_type.pop("sha256", None)
-        config_type.pop("bytes", None)
+    if stage.config_type.owner == "viper" and stage.config_type.definition_sha256:
+        payload["config_type"].pop("sha256", None)
+        payload["config_type"].pop("bytes", None)
     outputs = payload["outputs"]
     if not isinstance(outputs, dict):
         raise ValueError("stage outputs are invalid")
@@ -211,7 +210,7 @@ def build_stage_reuse_key(
     metrics: Mapping[MetricId, MetricSpec],
     lockfile: FileIdentity | None,
 ) -> StageReuseKey:
-    """Build the version-four identity of one bound stage."""
+    """Build the version-five identity of one bound stage."""
     names = tuple(item.input_name for item in inputs)
     if len(set(names)) != len(names) or set(names) != set(stage.inputs):
         raise ValueError("bound computation requires every declared input once")
@@ -224,6 +223,20 @@ def build_stage_reuse_key(
         env_sha256=reuse_digest(_normalized_environment(env, lockfile)),
         reproducibility_sha256=reuse_digest(reproducibility),
         metric_sha256s=tuple(reuse_digest(metric) for metric in selected_metrics),
+    )
+
+
+def interrupted_recomputed_stage(
+    attempt: RunAttempt,
+    stage_id: StageId,
+    metric_ids: Sequence[MetricId],
+    metrics: Mapping[MetricId, MetricSpec],
+) -> bool:
+    """Identify a failed active computation whose recomputation may be incomplete."""
+    return (
+        attempt.failure is not None
+        and attempt.failure.stage_id == stage_id
+        and any(is_recomputed_metric(metrics[item]) for item in metric_ids)
     )
 
 
@@ -272,6 +285,10 @@ def attempt_reuse_candidates(
                 continue
             key = receipt.key
         else:
+            if interrupted_recomputed_stage(
+                attempt, stage_id, stage.metric_ids, metrics
+            ):
+                continue
             key = build_stage_reuse_key(
                 stage_id=stage_id,
                 stage=stage,

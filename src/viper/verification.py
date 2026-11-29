@@ -10,6 +10,8 @@ from typing import Generic, Literal, Protocol, TypeVar, runtime_checkable
 from . import keys
 from ._schema import DataRole, RelPath
 from ._verification.attempt import (
+    attempt_snapshot_footprint,
+    interrupted_metric_stage,
     verify_attempt_files,
     verify_attempt_journal,
     verify_attempt_stages,
@@ -30,11 +32,9 @@ from ._verification.paths import resolved_stage_spec_path, run_root
 from ._verification.plan import verify_run_plan, verify_run_spec
 from ._verification.storage import (
     RecordResolver,
-    artifact_revision_identity,
     load_verified_artifact,
     read_attempt_reference,
     read_resolved_file,
-    snapshot_identity,
     verify_run_attempt_references,
     verify_snapshot_artifact,
 )
@@ -45,7 +45,12 @@ from .artifacts import (
     StageArtifactRef,
     artifact_members,
 )
-from .benchmark import ArtifactComparisonReceipt, BenchmarkResult, BenchmarkSpec
+from .benchmark import (
+    ArtifactComparisonReceipt,
+    BenchmarkMetricResult,
+    BenchmarkResult,
+    BenchmarkSpec,
+)
 from .evidence import (
     StorageFetcher,
     VerificationError,
@@ -57,6 +62,7 @@ from .evidence import (
     VerifiedRunPlan,
     VerifiedRunResult,
     build_stage_reuse_key,
+    interrupted_recomputed_stage,
     verified_input_identity,
 )
 from .ids import InputName, MetricId, OutputName, StageId
@@ -650,6 +656,8 @@ def executed_reuse_metric_evidence(
     source_metrics = {
         metric.metric_id: metric for metric in source.plan.experiment.metrics
     }
+    if interrupted_recomputed_stage(attempt, stage_id, metric_ids, source_metrics):
+        raise VerificationError("interrupted metric stage cannot supply reuse evidence")
     selected = set(metric_ids)
     found: dict[MetricId, ResolvedFileRef] = {}
     for row, reference in zip(
@@ -1648,6 +1656,88 @@ def benchmark_artifact_comparisons(
     return tuple(receipts)
 
 
+def benchmark_comparisons(
+    benchmark: BenchmarkSpec,
+    candidate: VerifiedRunResult,
+    confirmation: RunAttempt,
+    confirmation_stages: Mapping[StageId, StageResult],
+    *,
+    session: VerificationSession,
+) -> tuple[tuple[ArtifactComparisonReceipt, ...], tuple[BenchmarkMetricResult, ...]]:
+    """Project comparison receipts from independently checked occurrences."""
+    selected = next(
+        (
+            attempt
+            for attempt in candidate.attempts
+            if attempt.attempt_id == candidate.result.successful_attempt_id
+        ),
+        None,
+    )
+    if selected is None:
+        raise VerificationError("benchmark requires a successful candidate")
+    eval_ids = [
+        stage_id
+        for stage_id, stage in candidate.plan.stages.items()
+        if isinstance(stage, EvalApplication)
+    ]
+    if len(eval_ids) != 1:
+        raise VerificationError("benchmark requires one eval stage")
+    eval_id = eval_ids[0]
+    artifacts = benchmark_artifact_comparisons(
+        candidate, selected, confirmation, confirmation_stages, eval_id
+    )
+    candidate_metrics = eval_metric_receipts(
+        selected,
+        eval_id,
+        reused=candidate.reuse.get(eval_id),
+        fetcher=session.fetcher,
+        records=session.records,
+    )
+    confirmation_metrics = eval_metric_receipts(
+        confirmation,
+        eval_id,
+        reused=None,
+        fetcher=session.fetcher,
+        records=session.records,
+    )
+    return artifacts, benchmark_metric_results(
+        benchmark, candidate_metrics, confirmation_metrics
+    )
+
+
+def _verify_benchmark_fixed_inputs(
+    candidate: VerifiedRunResult,
+    confirmation_stages: Mapping[StageId, StageResult],
+    confirmation_inputs: Mapping[StageId, Mapping[InputName, VerifiedInput]],
+) -> None:
+    """Compare verified fixed input values and exact stored producer occurrences."""
+    for stage_id, stage in candidate.plan.stages.items():
+        if not isinstance(stage, ComputationApplication):
+            continue
+        original = candidate.resolved_stages[stage_id]
+        replay = confirmation_stages[stage_id]
+        assert isinstance(original, ComputationResult)
+        assert isinstance(replay, ComputationResult)
+        for name, declared in stage.inputs.items():
+            if isinstance(declared, FutureInputRef) and not isinstance(
+                candidate.plan.stages[declared.producer_stage_id], DownloadApplication
+            ):
+                continue
+            if isinstance(declared, StoredInputRef) and (
+                original.inputs[name] != replay.inputs[name]
+            ):
+                raise VerificationError(
+                    f"benchmark fixed input {stage_id}.{name} "
+                    "producer occurrence differs"
+                )
+            if verified_input_identity(
+                name, candidate.inputs[stage_id][name]
+            ) != verified_input_identity(name, confirmation_inputs[stage_id][name]):
+                raise VerificationError(
+                    f"benchmark fixed input {stage_id}.{name} content differs"
+                )
+
+
 def verify_benchmark_evidence(
     result: BenchmarkResult,
     verified_run: VerifiedRunResult,
@@ -1669,6 +1759,8 @@ def verify_benchmark_evidence(
     elif session.policy != policy or session.fetcher is not fetcher:
         raise VerificationError("benchmark verification session scope differs")
     resolved_run = verified_run.result
+    if resolved_run.status != "succeeded":
+        raise VerificationError("benchmark requires a successful candidate")
     benchmark = session.records.resolve(
         result.benchmark,
         BenchmarkSpec.model_validate,
@@ -1715,11 +1807,6 @@ def verify_benchmark_evidence(
             "benchmark result cannot precede confirmation completion"
         )
 
-    selected_attempt = next(
-        attempt
-        for attempt in verified_run.attempts
-        if attempt.attempt_id == resolved_run.successful_attempt_id
-    )
     original_attempt_ids = {attempt.attempt_id for attempt in verified_run.attempts}
     if confirmation.attempt_id in original_attempt_ids:
         raise VerificationError("benchmark confirmation must use a new attempt ID")
@@ -1728,56 +1815,30 @@ def verify_benchmark_evidence(
             "benchmark confirmation attempt ID must follow the candidate history"
         )
 
-    original_snapshots = {
-        snapshot_identity(stage.snapshot)
-        for attempt in verified_run.attempts
-        for stage in attempt.resolved_stages
-    }
-    confirmation_snapshots = {
-        snapshot_identity(stage.snapshot) for stage in confirmation.resolved_stages
-    }
-    if original_snapshots & confirmation_snapshots:
-        raise VerificationError(
-            "benchmark confirmation must use new stage-result snapshots"
-        )
-
-    original_attempt_file_snapshots = {
-        identity
-        for attempt in verified_run.attempts
-        for reference in (
-            attempt.journal,
-            *attempt.measurement_files,
-            *attempt.metric_verification_files,
-            *attempt.log_files,
-        )
-        if (identity := artifact_revision_identity(reference.stored_at)) is not None
-    }
-    confirmation_attempt_file_snapshots = {
-        identity
-        for reference in (
-            confirmation.journal,
-            *confirmation.measurement_files,
-            *confirmation.metric_verification_files,
-            *confirmation.log_files,
-        )
-        if (identity := artifact_revision_identity(reference.stored_at)) is not None
-    }
-    if original_attempt_file_snapshots & confirmation_attempt_file_snapshots:
-        raise VerificationError(
-            "benchmark confirmation must use a new measurement and log snapshot"
-        )
-    if confirmation_snapshots & confirmation_attempt_file_snapshots:
+    confirmation_snapshots, confirmation_files = attempt_snapshot_footprint(
+        confirmation
+    )
+    for attempt in verified_run.attempts:
+        original_snapshots, original_files = attempt_snapshot_footprint(attempt)
+        if original_snapshots & confirmation_snapshots:
+            raise VerificationError(
+                "benchmark confirmation must use new stage-result snapshots"
+            )
+        if original_files & confirmation_files:
+            raise VerificationError(
+                "benchmark confirmation must use a new measurement and log snapshot"
+            )
+        if (
+            original_snapshots & confirmation_files
+            or original_files & confirmation_snapshots
+        ):
+            raise VerificationError(
+                "benchmark candidate and confirmation cross-category snapshots "
+                "must be distinct"
+            )
+    if confirmation_snapshots & confirmation_files:
         raise VerificationError(
             "benchmark confirmation stage-result and attempt-file snapshots "
-            "must be distinct"
-        )
-
-    if (
-        original_snapshots & confirmation_attempt_file_snapshots
-        or original_attempt_file_snapshots & confirmation_snapshots
-    ):
-        raise VerificationError(
-            "benchmark candidate and confirmation cross-category snapshots "
             "must be distinct"
         )
 
@@ -1786,30 +1847,24 @@ def verify_benchmark_evidence(
         checked_attempt, confirmation_stages = verified_confirmation
         if checked_attempt != confirmation:
             raise VerificationError("verified confirmation differs from its reference")
-    confirmation_stages, _, confirmation_measurements = _verify_attempt_evidence(
-        confirmation,
-        verified_run.plan,
-        session=session,
-        verified_stages=confirmation_stages,
+    confirmation_stages, confirmation_inputs, confirmation_measurements = (
+        _verify_attempt_evidence(
+            confirmation,
+            verified_run.plan,
+            session=session,
+            verified_stages=confirmation_stages,
+        )
     )
 
-    eval_stage_ids = [
-        stage_id
-        for stage_id, stage in verified_run.plan.stages.items()
-        if isinstance(stage, EvalApplication)
-    ]
-    if len(eval_stage_ids) != 1:
-        raise VerificationError("benchmark verification requires one eval stage")
-    eval_stage_id = eval_stage_ids[0]
+    _verify_benchmark_fixed_inputs(
+        verified_run, confirmation_stages, confirmation_inputs
+    )
+    artifacts, expected_metrics = benchmark_comparisons(
+        benchmark, verified_run, confirmation, confirmation_stages, session=session
+    )
     expected_artifacts = {
         (receipt.artifact.stage_id, receipt.artifact.artifact_name): receipt
-        for receipt in benchmark_artifact_comparisons(
-            verified_run,
-            selected_attempt,
-            confirmation,
-            confirmation_stages,
-            eval_stage_id,
-        )
+        for receipt in artifacts
     }
     received_artifacts = {
         (receipt.artifact.stage_id, receipt.artifact.artifact_name): receipt
@@ -1825,23 +1880,6 @@ def verify_benchmark_evidence(
                 "benchmark.artifacts: artifact comparison receipt differs"
             )
 
-    candidate_metric_receipts = eval_metric_receipts(
-        selected_attempt,
-        eval_stage_id,
-        reused=verified_run.reuse.get(eval_stage_id),
-        fetcher=fetcher,
-        records=session.records,
-    )
-    confirmation_metric_receipts = eval_metric_receipts(
-        confirmation,
-        eval_stage_id,
-        reused=None,
-        fetcher=fetcher,
-        records=session.records,
-    )
-    expected_metrics = benchmark_metric_results(
-        benchmark, candidate_metric_receipts, confirmation_metric_receipts
-    )
     received_metrics = {receipt.metric_id: receipt for receipt in result.metrics}
     if set(received_metrics) != set(benchmark.metric_ids):
         raise VerificationError(
@@ -1885,7 +1923,7 @@ def _verify_attempt_evidence(
     """Apply the same evidence obligations to candidate and confirmation attempts."""
     policy, fetcher, records = session.policy, session.fetcher, session.records
     complete = attempt.status == "succeeded"
-    verify_attempt_journal(attempt, plan.run, fetcher=fetcher)
+    journal = verify_attempt_journal(attempt, plan.run, fetcher=fetcher)
     if verified_stages is None:
         verified_stages = verify_attempt_stages(
             attempt,
@@ -1931,6 +1969,23 @@ def _verify_attempt_evidence(
         if verified_external:
             external_inputs[stage_id] = verified_external
     current_inputs = _merge_stage_inputs(producer_inputs, external_inputs)
+    if plan.benchmark is not None:
+        for stage_id, resolved in verified_stages.items():
+            if not isinstance(plan.stages[stage_id], EvalApplication):
+                continue
+            assert isinstance(resolved, ComputationResult)
+            for name, reference in (
+                (keys.Eval.TEST, plan.benchmark.test),
+                *plan.benchmark.splits.items(),
+            ):
+                binding = resolved.inputs[name]
+                if (
+                    not isinstance(binding, ResolvedProducerInputRef)
+                    or binding.pointer != reference
+                ):
+                    raise VerificationError(
+                        f"benchmark eval input {name!r} pointer identity differs"
+                    )
     for stage_id, resolved_stage in verified_stages.items():
         stage = plan.stages[stage_id]
         if (
@@ -1979,6 +2034,7 @@ def _verify_attempt_evidence(
         policy=policy,
         fetcher=fetcher,
         records=records,
+        interrupted_stage=interrupted_metric_stage(attempt, journal),
     )
     return verified_stages, current_inputs, attempt_measurements
 
@@ -2008,25 +2064,15 @@ def _verify_run_result(
     attempt_file_snapshots: set[tuple[str, ...]] = set()
 
     for attempt in attempts:
-        current_stage_result_snapshots = {
-            snapshot_identity(stage.snapshot) for stage in attempt.resolved_stages
-        }
+        current_stage_result_snapshots, current_attempt_file_snapshots = (
+            attempt_snapshot_footprint(attempt)
+        )
         if stage_result_snapshots & current_stage_result_snapshots:
             raise VerificationError(
                 "run attempts must use distinct stage-result snapshots"
             )
         stage_result_snapshots.update(current_stage_result_snapshots)
 
-        current_attempt_file_snapshots = {
-            identity
-            for reference in (
-                attempt.journal,
-                *attempt.measurement_files,
-                *attempt.metric_verification_files,
-                *attempt.log_files,
-            )
-            if (identity := artifact_revision_identity(reference.stored_at)) is not None
-        }
         if attempt_file_snapshots & current_attempt_file_snapshots:
             raise VerificationError(
                 "run attempts must use distinct measurement and log snapshots"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 from pathlib import Path
 from typing import cast
 
@@ -18,9 +19,11 @@ from viper._cloud import (
     SnapshotSources,
     canonical_json_bytes,
 )
+from viper._local_scope import scoped_local_resolution
 from viper._source import RunFetcher
 from viper._storage_locks import PayloadLocks
 from viper._storage_registry import StorageRegistryError
+from viper._subprocess import run as run_subprocess
 from viper.cloud import ViperCloud
 from viper.evidence import VerificationError
 from viper.huggingface import HuggingFaceProvider
@@ -39,6 +42,7 @@ from viper.storage import (
     LocalArtifactStore,
     LocalStoreError,
     content_revision,
+    local_artifact_store,
     snapshot_file,
 )
 
@@ -353,6 +357,70 @@ def test_fetcher_uses_active_registry_for_foreign_local_reference(
     assert isinstance(reference.stored_at, LocalFileRef)
     assert reference.stored_at.workspace == departed
     assert not departed.exists()
+
+
+def test_scoped_fetcher_reads_registered_foreign_identity_without_foreign_io(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Use a local binding without opening the original store or taking its locks."""
+    producer_root = tmp_path / "producer"
+    active_root = tmp_path / "active"
+    producer_root.mkdir()
+    active_root.mkdir()
+    producer = LocalArtifactStore(producer_root)
+    reference = producer.resolved_files({"weights.bin": b"weights"})[0]
+    store = LocalArtifactStore(active_root, allow_foreign_local=False)
+    monkeypatch.setattr("viper._source.local_artifact_store", _no_cloud_client)
+    monkeypatch.setattr("viper.storage.local_artifact_store", _no_cloud_client)
+    with RunFetcher(active_root, store, "") as fetcher:
+        with pytest.raises(LocalStoreError, match="not registered"):
+            fetcher.read(reference)
+    source = LocalStageResultSnapshotRef.model_validate(
+        reference.stored_at.model_dump(exclude={"path"})
+    )
+    member = snapshot_file("weights.bin", b"weights")
+    store.registry.register_snapshot(
+        SnapshotSources(
+            inventory=SnapshotInventory(source=source, source_files=(member,))
+        )
+    )
+    with RunFetcher(active_root, store, "") as fetcher:
+        with pytest.raises(LocalStoreError, match="unavailable"):
+            fetcher.read(reference)
+    original = active_root / "checkpoint.pt"
+    original.write_bytes(b"weights")
+    store.registry.record_materialization(source, member, original, custody="external")
+    with RunFetcher(active_root, store, "") as fetcher:
+        assert fetcher.read(reference) == b"weights"
+        assert fetcher.path(reference) == original
+        assert set(fetcher._reader_holds) == {(active_root, store.store)}
+        assert not fetcher._local_git_roots
+
+
+def test_scoped_local_resolution_reaches_framework_child(tmp_path: Path) -> None:
+    """Keep the original identity and require locally registered payloads in workers."""
+    producer_root = tmp_path / "producer"
+    active_root = tmp_path / "active"
+    producer_root.mkdir()
+    active_root.mkdir()
+    reference = LocalArtifactStore(producer_root).resolved_files(
+        {"weights.bin": b"weights"}
+    )[0]
+    assert isinstance(reference.stored_at, LocalFileRef)
+    assert local_artifact_store(reference.stored_at).read(reference) == b"weights"
+    with scoped_local_resolution(active_root):
+        assert not LocalArtifactStore(active_root).allow_foreign_local
+        with pytest.raises(LocalStoreError):
+            local_artifact_store(reference.stored_at).read(reference)
+        program = (
+            "from pathlib import Path; "
+            "from viper.storage import LocalArtifactStore; "
+            "import sys; "
+            "assert not LocalArtifactStore(Path(sys.argv[1])).allow_foreign_local"
+        )
+        run_subprocess([sys.executable, "-c", program, str(active_root)], check=True)
+    assert local_artifact_store(reference.stored_at).read(reference) == b"weights"
 
 
 def test_fetcher_propagates_invalid_active_registry_before_legacy_fallback(

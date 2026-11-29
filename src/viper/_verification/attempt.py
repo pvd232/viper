@@ -37,7 +37,7 @@ from ..inputs import (
     ResolvedProducerInputRef,
     pointer_location_matches,
 )
-from ..journal import parse_journal_bytes
+from ..journal import JournalEntry, parse_journal_bytes
 from ..metrics import Measurement, is_recomputed_metric
 from ..references import (
     GcsFileRef,
@@ -899,8 +899,8 @@ def verify_attempt_journal(
     run: RunPlan,
     *,
     fetcher: StorageFetcher | None = None,
-) -> None:
-    """Verify one terminal attempt journal and its canonical identity."""
+) -> tuple[JournalEntry, ...]:
+    """Verify one terminal attempt journal and return its ordered entries."""
     expected_path = f"{run_root(run)}/attempts/{attempt.attempt_id}/journal.jsonl"
     if attempt.journal.stored_at.path != expected_path:
         raise VerificationError("attempt journal path is not canonical")
@@ -912,6 +912,50 @@ def verify_attempt_journal(
         raise VerificationError("attempt journal is invalid") from exc
     if not entries or entries[-1].state != "terminal":
         raise VerificationError("published attempt journal is not terminal")
+    return entries
+
+
+def interrupted_metric_stage(
+    attempt: RunAttempt, entries: tuple[JournalEntry, ...]
+) -> StageId | None:
+    """Identify a published active stage interrupted before the next transition."""
+    failure = attempt.failure
+    if (
+        failure is None
+        or failure.stage_id is None
+        or not attempt.resolved_stages
+        or len(entries) < 2
+        or entries[-2].state != "publishing_stage"
+        or entries[-2].details.get("stage_id") != failure.stage_id
+        or entries[-1].recorded_at != failure.occurred_at
+        or entries[-1].details.get("stage_id") != failure.stage_id
+        or attempt.resolved_stages[-1].stage_id != failure.stage_id
+    ):
+        return None
+    return failure.stage_id
+
+
+def attempt_snapshot_footprint(
+    attempt: RunAttempt,
+) -> tuple[set[tuple[str, ...]], set[tuple[str, ...]]]:
+    """Project distinct stage-result and attempt-file snapshot identities."""
+    return (
+        {
+            storage.snapshot_identity(stage.snapshot)
+            for stage in attempt.resolved_stages
+        },
+        {
+            identity
+            for reference in (
+                attempt.journal,
+                *attempt.measurement_files,
+                *attempt.metric_verification_files,
+                *attempt.log_files,
+            )
+            if (identity := storage.artifact_revision_identity(reference.stored_at))
+            is not None
+        },
+    )
 
 
 def verify_attempt_files(

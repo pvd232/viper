@@ -1,26 +1,34 @@
 from __future__ import annotations
 
-import hashlib
 import os
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
+from yaml import YAMLError
 
 from .._schema import RelPath, repo_file_paths_overlap
 from .._source import RunFetcher
+from .._storage_registry import StorageRegistryError
 from .._verification.attempt import verify_stage_application
+from .._verification.paths import run_root
+from .._verification.storage import read_resolved_file
 from ..artifacts import artifact_members
+from ..benchmark import BenchmarkResult
 from ..cloud import ViperCloud
-from ..evidence import StorageFetcher
+from ..evidence import StorageFetcher, VerificationError
 from ..references import (
     GcsFileRef,
     GcsStageResultSnapshotRef,
-    GitFileRef,
     HuggingFaceFileRef,
+    LocalFileRef,
+    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     RunResultRef,
+    StageResultSnapshotRef,
     resolve_snapshot_file_ref,
     snapshot_location,
 )
@@ -34,9 +42,20 @@ from ..restoration import (
     validate_viper_cloud_run_uri,
 )
 from ..runs import RunAttempt, RunPlan, RunResult
-from ..serialization import load_stage_document, parse_yaml_bytes
-from ..stages import StageResultUnion
-from ..storage import LocalArtifactStore, load_storage_settings
+from ..serialization import (
+    load_stage_document,
+    load_stage_result_document,
+    parse_yaml_bytes,
+    serialize_document,
+)
+from ..storage import (
+    LocalArtifactStore,
+    LocalStoreError,
+    content_revision,
+    load_storage_settings,
+    snapshot_file,
+)
+from ._publication import terminal_reference_path
 from .errors import RestoreError
 
 
@@ -59,57 +78,181 @@ class _IndexedFile(BaseModel):
     declared_path: RelPath
 
 
-_RESOLVED_SPEC = TypeAdapter(StageResultUnion)
+_TerminalReference = TypeVar(
+    "_TerminalReference", RunResultRef, ResolvedBenchmarkResultRef
+)
 
 
 def _verified_bytes(fetcher: StorageFetcher, reference: ResolvedFileRef) -> bytes:
     """Retrieve one file and require its recorded byte identity."""
     try:
-        raw = fetcher(reference.stored_at)
+        return read_resolved_file(reference, fetcher=fetcher)
+    except VerificationError as error:
+        raise RestoreError(
+            "restore source differs from its recorded identity"
+        ) from error
     except Exception as error:
         raise RestoreError("restore source is unavailable") from error
-    if (
-        len(raw) != reference.bytes
-        or hashlib.sha256(raw).hexdigest() != reference.sha256
-    ):
-        raise RestoreError("restore source differs from its recorded identity")
-    return raw
 
 
-def _local_run_reference(root: Path, path: Path) -> RunResultRef:
-    """Reconstruct the immutable terminal reference selected by a local path."""
+def _terminal_path(root: Path, path: Path) -> Path:
+    """Select the original symlink-free terminal path."""
     candidate = path if path.is_absolute() else root / path
-    try:
-        relative = candidate.resolve().relative_to(root).as_posix()
-        terminal = resolve_path(root, relative, operation="read")
-    except (OSError, ValueError, PathError) as error:
-        raise RestoreError("local terminal run path is invalid") from error
-    raw = terminal.read_bytes()
-    sidecar = terminal.with_name("resolved.ref.yaml")
-    if sidecar.exists():
-        try:
-            reference = RunResultRef.model_validate(
-                parse_yaml_bytes(sidecar.read_bytes())
-            )
-        except (OSError, ValueError) as error:
-            raise RestoreError(
-                "stored run reference differs from terminal identity"
-            ) from error
-        if (
-            not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef))
-            or reference.stored_at.path != relative
-            or reference.bytes != len(raw)
-            or reference.sha256 != hashlib.sha256(raw).hexdigest()
-        ):
-            raise RestoreError("stored run reference differs from terminal identity")
-        return reference
-    store = LocalArtifactStore(root)
-    reference = store.resolved_files({relative: raw})[0]
-    return RunResultRef(
-        sha256=reference.sha256,
-        bytes=reference.bytes,
-        stored_at=reference.stored_at,
+    return resolve_path(root, candidate.relative_to(root).as_posix(), operation="read")
+
+
+def _terminal_reference(
+    root: Path,
+    terminal: Path,
+    raw: bytes,
+    reference_type: type[_TerminalReference],
+    fetcher: RunFetcher,
+) -> _TerminalReference:
+    """Recover an original registered single-file terminal publication."""
+    relative = terminal.relative_to(root).as_posix()
+    member = snapshot_file(relative, raw)
+    sidecar_path = terminal_reference_path(terminal)
+    sidecar = resolve_path(
+        root, sidecar_path.relative_to(root).as_posix(), operation="write"
     )
+    if sidecar.exists():
+        reference = reference_type.model_validate(
+            parse_yaml_bytes(sidecar.read_bytes())
+        )
+        if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
+            raise RestoreError(
+                "stored terminal reference differs from terminal identity"
+            )
+    else:
+        reference = reference_type(
+            sha256=member.sha256,
+            bytes=member.bytes,
+            stored_at=LocalFileRef(
+                workspace=root,
+                store=fetcher.store.store,
+                commit=content_revision((member,)),
+                path=relative,
+            ),
+        )
+    if (reference.stored_at.path, reference.bytes, reference.sha256) != (
+        relative,
+        member.bytes,
+        member.sha256,
+    ):
+        raise RestoreError("stored terminal reference differs from terminal identity")
+    source = TypeAdapter(StageResultSnapshotRef).validate_python(
+        reference.stored_at.model_dump(exclude={"path"})
+    )
+    record = fetcher.store.registry.snapshot(source)
+    if record is None or record.inventory.source_files != (member,):
+        raise RestoreError("terminal reference has no exact registered inventory")
+    if read_resolved_file(reference, fetcher=fetcher) != raw:
+        raise RestoreError("stored terminal reference differs from terminal identity")
+    return reference
+
+
+def _terminal_plan(run: RunResult, fetcher: RunFetcher) -> RunPlan:
+    """Read the pinned plan and check its canonical address."""
+    plan = RunPlan.model_validate(parse_yaml_bytes(_verified_bytes(fetcher, run.spec)))
+    if run.spec.stored_at.path != f"{run_root(plan)}/spec.yaml":
+        raise RestoreError("terminal run plan path is not canonical")
+    return plan
+
+
+def _local_terminal_fetcher(root: Path) -> RunFetcher:
+    """Read terminal evidence through the current workspace's registered store."""
+    try:
+        repository = str(read_source(root).repository)
+    except (OSError, RootError):
+        repository = ""
+    return RunFetcher(root, LocalArtifactStore(root), repository)
+
+
+@contextmanager
+def _terminal_reader(root: Path, fetcher: RunFetcher | None) -> Iterator[RunFetcher]:
+    """Use the current workspace's registered reader for terminal recovery."""
+    try:
+        with (
+            nullcontext(fetcher)
+            if fetcher is not None
+            else _local_terminal_fetcher(root)
+        ) as reader:
+            if reader.store.repository_root != root:
+                raise RestoreError("terminal fetcher belongs to another workspace")
+            yield reader
+    except (
+        OSError,
+        ValueError,
+        YAMLError,
+        LocalStoreError,
+        StorageRegistryError,
+        VerificationError,
+    ) as error:
+        raise RestoreError("local terminal result is unavailable or invalid") from error
+
+
+def read_local_run_terminal(
+    root: Path, path: Path, *, fetcher: RunFetcher | None = None
+) -> tuple[RunResultRef, RunResult]:
+    """Read a canonical saved run and recover its exact original reference."""
+    root = root.resolve(strict=True)
+    with _terminal_reader(root, fetcher) as reader:
+        terminal = _terminal_path(root, path)
+        raw = terminal.read_bytes()
+        result = RunResult.model_validate(parse_yaml_bytes(raw))
+        if serialize_document(result) != raw:
+            raise RestoreError("terminal run bytes are not canonical")
+        reference = _terminal_reference(root, terminal, raw, RunResultRef, reader)
+        plan = _terminal_plan(result, reader)
+        if reference.stored_at.path != f"{run_root(plan)}/resolved.yaml":
+            raise RestoreError("terminal run path is not canonical")
+        return reference, result
+
+
+def read_local_benchmark_terminal(
+    root: Path, path: Path, *, fetcher: RunFetcher | None = None
+) -> tuple[ResolvedBenchmarkResultRef, BenchmarkResult]:
+    """Read a canonical benchmark result or its exact presentation mirror."""
+    root = root.resolve(strict=True)
+    with _terminal_reader(root, fetcher) as reader:
+        selected = _terminal_path(root, path)
+        raw = selected.read_bytes()
+        result = BenchmarkResult.model_validate(parse_yaml_bytes(raw))
+        if serialize_document(result) != raw:
+            raise RestoreError("benchmark result bytes are not canonical")
+        run = RunResult.model_validate(
+            parse_yaml_bytes(_verified_bytes(reader, result.run))
+        )
+        plan = _terminal_plan(run, reader)
+        relative = run_root(plan)
+        if result.run.stored_at.path != f"{relative}/resolved.yaml":
+            raise RestoreError("benchmark candidate path is not canonical")
+        canonical = root / relative / "benchmark.result.yaml"
+        mirror = (
+            root
+            / "benchmarks"
+            / str(plan.benchmark_id)
+            / "runs"
+            / plan.experiment_id
+            / plan.variant_id
+            / plan.run_id
+            / "benchmark.result.yaml"
+        )
+        if plan.benchmark_id is None or selected not in (canonical, mirror):
+            raise RestoreError("benchmark result path is not canonical")
+        terminal = _terminal_path(root, canonical)
+        if selected != terminal and terminal.read_bytes() != raw:
+            raise RestoreError("benchmark mirror differs from its canonical result")
+        return _terminal_reference(
+            root, terminal, raw, ResolvedBenchmarkResultRef, reader
+        ), result
+
+
+def resolve_benchmark_reference(
+    root: Path, path: Path, *, fetcher: RunFetcher | None = None
+) -> ResolvedBenchmarkResultRef:
+    """Recover the original reference of a saved benchmark or its exact mirror."""
+    return read_local_benchmark_terminal(root, path, fetcher=fetcher)[0]
 
 
 def _cloud_run_reference(root: Path, uri: str) -> RunResultRef:
@@ -144,6 +287,8 @@ def _cloud_run_reference(root: Path, uri: str) -> RunResultRef:
 def resolve_run_reference(
     root: Path,
     selected: RestoreRunReference,
+    *,
+    fetcher: RunFetcher | None = None,
 ) -> RunResultRef:
     """Resolve a local path or cloud URI to an immutable terminal-run reference.
 
@@ -154,7 +299,7 @@ def resolve_run_reference(
     if isinstance(selected, RunResultRef):
         return selected
     if isinstance(selected, Path):
-        return _local_run_reference(root, selected)
+        return read_local_run_terminal(root, selected, fetcher=fetcher)[0]
     return _cloud_run_reference(root, selected)
 
 
@@ -189,7 +334,7 @@ def _stage_artifacts(
     for stage in attempt.resolved_stages:
         stage_reference = resolve_snapshot_file_ref(stage.snapshot, stage.resolved_spec)
         stage_raw = _verified_bytes(fetcher, stage_reference)
-        resolved = _RESOLVED_SPEC.validate_python(parse_yaml_bytes(stage_raw))
+        resolved = load_stage_result_document(parse_yaml_bytes(stage_raw))
         application = applications[stage.stage_id]
         spec = load_stage_document(
             parse_yaml_bytes(_verified_bytes(fetcher, application))
@@ -344,38 +489,36 @@ def restore(
 ) -> RestoreResult:
     """Restore selected verified artifacts from one successful immutable run."""
     root = repository_root.resolve(strict=True)
-    reference = resolve_run_reference(
-        root,
-        run_reference,
-    )
-    fetcher = RunFetcher(root, LocalArtifactStore(root), "")
-    terminal_raw = _verified_bytes(fetcher, reference)
-    run = RunResult.model_validate(parse_yaml_bytes(terminal_raw))
-    if isinstance(run.spec.stored_at, GitFileRef):
-        # Prefer the matching local checkout if available. Imported Git proofs
-        # remain sufficient when restoring into a workspace without a checkout.
-        try:
-            fetcher.source_repository = str(read_source(root).repository)
-        except RootError:
-            pass
-    attempt = _successful_attempt(run, fetcher)
-    indexed = _stage_artifacts(attempt, run, fetcher)
-    planned = _plan_files(
-        root=root,
-        indexed=indexed,
-        selectors=artifacts,
-        output=output,
-    )
-    files = _restore_files(fetcher, planned)
-    return RestoreResult(
-        run=reference,
-        artifacts=tuple(
-            RestoredArtifact(selector=selector, files=tuple(files[selector]))
-            for selector in (
-                artifacts
-                or tuple(
-                    sorted(files, key=lambda item: (item.stage_id, item.artifact_name))
-                )
+    with _local_terminal_fetcher(root) as fetcher:
+        if isinstance(run_reference, Path):
+            reference, run = read_local_run_terminal(
+                root, run_reference, fetcher=fetcher
             )
-        ),
-    )
+        else:
+            reference = resolve_run_reference(root, run_reference)
+            run = RunResult.model_validate(
+                parse_yaml_bytes(_verified_bytes(fetcher, reference))
+            )
+        attempt = _successful_attempt(run, fetcher)
+        indexed = _stage_artifacts(attempt, run, fetcher)
+        planned = _plan_files(
+            root=root,
+            indexed=indexed,
+            selectors=artifacts,
+            output=output,
+        )
+        files = _restore_files(fetcher, planned)
+        return RestoreResult(
+            run=reference,
+            artifacts=tuple(
+                RestoredArtifact(selector=selector, files=tuple(files[selector]))
+                for selector in (
+                    artifacts
+                    or tuple(
+                        sorted(
+                            files, key=lambda item: (item.stage_id, item.artifact_name)
+                        )
+                    )
+                )
+            ),
+        )

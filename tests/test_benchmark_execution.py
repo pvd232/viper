@@ -1,21 +1,34 @@
 """Tests for benchmark execution models and the typed API operation."""
 
-from datetime import UTC, datetime
+import hashlib
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+import yaml
+from pydantic import TypeAdapter
 
 import viper.verification as verification
 from tests.git_repository import run_git
 from tests.test_verification_acceptance import (
     POLICY,
+    SOURCE_REPOSITORY,
     build_benchmark_fixture,
     fetch_attempt,
 )
+from viper._cloud import SnapshotInventory, SnapshotSources
+from viper._source import RunFetcher
 from viper._verification.metrics import benchmark_metric_results, benchmark_status
+from viper._verification.plan import verify_run_plan_relationships
 from viper._verification.storage import verify_resolved_file_bytes
-from viper.api import ExecuteBenchmarkRequest
+from viper.api import (
+    CatalogRefreshRequest,
+    ExecuteBenchmarkRequest,
+    ViperError,
+    catalog_refresh,
+)
 from viper.api import execute_benchmark as execute_benchmark_application
 from viper.benchmark import (
     ArtifactComparisonReceipt,
@@ -23,10 +36,18 @@ from viper.benchmark import (
     BenchmarkSpec,
     MetricCriterion,
 )
-from viper.catalog import Catalog
+from viper.catalog import (
+    ArtifactQuery,
+    Catalog,
+    CatalogBenchmarkSource,
+    CatalogRunSource,
+    _matching_runs,
+)
 from viper.evidence import VerificationError, VerificationPolicy
 from viper.execution._benchmark import _benchmark_mirror_path, benchmark
+from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import BenchmarkExecutionResult, ConfirmationRunResult
+from viper.inputs import StoredInputRef
 from viper.metrics import (
     FloatComparator,
     MetricExecutionReceipt,
@@ -39,10 +60,12 @@ from viper.references import (
     ResolvedBenchmarkSpecRef,
     ResolvedFileRef,
     RunResultRef,
+    StageResultSnapshotRef,
 )
 from viper.runs import ResolvedAttemptRef
-from viper.serialization import serialize_document
-from viper.storage import LocalArtifactStore
+from viper.serialization import parse_yaml_bytes, serialize_document
+from viper.stages import EvalApplication
+from viper.storage import LocalArtifactStore, snapshot_file
 
 
 def _file(path: str) -> ResolvedFileRef:
@@ -268,11 +291,22 @@ def test_benchmark_reuses_verified_execution(
     confirmation = fetch_attempt(store, fixture.confirmation)
     candidate_path = tmp_path / str(fixture.run.stored_at.path)
     candidate_path.parent.mkdir(parents=True)
-    candidate_path.write_bytes(serialize_document(candidate))
+    candidate_path.write_bytes(store.fetch(fixture.run.stored_at))
     benchmark_path = tmp_path / str(fixture.benchmark.stored_at.path)
     benchmark_path.parent.mkdir(parents=True)
     benchmark_path.write_bytes(store.fetch(fixture.benchmark.stored_at))
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+
+    run_git(tmp_path, "init", "--quiet")
+    run_git(tmp_path, "remote", "add", "origin", str(SOURCE_REPOSITORY))
+    monkeypatch.setitem(
+        benchmark.__globals__,
+        "resolve_run_reference",
+        lambda root, path, *, fetcher=None: fixture.run,
+    )
+
+    enroll = Mock(return_value=())
+    monkeypatch.setitem(benchmark.__globals__, "enroll_run", enroll)
 
     def fetch(location):
         """Read newly published local records and immutable fixture records."""
@@ -312,6 +346,10 @@ def test_benchmark_reuses_verified_execution(
     )
     result = benchmark(tmp_path, candidate_path, benchmark_path)
     assert result.status == "passed"
+    assert result.record.run == fixture.run
+    enroll.assert_called_once_with(
+        tmp_path, fixture.run, trusted_source_repositories=frozenset()
+    )
     indexed = Catalog(tmp_path).benchmarks().items
     assert len(indexed) == 1
     assert indexed[0].result == result.reference
@@ -327,6 +365,36 @@ def test_benchmark_reuses_verified_execution(
     )
     assert sum(call.args[0] == candidate for call in run_check.call_args_list) == 2
     assert sum(call.args[0] == confirmation for call in stage_check.call_args_list) == 2
+
+    mirror = _benchmark_mirror_path(
+        tmp_path,
+        BenchmarkSpec.model_validate(yaml.safe_load(benchmark_path.read_bytes())),
+        candidate_path,
+    )
+    mirror.unlink()
+    recovered = benchmark(tmp_path, candidate_path, benchmark_path)
+    assert recovered.record == result.record
+    assert mirror.read_bytes() == result.path.read_bytes()
+    assert confirm.call_count == 1
+    mirror.write_bytes(b"different")
+    with pytest.raises(BenchmarkExecutionError, match="different bytes"):
+        benchmark(tmp_path, candidate_path, benchmark_path)
+    assert mirror.read_bytes() == b"different"
+    assert confirm.call_count == 1
+
+    before = run_check.call_count
+    run_git(
+        tmp_path, "remote", "set-url", "origin", "https://github.com/example/foreign"
+    )
+    with pytest.raises(BenchmarkExecutionError, match="Git origin differs"):
+        benchmark(
+            tmp_path,
+            candidate_path,
+            benchmark_path,
+            trusted_source_repositories=frozenset({str(SOURCE_REPOSITORY)}),
+        )
+    assert run_check.call_count == before
+    assert confirm.call_count == 1
 
 
 def test_benchmark_public_verifier_remains_independent(
@@ -422,3 +490,221 @@ def test_benchmark_rejects_changed_metric_criterion() -> None:
             policy=POLICY,
             fetcher=store.fetch,
         )
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_benchmark_fixed_external_input_with_equal_outputs(changed: bool) -> None:
+    """Confirm independently captured bytes before accepting equal outputs."""
+    result, _, store = build_benchmark_fixture(
+        external_training=b"original",
+        confirmation_training=b"changed!" if changed else b"original",
+    )
+    if changed:
+        with pytest.raises(
+            VerificationError, match="fixed input build.dataset content differs"
+        ):
+            verification.verify_benchmark_result(
+                result, policy=POLICY, fetcher=store.fetch
+            )
+    else:
+        assert (
+            verification.verify_benchmark_result(
+                result, policy=POLICY, fetcher=store.fetch
+            ).result
+            == result
+        )
+
+
+@pytest.mark.parametrize("name", ["test", "test_split"])
+def test_benchmark_plan_requires_exact_resolved_pointer(name: str) -> None:
+    """Reject a different digest at the declared benchmark pointer location."""
+    _, candidate, store = build_benchmark_fixture()
+    plan = verification.verify_run_result(
+        candidate, policy=POLICY, fetcher=store.fetch
+    ).plan
+    stage = plan.stages["evaluate"]
+    assert isinstance(stage, EvalApplication)
+    declared = stage.inputs[name]
+    assert isinstance(declared, StoredInputRef)
+    assert isinstance(declared.pointer, ResolvedArtifactPointerRef)
+    changed = declared.model_copy(
+        update={"pointer": declared.pointer.model_copy(update={"sha256": "0" * 64})}
+    )
+    stages = {
+        **plan.stages,
+        "evaluate": stage.model_copy(
+            update={"inputs": {**stage.inputs, name: changed}}
+        ),
+    }
+    with pytest.raises(VerificationError, match="does not match the benchmark"):
+        verify_run_plan_relationships(
+            plan.run, plan.experiment, plan.variant, plan.benchmark, stages
+        )
+
+
+def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Index the original run and canonical benchmark, including its mirror."""
+    root = tmp_path.resolve()
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    run_git(root, "init")
+    fixture, candidate, store = build_benchmark_fixture()
+    raw = serialize_document(candidate)
+    original = fixture.run.model_copy(
+        update={"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+    )
+    store.put(original.stored_at, raw)
+    fixture = fixture.model_copy(update={"run": original})
+    terminal = root / original.stored_at.path
+    terminal.parent.mkdir(parents=True)
+    terminal.write_bytes(raw)
+    terminal.with_name("resolved.ref.yaml").write_bytes(serialize_document(original))
+    benchmark = terminal.with_name("benchmark.result.yaml")
+    benchmark_raw = serialize_document(fixture)
+    benchmark.write_bytes(benchmark_raw)
+    location = LocalArtifactStore(root).resolved_files(
+        {benchmark.relative_to(root).as_posix(): benchmark_raw}
+    )[0]
+    reference = ResolvedBenchmarkResultRef(
+        stored_at=location.stored_at, sha256=location.sha256, bytes=location.bytes
+    )
+    spec = BenchmarkSpec.model_validate(
+        parse_yaml_bytes(store.fetch(fixture.benchmark.stored_at))
+    )
+    mirror = _benchmark_mirror_path(root, spec, terminal)
+    mirror.parent.mkdir(parents=True)
+    mirror.write_bytes(benchmark_raw)
+
+    request = CatalogRefreshRequest(
+        root=root,
+        run_paths=(terminal,),
+        benchmark_paths=(mirror,),
+        trusted_source_repositories=POLICY.trusted_source_repositories,
+    )
+    local = LocalArtifactStore(root)
+    member = snapshot_file(terminal.relative_to(root).as_posix(), raw)
+    source = TypeAdapter(StageResultSnapshotRef).validate_python(
+        original.stored_at.model_dump(exclude={"path"})
+    )
+    local.registry.register_snapshot(
+        SnapshotSources(
+            inventory=SnapshotInventory(source=source, source_files=(member,))
+        )
+    )
+    local.registry.record_materialization(source, member, terminal, custody="external")
+
+    # The fixture supplies immutable remote records. The terminal lookup still
+    # checks the actual registry and the registered exact local result bytes.
+    reader = RunFetcher(root, local, str(SOURCE_REPOSITORY))
+
+    def fetch(location):
+        """Read local registered bytes or the fixture's immutable remote bytes."""
+        if isinstance(location, LocalFileRef):
+            return local.fetch(location)
+        return store.fetch(location)
+
+    monkeypatch.setattr(RunFetcher, "__call__", lambda self, location: fetch(location))
+    monkeypatch.setattr(
+        reader,
+        "read",
+        lambda reference: verify_resolved_file_bytes(
+            reference, fetch(reference.stored_at)
+        ),
+    )
+
+    def materialize(reference: ResolvedFileRef) -> Path:
+        """Materialize fixture evidence and verify its exact identity."""
+        content = verify_resolved_file_bytes(reference, fetch(reference.stored_at))
+        path = root / ".fixture-payloads" / reference.sha256
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(content)
+        return path
+
+    monkeypatch.setattr(reader, "path", materialize)
+    monkeypatch.setattr(reader, "list_snapshot_files", store.list_snapshot_files)
+    refresh = catalog_refresh(request, fetcher=reader)
+    assert (refresh.result.accepted, refresh.result.rejected) == (2, 0)
+    index = Catalog(root)
+    assert index.runs().items[0].run == original
+    result = index.benchmarks().items[0]
+    assert result.run == original and result.result == reference
+    keys, cursor = index.resource_page()
+    assert cursor is None
+    assert {index.resource_reference(kind, key) for key, kind in keys} == {
+        original,
+        reference,
+    }
+
+    # Replace the database after the run filters have been evaluated.
+    expected = index.artifacts(ArtifactQuery())
+    assert expected.items
+
+    def replace_between_reads(connection, query):
+        """Return the old run projection after publishing the next generation."""
+        matching = _matching_runs(connection, query)
+        index.refresh()
+        return matching
+
+    with monkeypatch.context() as patch:
+        patch.setattr("viper.catalog._matching_runs", replace_between_reads)
+        assert index.artifacts(ArtifactQuery()) == expected
+    assert not index.artifacts(ArtifactQuery()).items
+
+    # Rejected candidate rows may be replaced only as part of a committed write.
+    verified = verification.verify_benchmark_result(
+        fixture, policy=POLICY, fetcher=store.fetch
+    )
+    rejected = CatalogRunSource(
+        reference=original,
+        verified=replace(
+            verified.run,
+            result=verified.run.result.model_copy(
+                update={
+                    "completed_at": verified.run.result.completed_at
+                    + timedelta(seconds=1)
+                }
+            ),
+        ),
+    )
+    assert index.refresh(runs=(rejected,)).rejected == 1
+    before = index.path.read_bytes()
+    with pytest.raises(ValueError, match="benchmark"):
+        index.register_benchmark(
+            CatalogBenchmarkSource(
+                reference=reference.model_copy(update={"sha256": "f" * 64}),
+                verified=verified,
+            )
+        )
+    assert index.path.read_bytes() == before
+    index.register_benchmark(CatalogBenchmarkSource(reference, verified))
+    assert index.runs().items[0].run == original
+    assert index.benchmarks().items[0].result == reference
+
+
+def test_catalog_refresh_requires_registered_terminal_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject an unregistered terminal file without publishing an occurrence."""
+    root = tmp_path.resolve()
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    run_git(root, "init")
+    fixture, candidate, store = build_benchmark_fixture()
+    terminal = root / fixture.run.stored_at.path
+    terminal.parent.mkdir(parents=True)
+    terminal.write_bytes(serialize_document(candidate))
+    publish = Mock(
+        side_effect=AssertionError("refresh must not publish terminal evidence")
+    )
+    monkeypatch.setattr(LocalArtifactStore, "resolved_files", publish)
+    with pytest.raises(ViperError):
+        catalog_refresh(
+            CatalogRefreshRequest(
+                root=root,
+                run_paths=(terminal,),
+                trusted_source_repositories=POLICY.trusted_source_repositories,
+            ),
+            fetcher=store.fetch,
+        )
+    publish.assert_not_called()
+    assert not Catalog(root).path.exists()

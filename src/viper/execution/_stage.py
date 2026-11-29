@@ -12,7 +12,7 @@ import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,7 +33,12 @@ from ..artifacts import (
 )
 from ..cloud import PublicationTarget
 from ..outputs import OutputSpec
-from ..references import ResolvedFileRef, SnapshotFileRef
+from ..references import (
+    FileIdentity,
+    ResolvedFileRef,
+    SnapshotFileRef,
+    byte_identity_mismatch,
+)
 from ..repository import PathError, resolve_path
 from ..reuse import ReuseInputIdentity
 from ..runs import (
@@ -46,15 +51,14 @@ from ..runtime import (
     PythonEnvSpec,
     child_process_environment,
 )
-from ..serialization import load_stage_spec, semantic_document_digest
+from ..serialization import parse_yaml_bytes, semantic_document_digest
 from ..stages import (
     ComputationApplication,
-    ComputationApplicationUnion,
-    StageApplication,
     StageContextBinding,
+    StageImplementationRef,
     StageInvocationReceipt,
 )
-from ..workspace import stage_context_binding
+from ..workspace import WorkspaceError, planned_stage_context
 
 
 class StageExecutionError(RuntimeError):
@@ -97,6 +101,9 @@ class StageWorkerContext(BaseModel):
     run_spec_path: Path
     stage_spec_path: Path
     binding: StageContextBinding
+    implementation: StageImplementationRef
+    plan_identity: FileIdentity
+    experiment_identity: FileIdentity
     result_path: Path
     physical_inputs: dict[str, RelPath] = Field(default_factory=dict)
     input_identities: tuple[ReuseInputIdentity, ...] = ()
@@ -284,28 +291,6 @@ def _resolved_output_paths(
     return resolved
 
 
-def _planned_binding(
-    repository_root: Path,
-    run: RunPlan,
-    stage_reference: RunStageRef,
-    stage_spec: ComputationApplication,
-    attempt_id: int,
-    supplied_inputs: set[str],
-) -> StageContextBinding:
-    """Load earlier stages and derive plan-owned invocation evidence."""
-    loaded: dict[str, StageApplication] = {}
-    for reference in run.stages:
-        if reference.stage_id == stage_reference.stage_id:
-            break
-        loaded[reference.stage_id] = load_stage_spec(repository_root / reference.spec)
-    binding = stage_context_binding(
-        run, attempt_id, stage_reference.stage_id, stage_spec, loaded
-    )
-    if set(binding.inputs) != supplied_inputs:
-        raise StageExecutionError("stage input paths do not match stage inputs")
-    return binding
-
-
 def _artifact_publication_sources(
     artifact: ResolvedArtifact,
     physical_root: Path,
@@ -323,6 +308,8 @@ def execute_stage_process(
     stage_reference: RunStageRef,
     stage_spec: ComputationApplication,
     *,
+    plan_identity: FileIdentity,
+    experiment_identity: FileIdentity,
     attempt_id: int = 1,
     input_paths: dict[str, Path] | None = None,
     timeout_seconds: float | None = None,
@@ -334,11 +321,27 @@ def execute_stage_process(
     """Invoke one frozen callable and hash every declared output file."""
     root = repository_root.resolve()
     spec_path = _workspace_path(root, stage_reference.spec)
-    spec_raw = spec_path.read_bytes()
-    if hashlib.sha256(spec_raw).hexdigest() != stage_reference.sha256:
-        raise StageExecutionError("stage spec SHA-256 does not match RunStageRef")
-    if len(spec_raw) != stage_reference.bytes:
-        raise StageExecutionError("stage spec byte count does not match RunStageRef")
+    run_spec_path = (
+        f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}/spec.yaml"
+    )
+    plan_raw = (root / run_spec_path).read_bytes()
+    experiment_raw = (root / f"experiments/{run.experiment_id}/spec.yaml").read_bytes()
+    if (
+        byte_identity_mismatch(plan_raw, plan_identity.bytes, plan_identity.sha256)
+        or RunPlan.model_validate(parse_yaml_bytes(plan_raw)) != run
+        or byte_identity_mismatch(
+            experiment_raw, experiment_identity.bytes, experiment_identity.sha256
+        )
+    ):
+        raise StageExecutionError("workspace plan or experiment bytes differ")
+    try:
+        planned_stage, binding = planned_stage_context(
+            root, run, stage_reference.stage_id, attempt_id
+        )
+    except (WorkspaceError, OSError, ValueError) as exc:
+        raise StageExecutionError(str(exc)) from exc
+    if stage_reference not in run.stages or stage_spec != planned_stage:
+        raise StageExecutionError("selected stage differs from the frozen plan")
 
     implementation_path = _workspace_path(root, stage_spec.implementation.path)
     if not implementation_path.is_file():
@@ -353,19 +356,18 @@ def execute_stage_process(
     ):
         raise StageExecutionError("stage implementation SHA-256 differs")
 
-    parameterized_stage = cast(ComputationApplicationUnion, stage_spec)
     try:
         validate_stage_config(
             root,
             spec_path,
+            stage_identity=FileIdentity(
+                sha256=stage_reference.sha256, bytes=stage_reference.bytes
+            ),
             timeout_seconds=timeout_seconds,
         )
     except ConfigValidationError as exc:
         raise StageExecutionError("stage config validation failed") from exc
 
-    run_spec_path = (
-        f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}/spec.yaml"
-    )
     supplied_inputs = {} if input_paths is None else input_paths
     physical_inputs: dict[str, str] = {}
     for name, path in supplied_inputs.items():
@@ -381,14 +383,8 @@ def execute_stage_process(
     input_names = set(supplied_inputs) | set(lazy_inputs)
     if input_names != {item.input_name for item in input_identities}:
         raise StageExecutionError("stage input identities do not match supplied inputs")
-    binding = _planned_binding(
-        root,
-        run,
-        stage_reference,
-        parameterized_stage,
-        attempt_id,
-        input_names,
-    )
+    if set(binding.inputs) != input_names:
+        raise StageExecutionError("stage input paths do not match stage inputs")
     attempt_root = (
         root / ".viper/workspaces" / str(run.run_id) / f"attempt-{attempt_id}"
     )
@@ -420,6 +416,9 @@ def execute_stage_process(
             run_spec_path=root / run_spec_path,
             stage_spec_path=spec_path,
             binding=binding,
+            implementation=stage_spec.implementation,
+            plan_identity=plan_identity,
+            experiment_identity=experiment_identity,
             result_path=result_path,
             input_identities=input_identities,
             producer_inputs=lazy_inputs,

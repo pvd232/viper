@@ -46,7 +46,7 @@ types have their own schema versions. Query the installed schema before construc
 record directly.
 
 Stage results use version 4 and refer to their frozen applications. Variants use
-version 3, invocation contexts use version 3, and bound reuse keys use version 4.
+version 3, invocation contexts use version 3, and bound reuse keys use version 5.
 
 ## Historical local references
 

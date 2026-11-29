@@ -83,7 +83,7 @@ def main() -> None:
             env=environment,
         )
     )
-    print(f"reused run: {second.status}")
+    print(f"verified matching run: {second.status}")
     print(f"result: {second.path}")
 
 

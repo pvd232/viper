@@ -9,8 +9,18 @@ from pathlib import Path
 import pytest
 from pydantic import HttpUrl, ValidationError
 
+from tests.test_verification_acceptance import (
+    build_benchmark_fixture,
+    build_complete_fixture,
+)
 from viper import execution
-from viper._cloud import GcsRepository, ViperCloudProvider, manifest_revision
+from viper._cloud import (
+    GcsRepository,
+    SnapshotInventory,
+    SnapshotSources,
+    ViperCloudProvider,
+    manifest_revision,
+)
 from viper._schema import SHA256, RelPath
 from viper._source import RunFetcher, run_git
 from viper._verification.storage import (
@@ -27,6 +37,7 @@ from viper.execution._restore import (
     _plan_files,
     _PlannedFile,
     _restore_files,
+    read_local_benchmark_terminal,
 )
 from viper.execution.errors import RestoreError, RunError
 from viper.gcs import GcsProgressEvent
@@ -40,11 +51,15 @@ from viper.references import (
     HuggingFaceFileRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
+    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
+    RunPlanRef,
     RunResultRef,
     SnapshotFileRef,
 )
 from viper.restoration import ArtifactRestoreSelector
+from viper.runs import RunPlan, RunResult
+from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.storage import (
     LocalArtifactStore,
     LocalSnapshotPublisher,
@@ -125,80 +140,178 @@ def _install_remote_bytes(
     )
 
 
-def test_resolve_run_reference_identifies_local_terminal_bytes(tmp_path: Path) -> None:
-    """Expose a local terminal run as an immutable public run reference."""
-    (tmp_path / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n",
-        encoding="utf-8",
-    )
-    terminal = tmp_path / "runs/example/resolved.yaml"
+def _saved_terminal(root: Path) -> Path:
+    """Write a canonical terminal and register its pinned plan."""
+    result, documents, _ = build_complete_fixture()
+    return _save_terminal(root, result, documents.fetch(result.spec.stored_at))
+
+
+def _save_terminal(root: Path, result: RunResult, plan_raw: bytes) -> Path:
+    """Save a terminal without registering its own publication."""
+    plan_path = result.spec.stored_at.path
+    store = LocalArtifactStore(root)
+    (plan_ref,) = store.resolved_files({plan_path: plan_raw})
+    terminal = root / plan_path.replace("/spec.yaml", "/resolved.yaml")
     terminal.parent.mkdir(parents=True)
-    terminal.write_bytes(b"status: succeeded\n")
+    terminal.write_bytes(
+        serialize_document(
+            result.model_copy(
+                update={
+                    "spec": RunPlanRef(
+                        sha256=plan_ref.sha256,
+                        bytes=plan_ref.bytes,
+                        stored_at=plan_ref.stored_at,
+                    )
+                }
+            )
+        )
+    )
+    return terminal
 
+
+def test_resolve_run_reference_identifies_local_terminal_bytes(tmp_path: Path) -> None:
+    """Recover the registered original without manufacturing another publication."""
+    terminal = _saved_terminal(tmp_path)
+    store = LocalArtifactStore(tmp_path)
+    relative = terminal.relative_to(tmp_path).as_posix()
+    (published,) = store.resolved_files({relative: terminal.read_bytes()})
     reference = execution.resolve_run_reference(tmp_path, terminal)
+    assert reference == RunResultRef(
+        sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
+    )
+    assert store.read(reference) == terminal.read_bytes()
 
-    assert isinstance(reference, RunResultRef)
-    assert reference.sha256 == hashlib.sha256(terminal.read_bytes()).hexdigest()
-    assert reference.bytes == terminal.stat().st_size
-    assert reference.stored_at.path == "runs/example/resolved.yaml"
-    assert (
-        LocalArtifactStore(tmp_path).fetch(reference.stored_at) == terminal.read_bytes()
+
+def test_resolve_run_reference_rejects_unregistered_or_relocated_terminal(
+    tmp_path: Path,
+) -> None:
+    """Reject unregistered bytes and registered bytes at another run address."""
+    terminal = _saved_terminal(tmp_path)
+    store = LocalArtifactStore(tmp_path)
+    with pytest.raises(RestoreError, match="no exact registered inventory"):
+        execution.resolve_run_reference(tmp_path, terminal)
+    other = tmp_path / "other/resolved.yaml"
+    other.parent.mkdir()
+    other.write_bytes(terminal.read_bytes())
+    store.resolved_files({other.relative_to(tmp_path).as_posix(): other.read_bytes()})
+    with pytest.raises(RestoreError, match="path is not canonical"):
+        execution.resolve_run_reference(tmp_path, other)
+
+
+def test_benchmark_mirror_recovers_only_registered_original(tmp_path: Path) -> None:
+    """A matching mirror selects the canonical registered benchmark result."""
+    benchmark, run, documents = build_benchmark_fixture()
+    plan_raw = documents.fetch(run.spec.stored_at)
+    plan = RunPlan.model_validate(parse_yaml_bytes(plan_raw))
+    terminal = _save_terminal(tmp_path, run, plan_raw)
+    store = LocalArtifactStore(tmp_path)
+    (run_ref,) = store.resolved_files(
+        {terminal.relative_to(tmp_path).as_posix(): terminal.read_bytes()}
+    )
+    benchmark = benchmark.model_copy(
+        update={
+            "run": RunResultRef(
+                sha256=run_ref.sha256, bytes=run_ref.bytes, stored_at=run_ref.stored_at
+            )
+        }
+    )
+    canonical = terminal.with_name("benchmark.result.yaml")
+    raw = serialize_document(benchmark)
+    canonical.write_bytes(raw)
+    mirror = (
+        tmp_path
+        / "benchmarks"
+        / str(plan.benchmark_id)
+        / "runs"
+        / plan.experiment_id
+        / plan.variant_id
+        / plan.run_id
+        / canonical.name
+    )
+    mirror.parent.mkdir(parents=True)
+    mirror.write_bytes(raw)
+    with pytest.raises(RestoreError, match="no exact registered inventory"):
+        read_local_benchmark_terminal(tmp_path, mirror)
+    (published,) = store.resolved_files(
+        {canonical.relative_to(tmp_path).as_posix(): raw}
+    )
+    expected = ResolvedBenchmarkResultRef(
+        sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
+    )
+    assert read_local_benchmark_terminal(tmp_path, canonical) == (expected, benchmark)
+    assert read_local_benchmark_terminal(tmp_path, mirror) == (expected, benchmark)
+    canonical.unlink()
+    with pytest.raises(RestoreError):
+        read_local_benchmark_terminal(tmp_path, mirror)
+
+
+def _cloud_terminal(root: Path, terminal: Path) -> RunResultRef:
+    """Register one cloud original and its checked local materialization."""
+    raw = terminal.read_bytes()
+    member = SnapshotFileRef(
+        path=terminal.relative_to(root).as_posix(),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        bytes=len(raw),
+    )
+    source = GcsStageResultSnapshotRef(
+        bucket="test-bucket",
+        prefix="viper",
+        owner="machina",
+        workspace="models",
+        revision="a" * 64,
+    )
+    store = LocalArtifactStore(root)
+    store.registry.register_snapshot(
+        SnapshotSources(
+            inventory=SnapshotInventory(source=source, source_files=(member,))
+        )
+    )
+    store.registry.record_materialization(source, member, terminal, custody="external")
+    return RunResultRef(
+        sha256=member.sha256,
+        bytes=member.bytes,
+        stored_at=GcsFileRef(
+            bucket=source.bucket,
+            prefix=source.prefix,
+            owner=source.owner,
+            workspace=source.workspace,
+            revision=source.revision,
+            path=member.path,
+        ),
     )
 
 
 def test_resolve_run_reference_prefers_adjacent_cloud_pointer(tmp_path: Path) -> None:
-    """Resolve a local terminal path to its durable cloud identity."""
-    (tmp_path / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n",
-        encoding="utf-8",
-    )
-    terminal = tmp_path / "runs/example/resolved.yaml"
-    terminal.parent.mkdir(parents=True)
-    terminal.write_bytes(b"status: succeeded\n")
-    reference = RunResultRef(
-        sha256=hashlib.sha256(terminal.read_bytes()).hexdigest(),
-        bytes=terminal.stat().st_size,
-        stored_at=GcsFileRef(
-            bucket="test-bucket",
-            prefix="viper",
-            owner="machina",
-            workspace="models",
-            revision="a" * 64,
-            path="runs/example/resolved.yaml",
-        ),
-    )
-
+    """Recover the original cloud address through its registered local backing."""
+    terminal = _saved_terminal(tmp_path)
+    reference = _cloud_terminal(tmp_path, terminal)
     sidecar = persist_terminal_reference(terminal, reference)
-
     assert sidecar == terminal.with_name("resolved.ref.yaml")
     assert execution.resolve_run_reference(tmp_path, terminal) == reference
 
 
 def test_resolve_run_reference_rejects_stale_cloud_pointer(tmp_path: Path) -> None:
-    """Reject a cloud pointer after the adjacent terminal bytes change."""
-    (tmp_path / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n",
-        encoding="utf-8",
-    )
-    terminal = tmp_path / "runs/example/resolved.yaml"
-    terminal.parent.mkdir(parents=True)
-    terminal.write_bytes(b"status: succeeded\n")
-    reference = RunResultRef(
-        sha256=hashlib.sha256(terminal.read_bytes()).hexdigest(),
-        bytes=terminal.stat().st_size,
-        stored_at=GcsFileRef(
-            bucket="test-bucket",
-            prefix="viper",
-            owner="machina",
-            workspace="models",
-            revision="a" * 64,
-            path="runs/example/resolved.yaml",
-        ),
+    """Reject a pointer that names a different original cloud revision."""
+    terminal = _saved_terminal(tmp_path)
+    reference = _cloud_terminal(tmp_path, terminal)
+    reference = reference.model_copy(
+        update={
+            "stored_at": reference.stored_at.model_copy(update={"revision": "b" * 64})
+        }
     )
     persist_terminal_reference(terminal, reference)
-    terminal.write_bytes(b"status: failed\n")
+    with pytest.raises(RestoreError, match="no exact registered inventory"):
+        execution.resolve_run_reference(tmp_path, terminal)
 
-    with pytest.raises(RestoreError, match="differs from terminal identity"):
+
+def test_resolve_run_reference_rejects_symlink_sidecar(tmp_path: Path) -> None:
+    """Reject an indirect reference path before reading the linked file."""
+    terminal = _saved_terminal(tmp_path)
+    reference = _cloud_terminal(tmp_path, terminal)
+    other = tmp_path / "ref.yaml"
+    other.write_bytes(serialize_document(reference))
+    terminal.with_name("resolved.ref.yaml").symlink_to(other)
+    with pytest.raises(RestoreError, match="invalid"):
         execution.resolve_run_reference(tmp_path, terminal)
 
 

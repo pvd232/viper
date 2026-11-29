@@ -64,7 +64,11 @@ from ..references import (
     resolve_snapshot_file_ref,
 )
 from ..repository import read_source, resolve_root
-from ..reuse import ReuseFileIdentity, ReuseInputIdentity, artifact_input_identity
+from ..reuse import (
+    ReuseInputIdentity,
+    artifact_input_identity,
+    member_input_identity,
+)
 from ..serialization import document_digest, parse_yaml_bytes
 from ..stages import (
     ComputationApplication,
@@ -302,15 +306,8 @@ def resolve_inputs(
             paths[name] = captured_path
             captured[name] = resolved_input.file
             identities.append(
-                ReuseInputIdentity(
-                    input_name=name,
-                    data_role=input_ref.data_role,
-                    files=(
-                        ReuseFileIdentity(
-                            sha256=resolved_input.file.sha256,
-                            bytes=resolved_input.file.bytes,
-                        ),
-                    ),
+                member_input_identity(
+                    name, input_ref.data_role, {None: resolved_input.file}
                 )
             )
             continue

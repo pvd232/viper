@@ -42,7 +42,7 @@ from viper.authoring import (
 )
 from viper.evidence import VerificationError, VerificationPolicy
 from viper.execution import run as execute_run
-from viper.journal import DurableJournal
+from viper.journal import DurableJournal, parse_journal_bytes
 from viper.metrics import measure, min
 from viper.outputs import OutputDraft, StageOutputs, output
 from viper.preflight import preflight_plan
@@ -133,11 +133,13 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
         b"    child = subprocess.Popen(\n"
         b"        [sys.executable, '-c', 'import time; time.sleep(300)']\n"
         b"    )\n"
-        b"    (output_root / 'worker-pids.txt').write_text(\n"
-        b"        f'{os.getpid()}\\n{child.pid}\\n', encoding='utf-8'\n"
-        b"    )\n"
         b"    print('blocking train started', flush=True)\n"
         b"    context.metrics['signal_objective'].record(0.0, epoch=1, step=1)\n"
+        b"    ready = output_root / 'worker-pids.pending'\n"
+        b"    ready.write_text(\n"
+        b"        f'{os.getpid()}\\n{child.pid}\\n', encoding='utf-8'\n"
+        b"    )\n"
+        b"    ready.replace(output_root / 'worker-pids.txt')\n"
         b"    while True:\n"
         b"        time.sleep(1)\n"
         if blocking
@@ -389,14 +391,40 @@ def test_live_l4_stage_records_requested_backend(
     assert parameters_path.read_bytes() == expected_artifact
 
 
-def _wait_for_file(path: Path, timeout_seconds: float = 60) -> None:
-    """Wait until the blocking stage records its process identities."""
+def _wait_for_worker_ready(
+    process: subprocess.Popen[bytes],
+    path: Path,
+    journal: Path,
+    timeout_seconds: float = 60,
+) -> None:
+    """Bound coordinator and training-worker startup separately."""
     deadline = time.monotonic() + timeout_seconds
+    phase = "coordinator startup"
+    latest = None
     while time.monotonic() < deadline:
+        if process.poll() is not None:
+            stdout, stderr = process.communicate(timeout=5)
+            raise AssertionError(
+                f"coordinator exited before worker readiness: {process.returncode}; "
+                f"stdout={stdout!r}; stderr={stderr!r}"
+            )
         if path.is_file():
             return
+        if phase == "coordinator startup" and journal.is_file():
+            raw = journal.read_bytes()
+            entries = parse_journal_bytes(raw[: raw.rfind(b"\n") + 1])
+            if entries:
+                latest = entries[-1]
+                if (
+                    latest.state == "running_stage"
+                    and latest.details.get("stage_id") == "train"
+                ):
+                    phase = "training worker startup"
+                    deadline = time.monotonic() + timeout_seconds
         time.sleep(0.05)
-    raise AssertionError(f"timed out waiting for {path}")
+    raise AssertionError(
+        f"{phase} timed out waiting for {path}; last observed transition: {latest}"
+    )
 
 
 def _wait_for_process_exit(pid: int, timeout_seconds: float = 10) -> None:
@@ -458,8 +486,11 @@ def test_signal_closes_attempt_with_active_stage_evidence(
         stderr=subprocess.PIPE,
         start_new_session=True,
     )
+    journal_path = (
+        root / ".viper/workspaces" / RUN_ID / "attempt-1/control/journal.jsonl"
+    )
     try:
-        _wait_for_file(pid_path)
+        _wait_for_worker_ready(process, pid_path, journal_path)
         worker_pids = tuple(
             int(value) for value in pid_path.read_text(encoding="utf-8").splitlines()
         )
@@ -467,12 +498,25 @@ def test_signal_closes_attempt_with_active_stage_evidence(
         stdout, stderr = process.communicate(timeout=30)
     finally:
         if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
+            # Let the coordinator reap its separate worker process group.
+            process.terminate()
+            try:
+                process.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
 
     assert process.returncode == 1
     assert stderr == b""
-    assert json.loads(stdout)["code"] == "execution_failed"
+    failure = json.loads(stdout)
+    assert failure["code"] == (
+        "cancelled" if expected_status == "cancelled" else "execution_failed"
+    )
+    assert failure["details"]["attempt_status"] == expected_status
+    assert failure["details"]["failure_code"] == expected_code
+    assert failure["details"]["attempt_id"] == 1
+    assert Path(failure["details"]["journal"]) == journal_path
+    assert journal_path.is_file()
     for worker_pid in worker_pids:
         _wait_for_process_exit(worker_pid)
 
@@ -506,9 +550,7 @@ def test_signal_closes_attempt_with_active_stage_evidence(
         if reference.stored_at.path.endswith("train.stdout.log")
     )
     assert store.fetch(stdout_ref.stored_at) == b"blocking train started\n"
-    journal_entry = DurableJournal(
-        root / ".viper/workspaces" / RUN_ID / "attempt-1/control/journal.jsonl"
-    ).latest()
+    journal_entry = DurableJournal(journal_path).latest()
     assert journal_entry is not None
     assert journal_entry.state == "terminal"
     verified = verify_run_result(

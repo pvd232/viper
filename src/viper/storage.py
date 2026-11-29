@@ -35,9 +35,11 @@ from ._cloud import (
     validate_snapshot_copy,
 )
 from ._git_proof import GIT_PROOF_PREFIX, GitFileProof, proof_member_path
+from ._local_scope import local_scope_root
 from ._offload import (
     PublicationError,
     PublicationSession,
+    PublicationStatus,
     current_session,
     read_publication_copies,
     read_publication_receipt,
@@ -133,16 +135,6 @@ class StorageSettings(ProtocolModel):
         return self
 
 
-class PublicationStatus(ProtocolModel):
-    """Report background publication separately from experiment results."""
-
-    operation_path: Path
-    status: Literal["pending", "complete", "failed"]
-    completed: int = Field(ge=0)
-    total: int = Field(ge=0)
-    error: str | None = None
-
-
 class RunPromotionPolicy(ProtocolModel):
     """Choose cloud destinations for a complete run."""
 
@@ -215,11 +207,16 @@ class LocalArtifactStore:
         *,
         cache_root: Path | None = None,
         targets: tuple[PublicationTarget, ...] = (),
+        allow_foreign_local: bool = True,
     ) -> None:
-        """Choose the store and an optional separate cache for transfer work."""
+        """Choose the store, transfer cache, and original local access policy."""
         self.repository_root = repository_root.resolve(strict=True)
         self.store = store
         self.targets = targets
+        scope = local_scope_root()
+        if scope is not None and self.repository_root != scope:
+            raise LocalStoreError("local store belongs to another scoped workspace")
+        self.allow_foreign_local = allow_foreign_local and scope is None
         try:
             self.store_root = resolve_path(
                 self.repository_root, store, operation="write"
@@ -358,6 +355,10 @@ class LocalArtifactStore:
         record = self.registry.snapshot(source)
         if record is None:
             if isinstance(source, LocalStageResultSnapshotRef):
+                if not self.allow_foreign_local:
+                    raise LocalStoreError(
+                        "local snapshot inventory is not registered in this workspace"
+                    )
                 original = local_artifact_store(source)
                 original.hold(reference)
                 record = original._local_snapshot(source)
@@ -374,9 +375,21 @@ class LocalArtifactStore:
             if source_path.is_absolute()
             else self.repository_root / source_path
         )
-        if candidate.is_symlink():
-            raise LocalStoreError("adopted file is a symlink")
-        original_path = candidate.resolve(strict=True)
+        if not self.allow_foreign_local:
+            try:
+                original_path = resolve_path(
+                    self.repository_root,
+                    candidate.relative_to(self.repository_root).as_posix(),
+                    operation="read",
+                )
+            except (OSError, ValueError) as error:
+                raise LocalStoreError(
+                    "adopted file is outside the workspace"
+                ) from error
+        else:
+            if candidate.is_symlink():
+                raise LocalStoreError("adopted file is a symlink")
+            original_path = candidate.resolve(strict=True)
         VerifiedObjectCache.verify_path(reference, original_path)
         if original_path.is_relative_to(self.repository_root):
             relative = original_path.relative_to(self.repository_root).as_posix()
@@ -398,9 +411,13 @@ class LocalArtifactStore:
                 installed = self._objects.adopt_verified_path(reference, temporary)
             finally:
                 temporary.unlink(missing_ok=True)
-            if isinstance(source, LocalStageResultSnapshotRef) and (
-                original_path.is_relative_to(source.workspace)
-                and source.workspace != self.repository_root
+            if (
+                self.allow_foreign_local
+                and isinstance(source, LocalStageResultSnapshotRef)
+                and (
+                    original_path.is_relative_to(source.workspace)
+                    and source.workspace != self.repository_root
+                )
             ):
                 origin = local_artifact_store(source)
                 origin_record = origin.registry.snapshot(source)
@@ -704,8 +721,10 @@ class LocalArtifactStore:
             if isinstance(cached, bytes):
                 return cached, cache.path(reference)
             return cached
-        if isinstance(source, LocalStageResultSnapshotRef) and (
-            source.workspace != self.repository_root or source.store != self.store
+        if (
+            self.allow_foreign_local
+            and isinstance(source, LocalStageResultSnapshotRef)
+            and (source.workspace != self.repository_root or source.store != self.store)
         ):
             try:
                 original = local_artifact_store(source, targets=self.targets)
@@ -860,6 +879,9 @@ def local_artifact_store(
     targets: tuple[PublicationTarget, ...] = (),
 ) -> LocalArtifactStore:
     """Open the store named in the original local reference."""
+    if (scope := local_scope_root()) is not None:
+        store = location.store if location.workspace == scope else ".viper/store"
+        return LocalArtifactStore(scope, store, targets=targets)
     return LocalArtifactStore(location.workspace, location.store, targets=targets)
 
 
@@ -1014,16 +1036,14 @@ def publication_status(
     timeout_seconds: float | None = None,
 ) -> PublicationStatus:
     """Read background publication status, optionally waiting for it to finish."""
-    return PublicationStatus.model_validate(
-        read_publication_status(
-            operation_path, wait=wait, timeout_seconds=timeout_seconds
-        )
+    return read_publication_status(
+        operation_path, wait=wait, timeout_seconds=timeout_seconds
     )
 
 
-def retry_publication(operation_path: Path) -> None:
-    """Retry failed uploads using saved publication work."""
-    _retry_publication(operation_path)
+def retry_publication(operation_path: Path) -> PublicationStatus:
+    """Retry failed uploads and return the locked transition observation."""
+    return _retry_publication(operation_path)
 
 
 def publication_copies(

@@ -24,23 +24,25 @@ from ._verification.plan import (
     verify_experiment_and_variant,
     verify_run_plan_relationships,
 )
+from ._verification.storage import RecordResolver
 from ._verified_cache import verify_resolved_file_bytes
 from .artifacts import ArtifactPointer
-from .evidence import StorageFetcher, VerificationError, VerificationPolicy
+from .evidence import StorageFetcher, VerificationError
 from .http import (
     HttpRetrievalError,
     WorkspaceHttpImplementationSpec,
     resolve_http,
     validate_request_policy,
 )
-from .ids import StageId
+from .ids import InputName, StageId
 from .inputs import FutureInputRef, StoredInputRef, pointer_location
 from .metrics import MetricError, validate_metric_definition
 from .references import (
-    GitFileRef,
+    FileIdentity,
     ResolvedArtifactPointerRef,
     RunPlanRef,
 )
+from .repository import read_source
 from .runs import RunPlan
 from .runtime import (
     GCEEnvSpec,
@@ -49,7 +51,7 @@ from .runtime import (
     observe_python_env,
     select_cuda_device,
 )
-from .serialization import load_stage_document, parse_yaml_bytes
+from .serialization import parse_yaml_bytes
 from .stages import (
     ComputationApplication,
     DownloadApplication,
@@ -59,7 +61,17 @@ from .stages import (
     verify_stage_implementation_bytes,
 )
 from .storage import LocalArtifactStore
-from .verification import verify_artifact_in_run, verify_pointer_producer
+from .verification import (
+    VerificationSession,
+    verify_artifact_in_run,
+    verify_stored_input_selections,
+)
+from .workspace import (
+    WorkspaceError,
+    checked_plan_reference,
+    checked_stage_document,
+    workspace_policy,
+)
 
 PreflightStatus = Literal["pass", "warning", "failure"]
 PreflightCheckCode = Literal[
@@ -165,37 +177,24 @@ def preflight_plan(
         )
     checks.append(_check("plan.document", run_spec_path.as_posix(), True, ""))
 
-    if fetcher is None:
-        fetch = RunFetcher(root, LocalArtifactStore(root), str(run.source.repository))
-    else:
-        fetch = fetcher
-
     try:
-        if plan is None:
-            relative_run_path = run_spec_path.resolve().relative_to(root).as_posix()
-            plan_commit = subprocess.run(
-                ("git", "-C", str(root), "rev-parse", "HEAD"),
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
-            plan_raw = _git_bytes(root, plan_commit, relative_run_path)
-            # Plan records may be committed after the source they reference.
-            # Read companion records from the plan commit, not the source commit.
-            plan = RunPlanRef(
-                sha256=hashlib.sha256(plan_raw).hexdigest(),
-                bytes=len(plan_raw),
-                stored_at=GitFileRef(
-                    repository=run.source.repository,
-                    commit=plan_commit,
-                    path=relative_run_path,
-                ),
+        origin = read_source(root)
+        source_repository_matches = origin.repository == run.source.repository
+    except (OSError, ValueError):
+        origin = None
+        source_repository_matches = False
+    fetch = fetcher
+    if origin is not None and fetch is None:
+        fetch = RunFetcher(root, LocalArtifactStore(root), str(origin.repository))
+    plan_is_frozen = False
+    if origin is not None and fetch is not None and source_repository_matches:
+        try:
+            plan = checked_plan_reference(
+                root, run_spec_path, run, run_raw, origin, plan=plan, fetcher=fetch
             )
-        else:
-            plan_raw = fetch(plan.stored_at)
-        plan_is_frozen = plan_raw == run_raw
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        plan_is_frozen = False
+            plan_is_frozen = True
+        except (OSError, RuntimeError, ValueError):
+            pass
     checks.append(
         _check(
             "plan.git_identity",
@@ -204,17 +203,6 @@ def preflight_plan(
             "run specification bytes differ from the immutable plan",
         )
     )
-
-    try:
-        origin = subprocess.run(
-            ("git", "-C", str(root), "remote", "get-url", "origin"),
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        source_repository_matches = origin == str(run.source.repository)
-    except (OSError, subprocess.CalledProcessError):
-        source_repository_matches = False
     checks.append(
         _check(
             "source.repository",
@@ -226,39 +214,56 @@ def preflight_plan(
 
     active_python_env = observe_python_env()
 
-    loaded: dict[StageId, StageApplication] = {}
+    documents: dict[StageId, StageApplication] = {}
     for reference in run.stages:
-        target = root / reference.spec
-        raw = target.read_bytes() if target.is_file() else b""
-        identity_matches = (
-            target.is_file()
-            and len(raw) == reference.bytes
-            and hashlib.sha256(raw).hexdigest() == reference.sha256
-        )
-        checks.append(
-            _check(
-                "stage.identity",
-                reference.stage_id,
-                identity_matches,
-                "stage specification bytes differ from RunStageRef",
-            )
-        )
-        if not identity_matches:
-            continue
         try:
-            stage = load_stage_document(parse_yaml_bytes(raw))
-        except Exception:
+            raw = (root / reference.spec).read_bytes()
+            stage = checked_stage_document(reference, raw)
+            if plan_is_frozen and plan is not None and fetch is not None:
+                if fetch(reference.resolve(plan.stored_at).stored_at) != raw:
+                    raise WorkspaceError("stage bytes differ from the frozen plan")
+        except (OSError, WorkspaceError, VerificationError):
             checks.append(
-                PreflightCheck(
-                    code="stage.document",
-                    status="failure",
-                    target=reference.stage_id,
-                    message="stage specification failed validation",
+                _check(
+                    "stage.identity",
+                    reference.stage_id,
+                    False,
+                    "stage specification bytes differ from RunStageRef",
                 )
             )
             continue
+        except Exception:
+            checks.append(_check("stage.identity", reference.stage_id, True, ""))
+            checks.append(
+                _check(
+                    "stage.document",
+                    reference.stage_id,
+                    False,
+                    "stage specification failed validation",
+                )
+            )
+            continue
+        checks.append(_check("stage.identity", reference.stage_id, True, ""))
         checks.append(_check("stage.document", reference.stage_id, True, ""))
+        documents[reference.stage_id] = stage
 
+    executable_ready = plan_is_frozen and len(documents) == len(run.stages)
+    policy = (
+        workspace_policy(origin, trusted_source_repositories)
+        if origin is not None
+        else None
+    )
+    session = (
+        VerificationSession(policy, RecordResolver(fetch))
+        if executable_ready and policy is not None and fetch is not None
+        else None
+    )
+    loaded: dict[StageId, StageApplication] = {}
+    for reference in run.stages:
+        stage = documents.get(reference.stage_id)
+        if stage is None:
+            continue
+        target = root / reference.spec
         if isinstance(stage, ComputationApplication):
             implementation_path = root / stage.implementation.path
             try:
@@ -283,7 +288,7 @@ def preflight_plan(
                 )
             )
             callable_valid = False
-            if implementation_exists:
+            if implementation_exists and executable_ready:
                 try:
                     validate_stage_definition(root, stage)
                     callable_valid = True
@@ -399,9 +404,15 @@ def preflight_plan(
                 ConfigValidationError,
             ):
                 config_identity_valid = False
-            if config_identity_valid:
+            if config_identity_valid and executable_ready:
                 try:
-                    validate_stage_config(root, target)
+                    validate_stage_config(
+                        root,
+                        target,
+                        stage_identity=FileIdentity(
+                            sha256=reference.sha256, bytes=reference.bytes
+                        ),
+                    )
                     config_validation_valid = True
                 except (ConfigValidationError, OSError):
                     config_validation_valid = False
@@ -450,23 +461,26 @@ def preflight_plan(
                     "one or more required HTTP credentials are unavailable",
                 )
             )
-            implementation_valid = True
+            implementation_valid = executable_ready
             try:
-                resolve_http(root, stage.http)
                 if isinstance(stage.http, WorkspaceHttpImplementationSpec):
                     implementation_valid = (
-                        root / stage.http.implementation.path
-                    ).read_bytes() == _git_bytes(
-                        root,
-                        run.source.commit,
-                        stage.http.implementation.path,
-                    ) and (
-                        root / stage.http.config_type.path
-                    ).read_bytes() == _git_bytes(
-                        root,
-                        run.source.commit,
-                        stage.http.config_type.path,
+                        implementation_valid
+                        and (root / stage.http.implementation.path).read_bytes()
+                        == _git_bytes(
+                            root,
+                            run.source.commit,
+                            stage.http.implementation.path,
+                        )
+                        and (root / stage.http.config_type.path).read_bytes()
+                        == _git_bytes(
+                            root,
+                            run.source.commit,
+                            stage.http.config_type.path,
+                        )
                     )
+                if implementation_valid:
+                    resolve_http(root, stage.http)
             except (
                 HttpRetrievalError,
                 OSError,
@@ -497,32 +511,29 @@ def preflight_plan(
                 "future input lacks an earlier declared producer artifact",
             )
         )
-        valid_stored_inputs = True
+        stored_error = ""
         if isinstance(stage, ComputationApplication):
-            policy = VerificationPolicy(
-                trusted_source_repositories=(
-                    frozenset({str(run.source.repository)})
-                    | trusted_source_repositories
-                )
-            )
-            for input_ref in stage.inputs.values():
+            pointers: dict[InputName, ArtifactPointer] = {}
+            for name, input_ref in stage.inputs.items():
                 if not isinstance(input_ref, StoredInputRef):
                     continue
                 try:
+                    if session is None or fetch is None or policy is None:
+                        raise VerificationError("immutable plan admission failed")
                     pointer_raw = fetch(pointer_location(input_ref.pointer))
                     if isinstance(input_ref.pointer, ResolvedArtifactPointerRef):
                         pointer_raw = verify_resolved_file_bytes(
-                            input_ref.pointer,
-                            pointer_raw,
+                            input_ref.pointer, pointer_raw
                         )
                     pointer = ArtifactPointer.model_validate(
                         parse_yaml_bytes(pointer_raw)
                     )
-                    producer = verify_pointer_producer(
-                        pointer,
-                        policy=policy,
-                        fetcher=fetch,
-                    )
+                    producer = session.verify_producer(pointer)
+                    repository = producer.plan.run.source.repository
+                    if not policy.permits_source(repository):
+                        raise VerificationError(
+                            f"artifact loader requires explicit trust for {repository}"
+                        )
                     verify_artifact_in_run(
                         pointer,
                         verified_run=producer,
@@ -530,16 +541,19 @@ def preflight_plan(
                         expected_data_role=input_ref.data_role,
                         materialization_path=None,
                         fetcher=fetch,
+                        session=session,
                     )
-                except (OSError, RuntimeError, ValueError):
-                    valid_stored_inputs = False
+                    pointers[name] = pointer
+                except (OSError, RuntimeError, ValueError) as error:
+                    stored_error = f"stored input {name!r}: {error}"
+                    break
+            if not stored_error:
+                try:
+                    verify_stored_input_selections(reference.stage_id, stage, pointers)
+                except VerificationError as error:
+                    stored_error = str(error)
         checks.append(
-            _check(
-                "input.stored",
-                reference.stage_id,
-                valid_stored_inputs,
-                "stored input lacks a verified successful producer artifact",
-            )
+            _check("input.stored", reference.stage_id, not stored_error, stored_error)
         )
         loaded[reference.stage_id] = stage
 
@@ -547,6 +561,8 @@ def preflight_plan(
     variant = None
     benchmark = None
     try:
+        if not executable_ready or fetch is None:
+            raise VerificationError("immutable plan admission failed")
         experiment, variant = verify_experiment_and_variant(
             run,
             plan=plan,
@@ -592,8 +608,8 @@ def preflight_plan(
         )
     )
 
-    implementations_valid = experiment is not None
-    if experiment is not None:
+    implementations_valid = executable_ready and experiment is not None
+    if implementations_valid and experiment is not None:
         selected_metric_ids = {
             metric_id for stage in loaded.values() for metric_id in stage.metric_ids
         }

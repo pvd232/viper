@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import sys
 from collections.abc import Iterator, Mapping
@@ -28,6 +27,8 @@ from ..metrics import (
     bind_stage_metric,
     is_recomputed_metric,
 )
+from ..references import byte_identity_mismatch
+from ..repository import read_source
 from ..runs import RunPlan
 from ..runtime import (
     ProcessStartupReceipt,
@@ -38,14 +39,11 @@ from ..runtime import (
     observe_python_env,
 )
 from ..serialization import (
-    load_stage_document,
-    load_stage_spec,
     parse_yaml_bytes,
     semantic_document_digest,
 )
 from ..stages import (
     ComputationApplication,
-    StageApplication,
     StageContext,
     StageContextBinding,
     StageInvocationReceipt,
@@ -53,7 +51,7 @@ from ..stages import (
     stage_definition,
 )
 from ..storage import LocalArtifactStore
-from ..workspace import stage_context_binding
+from ..workspace import planned_stage_context as _planned_stage_context
 from .file_access import StageFileAccessObserver
 from .objects import LiveOutputObjects, local_object, reference_object
 
@@ -134,35 +132,10 @@ def _write_result(path: Path, result: StageWorkerResult) -> None:
     path.write_text(result.model_dump_json(), encoding="utf-8")
 
 
-def _planned_stage_context(
-    root: Path,
-    run: RunPlan,
-    stage_id: str,
-    attempt_id: int,
-) -> tuple[ComputationApplication, StageContextBinding]:
-    """Load the selected application and derive its frozen invocation binding."""
-    loaded: dict[str, StageApplication] = {}
-    for reference in run.stages:
-        path = root / reference.spec
-        raw = path.read_bytes()
-        if len(raw) != reference.bytes or hashlib.sha256(raw).hexdigest() != (
-            reference.sha256
-        ):
-            raise ValueError("startup.plan: stage spec identity differs")
-        candidate = load_stage_document(parse_yaml_bytes(raw))
-        if reference.stage_id == stage_id:
-            if not isinstance(candidate, ComputationApplication):
-                raise ValueError("startup.plan: selected stage is not parameterized")
-            return candidate, stage_context_binding(
-                run, attempt_id, stage_id, candidate, loaded
-            )
-        loaded[reference.stage_id] = candidate
-    raise ValueError("startup.plan: context stage ID is absent from RunPlan")
-
-
 def _stage_metric_handles(
     root: Path,
     run: RunPlan,
+    experiment: ExperimentSpec,
     stage: ComputationApplication,
     binding: StageContextBinding,
     inputs: Mapping[str, ArtifactObject],
@@ -172,12 +145,6 @@ def _stage_metric_handles(
     if not stage.metric_ids:
         return {}
 
-    experiment_path = root / f"experiments/{run.experiment_id}/spec.yaml"
-    experiment = ExperimentSpec.model_validate(
-        parse_yaml_bytes(experiment_path.read_bytes())
-    )
-    if experiment.experiment_id != run.experiment_id:
-        raise ValueError("startup.plan: experiment ID differs from RunPlan")
     metrics = {metric.metric_id: metric for metric in experiment.metrics}
     outputs = LiveOutputObjects(artifact_paths)
     handles: dict[str, MetricHandle] = {}
@@ -228,10 +195,6 @@ def main(argv: list[str] | None = None) -> int:
         Path(context_path_value).read_text(encoding="utf-8")
     )
     root = worker_context.repository_root.resolve()
-    run = RunPlan.model_validate(
-        parse_yaml_bytes(worker_context.run_spec_path.read_bytes())
-    )
-    stage = load_stage_spec(worker_context.stage_spec_path)
     binding = worker_context.binding
     started_at = datetime.now(UTC)
     startup: ProcessStartupReceipt | None = None
@@ -239,8 +202,6 @@ def main(argv: list[str] | None = None) -> int:
     execution_context = None
     python_env = None
     file_access = None
-    if not isinstance(stage, ComputationApplication):
-        raise ValueError("stage worker requires a parameterized stage")
     readers = WorkflowReaders(PayloadLocks(root, worker_context.reader_store))
     fetcher: RunFetcher | None = None
 
@@ -253,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                 python_env=python_env,
                 startup=startup,
                 invocation=StageInvocationReceipt(
-                    implementation=stage.implementation,
+                    implementation=worker_context.implementation,
                     context=binding,
                     context_digest=semantic_document_digest(binding),
                     started_at=started_at,
@@ -270,24 +231,40 @@ def main(argv: list[str] | None = None) -> int:
         for identity in worker_context.input_identities:
             for reference in identity.files:
                 readers.hold(reference)
-        planned_stage, expected_binding = _planned_stage_context(
-            root,
-            run,
-            binding.stage_id,
-            binding.attempt_id,
+        plan_raw = worker_context.run_spec_path.read_bytes()
+        if byte_identity_mismatch(
+            plan_raw,
+            worker_context.plan_identity.bytes,
+            worker_context.plan_identity.sha256,
+        ):
+            raise ValueError("startup.plan: run plan identity differs")
+        run = RunPlan.model_validate(parse_yaml_bytes(plan_raw))
+        run_root = f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}"
+        if worker_context.run_spec_path.resolve() != root / run_root / "spec.yaml":
+            raise ValueError("startup.plan: run plan path differs")
+        if read_source(root).repository != run.source.repository:
+            raise ValueError("startup.plan: workspace origin differs")
+        experiment_raw = (
+            root / f"experiments/{run.experiment_id}/spec.yaml"
+        ).read_bytes()
+        if byte_identity_mismatch(
+            experiment_raw,
+            worker_context.experiment_identity.bytes,
+            worker_context.experiment_identity.sha256,
+        ):
+            raise ValueError("startup.plan: experiment identity differs")
+        experiment = ExperimentSpec.model_validate(parse_yaml_bytes(experiment_raw))
+        if experiment.experiment_id != run.experiment_id:
+            raise ValueError("startup.plan: experiment ID differs from RunPlan")
+        stage, expected_binding = _planned_stage_context(
+            root, run, binding.stage_id, binding.attempt_id
         )
-        if stage != planned_stage:
-            raise ValueError("startup.plan: selected stage differs from RunPlan")
-        if (
-            worker_context.stage_spec_path.resolve()
-            != (
-                root
-                / next(
-                    reference.spec
-                    for reference in run.stages
-                    if reference.stage_id == binding.stage_id
-                )
-            ).resolve()
+        if stage.implementation != worker_context.implementation:
+            raise ValueError("startup.plan: selected implementation differs")
+        if worker_context.stage_spec_path.resolve() != root / next(
+            reference.spec
+            for reference in run.stages
+            if reference.stage_id == binding.stage_id
         ):
             raise ValueError("startup.plan: selected stage path differs")
         if binding.run_id != run.run_id:
@@ -388,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
             outputs=MappingProxyType(output_paths),
             metrics=MappingProxyType(
                 _stage_metric_handles(
-                    root, run, stage, binding, input_objects, output_paths
+                    root, run, experiment, stage, binding, input_objects, output_paths
                 )
             ),
             numpy_generators=MappingProxyType(initialization.numpy_generators),

@@ -21,7 +21,6 @@ from .artifacts import (
     StageArtifactRef,
 )
 from .benchmark import BenchmarkResult, BenchmarkSpec
-from .evidence import VerificationPolicy
 from .experiments import ExperimentSpec, VariantSpec
 from .ids import InputName, StageId
 from .inputs import ResolvedExternalInputRef, StoredInputRef
@@ -51,12 +50,12 @@ from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from .serialization import (
     load_stage_document,
     load_stage_result_document,
-    load_stage_spec,
     parse_yaml_bytes,
 )
-from .stages import StageResult
+from .stages import StageApplication, StageResult
 from .storage import LocalArtifactStore, snapshot_file
 from .verification import verify_pointer_producer
+from .workspace import workspace_policy
 
 _DocumentDecoder = Callable[[object], BaseModel]
 SourceSnapshot = StageResultSnapshotRef | GitSource
@@ -404,20 +403,19 @@ def enroll_run(
     session = current_session()
     if session is None:
         raise ValueError("run enrollment requires a workflow")
-    previous = session.enrolled_runs.get(reference)
+    source = read_source(root)
+    policy = workspace_policy(source, trusted_source_repositories)
+    key = (reference, policy)
+    previous = session.enrolled_runs.get(key)
     if previous is not None:
         return previous
     store = LocalArtifactStore(root)
-    repository = str(read_source(root).repository)
-    fetcher = RunFetcher(root, store, repository)
+    fetcher = RunFetcher(root, store, str(source.repository))
     terminal = RunResult.model_validate(parse_yaml_bytes(fetcher.read(reference)))
     plan = RunPlan.model_validate(parse_yaml_bytes(fetcher.read(terminal.spec)))
     verify_pointer_producer(
         ArtifactPointer(run=reference, artifact=plan.estimator),
-        policy=VerificationPolicy(
-            trusted_source_repositories=frozenset({repository})
-            | trusted_source_repositories
-        ),
+        policy=policy,
         fetcher=fetcher,
     )
     reader = RunGraphReader(fetcher=fetcher)
@@ -478,7 +476,7 @@ def enroll_run(
                     store, stage.stage_id, stage.snapshot, resolved.artifacts, captured
                 )
     sources = tuple(dict.fromkeys(admitted))
-    session.enrolled_runs[reference] = sources
+    session.enrolled_runs[key] = sources
     return sources
 
 
@@ -486,16 +484,19 @@ def enroll_plan_inputs(
     root: Path,
     run: RunPlan,
     *,
+    stages: Mapping[StageId, StageApplication],
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> None:
     """Protect saved producer inputs before their run is scheduled."""
     if current_session() is None:
         return
     repository = str(read_source(root).repository)
+    if repository != str(run.source.repository):
+        raise ValueError("Git origin differs from RunPlan.source.repository")
     fetcher = RunFetcher(root, LocalArtifactStore(root), repository)
     enrolled: set[RunResultRef] = set()
     for stage in run.stages:
-        spec = load_stage_spec(root / stage.spec)
+        spec = stages[stage.stage_id]
         for input_ref in getattr(spec, "inputs", {}).values():
             if not isinstance(input_ref, StoredInputRef):
                 continue

@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import os
+import re
 import sys
 import time
 from collections.abc import Callable, Generator
@@ -12,7 +13,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from threading import RLock
-from typing import Any, Literal
+from typing import Literal
 from uuid import uuid4
 
 from pydantic import Field, TypeAdapter
@@ -30,6 +31,7 @@ from ._schema import SHA256, ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
 from .cloud import PublicationReceipt, PublicationTarget, ViperCloud
+from .evidence import VerificationPolicy
 from .references import (
     FileIdentity,
     GcsFileRef,
@@ -59,6 +61,20 @@ _CURRENT: ContextVar[PublicationSession | None] = ContextVar(
 
 class PublicationError(RuntimeError):
     """Report pending, failed, or inconsistent background publication."""
+
+
+class PublicationRetryError(PublicationError):
+    """Report a retry rejected by the locked publication state."""
+
+
+class PublicationStatus(ProtocolModel):
+    """Report background publication separately from experiment results."""
+
+    operation_path: Path
+    status: Literal["pending", "complete", "failed"]
+    completed: int = Field(ge=0)
+    total: int = Field(ge=0)
+    error: str | None = None
 
 
 class _Location(ProtocolModel):
@@ -117,12 +133,50 @@ def bind_session(session: PublicationSession) -> Generator[None, None, None]:
         _CURRENT.reset(token)
 
 
+def _operation_root(path: Path) -> Path:
+    """Check the lexical queue address before opening any record or lock."""
+    path = path.absolute()
+    if (
+        len(path.parents) < 4
+        or path.name != "operation.json"
+        or path.parent.parent.name != "publications"
+        or path.parent.parent.parent.name != ".viper"
+        or re.fullmatch(r"[0-9a-f]{32}", path.parent.name) is None
+    ):
+        raise PublicationError("publication record has an invalid address")
+    root = path.parents[3]
+    if root.resolve(strict=True) != root:
+        raise PublicationError("publication workspace contains a symlink")
+    return root
+
+
+def publication_member_path(
+    operation_path: Path, member: str, *, write: bool = False
+) -> Path:
+    """Confine one operation-owned record, directory, or lock before I/O."""
+    root = _operation_root(operation_path)
+    directory = operation_path.absolute().parent.relative_to(root)
+    return resolve_path(
+        root, (directory / member).as_posix(), operation="write" if write else "read"
+    )
+
+
+def _check_operation(path: Path, operation: Operation) -> None:
+    """Require exact operation coordinates and unique enrolled job keys."""
+    if (
+        operation.repository_root != _operation_root(path)
+        or operation.operation_id != path.parent.name
+        or len(operation.jobs) != len(set(operation.jobs))
+    ):
+        raise PublicationError("publication record has inconsistent coordinates")
+
+
 @contextmanager
 def operation_lock(path: Path) -> Generator[None, None, None]:
     """Lock short metadata updates and release the lock before transfers."""
-    descriptor = os.open(
-        path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
-    )
+    publication_member_path(path, "operation.json")
+    lock = publication_member_path(path, "operation.lock", write=True)
+    descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX)
         yield
@@ -131,32 +185,52 @@ def operation_lock(path: Path) -> Generator[None, None, None]:
 
 
 def load_operation(path: Path) -> Operation:
-    """Read a workflow record and reject a mismatched local address."""
-    operation = Operation.model_validate(parse_yaml_bytes(path.read_bytes()))
-    expected = (
-        operation.repository_root
-        / ".viper/publications"
-        / operation.operation_id
-        / "operation.json"
-    )
-    if path.absolute() != expected or path.is_symlink():
-        raise PublicationError("publication record belongs to another workspace")
+    """Read a confined workflow record and check its exact local address."""
+    selected = publication_member_path(path, "operation.json")
+    operation = Operation.model_validate(parse_yaml_bytes(selected.read_bytes()))
+    _check_operation(selected, operation)
     return operation
 
 
 def save_operation(path: Path, operation: Operation) -> None:
     """Replace the workflow record while its metadata lock is held."""
-    replace_synchronized(path, canonical_json_bytes(operation))
+    selected = publication_member_path(path, "operation.json", write=True)
+    _check_operation(selected, operation)
+    replace_synchronized(selected, canonical_json_bytes(operation))
+
+
+def _job_path(path: Path, *, write: bool = False) -> Path:
+    """Check one canonical job key and confine its record before I/O."""
+    if (
+        path.parent.name != "jobs"
+        or path.suffix != ".json"
+        or re.fullmatch(r"[0-9a-f]{64}", path.stem) is None
+    ):
+        raise PublicationError("queued snapshot key has an invalid address")
+    return publication_member_path(
+        path.parent.parent / "operation.json", f"jobs/{path.name}", write=write
+    )
+
+
+def _check_job(path: Path, job: PublicationJob) -> None:
+    """Bind one job record to its exact original snapshot key."""
+    if document_digest(job.inventory.source) != path.stem:
+        raise PublicationError("queued snapshot key differs from its inventory")
 
 
 def load_job(path: Path) -> PublicationJob:
-    """Read the exact inventory and progress of one queued snapshot."""
-    return PublicationJob.model_validate(parse_yaml_bytes(path.read_bytes()))
+    """Read a confined job and verify the inventory's exact source key."""
+    selected = _job_path(path)
+    job = PublicationJob.model_validate(parse_yaml_bytes(selected.read_bytes()))
+    _check_job(selected, job)
+    return job
 
 
 def save_job(path: Path, job: PublicationJob) -> None:
     """Atomically persist a snapshot's current publication progress."""
-    replace_synchronized(path, canonical_json_bytes(job))
+    selected = _job_path(path, write=True)
+    _check_job(selected, job)
+    replace_synchronized(selected, canonical_json_bytes(job))
 
 
 def source_pin(operation: Operation, key: str) -> str:
@@ -172,7 +246,10 @@ def start_publication_worker(root: Path) -> None:
     directory = resolve_path(root, ".viper/publications", operation="write")
     directory.mkdir(parents=True, exist_ok=True)
     try:
-        with (directory / "worker.log").open("ab") as log:
+        log_path = resolve_path(
+            root, ".viper/publications/worker.log", operation="write"
+        )
+        with log_path.open("ab") as log:
             environment = dict(os.environ)
             source_root = str(Path(__file__).resolve().parent.parent)
             environment["PYTHONPATH"] = os.pathsep.join(
@@ -195,7 +272,9 @@ def start_publication_worker(root: Path) -> None:
                 start_new_session=True,
             )
     except OSError as error:
-        with (directory / "worker.log").open("a", encoding="utf-8") as log:
+        with resolve_path(
+            root, ".viper/publications/worker.log", operation="write"
+        ).open("a", encoding="utf-8") as log:
             log.write(f"worker launch failed; requests remain pending: {error}\n")
 
 
@@ -233,7 +312,9 @@ class PublicationSession:
         self._readers: dict[tuple[Path, str], WorkflowReaders] = {}
         self._used: dict[str, ResolvedFileRef] = {}
         self._locations: dict[str, Location] = {}
-        self.enrolled_runs: dict[RunResultRef, tuple[StageResultSnapshotRef, ...]] = {}
+        self.enrolled_runs: dict[
+            tuple[RunResultRef, VerificationPolicy], tuple[StageResultSnapshotRef, ...]
+        ] = {}
         try:
             write_synchronized(
                 self.operation_path,
@@ -306,7 +387,9 @@ class PublicationSession:
                     self._remember(reference, location)
             if not self.targets:
                 return
-            path = self.operation_path.parent / "jobs" / f"{key}.json"
+            path = _job_path(
+                self.operation_path.parent / "jobs" / f"{key}.json", write=True
+            )
             with operation_lock(self.operation_path):
                 operation = load_operation(self.operation_path)
                 if key not in operation.jobs:
@@ -399,7 +482,9 @@ class PublicationSession:
                     )
                     if not self.targets:
                         write_synchronized(
-                            self.operation_path.with_name("receipt.json"),
+                            publication_member_path(
+                                self.operation_path, "receipt.json", write=True
+                            ),
                             canonical_json_bytes(build_receipt(operation, ())),
                         )
                         operation = operation.model_copy(
@@ -472,31 +557,35 @@ def session_scope(
                         pass
 
 
-def _status(path: Path) -> dict[str, Any]:
-    """Report observed data and final receipt publication states."""
-    operation = load_operation(path)
-    if operation.publication_complete:
-        return {
-            "operation_path": path,
-            "status": "complete",
-            "completed": len(operation.jobs),
-            "total": len(operation.jobs),
-            "error": None,
-        }
-    jobs = tuple(
+def _jobs(path: Path, operation: Operation) -> tuple[PublicationJob, ...]:
+    """Read the validated set of jobs owned by one operation."""
+    return tuple(
         load_job(path.parent / "jobs" / f"{key}.json") for key in operation.jobs
     )
+
+
+def _status(
+    path: Path, operation: Operation, jobs: tuple[PublicationJob, ...]
+) -> PublicationStatus:
+    """Project the observed operation and job states once."""
+    if operation.publication_complete and any(job.status != "complete" for job in jobs):
+        raise PublicationError("completed publication contains unfinished jobs")
     errors = [job.error for job in jobs if job.status == "failed"]
     if operation.final_attempts >= 3:
         errors.append(operation.error)
-    status = "failed" if errors else "pending"
-    return {
-        "operation_path": path,
-        "status": status,
-        "completed": sum(job.status == "complete" for job in jobs),
-        "total": len(jobs),
-        "error": next((error for error in errors if error), None),
-    }
+    return PublicationStatus(
+        operation_path=path,
+        status="complete"
+        if operation.publication_complete
+        else "failed"
+        if errors
+        else "pending",
+        completed=sum(job.status == "complete" for job in jobs),
+        total=len(jobs),
+        error=None
+        if operation.publication_complete
+        else next((error for error in errors if error), None),
+    )
 
 
 def _wake_if_idle(operation: Operation) -> None:
@@ -522,17 +611,17 @@ def read_publication_status(
     *,
     wait: bool = False,
     timeout_seconds: float | None = None,
-) -> dict[str, Any]:
+) -> PublicationStatus:
     """Return publication status; waiting is always an explicit caller choice."""
     path = path.absolute()
     deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
-    operation = load_operation(path)
-    if wait and not operation.closed:
-        raise PublicationError("workflow is still open; observe a snapshot instead")
     next_probe = 0.0
     while True:
-        result = _status(path)
-        if not wait or result["status"] != "pending":
+        operation = load_operation(path)
+        if wait and not operation.closed:
+            raise PublicationError("workflow is still open; observe a snapshot instead")
+        result = _status(path, operation, _jobs(path, operation))
+        if not wait or result.status != "pending":
             return result
         if time.monotonic() >= next_probe:
             _wake_if_idle(operation)
@@ -692,7 +781,7 @@ def read_publication_receipt(path: Path) -> PublicationReceipt:
     operation = load_operation(path)
     if not operation.publication_complete:
         raise PublicationError("publication has not completed")
-    raw = path.with_name("receipt.json").read_bytes()
+    raw = publication_member_path(path, "receipt.json").read_bytes()
     receipt = PublicationReceipt.model_validate(parse_yaml_bytes(raw))
     if (
         receipt.operation_id != operation.operation_id
@@ -708,7 +797,6 @@ def read_publication_receipt(path: Path) -> PublicationReceipt:
         if (
             job.status != "complete"
             or len(job.copies) != len(operation.targets)
-            or document_digest(job.inventory.source) != key
             or any(
                 copy.source != job.inventory.source
                 or copy.source_files != job.inventory.source_files
@@ -750,29 +838,34 @@ def read_publication_receipt(path: Path) -> PublicationReceipt:
     return receipt
 
 
-def retry_publication(path: Path) -> None:
-    """Retry failed publication from saved workflow evidence."""
+def retry_publication(path: Path) -> PublicationStatus:
+    """Reset only eligible failed work under the operation lock, then wake."""
+    path = path.absolute()
+    # Validate the durable record before creating its lock.
+    load_operation(path)
     with operation_lock(path):
         operation = load_operation(path)
-        for key in operation.jobs:
-            job_path = path.parent / "jobs" / f"{key}.json"
-            job = load_job(job_path)
+        jobs = _jobs(path, operation)
+        if _status(path, operation, jobs).status != "failed":
+            raise PublicationRetryError("retry requires failed publication work")
+        updated = []
+        for key, job in zip(operation.jobs, jobs, strict=True):
             if job.status == "failed":
-                save_job(
-                    job_path,
-                    job.model_copy(
-                        update={
-                            "status": "pending",
-                            "attempts": 0,
-                            "ready_at": 0.0,
-                            "error": None,
-                        }
-                    ),
+                job = job.model_copy(
+                    update={
+                        "status": "pending",
+                        "attempts": 0,
+                        "ready_at": 0.0,
+                        "error": None,
+                    }
                 )
-        save_operation(
-            path,
-            operation.model_copy(
+                save_job(path.parent / "jobs" / f"{key}.json", job)
+            updated.append(job)
+        if operation.final_attempts >= 3:
+            operation = operation.model_copy(
                 update={"final_attempts": 0, "final_ready_at": 0.0, "error": None}
-            ),
-        )
+            )
+            save_operation(path, operation)
+        result = _status(path, operation, tuple(updated))
     start_publication_worker(operation.repository_root)
+    return result

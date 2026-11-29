@@ -25,8 +25,13 @@ metrics that need settings or saved files. For example, the
 the saved prediction bytes through `context.artifacts["predictions"]`.
 
 For a metric recorded during a stage, `context.inputs` contains the stage's
-immutable inputs and `context.artifacts` provides read-only views of current output values. For a recomputed
-metric, these mappings contain the files selected by `MetricDependency`.
+immutable inputs and `context.artifacts` provides read-only views of current output values.
+Selecting a live output binds its current bytes; opening a selected file checks
+that identity again. Select the output again after rewriting it. This check
+detects changes before opening. Cooperative stage code must keep the bytes
+stable throughout the read.
+For a recomputed metric, these mappings contain the files selected by
+`MetricDependency`.
 Each name selects a read-only `FileObject` or a mapping of bundle-relative names
 to file objects. VIPER binds the original producing references automatically.
 Independent metric receipts retain those exact references, while the storage

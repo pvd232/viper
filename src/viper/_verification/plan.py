@@ -30,6 +30,7 @@ from ..metrics import is_recomputed_metric
 from ..outputs import OutputSpec
 from ..references import (
     GitFileRef,
+    ResolvedArtifactPointerRef,
     RunPlanRef,
     StorageModel,
     storage_file,
@@ -577,7 +578,7 @@ def verify_run_plan_relationships(
     dataset_input = eval.inputs[keys.Eval.TEST]
     if not isinstance(dataset_input, StoredInputRef):
         raise VerificationError("benchmark eval dataset must be stored")
-    if not pointer_location_matches(dataset_input.pointer, benchmark.test.stored_at):
+    if not _benchmark_pointer_matches(dataset_input, benchmark.test):
         raise VerificationError(
             "eval dataset does not match the benchmark specification"
         )
@@ -590,7 +591,7 @@ def verify_run_plan_relationships(
         split_input = eval.inputs[split_name]
         if not isinstance(split_input, StoredInputRef):
             raise VerificationError(f"benchmark split {split_name!r} must be stored")
-        if not pointer_location_matches(split_input.pointer, pointer.stored_at):
+        if not _benchmark_pointer_matches(split_input, pointer):
             raise VerificationError(
                 f"eval split {split_name!r} does not match the benchmark"
             )
@@ -604,6 +605,15 @@ def verify_run_plan_relationships(
             raise VerificationError(
                 f"benchmark metric {metric_id!r} must select a recomputed eval metric"
             )
+
+
+def _benchmark_pointer_matches(
+    declared: StoredInputRef, expected: ResolvedArtifactPointerRef
+) -> bool:
+    """Check exact resolved pointer identity or the pinned legacy address."""
+    if isinstance(declared.pointer, ResolvedArtifactPointerRef):
+        return declared.pointer == expected
+    return pointer_location_matches(declared.pointer, expected.stored_at)
 
 
 def verify_config_type_references(

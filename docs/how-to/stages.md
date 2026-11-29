@@ -366,12 +366,13 @@ result is indexed. Existing specifications that record `reuse="never"` retain
 that policy. After saving a successful verified run, VIPER automatically
 adds its stages to the workspace catalog and retains earlier entries.
 A later run discovers an identical stage through that automatic registration.
-The v4 bound-computation digest identifies the scientific binding independently
+The v5 bound-computation digest identifies the scientific binding independently
 of the stage name and storage address. The catalog also requires a matching
 stage name for reuse so measurement ownership remains explicit. A single-file
 input contributes its byte count and SHA-256; a bundle contributes its exact
-relative member names and content identities. Earlier reuse keys require their
-producing release.
+relative member names and content identities. Workspace config source bytes
+also contribute to reuse identity, including helpers in the config module.
+Earlier reuse keys require their producing version.
 Runs completed before automatic registration, imported runs, and a deleted
 catalog still need [a catalog refresh](catalog-knowledge-mcp.md#build-the-local-catalog).
 

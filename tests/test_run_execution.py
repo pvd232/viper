@@ -92,10 +92,10 @@ from viper.evidence import (
     catalog_reuse_candidates,
     verified_input_identity,
 )
-from viper.execution import _attempt, _batch
+from viper.execution import _attempt, _batch, _metric
 from viper.execution import retry as execute_retry
 from viper.execution import run as execute_run
-from viper.execution._attempt import _verification_policy, execute_attempt
+from viper.execution._attempt import execute_attempt
 from viper.execution._materialization import (
     capture_external_input,
     resolve_inputs,
@@ -120,7 +120,7 @@ from viper.execution._stage import (
     _resolve_artifact,
     execute_stage_process,
 )
-from viper.execution.errors import RunError, RunPromotionError
+from viper.execution.errors import RunAdmissionError, RunError, RunPromotionError
 from viper.execution.results import RunExecutionResult
 from viper.experiments import (
     ExperimentSpec,
@@ -216,6 +216,7 @@ from viper.workspace import (
     AttemptWorkspace,
     captured_input_path,
     captured_input_snapshot_path,
+    workspace_policy,
 )
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -330,7 +331,9 @@ def test_trusted_source_repositories_extend_only_the_current_source() -> None:
     """Trust the run source and caller-approved prior-run source only."""
     current = "https://example.com/current.git"
     approved = "https://example.com/approved.git"
-    policy = _verification_policy(current, frozenset({approved}))
+    policy = workspace_policy(
+        GitSource(repository=current, commit="a" * 40), frozenset({approved})
+    )
 
     assert policy.permits_source(current)
     assert policy.permits_source(approved)
@@ -856,10 +859,20 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     )
     orphan_journal = DurableJournal(orphan.control / "journal.jsonl")
     orphan_started = datetime.now(UTC)
+    orphan_plan = RunPlanRef(
+        sha256=frozen.reference.sha256,
+        bytes=frozen.reference.bytes,
+        stored_at=GitFileRef(
+            repository=REPOSITORY,
+            commit=run_git(root, "rev-parse", "HEAD"),
+            path=frozen.reference.stored_at.path,
+        ),
+    )
     orphan_journal.append(
         "allocated",
         "attempt allocated",
         recorded_at=orphan_started,
+        details={"purpose": "run", "plan": orphan_plan.model_dump(mode="json")},
     )
     orphan_journal.append(
         "preflighting",
@@ -887,8 +900,11 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
         fail_first_train,
     )
 
-    with pytest.raises(RunError, match="attempt 2 failed"):
+    with pytest.raises(RunAdmissionError) as admission:
         execute_run(frozen.files[-1], repository_root=root)
+    assert admission.value.reason == "history_exists"
+    with pytest.raises(RunError, match="attempt 2 failed"):
+        execute_retry(root, frozen.files[-1])
 
     failed_run = RunResult.model_validate(
         parse_yaml_bytes((root / RUN_ROOT / "resolved.yaml").read_bytes())
@@ -1803,7 +1819,15 @@ def test_run_many_retains_one_result_per_plan(
 ) -> None:
     """Bound active runs and preserve success, failure, and skip positions."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
-    monkeypatch.setattr(_batch, "enroll_plan_inputs", lambda *args: None)
+    trusted = frozenset({"https://example.com/approved"})
+
+    def admit(root, spec, *, stages, trusted_source_repositories):
+        assert trusted_source_repositories == trusted
+        assert stages == {}
+
+    monkeypatch.setattr(_batch, "enroll_plan_inputs", admit)
+    plan = RunPlanRef.model_construct()
+    monkeypatch.setattr(_batch, "_check_batch_plan", lambda *args: (plan, {}))
     paths = tuple(tmp_path / f"{name}.yaml" for name in ("first", "second", "third"))
     run_ids = (
         "01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -1829,6 +1853,8 @@ def test_run_many_retains_one_result_per_plan(
 
     def execute(root: Path, path: Path, **kwargs) -> RunExecutionResult:
         nonlocal active, maximum
+        assert kwargs["plan"] is plan
+        assert kwargs["trusted_source_repositories"] == trusted
         with lock:
             active += 1
             maximum = max(maximum, active)
@@ -1844,7 +1870,9 @@ def test_run_many_retains_one_result_per_plan(
 
     monkeypatch.setattr(_batch, "execute_run", execute)
 
-    continued = _batch.run_many(tmp_path, paths, max_concurrency=2)
+    continued = _batch.run_many(
+        tmp_path, paths, max_concurrency=2, trusted_source_repositories=trusted
+    )
     assert maximum == 2
     assert tuple(item.status for item in continued.runs) == (
         "succeeded",
@@ -1858,6 +1886,7 @@ def test_run_many_retains_one_result_per_plan(
         paths,
         max_concurrency=1,
         stop_on_failure=True,
+        trusted_source_repositories=trusted,
     )
     assert tuple(item.status for item in stopped.runs) == (
         "succeeded",
@@ -1898,7 +1927,11 @@ def test_run_many_retains_one_result_per_plan(
     monkeypatch.setattr(_batch, "wait", wait_with_release)
     monkeypatch.setattr(_batch, "execute_run", execute_with_pending_run)
     concurrent_stop = _batch.run_many(
-        tmp_path, paths, max_concurrency=2, stop_on_failure=True
+        tmp_path,
+        paths,
+        max_concurrency=2,
+        stop_on_failure=True,
+        trusted_source_repositories=trusted,
     )
     assert tuple(item.status for item in concurrent_stop.runs) == (
         "succeeded",
@@ -2225,9 +2258,11 @@ def test_cloud_snapshot_uses_declared_paths_after_context_path_parity(
     )
 
 
+@pytest.mark.parametrize("interrupt_metric", [False, True])
 def test_cloud_recomputed_metric_reads_immutable_artifact(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    interrupt_metric: bool,
 ) -> None:
     """Give independent metrics the immutable output value."""
     root = tmp_path / "project"
@@ -2359,7 +2394,40 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
     run_git(root, "add", "experiments/metric_paths")
     run_git(root, "commit", "--quiet", "-m", "plan")
 
-    execute_run(frozen.files[-1], repository_root=root)
+    if interrupt_metric:
+        invoke = _metric.execute_metric_process
+
+        def interrupted(*args, **kwargs):
+            if kwargs["purpose"] == "verification":
+                raise _metric.MetricExecutionError("injected verification interruption")
+            return invoke(*args, **kwargs)
+
+        with monkeypatch.context() as context:
+            context.setattr(_metric, "execute_metric_process", interrupted)
+            with pytest.raises(RunError) as caught:
+                execute_run(frozen.files[-1], repository_root=root)
+        failed = caught.value.result
+        assert failed is not None
+        assert failed.latest_attempt.measurement_files
+        assert not failed.latest_attempt.metric_verification_files
+        policy = VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY}))
+        verify_run_result(
+            failed.record,
+            policy=policy,
+            fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+        )
+        result = execute_retry(root, frozen.files[-1])
+        verified = verify_run_result(
+            result.record,
+            policy=policy,
+            fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+        )
+        resolved = verified.resolved_stages["train"]
+        assert isinstance(resolved, ComputationResult)
+        assert resolved.completion.kind == "executed"
+        assert result.latest_attempt.metric_verification_files
+    else:
+        execute_run(frozen.files[-1], repository_root=root)
 
     assert (root / "metric_model_artifact_sha256.txt").read_text(
         encoding="utf-8"
@@ -2551,7 +2619,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify that v4 bound identity survives a promoted pointer document."""
+    """Verify that v5 bound identity survives a promoted pointer document."""
     producer_root = tmp_path / "producer"
     producer_plan = _freeze_retry_plan(producer_root)
     with pytest.raises(RunError):
@@ -2603,7 +2671,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     )
     old_key = local.reuse["prepare"].key
     new_key = verified.reuse["prepare"].key
-    assert old_key.schema_version == 4
+    assert old_key.schema_version == 5
     assert old_key == new_key
     assert (root / "build_calls.txt").read_bytes() == calls_before == b"1\n"
     assert (
@@ -2781,6 +2849,11 @@ def test_post_stage_metric_failure_preserves_successful_process_logs(
     assert result.completed_stage_ids == ("prepare",)
     assert result.failed_stage_id == "prepare"
     assert result._run_id is None
+    journal = DurableJournal(result.journal_path).read()
+    assert journal[0].details["plan"] == frozen.reference.model_dump(mode="json")
+    assert journal[0].details["purpose"] == "run"
+    assert journal[-1].details["phase"] == "post_stage_metrics"
+    assert journal[-1].details["stage_id"] == "prepare"
     store = LocalArtifactStore(root)
     stdout = next(
         item
@@ -2833,6 +2906,7 @@ def test_attempt_preflight_reuses_execution_fetcher(
 
     def record_preflight(*args: object, **kwargs: object) -> object:
         captured["fetcher"] = kwargs["fetcher"]
+        captured["plan"] = kwargs["plan"]
         captured["trusted"] = kwargs["trusted_source_repositories"]
         return report
 
@@ -2847,7 +2921,54 @@ def test_attempt_preflight_reuses_execution_fetcher(
         )
 
     assert type(captured["fetcher"]) is RunFetcher
+    assert captured["plan"] == frozen.reference
     assert captured["trusted"] == frozenset({"https://example.com/trusted"})
+
+
+@pytest.mark.parametrize("alteration", ("hash", "count", "stage", "origin"))
+def test_invalid_frozen_admission_never_enrolls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alteration: str
+) -> None:
+    """Reject altered exact identities and foreign origin before enrollment."""
+    root = tmp_path / "project"
+    frozen = _freeze_retry_plan(root)
+    reference = frozen.reference
+    if alteration == "hash":
+        reference = reference.model_copy(update={"sha256": "0" * 64})
+    elif alteration == "count":
+        reference = reference.model_copy(update={"bytes": reference.bytes + 1})
+    elif alteration == "stage":
+        stage_path = root / frozen.run.stages[0].spec
+        stage_path.write_bytes(stage_path.read_bytes() + b"\n")
+    else:
+        run_git(root, "remote", "set-url", "origin", "https://example.com/foreign.git")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid admission reached enrollment or execution")
+
+    monkeypatch.setattr("viper.execution._attempt.enroll_plan_inputs", forbidden)
+    monkeypatch.setattr("viper.execution._attempt.execute_stage_process", forbidden)
+    with pytest.raises(RunAdmissionError) as rejected:
+        execute_attempt(root, frozen.files[-1], plan=reference)
+    assert rejected.value.reason == "invalid_plan"
+    assert not tuple((root / ".viper/workspaces" / frozen.run.run_id).glob("attempt-*"))
+
+
+def test_batch_pins_committed_plan_before_head_changes(tmp_path: Path) -> None:
+    """Pin a Git plan at selection and refuse its replacement after a new commit."""
+    root = tmp_path / "project"
+    frozen = _freeze_retry_plan(root)
+    path = frozen.files[-1]
+    pinned, stages = _batch._check_batch_plan(root, path, frozen.run, None)
+    assert isinstance(pinned.stored_at, GitFileRef)
+    assert pinned.stored_at.commit == run_git(root, "rev-parse", "HEAD")
+    assert set(stages) == {stage.stage_id for stage in frozen.run.stages}
+    path.write_bytes(path.read_bytes() + b"\n")
+    run_git(root, "add", str(path.relative_to(root)))
+    run_git(root, "commit", "-m", "replacement plan bytes")
+    with pytest.raises(RunAdmissionError) as rejected:
+        execute_attempt(root, path, plan=pinned)
+    assert rejected.value.reason == "invalid_plan"
 
 
 def test_retry_unstarted_plan_preserves_attempt_history(tmp_path: Path) -> None:
@@ -2891,6 +3012,7 @@ def test_retry_reuses_completed_stage_from_failed_attempt(tmp_path: Path) -> Non
 
     assert isinstance(completion, ReusedStageCompletion)
     assert verified.reuse["prepare"].source_attempt == failed.record.attempts[-1]
+    assert result.record.attempts[:-1] == failed.record.attempts
     candidates = catalog_reuse_candidates(result.reference, verified)
     recovered_candidate = next(
         item for item in candidates if item.key.stage_id == "prepare"
@@ -2919,18 +3041,17 @@ def test_retry_rejects_tampered_prior_attempt_evidence(tmp_path: Path) -> None:
     artifact = store.resolve(resolve_snapshot_file_ref(snapshot, member))
     artifact.write_bytes(b"tampered")
 
-    with pytest.raises(RunError) as retried:
+    head = failed.path.read_bytes()
+    with pytest.raises(RunAdmissionError) as retried:
         execute_retry(root, frozen.files[-1])
 
-    result = retried.value.result
-    assert result is not None
-    assert result.status == "failed"
-    assert result.latest_attempt.failure is not None
-    assert result.latest_attempt.failure.code == "verification_failed"
-    assert (root / "build_calls.txt").read_text(encoding="utf-8") == "1\n1\n"
+    assert retried.value.reason == "corrupt_history"
+    assert retried.value.result is None
+    assert failed.path.read_bytes() == head
+    assert (root / "build_calls.txt").read_text(encoding="utf-8") == "1\n"
     with pytest.raises(VerificationError, match="SHA-256 mismatch"):
         verify_run_result(
-            result.record,
+            failed.record,
             policy=VerificationPolicy(
                 trusted_source_repositories=frozenset({REPOSITORY})
             ),
@@ -2952,13 +3073,14 @@ def test_retry_setup_failure_releases_run_lock(tmp_path: Path) -> None:
     stored_attempt.write_bytes(stored_attempt.read_bytes() + b"\n")
 
     for _ in range(2):
-        with pytest.raises(VerificationError, match="attempt.identity"):
+        with pytest.raises(RunAdmissionError, match="attempt.identity") as rejected:
             execute_attempt(
                 root,
                 frozen.files[-1],
                 plan=frozen.reference,
                 retry=True,
             )
+        assert rejected.value.reason == "corrupt_history"
 
 
 def test_retry_reuses_completed_stage_across_repeated_failures(tmp_path: Path) -> None:
@@ -3027,6 +3149,132 @@ def test_retry_finds_completed_stage_before_empty_failed_retry(
     assert verified.reuse["prepare"].source_attempt == result.record.attempts[0]
     assert (root / "build_calls.txt").read_text(encoding="utf-8") == "1\n"
     assert (root / "embed_calls.txt").read_text(encoding="utf-8") == "1\n1\n"
+
+
+def test_workspace_config_helper_change_invalidates_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Execute both revisions when config behavior changes outside its class body."""
+    root = tmp_path / "project"
+    root.mkdir()
+    run_git(root, "init", "--quiet")
+    run_git(root, "config", "user.email", "viper@example.com")
+    run_git(root, "config", "user.name", "VIPER Test")
+    run_git(root, "remote", "add", "origin", REPOSITORY)
+    config_path = root / "config_values.py"
+    source = root / "compute.py"
+    loader_path = root / "config_test_loader.py"
+    loader_path.write_text("def load(path):\n    return path.read_bytes()\n")
+    source.write_text(
+        "from config_values import Selected\n"
+        "from viper.stages import build\n"
+        "@build(config=Selected)\n"
+        "def prepare(context):\n"
+        "    target = context.outputs['model']\n"
+        "    target.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    target.write_bytes(str(context.config.value()).encode())\n"
+    )
+    (root / "environment.yml").write_text("name: viper-test\n")
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    monkeypatch.syspath_prepend(str(root))
+    policy = VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY}))
+    fetcher = RunFetcher(root, LocalArtifactStore(root), REPOSITORY)
+    applications = []
+    keys = []
+    for value in (2, 19):
+        config_path.write_text(
+            "from viper.config import BuildConfig\n"
+            f"def helper(): return {value}\n"
+            "class Selected(BuildConfig):\n"
+            "    count: int = 3\n"
+            "    def value(self): return helper() * self.count\n"
+        )
+        run_git(
+            root,
+            "add",
+            "config_values.py",
+            "compute.py",
+            "config_test_loader.py",
+            "environment.yml",
+            "viper.toml",
+        )
+        run_git(root, "commit", "--quiet", "-m", f"helper {value}")
+        commit = run_git(root, "rev-parse", "HEAD")
+        for name, path in (
+            ("config_values", config_path),
+            ("compute", source),
+            ("config_test_loader", loader_path),
+        ):
+            spec = importlib.util.spec_from_file_location(name, path)
+            assert spec is not None and spec.loader is not None
+            module = importlib.util.module_from_spec(spec)
+            monkeypatch.setitem(sys.modules, name, module)
+            spec.loader.exec_module(module)
+        module = sys.modules["compute"]
+        prepared = stage(
+            module.prepare,
+            outputs=StageOutputs[OutputDraft].model_validate(
+                {
+                    "model": output(
+                        path="model.bin",
+                        loader=sys.modules["config_test_loader"].load,
+                        data_role="training",
+                    )
+                }
+            ),
+        )
+        authored = experiment(
+            experiment_id="config_behavior",
+            variants={
+                "baseline": variant(
+                    levels={},
+                    stages={"prepare": prepared},
+                    estimator=prepared.outputs["model"],
+                )
+            },
+            replicates={"r1": replicate("r1", seed=7)},
+        )
+        source_ref = GitSource.model_validate(
+            {"repository": REPOSITORY, "commit": commit}
+        )
+        frozen = freeze_run_plan(
+            root,
+            plan(
+                experiment=authored,
+                variant="baseline",
+                replicate="r1",
+                source=source_ref,
+                env=LocalEnvSpec(
+                    lockfile=GitFileRef(
+                        repository=source_ref.repository,
+                        commit=commit,
+                        path="environment.yml",
+                    ),
+                    python_env=python_environment(),
+                ),
+                reproducibility=reproducibility(),
+            ),
+        )
+        result = execute_attempt(root, frozen.files[-1], plan=frozen.reference)
+        assert isinstance(result, RunExecutionResult)
+        verified = verify_run_result(result.record, policy=policy, fetcher=fetcher)
+        assert verified.reuse == {}
+        assert len(verified.attempts[-1].invocations) == 1
+        application = verified.plan.stages["prepare"]
+        assert isinstance(application, ComputationApplication)
+        applications.append(application)
+        resolved = verified.resolved_stages["prepare"].artifacts["model"]
+        assert isinstance(resolved, ResolvedSingleFileArtifact)
+        assert (
+            resolved.file.sha256 == hashlib.sha256(str(value * 3).encode()).hexdigest()
+        )
+        keys.append(catalog_reuse_candidates(result.reference, verified)[0].key)
+    first, second = applications
+    assert first.implementation == second.implementation
+    assert first.config_type.definition_sha256 == second.config_type.definition_sha256
+    assert first.config_type.schema_sha256 == second.config_type.schema_sha256
+    assert first.config_type.sha256 != second.config_type.sha256
+    assert keys[0] != keys[1]
 
 
 @pytest.mark.parametrize(
@@ -3195,7 +3443,7 @@ def test_verified_reuse_skips_stage_process(
         fetcher=fetcher,
     )
     assert all(
-        candidate.key.schema_version == 4
+        candidate.key.schema_version == 5
         for candidate in catalog_reuse_candidates(first.reference, first_verified)
     )
     if scenario == "manual":
@@ -3252,7 +3500,7 @@ def test_verified_reuse_skips_stage_process(
         assert (root / "worker_calls.txt").read_text(encoding="utf-8") == "1\n"
         assert tuple(second_verified.reuse) == ("train",)
         assert second_verified.reuse["train"].source_run == first.reference
-        assert second_verified.reuse["train"].key.schema_version == 4
+        assert second_verified.reuse["train"].key.schema_version == 5
     else:
         assert not isinstance(completion, ReusedStageCompletion)
         assert len(second_verified.attempts[-1].invocations) == 1

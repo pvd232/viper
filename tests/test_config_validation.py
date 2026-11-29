@@ -21,7 +21,7 @@ from viper.inputs import StoredInputRef
 from viper.keys import Train as TrainKeys
 from viper.metrics import MetricObjectiveSpec
 from viper.outputs import OutputSpec
-from viper.references import ArtifactPointerRef
+from viper.references import ArtifactPointerRef, FileIdentity
 from viper.serialization import serialize_document
 from viper.stages import (
     TrainApplication,
@@ -282,7 +282,11 @@ def test_stage_config_validation_runs_in_a_worker(tmp_path: Path) -> None:
     stage_path.parent.mkdir(parents=True)
     stage_path.write_bytes(serialize_document(stage))
 
-    validated = validate_stage_config(tmp_path, stage_path)
+    validated = validate_stage_config(
+        tmp_path,
+        stage_path,
+        stage_identity=FileIdentity.from_bytes(stage_path.read_bytes()),
+    )
 
     assert validated["epochs"] == 2
     assert validated["learning_rate"] == 0.1
@@ -296,4 +300,8 @@ def test_stage_config_validation_runs_in_a_worker(tmp_path: Path) -> None:
     )
     stage_path.write_bytes(serialize_document(invalid_stage))
     with pytest.raises(ConfigValidationError, match="worker failed"):
-        validate_stage_config(tmp_path, stage_path)
+        validate_stage_config(
+            tmp_path,
+            stage_path,
+            stage_identity=FileIdentity.from_bytes(stage_path.read_bytes()),
+        )

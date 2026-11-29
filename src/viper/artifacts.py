@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
@@ -66,6 +67,20 @@ class ResolvedBundleMember(ProtocolModel):
     file: SnapshotFileRef
 
 
+def validate_member_paths(paths: tuple[RelPath, ...]) -> None:
+    """Require unique, canonically ordered, disjoint file paths."""
+    if len(set(paths)) != len(paths):
+        raise ValueError("bundle member paths must be unique")
+    if paths != tuple(sorted(paths)):
+        raise ValueError("bundle members must use canonical path order")
+    if any(
+        repo_file_paths_overlap(left, right)
+        for index, left in enumerate(paths)
+        for right in paths[index + 1 :]
+    ):
+        raise ValueError("bundle member paths must not overlap")
+
+
 class ResolvedBundleArtifact(ProtocolModel):
     """Record every exact file representing one bundle artifact."""
 
@@ -81,17 +96,7 @@ class ResolvedBundleArtifact(ProtocolModel):
     @model_validator(mode="after")
     def validate_member_paths(self) -> ResolvedBundleArtifact:
         """Require unique, ordered, and nonoverlapping bundle member paths."""
-        relative_paths = tuple(member.relative_path for member in self.members)
-        if len(set(relative_paths)) != len(relative_paths):
-            raise ValueError("bundle member paths must be unique")
-        if relative_paths != tuple(sorted(relative_paths)):
-            raise ValueError("bundle members must use canonical path order")
-
-        for index, relative_path in enumerate(relative_paths):
-            for prior_path in relative_paths[:index]:
-                if repo_file_paths_overlap(relative_path, prior_path):
-                    raise ValueError("bundle member paths must not overlap")
-
+        validate_member_paths(tuple(member.relative_path for member in self.members))
         return self
 
 
@@ -137,9 +142,23 @@ class FileObject:
         return self.read_bytes().decode(encoding)
 
 
+def stream_file_identity(stream: BinaryIO) -> FileIdentity:
+    """Hash an open file in bounded chunks and rewind it for reading."""
+    digest = hashlib.sha256()
+    size = 0
+    stream.seek(0)
+    while chunk := stream.read(1024 * 1024):
+        digest.update(chunk)
+        size += len(chunk)
+    stream.seek(0)
+    return FileIdentity(sha256=digest.hexdigest(), bytes=size)
+
+
 @contextmanager
-def open_file(path: Path) -> Iterator[BinaryIO]:
-    """Open a checked local file as a read-only descriptor stream."""
+def open_file(
+    path: Path, *, expected: FileIdentity | None = None
+) -> Iterator[BinaryIO]:
+    """Open read-only bytes and check mutable content when an identity is supplied."""
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         stream = os.fdopen(descriptor, "rb")
@@ -147,6 +166,8 @@ def open_file(path: Path) -> Iterator[BinaryIO]:
         os.close(descriptor)
         raise
     with stream:
+        if expected is not None and stream_file_identity(stream) != expected:
+            raise ValueError("live output bytes differ from the selected identity")
         yield stream
 
 
