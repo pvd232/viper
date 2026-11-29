@@ -9,6 +9,9 @@ from typing import Any
 from urllib.parse import unquote
 
 import httpx
+import huggingface_hub
+import requests
+from huggingface_hub.errors import HfHubHTTPError
 
 from viper import config
 from viper._schema import DataRole
@@ -19,6 +22,7 @@ from viper.http import (
     HttpRequestSpec,
     HttpRetrievalPolicy,
 )
+from viper.huggingface import hub_http_module
 from viper.metrics import FloatComparator, MetricDependency, MetricKind, MetricSpec
 from viper.randomness import (
     LegacyNumPyRNGState,
@@ -44,6 +48,26 @@ from viper.runtime import (
 from viper.stages import StageImplementationRef
 
 DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()\n"
+
+
+def hub_http_error(
+    message: str, status: int, headers: dict[str, str] | None = None
+) -> HfHubHTTPError:
+    """Build an HTTP error using the installed Hub SDK's native response."""
+    url = "https://hub.test/commit"
+    response: Any
+    if hasattr(huggingface_hub, "set_client_factory"):
+        transport = hub_http_module()
+        response = transport.Response(
+            status, headers=headers, request=transport.Request("POST", url)
+        )
+    else:
+        response = requests.Response()
+        response.status_code = status
+        response.headers.update(headers or {})
+        response.url = url
+        response.request = requests.Request("POST", url).prepare()
+    return HfHubHTTPError(message, response=response)
 
 
 def python_environment() -> PythonEnvironmentSpec:

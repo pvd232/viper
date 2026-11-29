@@ -13,9 +13,8 @@ from typing import Any, cast
 
 import httpx
 import pytest
-from huggingface_hub.errors import HfHubHTTPError
 
-from tests.fixtures import MemoryHub
+from tests.fixtures import MemoryHub, hub_http_error
 from tests.test_storage import InMemoryViperCloudProvider
 from viper import _offload
 from viper import _subprocess as subprocess
@@ -658,18 +657,14 @@ def test_hub_quota_delay_is_queued_while_another_snapshot_publishes(
     _, api, target = hub
     commit = api.create_commit
     waits: list[float] = []
-    response = httpx.Response(
-        429,
-        headers={"Retry-After": "3600"},
-        request=httpx.Request("POST", "https://hub.test/commit"),
-    )
+    failure = hub_http_error("quota exceeded", 429, {"Retry-After": "3600"})
 
     def limited(**kwargs: Any) -> Any:
         """Reject one snapshot while allowing other ready uploads."""
         if any(
             operation.path_in_repo == "bad.bin" for operation in kwargs["operations"]
         ):
-            raise HfHubHTTPError("quota exceeded", response=response)
+            raise failure
         return commit(**kwargs)
 
     monkeypatch.setattr(api, "create_commit", limited)

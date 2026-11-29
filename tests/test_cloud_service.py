@@ -19,7 +19,7 @@ import requests
 from huggingface_hub.errors import HfHubHTTPError
 from requests.adapters import HTTPAdapter
 
-from tests.fixtures import MemoryHub
+from tests.fixtures import MemoryHub, hub_http_error
 from tests.test_storage import InMemoryViperCloudProvider
 from viper import execution
 from viper._cloud import (
@@ -151,9 +151,7 @@ def test_hub_commit_waits_after_rate_limit(
     )
     original = api.create_commit
     headers = {} if retry_after is None else {"Retry-After": retry_after}
-    response = httpx.Response(
-        429, headers=headers, request=httpx.Request("POST", "https://hub.test/commit")
-    )
+    failure = hub_http_error("commit quota", 429, headers)
     calls = []
     waits = []
 
@@ -161,7 +159,7 @@ def test_hub_commit_waits_after_rate_limit(
         """Reject the first write before accepting the identical operations."""
         calls.append(kwargs)
         if len(calls) == 1:
-            raise HfHubHTTPError("commit quota", response=response)
+            raise failure
         return original(**kwargs)
 
     monkeypatch.setattr(api, "create_commit", limited)
@@ -193,10 +191,7 @@ def test_hub_commit_retry_is_bounded_and_only_handles_quota_rejection(
     provider = HuggingFaceProvider(
         tmp_path, "owner/copies", "dataset", api=cast(Any, api)
     )
-    response = httpx.Response(
-        status, request=httpx.Request("POST", "https://hub.test/commit")
-    )
-    commit = Mock(side_effect=HfHubHTTPError("failed", response=response))
+    commit = Mock(side_effect=hub_http_error("failed", status))
     wait = Mock()
     monkeypatch.setattr(api, "create_commit", commit)
     monkeypatch.setattr("viper.huggingface.time.sleep", wait)
