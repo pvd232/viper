@@ -9,7 +9,6 @@ from pathlib import Path
 
 from ._schema import RelPath
 from .ids import InputName, RunId, StageId
-from .inputs import StoredInputMaterialization
 
 
 class WorkspaceError(RuntimeError):
@@ -194,11 +193,8 @@ def stored_input_path(
     stage_id: StageId,
     input_name: InputName,
     declared_path: RelPath,
-    materialization: StoredInputMaterialization,
 ) -> RelPath:
     """Resolve the local path promised by one stored-input declaration."""
-    if materialization is StoredInputMaterialization.DECLARED_PATH:
-        return declared_path
     relative_path = Path(declared_path).relative_to("inputs")
     return (
         f".viper/workspaces/{run_id}/attempt-{attempt_id}/"

@@ -39,7 +39,6 @@ from ..references import (
     RunResultRef,
     SnapshotFileRef,
     StageResultRef,
-    ViperCloudFileRef,
     resolve_snapshot_file_ref,
     storage_file,
 )
@@ -294,7 +293,7 @@ def execute_attempt(
             plan_location = plan.stored_at
         plan_revision = (
             plan_location.revision
-            if isinstance(plan_location, (GcsFileRef, ViperCloudFileRef))
+            if isinstance(plan_location, GcsFileRef)
             else plan_location.commit
         )
 
@@ -550,7 +549,6 @@ def execute_attempt(
                             reproducibility=run.reproducibility,
                             metrics=metric_specs,
                             lockfile=resolved_lockfile,
-                            schema_version=2,
                         )
                         resolved_path = (
                             f"experiments/{run.experiment_id}/runs/{run.variant_id}/"

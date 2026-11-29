@@ -50,6 +50,8 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
+[0.4.0](releases/0.4.0.md) is the protocol-consolidation release candidate.
+
 [0.3.0](releases/0.3.0.md) adds background publication of original outputs, shared
 local resolution and optional automatic offload with per-artifact preferences.
 

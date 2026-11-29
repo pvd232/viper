@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
 
 from ._schema import DataRole, RelPath
 from .artifacts import ResolvedArtifact
@@ -109,9 +108,6 @@ class VerifiedRunResult:
         default_factory=dict
     )
     attempt_reuse: dict[int, dict[StageId, StageReuseReceipt]] = field(
-        default_factory=dict
-    )
-    attempt_context_versions: dict[int, dict[StageId, Literal[2, 3]]] = field(
         default_factory=dict
     )
 

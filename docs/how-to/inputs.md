@@ -197,9 +197,9 @@ Different runs and attempts therefore cannot overwrite one another's stored
 inputs. Execution passes the resulting path through `context.inputs`.
 
 Freezing saves a pointer to each selected artifact. Execution verifies the
-pointer and retrieves the artifact before invoking the consumer. Plans created
-before attempt-owned materialization retain their recorded destination so their
-execution evidence remains verifiable.
+pointer and retrieves the artifact before invoking the consumer. Every prior-run input materializes inside the consuming attempt workspace;
+its declared path remains the logical input selection. Historical shared-path
+plans are not accepted by the current protocol.
 
 A local file reference records the producer's workspace path and store directory.
 VIPER first checks whether the current workspace's registry knows that snapshot.

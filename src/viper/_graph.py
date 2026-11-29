@@ -9,7 +9,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field, SerializeAsAny, TypeAdapter
 
-from ._cloud import GcsRepository, PublicationSource, canonical_json_bytes
+from ._cloud import PublicationSource, canonical_json_bytes
 from ._git_proof import proof_member_path
 from ._offload import current_session
 from ._schema import ArtifactName, ProtocolModel
@@ -43,7 +43,6 @@ from .references import (
     StageResultRef,
     StageResultSnapshotRef,
     StorageModel,
-    ViperCloudFileRef,
     resolve_snapshot_file_ref,
 )
 from .repository import read_source
@@ -51,7 +50,7 @@ from .reuse import ResolvedStageReuseRef, StageReuseReceipt
 from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from .serialization import load_stage_spec, parse_yaml_bytes
 from .stages import StageApplicationUnion, StageResult, StageResultUnion
-from .storage import LocalArtifactStore, load_storage_settings
+from .storage import LocalArtifactStore
 from .verification import verify_pointer_producer
 
 _APPLICATION_ADAPTER = TypeAdapter(StageApplicationUnion)
@@ -256,11 +255,6 @@ class RunGraphReader:
         location = reference.stored_at
         if self.inventory is None and not isinstance(location, LocalFileRef):
             return
-        if isinstance(location, ViperCloudFileRef):
-            if not isinstance(
-                load_storage_settings(self.root).repository, GcsRepository
-            ):
-                raise self.error_type("legacy source binding is required")
         self._record_file(location, reference.bytes, reference.sha256)
         snapshot = self.snapshot_for(location)
         if self.inventory is not None:

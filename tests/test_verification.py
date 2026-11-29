@@ -152,6 +152,7 @@ from viper.verification import (
     verify_pointer_producer,
     verify_stored_input_selections,
 )
+from viper.workspace import stored_input_path
 
 GIT_COMMIT = "a" * 40
 PLAN_COMMIT = "b" * 40
@@ -575,6 +576,18 @@ def invocation_evidence(
     completed_at: datetime,
 ) -> tuple[ResolvedStageInvocationRef, bytes]:
     """Build one invocation receipt and its immutable reference."""
+    inputs = {
+        name: stored_input_path(
+            run_id=run.run_id,
+            attempt_id=1,
+            stage_id=stage_id,
+            input_name=name,
+            declared_path=path,
+        )
+        if isinstance(stage.inputs[name], StoredInputRef)
+        else path
+        for name, path in inputs.items()
+    }
     binding = StageContextBinding(
         run_id=run.run_id,
         attempt_id=1,

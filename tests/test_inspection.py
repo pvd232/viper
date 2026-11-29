@@ -70,7 +70,6 @@ from viper.runs import (
     RunResult,
 )
 from viper.serialization import (
-    document_digest,
     load_stage_spec,
     parse_yaml_bytes,
     serialize_document,
@@ -568,7 +567,7 @@ def test_reuse_identity_appears_in_inspection_surfaces(tmp_path: Path) -> None:
     reuse = {receipt.stage_id: receipt}
 
     result = lineage(verified, reuse=reuse)
-    key_sha256 = document_digest(receipt.key)
+    key_sha256 = stage_reuse_key_sha256(receipt.key)
     stage = next(node for node in result.nodes if node.node_id == "stage:download")
     source = next(node for node in result.nodes if node.kind == "source_run")
     assert stage.reuse_key_sha256 == key_sha256

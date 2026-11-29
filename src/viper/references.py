@@ -158,16 +158,6 @@ class GcsFileRef(ProtocolModel):
     path: RelPath
 
 
-class ViperCloudFileRef(ProtocolModel):
-    """A file in a provider-neutral ViperCloud revision."""
-
-    kind: Literal["viper_cloud"] = "viper_cloud"
-    owner: HumanId
-    workspace: HumanId
-    revision: SHA256
-    path: RelPath
-
-
 class GcsStageResultSnapshotRef(ProtocolModel):
     """Reference to a saved file collection in Google Cloud Storage.
 
@@ -189,43 +179,18 @@ class GcsStageResultSnapshotRef(ProtocolModel):
     )
 
 
-class ViperCloudStageResultSnapshotRef(ProtocolModel):
-    """Legacy collection reference requiring a configured GCS repository.
-
-    Configuration supplies bucket and prefix for
-    ``gs://{bucket}/{prefix}/{owner}/{workspace}/{revision}/``.
-    A ``ViperCloudFileRef`` adds ``path`` to select one member.
-    """
-
-    kind: Literal["viper_cloud"] = Field(
-        default="viper_cloud",
-        description="Select legacy cloud addressing through repository configuration.",
-    )
-    owner: HumanId = Field(description="Owner namespace beneath the configured prefix.")
-    workspace: HumanId = Field(description="Logical workspace name beneath owner.")
-    revision: SHA256 = Field(
-        description="Content-derived revision beneath owner/workspace."
-    )
-
-
 StageResultSnapshotRef = Annotated[
     GcsStageResultSnapshotRef
     | HuggingFaceStageResultSnapshotRef
-    | LocalStageResultSnapshotRef
-    | ViperCloudStageResultSnapshotRef,
+    | LocalStageResultSnapshotRef,
     Field(discriminator="kind"),
 ]
 
-CloudFileRef = GcsFileRef | HuggingFaceFileRef | ViperCloudFileRef
+CloudFileRef = GcsFileRef | HuggingFaceFileRef
 CloudStageResultSnapshotRef = (
-    GcsStageResultSnapshotRef
-    | HuggingFaceStageResultSnapshotRef
-    | ViperCloudStageResultSnapshotRef
+    GcsStageResultSnapshotRef | HuggingFaceStageResultSnapshotRef
 )
-
-StorageModel = (
-    GitFileRef | GcsFileRef | HuggingFaceFileRef | LocalFileRef | ViperCloudFileRef
-)
+StorageModel = GitFileRef | GcsFileRef | HuggingFaceFileRef | LocalFileRef
 
 StorageRef = Annotated[
     StorageModel,
@@ -369,8 +334,6 @@ __all__ = [
     "StageResultSnapshotRef",
     "StorageModel",
     "StorageRef",
-    "ViperCloudFileRef",
-    "ViperCloudStageResultSnapshotRef",
     "storage_file",
 ]
 
@@ -412,13 +375,6 @@ def resolve_snapshot_file_ref(
         stored_at = GcsFileRef(
             bucket=snapshot.bucket,
             prefix=snapshot.prefix,
-            owner=snapshot.owner,
-            workspace=snapshot.workspace,
-            revision=snapshot.revision,
-            path=file.path,
-        )
-    else:
-        stored_at = ViperCloudFileRef(
             owner=snapshot.owner,
             workspace=snapshot.workspace,
             revision=snapshot.revision,

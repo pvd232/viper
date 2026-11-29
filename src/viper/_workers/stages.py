@@ -162,7 +162,6 @@ def _planned_stage_context(
                             stage_id=reference.stage_id,
                             input_name=name,
                             declared_path=input_reference.path,
-                            materialization=input_reference.materialization,
                         )
                     )
                 elif isinstance(input_reference, ExternalInputRef):

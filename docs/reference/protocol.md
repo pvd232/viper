@@ -9,7 +9,7 @@ fields.
 | Record | Purpose |
 | --- | --- |
 | `ExperimentSpec` | Defines factors, variants, replicates, and metrics. |
-| `VariantSpec` | Selects factor levels and binds each computation stage to its configuration digest. The frozen stage specifications own the configuration values. |
+| `VariantSpec` (v3) | Selects factor levels and binds each computation stage to its configuration digest. The frozen stage specifications own the configuration values. |
 | `RunPlan` | Selects one variant and replicate, the source revision, runtime, reproducibility settings, estimator, optional benchmark, and ordered stages. |
 | `StageApplication` | Declares one stage's function, config, inputs, outputs, metrics, objective, runtime override, reuse policy, file-access mode, and input-root policy. |
 | `StageResult` | Records the artifacts of one completed stage and an immutable `application` reference to its frozen `StageApplication`. `DownloadResult` retains retrieval evidence; `ComputationResult` retains execution or reuse evidence and resolved inputs. |
@@ -78,7 +78,9 @@ resolved file reference adds the byte count and SHA-256 digest, which VIPER chec
 retrieving the file. A local storage reference identifies its producer workspace,
 store directory, content-derived revision, and path. This lets another local
 workspace retrieve the referenced bytes without confusing the producer store with its
-own. Git and Hugging Face references use repository commits. See
+own. Git and Hugging Face references use repository commits. GCS references
+include the bucket and prefix; provider-neutral legacy cloud addresses are
+rejected instead of resolving them through ambient workspace configuration. See
 [`viper.references`](../../src/viper/references.py).
 
 ## Automatic reuse discovery
@@ -92,8 +94,14 @@ catalog is missing that key.
 
 Workspace stages default to `reuse="verified"`, which permits skipping computation
 in a new run. An explicit `reuse="never"` forces computation in that run.
-Lookup uses the complete `StageReuseKey`, and the existing verifier checks the
-selected source again before publishing a reuse receipt. Stored inputs continue
+Lookup uses the complete version-2 `StageReuseKey`, and the verifier checks the
+selected source again before publishing a reuse receipt. Bound computation
+identity includes the verified lockfile, code, configuration, scientific
+inputs, requirements and metric definitions; stage, run and attempt identifiers
+are not computational arguments. The stage-scoped lookup and reuse receipt
+preserve the producing occurrence. Reused completion requires its target
+lockfile reference, which must agree with the plan and verified bytes. Version-1
+reuse keys and version-2 invocation context bindings are no longer accepted. Stored inputs continue
 to materialize verified filesystem paths. Benchmark confirmation still invokes
 stages independently.
 

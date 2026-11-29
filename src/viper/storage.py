@@ -72,8 +72,6 @@ from .references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
-    ViperCloudFileRef,
-    ViperCloudStageResultSnapshotRef,
     resolve_snapshot_file_ref,
 )
 from .repository import PathError, resolve_path
@@ -855,8 +853,6 @@ class LocalArtifactStore:
         """Create or reuse a cloud service after local lookup fails."""
         if cloud is not None:
             return cloud() if callable(cloud) else cloud
-        if isinstance(location, (ViperCloudFileRef, ViperCloudStageResultSnapshotRef)):
-            return viper_cloud(self.repository_root)
         if not isinstance(
             location,
             (

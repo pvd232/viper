@@ -17,6 +17,9 @@ parser and validation contract.
 Alpha releases use PEP 440 pre-release versions such as `0.1.0a1`. During the `0.x`
 series, each release note must identify every incompatible change.
 
+The [0.4.0 candidate notes](../releases/0.4.0.md) describe the new protocol
+and retired compatibility paths.
+
 The [0.3.0 release notes](../releases/0.3.0.md) describe background publication
 and its completion boundary. The [0.2.0 release notes](../releases/0.2.0.md)
 retain the earlier Python import and local-reference migration details.
@@ -50,9 +53,10 @@ Original archived records retain their release's schema.
 Use `viper.serialization.serialize_document()` to encode a validated record. The
 `serialize_record()` alias has been removed.
 
-Newly frozen `StoredInputRef` records set `materialization` to
-`attempt_workspace`. Records without that field use `declared_path`, which
-preserves their saved stage-invocation paths during verification.
+The 0.4.0 candidate accepts only `materialization: attempt_workspace` for
+`StoredInputRef`; omission selects that same value. `declared_path` is rejected.
+Historical plans and invocation receipts must be inspected with the release
+that produced them, not rewritten in place.
 
 The [release report](../releases/0.1.0a4.md) lists the Python API and protocol changes
 in this candidate.

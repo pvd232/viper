@@ -55,10 +55,8 @@ from viper.benchmark import (
     MetricCriterion,
     MetricCriterionResult,
 )
-from viper.config import ConfigTypeRef as CurrentConfigTypeRef
 from viper.evidence import (
     VerificationError,
-    VerifiedRunPlan,
     VerifiedRunResult,
 )
 from viper.experiments import (
@@ -81,7 +79,6 @@ from viper.inputs import (
     LocalSource,
     ResolvedExternalInputRef,
     ResolvedProducerInputRef,
-    StoredInputMaterialization,
     StoredInputRef,
     VerifiedDownloadSource,
 )
@@ -98,9 +95,7 @@ from viper.knowledge import (
     knowledge,
 )
 from viper.metrics import (
-    FloatComparator,
     Measurement,
-    MetricDependency,
     MetricExecutionReceipt,
     MetricObjectiveSpec,
     MetricSpec,
@@ -108,7 +103,7 @@ from viper.metrics import (
     ResolvedMetricDependency,
     is_recomputed_metric,
 )
-from viper.outputs import EvalOutputs, OutputSpec
+from viper.outputs import OutputSpec
 from viper.references import (
     ArtifactPointerRef,
     CallableRef,
@@ -131,8 +126,6 @@ from viper.references import (
     StageResultRef,
     StageResultSnapshotRef,
     StorageModel,
-    ViperCloudFileRef,
-    ViperCloudStageResultSnapshotRef,
     storage_file,
 )
 from viper.resume import DataLoaderConfiguration
@@ -142,8 +135,6 @@ from viper.reuse import (
     ReusedMetricEvidence,
     ReusedStageCompletion,
     ReusedStageFile,
-    ReuseFileIdentity,
-    ReuseInputIdentity,
     StageReuseKey,
     StageReuseReceipt,
     build_stage_reuse_key,
@@ -302,14 +293,6 @@ class DocumentStore:
                 "",
             )
         if isinstance(location, GcsFileRef):
-            return (
-                location.kind,
-                f"{location.owner}/{location.workspace}",
-                location.revision,
-                str(location.path),
-                "",
-            )
-        if isinstance(location, ViperCloudFileRef):
             return (
                 location.kind,
                 f"{location.owner}/{location.workspace}",
@@ -607,6 +590,18 @@ def publish_invocation(
     attempt_id: int = 1,
 ) -> ResolvedStageInvocationRef:
     """Publish one successful stage-invocation receipt."""
+    input_paths = {
+        name: stored_input_path(
+            run_id=run.run_id,
+            attempt_id=attempt_id,
+            stage_id=stage_id,
+            input_name=name,
+            declared_path=path,
+        )
+        if isinstance(stage.inputs[name], StoredInputRef)
+        else path
+        for name, path in input_paths.items()
+    }
     binding = StageContextBinding(
         run_id=run.run_id,
         attempt_id=attempt_id,
@@ -1847,10 +1842,7 @@ def copy_snapshot_files(
 
 def snapshot_revision(snapshot: StageResultSnapshotRef) -> str:
     """Return the revision field used by a snapshot's storage backend."""
-    if isinstance(
-        snapshot,
-        (GcsStageResultSnapshotRef, ViperCloudStageResultSnapshotRef),
-    ):
+    if isinstance(snapshot, GcsStageResultSnapshotRef):
         return snapshot.revision
     return snapshot.commit
 
@@ -2533,9 +2525,13 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         inputs={},
         outputs=verified_source.plan.stages["train"].outputs,
     )
+    assert isinstance(source_train, ComputationResult)
+    assert isinstance(source_train.completion, ExecutedStageCompletion)
     producer_result = ComputationResult.model_construct(
         kind="build",
-        completion=ReusedStageCompletion(receipt=reuse_reference),
+        completion=ReusedStageCompletion(
+            receipt=reuse_reference, lockfile=source_train.completion.env.lockfile
+        ),
         inputs={},
         artifacts=source_train.artifacts,
     )
@@ -3161,7 +3157,6 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
                     ),
                     path="inputs/parity/historical_predictions.npz",
                     data_role="training",
-                    materialization=StoredInputMaterialization.ATTEMPT_WORKSPACE,
                 )
             }
         }
@@ -3193,7 +3188,6 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
             stage_id="train",
             input_name="reference_predictions",
             declared_path="inputs/parity/historical_predictions.npz",
-            materialization=StoredInputMaterialization.ATTEMPT_WORKSPACE,
         )
     }
 
@@ -3847,239 +3841,30 @@ if __name__ == "__main__":
 
 def test_stage_reuse_rejects_each_severed_relationship() -> None:
     """Reject source, key, file, and metric evidence changed after reuse."""
-    artifact_file = SnapshotFileRef(
-        path="experiments/reuse/runs/source/run/artifacts/evals/score/predictions.json",
-        sha256="a" * 64,
-        bytes=1,
+    source_result, store, _ = build_complete_fixture()
+    source = verify_run_result(source_result, policy=POLICY, fetcher=store.fetch)
+    target_result = _policy_reused_evaluation(store, source_result, source)
+    target = verify_run_result(target_result, policy=POLICY, fetcher=store.fetch)
+    receipt = target.reuse["evaluate"]
+    key = receipt.key
+    source_reference = receipt.source_run
+    measurement_reference = receipt.metrics[0].measurement
+    source_inputs = tuple(
+        verified_input_identity(name, value)
+        for name, value in sorted(source.inputs["evaluate"].items())
     )
-    artifact = ResolvedSingleFileArtifact(
-        relative_path="predictions.json",
-        file=artifact_file,
-    )
-    config_type = CurrentConfigTypeRef(
-        owner="workspace",
-        path="project/config/eval.py",
-        symbol="EvalConfig",
-        sha256="b" * 64,
-        bytes=1,
-    )
-    metric = MetricSpec.model_construct(
-        schema_version=1,
-        metric_id="score",
-        implementation=CallableRef(
-            path="project/metrics/score.py",
-            symbol="compute",
-            sha256="c" * 64,
-            bytes=1,
-        ),
-        config_type=config_type,
-        config=current_config.MetricConfig(),
-        mode="stateless",
-        dependencies=(
-            MetricDependency(
-                source="artifact",
-                name="predictions",
-                data_role="eval",
-            ),
-        ),
-        comparator=FloatComparator(),
-    )
-    stage = EvaluateSpec.model_construct(
-        schema_version=1,
-        kind="eval",
-        env=None,
-        metric_ids=(metric.metric_id,),
-        outputs=EvalOutputs(
-            predictions=OutputSpec(
-                path=artifact_file.path,
-                relative_path="predictions.json",
-                loader=loader_ref("json_file"),
-                data_role="eval",
-            )
-        ),
-        implementation=stage_implementation_ref(
-            "evaluation/predict.py",
-            EVALUATE_SOURCE,
-            symbol="predict",
-        ),
-        config_type=config_type,
-        inputs={},
-        eval_id="reuse_score",
-        split_inputs=(),
-        objective=MetricObjectiveSpec(metric_id=metric.metric_id, direction="max"),
-        config=current_config.EvalConfig(),
-    )
-    env = GCEEnvironmentSpec(
-        provisioning=GCEBootImageRef(
-            project="viper-project",
-            name="viper-image",
-            id="123456789",
-        ),
-        machine_type="n2-standard-8",
-        compute=CPUComputeSpec(),
-        lockfile=git_file(MAIN_SOURCE_COMMIT, "environment.yml"),
-        python_env=python_environment(),
-    )
-    run = RunPlan.model_construct(
-        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAB",
-        experiment_id="model_eval",
-        variant_id="baseline",
-        seed=42,
-        env=env,
-        reproducibility=reproducibility(),
-    )
-    plan_reference = RunPlanRef(
-        sha256="a" * 64,
-        bytes=1,
-        stored_at=git_file(
-            MAIN_PLAN_COMMIT,
-            "experiments/model_eval/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAB/spec.yaml",
-        ),
-    )
-    application_raw = yaml_bytes(stage)
-    planned_stage = RunStageRef(
-        stage_id="evaluate",
-        spec=plan_reference.stored_at.path.removesuffix("/spec.yaml")
-        + "/stages/evaluate/spec.yaml",
-        sha256=sha256(application_raw),
-        bytes=len(application_raw),
-    )
-    run = run.model_copy(update={"stages": (planned_stage,)})
-    plan = VerifiedRunPlan(
-        run=run,
-        reference=plan_reference,
-        experiment=ExperimentSpec.model_construct(metrics=(metric,)),
-        variant=VariantSpec.model_construct(),
-        benchmark=None,
-        stages={"evaluate": stage},
-    )
-    source_stage = StageResultRef(
-        stage_id="evaluate",
-        snapshot=snapshot("d" * 40),
-        resolved_spec=SnapshotFileRef(
-            path="experiments/reuse/runs/source/run/stages/evaluate/resolved.yaml",
-            sha256="e" * 64,
-            bytes=1,
-        ),
-    )
-    source_result = ComputationResult.model_construct(
-        kind="eval",
-        application=planned_stage.resolve(plan_reference.stored_at),
-        artifacts={"predictions": artifact},
-        completed_at=datetime(2026, 8, 20, 21, 40, tzinfo=UTC),
-    )
-    measurement_reference = ResolvedFileRef(
-        sha256="f" * 64,
-        bytes=1,
-        stored_at=hf_file(
-            MAIN_FILES_COMMIT,
-            "experiments/reuse/runs/source/run/attempts/1/"
-            "measurements/evaluate.score.jsonl",
-        ),
-    )
-    verification_reference = ResolvedFileRef(
-        sha256="1" * 64,
-        bytes=1,
-        stored_at=hf_file(
-            MAIN_FILES_COMMIT,
-            "experiments/reuse/runs/source/run/attempts/1/"
-            "metric_verification/evaluate.score.yaml",
-        ),
-    )
-    source_attempt = RunAttempt.model_construct(
-        attempt_id=1,
-        resolved_stages=(source_stage,),
-        measurement_files=(measurement_reference,),
-        metric_verification_files=(verification_reference,),
-    )
-    attempt_reference = ResolvedAttemptRef(
-        sha256="2" * 64,
-        bytes=1,
-        stored_at=hf_file(
-            MAIN_FILES_COMMIT,
-            "experiments/reuse/runs/source/run/attempts/1/resolved.yaml",
-        ),
-    )
-    resolved_run = RunResult.model_construct(
-        status="succeeded",
-        attempts=(attempt_reference,),
-        successful_attempt_id=1,
-    )
-    source = VerifiedRunResult(
-        result=resolved_run,
-        plan=plan,
-        attempts=(source_attempt,),
-        resolved_stages={"evaluate": source_result},
-        measurements=(
-            Measurement(
-                run_id=run.run_id,
-                attempt_id=1,
-                stage_id="evaluate",
-                metric_id=metric.metric_id,
-                value=0.9,
-                measured_at=datetime(2026, 8, 20, 21, 41, tzinfo=UTC),
-            ),
-        ),
-    )
-    input_identity = ReuseInputIdentity(
-        input_name="parameters",
-        data_role="training",
-        files=(
-            ReuseFileIdentity(
-                relative_path="parameters.bin",
-                sha256="d" * 64,
-                bytes=16,
-            ),
-        ),
-    )
-    key = build_stage_reuse_key(
-        stage_id="evaluate",
-        stage=stage,
-        inputs=(input_identity,),
-        seed=run.seed,
-        env=env,
-        reproducibility=run.reproducibility,
-        metrics={metric.metric_id: metric},
-    )
-    source_reference = RunResultRef(
-        sha256="e" * 64,
-        bytes=1,
-        stored_at=hf_file(
-            MAIN_FILES_COMMIT,
-            "experiments/model_eval/runs/baseline/"
-            "01ARZ3NDEKTSV4RRFFQ69G5FAB/resolved.yaml",
-        ),
-    )
-    receipt = StageReuseReceipt(
-        stage_id="evaluate",
-        key=key,
-        source_run=source_reference,
-        source_attempt=resolved_run.attempts[0],
-        source_stage=source_stage,
-        files=(
-            ReusedStageFile(
-                artifact_name="predictions",
-                source=artifact.file,
-                target=artifact.file,
-            ),
-        ),
-        metrics=(
-            ReusedMetricEvidence(
-                metric_id=metric.metric_id,
-                measurement=measurement_reference,
-                verification=verification_reference,
-            ),
-        ),
-        completed_at=datetime(2026, 8, 20, 21, 46, tzinfo=UTC),
+    target_inputs = tuple(
+        verified_input_identity(name, value)
+        for name, value in sorted(target.inputs["evaluate"].items())
     )
     arguments = {
         "source_reference": source_reference,
         "source": source,
-        "source_inputs": (input_identity,),
-        "target_plan": plan,
-        "target_stage": source_stage,
-        "target_result": source_result,
-        "target_inputs": (input_identity,),
+        "source_inputs": source_inputs,
+        "target_plan": target.plan,
+        "target_stage": target.attempts[0].resolved_stages[-1],
+        "target_result": target.resolved_stages["evaluate"],
+        "target_inputs": target_inputs,
     }
 
     assert verify_stage_reuse(receipt, **arguments) == receipt

@@ -8,7 +8,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal, TypedDict
+from typing import TypedDict
 
 import pytest
 import yaml
@@ -1397,6 +1397,14 @@ def test_python_stage_drafts_freeze_to_protocol_specs(tmp_path: Path) -> None:
     assert "spec_source" not in RunPlanDraft.model_fields
 
 
+def test_stored_input_rejects_retired_shared_materialization() -> None:
+    """A stored input cannot materialize into an unisolated declared path."""
+    raw = stored_input("inputs/dataset.bin", "inputs/data/current.pointer.yaml")
+    with pytest.raises(ValidationError, match="materialization"):
+        StoredInputRef.model_validate({**raw, "materialization": "declared_path"})
+    assert StoredInputRef.model_validate(raw).materialization == "attempt_workspace"
+
+
 def test_stage_reuse_models_form_valid_completion_union() -> None:
     """Bind reuse permission, canonical inputs, and remapped file identity."""
     payload = train_payload()
@@ -1437,6 +1445,7 @@ def test_stage_reuse_models_form_valid_completion_union() -> None:
         env=GCEEnvironmentSpec.model_validate(env_payload),
         reproducibility=ReproducibilitySpec.model_validate(reproducibility()),
         metrics={metric.metric_id: metric},
+        lockfile=FileIdentity(sha256=SHA_A, bytes=7),
     )
 
     assert stage.reuse == "verified"
@@ -1500,6 +1509,10 @@ def test_stage_context_digest_ignores_absent_schema_extensions() -> None:
     raw = json.dumps(legacy, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
     assert semantic_document_digest(binding) == hashlib.sha256(raw).hexdigest()
+    with pytest.raises(ValidationError, match="schema_version"):
+        StageContextBinding.model_validate(
+            {**binding.model_dump(mode="json"), "schema_version": 2}
+        )
 
 
 def test_stage_reuse_key_uses_semantic_source_and_lockfile_identity() -> None:
@@ -1601,7 +1614,6 @@ def test_stage_reuse_key_uses_semantic_source_and_lockfile_identity() -> None:
 class _BoundKeyArguments(TypedDict):
     """Type the mutable arguments used in bound-key metamorphic tests."""
 
-    schema_version: Literal[1, 2]
     stage_id: str
     stage: TrainApplication
     inputs: tuple[ReuseInputIdentity, ...]
@@ -1618,7 +1630,6 @@ def _bound_key_arguments() -> _BoundKeyArguments:
     metric = metric_spec("training_loss", "training")
     env = GCEEnvironmentSpec.model_validate(environment())
     return {
-        "schema_version": 2,
         "stage_id": "train",
         "stage": stage,
         "inputs": (
@@ -1675,18 +1686,10 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
     # Catalog reuse remains scoped to the stage name for receipt ownership.
     assert stage_reuse_key_sha256(moved) != stage_reuse_key_sha256(original)
     assert StageReuseKey.model_validate_json(original.model_dump_json()) == original
-    args["schema_version"] = 1
-    legacy = build_stage_reuse_key(**args)
-    legacy_mapping = legacy.model_dump(mode="json")
-    assert (
-        stage_reuse_key_sha256(legacy)
-        == hashlib.sha256(
-            json.dumps(legacy_mapping, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
-    )
-    assert StageReuseKey.model_validate(legacy_mapping) == legacy
-    with pytest.raises(ValueError, match="legacy reuse keys"):
-        bound_computation_sha256(legacy)
+    with pytest.raises(ValidationError, match="schema_version"):
+        StageReuseKey.model_validate(
+            {**original.model_dump(mode="json"), "schema_version": 1}
+        )
 
 
 @pytest.mark.parametrize(

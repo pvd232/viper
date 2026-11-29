@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
@@ -17,13 +16,6 @@ from .references import (
     StageResultRef,
     StorageModel,
 )
-
-
-class StoredInputMaterialization(StrEnum):
-    """Select where a verified prior-run artifact is materialized."""
-
-    DECLARED_PATH = "declared_path"
-    ATTEMPT_WORKSPACE = "attempt_workspace"
 
 
 class LocalSource(ProtocolModel):
@@ -86,9 +78,7 @@ class StoredInputRef(ProtocolModel):
     pointer: PointerRef
     path: RelPath
     data_role: DataRole
-    materialization: StoredInputMaterialization = (
-        StoredInputMaterialization.DECLARED_PATH
-    )
+    materialization: Literal["attempt_workspace"] = "attempt_workspace"
 
     _validate_input_root = field_validator("path")(validate_stored_input_path)
 

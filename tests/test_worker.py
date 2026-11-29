@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from viper.inputs import StoredInputMaterialization
 from viper.journal import DurableJournal, JournalEntry
 from viper.worker import (
     ExecutionPolicy,
@@ -62,7 +61,6 @@ def test_stored_input_path_preserves_name_inside_attempt_namespace() -> None:
         stage_id="evaluate",
         input_name="reference_predictions",
         declared_path="inputs/parity/historical_predictions.npz",
-        materialization=StoredInputMaterialization.ATTEMPT_WORKSPACE,
     )
 
     assert path == (

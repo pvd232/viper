@@ -14,7 +14,6 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from dataclasses import replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,6 +24,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 import yaml
+from pydantic import ValidationError
 
 import viper.config as current_config
 import viper.execution as execution_module
@@ -163,7 +163,6 @@ from viper.references import (
     RunResultRef,
     SnapshotFileRef,
     StageResultRef,
-    ViperCloudFileRef,
     resolve_snapshot_file_ref,
 )
 from viper.reuse import (
@@ -2988,15 +2987,9 @@ def test_verified_reuse_skips_stage_process(
         policy=policy,
         fetcher=fetcher,
     )
-    assert first_verified.attempt_context_versions[1]["train"] == 3
     assert all(
         candidate.key.schema_version == 2
         for candidate in catalog_reuse_candidates(first.reference, first_verified)
-    )
-    legacy_source = replace(first_verified, attempt_context_versions={})
-    assert all(
-        candidate.key.schema_version == 1
-        for candidate in catalog_reuse_candidates(first.reference, legacy_source)
     )
     if scenario == "manual":
         Catalog(root).refresh(
@@ -3240,25 +3233,22 @@ def test_promotion_discovers_mixed_cloud_ancestors(
     destination.publish.assert_not_called()
 
 
-def test_promotion_rejects_missing_legacy_settings(tmp_path: Path) -> None:
-    """Require the source bucket before reading an older cloud address."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
-    reference = RunResultRef(
-        stored_at=ViperCloudFileRef(
-            owner="machina", workspace="models", revision="a" * 64, path="run.yaml"
-        ),
-        bytes=1,
-        sha256="b" * 64,
-    )
-    cloud = Mock(spec=ViperCloud)
-    fetcher = Mock(spec=RunFetcher)
-    promoter = RunGraphReader(tmp_path, fetcher=fetcher, error_type=RunPromotionError)
-    with pytest.raises(RunPromotionError, match="legacy source binding is required"):
-        promoter.discover_inventory(
-            PromotionInventory(roots=(reference,), required_files={})
+def test_promotion_rejects_legacy_address_without_reading() -> None:
+    """Reject the retired provider-neutral source at the protocol boundary."""
+    with pytest.raises(ValidationError, match="union_tag_invalid"):
+        RunResultRef.model_validate(
+            {
+                "stored_at": {
+                    "kind": "viper_cloud",
+                    "owner": "machina",
+                    "workspace": "models",
+                    "revision": "a" * 64,
+                    "path": "run.yaml",
+                },
+                "bytes": 1,
+                "sha256": "b" * 64,
+            }
         )
-    fetcher.read.assert_not_called()
-    cloud.publish.assert_not_called()
 
 
 def test_republication_preserves_files_and_follows_new_references(

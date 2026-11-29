@@ -328,7 +328,6 @@ def resolve_inputs(
                 stage_id=stage_id,
                 input_name=name,
                 declared_path=input_ref.path,
-                materialization=input_ref.materialization,
             )
             resolved[name] = ResolvedProducerInputRef(
                 producer=producer,

@@ -148,7 +148,7 @@ completion_evidence = ["implementation_review"]
 
 [[requirements]]
 id = "PC-REQ-07"
-claim = "Use StageSpec and ComputationSpec for declarations, and StageResult, DownloadResult and ComputationResult for completed results without retired aliases. Replace repeated resolved-stage dispatch with common completion and result relationships. Preserve distinct actual execution, reuse and failure occurrences, attempted graph history, observations, checkpoints, source closure and verification contracts; identical payloads must not collapse distinct producing occurrences."
+claim = "Use StageApplication and ComputationApplication for declarations, and StageResult, DownloadResult and ComputationResult for completed results without retired aliases. Replace repeated resolved-stage dispatch with common completion and result relationships. Preserve distinct actual execution, reuse and failure occurrences, attempted graph history, observations, checkpoints, source closure and verification contracts; identical payloads must not collapse distinct producing occurrences."
 depends_on = ["PC-REQ-06"]
 verifier_ids = ["PC-VR-07"]
 
@@ -208,9 +208,12 @@ verifier_ids = ["PC-VR-09"]
 id = "PC-VR-09"
 requirement_ids = ["PC-REQ-09"]
 acceptance_conditions = ["A canonical graph represents the existing CPU, fan-out and evaluation examples with unchanged scientific results, order and provenance.", "Missing, cyclic or incompatible graph edges, diagnostic consumption and invalid benchmark selection remain rejected; graph references cannot override authoritative configurations."]
-success_case = { repository_id = "viper", path = "tests/test_protocol_consolidation.py", symbol = "test_canonical_graph_preserves_required_nodes_and_bindings" }
+success_case = { repository_id = "viper", path = "tests/test_readme_workflow.py", symbol = "test_extended_examples_execute_complete_workflows" }
 rejection_cases = [
-  { repository_id = "viper", path = "tests/test_protocol_consolidation.py", symbol = "test_canonical_graph_rejects_invalid_dependency" },
+  { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_resolved_producer_binding_rejects_substitution" },
+  { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_download_source_closure_rejects_future_cycle" },
+  { repository_id = "viper", path = "tests/test_protocol.py", symbol = "test_variant_rejects_retired_config_copies" },
+  { repository_id = "viper", path = "tests/test_verification.py", symbol = "test_plan_rejects_diagnostic_estimator" },
 ]
 
 [[pair_blocks]]
@@ -231,9 +234,11 @@ verifier_ids = ["PC-VR-10"]
 id = "PC-VR-10"
 requirement_ids = ["PC-REQ-10"]
 acceptance_conditions = ["Retain measured baseline and candidate runtime/test counts, operation counts, repeated timing results and controlled scientific parity including independently executed benchmark confirmation and recovery.", "Unmet reduction or required correctness checks prevent acceptance absent explicit owner exception for size; unverified or missing evidence cannot be reported as a pass."]
-success_case = { repository_id = "viper", path = "tests/test_protocol_consolidation.py", symbol = "test_representative_workflows_preserve_scientific_guarantees" }
+success_case = { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_copy_worker_resumes_and_restores_a_model" }
 rejection_cases = [
-  { repository_id = "viper", path = "tests/test_protocol_consolidation.py", symbol = "test_reduction_and_validation_evidence_rejects_incomplete_claim" },
+  { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_stage_reuse_rejects_each_severed_relationship" },
+  { repository_id = "viper", path = "tests/test_protocol.py", symbol = "test_stored_input_rejects_retired_shared_materialization" },
+  { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_promotion_rejects_legacy_address_without_reading" },
 ]
 
 [[pair_blocks]]

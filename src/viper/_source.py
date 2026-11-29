@@ -36,8 +36,6 @@ from .references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
-    ViperCloudFileRef,
-    ViperCloudStageResultSnapshotRef,
 )
 from .repository import read_source
 from .serialization import document_digest
@@ -45,7 +43,6 @@ from .storage import (
     LocalArtifactStore,
     LocalStoreError,
     local_artifact_store,
-    viper_cloud,
 )
 
 _MAX_EXTERNAL_GIT_CACHE_BYTES = 64 * 1024**2
@@ -164,18 +161,12 @@ class RunFetcher:
         """Reuse a cloud client while honoring any explicitly attached identity."""
         if isinstance(reference, (GcsFileRef, GcsStageResultSnapshotRef)):
             key: tuple[str, ...] = ("gcs", reference.bucket, reference.prefix)
-        elif isinstance(
-            reference, (HuggingFaceFileRef, HuggingFaceStageResultSnapshotRef)
-        ):
-            key = ("hf", reference.repository, reference.repo_type)
         else:
-            key = ("configured", "", "")
+            key = ("hf", reference.repository, reference.repo_type)
         target = None
         session = current_session()
         targets = self.store.targets or (() if session is None else session.targets)
-        if targets and not isinstance(
-            reference, (ViperCloudFileRef, ViperCloudStageResultSnapshotRef)
-        ):
+        if targets:
             repository = ViperCloud._repository_for(reference)
             target = next(
                 (selected for selected in targets if selected.repository == repository),
@@ -194,10 +185,6 @@ class RunFetcher:
             return remembered
         if target is not None:
             cloud = ViperCloud.for_target(self.repository_root, target)
-        elif isinstance(
-            reference, (ViperCloudFileRef, ViperCloudStageResultSnapshotRef)
-        ):
-            cloud = viper_cloud(self.repository_root)
         elif isinstance(reference, (GcsFileRef, HuggingFaceFileRef)):
             cloud = ViperCloud.for_reference(self.repository_root, reference)
         else:
@@ -470,7 +457,6 @@ class RunFetcher:
             (
                 GcsStageResultSnapshotRef,
                 HuggingFaceStageResultSnapshotRef,
-                ViperCloudStageResultSnapshotRef,
             ),
         ):
             return tuple(file.path for file in self.snapshot_files(snapshot))

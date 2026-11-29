@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.4.0 — release candidate
+
+- Make frozen stage applications authoritative for configuration and dependencies.
+  Bind completed results to their exact application and producing occurrences.
+- Share callable identities, byte verification, producer traversal and recursive
+  verification state. Keep computation identity distinct from execution lineage.
+- Preserve original records and snapshot membership during exact-copy publication.
+- Retire transitional reuse identities, invocation contexts, provider-neutral
+  cloud references and shared materialization. See the
+  [release candidate and compatibility notes](docs/releases/0.4.0.md).
+
 ## 0.3.0 — 2026-11-25
 
 - Publish completed original outputs through a durable background worker. Retry

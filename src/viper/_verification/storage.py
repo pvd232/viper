@@ -52,14 +52,12 @@ from ..references import (
     StageResultRef,
     StageResultSnapshotRef,
     StorageModel,
-    ViperCloudFileRef,
-    ViperCloudStageResultSnapshotRef,
     resolve_snapshot_file_ref,
 )
 from ..runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes
 from ..stages import StageApplicationUnion, StageResultUnion
-from ..storage import LocalStoreError, local_artifact_store, viper_cloud
+from ..storage import LocalStoreError, local_artifact_store
 from .paths import run_root
 
 APPLICATION_ADAPTER = TypeAdapter(StageApplicationUnion)
@@ -262,14 +260,10 @@ def fetch_storage_bytes(location: StorageModel) -> bytes:
         return fetch_git_file_bytes(location)
     if isinstance(
         location,
-        (GcsFileRef, HuggingFaceFileRef, ViperCloudFileRef),
+        (GcsFileRef, HuggingFaceFileRef),
     ):
         try:
-            cloud = (
-                viper_cloud(Path.cwd())
-                if isinstance(location, ViperCloudFileRef)
-                else ViperCloud.for_reference(Path.cwd(), location)
-            )
+            cloud = ViperCloud.for_reference(Path.cwd(), location)
             return cloud.fetch(location)
         except (OSError, ValueError, RuntimeError) as exc:
             raise VerificationError("cloud file could not be retrieved") from exc
@@ -338,16 +332,9 @@ def list_snapshot_files(
         return list_huggingface_snapshot_files(snapshot)
     if isinstance(snapshot, LocalStageResultSnapshotRef):
         return list_local_snapshot_files(snapshot)
-    if isinstance(
-        snapshot,
-        (GcsStageResultSnapshotRef, ViperCloudStageResultSnapshotRef),
-    ):
+    if isinstance(snapshot, GcsStageResultSnapshotRef):
         try:
-            cloud = (
-                viper_cloud(Path.cwd())
-                if isinstance(snapshot, ViperCloudStageResultSnapshotRef)
-                else ViperCloud.for_snapshot(Path.cwd(), snapshot)
-            )
+            cloud = ViperCloud.for_snapshot(Path.cwd(), snapshot)
             return tuple(file.path for file in cloud.list_files(snapshot))
         except (OSError, ValueError, RuntimeError) as exc:
             raise VerificationError("artifact.bundle: snapshot listing failed") from exc
@@ -504,13 +491,6 @@ def snapshot_identity(
             snapshot.store,
             snapshot.commit,
         )
-    if isinstance(snapshot, ViperCloudStageResultSnapshotRef):
-        return (
-            snapshot.kind,
-            snapshot.owner,
-            snapshot.workspace,
-            snapshot.revision,
-        )
     return (
         snapshot.kind,
         snapshot.bucket,
@@ -542,13 +522,6 @@ def artifact_revision_identity(location: StorageModel) -> tuple[str, ...] | None
             location.kind,
             location.bucket,
             location.prefix,
-            location.owner,
-            location.workspace,
-            location.revision,
-        )
-    if isinstance(location, ViperCloudFileRef):
-        return (
-            location.kind,
             location.owner,
             location.workspace,
             location.revision,

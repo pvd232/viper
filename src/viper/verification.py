@@ -88,7 +88,6 @@ from .references import (
     storage_file,
 )
 from .reuse import (
-    ExecutedStageCompletion,
     ReusedStageCompletion,
     ReuseInputIdentity,
     StageReuseKey,
@@ -642,8 +641,7 @@ def _rebuilt_reuse_key(
     plan: VerifiedRunPlan,
     stage_id: StageId,
     inputs: Sequence[ReuseInputIdentity],
-    lockfile: FileIdentity | None,
-    schema_version: Literal[1, 2] = 1,
+    lockfile: FileIdentity,
 ) -> StageReuseKey:
     """Rebuild one stage key from its verified plan values and input files."""
     stage = plan.stages.get(stage_id)
@@ -660,7 +658,6 @@ def _rebuilt_reuse_key(
             reproducibility=plan.run.reproducibility,
             metrics=metrics,
             lockfile=lockfile,
-            schema_version=schema_version,
         )
     except (KeyError, ValueError) as exc:
         raise VerificationError("stage reuse key cannot be rebuilt") from exc
@@ -715,50 +712,25 @@ def verify_stage_reuse(
     source_reuse = source.attempt_reuse.get(source_attempt.attempt_id, {}).get(
         receipt.stage_id
     )
-    if (
-        isinstance(getattr(source_result, "completion", None), ReusedStageCompletion)
-        and source_reuse is None
-    ):
-        raise VerificationError("reused source stage has no verified reuse receipt")
-
-    source_completion = getattr(source_result, "completion", None)
-    if isinstance(source_completion, ReusedStageCompletion):
-        source_key = receipt.key if source_reuse is None else source_reuse.key
-    elif isinstance(source_completion, ExecutedStageCompletion):
-        if receipt.key.schema_version == 2 and (
-            source.attempt_context_versions.get(source_attempt.attempt_id, {}).get(
-                receipt.stage_id
-            )
-            != 3
-        ):
-            raise VerificationError("v2 reuse requires an ID-independent invocation")
-        source_key = _rebuilt_reuse_key(
-            source.plan,
-            receipt.stage_id,
-            source_inputs,
-            source_completion.env.lockfile,
-            receipt.key.schema_version,
-        )
+    if not isinstance(source_result, ComputationResult):
+        raise VerificationError("reuse source must be a computation result")
+    if isinstance(source_result.completion, ReusedStageCompletion):
+        if source_reuse is None:
+            raise VerificationError("reused source stage has no verified reuse receipt")
+        source_key = source_reuse.key
     else:
         source_key = _rebuilt_reuse_key(
             source.plan,
             receipt.stage_id,
             source_inputs,
-            None,
-            receipt.key.schema_version,
+            source_result.completion.env.lockfile,
         )
-    target_completion = getattr(target_result, "completion", None)
-    target_lockfile = (
-        target_completion.lockfile
-        if isinstance(target_completion, ReusedStageCompletion)
-        else None
-    )
+    if not isinstance(target_result, ComputationResult) or not isinstance(
+        target_result.completion, ReusedStageCompletion
+    ):
+        raise VerificationError("reuse target must contain a reuse completion")
     target_key = _rebuilt_reuse_key(
-        target_plan,
-        receipt.stage_id,
-        target_inputs,
-        target_lockfile,
-        receipt.key.schema_version,
+        target_plan, receipt.stage_id, target_inputs, target_result.completion.lockfile
     )
     target_spec = target_plan.stages[receipt.stage_id]
     target_application = next(
@@ -1907,7 +1879,6 @@ def _verify_run_result(
     successful_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
     attempt_stages: dict[int, dict[StageId, StageResult]] = {}
     all_attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = {}
-    attempt_context_versions: dict[int, dict[StageId, Literal[2, 3]]] = {}
     stage_result_snapshots: set[tuple[str, ...]] = set()
     attempt_file_snapshots: set[tuple[str, ...]] = set()
 
@@ -1945,7 +1916,6 @@ def _verify_run_result(
     for attempt in attempts:
         complete = attempt.status == "succeeded"
         verify_attempt_journal(attempt, plan.run, fetcher=fetcher)
-        context_versions: dict[StageId, Literal[2, 3]] = {}
         verified_stages = verify_attempt_stages(
             attempt,
             plan.run,
@@ -1954,10 +1924,8 @@ def _verify_run_result(
             plan_reference=plan.reference,
             policy=policy,
             fetcher=fetcher,
-            context_versions=context_versions,
             records=records,
         )
-        attempt_context_versions[attempt.attempt_id] = context_versions
         producer_inputs = _verify_producer_inputs(
             verified_stages,
             plan.stages,
@@ -2071,5 +2039,4 @@ def _verify_run_result(
         attempt_stages=attempt_stages,
         attempt_inputs=all_attempt_inputs,
         attempt_reuse=attempt_reuse,
-        attempt_context_versions=attempt_context_versions,
     )

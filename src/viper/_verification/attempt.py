@@ -8,7 +8,7 @@ import re
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal, cast
+from typing import cast
 
 import yaml
 
@@ -51,7 +51,6 @@ from ..references import (
     RunPlanRef,
     StageResultRef,
     StageResultSnapshotRef,
-    ViperCloudFileRef,
     resolve_snapshot_file_ref,
 )
 from ..reuse import ExecutedStageCompletion, ReusedStageCompletion
@@ -138,7 +137,6 @@ def _logical_input_paths(
                 stage_id=stage_id,
                 input_name=name,
                 declared_path=reference.path,
-                materialization=reference.materialization,
             )
 
     return paths
@@ -270,7 +268,6 @@ def _verify_stage_invocation(
             f"stage {stage_id!r} invocation receipt is invalid"
         ) from exc
     expected_binding = StageContextBinding(
-        schema_version=receipt.context.schema_version,
         run_id=run.run_id,
         attempt_id=attempt.attempt_id,
         stage_id=stage_id,
@@ -469,7 +466,6 @@ def _verify_unresolved_stage_invocation(
             f"stage {stage_id!r} invocation receipt is invalid"
         ) from exc
     expected_binding = StageContextBinding(
-        schema_version=receipt.context.schema_version,
         run_id=run.run_id,
         attempt_id=attempt.attempt_id,
         stage_id=stage_id,
@@ -804,7 +800,6 @@ def verify_attempt_stages(
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
     verify_payloads: bool = True,
-    context_versions: dict[StageId, Literal[2, 3]] | None = None,
     records: storage.RecordResolver | None = None,
 ) -> dict[StageId, StageResult]:
     """Verify the ordered resolved-stage prefix retained by one attempt.
@@ -913,7 +908,7 @@ def verify_attempt_stages(
                     raise VerificationError(
                         "attempt invocation receipt does not match its executed stage"
                     )
-                invocation_receipt = _verify_stage_invocation(
+                _verify_stage_invocation(
                     invocation_reference,
                     attempt=attempt,
                     run=run,
@@ -923,11 +918,6 @@ def verify_attempt_stages(
                     resolved_stage=resolved_spec,
                     fetcher=fetcher,
                 )
-                if context_versions is not None:
-                    context_versions[stage_reference.stage_id] = (
-                        invocation_receipt.context.schema_version
-                    )
-
                 completion = _executed_completion(resolved_spec)
                 source_location = completion.source.stored_at
                 if (
@@ -974,6 +964,12 @@ def verify_attempt_stages(
             execution_context = resolved_spec.execution_context
         elif isinstance(resolved_spec, ComputationResult):
             if resolved_spec.completion.kind == "reused":
+                lockfile = resolved_spec.completion.lockfile
+                if lockfile.stored_at != (stage_spec.env or run.env).lockfile:
+                    raise VerificationError(
+                        "reuse target lockfile differs from the plan"
+                    )
+                storage.read_resolved_file(lockfile, fetcher=fetcher)
                 resolved_environment = None
                 execution_context = None
             else:
@@ -1112,7 +1108,7 @@ def verify_attempt_files(
     for reference in attempt.measurement_files:
         if not isinstance(
             reference.stored_at,
-            (HuggingFaceFileRef, LocalFileRef, GcsFileRef, ViperCloudFileRef),
+            (HuggingFaceFileRef, LocalFileRef, GcsFileRef),
         ):
             raise VerificationError(
                 "measurement files must use immutable artifact storage"
@@ -1210,7 +1206,7 @@ def verify_attempt_files(
     for reference in attempt.log_files:
         if not isinstance(
             reference.stored_at,
-            (HuggingFaceFileRef, LocalFileRef, GcsFileRef, ViperCloudFileRef),
+            (HuggingFaceFileRef, LocalFileRef, GcsFileRef),
         ):
             raise VerificationError("log files must use immutable artifact storage")
         log_pattern = re.compile(
