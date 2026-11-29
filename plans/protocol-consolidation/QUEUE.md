@@ -7,7 +7,7 @@ PC-PB-01 through PC-PB-06 have reconstructed implementation commits. These
 commits recover review boundaries from accumulated changes; they are not
 historical acceptance receipts. Formal gate and implementation-review
 records remain pending. PC-PB-07 has its own implementation commit and
-[focused validation record](PC-PB-07/README.md). PC-PB-08 unifies exact publication; PC-PB-09 and PC-PB-10 have not started.
+[focused validation record](PC-PB-07/README.md). PC-PB-08 unifies exact publication; PC-PB-09 variant configuration is implemented; PC-PB-10 has not started.
 
 | Block | Work | Implementation commit | Status |
 | --- | --- | --- | --- |
@@ -19,5 +19,5 @@ records remain pending. PC-PB-07 has its own implementation commit and
 | PC-PB-06 | Bound computation identity | `425d890ef98ab501711b5c72ff08a490c0eb719f` | Reconstructed; review pending |
 | PC-PB-07 | Completion and provenance | `8aa3e49`, `8605145` | Implemented; focused checks passed; review pending |
 | PC-PB-08 | Storage-independent scientific identity | `e839f0a`, `af635c4` | Implemented; focused checks passed; review pending |
-| PC-PB-09 | Canonical graph compilation | — | Pending dependency |
+| PC-PB-09 | Canonical graph compilation | Step 1 | Variant configuration consolidated; application/result binding pending |
 | PC-PB-10 | End-to-end reduction and parity | — | Pending dependency |

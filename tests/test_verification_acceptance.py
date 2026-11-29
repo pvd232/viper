@@ -61,12 +61,10 @@ from viper.evidence import (
     VerifiedRunResult,
 )
 from viper.experiments import (
-    BuildVariantStageConfig,
-    EvalVariantStageConfig,
     ExperimentSpec,
     ReplicateSpec,
-    TrainVariantStageConfig,
     VariantSpec,
+    stage_config_sha256,
 )
 from viper.http import (
     ObservedHttpResponse,
@@ -1092,11 +1090,7 @@ def publish_producer_run(
         experiment_id="source_data",
         variant_id="baseline",
         levels={},
-        stage_configs=(
-            TrainVariantStageConfig(
-                kind="train", stage_id="train", config=train.config
-            ),
-        ),
+        config_digests={"train": stage_config_sha256("train", train.config)},
     )
     run_reference = add_plan_records(
         store,
@@ -1539,19 +1533,11 @@ def build_complete_fixture(
         experiment_id="model_eval",
         variant_id="baseline",
         levels={},
-        stage_configs=(
-            BuildVariantStageConfig(
-                kind="build", stage_id="build", config=build.config
-            ),
-            TrainVariantStageConfig(
-                kind="train", stage_id="train", config=train.config
-            ),
-            EvalVariantStageConfig(
-                kind="eval",
-                stage_id="evaluate",
-                config=evaluate.config,
-            ),
-        ),
+        config_digests={
+            "build": stage_config_sha256("build", build.config),
+            "train": stage_config_sha256("train", train.config),
+            "evaluate": stage_config_sha256("eval", evaluate.config),
+        },
     )
     run_reference = add_plan_records(
         store,

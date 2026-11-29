@@ -208,7 +208,7 @@ def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
                 experiment_id="inspection",
                 variant_id="baseline",
                 levels={},
-                stage_configs=(),
+                config_digests={},
             ),
             benchmark=None,
             stages={run.stages[0].stage_id: stage},

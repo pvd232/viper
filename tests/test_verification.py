@@ -68,13 +68,10 @@ from viper.evidence import (
     VerifiedSnapshotFile,
 )
 from viper.experiments import (
-    BuildVariantStageConfig,
-    DiagnosticVariantStageConfig,
-    EvalVariantStageConfig,
     ExperimentSpec,
     ReplicateSpec,
-    TrainVariantStageConfig,
     VariantSpec,
+    stage_config_sha256,
 )
 from viper.ids import InputName
 from viper.inputs import (
@@ -1547,13 +1544,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                BuildVariantStageConfig(
-                    kind="build",
-                    stage_id="build",
-                    config=build.config,
-                ),
-            ),
+            config_digests={"build": stage_config_sha256("build", build.config)},
         )
 
         verify_run_plan_relationships(
@@ -1583,13 +1574,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                BuildVariantStageConfig(
-                    kind="build",
-                    stage_id="build",
-                    config=build.config,
-                ),
-            ),
+            config_digests={"build": stage_config_sha256("build", build.config)},
         )
 
         verify_run_plan_relationships(
@@ -1641,13 +1626,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                BuildVariantStageConfig(
-                    kind="build",
-                    stage_id="build",
-                    config=build.config,
-                ),
-            ),
+            config_digests={"build": stage_config_sha256("build", build.config)},
         )
 
         verify_run_plan_relationships(
@@ -1696,13 +1675,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                BuildVariantStageConfig(
-                    kind="build",
-                    stage_id="build",
-                    config=build.config,
-                ),
-            ),
+            config_digests={"build": stage_config_sha256("build", build.config)},
         )
         benchmark = BenchmarkSpec(
             benchmark_id="benchmark",
@@ -1754,13 +1727,9 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                DiagnosticVariantStageConfig(
-                    kind="diagnostic",
-                    stage_id="diagnose",
-                    config=diagnostic.config,
-                ),
-            ),
+            config_digests={
+                "diagnose": stage_config_sha256("diagnostic", diagnostic.config)
+            },
         )
 
         with self.assertRaisesRegex(VerificationError, "diagnostic stage"):
@@ -1811,11 +1780,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                TrainVariantStageConfig(
-                    kind="train", stage_id="train", config=train.config
-                ),
-            ),
+            config_digests={"train": stage_config_sha256("train", train.config)},
         )
 
         verify_run_plan_relationships(
@@ -1874,11 +1839,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                TrainVariantStageConfig(
-                    kind="train", stage_id="train", config=train.config
-                ),
-            ),
+            config_digests={"train": stage_config_sha256("train", train.config)},
         )
 
         with self.assertRaisesRegex(VerificationError, "cannot consume evaluation"):
@@ -1914,14 +1875,10 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                BuildVariantStageConfig(
-                    kind="build", stage_id="build", config=build.config
-                ),
-                TrainVariantStageConfig(
-                    kind="train", stage_id="train", config=train.config
-                ),
-            ),
+            config_digests={
+                "build": stage_config_sha256("build", build.config),
+                "train": stage_config_sha256("train", train.config),
+            },
         )
 
         with self.assertRaisesRegex(VerificationError, "cannot consume evaluation"):
@@ -1957,14 +1914,10 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                BuildVariantStageConfig(
-                    kind="build", stage_id="build", config=build.config
-                ),
-                TrainVariantStageConfig(
-                    kind="train", stage_id="train", config=train.config
-                ),
-            ),
+            config_digests={
+                "build": stage_config_sha256("build", build.config),
+                "train": stage_config_sha256("train", train.config),
+            },
         )
 
         with self.assertRaisesRegex(VerificationError, "less restricted"):
@@ -1991,13 +1944,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                TrainVariantStageConfig(
-                    kind="train",
-                    stage_id="train",
-                    config=train.config,
-                ),
-            ),
+            config_digests={"train": stage_config_sha256("train", train.config)},
         )
 
         verify_run_plan_relationships(
@@ -2008,25 +1955,30 @@ class RunPlanRelationshipTests(unittest.TestCase):
             {"train": train},
         )
 
-        mismatched_variant = variant.model_copy(
-            update={
-                "stage_configs": (
-                    variant.stage_configs[0].model_copy(
-                        update={
-                            "config": train.config.model_copy(update={"epochs": 11})
-                        }
-                    ),
+        wrong_configs = (
+            {
+                "train": stage_config_sha256(
+                    "train", train.config.model_copy(update={"epochs": 11})
                 )
-            }
+            },
+            {"train": stage_config_sha256("embed", train.config)},
+            {},
+            {**variant.config_digests, "extra": variant.config_digests["train"]},
         )
-        with self.assertRaisesRegex(VerificationError, "config does not match"):
-            verify_run_plan_relationships(
-                run,
-                experiment,
-                mismatched_variant,
-                None,
-                {"train": train},
-            )
+        for changed in wrong_configs:
+            with self.subTest(changed=changed):
+                mismatched_variant = variant.model_copy(
+                    update={"config_digests": changed}
+                )
+                message = (
+                    "config does not match"
+                    if set(changed) == {"train"}
+                    else "config digests must match"
+                )
+                with self.assertRaisesRegex(VerificationError, message):
+                    verify_run_plan_relationships(
+                        run, experiment, mismatched_variant, None, {"train": train}
+                    )
 
     def test_environment_lockfiles_belong_to_the_source_snapshot(self) -> None:
         """Bind environment lockfiles to the implementation source snapshot."""
@@ -2043,11 +1995,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                TrainVariantStageConfig(
-                    kind="train", stage_id="train", config=train.config
-                ),
-            ),
+            config_digests={"train": stage_config_sha256("train", train.config)},
         )
 
         wrong_lockfile = run.model_copy(
@@ -2085,13 +2033,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                TrainVariantStageConfig(
-                    kind="train",
-                    stage_id="train",
-                    config=train.config,
-                ),
-            ),
+            config_digests={"train": stage_config_sha256("train", train.config)},
         )
         input_ref = train.inputs["training_dataset"]
         if not isinstance(input_ref, StoredInputRef):
@@ -2187,14 +2129,10 @@ class RunPlanRelationshipTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                TrainVariantStageConfig(
-                    kind="train", stage_id="train", config=train.config
-                ),
-                EvalVariantStageConfig(
-                    kind="eval", stage_id="evaluate", config=evaluation.config
-                ),
-            ),
+            config_digests={
+                "train": stage_config_sha256("train", train.config),
+                "evaluate": stage_config_sha256("eval", evaluation.config),
+            },
         )
         benchmark = BenchmarkSpec(
             benchmark_id="replogle_strict",
@@ -2303,13 +2241,8 @@ class RunPlanRelationshipTests(unittest.TestCase):
         )
         wrong_run = wrong_run.model_copy(update={"benchmark_id": "replogle_strict"})
         wrong_variant_payload = variant.model_dump(mode="python")
-        wrong_variant_payload["stage_configs"] = (
-            *wrong_variant_payload["stage_configs"],
-            {
-                "kind": "train",
-                "stage_id": "other_train",
-                "config": other_train.config,
-            },
+        wrong_variant_payload["config_digests"]["other_train"] = stage_config_sha256(
+            "train", other_train.config
         )
         wrong_variant = VariantSpec.model_validate(wrong_variant_payload)
         with self.assertRaisesRegex(VerificationError, "run estimator"):

@@ -9,7 +9,7 @@ fields.
 | Record | Purpose |
 | --- | --- |
 | `ExperimentSpec` | Defines factors, variants, replicates, and metrics. |
-| `VariantSpec` | Selects the stage graph and config for each stage. |
+| `VariantSpec` | Selects factor levels and binds each computation stage to its configuration digest. The frozen stage specifications own the configuration values. |
 | `RunSpec` | Selects one variant and replicate, the source revision, runtime, reproducibility settings, estimator, optional benchmark, and ordered stages. |
 | `Spec` | Declares one stage's function, config, inputs, outputs, metrics, objective, runtime override, reuse policy, file-access mode, and input-root policy. |
 | `StageResult` | Records the artifacts of one completed stage. `DownloadResult` retains retrieval evidence; `ComputationResult` retains execution or reuse evidence and resolved inputs. |

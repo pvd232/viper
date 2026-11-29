@@ -12,7 +12,7 @@ from typing import Literal, TypedDict
 
 import pytest
 import yaml
-from pydantic import ValidationError
+from pydantic import ValidationError, model_serializer
 
 from tests.fixtures import (
     artifact_loader_ref,
@@ -25,7 +25,7 @@ from viper import config as current_config
 from viper._schema import DataRole
 from viper.artifacts import ResolvedBundleArtifact
 from viper.authoring import RunPlanDraft, VariantDraft
-from viper.experiments import VariantSpec
+from viper.experiments import VariantSpec, stage_config_sha256
 from viper.inputs import (
     ExternalInputRef,
     FutureInputRef,
@@ -1204,35 +1204,14 @@ class ArtifactAndVariantTests(unittest.TestCase):
             )
 
     def test_variant_stage_ids_are_unique(self) -> None:
-        """Verify that variant stage ids are unique."""
-        with self.assertRaisesRegex(ValidationError, "stage IDs"):
-            VariantSpec.model_validate(
-                {
-                    "experiment_id": "e001_strand",
-                    "variant_id": "baseline",
-                    "levels": {"embedding": "learned"},
-                    "stage_configs": [
-                        {
-                            "kind": "train",
-                            "stage_id": "train",
-                            "config": {
-                                "epochs": 10,
-                                "batch_size": 64,
-                                "learning_rate": 0.001,
-                            },
-                        },
-                        {
-                            "kind": "train",
-                            "stage_id": "train",
-                            "config": {
-                                "epochs": 20,
-                                "batch_size": 64,
-                                "learning_rate": 0.001,
-                            },
-                        },
-                    ],
-                }
-            )
+        """Reject duplicate stage keys before a mapping can discard a binding."""
+        raw = (
+            b"experiment_id: e001_strand\nvariant_id: baseline\nlevels: {}\n"
+            b"config_digests:\n  train: " + SHA_A.encode() + b"\n"
+            b"  train: " + SHA_B.encode() + b"\n"
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate YAML key"):
+            parse_yaml_bytes(raw)
 
     def test_variant_allows_no_workspace_stage_configs(self) -> None:
         """Represent variants whose stages are entirely runner-owned."""
@@ -1241,11 +1220,56 @@ class ArtifactAndVariantTests(unittest.TestCase):
                 "experiment_id": "e001_strand",
                 "variant_id": "source_download",
                 "levels": {},
-                "stage_configs": [],
+                "config_digests": {},
             }
         )
+        self.assertEqual(variant.config_digests, {})
 
-        self.assertEqual(variant.stage_configs, ())
+    def test_variant_rejects_retired_config_copies(self) -> None:
+        """Use the new protocol rather than accepting a second config authority."""
+        with self.assertRaises(ValidationError):
+            VariantSpec.model_validate(
+                {
+                    "schema_version": 2,
+                    "experiment_id": "e001_strand",
+                    "variant_id": "baseline",
+                    "levels": {},
+                    "stage_configs": [],
+                }
+            )
+
+    def test_variant_config_digest_binds_kind_and_nested_values(self) -> None:
+        """Hash all config fields, independently of key order, including the kind."""
+        left = config.TrainConfig.model_validate(
+            {"epochs": 2, "nested": {"a": 1, "b": 2}}
+        )
+        right = config.TrainConfig.model_validate(
+            {"nested": {"b": 2, "a": 1}, "epochs": 2}
+        )
+        digest = stage_config_sha256("train", left)
+        self.assertEqual(digest, stage_config_sha256("train", right))
+        self.assertNotEqual(digest, stage_config_sha256("build", right))
+        self.assertNotEqual(
+            digest, stage_config_sha256("train", right.model_copy(update={"epochs": 3}))
+        )
+
+    def test_variant_config_digest_uses_frozen_base_config(self) -> None:
+        """Normalize custom serializers that omit base config defaults."""
+
+        class Training(config.TrainConfig):
+            epochs: int
+
+            @model_serializer
+            def serialize(self) -> dict[str, int]:
+                """Serialize only the user-defined field."""
+                return {"epochs": self.epochs}
+
+        authored = Training(epochs=2)
+        frozen = config.TrainConfig.model_validate(authored.model_dump(mode="json"))
+        self.assertEqual(
+            stage_config_sha256("train", authored),
+            stage_config_sha256("train", frozen),
+        )
 
 
 class YAMLLoadingTests(unittest.TestCase):

@@ -46,16 +46,11 @@ from .config import (
     type_ref,
 )
 from .experiments import (
-    BuildVariantStageConfig,
-    DiagnosticVariantStageConfig,
-    EmbedVariantStageConfig,
-    EvalVariantStageConfig,
     ExperimentSpec,
     FactorSpec,
     ReplicateSpec,
-    TrainVariantStageConfig,
     VariantSpec,
-    VariantStageConfig,
+    stage_config_sha256,
 )
 from .http import (
     BuiltinHttpImplementationSpec,
@@ -1477,60 +1472,16 @@ def _compile_variant(
     variant_id: VariantId,
     draft: VariantDraft,
 ) -> VariantSpec:
-    """Compile the typed config selection for one variant."""
-    stage_configs: list[VariantStageConfig] = []
-    for stage_id, stage_draft in draft.stages.items():
-        spec = stage_draft.spec
-        if isinstance(spec, BuildSpecDraft):
-            stage_configs.append(
-                BuildVariantStageConfig(
-                    stage_id=stage_id,
-                    config=BuildConfig.model_validate(
-                        spec.config.model_dump(mode="json")
-                    ),
-                )
-            )
-        elif isinstance(spec, EmbedSpecDraft):
-            stage_configs.append(
-                EmbedVariantStageConfig(
-                    stage_id=stage_id,
-                    config=EmbedConfig.model_validate(
-                        spec.config.model_dump(mode="json")
-                    ),
-                )
-            )
-        elif isinstance(spec, DiagnosticSpecDraft):
-            stage_configs.append(
-                DiagnosticVariantStageConfig(
-                    stage_id=stage_id,
-                    config=DiagnosticConfig.model_validate(
-                        spec.config.model_dump(mode="json")
-                    ),
-                )
-            )
-        elif isinstance(spec, TrainSpecDraft):
-            stage_configs.append(
-                TrainVariantStageConfig(
-                    stage_id=stage_id,
-                    config=TrainConfig.model_validate(
-                        spec.config.model_dump(mode="json")
-                    ),
-                )
-            )
-        elif isinstance(spec, EvalSpecDraft):
-            stage_configs.append(
-                EvalVariantStageConfig(
-                    stage_id=stage_id,
-                    config=EvalConfig.model_validate(
-                        spec.config.model_dump(mode="json")
-                    ),
-                )
-            )
+    """Bind a variant to its authored stage configurations without copying them."""
     return VariantSpec(
         experiment_id=experiment_id,
         variant_id=variant_id,
         levels=draft.levels,
-        stage_configs=tuple(stage_configs),
+        config_digests={
+            stage_id: stage_config_sha256(spec.kind, spec.config)
+            for stage_id, stage in draft.stages.items()
+            if isinstance(spec := stage.spec, ParameterizedSpecDraft)
+        },
     )
 
 

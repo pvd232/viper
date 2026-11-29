@@ -125,7 +125,7 @@ def test_serialized_protocol_uses_config_fields_only() -> None:
         for model_name in model_names:
             fields = set(getattr(module, model_name).model_fields)
             assert not fields & retired
-            assert fields & {"config", "config_type", "stage_configs"}
+            assert fields & {"config", "config_type", "config_digests"}
 
 
 def test_stage_definition_retains_the_config_class() -> None:

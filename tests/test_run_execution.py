@@ -121,8 +121,8 @@ from viper.execution.results import RunResult
 from viper.experiments import (
     ExperimentSpec,
     ReplicateSpec,
-    TrainVariantStageConfig,
     VariantSpec,
+    stage_config_sha256,
 )
 from viper.huggingface import HuggingFaceProvider
 from viper.inputs import (
@@ -637,7 +637,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
         experiment_id="example",
         variant_id="baseline",
         levels={},
-        stage_configs=(TrainVariantStageConfig(stage_id="train", config=train_config),),
+        config_digests={"train": stage_config_sha256("train", train_config)},
     )
     source_files = {
         "viper.toml": b"[workspace]\nschema_version = 2\n",
@@ -1155,7 +1155,7 @@ def test_train_stage_captures_local_external_input(
         experiment_id="example",
         variant_id="baseline",
         levels={},
-        stage_configs=(TrainVariantStageConfig(stage_id="train", config=train_config),),
+        config_digests={"train": stage_config_sha256("train", train_config)},
     )
     source_files = {
         "viper.toml": b"[workspace]\nschema_version = 2\n",

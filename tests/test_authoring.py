@@ -48,8 +48,8 @@ from viper.experiments import (
     ExperimentSpec,
     FactorSpec,
     ReplicateSpec,
-    TrainVariantStageConfig,
     VariantSpec,
+    stage_config_sha256,
 )
 from viper.http import (
     CustomHttpDraft,
@@ -379,12 +379,11 @@ class RunPlanAuthoringTests(unittest.TestCase):
             experiment_id="e001_strand",
             variant_id="baseline",
             levels={"rank": "full"},
-            stage_configs=(
-                TrainVariantStageConfig(
-                    stage_id="train",
-                    config=config.TrainConfig.model_validate({"epochs": 2}),
-                ),
-            ),
+            config_digests={
+                "train": stage_config_sha256(
+                    "train", config.TrainConfig.model_validate({"epochs": 2})
+                )
+            },
         )
 
         with TemporaryDirectory() as directory:
@@ -739,7 +738,44 @@ def test_plan_compiles_complete_protocol_graph(tmp_path: Path) -> None:
     assert compiled.run_path in compiled.files
     assert "experiments/e001_strand/spec.yaml" in compiled.files
     assert "experiments/e001_strand/variants/baseline.spec.yaml" in compiled.files
-    assert any(path.endswith("/stages/train/spec.yaml") for path in compiled.files)
+    stage_ref = compiled.run.stages[0]
+    frozen = TrainSpec.model_validate(parse_yaml_bytes(compiled.files[stage_ref.spec]))
+    variant_raw = parse_yaml_bytes(
+        compiled.files["experiments/e001_strand/variants/baseline.spec.yaml"]
+    )
+    assert "stage_configs" not in variant_raw
+    assert VariantSpec.model_validate(variant_raw).config_digests == {
+        stage_ref.stage_id: stage_config_sha256(frozen.kind, frozen.config)
+    }
+
+
+def test_variant_config_identity_is_stable_across_run_plans(tmp_path: Path) -> None:
+    """Retain one variant binding while compiling different run-owned paths."""
+    first, draft = _compiled_plan(tmp_path)
+    other_id = plan(
+        experiment=draft.experiment,
+        variant=draft.variant,
+        replicate=draft.replicate,
+        source=draft.source,
+        env=draft.env,
+        reproducibility=draft.reproducibility,
+    ).run_id
+    assert other_id != draft.run_id
+    second = _compile_plan(tmp_path, draft.model_copy(update={"run_id": other_id}))
+    variant_path = "experiments/e001_strand/variants/baseline.spec.yaml"
+    assert first.files[variant_path] == second.files[variant_path]
+    left, right = first.run.stages[0], second.run.stages[0]
+    assert left.spec != right.spec and left.sha256 != right.sha256
+    variant_spec = VariantSpec.model_validate(
+        parse_yaml_bytes(first.files[variant_path])
+    )
+    for compiled, reference in ((first, left), (second, right)):
+        selected = TrainSpec.model_validate(
+            parse_yaml_bytes(compiled.files[reference.spec])
+        )
+        assert variant_spec.config_digests["train"] == stage_config_sha256(
+            selected.kind, selected.config
+        )
 
 
 def test_plan_freezes_declared_file_access(tmp_path: Path) -> None:
@@ -1364,7 +1400,7 @@ def test_download_only_variant_compiles_without_workspace_stage_config() -> None
 
     compiled = _compile_variant("download_only", "source_download", draft)
 
-    assert compiled.stage_configs == ()
+    assert compiled.config_digests == {}
 
 
 @pytest.mark.parametrize("identity", ("stage", "variant", "replicate"))

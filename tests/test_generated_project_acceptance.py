@@ -33,13 +33,10 @@ from viper.benchmark import (
 )
 from viper.config import ConfigTypeRef
 from viper.experiments import (
-    BuildVariantStageConfig,
-    EmbedVariantStageConfig,
-    EvalVariantStageConfig,
     ExperimentSpec,
     ReplicateSpec,
-    TrainVariantStageConfig,
     VariantSpec,
+    stage_config_sha256,
 )
 from viper.inputs import FutureInputRef, StoredInputRef
 from viper.keys import Eval as EvalKeys
@@ -311,9 +308,7 @@ def test_generated_project_uses_runner_owned_downloads(
             experiment_id="acquisition",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                TrainVariantStageConfig(stage_id="train", config=train_config),
-            ),
+            config_digests={"train": stage_config_sha256("train", train_config)},
         ),
     )
     run_git(root, "add", ".")
@@ -494,15 +489,12 @@ def test_generated_project_uses_runner_owned_downloads(
             experiment_id="starter",
             variant_id="baseline",
             levels={},
-            stage_configs=(
-                BuildVariantStageConfig(stage_id="build", config=build_params),
-                EmbedVariantStageConfig(stage_id="embed", config=embed_params),
-                TrainVariantStageConfig(stage_id="train", config=train_config),
-                EvalVariantStageConfig(
-                    stage_id="evaluate",
-                    config=evaluate_params,
-                ),
-            ),
+            config_digests={
+                "build": stage_config_sha256("build", build_params),
+                "embed": stage_config_sha256("embed", embed_params),
+                "train": stage_config_sha256("train", train_config),
+                "evaluate": stage_config_sha256("eval", evaluate_params),
+            },
         ),
     )
     benchmark_path = write_benchmark_spec(

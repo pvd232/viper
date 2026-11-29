@@ -18,7 +18,7 @@ from ..artifact_loaders import ArtifactLoaderError, verify_artifact_loader_bytes
 from ..benchmark import BenchmarkSpec
 from ..config import Config, ConfigTypeRef
 from ..evidence import StorageFetcher, VerificationError, VerifiedRunPlan
-from ..experiments import ExperimentSpec, VariantSpec
+from ..experiments import ExperimentSpec, VariantSpec, stage_config_sha256
 from ..http import WorkspaceHttpImplementationSpec
 from ..ids import InputName, StageId
 from ..inputs import (
@@ -477,24 +477,19 @@ def verify_run_plan_relationships(
         _verify_stage_data_roles(stage_reference.stage_id, stage, prior_stages)
         prior_stages[stage_reference.stage_id] = stage
 
-    parameterized_stages = {
-        stage_id: stage
+    configs = {
+        stage_id: stage_config_sha256(stage.kind, stage.config)
         for stage_id, stage in stages.items()
         if isinstance(
-            stage,
-            (BuildSpec, EmbedSpec, DiagnosticSpec, TrainSpec, EvalSpec),
+            stage, (BuildSpec, EmbedSpec, DiagnosticSpec, TrainSpec, EvalSpec)
         )
     }
-    variant_configs = {stage.stage_id: stage for stage in variant.stage_configs}
-
-    if set(variant_configs) != set(parameterized_stages):
+    if set(variant.config_digests) != set(configs):
         raise VerificationError(
-            "variant stage configs must match all parameterized run stages"
+            "variant config digests must match all computation stages"
         )
-
-    for stage_id, stage in parameterized_stages.items():
-        selected = variant_configs[stage_id]
-        if selected.kind != stage.kind or selected.config != stage.config:
+    for stage_id, digest in configs.items():
+        if variant.config_digests[stage_id] != digest:
             raise VerificationError(f"variant config does not match stage {stage_id!r}")
 
     estimator_stage = stages.get(run.estimator.stage_id)

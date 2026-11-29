@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+import hashlib
+import json
+from typing import Literal
 
 from pydantic import Field, model_validator
 
-from ._schema import ProtocolModel, RNGSeed
-from .config import BuildConfig, DiagnosticConfig, EmbedConfig, EvalConfig, TrainConfig
+from ._schema import SHA256, ProtocolModel, RNGSeed
+from .config import (
+    BuildConfig,
+    Config,
+    DiagnosticConfig,
+    EmbedConfig,
+    EvalConfig,
+    TrainConfig,
+)
 from .ids import ExperimentId, FactorId, LevelId, ReplicateId, StageId, VariantId
 from .metrics import MetricSpec
 
@@ -69,69 +78,45 @@ class ExperimentSpec(ProtocolModel):
         return self
 
 
-class BuildVariantStageConfig(ProtocolModel):
-    """Bind one build stage to its selected variant config."""
-
-    kind: Literal["build"] = "build"
-    stage_id: StageId
-    config: BuildConfig
-
-
-class EmbedVariantStageConfig(ProtocolModel):
-    """Bind one embedding stage to its selected variant config."""
-
-    kind: Literal["embed"] = "embed"  # pyright: ignore[reportIncompatibleVariableOverride]
-    stage_id: StageId
-    config: EmbedConfig
+_STAGE_CONFIG_TYPES: dict[str, type[Config]] = {
+    "build": BuildConfig,
+    "embed": EmbedConfig,
+    "diagnostic": DiagnosticConfig,
+    "train": TrainConfig,
+    "eval": EvalConfig,
+}
 
 
-class DiagnosticVariantStageConfig(ProtocolModel):
-    """Bind one diagnostic stage to its selected variant config."""
-
-    kind: Literal["diagnostic"] = "diagnostic"  # pyright: ignore[reportIncompatibleVariableOverride]
-    stage_id: StageId
-    config: DiagnosticConfig
-
-
-class TrainVariantStageConfig(ProtocolModel):
-    """Bind one training stage to its selected variant config."""
-
-    kind: Literal["train"] = "train"
-    stage_id: StageId
-    config: TrainConfig
-
-
-class EvalVariantStageConfig(ProtocolModel):
-    """Bind one eval stage to its selected variant config."""
-
-    kind: Literal["eval"] = "eval"
-    stage_id: StageId
-    config: EvalConfig
-
-
-VariantStageConfig = Annotated[
-    BuildVariantStageConfig
-    | EmbedVariantStageConfig
-    | DiagnosticVariantStageConfig
-    | TrainVariantStageConfig
-    | EvalVariantStageConfig,
-    Field(discriminator="kind"),
-]
+def stage_config_sha256(kind: str, config: Config) -> SHA256:
+    """Identify a concrete stage kind and its configuration, independent of the run."""
+    # Authored workspace subclasses may serialize differently from the frozen
+    # base config. Commit to the same validated JSON mapping as the stage spec.
+    config_type = _STAGE_CONFIG_TYPES[kind]
+    frozen = (
+        config
+        if type(config) is config_type
+        else config_type.model_validate(config.model_dump(mode="json"))
+    )
+    raw = json.dumps(
+        {"kind": kind, "config": frozen.model_dump(mode="json")},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
 class VariantSpec(ProtocolModel):
-    """Assign factor levels and parameterized-stage config to one variant."""
+    """Select factor levels and bind a variant to its stage configurations.
 
-    schema_version: Literal[2] = 2
+    The frozen stage specifications own the configuration values. The hashes
+    keep the same variant bound to those values across replicate-specific plans.
+    """
+
+    schema_version: Literal[3] = 3
     experiment_id: ExperimentId
     variant_id: VariantId
     levels: dict[FactorId, LevelId]
-    stage_configs: tuple[VariantStageConfig, ...]
-
-    @model_validator(mode="after")
-    def validate_unique_stage_ids(self) -> VariantSpec:
-        """Require one variant-config record per stage."""
-        stage_ids = tuple(stage.stage_id for stage in self.stage_configs)
-        if len(set(stage_ids)) != len(stage_ids):
-            raise ValueError("variant stage IDs must be unique")
-        return self
+    config_digests: dict[StageId, SHA256] = Field(
+        description="Expected computation kind and config digest per named stage."
+    )
