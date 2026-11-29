@@ -58,7 +58,7 @@ from viper.references import (
 )
 from viper.runs import ResolvedRun, RunAttempt, RunSpec
 from viper.serialization import parse_yaml_bytes, serialize_document
-from viper.stages import InternalSpec, ResolvedInternalSpec, TrainSpec
+from viper.stages import ComputationResult, ComputationSpec, TrainSpec
 from viper.storage import (
     LocalArtifactStore,
     LocalSnapshotPublisher,
@@ -240,8 +240,8 @@ def test_post_stage_metrics_receive_the_actual_output_path(
         for metric in experiment.metrics
         if metric.metric_id == template.metric_id
     )
-    stage = InternalSpec.model_construct(metric_ids=(selected.metric_id,), inputs={})
-    resolved = ResolvedInternalSpec.model_construct()
+    stage = ComputationSpec.model_construct(metric_ids=(selected.metric_id,), inputs={})
+    resolved = ComputationResult.model_construct()
     actual = tmp_path / ".viper/workspaces/output.bin"
     actual.parent.mkdir(parents=True)
     actual.write_bytes(b"original output")
@@ -346,7 +346,7 @@ def _reference_selection(
         ),
         attempts=(attempt,),
         resolved_stages={
-            "train": ResolvedInternalSpec.model_construct(
+            "train": ComputationResult.model_construct(
                 spec=spec, artifacts={"model": artifact}
             )
         },

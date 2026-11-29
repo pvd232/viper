@@ -15,8 +15,8 @@ from yaml.nodes import MappingNode
 from yaml.resolver import BaseResolver
 
 from .stages import (
-    ResolvedSpec,
     Spec,
+    StageResultUnion,
 )
 
 
@@ -61,7 +61,7 @@ if yaml.__with_libyaml__:
     _YAML_LOADER = _UniqueKeyCSafeLoader
 
 _SPEC_ADAPTER = TypeAdapter(Spec)
-_RESOLVED_SPEC_ADAPTER = TypeAdapter(ResolvedSpec)
+_RESOLVED_SPEC_ADAPTER = TypeAdapter(StageResultUnion)
 
 
 class MigrationRequiredError(ValueError):
@@ -199,6 +199,6 @@ def load_stage_spec(path: str | Path) -> Spec:
     return load_stage_document(_load_yaml(Path(path)))
 
 
-def load_resolved_stage(path: str | Path) -> ResolvedSpec:
+def load_resolved_stage(path: str | Path) -> StageResultUnion:
     """Load and validate an immutable VIPER resolved spec."""
     return _RESOLVED_SPEC_ADAPTER.validate_python(_load_yaml(Path(path)))

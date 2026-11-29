@@ -33,7 +33,6 @@ from ..references import (
     resolve_snapshot_file_ref,
 )
 from ..reuse import (
-    ExecutedStageCompletion,
     ResolvedStageReuseRef,
     ReusedMetricEvidence,
     ReusedStageCompletion,
@@ -45,16 +44,7 @@ from ..reuse import (
 )
 from ..runs import ResolvedRun
 from ..serialization import parse_yaml_bytes, serialize_document
-from ..stages import (
-    ParameterizedSpec,
-    ResolvedBuildSpec,
-    ResolvedDiagnosticSpec,
-    ResolvedEmbedSpec,
-    ResolvedEvalSpec,
-    ResolvedInternalSpec,
-    ResolvedParameterizedSpec,
-    ResolvedTrainSpec,
-)
+from ..stages import ComputationResult, ComputationSpec, ComputationSpecUnion
 from ..storage import (
     SnapshotPublisher,
     StorageDestination,
@@ -67,14 +57,14 @@ from ..verification import verify_run_result
 class ReuseStageResult:
     """Return the resolved target stage and its source-file mapping."""
 
-    resolved: ResolvedInternalSpec
+    resolved: ComputationResult
     snapshot: StageResultSnapshotRef
     files: dict[RelPath, SnapshotFileRef]
 
 
 def _remap_artifacts(
-    source: ResolvedParameterizedSpec,
-    target: ParameterizedSpec,
+    source: ComputationResult,
+    target: ComputationSpec,
 ) -> tuple[
     dict[ArtifactName, ResolvedArtifact],
     tuple[ReusedStageFile, ...],
@@ -183,44 +173,12 @@ def _metric_evidence(
     )
 
 
-def _resolved_stage(
-    stage: ParameterizedSpec,
-    *,
-    completion: ReusedStageCompletion,
-    artifacts: dict[ArtifactName, ResolvedArtifact],
-    inputs: dict[InputName, ResolvedInputRef],
-    completed_at: datetime,
-    download_source_closure: DownloadSourceClosureReceipt | None,
-) -> ResolvedInternalSpec:
-    """Construct the resolved subtype selected by the target stage kind."""
-    values = {
-        "spec": stage,
-        "completion": completion,
-        "artifacts": artifacts,
-        "inputs": inputs,
-        "completed_at": completed_at,
-        "download_source_closure": download_source_closure,
-    }
-    if stage.kind == "build":
-        return ResolvedBuildSpec(**values)
-    elif stage.kind == "embed":
-        return ResolvedEmbedSpec(**values)
-    elif stage.kind == "diagnostic":
-        return ResolvedDiagnosticSpec(**values)
-    elif stage.kind == "train":
-        return ResolvedTrainSpec(**values)
-    elif stage.kind == "eval":
-        return ResolvedEvalSpec(**values)
-    else:
-        raise ValueError(f"unsupported stage kind: {stage.kind}")
-
-
 def reuse_stage(
     *,
     root: Path,
     catalog: Catalog,
     key: StageReuseKey,
-    stage: ParameterizedSpec,
+    stage: ComputationSpecUnion,
     inputs: dict[InputName, ResolvedInputRef],
     captured_inputs: dict[InputName, SnapshotFileRef],
     input_paths: dict[str, Path],
@@ -262,12 +220,7 @@ def reuse_stage(
         if rebuilt is None or rebuilt.key != key:
             return None
         source = verified.attempt_stages.get(candidate.attempt_id, {}).get(key.stage_id)
-        if not isinstance(source, ResolvedParameterizedSpec):
-            return None
-        if not isinstance(
-            source.completion,
-            (ExecutedStageCompletion, ReusedStageCompletion),
-        ):
+        if not isinstance(source, ComputationResult):
             return None
         artifacts, receipt_files, publication_files = _remap_artifacts(source, stage)
         attempt = next(
@@ -341,8 +294,9 @@ def reuse_stage(
     receipt_reference = ResolvedStageReuseRef.model_validate(
         published.model_dump(mode="json")
     )
-    resolved = _resolved_stage(
-        stage,
+    resolved = ComputationResult(
+        kind=stage.kind,
+        spec=stage,
         completion=ReusedStageCompletion(
             receipt=receipt_reference,
             lockfile=lockfile,

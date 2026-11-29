@@ -126,7 +126,7 @@ from .runs import (
 from .runtime import PythonEnvironmentDiagnosis, diagnose_python_env
 from .serialization import load_resolved_stage, load_stage_spec, parse_yaml_bytes
 from .stages import (
-    ParameterizedSpec,
+    ComputationSpec,
     Spec,
     stage_definition,
     verify_stage_implementation_bytes,
@@ -1116,7 +1116,7 @@ def execute_stage(request: ExecuteStageRequest) -> ExecuteStageSuccess:
         if reference is None:
             raise ValueError("selected stage is absent from the run plan")
         stage = load_stage_spec(repository_root / reference.spec)
-        if not isinstance(stage, ParameterizedSpec):
+        if not isinstance(stage, ComputationSpec):
             raise ValueError("runner-owned download stages require execute_attempt")
         result = execute_stage_process(
             repository_root,
@@ -2257,7 +2257,7 @@ def run(
         raise PythonRunError("selected stage specification differs from RunStageRef")
 
     stage = load_stage_spec(stage_path)
-    if not isinstance(stage, ParameterizedSpec):
+    if not isinstance(stage, ComputationSpec):
         raise PythonRunError("selected stage is not parameterized")
 
     source_file = getattr(stage_callable, "__viper_source_path__", None)

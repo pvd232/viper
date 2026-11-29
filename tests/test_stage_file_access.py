@@ -20,7 +20,7 @@ from viper._workers.file_access import (
 from viper._workers.stages import _frozen_python_sources
 from viper.evidence import VerificationError
 from viper.stages import (
-    ParameterizedSpec,
+    ComputationSpec,
     StageFileAccessReceipt,
     StageInvocationReceipt,
 )
@@ -442,13 +442,13 @@ def test_verifier_rejects_invalid_file_access_receipts(
         (StageFileAccessReceipt, "reads"),
         (StageFileAccessReceipt, "writes"),
         (StageInvocationReceipt, "file_access"),
-        (ParameterizedSpec, "file_access"),
+        (ComputationSpec, "file_access"),
     ],
 )
 def test_file_access_schema_fields_explain_retained_evidence(
     model: type[StageFileAccessReceipt]
     | type[StageInvocationReceipt]
-    | type[ParameterizedSpec],
+    | type[ComputationSpec],
     field: str,
 ) -> None:
     """Keep semantic descriptions in the generated protocol schema."""

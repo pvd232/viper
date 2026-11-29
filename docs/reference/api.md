@@ -143,8 +143,10 @@ match that cell; omitted cells and duplicate variant IDs are rejected.
 
 `RunPlanDraft` is immutable despite its suffix: `plan()` copies and freezes its
 contents. It remains a draft until it is compiled into stored protocol files. In
-`viper.stages`, `Spec` and `ResolvedSpec` are unions of the stage-specific models. Use a
-concrete model such as `TrainSpec` when constructing a record.
+`viper.stages`, `Spec` selects the concrete stage specification and
+`StageResultUnion` selects `DownloadResult` or `ComputationResult`.
+A computation result retains its concrete specification and records whether
+its artifacts came from execution or verified reuse.
 
 Experiment, variant, factor, level, replicate, stage, input, output, metric, and
 evaluation IDs use lowercase letters, digits, and underscores, beginning with a letter.

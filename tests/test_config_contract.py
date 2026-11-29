@@ -115,7 +115,7 @@ def test_live_context_exposes_config_not_params() -> None:
 def test_serialized_protocol_uses_config_fields_only() -> None:
     """Remove retired config spellings from every affected protocol model."""
     modules_and_models = {
-        stages: ("ParameterizedSpec", "StageContextBinding"),
+        stages: ("ComputationSpec", "StageContextBinding"),
         metrics: ("MetricSpec", "MetricExecutionReceipt"),
         experiments: ("VariantSpec",),
         http: ("WorkspaceHttpImplementationSpec",),

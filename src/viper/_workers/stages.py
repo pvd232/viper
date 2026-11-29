@@ -43,12 +43,11 @@ from ..serialization import (
     semantic_document_digest,
 )
 from ..stages import (
-    BaseSpec,
-    InternalSpec,
-    ParameterizedSpec,
+    ComputationSpec,
     StageContext,
     StageContextBinding,
     StageInvocationReceipt,
+    StageSpec,
     load_stage_callable,
     stage_definition,
 )
@@ -137,10 +136,10 @@ def _planned_stage_context(
     run: RunSpec,
     stage_id: str,
     attempt_id: int,
-) -> tuple[ParameterizedSpec, dict[str, str]]:
+) -> tuple[ComputationSpec, dict[str, str]]:
     """Load the selected stage and derive its plan-owned logical input paths."""
-    loaded: dict[str, BaseSpec] = {}
-    selected: ParameterizedSpec | None = None
+    loaded: dict[str, StageSpec] = {}
+    selected: ComputationSpec | None = None
     expected_inputs: dict[str, str] = {}
     for reference in run.stages:
         path = root / reference.spec
@@ -151,37 +150,36 @@ def _planned_stage_context(
             raise ValueError("startup.plan: stage spec identity differs")
         candidate = load_stage_spec(path)
         if reference.stage_id == stage_id:
-            if not isinstance(candidate, ParameterizedSpec):
+            if not isinstance(candidate, ComputationSpec):
                 raise ValueError("startup.plan: selected stage is not parameterized")
             selected = candidate
-            if isinstance(candidate, InternalSpec):
-                for name, input_reference in candidate.inputs.items():
-                    if isinstance(input_reference, StoredInputRef):
-                        expected_inputs[name] = str(
-                            stored_input_path(
-                                run_id=run.run_id,
-                                attempt_id=attempt_id,
-                                stage_id=reference.stage_id,
-                                input_name=name,
-                                declared_path=input_reference.path,
-                                materialization=input_reference.materialization,
-                            )
+            for name, input_reference in candidate.inputs.items():
+                if isinstance(input_reference, StoredInputRef):
+                    expected_inputs[name] = str(
+                        stored_input_path(
+                            run_id=run.run_id,
+                            attempt_id=attempt_id,
+                            stage_id=reference.stage_id,
+                            input_name=name,
+                            declared_path=input_reference.path,
+                            materialization=input_reference.materialization,
                         )
-                    elif isinstance(input_reference, ExternalInputRef):
-                        expected_inputs[name] = str(
-                            captured_input_path(
-                                run_id=run.run_id,
-                                attempt_id=attempt_id,
-                                stage_id=reference.stage_id,
-                                input_name=name,
-                                source_path=input_reference.source.path,
-                            )
+                    )
+                elif isinstance(input_reference, ExternalInputRef):
+                    expected_inputs[name] = str(
+                        captured_input_path(
+                            run_id=run.run_id,
+                            attempt_id=attempt_id,
+                            stage_id=reference.stage_id,
+                            input_name=name,
+                            source_path=input_reference.source.path,
                         )
-                    elif isinstance(input_reference, FutureInputRef):
-                        producer = loaded[input_reference.producer_stage_id]
-                        expected_inputs[name] = str(
-                            producer.outputs[input_reference.name].path
-                        )
+                    )
+                elif isinstance(input_reference, FutureInputRef):
+                    producer = loaded[input_reference.producer_stage_id]
+                    expected_inputs[name] = str(
+                        producer.outputs[input_reference.name].path
+                    )
             break
         loaded[reference.stage_id] = candidate
     if selected is None:
@@ -192,7 +190,7 @@ def _planned_stage_context(
 def _stage_metric_handles(
     root: Path,
     run: RunSpec,
-    stage: ParameterizedSpec,
+    stage: ComputationSpec,
     binding: StageContextBinding,
     input_paths: Mapping[str, Path] | None = None,
     artifact_paths: Mapping[str, Path] | None = None,
@@ -277,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
     execution_context = None
     python_env = None
     file_access = None
-    if not isinstance(stage, ParameterizedSpec):
+    if not isinstance(stage, ComputationSpec):
         raise ValueError("stage worker requires a parameterized stage")
     readers = WorkflowReaders(PayloadLocks(root, worker_context.reader_store))
     try:

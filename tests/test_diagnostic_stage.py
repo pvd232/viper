@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 from typing import Generic, TypeVar, get_args
 
@@ -11,7 +10,6 @@ from pydantic import TypeAdapter, ValidationError
 
 import viper.authoring as authoring
 import viper.config as config
-import viper.execution._resolution as resolution
 import viper.metrics as metrics
 import viper.outputs as outputs
 import viper.stages as stages
@@ -47,11 +45,11 @@ def test_diagnostic_decorator_binds_the_diagnostic_kind() -> None:
 def test_diagnostic_spec_is_in_frozen_and_resolved_unions() -> None:
     """Deserialize diagnostic documents through both stage unions."""
     spec_mapping = TypeAdapter(stages.Spec).json_schema()["discriminator"]["mapping"]
-    resolved_mapping = TypeAdapter(stages.ResolvedSpec).json_schema()["discriminator"][
-        "mapping"
-    ]
+    resolved_mapping = TypeAdapter(stages.StageResultUnion).json_schema()[
+        "discriminator"
+    ]["mapping"]
     assert "DiagnosticSpec" in spec_mapping["diagnostic"]
-    assert "ResolvedDiagnosticSpec" in resolved_mapping["diagnostic"]
+    assert "ComputationResult" in resolved_mapping["diagnostic"]
 
 
 def test_diagnostic_spec_has_no_optimization_objective() -> None:
@@ -157,10 +155,11 @@ def test_diagnostic_accepts_descriptive_metrics() -> None:
 
 
 def test_diagnostic_dispatch_is_not_an_eval_fallback() -> None:
-    """Require a dedicated resolved model for diagnostic execution."""
-    source = inspect.getsource(resolution.resolve_stage)
-    assert "ResolvedDiagnosticSpec" in source
-    assert "unsupported stage kind" in source
+    """Preserve diagnostic identity within the shared computation result."""
+    schema = stages.ComputationResult.model_json_schema()
+    mapping = schema["properties"]["spec"]["discriminator"]["mapping"]
+    assert "DiagnosticSpec" in mapping["diagnostic"]
+    assert mapping["diagnostic"] != mapping["eval"]
 
 
 def test_diagnostic_rejects_an_objective_field() -> None:

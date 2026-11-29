@@ -32,7 +32,7 @@ from ..restoration import (
 )
 from ..runs import ResolvedRun, RunAttempt
 from ..serialization import parse_yaml_bytes
-from ..stages import ResolvedSpec
+from ..stages import StageResultUnion
 from ..storage import LocalArtifactStore, load_storage_settings
 from .errors import RestoreError
 
@@ -56,7 +56,7 @@ class _IndexedFile(BaseModel):
     declared_path: RelPath
 
 
-_RESOLVED_SPEC = TypeAdapter(ResolvedSpec)
+_RESOLVED_SPEC = TypeAdapter(StageResultUnion)
 
 
 def _verified_bytes(fetcher: StorageFetcher, reference: ResolvedFileRef) -> bytes:

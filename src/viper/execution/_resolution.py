@@ -22,15 +22,10 @@ from ..runtime import (
     observe_python_env,
 )
 from ..stages import (
+    ComputationResult,
+    ComputationSpecUnion,
+    DownloadResult,
     DownloadSpec,
-    ParameterizedSpec,
-    ResolvedBuildSpec,
-    ResolvedDiagnosticSpec,
-    ResolvedDownloadSpec,
-    ResolvedEmbedSpec,
-    ResolvedEvalSpec,
-    ResolvedSpec,
-    ResolvedTrainSpec,
 )
 from ._stage import StageProcessResult
 from .errors import RunError
@@ -90,64 +85,33 @@ def resolve_runner_env(
 
 
 def resolve_stage(
-    stage: ParameterizedSpec,
+    stage: ComputationSpecUnion,
     *,
     source: ResolvedGitFileRef,
     env: ResolvedLocalEnv | ResolvedGCEEnv,
     process: StageProcessResult,
     invocation: ResolvedStageInvocationRef,
-    inputs: dict[InputName, ResolvedInputRef] | None,
+    inputs: dict[InputName, ResolvedInputRef],
     completed_at: datetime,
     download_source_closure: DownloadSourceClosureReceipt | None = None,
-) -> ResolvedSpec:
-    """Construct the resolved subtype for one completed workspace stage."""
-    result = process
-    common = {
-        "spec": stage,
-        "completion": ExecutedStageCompletion(
+) -> ComputationResult:
+    """Record a completed computation with its observed execution evidence."""
+    return ComputationResult(
+        kind=stage.kind,
+        spec=stage,
+        completion=ExecutedStageCompletion(
             source=source,
             env=env,
-            execution_context=result.execution_context,
-            startup=result.startup,
+            execution_context=process.execution_context,
+            startup=process.startup,
             invocation=invocation,
-            command=result.command,
+            command=process.command,
         ),
-        "artifacts": result.artifacts,
-        "completed_at": completed_at,
-    }
-    assert inputs is not None
-    if stage.kind == "build":
-        return ResolvedBuildSpec(
-            **common,
-            inputs=inputs,
-            download_source_closure=download_source_closure,
-        )
-    elif stage.kind == "embed":
-        return ResolvedEmbedSpec(
-            **common,
-            inputs=inputs,
-            download_source_closure=download_source_closure,
-        )
-    elif stage.kind == "diagnostic":
-        return ResolvedDiagnosticSpec(
-            **common,
-            inputs=inputs,
-            download_source_closure=download_source_closure,
-        )
-    elif stage.kind == "train":
-        return ResolvedTrainSpec(
-            **common,
-            inputs=inputs,
-            download_source_closure=download_source_closure,
-        )
-    elif stage.kind == "eval":
-        return ResolvedEvalSpec(
-            **common,
-            inputs=inputs,
-            download_source_closure=download_source_closure,
-        )
-    else:
-        raise ValueError(f"unsupported stage kind: {stage.kind}")
+        artifacts=process.artifacts,
+        inputs=inputs,
+        completed_at=completed_at,
+        download_source_closure=download_source_closure,
+    )
 
 
 def resolve_download_stage(
@@ -158,9 +122,9 @@ def resolve_download_stage(
     artifacts: dict[str, ResolvedArtifact],
     retrievals: dict[InputName, ResolvedHttpRetrieval],
     completed_at: datetime,
-) -> ResolvedDownloadSpec:
+) -> DownloadResult:
     """Construct one runner-owned resolved download record."""
-    return ResolvedDownloadSpec(
+    return DownloadResult(
         spec=stage,
         env=env,
         execution_context=execution_context,

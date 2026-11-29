@@ -104,15 +104,14 @@ from .reuse import (
 from .runs import ResolvedAttemptRef, ResolvedRun, RunAttempt, RunSpec
 from .serialization import document_digest, parse_yaml_bytes
 from .stages import (
-    BaseSpec,
+    ComputationResult,
+    ComputationSpec,
+    DownloadResult,
     EvalSpec,
-    InternalSpec,
-    ResolvedBaseSpec,
-    ResolvedDownloadSpec,
-    ResolvedInternalSpec,
-    ResolvedParameterizedSpec,
-    ResolvedSpec,
     Spec,
+    StageResult,
+    StageResultUnion,
+    StageSpec,
     TrainSpec,
 )
 
@@ -138,20 +137,20 @@ class _DownloadSourceRecords:
     attempts: dict[tuple[ResolvedRunRef, ResolvedAttemptRef], RunAttempt] = field(
         default_factory=dict
     )
-    specs: dict[ResolvedFileRef, BaseSpec] = field(default_factory=dict)
-    results: dict[ResolvedFileRef, ResolvedBaseSpec] = field(default_factory=dict)
+    specs: dict[ResolvedFileRef, StageSpec] = field(default_factory=dict)
+    results: dict[ResolvedFileRef, StageResult] = field(default_factory=dict)
 
 
 def verify_download_source_closure(
     stage_id: StageId,
-    stage: InternalSpec,
+    stage: ComputationSpec,
     *,
     run: RunSpec,
     attempt_id: int,
     resolved_inputs: Mapping[InputName, ResolvedInputRef],
-    stage_specs: Mapping[StageId, BaseSpec],
+    stage_specs: Mapping[StageId, StageSpec],
     completed_stages: Mapping[StageId, ResolvedStageRef],
-    completed_results: Mapping[StageId, ResolvedBaseSpec],
+    completed_results: Mapping[StageId, StageResult],
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
 ) -> DownloadSourceClosureReceipt:
@@ -173,14 +172,14 @@ def verify_download_source_closure(
 
 def _verify_download_source_closure(
     stage_id: StageId,
-    stage: InternalSpec,
+    stage: ComputationSpec,
     *,
     run: RunSpec,
     attempt_id: int,
     resolved_inputs: Mapping[InputName, ResolvedInputRef],
-    stage_specs: Mapping[StageId, BaseSpec],
+    stage_specs: Mapping[StageId, StageSpec],
     completed_stages: Mapping[StageId, ResolvedStageRef],
-    completed_results: Mapping[StageId, ResolvedBaseSpec],
+    completed_results: Mapping[StageId, StageResult],
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
     records: _DownloadSourceRecords,
@@ -194,7 +193,7 @@ def _verify_download_source_closure(
         raise VerificationError("download source closure inputs differ from the stage")
 
     spec_adapter = TypeAdapter(Spec)
-    resolved_spec_adapter = TypeAdapter(ResolvedSpec)
+    resolved_spec_adapter = TypeAdapter(StageResultUnion)
     selected_runs = records.runs
     parsed_specs = records.specs
     parsed_results = records.results
@@ -204,9 +203,9 @@ def _verify_download_source_closure(
         tuple[
             RunSpec,
             RunAttempt,
-            dict[StageId, BaseSpec],
+            dict[StageId, StageSpec],
             dict[StageId, ResolvedStageRef],
-            dict[StageId, ResolvedBaseSpec],
+            dict[StageId, StageResult],
         ],
     ] = {}
     active: set[tuple[str, int, StageId, str, str]] = set()
@@ -258,9 +257,9 @@ def _verify_download_source_closure(
     ) -> tuple[
         RunSpec,
         RunAttempt,
-        dict[StageId, BaseSpec],
+        dict[StageId, StageSpec],
         dict[StageId, ResolvedStageRef],
-        dict[StageId, ResolvedBaseSpec],
+        dict[StageId, StageResult],
     ]:
         """Load only the receipts on one selected producer branch."""
         loaded_run = selected_runs.get(reference)
@@ -332,9 +331,9 @@ def _verify_download_source_closure(
                 "download source attempt stages do not form a plan prefix"
             )
 
-        selected_specs: dict[StageId, BaseSpec] = {}
+        selected_specs: dict[StageId, StageSpec] = {}
         selected_refs: dict[StageId, ResolvedStageRef] = {}
-        selected_results: dict[StageId, ResolvedBaseSpec] = {}
+        selected_results: dict[StageId, StageResult] = {}
 
         source_stages = source_attempt.resolved_stages
 
@@ -402,8 +401,8 @@ def _verify_download_source_closure(
             selected_refs[branch_stage_id] = resolved
             selected_results[branch_stage_id] = stage_result
             if (
-                isinstance(stage_spec, InternalSpec)
-                and isinstance(stage_result, ResolvedInternalSpec)
+                isinstance(stage_spec, ComputationSpec)
+                and isinstance(stage_result, ComputationResult)
                 and not isinstance(stage_result.completion, ReusedStageCompletion)
             ):
                 for input_ref in stage_spec.inputs.values():
@@ -426,9 +425,9 @@ def _verify_download_source_closure(
         *,
         selected_run: RunSpec,
         selected_attempt: int,
-        selected_specs: Mapping[StageId, BaseSpec],
+        selected_specs: Mapping[StageId, StageSpec],
         selected_refs: Mapping[StageId, ResolvedStageRef],
-        selected_results: Mapping[StageId, ResolvedBaseSpec],
+        selected_results: Mapping[StageId, StageResult],
         producer_stage_id: StageId,
     ) -> tuple[VerifiedDownloadSource, ...]:
         reference = selected_refs.get(producer_stage_id)
@@ -454,7 +453,7 @@ def _verify_download_source_closure(
             if selected_output not in result.artifacts:
                 raise VerificationError("download source output is unavailable")
 
-            if isinstance(result, ResolvedDownloadSpec):
+            if isinstance(result, DownloadResult):
                 if selected_output not in result.retrievals:
                     raise VerificationError(
                         "download source output has no HTTP retrieval evidence"
@@ -488,8 +487,8 @@ def _verify_download_source_closure(
                 completed[key] = download_roots
                 return download_roots
 
-            if not isinstance(result, ResolvedInternalSpec) or not isinstance(
-                spec, InternalSpec
+            if not isinstance(result, ComputationResult) or not isinstance(
+                spec, ComputationSpec
             ):
                 raise VerificationError("download source producer is not traversable")
             if isinstance(result.completion, ReusedStageCompletion):
@@ -621,9 +620,9 @@ def _verify_download_source_closure(
         *,
         selected_run: RunSpec,
         selected_attempt: int,
-        selected_specs: Mapping[StageId, BaseSpec],
+        selected_specs: Mapping[StageId, StageSpec],
         selected_refs: Mapping[StageId, ResolvedStageRef],
-        selected_results: Mapping[StageId, ResolvedBaseSpec],
+        selected_results: Mapping[StageId, StageResult],
         consumer_stage_id: StageId,
     ) -> tuple[VerifiedDownloadSource, ...]:
         input_node = stage_node(
@@ -759,7 +758,7 @@ def _verify_download_source_closure(
 
 
 def _stage_artifact_files(
-    stage: ResolvedBaseSpec,
+    stage: StageResult,
 ) -> dict[str, tuple[SnapshotFileRef, ...]]:
     """Index every resolved artifact file by artifact name."""
     files: dict[str, tuple[SnapshotFileRef, ...]] = {}
@@ -780,8 +779,8 @@ def _artifact_relative_path(path: str) -> str:
 
 
 def _expected_reused_files(
-    source: ResolvedBaseSpec,
-    target: ResolvedBaseSpec,
+    source: StageResult,
+    target: StageResult,
 ) -> tuple[tuple[str, SnapshotFileRef, SnapshotFileRef], ...]:
     """Join source and target files by artifact name and relative path."""
     source_files = _stage_artifact_files(source)
@@ -838,7 +837,7 @@ def _rebuilt_reuse_key(
 ) -> StageReuseKey:
     """Rebuild one stage key from its verified plan values and input files."""
     stage = plan.stages.get(stage_id)
-    if not isinstance(stage, InternalSpec):
+    if not isinstance(stage, ComputationSpec):
         raise VerificationError("stage reuse requires an internal stage")
     metrics = {metric.metric_id: metric for metric in plan.experiment.metrics}
     try:
@@ -865,7 +864,7 @@ def verify_stage_reuse(
     source_inputs: Sequence[ReuseInputIdentity],
     target_plan: VerifiedRunPlan,
     target_stage: ResolvedStageRef,
-    target_result: ResolvedBaseSpec,
+    target_result: StageResult,
     target_inputs: Sequence[ReuseInputIdentity],
 ) -> StageReuseReceipt:
     """Verify one reuse receipt across its source, key, files, and metrics."""
@@ -1042,7 +1041,7 @@ def _verify_reused_stages(
     result: ResolvedRun,
     plan: VerifiedRunPlan,
     attempts: tuple[RunAttempt, ...],
-    stages: Mapping[int, Mapping[StageId, ResolvedBaseSpec]],
+    stages: Mapping[int, Mapping[StageId, StageResult]],
     inputs: Mapping[int, Mapping[StageId, Mapping[InputName, VerifiedInput]]],
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
@@ -1058,7 +1057,7 @@ def _verify_reused_stages(
         receipts: dict[StageId, StageReuseReceipt] = {}
         for stage_reference in attempt.resolved_stages:
             target = attempt_stages[stage_reference.stage_id]
-            if not isinstance(target, ResolvedParameterizedSpec) or not isinstance(
+            if not isinstance(target, ComputationResult) or not isinstance(
                 target.completion, ReusedStageCompletion
             ):
                 continue
@@ -1255,7 +1254,7 @@ def _verify_pointer_producer_structure(
         plan.run,
         fetcher=fetcher,
     )
-    resolved_stages: dict[StageId, ResolvedBaseSpec] = {}
+    resolved_stages: dict[StageId, StageResult] = {}
     for attempt in attempts:
         verify_attempt_journal(attempt, plan.run, fetcher=fetcher)
         stages = verify_attempt_stages(
@@ -1326,9 +1325,7 @@ def select_artifact_in_run(
     verified_run: VerifiedRunResult | VerifiedProducerRun,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
-) -> tuple[
-    RunAttempt, ResolvedStageRef, ResolvedBaseSpec, OutputSpec, ResolvedArtifact
-]:
+) -> tuple[RunAttempt, ResolvedStageRef, StageResult, OutputSpec, ResolvedArtifact]:
     """Check the producer and benchmark selection without reading artifact payloads."""
     expected_run_path = f"{run_root(verified_run.plan.run)}/resolved.yaml"
     if pointer.run.stored_at.path != expected_run_path:
@@ -1436,7 +1433,7 @@ def verify_artifact_in_run(
         data_role=declaration.data_role,
         fetcher=fetcher,
     )
-    if isinstance(producer_spec, ResolvedDownloadSpec):
+    if isinstance(producer_spec, DownloadResult):
         verify_download_retrieval(
             producer_attempt,
             verified_run.plan.run,
@@ -1469,7 +1466,7 @@ def verify_artifact_in_run(
 
 def verify_stored_input_selections(
     stage_id: StageId,
-    stage_spec: InternalSpec,
+    stage_spec: ComputationSpec,
     pointers: Mapping[InputName, ArtifactPointer],
 ) -> None:
     """Verify relationships among stored pointers consumed by one stage."""
@@ -1514,7 +1511,7 @@ def verify_stored_input_selections(
 
 
 def verify_stored_inputs(
-    resolved_stages: Mapping[StageId, ResolvedBaseSpec],
+    resolved_stages: Mapping[StageId, StageResult],
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
@@ -1524,7 +1521,7 @@ def verify_stored_inputs(
     verified_runs: dict[ResolvedRunRef, VerifiedProducerRun] = {}
 
     for stage_id, resolved_stage in resolved_stages.items():
-        if not isinstance(resolved_stage, ResolvedInternalSpec):
+        if not isinstance(resolved_stage, ComputationResult):
             continue
 
         stage_inputs: dict[InputName, VerifiedInput] = {}
@@ -1601,7 +1598,7 @@ def verify_stored_inputs(
 def verify_attempt_future_inputs(
     attempt: RunAttempt,
     run: RunSpec,
-    resolved_stages: Mapping[StageId, ResolvedBaseSpec],
+    resolved_stages: Mapping[StageId, StageResult],
     *,
     fetcher: StorageFetcher | None = None,
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
@@ -1615,7 +1612,7 @@ def verify_attempt_future_inputs(
     verified_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
     for consumer_stage_id, resolved_consumer_spec in resolved_stages.items():
         # Not checking download specs because they don't have any inputs to verify
-        if not isinstance(resolved_consumer_spec, ResolvedInternalSpec):
+        if not isinstance(resolved_consumer_spec, ComputationResult):
             continue
 
         stage_inputs: dict[InputName, VerifiedInput] = {}
@@ -1734,8 +1731,7 @@ def verify_benchmark_evidence(
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
-    verified_confirmation: tuple[RunAttempt, dict[StageId, ResolvedBaseSpec]]
-    | None = None,
+    verified_confirmation: tuple[RunAttempt, dict[StageId, StageResult]] | None = None,
 ) -> VerifiedBenchmarkResult:
     """Check assembled evidence using records verified in this invocation.
 
@@ -2102,9 +2098,9 @@ def _verify_run_result(
     )
     all_measurements: list[Measurement] = []
     measurement_references: list[ResolvedFileRef] = []
-    successful_stages: dict[StageId, ResolvedBaseSpec] = {}
+    successful_stages: dict[StageId, StageResult] = {}
     successful_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
-    attempt_stages: dict[int, dict[StageId, ResolvedBaseSpec]] = {}
+    attempt_stages: dict[int, dict[StageId, StageResult]] = {}
     all_attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = {}
     attempt_context_versions: dict[int, dict[StageId, Literal[2, 3]]] = {}
     stage_result_snapshots: set[tuple[str, ...]] = set()
@@ -2169,7 +2165,7 @@ def _verify_run_result(
         external_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
         stage_references = {item.stage_id: item for item in attempt.resolved_stages}
         for stage_id, resolved_stage in verified_stages.items():
-            if not isinstance(resolved_stage, ResolvedInternalSpec):
+            if not isinstance(resolved_stage, ComputationResult):
                 continue
             verified_external = verify_external_inputs(
                 attempt,
@@ -2188,7 +2184,7 @@ def _verify_run_result(
         )
         for stage_id, resolved_stage in verified_stages.items():
             if (
-                not isinstance(resolved_stage, ResolvedInternalSpec)
+                not isinstance(resolved_stage, ComputationResult)
                 or resolved_stage.spec.input_roots != "download"
             ):
                 continue

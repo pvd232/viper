@@ -148,7 +148,7 @@ completion_evidence = ["implementation_review"]
 
 [[requirements]]
 id = "PC-REQ-07"
-claim = "Replace repeated resolved-stage dispatch with common completion and result relationships. Preserve distinct actual execution, reuse and failure occurrences, attempted graph history, observations, checkpoints, source closure and verification contracts; identical payloads must not collapse distinct producing occurrences."
+claim = "Use StageSpec and ComputationSpec for declarations, and StageResult, DownloadResult and ComputationResult for completed results without retired aliases. Replace repeated resolved-stage dispatch with common completion and result relationships. Preserve distinct actual execution, reuse and failure occurrences, attempted graph history, observations, checkpoints, source closure and verification contracts; identical payloads must not collapse distinct producing occurrences."
 depends_on = ["PC-REQ-06"]
 verifier_ids = ["PC-VR-07"]
 
@@ -156,10 +156,11 @@ verifier_ids = ["PC-VR-07"]
 id = "PC-VR-07"
 requirement_ids = ["PC-REQ-07"]
 acceptance_conditions = ["All declared required stages execute or legitimately reuse; a shared payload retains each distinct result occurrence and its exact provenance.", "Forged or severed producer relationships, reuse substituted for independent confirmation, invalid attempt history and corrupted source evidence remain rejected."]
-success_case = { repository_id = "viper", path = "tests/test_protocol_consolidation.py", symbol = "test_distinct_completions_share_content_without_losing_provenance" }
+success_case = { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_benchmark_accepts_reused_evaluation_without_new_measurement" }
 rejection_cases = [
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_stage_reuse_rejects_each_severed_relationship" },
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_terminal_verification_rejects_forged_download_source_closure" },
+  { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_computation_result_rejects_mismatched_kind" },
 ]
 
 [[pair_blocks]]

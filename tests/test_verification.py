@@ -140,10 +140,9 @@ from viper.runtime import (
 from viper.serialization import document_digest, semantic_document_digest
 from viper.stages import (
     BuildSpec,
+    ComputationResult,
     DiagnosticSpec,
     EvalSpec,
-    ResolvedBuildSpec,
-    ResolvedTrainSpec,
     StageContextBinding,
     StageInvocationReceipt,
     TrainSpec,
@@ -1248,7 +1247,8 @@ class RunAndStageVerificationTests(unittest.TestCase):
             started_at=datetime(2026, 8, 21, 12, 5, tzinfo=UTC),
             completed_at=datetime(2026, 8, 21, 12, 25, tzinfo=UTC),
         )
-        resolved = ResolvedTrainSpec(
+        resolved = ComputationResult(
+            kind="train",
             spec=spec,
             completion=ExecutedStageCompletion(
                 source=resolved_git(source_raw, str(spec.implementation.path)),
@@ -2480,7 +2480,8 @@ class FutureInputVerificationTests(unittest.TestCase):
             started_at=datetime(2026, 8, 21, 12, 25, tzinfo=UTC),
             completed_at=datetime(2026, 8, 21, 12, 35, tzinfo=UTC),
         )
-        resolved_build = ResolvedBuildSpec(
+        resolved_build = ComputationResult(
+            kind="build",
             spec=build,
             completion=ExecutedStageCompletion(
                 source=resolved_git(
@@ -2514,7 +2515,8 @@ class FutureInputVerificationTests(unittest.TestCase):
             },
             completed_at=datetime(2026, 8, 21, 12, 20, tzinfo=UTC),
         )
-        resolved_train = ResolvedTrainSpec(
+        resolved_train = ComputationResult(
+            kind="train",
             spec=train,
             completion=ExecutedStageCompletion(
                 source=resolved_git(

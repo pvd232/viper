@@ -72,7 +72,7 @@ from .references import (
 from .reuse import StageReuseCandidate, StageReuseKey, stage_reuse_key_sha256
 from .runs import RunAttempt
 from .serialization import document_digest, parse_yaml_bytes, serialize_document
-from .stages import DownloadSpec, InternalSpec
+from .stages import ComputationSpec, DownloadSpec
 from .storage import local_artifact_store
 
 CatalogRunStatus = Literal["succeeded", "failed", "cancelled"]
@@ -595,7 +595,7 @@ def _write_run_source(
     inputs = tuple(
         stage.spec.inputs
         for stage in resolved_stages
-        if isinstance(stage.spec, (DownloadSpec, InternalSpec))
+        if isinstance(stage.spec, (DownloadSpec, ComputationSpec))
     )
     for digest in sorted(set(_digests(inputs))):
         connection.execute("INSERT INTO inputs VALUES (?, ?)", (key, digest))

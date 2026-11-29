@@ -70,8 +70,7 @@ from viper.serialization import (
     serialize_document,
 )
 from viper.stages import (
-    ResolvedParameterizedSpec,
-    ResolvedTrainSpec,
+    ComputationResult,
     StageInvocationReceipt,
     TrainSpec,
 )
@@ -361,7 +360,8 @@ def test_live_l4_stage_records_requested_backend(
     )
 
     train_result = verified.resolved_stages["train"]
-    assert isinstance(train_result, ResolvedTrainSpec)
+    assert isinstance(train_result, ComputationResult)
+    assert train_result.kind == "train"
     assert train_result.completion.kind == "executed"
     backend = train_result.completion.execution_context.backend
 
@@ -612,7 +612,7 @@ def test_python_adapter_and_cli_share_verification_boundary(
     stage = verified.plan.stages["train"]
     assert isinstance(stage, TrainSpec)
     resolved_train = verified.resolved_stages["train"]
-    assert isinstance(resolved_train, ResolvedParameterizedSpec)
+    assert isinstance(resolved_train, ComputationResult)
     original_reference = attempt.invocations[-1]
     original_receipt = StageInvocationReceipt.model_validate(
         parse_yaml_bytes(

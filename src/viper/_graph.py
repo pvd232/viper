@@ -50,12 +50,12 @@ from .repository import read_source
 from .reuse import ResolvedStageReuseRef, StageReuseReceipt
 from .runs import ResolvedAttemptRef, ResolvedRun, RunAttempt, RunSpec
 from .serialization import load_stage_spec, parse_yaml_bytes
-from .stages import ResolvedBaseSpec, ResolvedSpec, Spec
+from .stages import Spec, StageResult, StageResultUnion
 from .storage import LocalArtifactStore, load_storage_settings
 from .verification import verify_pointer_producer
 
 _SPEC_ADAPTER = TypeAdapter(Spec)
-_RESOLVED_SPEC_ADAPTER = TypeAdapter(ResolvedSpec)
+_RESOLVED_SPEC_ADAPTER = TypeAdapter(StageResultUnion)
 _DocumentDecoder = Callable[[object], BaseModel]
 SourceSnapshot = StageResultSnapshotRef | GitSource
 _SNAPSHOT_ADAPTER = TypeAdapter(SourceSnapshot)
@@ -528,7 +528,7 @@ def enroll_run(
                 resolved = reader.documents.get(stage.snapshot, {}).get(
                     stage.resolved_spec.path
                 )
-                if not isinstance(resolved, ResolvedBaseSpec):
+                if not isinstance(resolved, StageResult):
                     raise ValueError("producer stage record is missing")
                 captured = {
                     name: value.file

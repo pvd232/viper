@@ -62,10 +62,10 @@ from ..repository import read_source, resolve_root
 from ..reuse import ReuseFileIdentity, ReuseInputIdentity, artifact_input_identity
 from ..serialization import document_digest, parse_yaml_bytes
 from ..stages import (
-    BaseSpec,
+    ComputationSpec,
     DownloadSpec,
-    InternalSpec,
-    ResolvedBaseSpec,
+    StageResult,
+    StageSpec,
 )
 from ..storage import LocalArtifactStore, snapshot_file, workflow
 from ..verification import (
@@ -221,10 +221,10 @@ def resolve_inputs(
     run_id: RunId,
     attempt_id: int,
     stage_id: StageId,
-    stage: InternalSpec,
+    stage: ComputationSpec,
     completed: Mapping[StageId, ResolvedStageRef],
-    completed_results: Mapping[StageId, ResolvedBaseSpec],
-    stage_specs: Mapping[StageId, BaseSpec],
+    completed_results: Mapping[StageId, StageResult],
+    stage_specs: Mapping[StageId, StageSpec],
     fetcher: RunFetcher,
     policy: VerificationPolicy,
 ) -> tuple[

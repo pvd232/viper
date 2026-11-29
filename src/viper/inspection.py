@@ -18,7 +18,7 @@ from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
 from .reuse import StageReuseReceipt, stage_reuse_key_sha256
 from .runs import RunSpec
 from .serialization import document_digest, load_stage_spec, parse_yaml_bytes
-from .stages import InternalSpec
+from .stages import ComputationSpec
 
 
 class InspectionError(RuntimeError):
@@ -360,7 +360,7 @@ def lineage(
                 )
             )
 
-        if isinstance(stage, InternalSpec):
+        if isinstance(stage, ComputationSpec):
             for input_name, input_ref in sorted(stage.inputs.items()):
                 input_node = f"input:{stage_id}:{input_name}"
                 if isinstance(input_ref, FutureInputRef):

@@ -66,19 +66,17 @@ from ..runtime import (
 )
 from ..serialization import document_digest, parse_yaml_bytes, semantic_document_digest
 from ..stages import (
-    BaseSpec,
+    ComputationResult,
+    ComputationSpec,
+    ComputationSpecUnion,
+    DownloadResult,
     EvalSpec,
-    InternalSpec,
-    ParameterizedSpec,
-    ParameterizedStageSpec,
-    ResolvedBaseSpec,
-    ResolvedDownloadSpec,
-    ResolvedInternalSpec,
-    ResolvedParameterizedSpec,
-    ResolvedSpec,
     StageContextBinding,
     StageFileAccessReceipt,
     StageInvocationReceipt,
+    StageResult,
+    StageResultUnion,
+    StageSpec,
 )
 from ..workspace import (
     captured_input_path,
@@ -93,7 +91,7 @@ from .paths import (
 )
 from .runtime import verify_runtime_controls
 
-RESOLVED_SPEC_ADAPTER = TypeAdapter(ResolvedSpec)
+RESOLVED_SPEC_ADAPTER = TypeAdapter(StageResultUnion)
 
 
 def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -110,11 +108,11 @@ def _logical_input_paths(
     run: RunSpec,
     attempt_id: int,
     stage_id: StageId,
-    stage: BaseSpec,
-    stage_specs: Mapping[StageId, BaseSpec],
+    stage: StageSpec,
+    stage_specs: Mapping[StageId, StageSpec],
 ) -> dict[InputName, RelPath]:
     """Reconstruct the repository-relative input paths delivered to one stage."""
-    if not isinstance(stage, InternalSpec):
+    if not isinstance(stage, ComputationSpec):
         return {}
     paths: dict[InputName, RelPath] = {}
     for name, reference in stage.inputs.items():
@@ -198,7 +196,7 @@ def _verify_effective_env(
 
 
 def _executed_completion(
-    resolved: ResolvedParameterizedSpec,
+    resolved: ComputationResult,
 ) -> ExecutedStageCompletion:
     """Return workspace-process evidence or reject a reused stage on this path."""
     if not isinstance(resolved.completion, ExecutedStageCompletion):
@@ -248,9 +246,9 @@ def _verify_stage_invocation(
     attempt: RunAttempt,
     run: RunSpec,
     stage_id: StageId,
-    stage: ParameterizedStageSpec,
-    stage_specs: Mapping[StageId, BaseSpec],
-    resolved_stage: ResolvedParameterizedSpec,
+    stage: ComputationSpecUnion,
+    stage_specs: Mapping[StageId, StageSpec],
+    resolved_stage: ComputationResult,
     fetcher: StorageFetcher | None,
 ) -> StageInvocationReceipt:
     """Verify one invocation receipt against its plan, context, and startup facts."""
@@ -454,8 +452,8 @@ def _verify_unresolved_stage_invocation(
     attempt: RunAttempt,
     run: RunSpec,
     stage_id: StageId,
-    stage: ParameterizedStageSpec,
-    stage_specs: Mapping[StageId, BaseSpec],
+    stage: ComputationSpecUnion,
+    stage_specs: Mapping[StageId, StageSpec],
     fetcher: StorageFetcher | None,
 ) -> None:
     """Verify the terminal receipt for a started stage that did not resolve."""
@@ -513,7 +511,7 @@ def _verify_unresolved_stage_invocation(
 def verify_download_retrieval(
     attempt: RunAttempt,
     run: RunSpec,
-    resolved: ResolvedDownloadSpec,
+    resolved: DownloadResult,
     snapshot: StageResultSnapshotRef,
     input_name: InputName,
     *,
@@ -631,7 +629,7 @@ def _verify_download_retrievals(
     attempt: RunAttempt,
     run: RunSpec,
     stage_id: StageId,
-    resolved: ResolvedDownloadSpec,
+    resolved: DownloadResult,
     snapshot: StageResultSnapshotRef,
     *,
     fetcher: StorageFetcher | None,
@@ -651,14 +649,14 @@ def _verify_download_retrievals(
 def verify_attempt_stages(
     attempt: RunAttempt,
     run: RunSpec,
-    stage_specs: Mapping[StageId, BaseSpec],
+    stage_specs: Mapping[StageId, StageSpec],
     *,
     require_complete: bool,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
     verify_payloads: bool = True,
     context_versions: dict[StageId, Literal[2, 3]] | None = None,
-) -> dict[StageId, ResolvedBaseSpec]:
+) -> dict[StageId, StageResult]:
     """Verify the ordered resolved-stage prefix retained by one attempt.
 
     ``verify_payloads=False`` verifies the immutable execution structure without
@@ -680,12 +678,12 @@ def verify_attempt_stages(
     planned_invocation_stage_ids = tuple(
         stage_id
         for stage_id in expected_stage_ids
-        if isinstance(stage_specs[stage_id], ParameterizedSpec)
+        if isinstance(stage_specs[stage_id], ComputationSpec)
     )
     if len(attempt.invocations) > len(planned_invocation_stage_ids):
         raise VerificationError("attempt contains more invocations than planned stages")
 
-    verified_stages: dict[StageId, ResolvedBaseSpec] = {}
+    verified_stages: dict[StageId, StageResult] = {}
     invocation_index = 0
 
     for stage_index, stage_reference in enumerate(attempt.resolved_stages):
@@ -729,8 +727,8 @@ def verify_attempt_stages(
                 f"stage {stage_reference.stage_id!r} does not embed its stage spec"
             )
 
-        if isinstance(stage_spec, ParameterizedSpec):
-            if not isinstance(resolved_spec, ResolvedParameterizedSpec):
+        if isinstance(stage_spec, ComputationSpec):
+            if not isinstance(resolved_spec, ComputationResult):
                 raise VerificationError("workspace stage omitted invocation evidence")
             if resolved_spec.completion.kind == "reused":
                 invocation_reference = None
@@ -763,7 +761,7 @@ def verify_attempt_stages(
                     attempt=attempt,
                     run=run,
                     stage_id=stage_reference.stage_id,
-                    stage=cast(ParameterizedStageSpec, stage_spec),
+                    stage=cast(ComputationSpecUnion, stage_spec),
                     stage_specs=stage_specs,
                     resolved_stage=resolved_spec,
                     fetcher=fetcher,
@@ -792,7 +790,7 @@ def verify_attempt_stages(
                 "its containing attempt"
             )
 
-        if verify_payloads and isinstance(resolved_spec, ResolvedDownloadSpec):
+        if verify_payloads and isinstance(resolved_spec, DownloadResult):
             _verify_download_retrievals(
                 attempt,
                 run,
@@ -812,10 +810,10 @@ def verify_attempt_stages(
                     "preceding stage"
                 )
 
-        if isinstance(resolved_spec, ResolvedDownloadSpec):
+        if isinstance(resolved_spec, DownloadResult):
             resolved_environment = resolved_spec.env
             execution_context = resolved_spec.execution_context
-        elif isinstance(resolved_spec, ResolvedParameterizedSpec):
+        elif isinstance(resolved_spec, ComputationResult):
             if resolved_spec.completion.kind == "reused":
                 resolved_environment = None
                 execution_context = None
@@ -838,7 +836,7 @@ def verify_attempt_stages(
             )
 
         if (
-            isinstance(resolved_spec, ResolvedParameterizedSpec)
+            isinstance(resolved_spec, ComputationResult)
             and resolved_spec.completion.kind == "executed"
         ):
             expected_command = (
@@ -880,14 +878,14 @@ def verify_attempt_stages(
     if remaining_invocations == 1:
         stage_id = expected_stage_ids[len(attempt.resolved_stages)]
         stage_spec = stage_specs[stage_id]
-        if not isinstance(stage_spec, ParameterizedSpec):
+        if not isinstance(stage_spec, ComputationSpec):
             raise VerificationError("unresolved stage invocation is not parameterized")
         _verify_unresolved_stage_invocation(
             attempt.invocations[invocation_index],
             attempt=attempt,
             run=run,
             stage_id=stage_id,
-            stage=cast(ParameterizedStageSpec, stage_spec),
+            stage=cast(ComputationSpecUnion, stage_spec),
             stage_specs=stage_specs,
             fetcher=fetcher,
         )
@@ -919,9 +917,9 @@ def verify_attempt_files(
     attempt: RunAttempt,
     run: RunSpec,
     experiment: ExperimentSpec,
-    stage_specs: Mapping[StageId, BaseSpec],
+    stage_specs: Mapping[StageId, StageSpec],
     *,
-    resolved_stages: Mapping[StageId, ResolvedBaseSpec],
+    resolved_stages: Mapping[StageId, StageResult],
     fetcher: StorageFetcher | None = None,
     measurement_references: list[ResolvedFileRef] | None = None,
 ) -> tuple[Measurement, ...]:
@@ -1070,7 +1068,7 @@ def verify_attempt_files(
 
 
 def verify_measurement_stage_times(
-    resolved_stages: Mapping[StageId, ResolvedBaseSpec],
+    resolved_stages: Mapping[StageId, StageResult],
     measurements: tuple[Measurement, ...],
     experiment: ExperimentSpec,
 ) -> None:
@@ -1101,7 +1099,7 @@ def verify_external_inputs(
     attempt: RunAttempt,
     run: RunSpec,
     stage_id: StageId,
-    resolved: ResolvedInternalSpec,
+    resolved: ComputationResult,
     snapshot: StageResultSnapshotRef,
     *,
     fetcher: StorageFetcher | None,

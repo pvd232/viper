@@ -38,16 +38,15 @@ from ..references import (
 from ..runs import ResolvedRun, RunSpec
 from ..serialization import parse_yaml_bytes
 from ..stages import (
-    BaseSpec,
     BuildSpec,
+    ComputationSpec,
     DiagnosticSpec,
     DownloadSpec,
     EmbedSpec,
     EvalSpec,
-    InternalSpec,
-    ParameterizedSpec,
     Spec,
     StageDefinitionError,
+    StageSpec,
     TrainSpec,
     verify_stage_implementation_bytes,
 )
@@ -169,11 +168,11 @@ def _verify_http_dependencies(
 
 def _verify_stage_data_roles(
     stage_id: StageId,
-    stage: BaseSpec,
-    prior_stages: Mapping[StageId, BaseSpec],
+    stage: StageSpec,
+    prior_stages: Mapping[StageId, StageSpec],
 ) -> None:
     """Reject restricted inputs and artifact-role downgrades within a run plan."""
-    if not isinstance(stage, InternalSpec):
+    if not isinstance(stage, ComputationSpec):
         return
 
     input_roles = _stage_input_roles(stage_id, stage, prior_stages)
@@ -233,8 +232,8 @@ def _verify_stage_data_roles(
 
 def _stage_input_roles(
     stage_id: StageId,
-    stage: InternalSpec,
-    prior_stages: Mapping[StageId, BaseSpec],
+    stage: ComputationSpec,
+    prior_stages: Mapping[StageId, StageSpec],
 ) -> dict[InputName, DataRole]:
     """Resolve each internal stage input to its declared data role."""
     input_roles: dict[InputName, DataRole] = {}
@@ -450,7 +449,7 @@ def verify_run_plan_relationships(
     experiment: ExperimentSpec,
     variant: VariantSpec,
     benchmark: BenchmarkSpec | None,
-    stages: Mapping[StageId, BaseSpec],
+    stages: Mapping[StageId, StageSpec],
 ) -> None:
     """Verify plan relationships spanning experiment, variant, and stages."""
 
@@ -470,8 +469,8 @@ def verify_run_plan_relationships(
                 f"env lockfile of stage {stage_id!r}",
             )
 
-    prior_stages: dict[StageId, BaseSpec] = {}
-    prior_stages_by_id: dict[StageId, dict[StageId, BaseSpec]] = {}
+    prior_stages: dict[StageId, StageSpec] = {}
+    prior_stages_by_id: dict[StageId, dict[StageId, StageSpec]] = {}
     for stage_reference in run.stages:
         stage = stages[stage_reference.stage_id]
         prior_stages_by_id[stage_reference.stage_id] = dict(prior_stages)
@@ -528,7 +527,7 @@ def verify_run_plan_relationships(
     for stage_id, stage in stages.items():
         input_roles = (
             _stage_input_roles(stage_id, stage, prior_stages_by_id[stage_id])
-            if isinstance(stage, InternalSpec)
+            if isinstance(stage, ComputationSpec)
             else {}
         )
         for metric_id in stage.metric_ids:
@@ -607,13 +606,13 @@ def verify_run_plan_relationships(
 
 def verify_config_type_references(
     run: RunSpec,
-    stages: Mapping[StageId, BaseSpec],
+    stages: Mapping[StageId, StageSpec],
     *,
     fetcher: StorageFetcher | None = None,
 ) -> None:
     """Verify each parameterized stage's class against frozen source bytes."""
     for stage_id, stage in stages.items():
-        if not isinstance(stage, ParameterizedSpec):
+        if not isinstance(stage, ComputationSpec):
             continue
         _verify_config_type_reference(
             run,
@@ -628,9 +627,9 @@ def verify_stage_plan(
     run_spec_reference: ResolvedRunSpecRef,
     *,
     fetcher: StorageFetcher | None = None,
-) -> dict[StageId, BaseSpec]:
+) -> dict[StageId, StageSpec]:
     """Load and verify stage specs from the run-plan snapshot."""
-    loaded_stages: dict[StageId, BaseSpec] = {}
+    loaded_stages: dict[StageId, StageSpec] = {}
 
     for stage in run.stages:
         if stage.spec != stage_spec_path(run, stage.stage_id):
@@ -670,7 +669,7 @@ def verify_stage_plan(
         if isinstance(spec, DownloadSpec):
             _verify_http_dependencies(run, spec, fetcher=fetcher)
 
-        if isinstance(spec, ParameterizedSpec):
+        if isinstance(spec, ComputationSpec):
             implementation = spec.implementation
             try:
                 retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
@@ -703,7 +702,7 @@ def verify_stage_plan(
                     "is outside the canonical run artifact root"
                 )
 
-        if isinstance(spec, InternalSpec):
+        if isinstance(spec, ComputationSpec):
             for input_name, input_ref in spec.inputs.items():
                 if isinstance(
                     input_ref, StoredInputRef
@@ -713,7 +712,7 @@ def verify_stage_plan(
                         f"{stage.stage_id!r} is outside inputs"
                     )
 
-        if isinstance(spec, InternalSpec):
+        if isinstance(spec, ComputationSpec):
             stored_inputs = tuple(
                 input_ref
                 for input_ref in spec.inputs.values()
@@ -828,7 +827,7 @@ def verify_run_plan(
 
 
 def verify_stage_objectives(
-    stages: Mapping[StageId, BaseSpec],
+    stages: Mapping[StageId, StageSpec],
     experiment: ExperimentSpec,
 ) -> None:
     """Match every stage objective with one selected metric of an allowed mode."""

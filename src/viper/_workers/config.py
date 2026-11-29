@@ -12,7 +12,7 @@ from .._config.validation import (
     validate_config,
 )
 from ..serialization import load_stage_spec
-from ..stages import ParameterizedSpec
+from ..stages import ComputationSpec
 
 
 def main() -> int:
@@ -24,7 +24,7 @@ def main() -> int:
         Path(context_path).read_text(encoding="utf-8")
     )
     stage = load_stage_spec(context.stage_spec_path)
-    if not isinstance(stage, ParameterizedSpec):
+    if not isinstance(stage, ComputationSpec):
         raise ValueError("config validation requires a parameterized stage")
     reference = stage.config_type
     validated = validate_config(

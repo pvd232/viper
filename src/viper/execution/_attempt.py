@@ -65,12 +65,11 @@ from ..serialization import (
     write_synchronized,
 )
 from ..stages import (
-    BaseSpec,
+    ComputationResult,
+    ComputationSpec,
     DownloadSpec,
-    InternalSpec,
-    ParameterizedSpec,
-    ResolvedBaseSpec,
-    ResolvedInternalSpec,
+    StageResult,
+    StageSpec,
 )
 from ..storage import (
     LocalArtifactStore,
@@ -351,8 +350,8 @@ def execute_attempt(
         resolved_stage_refs: list[ResolvedStageRef] = []
         invocation_refs: list[ResolvedStageInvocationRef] = []
         completed: dict[StageId, ResolvedStageRef] = {}
-        completed_results: dict[StageId, ResolvedBaseSpec] = {}
-        loaded_stages: dict[StageId, BaseSpec] = {}
+        completed_results: dict[StageId, StageResult] = {}
+        loaded_stages: dict[StageId, StageSpec] = {}
         measurement_paths: list[Path] = []
         metric_verification_paths: list[Path] = []
         log_files: dict[str, bytes] = {}
@@ -485,7 +484,7 @@ def execute_attempt(
                         completed_at=stage_completed,
                     )
                 else:
-                    if not isinstance(stage, ParameterizedSpec):
+                    if not isinstance(stage, ComputationSpec):
                         raise RunError(
                             "workspace stage lacks its parameterized contract"
                         )
@@ -499,46 +498,41 @@ def execute_attempt(
                         source_location
                     ):
                         raise RunError("stage source differs from the frozen source")
-                    if isinstance(stage, InternalSpec):
-                        (
-                            resolved_inputs,
-                            input_paths,
-                            captured_inputs,
-                            stored_input_references,
-                            reuse_input_identities,
-                        ) = resolve_inputs(
-                            root,
-                            workspace,
-                            run.run_id,
-                            attempt_id,
+                    (
+                        resolved_inputs,
+                        input_paths,
+                        captured_inputs,
+                        stored_input_references,
+                        reuse_input_identities,
+                    ) = resolve_inputs(
+                        root,
+                        workspace,
+                        run.run_id,
+                        attempt_id,
+                        stage_reference.stage_id,
+                        stage,
+                        completed,
+                        completed_results,
+                        loaded_stages,
+                        fetcher,
+                        policy,
+                    )
+                    if stage.input_roots == "download":
+                        download_source_closure = verify_download_source_closure(
                             stage_reference.stage_id,
                             stage,
-                            completed,
-                            completed_results,
-                            loaded_stages,
-                            fetcher,
-                            policy,
+                            run=run,
+                            attempt_id=attempt_id,
+                            resolved_inputs=resolved_inputs,
+                            stage_specs=loaded_stages,
+                            completed_stages=completed,
+                            completed_results=completed_results,
+                            policy=policy,
+                            fetcher=fetcher,
                         )
-                        if stage.input_roots == "download":
-                            download_source_closure = verify_download_source_closure(
-                                stage_reference.stage_id,
-                                stage,
-                                run=run,
-                                attempt_id=attempt_id,
-                                resolved_inputs=resolved_inputs,
-                                stage_specs=loaded_stages,
-                                completed_stages=completed,
-                                completed_results=completed_results,
-                                policy=policy,
-                                fetcher=fetcher,
-                            )
-                    if (
-                        isinstance(stage, InternalSpec)
-                        and purpose == "run"
-                        and (
-                            stage.reuse == "verified"
-                            or stage_reference.stage_id in retry_candidates
-                        )
+                    if purpose == "run" and (
+                        stage.reuse == "verified"
+                        or stage_reference.stage_id in retry_candidates
                     ):
                         resolved_lockfile = resolve_git_file(
                             fetcher,
@@ -770,14 +764,13 @@ def execute_attempt(
                 resolved_stage_refs.append(resolved_stage_ref)
                 completed[stage_reference.stage_id] = resolved_stage_ref
                 completed_results[stage_reference.stage_id] = resolved
-                if isinstance(stage, InternalSpec):
-                    resolved_internal = ResolvedInternalSpec.model_validate(resolved)
+                if isinstance(resolved, ComputationResult):
                     run_after_stage_metrics(
                         root,
                         run,
                         stage_reference.stage_id,
-                        stage,
-                        resolved_internal,
+                        resolved.spec,
+                        resolved,
                         resolved_stage_ref,
                         completed_results,
                         stored_input_references,

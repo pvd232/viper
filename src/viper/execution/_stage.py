@@ -47,12 +47,11 @@ from ..runtime import (
 )
 from ..serialization import document_digest, load_stage_spec, semantic_document_digest
 from ..stages import (
-    BaseSpec,
-    InternalSpec,
-    ParameterizedSpec,
-    ParameterizedStageSpec,
+    ComputationSpec,
+    ComputationSpecUnion,
     StageContextBinding,
     StageInvocationReceipt,
+    StageSpec,
 )
 from ..workspace import captured_input_path, stored_input_path
 
@@ -296,14 +295,12 @@ def _logical_input_paths(
     repository_root: Path,
     run: RunSpec,
     stage_reference: RunStageRef,
-    stage_spec: ParameterizedSpec,
+    stage_spec: ComputationSpec,
     attempt_id: int,
     supplied_inputs: dict[str, Path],
 ) -> dict[str, str]:
     """Derive plan-owned input paths for the invocation receipt."""
-    if not isinstance(stage_spec, InternalSpec):
-        return {}
-    loaded: dict[str, BaseSpec] = {}
+    loaded: dict[str, StageSpec] = {}
     for reference in run.stages:
         if reference.stage_id == stage_reference.stage_id:
             break
@@ -356,7 +353,7 @@ def execute_stage_process(
     repository_root: Path,
     run: RunSpec,
     stage_reference: RunStageRef,
-    stage_spec: ParameterizedSpec,
+    stage_spec: ComputationSpec,
     *,
     attempt_id: int = 1,
     input_paths: dict[str, Path] | None = None,
@@ -386,7 +383,7 @@ def execute_stage_process(
     ):
         raise StageExecutionError("stage implementation SHA-256 differs")
 
-    parameterized_stage = cast(ParameterizedStageSpec, stage_spec)
+    parameterized_stage = cast(ComputationSpecUnion, stage_spec)
     try:
         validate_stage_config(
             root,

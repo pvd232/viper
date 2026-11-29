@@ -185,9 +185,8 @@ from viper.runtime import LocalEnvSpec as LocalEnvironmentSpec
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import (
     BuildSpec,
+    ComputationResult,
     DownloadSpec,
-    ResolvedBuildSpec,
-    ResolvedTrainSpec,
     StageImplementationRef,
     StageInvocationReceipt,
     TrainSpec,
@@ -962,7 +961,8 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
         fetcher=fetcher,
     )
     verified_train = verified_result.resolved_stages["train"]
-    assert isinstance(verified_train, ResolvedTrainSpec)
+    assert isinstance(verified_train, ComputationResult)
+    assert verified_train.kind == "train"
     assert verified_train.download_source_closure is not None
     assert tuple(verified_train.download_source_closure.roots) == ("prior",)
     assert verified_train.download_source_closure.roots["prior"][0].stage_id == (
@@ -1303,7 +1303,8 @@ def test_train_stage_captures_local_external_input(
     )
 
     resolved_train = verified.resolved_stages["train"]
-    assert isinstance(resolved_train, ResolvedTrainSpec)
+    assert isinstance(resolved_train, ComputationResult)
+    assert resolved_train.kind == "train"
     assert resolved_train.artifacts[TrainKeys.MODEL].relative_path == "model.bin"
     assert (
         resolved_train.artifacts[TrainKeys.RESUME_STATE].relative_path
@@ -2604,7 +2605,8 @@ def test_retry_reuses_completed_stage_from_failed_attempt(tmp_path: Path) -> Non
         fetcher=RunFetcher(root, store, REPOSITORY),
     )
     resolved_prepare = verified.resolved_stages["prepare"]
-    assert isinstance(resolved_prepare, ResolvedBuildSpec)
+    assert isinstance(resolved_prepare, ComputationResult)
+    assert resolved_prepare.kind == "build"
     completion = resolved_prepare.completion
 
     assert isinstance(completion, ReusedStageCompletion)
@@ -2960,7 +2962,8 @@ def test_verified_reuse_skips_stage_process(
         fetcher=fetcher,
     )
     reused_train = second_verified.resolved_stages["train"]
-    assert isinstance(reused_train, ResolvedTrainSpec)
+    assert isinstance(reused_train, ComputationResult)
+    assert reused_train.kind == "train"
     assert reused_train.artifacts[TrainKeys.MODEL].relative_path == "model.bin"
     assert (
         reused_train.artifacts[TrainKeys.RESUME_STATE].relative_path

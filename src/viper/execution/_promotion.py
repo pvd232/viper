@@ -42,7 +42,7 @@ from ..references import (
 from ..reuse import ResolvedStageReuseRef, StageReuseReceipt, stage_spec_sha256
 from ..runs import ResolvedRun, RunSpec
 from ..serialization import parse_yaml_bytes, serialize_document
-from ..stages import InternalSpec, ResolvedSpec, Spec
+from ..stages import ComputationSpec, Spec, StageResultUnion
 from ..storage import (
     LocalArtifactStore,
     ViperCloudDestination,
@@ -56,7 +56,7 @@ from ._restore import resolve_run_reference
 from .errors import RunPromotionError
 
 _SPEC_ADAPTER = TypeAdapter(Spec)
-_RESOLVED_SPEC_ADAPTER = TypeAdapter(ResolvedSpec)
+_RESOLVED_SPEC_ADAPTER = TypeAdapter(StageResultUnion)
 _DocumentDecoder = Callable[[object], BaseModel]
 _SourceSnapshotRef = StageResultSnapshotRef | GitSource
 _SNAPSHOT_ADAPTER = TypeAdapter(_SourceSnapshotRef)
@@ -421,7 +421,7 @@ class RunGraphPromoter(RunGraphReader):
         original = self.documents[source.snapshot][source.resolved_spec.path]
         rewritten_source = self.rewrite_typed(original)
         spec = getattr(rewritten_source, "spec", None)
-        if not isinstance(spec, InternalSpec):
+        if not isinstance(spec, ComputationSpec):
             raise RunPromotionError("reuse source is not an internal stage")
         updates = {
             name: self.rewrite_typed(getattr(value, name))

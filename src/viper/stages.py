@@ -170,7 +170,7 @@ class StageInvocationReceipt(ProtocolModel):
         return self
 
 
-class BaseSpec(ProtocolModel):
+class StageSpec(ProtocolModel):
     """Execution request recorded before a stage runs."""
 
     kind: str
@@ -182,7 +182,7 @@ class BaseSpec(ProtocolModel):
     outputs: StageOutputs[OutputSpec]
 
     @model_validator(mode="after")
-    def validate_output_paths(self) -> BaseSpec:
+    def validate_output_paths(self) -> StageSpec:
         """Require each output path to belong to its named stage and output."""
         if len(set(self.metric_ids)) != len(self.metric_ids):
             raise ValueError("stage metric IDs must be unique")
@@ -214,38 +214,7 @@ class BaseSpec(ProtocolModel):
         return self
 
 
-class ParameterizedSpec(BaseSpec):
-    """Request an operation governed by one workspace-defined config type."""
-
-    implementation: StageImplementationRef
-    config_type: ConfigTypeRef
-    reuse: StageReuseMode = Field(
-        default="verified",
-        description=(
-            "Reuse a fully verified matching stage result by default; "
-            "never forces computation in a new run."
-        ),
-    )
-    file_access: StageFileAccessMode = Field(
-        default="unrestricted",
-        description=(
-            "Whether the worker checks CPython-visible file opens against the "
-            "stage's declared paths and records successful Python open calls."
-        ),
-    )
-
-    @model_validator(mode="after")
-    def validate_implementation_path(self) -> ParameterizedSpec:
-        """Keep the workspace callable outside every declared artifact root."""
-        for name, artifact in self.outputs.items():
-            if repo_file_paths_overlap(artifact.path, self.implementation.path):
-                raise ValueError(
-                    f"artifact {name!r} path collides with the stage implementation"
-                )
-        return self
-
-
-class DownloadSpec(BaseSpec):
+class DownloadSpec(StageSpec):
     """Request HTTP retrievals into same-named single-file outputs."""
 
     kind: Literal["download"] = "download"  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -263,10 +232,32 @@ class DownloadSpec(BaseSpec):
         return self
 
 
-class InternalSpec(ParameterizedSpec):
-    """Request a workspace stage with zero or more declared inputs."""
+class ComputationSpec(StageSpec):
+    """Request a workspace computation with frozen code and declared inputs."""
 
-    inputs: dict[InputName, InputRef] = Field(default_factory=dict)
+    implementation: StageImplementationRef = Field(
+        description="Pinned callable and workspace source dependencies."
+    )
+    config_type: ConfigTypeRef = Field(
+        description="Config class selected by the workspace callable."
+    )
+    reuse: StageReuseMode = Field(
+        default="verified",
+        description=(
+            "Reuse a fully verified matching stage result by default; "
+            "never forces computation in a new run."
+        ),
+    )
+    file_access: StageFileAccessMode = Field(
+        default="unrestricted",
+        description=(
+            "Whether the worker checks CPython-visible file opens against the "
+            "stage's declared paths and records successful Python open calls."
+        ),
+    )
+    inputs: dict[InputName, InputRef] = Field(
+        default_factory=dict, description="Named values required by the computation."
+    )
     input_roots: Literal["any", "download"] = Field(
         default="any",
         description=(
@@ -275,7 +266,17 @@ class InternalSpec(ParameterizedSpec):
     )
 
     @model_validator(mode="after")
-    def validate_local_path_collisions(self) -> InternalSpec:
+    def validate_implementation_path(self) -> ComputationSpec:
+        """Keep the workspace callable outside every declared artifact root."""
+        for name, artifact in self.outputs.items():
+            if repo_file_paths_overlap(artifact.path, self.implementation.path):
+                raise ValueError(
+                    f"artifact {name!r} path collides with the stage implementation"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def validate_local_path_collisions(self) -> ComputationSpec:
         """Keep stored inputs, scripts, and artifact paths disjoint."""
         if self.input_roots == "download" and not self.inputs:
             raise ValueError("download input roots require at least one input")
@@ -309,14 +310,14 @@ class InternalSpec(ParameterizedSpec):
         return self
 
 
-class BuildSpec(InternalSpec):
+class BuildSpec(ComputationSpec):
     """Request a workspace function that prepares data or other input artifacts."""
 
     kind: Literal["build"] = "build"  # pyright: ignore[reportIncompatibleVariableOverride]
     config: BuildConfig
 
 
-class EmbedSpec(InternalSpec):
+class EmbedSpec(ComputationSpec):
     """Request construction of a workspace-defined embedding artifact."""
 
     kind: Literal["embed"] = "embed"  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -334,14 +335,14 @@ class EmbedSpec(InternalSpec):
         return self
 
 
-class DiagnosticSpec(InternalSpec):
+class DiagnosticSpec(ComputationSpec):
     """Request a diagnostic stage whose outputs cannot feed downstream stages."""
 
     kind: Literal["diagnostic"] = "diagnostic"  # pyright: ignore[reportIncompatibleVariableOverride]
     config: DiagnosticConfig
 
 
-class TrainSpec(InternalSpec):
+class TrainSpec(ComputationSpec):
     """Request training with a measured minimization or maximization objective."""
 
     kind: Literal["train"] = "train"  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -387,7 +388,7 @@ class TrainSpec(InternalSpec):
         return self
 
 
-class EvalSpec(InternalSpec):
+class EvalSpec(ComputationSpec):
     """Request prediction and recomputed metrics for one fixed eval."""
 
     kind: Literal["eval"] = "eval"  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -451,28 +452,28 @@ class EvalSpec(InternalSpec):
         return self
 
 
-ParameterizedStageSpec = BuildSpec | EmbedSpec | DiagnosticSpec | TrainSpec | EvalSpec
+ComputationSpecUnion = BuildSpec | EmbedSpec | DiagnosticSpec | TrainSpec | EvalSpec
 
 
 Spec = Annotated[
-    DownloadSpec | ParameterizedStageSpec,
+    DownloadSpec | ComputationSpecUnion,
     Field(discriminator="kind"),
 ]
 
 
-class ResolvedBaseSpec(ProtocolModel):
-    """Record an execution and the exact output files it produced."""
+class StageResult(ProtocolModel):
+    """Record one completed stage and the exact output artifacts it provides."""
 
     schema_version: Literal[2] = 2
     kind: str
 
-    spec: BaseSpec
+    spec: StageSpec
     artifacts: dict[ArtifactName, ResolvedArtifact] = Field(min_length=1)
     completed_at: AwareDatetime
 
     @model_validator(mode="after")
-    def validate_common_invariants(self) -> ResolvedBaseSpec:
-        """Match realized source, artifacts, env, and context to the request."""
+    def validate_common_invariants(self) -> StageResult:
+        """Match each output artifact to its declared name, kind, and path."""
         if set(self.artifacts) != set(self.spec.outputs.keys()):
             raise ValueError("resolved artifact names must match declared output names")
 
@@ -513,14 +514,21 @@ class ResolvedBaseSpec(ProtocolModel):
         return self
 
 
-class ResolvedExecutedSpec(ResolvedBaseSpec):
-    """Record environment evidence created by a runner-owned execution."""
+class DownloadResult(StageResult):
+    """Record a completed download, its retrievals, and the observed runtime."""
 
-    env: ResolvedEnv
-    execution_context: ExecutionContext
+    kind: Literal["download"] = "download"  # pyright: ignore[reportIncompatibleVariableOverride]
+    spec: DownloadSpec  # pyright: ignore[reportIncompatibleVariableOverride]
+    env: ResolvedEnv = Field(description="Resolved environment of the download.")
+    execution_context: ExecutionContext = Field(
+        description="Host and backend observed while retrieving the inputs."
+    )
+    retrievals: dict[InputName, ResolvedHttpRetrieval] = Field(
+        description="Retrieval evidence keyed by the declared input name."
+    )
 
     @model_validator(mode="after")
-    def validate_execution_environment(self) -> ResolvedExecutedSpec:
+    def validate_execution_environment(self) -> DownloadResult:
         """Match the resolved environment to its request and observed host."""
         requested_environment = self.spec.env
         if requested_environment is not None:
@@ -593,17 +601,8 @@ class ResolvedExecutedSpec(ResolvedBaseSpec):
 
         return self
 
-
-class ResolvedDownloadSpec(ResolvedExecutedSpec):
-    """Bind every frozen HTTP input to its completed retrieval evidence."""
-
-    kind: Literal["download"] = "download"  # pyright: ignore[reportIncompatibleVariableOverride]
-    spec: DownloadSpec  # pyright: ignore[reportIncompatibleVariableOverride]
-
-    retrievals: dict[InputName, ResolvedHttpRetrieval]
-
     @model_validator(mode="after")
-    def validate_download_retrievals(self) -> ResolvedDownloadSpec:
+    def validate_download_retrievals(self) -> DownloadResult:
         """Match each retrieval to its request, HTTP implementation, and timing."""
         if set(self.retrievals) != set(self.spec.inputs):
             raise ValueError("resolved retrieval names must match download inputs")
@@ -628,11 +627,32 @@ class ResolvedDownloadSpec(ResolvedExecutedSpec):
         return self
 
 
-class ResolvedParameterizedSpec(ResolvedBaseSpec):
-    """Record an executed or verified-reused workspace stage."""
+class ComputationResult(StageResult):
+    """Record the output artifacts of one completed workspace computation."""
 
-    spec: ParameterizedSpec  # pyright: ignore[reportIncompatibleVariableOverride]
-    completion: StageCompletion
+    kind: Literal["build", "embed", "diagnostic", "train", "eval"] = Field(
+        description="Kind of the workspace stage that produced this result."
+    )
+    spec: Annotated[
+        ComputationSpecUnion,
+        Field(
+            discriminator="kind",
+            description="Frozen stage specification governing this result.",
+        ),
+    ]
+    completion: StageCompletion = Field(
+        description="Evidence of actual execution or selection of a verified result."
+    )
+    inputs: dict[InputName, ResolvedInputRef] = Field(
+        description="Resolved producer and captured-file evidence for each input."
+    )
+    download_source_closure: DownloadSourceClosureReceipt | None = Field(
+        default=None,
+        description=(
+            "Pre-execution proof that every transitive input terminates at an "
+            "immutable Download receipt."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -658,7 +678,7 @@ class ResolvedParameterizedSpec(ResolvedBaseSpec):
         return payload
 
     @model_validator(mode="after")
-    def validate_workspace_invocation(self) -> ResolvedParameterizedSpec:
+    def validate_workspace_invocation(self) -> ComputationResult:
         """Match the resolved source to the selected workspace callable."""
         if self.completion.kind == "reused":
             return self
@@ -668,23 +688,11 @@ class ResolvedParameterizedSpec(ResolvedBaseSpec):
             )
         return self
 
-
-class ResolvedInternalSpec(ResolvedParameterizedSpec):
-    """Record an operation that consumes previously produced artifacts."""
-
-    spec: InternalSpec  # pyright: ignore[reportIncompatibleVariableOverride]
-    inputs: dict[InputName, ResolvedInputRef]
-    download_source_closure: DownloadSourceClosureReceipt | None = Field(
-        default=None,
-        description=(
-            "Pre-execution proof that every transitive input terminates at an "
-            "immutable Download receipt."
-        ),
-    )
-
     @model_validator(mode="after")
-    def validate_internal_inputs(self) -> ResolvedInternalSpec:
-        """Match each realized internal input to the frozen request."""
+    def validate_internal_inputs(self) -> ComputationResult:
+        """Match the result kind and each realized input to the frozen request."""
+        if self.kind != self.spec.kind:
+            raise ValueError("resolved stage kind differs from its specification")
         if set(self.inputs) != set(self.spec.inputs):
             raise ValueError(
                 "resolved input names must match the stage spec input names"
@@ -726,48 +734,8 @@ class ResolvedInternalSpec(ResolvedParameterizedSpec):
         return self
 
 
-class ResolvedBuildSpec(ResolvedInternalSpec):
-    """Record the realized execution of one build stage."""
-
-    kind: Literal["build"] = "build"  # pyright: ignore[reportIncompatibleVariableOverride]
-    spec: BuildSpec  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
-class ResolvedEmbedSpec(ResolvedInternalSpec):
-    """Record the realized execution of one embedding stage."""
-
-    kind: Literal["embed"] = "embed"  # pyright: ignore[reportIncompatibleVariableOverride]
-    spec: EmbedSpec  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
-class ResolvedDiagnosticSpec(ResolvedInternalSpec):
-    """Record the realized execution of one diagnostic stage."""
-
-    kind: Literal["diagnostic"] = "diagnostic"  # pyright: ignore[reportIncompatibleVariableOverride]
-    spec: DiagnosticSpec  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
-class ResolvedTrainSpec(ResolvedInternalSpec):
-    """Record the realized execution of one training stage."""
-
-    kind: Literal["train"] = "train"  # pyright: ignore[reportIncompatibleVariableOverride]
-    spec: TrainSpec  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
-class ResolvedEvalSpec(ResolvedInternalSpec):
-    """Record the realized execution of one eval stage."""
-
-    kind: Literal["eval"] = "eval"  # pyright: ignore[reportIncompatibleVariableOverride]
-    spec: EvalSpec  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
-ResolvedSpec = Annotated[
-    ResolvedDownloadSpec
-    | ResolvedBuildSpec
-    | ResolvedEmbedSpec
-    | ResolvedDiagnosticSpec
-    | ResolvedTrainSpec
-    | ResolvedEvalSpec,
+StageResultUnion = Annotated[
+    DownloadResult | ComputationResult,
     Field(discriminator="kind"),
 ]
 
@@ -975,7 +943,7 @@ def stage_definition(function: Callable[..., Any]) -> StageDefinition[Any]:
 
 def validate_stage_definition(
     repository_root: Path,
-    stage: ParameterizedSpec,
+    stage: ComputationSpec,
 ) -> None:
     """Match one decorated callable with its frozen stage and config class."""
     root = repository_root.resolve()

@@ -20,7 +20,7 @@ from .references import (
 )
 from .reuse import StageReuseReceipt
 from .runs import ResolvedRun, RunAttempt, RunSpec
-from .stages import BaseSpec, ResolvedBaseSpec
+from .stages import StageResult, StageSpec
 
 
 class VerificationError(ValueError):
@@ -86,7 +86,7 @@ class VerifiedRunPlan:
     experiment: ExperimentSpec
     variant: VariantSpec
     benchmark: BenchmarkSpec | None
-    stages: dict[StageId, BaseSpec]
+    stages: dict[StageId, StageSpec]
 
 
 @dataclass(frozen=True)
@@ -96,15 +96,13 @@ class VerifiedRunResult:
     result: ResolvedRun
     plan: VerifiedRunPlan
     attempts: tuple[RunAttempt, ...]
-    resolved_stages: dict[StageId, ResolvedBaseSpec]
+    resolved_stages: dict[StageId, StageResult]
     measurements: tuple[Measurement, ...]
     # Each entry identifies the JSONL file containing the same-position measurement.
     measurement_references: tuple[ResolvedFileRef, ...] = ()
     inputs: dict[StageId, dict[InputName, VerifiedInput]] = field(default_factory=dict)
     reuse: dict[StageId, StageReuseReceipt] = field(default_factory=dict)
-    attempt_stages: dict[int, dict[StageId, ResolvedBaseSpec]] = field(
-        default_factory=dict
-    )
+    attempt_stages: dict[int, dict[StageId, StageResult]] = field(default_factory=dict)
     attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = field(
         default_factory=dict
     )
@@ -123,7 +121,7 @@ class VerifiedProducerRun:
     result: ResolvedRun
     plan: VerifiedRunPlan
     attempts: tuple[RunAttempt, ...]
-    resolved_stages: dict[StageId, ResolvedBaseSpec]
+    resolved_stages: dict[StageId, StageResult]
 
 
 @dataclass(frozen=True)
@@ -133,7 +131,7 @@ class VerifiedBenchmarkResult:
     result: BenchmarkResult
     run: VerifiedRunResult
     confirmation: RunAttempt
-    confirmation_stages: dict[StageId, ResolvedBaseSpec]
+    confirmation_stages: dict[StageId, StageResult]
     confirmation_measurements: tuple[Measurement, ...]
 
 

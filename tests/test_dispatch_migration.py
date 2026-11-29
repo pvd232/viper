@@ -8,8 +8,6 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 import viper.authoring as authoring
-import viper.execution._resolution as resolution
-import viper.execution._reuse as reuse
 import viper.serialization as serialization
 import viper.stages as stages
 
@@ -26,32 +24,27 @@ def test_frozen_stage_union_contains_every_supported_kind() -> None:
 
 def test_resolved_stage_union_contains_every_supported_kind() -> None:
     """Keep every stage discriminator in the resolved union."""
-    schema = TypeAdapter(stages.ResolvedSpec).json_schema()
-    assert set(schema["discriminator"]["mapping"]) == SUPPORTED_KINDS
+    schema = TypeAdapter(stages.StageResultUnion).json_schema()
+    mapping = schema["discriminator"]["mapping"]
+    assert set(mapping) == SUPPORTED_KINDS
+    assert len({mapping[kind] for kind in SUPPORTED_KINDS - {"download"}}) == 1
+    assert mapping["download"] != mapping["train"]
 
 
-@pytest.mark.parametrize(
-    "module,function_name",
-    [
-        (authoring, "stage"),
-        (resolution, "resolve_stage"),
-        (reuse, "_resolved_stage"),
-    ],
-)
-def test_stage_dispatch_has_explicit_unsupported_kind_error(
-    module: object,
-    function_name: str,
-) -> None:
-    """Forbid an evaluation or other subtype as the default branch."""
-    source = inspect.getsource(getattr(module, function_name))
+def test_stage_dispatch_has_explicit_unsupported_kind_error() -> None:
+    """Reject unsupported kinds rather than silently authoring an eval."""
+    source = inspect.getsource(authoring.stage)
     assert "unsupported stage kind" in source
-    assert "return ResolvedEvalSpec" not in source.split("else:")[-1]
 
 
 def test_unknown_stage_discriminator_is_rejected_by_name() -> None:
     """Report the received discriminator instead of guessing its subtype."""
     with pytest.raises(ValidationError, match="unknown"):
         TypeAdapter(stages.Spec).validate_python(
+            {"kind": "unknown", "schema_version": 2}
+        )
+    with pytest.raises(ValidationError, match="unknown"):
+        TypeAdapter(stages.StageResultUnion).validate_python(
             {"kind": "unknown", "schema_version": 2}
         )
 

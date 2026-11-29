@@ -50,11 +50,10 @@ from .runtime import (
 )
 from .serialization import load_stage_spec, parse_yaml_bytes
 from .stages import (
-    BaseSpec,
+    ComputationSpec,
     DownloadSpec,
-    InternalSpec,
-    ParameterizedSpec,
     StageDefinitionError,
+    StageSpec,
     validate_stage_definition,
     verify_stage_implementation_bytes,
 )
@@ -224,7 +223,7 @@ def preflight_plan(
 
     active_python_env = observe_python_env()
 
-    loaded: dict[StageId, BaseSpec] = {}
+    loaded: dict[StageId, StageSpec] = {}
     prior: set[StageId] = set()
     for reference in run.stages:
         target = root / reference.spec
@@ -259,7 +258,7 @@ def preflight_plan(
         checks.append(_check("stage.document", reference.stage_id, True, ""))
         loaded[reference.stage_id] = stage
 
-        if isinstance(stage, ParameterizedSpec):
+        if isinstance(stage, ComputationSpec):
             implementation_path = root / stage.implementation.path
             try:
                 implementation_raw = implementation_path.read_bytes()
@@ -377,7 +376,7 @@ def preflight_plan(
             )
         )
 
-        if isinstance(stage, ParameterizedSpec):
+        if isinstance(stage, ComputationSpec):
             config_identity_valid = False
             config_validation_valid = False
             config_reference = stage.config_type
@@ -483,7 +482,7 @@ def preflight_plan(
             )
 
         valid_future_inputs = True
-        if isinstance(stage, InternalSpec):
+        if isinstance(stage, ComputationSpec):
             for input_ref in stage.inputs.values():
                 if not isinstance(input_ref, FutureInputRef):
                     continue
@@ -503,7 +502,7 @@ def preflight_plan(
             )
         )
         valid_stored_inputs = True
-        if isinstance(stage, InternalSpec):
+        if isinstance(stage, ComputationSpec):
             policy = VerificationPolicy(
                 trusted_source_repositories=frozenset({str(run.source.repository)})
             )

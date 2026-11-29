@@ -1,6 +1,6 @@
 schema_version = 1
 contract_id = "protocol-consolidation"
-package_sha256 = "660fb92607fa03471b9c7d2e5439f61fda8176f3892d4cac79aeca2ec54b010a"
+package_sha256 = "02c16d322bec874951acc835ca5b5264c7c54eac6769fae759ecfa9da3e8a2b3"
 pair_block_id = "PC-PB-01"
 baseline_commit = "75e2e239aed71558c2d00b6d4b357023ce632e1f"
 change_summary = ["Remove the duplicate private worker module; retain the canonical worker unchanged."]

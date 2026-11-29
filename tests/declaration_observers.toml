@@ -259,7 +259,7 @@ tests = [
 ]
 
 [[declarations]]
-id = "src/viper/stages.py:ParameterizedSpec.file_access"
+id = "src/viper/stages.py:ComputationSpec.file_access"
 fallback_domain = "domain_protocol"
 tests = [
   "tests/test_authoring.py::test_plan_freezes_declared_file_access",

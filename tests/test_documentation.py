@@ -65,7 +65,7 @@ def test_protocol_reference_does_not_repeat_the_walkthrough_or_guarantees() -> N
     assert "## Terms that mark different lifecycle states" in text
     assert "| Record | Purpose |" in text
     assert "| Record | Scope | Purpose |" not in text
-    assert "| `ResolvedSpec` | Records the artifacts" in text
+    assert "| `StageResult` | Records the artifacts" in text
     assert "## What happens during a run" not in text
     assert "## Core acceptance relation" not in text
 

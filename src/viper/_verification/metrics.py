@@ -42,7 +42,7 @@ from ..runtime import (
     process_environment,
 )
 from ..serialization import parse_yaml_bytes
-from ..stages import BaseSpec, ResolvedBaseSpec
+from ..stages import StageResult, StageSpec
 from . import storage
 from .paths import run_root
 from .runtime import verify_runtime_controls
@@ -81,7 +81,7 @@ def eval_metric_receipts(
 
 def _verify_metric_worker_runtime(
     run: RunSpec,
-    stage: BaseSpec,
+    stage: StageSpec,
     receipt: MetricExecutionReceipt,
 ) -> None:
     """Match one metric worker's startup and runtime facts to the run plan."""
@@ -164,7 +164,7 @@ def verify_metric_dependency_references(
 def verify_recomputed_metrics(
     attempt: RunAttempt,
     plan: VerifiedRunPlan,
-    resolved_stages: Mapping[StageId, ResolvedBaseSpec],
+    resolved_stages: Mapping[StageId, StageResult],
     measurements: tuple[Measurement, ...],
     stored_inputs: Mapping[StageId, Mapping[InputName, VerifiedInput]],
     future_inputs: Mapping[StageId, Mapping[InputName, VerifiedInput]],

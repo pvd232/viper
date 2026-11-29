@@ -44,7 +44,7 @@ from ..references import (
 from ..runs import RunSpec
 from ..runtime import process_environment, select_cuda_device
 from ..serialization import serialize_document, write_synchronized
-from ..stages import BaseSpec, InternalSpec, ResolvedBaseSpec, ResolvedInternalSpec
+from ..stages import ComputationResult, ComputationSpec, StageResult, StageSpec
 from .errors import RunError
 
 
@@ -62,7 +62,7 @@ class MetricWorkerContext(BaseModel):
     run: RunSpec
     attempt_id: int = Field(ge=1)
     stage_id: StageId
-    stage: BaseSpec
+    stage: StageSpec
     metric: MetricSpec
     purpose: Literal["measurement", "verification"]
     input_paths: dict[InputName, Path]
@@ -94,7 +94,7 @@ def execute_metric_process(
     repository_root: Path,
     run: RunSpec,
     stage_id: StageId,
-    stage: BaseSpec,
+    stage: StageSpec,
     metric: MetricSpec,
     *,
     attempt_id: int = 1,
@@ -196,7 +196,7 @@ def execute_metric_process(
     )
 
 
-def _artifact_paths(root: Path, stage: BaseSpec) -> dict[str, Path]:
+def _artifact_paths(root: Path, stage: StageSpec) -> dict[str, Path]:
     """Return the materialized path of each artifact declared by one stage."""
     return {name: root / output.path for name, output in stage.outputs.items()}
 
@@ -209,10 +209,10 @@ def _artifact_files(artifact: ResolvedArtifact) -> tuple[SnapshotFileRef, ...]:
 
 
 def _resolve_metric_dependencies(
-    stage: InternalSpec,
-    resolved_stage: ResolvedInternalSpec,
+    stage: ComputationSpec,
+    resolved_stage: ComputationResult,
     current_stage: ResolvedStageRef,
-    completed_results: Mapping[StageId, ResolvedBaseSpec],
+    completed_results: Mapping[StageId, StageResult],
     metric: MetricSpec,
     stored_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
 ) -> tuple[ResolvedMetricDependency, ...]:
@@ -260,10 +260,10 @@ def run_after_stage_metrics(
     root: Path,
     run: RunSpec,
     stage_id: StageId,
-    stage: InternalSpec,
-    resolved_stage: ResolvedInternalSpec,
+    stage: ComputationSpec,
+    resolved_stage: ComputationResult,
     current_stage: ResolvedStageRef,
-    completed_results: Mapping[StageId, ResolvedBaseSpec],
+    completed_results: Mapping[StageId, StageResult],
     stored_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
     experiment: ExperimentSpec,
     input_paths: Mapping[str, Path],

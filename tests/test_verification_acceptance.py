@@ -18,7 +18,7 @@ from unittest import mock
 import pytest
 import torch
 import yaml
-from pydantic import HttpUrl, TypeAdapter
+from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from tests.fixtures import (
     builtin_http,
@@ -189,19 +189,17 @@ from viper.serialization import (
     semantic_document_digest,
 )
 from viper.stages import (
-    BaseSpec,
     BuildSpec,
+    ComputationResult,
+    ComputationSpecUnion,
+    DownloadResult,
     DownloadSpec,
-    ParameterizedStageSpec,
-    ResolvedBuildSpec,
-    ResolvedDownloadSpec,
-    ResolvedTrainSpec,
     StageContextBinding,
     StageInvocationReceipt,
+    StageSpec,
     TrainSpec,
 )
 from viper.stages import EvalSpec as EvaluateSpec
-from viper.stages import ResolvedEvalSpec as ResolvedEvaluateSpec
 from viper.storage import LocalArtifactStore
 from viper.verification import (
     verify_benchmark_result,
@@ -603,7 +601,7 @@ def publish_invocation(
     *,
     run: RunSpec,
     stage_id: str,
-    stage: ParameterizedStageSpec,
+    stage: ComputationSpecUnion,
     input_paths: dict[str, str],
     started_at: datetime,
     completed_at: datetime,
@@ -794,7 +792,7 @@ def add_plan_records(
     store: DocumentStore,
     *,
     run: RunSpec,
-    stage_specs: list[tuple[str, BaseSpec]],
+    stage_specs: list[tuple[str, StageSpec]],
     experiment: ExperimentSpec,
     variant: VariantSpec,
     plan_commit: str,
@@ -853,7 +851,7 @@ def make_run(
     run_id: str,
     source_commit: str,
     plan_commit: str,
-    stage_specs: list[tuple[str, BaseSpec]],
+    stage_specs: list[tuple[str, StageSpec]],
     estimator_stage_id: str,
 ) -> RunSpec:
     """Construct one frozen run plan from exact stage-spec bytes."""
@@ -1071,7 +1069,7 @@ def publish_producer_run(
             ),
         },
     )
-    stage_specs: list[tuple[str, BaseSpec]] = [
+    stage_specs: list[tuple[str, StageSpec]] = [
         ("download", download),
         ("train", train),
     ]
@@ -1165,7 +1163,7 @@ def publish_producer_run(
         )
         for name, artifact in resolved_download_artifacts.items()
     }
-    resolved_download = ResolvedDownloadSpec(
+    resolved_download = DownloadResult(
         spec=download,
         env=resolved_env,
         execution_context=execution_context(),
@@ -1230,7 +1228,8 @@ def publish_producer_run(
         completed_at=datetime(2026, 8, 20, 20, 29, tzinfo=UTC),
         commit=PRODUCER_RESULT_COMMIT,
     )
-    resolved_train = ResolvedTrainSpec(
+    resolved_train = ComputationResult(
+        kind="train",
         spec=train,
         completion=ExecutedStageCompletion(
             source=train_source,
@@ -1492,7 +1491,7 @@ def build_complete_fixture(
             )
         },
     )
-    stage_specs: list[tuple[str, BaseSpec]] = [
+    stage_specs: list[tuple[str, StageSpec]] = [
         ("build", build),
         ("train", train),
         ("evaluate", evaluate),
@@ -1617,7 +1616,8 @@ def build_complete_fixture(
         completed_at=datetime(2026, 8, 20, 21, 9, tzinfo=UTC),
         commit=MAIN_FILES_COMMIT,
     )
-    resolved_build = ResolvedBuildSpec(
+    resolved_build = ComputationResult(
+        kind="build",
         spec=build,
         completion=ExecutedStageCompletion(
             source=build_source,
@@ -1654,7 +1654,8 @@ def build_complete_fixture(
         completed_at=datetime(2026, 8, 20, 21, 29, tzinfo=UTC),
         commit=MAIN_FILES_COMMIT,
     )
-    resolved_train = ResolvedTrainSpec(
+    resolved_train = ComputationResult(
+        kind="train",
         spec=train,
         completion=ExecutedStageCompletion(
             source=train_source,
@@ -1706,7 +1707,8 @@ def build_complete_fixture(
         completed_at=datetime(2026, 8, 20, 21, 39, tzinfo=UTC),
         commit=MAIN_FILES_COMMIT,
     )
-    resolved_evaluate = ResolvedEvaluateSpec(
+    resolved_evaluate = ComputationResult(
+        kind="eval",
         spec=evaluate,
         completion=ExecutedStageCompletion(
             source=evaluate_source,
@@ -1872,7 +1874,7 @@ def build_benchmark_fixture(
     evaluate_commit = "e" * 40
 
     copy_snapshot_files(store, snapshot_revision(original_build.snapshot), build_commit)
-    resolved_build = ResolvedBuildSpec.model_validate(
+    resolved_build = ComputationResult.model_validate(
         yaml.safe_load(
             store.fetch(
                 hf_file(
@@ -1882,6 +1884,7 @@ def build_benchmark_fixture(
             )
         )
     )
+    assert resolved_build.kind == "build"
     build_invocation = publish_invocation(
         store,
         run=run,
@@ -1910,7 +1913,7 @@ def build_benchmark_fixture(
     )
 
     copy_snapshot_files(store, snapshot_revision(original_train.snapshot), train_commit)
-    resolved_train = ResolvedTrainSpec.model_validate(
+    resolved_train = ComputationResult.model_validate(
         yaml.safe_load(
             store.fetch(
                 hf_file(
@@ -1920,6 +1923,7 @@ def build_benchmark_fixture(
             )
         )
     )
+    assert resolved_train.kind == "train"
     candidate_configs = resolved_train.artifacts[TrainKeys.MODEL]
     resolved_train = resolved_train.model_copy(
         update={
@@ -1956,7 +1960,7 @@ def build_benchmark_fixture(
     copy_snapshot_files(
         store, snapshot_revision(original_evaluate.snapshot), evaluate_commit
     )
-    resolved_evaluate = ResolvedEvaluateSpec.model_validate(
+    resolved_evaluate = ComputationResult.model_validate(
         yaml.safe_load(
             store.fetch(
                 hf_file(
@@ -1966,6 +1970,7 @@ def build_benchmark_fixture(
             )
         )
     )
+    assert resolved_evaluate.kind == "eval"
     candidate_predictions = resolved_evaluate.artifacts[EvalKeys.PREDICTIONS]
     resolved_evaluate = resolved_evaluate.model_copy(
         update={
@@ -2165,7 +2170,7 @@ def test_download_verification_binds_receipt_to_artifact() -> None:
     )
     download = verified.resolved_stages["download"]
 
-    assert isinstance(download, ResolvedDownloadSpec)
+    assert isinstance(download, DownloadResult)
     artifact = download.artifacts["dataset"]
     assert isinstance(artifact, ResolvedSingleFileArtifact)
     assert download.retrievals["dataset"].body == artifact.file
@@ -2182,7 +2187,8 @@ def test_download_source_closure_follows_future_input_to_download_receipt() -> N
     )
     attempt = verified.attempts[0]
     train = verified.resolved_stages["train"]
-    assert isinstance(train, ResolvedTrainSpec)
+    assert isinstance(train, ComputationResult)
+    assert train.kind == "train"
     receipt = verification.verify_download_source_closure(
         "train",
         train.spec,
@@ -2215,7 +2221,8 @@ def test_terminal_verification_rebuilds_download_source_closure() -> None:
     )
 
     train = verified.resolved_stages["train"]
-    assert isinstance(train, ResolvedTrainSpec)
+    assert isinstance(train, ComputationResult)
+    assert train.kind == "train"
     assert train.download_source_closure is not None
 
 
@@ -2242,7 +2249,7 @@ def test_download_roots_keep_distinct_stage_receipts_with_shared_ids() -> None:
     _, records = publish_producer_run(store)
     verified = verify_run_result(records["run"], policy=POLICY, fetcher=store.fetch)
     download = verified.resolved_stages["download"]
-    assert isinstance(download, ResolvedDownloadSpec)
+    assert isinstance(download, DownloadResult)
     stage = verified.attempts[0].resolved_stages[0]
     alternate = stage.model_copy(
         update={
@@ -2498,7 +2505,8 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         inputs={},
         outputs=source_train.spec.outputs,
     )
-    producer_result = ResolvedBuildSpec.model_construct(
+    producer_result = ComputationResult.model_construct(
+        kind="build",
         spec=producer_spec,
         completion=ReusedStageCompletion(receipt=reuse_reference),
         inputs={},
@@ -2549,7 +2557,8 @@ def test_download_source_closure_rejects_future_cycle() -> None:
         stage for stage in template_attempt.resolved_stages if stage.stage_id == "train"
     )
     template_result = verified.resolved_stages["train"]
-    assert isinstance(template_result, ResolvedTrainSpec)
+    assert isinstance(template_result, ComputationResult)
+    assert template_result.kind == "train"
     template_artifact = template_result.artifacts[TrainKeys.MODEL]
     template_output = template_result.spec.outputs[TrainKeys.MODEL]
     stage_a_ref = template_stage_ref.model_copy(update={"stage_id": "stage_a"})
@@ -2572,13 +2581,15 @@ def test_download_source_closure_rejects_future_cycle() -> None:
         },
         outputs={"out": template_output},
     )
-    result_a = ResolvedBuildSpec.model_construct(
+    result_a = ComputationResult.model_construct(
+        kind="build",
         spec=stage_a,
         completion=template_result.completion,
         inputs={"source": ResolvedFutureInputRef(producer=stage_b_ref)},
         artifacts={"out": template_artifact},
     )
-    result_b = ResolvedBuildSpec.model_construct(
+    result_b = ComputationResult.model_construct(
+        kind="build",
         spec=stage_b,
         completion=template_result.completion,
         inputs={"source": ResolvedFutureInputRef(producer=stage_a_ref)},
@@ -2621,7 +2632,8 @@ def test_download_source_closure_visits_shared_ancestry_once(
     specs = dict(verified.plan.stages)
     results = dict(verified.resolved_stages)
     template = results["train"]
-    assert isinstance(template, ResolvedTrainSpec)
+    assert isinstance(template, ComputationResult)
+    assert template.kind == "train"
     previous = "download"
     output_name = "dataset"
     depth = 20
@@ -2635,7 +2647,8 @@ def test_download_source_closure_visits_shared_ancestry_once(
             },
             outputs={"out": template.spec.outputs[TrainKeys.MODEL]},
         )
-        result = ResolvedBuildSpec.model_construct(
+        result = ComputationResult.model_construct(
+            kind="build",
             spec=spec,
             completion=template.completion,
             inputs={
@@ -2693,7 +2706,8 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
     verified = verify_run_result(records["run"], policy=POLICY, fetcher=store.fetch)
     template_run = verified.plan.run
     template_train = verified.resolved_stages["train"]
-    assert isinstance(template_train, ResolvedTrainSpec)
+    assert isinstance(template_train, ComputationResult)
+    assert template_train.kind == "train"
     template_stage = next(
         stage
         for stage in verified.attempts[0].resolved_stages
@@ -2732,7 +2746,7 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
     results: dict[str, ResolvedRun] = {}
     attempts: dict[str, RunAttempt] = {}
     stage_specs: dict[str, BuildSpec] = {}
-    stage_results: dict[str, ResolvedBuildSpec] = {}
+    stage_results: dict[str, ComputationResult] = {}
     stage_refs: dict[str, ResolvedStageRef] = {}
     stage_raw: dict[str, bytes] = {}
     resolved_raw: dict[str, bytes] = {}
@@ -2780,7 +2794,8 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
                 "estimator": StageArtifactRef(stage_id="build", artifact_name="out"),
             }
         )
-        stage_result = ResolvedBuildSpec.model_construct(
+        stage_result = ComputationResult.model_construct(
+            kind="build",
             spec=stage_spec,
             completion=template_train.completion,
             inputs={"source": ResolvedStoredInputRef(pointer=pointers[next_suffix])},
@@ -2924,7 +2939,8 @@ def test_external_input_identity_survives_execution() -> None:
         sha256=sha256(raw),
         bytes=len(raw),
     )
-    resolved = ResolvedTrainSpec.model_construct(
+    resolved = ComputationResult.model_construct(
+        kind="train",
         spec=TrainSpec.model_construct(inputs={"dataset": declared}),
         inputs={
             "dataset": ResolvedExternalInputRef(
@@ -2977,7 +2993,8 @@ def test_external_input_identity_rejects_tampering() -> None:
         sha256=sha256(b"dataset"),
         bytes=len(b"dataset"),
     )
-    resolved = ResolvedTrainSpec.model_construct(
+    resolved = ComputationResult.model_construct(
+        kind="train",
         spec=TrainSpec.model_construct(inputs={"dataset": declared}),
         inputs={
             "dataset": ResolvedExternalInputRef(
@@ -3151,8 +3168,9 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
             fetcher=store.fetch,
         )
         resolved_build = verified.resolved_stages["build"]
-        self.assertIsInstance(resolved_build, ResolvedBuildSpec)
-        assert isinstance(resolved_build, ResolvedBuildSpec)
+        self.assertIsInstance(resolved_build, ComputationResult)
+        assert isinstance(resolved_build, ComputationResult)
+        assert resolved_build.kind == "build"
         dataset_spec = resolved_build.spec.inputs["dataset"]
         dataset_input = resolved_build.inputs["dataset"]
         repeated_spec = resolved_build.spec.model_copy(
@@ -3543,7 +3561,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
             resolved_run.attempts[-1],
         ).resolved_stages[0]
 
-        resolved_train = ResolvedTrainSpec.model_validate(
+        resolved_train = ComputationResult.model_validate(
             yaml.safe_load(
                 store.fetch(
                     hf_file(
@@ -3565,7 +3583,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
             resolved_spec=resolved_train,
         )
 
-        resolved_evaluate = ResolvedEvaluateSpec.model_validate(
+        resolved_evaluate = ComputationResult.model_validate(
             yaml.safe_load(
                 store.fetch(
                     hf_file(
@@ -3575,6 +3593,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
                 )
             )
         )
+        assert resolved_evaluate.kind == "eval"
         resolved_evaluate = resolved_evaluate.model_copy(
             update={
                 "inputs": {
@@ -3617,7 +3636,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         confirmation_build, confirmation_train, confirmation_evaluate = (
             confirmation.resolved_stages
         )
-        resolved_evaluate = ResolvedEvaluateSpec.model_validate(
+        resolved_evaluate = ComputationResult.model_validate(
             yaml.safe_load(
                 store.fetch(
                     hf_file(
@@ -3627,6 +3646,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
                 )
             )
         )
+        assert resolved_evaluate.kind == "eval"
         evaluation_dataset = resolved_evaluate.inputs["test"]
         self.assertEqual(evaluation_dataset.kind, "stored")
         assert isinstance(evaluation_dataset, ResolvedStoredInputRef)
@@ -3676,7 +3696,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         resolved_run = records["run"]
         attempt = fetch_attempt(store, resolved_run.attempts[0])
         download_stage, train_stage = attempt.resolved_stages
-        resolved_train = ResolvedTrainSpec.model_validate(
+        resolved_train = ComputationResult.model_validate(
             yaml.safe_load(
                 store.fetch(
                     hf_file(
@@ -3858,7 +3878,8 @@ def test_stage_reuse_rejects_each_severed_relationship() -> None:
             bytes=1,
         ),
     )
-    source_result = ResolvedEvaluateSpec.model_construct(
+    source_result = ComputationResult.model_construct(
+        kind="eval",
         spec=stage,
         artifacts={"predictions": artifact},
         completed_at=datetime(2026, 8, 20, 21, 40, tzinfo=UTC),
@@ -4081,9 +4102,8 @@ def _policy_stage_reading_changed(
     stage = attempt.resolved_stages[-1]
     assert stage.stage_id == "evaluate"
     location = hf_file(snapshot_revision(stage.snapshot), str(stage.resolved_spec.path))
-    resolved = ResolvedEvaluateSpec.model_validate(
-        yaml.safe_load(store.fetch(location))
-    )
+    resolved = ComputationResult.model_validate(yaml.safe_load(store.fetch(location)))
+    assert resolved.kind == "eval"
     assert isinstance(resolved.completion, ExecutedStageCompletion)
     startup = resolved.completion.startup
     deterministic = startup.observed_controls.deterministic_algorithms
@@ -4172,9 +4192,10 @@ def _policy_reused_evaluation(
     source_location = hf_file(
         snapshot_revision(source_stage.snapshot), str(source_stage.resolved_spec.path)
     )
-    source_result = ResolvedEvaluateSpec.model_validate(
+    source_result = ComputationResult.model_validate(
         yaml.safe_load(store.fetch(source_location))
     )
+    assert source_result.kind == "eval"
     run = verified.plan.run
     run_root = str(source.spec.stored_at.path).removesuffix("/spec.yaml")
     source_raw = yaml_bytes(source)
@@ -4321,6 +4342,41 @@ def test_benchmark_accepts_reused_evaluation_without_new_measurement() -> None:
     )
     benchmark = verify_benchmark_result(updated, policy=POLICY, fetcher=store.fetch)
     assert benchmark.result.metrics[0].matched
+    executed = original.resolved_stages["evaluate"]
+    reused = verified.resolved_stages["evaluate"]
+    confirmed = benchmark.confirmation_stages["evaluate"]
+    assert isinstance(executed, ComputationResult)
+    assert isinstance(reused, ComputationResult)
+    assert isinstance(confirmed, ComputationResult)
+    assert executed.artifacts == reused.artifacts == confirmed.artifacts
+    assert executed.spec == reused.spec == confirmed.spec
+    assert isinstance(executed.completion, ExecutedStageCompletion)
+    assert isinstance(reused.completion, ReusedStageCompletion)
+    assert isinstance(confirmed.completion, ExecutedStageCompletion)
+    assert executed.completion.invocation != confirmed.completion.invocation
+    source_ref = original.attempts[0].resolved_stages[-1]
+    reused_ref = selected_refs["evaluate"]
+    confirmation_ref = benchmark.confirmation.resolved_stages[-1]
+    assert (
+        len({source_ref.snapshot, reused_ref.snapshot, confirmation_ref.snapshot}) == 3
+    )
+    assert verified.reuse["evaluate"].source_stage == source_ref
+    assert reused_ref.resolved_spec.sha256 != source_ref.resolved_spec.sha256
+
+
+def test_computation_result_rejects_mismatched_kind() -> None:
+    """Reject a result discriminator that conflicts with its concrete spec."""
+    run, store, _ = build_complete_fixture()
+    attempt = fetch_attempt(store, run.attempts[0])
+    stage = attempt.resolved_stages[-1]
+    raw = store.fetch(
+        hf_file(snapshot_revision(stage.snapshot), stage.resolved_spec.path)
+    )
+    payload = yaml.safe_load(raw)
+    result = ComputationResult.model_validate(payload)
+    assert result.kind == "eval"
+    with pytest.raises(ValidationError, match="resolved stage kind differs"):
+        ComputationResult.model_validate({**payload, "kind": "build"})
 
 
 def test_download_source_closure_decodes_shared_producer_records_once(

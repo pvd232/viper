@@ -77,8 +77,8 @@ from viper.serialization import (
     serialize_document,
 )
 from viper.stages import (
+    ComputationSpec,
     DownloadSpec,
-    ParameterizedSpec,
     StageContextBinding,
     StageDependencyRef,
     StageImplementationRef,
@@ -1322,7 +1322,7 @@ def test_download_models_use_runner_owned_hierarchy() -> None:
     )
 
     assert isinstance(stage, DownloadSpec)
-    assert not isinstance(stage, ParameterizedSpec)
+    assert not isinstance(stage, ComputationSpec)
     assert "implementation" not in type(stage).model_fields
     assert "config_type" not in type(stage).model_fields
     assert "config" not in type(stage).model_fields
@@ -1443,7 +1443,7 @@ def test_stage_reuse_default_and_explicit_opt_out_roundtrip() -> None:
     payload = train_payload()
     selected = TrainSpec.model_validate(payload)
     assert selected.reuse == "verified"
-    reuse_schema = ParameterizedSpec.model_json_schema()["properties"]["reuse"]
+    reuse_schema = ComputationSpec.model_json_schema()["properties"]["reuse"]
     assert reuse_schema["default"] == "verified"
     assert reuse_schema["description"]
 

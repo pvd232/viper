@@ -70,12 +70,12 @@ from viper.runtime import (
 )
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import (
-    BaseSpec,
     BuildSpec,
     DownloadSpec,
     EmbedSpec,
     EvalSpec,
     StageImplementationRef,
+    StageSpec,
     TrainSpec,
 )
 from viper.storage import LocalArtifactStore
@@ -174,7 +174,7 @@ def _freeze(
     experiment_id: str,
     seed: int,
     source_commit: str,
-    stages: Mapping[str, BaseSpec],
+    stages: Mapping[str, StageSpec],
     benchmark_id: str | None = None,
 ) -> Path:
     """Freeze and commit one complete plan assembled by this acceptance case."""
