@@ -33,8 +33,11 @@ def test_runtime_contexts_are_frozen_slotted_dataclasses() -> None:
 def test_runtime_context_rejects_field_reassignment() -> None:
     """Preserve the logical immutability supplied by frozen dataclasses."""
     context = stages.StageContext.__new__(stages.StageContext)
-    with pytest.raises((dataclasses.FrozenInstanceError, AttributeError)):
-        setattr(context, "stage_id", "other")
+    assert not {"run_id", "attempt_id", "stage_id"} & {
+        field.name for field in dataclasses.fields(stages.StageContext)
+    }
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(context, "inputs", {})
 
 
 def _stateful_metric_type(metrics_module: Any) -> type[Any]:
