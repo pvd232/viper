@@ -32,12 +32,12 @@ The model definitions live in [`viper.experiments`](../../src/viper/experiments.
 Workspace functions therefore write through `context.outputs`. Verification, restore,
 and catalog queries consume artifact records.
 
-Stage results use schema version 3. They are validated independently of their
+Stage results use schema version 4. They are validated independently of their
 applications; full verification joins the application reference to the already
 verified run plan, then checks the declared output and input contracts. Restore
 checks the referenced application against the frozen plan before materializing
 artifact bytes. No compatibility reader for the superseded embedded-specification
-format is retained.
+format or the version-3 split producer bindings is retained.
 
 ## Input references
 
@@ -46,6 +46,17 @@ format is retained.
 | `ExternalInputRef` | A repository file captured for the current run. |
 | `FutureInputRef` | An output from an earlier stage in the same run. |
 | `StoredInputRef` | An artifact from a verified earlier run. |
+
+Once resolved, both planned producer inputs become a
+[`ResolvedProducerInputRef`](../../src/viper/inputs.py). Its `producer`
+identifies the exact immutable stage-result receipt and snapshot, and `name`
+selects the output in that result. A prior-run binding additionally retains
+the exact resolved pointer; a same-run binding has no pointer. The verifier
+joins the binding to the earlier completed stage or to the verified pointer's
+selected run, attempt, stage, and artifact. Equal artifact bytes alone cannot
+substitute for the producer receipt. Captured local files remain
+`ResolvedExternalInputRef` records. Parsing neither retrieves the producer
+nor hydrates its application.
 
 Download stages use `HttpRequestSpec` instead. The request stores the expected response
 size and SHA-256 digest; the resolved retrieval records the observed response.

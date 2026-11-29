@@ -19,12 +19,7 @@ from .._schema import ArtifactName, RelPath
 from ..artifacts import ResolvedArtifact, ResolvedSingleFileArtifact
 from ..experiments import ExperimentSpec
 from ..ids import InputName, StageId
-from ..inputs import (
-    FutureInputRef,
-    ResolvedExternalInputRef,
-    ResolvedFutureInputRef,
-    ResolvedStoredInputRef,
-)
+from ..inputs import ResolvedExternalInputRef, ResolvedProducerInputRef
 from ..metrics import (
     FloatComparator,
     MeasurementSink,
@@ -44,7 +39,7 @@ from ..references import (
 from ..runs import RunSpec
 from ..runtime import process_environment, select_cuda_device
 from ..serialization import serialize_document, write_synchronized
-from ..stages import ComputationResult, ComputationSpec, StageResult, StageSpec
+from ..stages import ComputationResult, ComputationSpec, StageSpec
 from .errors import RunError
 
 
@@ -209,12 +204,10 @@ def _artifact_files(artifact: ResolvedArtifact) -> tuple[SnapshotFileRef, ...]:
 
 
 def _resolve_metric_dependencies(
-    stage: ComputationSpec,
     resolved_stage: ComputationResult,
     current_stage: ResolvedStageRef,
-    completed_results: Mapping[StageId, StageResult],
     metric: MetricSpec,
-    stored_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
+    producer_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
 ) -> tuple[ResolvedMetricDependency, ...]:
     """Reuse the immutable snapshot references selected by each dependency."""
     resolved: list[ResolvedMetricDependency] = []
@@ -225,7 +218,6 @@ def _resolve_metric_dependencies(
                 for file in _artifact_files(resolved_stage.artifacts[dependency.name])
             )
         else:
-            declared = stage.inputs[dependency.name]
             realized = resolved_stage.inputs[dependency.name]
             if isinstance(realized, ResolvedExternalInputRef):
                 files = (
@@ -234,15 +226,8 @@ def _resolve_metric_dependencies(
                         realized.file,
                     ),
                 )
-            elif isinstance(realized, ResolvedFutureInputRef):
-                assert isinstance(declared, FutureInputRef)
-                producer = completed_results[declared.producer_stage_id]
-                files = tuple(
-                    resolve_snapshot_file_ref(realized.producer.snapshot, file)
-                    for file in _artifact_files(producer.artifacts[declared.name])
-                )
-            elif isinstance(realized, ResolvedStoredInputRef):
-                files = stored_inputs[dependency.name]
+            elif isinstance(realized, ResolvedProducerInputRef):
+                files = producer_inputs[dependency.name]
             else:
                 raise TypeError(
                     f"unsupported resolved input: {type(realized).__name__}"
@@ -263,8 +248,7 @@ def run_after_stage_metrics(
     stage: ComputationSpec,
     resolved_stage: ComputationResult,
     current_stage: ResolvedStageRef,
-    completed_results: Mapping[StageId, StageResult],
-    stored_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
+    producer_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
     experiment: ExperimentSpec,
     input_paths: Mapping[str, Path],
     measurement_paths: list[Path],
@@ -285,12 +269,10 @@ def run_after_stage_metrics(
         if not is_recomputed_metric(metric):
             continue
         dependencies = _resolve_metric_dependencies(
-            stage,
             resolved_stage,
             current_stage,
-            completed_results,
             metric,
-            stored_inputs,
+            producer_inputs,
         )
         metric_inputs = {
             dependency.name: input_paths[dependency.name]

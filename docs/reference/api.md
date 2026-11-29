@@ -150,7 +150,10 @@ A stage result references its exact frozen specification through `application`
 It does not embed the specification. `validate_resolved_stage` validates the
 result record without fetching the application. Full run verification checks
 the reference against the frozen plan and verifies the result's relationships
-to the declared stage.
+to the declared stage. Both `FutureInputRef` and `StoredInputRef` resolve to
+`ResolvedProducerInputRef` in `viper.inputs`, with the exact producer receipt
+and output name; prior-run selection additionally carries its immutable pointer.
+The planned input types and authoring API retain their separate meanings.
 
 Experiment, variant, factor, level, replicate, stage, input, output, metric, and
 evaluation IDs use lowercase letters, digits, and underscores, beginning with a letter.

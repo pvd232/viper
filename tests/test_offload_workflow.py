@@ -284,7 +284,6 @@ def test_post_stage_metrics_receive_the_actual_output_path(
         resolved,
         attempt.resolved_stages[0],
         {},
-        {},
         experiment,
         inputs,
         measurement_paths,

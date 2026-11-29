@@ -446,7 +446,7 @@ def execute_attempt(
                     None
                 )
                 captured_inputs: dict[InputName, SnapshotFileRef] = {}
-                stored_input_references: dict[
+                producer_input_references: dict[
                     InputName, tuple[ResolvedFileRef, ...]
                 ] = {}
                 reuse_input_identities: tuple[ReuseInputIdentity, ...] = ()
@@ -504,7 +504,7 @@ def execute_attempt(
                         resolved_inputs,
                         input_paths,
                         captured_inputs,
-                        stored_input_references,
+                        producer_input_references,
                         reuse_input_identities,
                     ) = resolve_inputs(
                         root,
@@ -777,8 +777,7 @@ def execute_attempt(
                         stage,
                         resolved,
                         resolved_stage_ref,
-                        completed_results,
-                        stored_input_references,
+                        producer_input_references,
                         experiment,
                         input_paths,
                         measurement_paths,

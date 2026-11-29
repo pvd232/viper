@@ -44,9 +44,8 @@ from ..ids import InputName, RunId, StageId
 from ..inputs import (
     ExternalInputRef,
     ResolvedExternalInputRef,
-    ResolvedFutureInputRef,
     ResolvedInputRef,
-    ResolvedStoredInputRef,
+    ResolvedProducerInputRef,
 )
 from ..references import (
     ResolvedArtifactPointerRef,
@@ -72,6 +71,7 @@ from ..verification import (
     select_artifact_in_run,
     verify_artifact_in_run,
     verify_pointer_producer,
+    verify_producer_artifact,
     verify_snapshot_artifact,
 )
 from ..workspace import (
@@ -238,7 +238,7 @@ def resolve_inputs(
     resolved: dict[InputName, ResolvedInputRef] = {}
     paths: dict[str, Path] = {}
     captured: dict[InputName, SnapshotFileRef] = {}
-    stored: dict[InputName, tuple[ResolvedFileRef, ...]] = {}
+    produced: dict[InputName, tuple[ResolvedFileRef, ...]] = {}
     identities: list[ReuseInputIdentity] = []
     verified_runs: dict[ResolvedRunRef, VerifiedProducerRun] = {}
     for name, input_ref in stage.inputs.items():
@@ -249,7 +249,9 @@ def resolve_inputs(
             producer_result = completed_results.get(input_ref.producer_stage_id)
             if producer_result is None:
                 raise RunError("future input producer result is unavailable")
-            resolved[name] = ResolvedFutureInputRef(producer=producer)
+            resolved[name] = ResolvedProducerInputRef(
+                producer=producer, name=input_ref.name
+            )
             producer_spec = stage_specs[input_ref.producer_stage_id]
             output_spec = producer_spec.outputs[input_ref.name]
             artifact = producer_result.artifacts[input_ref.name]
@@ -260,17 +262,7 @@ def resolve_inputs(
                 fetcher=fetcher,
             )
             materialized_path = output_spec.path
-            paths[name] = materialize_verified_artifact(
-                root, materialized_path, verified
-            )
-            identities.append(
-                artifact_input_identity(
-                    name,
-                    output_spec.data_role,
-                    materialized_path,
-                    verified.artifact,
-                )
-            )
+            data_role = output_spec.data_role
         elif input_ref.kind == "external":
             resolved_input, captured_path = capture_external_input(
                 root,
@@ -297,7 +289,8 @@ def resolve_inputs(
                     ),
                 )
             )
-        elif input_ref.kind == "stored":
+            continue
+        else:
             if isinstance(input_ref.pointer, ResolvedArtifactPointerRef):
                 pointer_raw = fetcher.read(input_ref.pointer)
                 resolved_pointer = input_ref.pointer
@@ -317,7 +310,7 @@ def resolve_inputs(
                     fetcher=fetcher,
                 )
                 verified_runs[pointer.run] = verified_run
-            verified = verify_artifact_in_run(
+            producer, verified = verify_producer_artifact(
                 pointer,
                 verified_run=verified_run,
                 policy=policy,
@@ -333,24 +326,24 @@ def resolve_inputs(
                 declared_path=input_ref.path,
                 materialization=input_ref.materialization,
             )
-            paths[name] = materialize_verified_artifact(
-                root, materialized_path, verified
+            resolved[name] = ResolvedProducerInputRef(
+                producer=producer,
+                name=pointer.artifact.artifact_name,
+                pointer=resolved_pointer,
             )
-            resolved[name] = ResolvedStoredInputRef(pointer=resolved_pointer)
-            stored[name] = verified.references
-            identities.append(
-                artifact_input_identity(
-                    name,
-                    input_ref.data_role,
-                    materialized_path,
-                    verified.artifact,
-                )
+            data_role = input_ref.data_role
+        paths[name] = materialize_verified_artifact(root, materialized_path, verified)
+        produced[name] = verified.references
+        identities.append(
+            artifact_input_identity(
+                name, data_role, materialized_path, verified.artifact
             )
+        )
     return (
         resolved,
         paths,
         captured,
-        stored,
+        produced,
         tuple(sorted(identities, key=lambda item: item.input_name)),
     )
 

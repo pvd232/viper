@@ -119,18 +119,17 @@ InputRef = Annotated[
 ]
 
 
-class ResolvedStoredInputRef(ProtocolModel):
-    """Bind a stored stage input to its verified pointer file."""
+class ResolvedProducerInputRef(ProtocolModel):
+    """Select an exact completed producer and one named output.
 
-    kind: Literal["stored"] = "stored"
-    pointer: ResolvedArtifactPointerRef
+    Prior-run selection additionally retains the immutable pointer that
+    authorized the relationship; same-attempt selection needs no pointer.
+    """
 
-
-class ResolvedFutureInputRef(ProtocolModel):
-    """Bind a future input to its completed producer stage."""
-
-    kind: Literal["future"] = "future"
+    kind: Literal["producer"] = "producer"
     producer: ResolvedStageRef
+    name: OutputName
+    pointer: ResolvedArtifactPointerRef | None = None
 
 
 class VerifiedDownloadSource(ProtocolModel):
@@ -248,6 +247,6 @@ class DownloadSourceClosureReceipt(ProtocolModel):
 
 
 ResolvedInputRef = Annotated[
-    ResolvedStoredInputRef | ResolvedFutureInputRef | ResolvedExternalInputRef,
+    ResolvedProducerInputRef | ResolvedExternalInputRef,
     Field(discriminator="kind"),
 ]

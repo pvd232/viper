@@ -1467,7 +1467,12 @@ def test_stored_input_reuses_verified_local_payload(
     producer_run = ResolvedRunRef.model_construct(sha256="b" * 64, bytes=1)
     monkeypatch.setattr(
         "viper.execution._materialization.parse_yaml_bytes",
-        lambda raw: ArtifactPointer.model_construct(run=producer_run),
+        lambda raw: ArtifactPointer.model_construct(
+            run=producer_run,
+            artifact=StageArtifactRef(
+                stage_id="predict", artifact_name="raw_gene_predictions"
+            ),
+        ),
     )
     verified_runs = []
     monkeypatch.setattr(
@@ -1475,8 +1480,15 @@ def test_stored_input_reuses_verified_local_payload(
         lambda *args, **kwargs: verified_runs.append(object()) or object(),
     )
     monkeypatch.setattr(
-        "viper.execution._materialization.verify_artifact_in_run",
-        lambda *args, **kwargs: verified,
+        "viper.execution._materialization.verify_producer_artifact",
+        lambda *args, **kwargs: (
+            ResolvedStageRef.model_construct(
+                stage_id="predict",
+                snapshot=LocalStageResultSnapshotRef.model_construct(),
+                resolved_spec=snapshot,
+            ),
+            verified,
+        ),
     )
     workspace = AttemptWorkspace.create(root / ".viper/workspaces", RUN_ID, 2)
 

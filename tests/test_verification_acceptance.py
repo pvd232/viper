@@ -79,8 +79,7 @@ from viper.inputs import (
     FutureInputRef,
     LocalSource,
     ResolvedExternalInputRef,
-    ResolvedFutureInputRef,
-    ResolvedStoredInputRef,
+    ResolvedProducerInputRef,
     StoredInputMaterialization,
     StoredInputRef,
     VerifiedDownloadSource,
@@ -1243,7 +1242,9 @@ def publish_producer_run(
             command=("python", "-m", "viper._workers.stages"),
         ),
         inputs={
-            "training_dataset": ResolvedFutureInputRef(producer=download_stage),
+            "training_dataset": ResolvedProducerInputRef(
+                producer=download_stage, name="dataset"
+            ),
         },
         download_source_closure=download_source_closure,
         artifacts={
@@ -1335,7 +1336,7 @@ def build_complete_fixture(
     """Publish one complete valid provenance chain and return its roots."""
     store = DocumentStore()
     evaluation_role = "benchmark" if benchmark_enabled else "eval"
-    producer_run_ref, _ = publish_producer_run(
+    producer_run_ref, producer_records = publish_producer_run(
         store,
         evaluation_role=producer_evaluation_role or evaluation_role,
     )
@@ -1625,8 +1626,10 @@ def build_complete_fixture(
             command=("python", "-m", "viper._workers.stages"),
         ),
         inputs={
-            "dataset": ResolvedStoredInputRef(
-                kind="stored", pointer=resolved_training_dataset_pointer
+            "dataset": ResolvedProducerInputRef(
+                producer=producer_records["dataset_ref"],
+                name="dataset",
+                pointer=resolved_training_dataset_pointer,
             ),
         },
         artifacts={"prior": prior_artifact},
@@ -1662,7 +1665,7 @@ def build_complete_fixture(
             invocation=train_invocation,
             command=("python", "-m", "viper._workers.stages"),
         ),
-        inputs={"prior": ResolvedFutureInputRef(producer=build_stage)},
+        inputs={"prior": ResolvedProducerInputRef(producer=build_stage, name="prior")},
         artifacts={
             TrainKeys.MODEL: add_single_artifact(
                 store,
@@ -1716,13 +1719,18 @@ def build_complete_fixture(
             command=("python", "-m", "viper._workers.stages"),
         ),
         inputs={
-            "model": ResolvedFutureInputRef(producer=train_stage),
-            "test": ResolvedStoredInputRef(
-                kind="stored",
+            "model": ResolvedProducerInputRef(
+                producer=train_stage, name=TrainKeys.MODEL
+            ),
+            "test": ResolvedProducerInputRef(
+                producer=producer_records["dataset_ref"],
+                name="evaluation_dataset",
                 pointer=resolved_evaluation_dataset_pointer,
             ),
-            "test_split": ResolvedStoredInputRef(
-                kind="stored", pointer=resolved_split_pointer
+            "test_split": ResolvedProducerInputRef(
+                producer=producer_records["dataset_ref"],
+                name="split",
+                pointer=resolved_split_pointer,
             ),
         },
         artifacts={
@@ -1932,7 +1940,11 @@ def build_benchmark_fixture(
     candidate_configs = resolved_train.artifacts[TrainKeys.MODEL]
     resolved_train = resolved_train.model_copy(
         update={
-            "inputs": {"prior": ResolvedFutureInputRef(producer=confirmation_build)}
+            "inputs": {
+                "prior": ResolvedProducerInputRef(
+                    producer=confirmation_build, name="prior"
+                )
+            }
         }
     )
     train_invocation = publish_invocation(
@@ -1981,7 +1993,9 @@ def build_benchmark_fixture(
         update={
             "inputs": {
                 **resolved_evaluate.inputs,
-                "model": ResolvedFutureInputRef(producer=confirmation_train),
+                "model": ResolvedProducerInputRef(
+                    producer=confirmation_train, name=TrainKeys.MODEL
+                ),
             }
         }
     )
@@ -2388,7 +2402,15 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
         stage,
         run=RunSpec.model_construct(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAF"),
         attempt_id=1,
-        resolved_inputs={"prior": ResolvedStoredInputRef(pointer=resolved)},
+        resolved_inputs={
+            "prior": ResolvedProducerInputRef(
+                producer=fetch_attempt(
+                    store, records["run"].attempts[0]
+                ).resolved_stages[-1],
+                name=TrainKeys.MODEL,
+                pointer=resolved,
+            )
+        },
         stage_specs={},
         completed_stages={},
         completed_results={},
@@ -2534,7 +2556,11 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         consumer_spec,
         run=current_run,
         attempt_id=1,
-        resolved_inputs={"model": ResolvedFutureInputRef(producer=producer_reference)},
+        resolved_inputs={
+            "model": ResolvedProducerInputRef(
+                producer=producer_reference, name=TrainKeys.MODEL
+            )
+        },
         stage_specs={"train": producer_spec},
         completed_stages={"train": producer_reference},
         completed_results={"train": producer_result},
@@ -2588,13 +2614,13 @@ def test_download_source_closure_rejects_future_cycle() -> None:
     result_a = ComputationResult.model_construct(
         kind="build",
         completion=template_result.completion,
-        inputs={"source": ResolvedFutureInputRef(producer=stage_b_ref)},
+        inputs={"source": ResolvedProducerInputRef(producer=stage_b_ref, name="out")},
         artifacts={"out": template_artifact},
     )
     result_b = ComputationResult.model_construct(
         kind="build",
         completion=template_result.completion,
-        inputs={"source": ResolvedFutureInputRef(producer=stage_a_ref)},
+        inputs={"source": ResolvedProducerInputRef(producer=stage_a_ref, name="out")},
         artifacts={"out": template_artifact},
     )
     consumer = BuildSpec.model_construct(
@@ -2612,7 +2638,9 @@ def test_download_source_closure_rejects_future_cycle() -> None:
             consumer,
             run=template_run,
             attempt_id=1,
-            resolved_inputs={"source": ResolvedFutureInputRef(producer=stage_a_ref)},
+            resolved_inputs={
+                "source": ResolvedProducerInputRef(producer=stage_a_ref, name="out")
+            },
             stage_specs={"stage_a": stage_a, "stage_b": stage_b},
             completed_stages={"stage_a": stage_a_ref, "stage_b": stage_b_ref},
             completed_results={"stage_a": result_a, "stage_b": result_b},
@@ -2653,7 +2681,9 @@ def test_download_source_closure_visits_shared_ancestry_once(
             kind="build",
             completion=template.completion,
             inputs={
-                name: ResolvedFutureInputRef(producer=references[previous])
+                name: ResolvedProducerInputRef(
+                    producer=references[previous], name=output_name
+                )
                 for name in ("left", "right")
             },
             artifacts={"out": template.artifacts[TrainKeys.MODEL]},
@@ -2684,7 +2714,9 @@ def test_download_source_closure_visits_shared_ancestry_once(
         run=verified.plan.run,
         attempt_id=1,
         resolved_inputs={
-            "source": ResolvedFutureInputRef(producer=references[previous])
+            "source": ResolvedProducerInputRef(
+                producer=references[previous], name=output_name
+            )
         },
         stage_specs=specs,
         completed_stages=references,
@@ -2748,7 +2780,21 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
     attempts: dict[str, RunAttempt] = {}
     stage_specs: dict[str, BuildSpec] = {}
     stage_results: dict[str, ComputationResult] = {}
-    stage_refs: dict[str, ResolvedStageRef] = {}
+    # Synthetic references permit a cycle without finding a digest fixed point.
+    stage_refs = {
+        suffix: ResolvedStageRef(
+            stage_id="build",
+            snapshot=template_stage.snapshot.model_copy(
+                update={"commit": ("c" if suffix == "a" else "d") * 40}
+            ),
+            resolved_spec=SnapshotFileRef(
+                path=f"experiments/cycle_{suffix}/runs/baseline/{run_ids[suffix]}/stages/build/resolved.yaml",
+                sha256=("e" if suffix == "a" else "f") * 64,
+                bytes=1,
+            ),
+        )
+        for suffix in ("a", "b")
+    }
     stage_raw: dict[str, bytes] = {}
     resolved_raw: dict[str, bytes] = {}
     for suffix, next_suffix in (("a", "b"), ("b", "a")):
@@ -2807,22 +2853,18 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
                 hf_file(PRODUCER_RESULT_COMMIT, f"{run_root_path}/spec.yaml")
             ),
             completion=template_train.completion,
-            inputs={"source": ResolvedStoredInputRef(pointer=pointers[next_suffix])},
+            inputs={
+                "source": ResolvedProducerInputRef(
+                    producer=stage_refs[next_suffix],
+                    name="out",
+                    pointer=pointers[next_suffix],
+                )
+            },
             artifacts={"out": artifact},
             completed_at=template_train.completed_at,
         )
         stage_result_raw = yaml_bytes(stage_result)
-        stage_reference = ResolvedStageRef(
-            stage_id="build",
-            snapshot=template_stage.snapshot.model_copy(
-                update={"commit": ("c" if suffix == "a" else "d") * 40}
-            ),
-            resolved_spec=SnapshotFileRef(
-                path=f"{run_root_path}/stages/build/resolved.yaml",
-                sha256=sha256(stage_result_raw),
-                bytes=len(stage_result_raw),
-            ),
-        )
+        stage_reference = stage_refs[suffix]
         attempt_reference = ResolvedAttemptRef(
             sha256=("e" if suffix == "a" else "f") * 64,
             bytes=1,
@@ -2919,7 +2961,11 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
             consumer,
             run=template_run,
             attempt_id=1,
-            resolved_inputs={"source": ResolvedStoredInputRef(pointer=pointers["a"])},
+            resolved_inputs={
+                "source": ResolvedProducerInputRef(
+                    producer=stage_refs["a"], name="out", pointer=pointers["a"]
+                )
+            },
             stage_specs={},
             completed_stages={},
             completed_results={},
@@ -3582,7 +3628,11 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
             )
         ).model_copy(
             update={
-                "inputs": {"prior": ResolvedFutureInputRef(producer=original_build)}
+                "inputs": {
+                    "prior": ResolvedProducerInputRef(
+                        producer=original_build, name="prior"
+                    )
+                }
             }
         )
         tampered_train = publish_resolved_stage(
@@ -3608,7 +3658,9 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
             update={
                 "inputs": {
                     **resolved_evaluate.inputs,
-                    "model": ResolvedFutureInputRef(producer=tampered_train),
+                    "model": ResolvedProducerInputRef(
+                        producer=tampered_train, name=TrainKeys.MODEL
+                    ),
                 }
             }
         )
@@ -3658,8 +3710,9 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         )
         assert resolved_evaluate.kind == "eval"
         evaluation_dataset = resolved_evaluate.inputs["test"]
-        self.assertEqual(evaluation_dataset.kind, "stored")
-        assert isinstance(evaluation_dataset, ResolvedStoredInputRef)
+        self.assertEqual(evaluation_dataset.kind, "producer")
+        assert isinstance(evaluation_dataset, ResolvedProducerInputRef)
+        assert evaluation_dataset.pointer is not None
         tampered_dataset = evaluation_dataset.model_copy(
             update={
                 "pointer": evaluation_dataset.pointer.model_copy(
@@ -3692,7 +3745,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
             }
         )
 
-        with self.assertRaisesRegex(VerificationError, "SHA-256 mismatch"):
+        with self.assertRaisesRegex(VerificationError, "pointer identity differs"):
             verify_benchmark_result(
                 replace_confirmation(store, result, confirmation),
                 policy=POLICY,
@@ -3718,7 +3771,9 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         ).model_copy(
             update={
                 "inputs": {
-                    "training_dataset": ResolvedFutureInputRef(producer=train_stage)
+                    "training_dataset": ResolvedProducerInputRef(
+                        producer=train_stage, name="dataset"
+                    )
                 }
             }
         )
@@ -4423,7 +4478,7 @@ def test_computation_result_rejects_wrong_application(change: str) -> None:
     )
     result = ComputationResult.model_validate(yaml.safe_load(raw))
     assert "spec" not in result.model_dump()
-    assert result.schema_version == 3
+    assert result.schema_version == 4
     reference = result.application
     if change == "digest":
         forged = reference.model_copy(update={"sha256": "0" * 64})
@@ -4476,9 +4531,10 @@ def test_download_source_closure_decodes_shared_producer_records_once(
 ) -> None:
     """Decode each immutable stage once across two branches of one producer."""
     store = DocumentStore()
-    producer, _ = publish_producer_run(store, download_rooted=True)
+    producer, records = publish_producer_run(store, download_rooted=True)
+    producer_attempt = fetch_attempt(store, records["run"].attempts[0])
     inputs: dict[str, StoredInputRef] = {}
-    resolved_inputs: dict[str, ResolvedStoredInputRef] = {}
+    resolved_inputs: dict[str, ResolvedProducerInputRef] = {}
     for name, stage_id, artifact_name in (
         ("prior", "train", TrainKeys.MODEL),
         ("raw", "download", "dataset"),
@@ -4497,7 +4553,15 @@ def test_download_source_closure_decodes_shared_producer_records_once(
         inputs[name] = StoredInputRef(
             pointer=pointer, path=f"inputs/{name}.bin", data_role="training"
         )
-        resolved_inputs[name] = ResolvedStoredInputRef(pointer=pointer)
+        resolved_inputs[name] = ResolvedProducerInputRef(
+            producer=next(
+                stage
+                for stage in producer_attempt.resolved_stages
+                if stage.stage_id == stage_id
+            ),
+            name=artifact_name,
+            pointer=pointer,
+        )
     decoded: dict[bytes, int] = {}
     parse = verification.parse_yaml_bytes
 
@@ -4535,7 +4599,7 @@ def test_download_source_records_are_shared_across_one_audit(
     )
     producer_attempt = fetch_attempt(store, records["run"].attempts[0])
     inputs: dict[str, StoredInputRef] = {}
-    resolved_inputs: dict[str, ResolvedStoredInputRef] = {}
+    resolved_inputs: dict[str, ResolvedProducerInputRef] = {}
     for name, stage_id, artifact_name in (
         ("prior", "train", TrainKeys.MODEL),
         ("raw", "download", "dataset"),
@@ -4554,7 +4618,15 @@ def test_download_source_records_are_shared_across_one_audit(
         inputs[name] = StoredInputRef(
             pointer=pointer, path=f"inputs/{name}.bin", data_role="training"
         )
-        resolved_inputs[name] = ResolvedStoredInputRef(pointer=pointer)
+        resolved_inputs[name] = ResolvedProducerInputRef(
+            producer=next(
+                stage
+                for stage in producer_attempt.resolved_stages
+                if stage.stage_id == stage_id
+            ),
+            name=artifact_name,
+            pointer=pointer,
+        )
     decoded: dict[bytes, int] = {}
     parse = verification.parse_yaml_bytes
 
@@ -4622,3 +4694,106 @@ def test_mixed_storage_verification_requires_reachable_attempt(tmp_path: Path) -
 
     store.put(local.stored_at, store.fetch(original.stored_at))
     assert verify_run_result(mixed, policy=POLICY, fetcher=store.fetch).result == mixed
+
+
+@pytest.mark.parametrize("input_name", ("model", "test"))
+@pytest.mark.parametrize("change", ("digest", "snapshot", "output", "pointer"))
+def test_resolved_producer_binding_rejects_substitution(
+    input_name: str, change: str
+) -> None:
+    """Reject substituted occurrences, outputs and pointer evidence in both forms."""
+    run, store, _ = build_complete_fixture()
+    attempt = fetch_attempt(store, run.attempts[0])
+    original = attempt.resolved_stages[-1]
+    raw = store.fetch(
+        hf_file(snapshot_revision(original.snapshot), original.resolved_spec.path)
+    )
+    result = ComputationResult.model_validate(yaml.safe_load(raw))
+    binding = result.inputs[input_name]
+    assert isinstance(binding, ResolvedProducerInputRef)
+    if change == "digest":
+        changed_binding = binding.model_copy(
+            update={
+                "producer": binding.producer.model_copy(
+                    update={
+                        "resolved_spec": binding.producer.resolved_spec.model_copy(
+                            update={"sha256": "0" * 64}
+                        )
+                    }
+                )
+            }
+        )
+        message = "does not identify the completed producer stage"
+    elif change == "snapshot":
+        changed_binding = binding.model_copy(
+            update={
+                "producer": binding.producer.model_copy(
+                    update={
+                        "snapshot": binding.producer.snapshot.model_copy(
+                            update={"commit": "0" * 40}
+                        )
+                    }
+                )
+            }
+        )
+        message = "does not identify the completed producer stage"
+    elif change == "output":
+        changed_binding = binding.model_copy(update={"name": "different_output"})
+        message = "selects a different producer output"
+    elif input_name == "model":
+        other = result.inputs["test"]
+        assert isinstance(other, ResolvedProducerInputRef)
+        assert other.pointer is not None
+        changed_binding = binding.model_copy(update={"pointer": other.pointer})
+        message = "cannot retain a stored pointer"
+    else:
+        assert binding.pointer is not None
+        changed_binding = binding.model_copy(update={"pointer": None})
+        message = "pointer location must match"
+    changed = result.model_copy(
+        update={"inputs": {**result.inputs, input_name: changed_binding}}
+    )
+    replacement = publish_resolved_stage(
+        store,
+        run_root_path=str(run.spec.stored_at.path).removesuffix("/spec.yaml"),
+        stage_id=original.stage_id,
+        snapshot_commit=snapshot_revision(original.snapshot),
+        resolved_spec=changed,
+    )
+    tampered = replace_run_attempts(
+        store,
+        run,
+        (
+            attempt.model_copy(
+                update={"resolved_stages": (*attempt.resolved_stages[:-1], replacement)}
+            ),
+        ),
+    )
+    with pytest.raises(VerificationError, match=message):
+        verify_run_result(tampered, policy=POLICY, fetcher=store.fetch)
+
+
+def test_resolved_producer_binding_preserves_both_selection_forms() -> None:
+    """Both verified inputs retain the producing result and exact output."""
+    run, store, _ = build_complete_fixture()
+    verified = verify_run_result(run, policy=POLICY, fetcher=store.fetch)
+    result = verified.resolved_stages["evaluate"]
+    assert isinstance(result, ComputationResult)
+    model, dataset = result.inputs["model"], result.inputs["test"]
+    assert isinstance(model, ResolvedProducerInputRef)
+    assert isinstance(dataset, ResolvedProducerInputRef)
+    assert model.pointer is None
+    assert model.name == TrainKeys.MODEL
+    assert model.producer == verified.attempts[0].resolved_stages[1]
+    assert dataset.pointer is not None
+    pointer = ArtifactPointer.model_validate(
+        yaml.safe_load(store.fetch(dataset.pointer.stored_at))
+    )
+    producer = ResolvedRun.model_validate(
+        yaml.safe_load(store.fetch(pointer.run.stored_at))
+    )
+    producer_attempt = fetch_attempt(store, producer.attempts[0])
+    assert dataset.producer == producer_attempt.resolved_stages[0]
+    assert dataset.name == pointer.artifact.artifact_name
+    assert all(binding.kind == "producer" for binding in (model, dataset))
+    assert ComputationResult.model_validate(result.model_dump()) == result

@@ -77,8 +77,7 @@ from viper.ids import InputName
 from viper.inputs import (
     FutureInputRef,
     InputRef,
-    ResolvedFutureInputRef,
-    ResolvedStoredInputRef,
+    ResolvedProducerInputRef,
     StoredInputRef,
 )
 from viper.keys import Train as TrainKeys
@@ -1256,8 +1255,17 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 command=("python", "-m", "viper._workers.stages"),
             ),
             inputs={
-                "training_dataset": ResolvedStoredInputRef(
-                    kind="stored",
+                "training_dataset": ResolvedProducerInputRef(
+                    producer=ResolvedStageRef(
+                        stage_id="download",
+                        snapshot=snapshot(),
+                        resolved_spec=SnapshotFileRef(
+                            path="stages/download/resolved.yaml",
+                            sha256="f" * 64,
+                            bytes=1,
+                        ),
+                    ),
+                    name="dataset",
                     pointer=resolved_pointer(
                         "inputs/datasets/replogle/current.pointer.yaml"
                     ),
@@ -2428,8 +2436,17 @@ class FutureInputVerificationTests(unittest.TestCase):
                 command=("python", "-m", "viper._workers.stages"),
             ),
             inputs={
-                "depmap": ResolvedStoredInputRef(
-                    kind="stored",
+                "depmap": ResolvedProducerInputRef(
+                    producer=ResolvedStageRef(
+                        stage_id="download",
+                        snapshot=snapshot(),
+                        resolved_spec=SnapshotFileRef(
+                            path="stages/download/resolved.yaml",
+                            sha256="f" * 64,
+                            bytes=1,
+                        ),
+                    ),
+                    name="dataset",
                     pointer=resolved_pointer(
                         "inputs/priors/depmap/current.pointer.yaml"
                     ),
@@ -2463,7 +2480,9 @@ class FutureInputVerificationTests(unittest.TestCase):
                 command=("python", "-m", "viper._workers.stages"),
             ),
             inputs={
-                "prior": ResolvedFutureInputRef(producer=producer_stage),
+                "prior": ResolvedProducerInputRef(
+                    producer=producer_stage, name="prior"
+                ),
             },
             artifacts={
                 TrainKeys.MODEL: ResolvedSingleFileArtifact(

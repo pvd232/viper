@@ -32,7 +32,7 @@ from viper.metrics import (
     MetricVerificationReceipt,
     invoke_metric,
 )
-from viper.stages import ComputationResult, ComputationSpec
+from viper.stages import ComputationResult
 from viper.verification import verify_run_result
 
 
@@ -152,7 +152,6 @@ def test_metric_dependencies_reuse_snapshot_references() -> None:
         data_role="eval",
     )
     resolved = metric_execution._resolve_metric_dependencies(
-        ComputationSpec.model_construct(inputs={}),
         ComputationResult.model_construct(
             inputs={},
             artifacts={
@@ -163,7 +162,6 @@ def test_metric_dependencies_reuse_snapshot_references() -> None:
             },
         ),
         stage_ref,
-        {},
         metrics.MetricSpec.model_construct(dependencies=(dependency,)),
         {},
     )

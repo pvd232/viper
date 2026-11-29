@@ -462,7 +462,7 @@ Spec = Annotated[
 class StageResult(ProtocolModel):
     """Record one completed stage and the exact output artifacts it provides."""
 
-    schema_version: Literal[3] = 3
+    schema_version: Literal[4] = 4
     kind: str
 
     application: ResolvedFileRef = Field(

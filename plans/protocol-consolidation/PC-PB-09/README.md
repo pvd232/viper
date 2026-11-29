@@ -69,5 +69,43 @@ On the four-stage pipeline, equivalent re-encoding with embedded specs
 totals 43,648 bytes, compared with 39,669 actual reference-only bytes.
 This is a representation comparison, not a separate baseline execution.
 
-Unified resolved producer-result bindings remain outstanding. Full-suite
-candidate-bound validation and independent review remain outstanding.
+Full-suite candidate-bound validation and independent review remain outstanding.
+
+## Step 3: Unified resolved producer-result bindings
+
+Baseline: a9274c4. StageResult schema v4 keeps the exact reference-only
+application design. Both FutureInputRef and StoredInputRef now resolve to
+ResolvedProducerInputRef, identifying the immutable producer result occurrence
+and selected output. A prior-run binding additionally preserves the exact
+resolved pointer file; a same-attempt binding must not carry a pointer.
+ResolvedExternalInputRef remains the captured-file case. Planned input types
+retain distinct selection and timing semantics. No v3 compatibility reader
+or historical-record rewrite is introduced.
+
+Execution shares producer artifact materialization, content identity, and
+verified metric input references. Full verification checks exact producer
+and output selection, planned pointer location and pinned pointer identity;
+bounded attempt verification also checks same-attempt producer order and
+identity. Download-root traversal shares producer selection verification
+and the walk after selection, preserving the separate pointer evidence edge.
+Publication follows the existing typed reference graph; restore retains its
+application and artifact verification boundary, not full run verification.
+
+Focused validation: all 9 new producer-binding roundtrip and substitution
+cases passed in 59.12s. Ruff and Pyrefly (zero errors) passed. An earlier
+working-tree revision passed 132 tests and 15 subtests; it is not a final
+candidate receipt. Full unit/contract and executable fan-out/evaluation
+checks have been initiated; their results and independent review are pending.
+
+Runtime: +11 lines in this increment; 91 files, 39,824 lines, a cumulative
+reduction of 859 lines against 4f402f9. Tests: 78 files, 39,003 lines,
+counted separately. The explicit provenance checks are retained. The frozen
+implementation/test/doc diff and raw gate logs are under
+.viper/audits/pb09-producer/. Candidate diff SHA-256:
+ccc29aa1c77e9cc38994e65e79d48d1c513bb4f2ebc57dede39014fb0aab2249.
+
+Independent implementation review was submitted using the installed MAO
+controller, job 021363922c2348cab7c902640bb3a3a5. No approval is established
+by submission. PC-VR-09 observer binding and formal acceptance, and PC-PB-10
+controlled performance comparison, complete release validation, JEP/RICO
+integration and legacy identity retirement remain outstanding.

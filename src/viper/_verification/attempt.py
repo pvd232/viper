@@ -29,11 +29,14 @@ from ..http import (
     WorkspaceHttpImplementationSpec,
     validate_request_policy,
 )
-from ..ids import InputName, StageId
+from ..ids import InputName, OutputName, StageId
 from ..inputs import (
     ExternalInputRef,
     FutureInputRef,
+    InputRef,
     ResolvedExternalInputRef,
+    ResolvedInputRef,
+    ResolvedProducerInputRef,
     pointer_location_matches,
 )
 from ..journal import parse_journal_bytes
@@ -43,9 +46,11 @@ from ..references import (
     GitFileRef,
     HuggingFaceFileRef,
     LocalFileRef,
+    ResolvedArtifactPointerRef,
     ResolvedFileRef,
     ResolvedRunSpecRef,
     ResolvedStageInvocationRef,
+    ResolvedStageRef,
     StageResultSnapshotRef,
     ViperCloudFileRef,
     resolve_snapshot_file_ref,
@@ -652,6 +657,59 @@ def _verify_download_retrievals(
         )
 
 
+def verify_input_application(
+    name: InputName, declared: InputRef, resolved: ResolvedInputRef
+) -> None:
+    """Check the binding form and any pinned selection evidence without fetching."""
+    if isinstance(declared, ExternalInputRef):
+        if not isinstance(resolved, ResolvedExternalInputRef):
+            raise VerificationError(
+                f"resolved input {name!r} kind must match the stage spec input"
+            )
+        return
+    if not isinstance(resolved, ResolvedProducerInputRef):
+        raise VerificationError(
+            f"resolved input {name!r} kind must match the stage spec input"
+        )
+    if isinstance(declared, FutureInputRef):
+        if resolved.pointer is not None:
+            raise VerificationError(
+                f"future input {name!r} cannot retain a stored pointer"
+            )
+        if resolved.name != declared.name:
+            raise VerificationError(
+                f"future input {name!r} selects a different producer output"
+            )
+        return
+    pointer = resolved.pointer
+    if pointer is None or not pointer_location_matches(
+        declared.pointer, pointer.stored_at
+    ):
+        raise VerificationError(
+            f"resolved input {name!r} pointer location must match "
+            "the stage spec pointer location"
+        )
+    if (
+        isinstance(declared.pointer, ResolvedArtifactPointerRef)
+        and pointer != declared.pointer
+    ):
+        raise VerificationError(
+            f"resolved input {name!r} pointer identity differs from the stage spec"
+        )
+
+
+def verify_producer_binding(
+    binding: ResolvedProducerInputRef, producer: ResolvedStageRef, name: OutputName
+) -> None:
+    """Require the exact producing occurrence and selected output."""
+    if binding.producer != producer:
+        raise VerificationError(
+            "resolved input does not identify the completed producer stage"
+        )
+    if binding.name != name:
+        raise VerificationError("resolved input selects a different producer output")
+
+
 def verify_stage_application(
     result: StageResult, stage: StageSpec, application: ResolvedFileRef
 ) -> None:
@@ -731,22 +789,7 @@ def verify_stage_application(
             "resolved input names must match the stage spec input names"
         )
     for name, resolved in result.inputs.items():
-        declared = stage.inputs[name]
-        if resolved.kind != declared.kind:
-            raise VerificationError(
-                f"resolved input {name!r} kind must match the stage spec input"
-            )
-        if (
-            resolved.kind == "stored"
-            and declared.kind == "stored"
-            and not pointer_location_matches(
-                declared.pointer, resolved.pointer.stored_at
-            )
-        ):
-            raise VerificationError(
-                f"resolved input {name!r} pointer location must match "
-                "the stage spec pointer location"
-            )
+        verify_input_application(name, stage.inputs[name], resolved)
     if stage.input_roots == "download" and result.download_source_closure is None:
         raise VerificationError("download-rooted stage omitted its closure receipt")
     if stage.input_roots != "download" and result.download_source_closure is not None:
@@ -794,6 +837,7 @@ def verify_attempt_stages(
         raise VerificationError("attempt contains more invocations than planned stages")
 
     verified_stages: dict[StageId, StageResult] = {}
+    completed_refs: dict[StageId, ResolvedStageRef] = {}
     invocation_index = 0
 
     for stage_index, stage_reference in enumerate(attempt.resolved_stages):
@@ -841,6 +885,16 @@ def verify_attempt_stages(
         if isinstance(stage_spec, ComputationSpec):
             if not isinstance(resolved_spec, ComputationResult):
                 raise VerificationError("workspace stage omitted invocation evidence")
+            for name, declared in stage_spec.inputs.items():
+                if isinstance(declared, FutureInputRef):
+                    binding = resolved_spec.inputs[name]
+                    assert isinstance(binding, ResolvedProducerInputRef)
+                    producer = completed_refs.get(declared.producer_stage_id)
+                    if producer is None:
+                        raise VerificationError(
+                            "future input producer must name an earlier completed stage"
+                        )
+                    verify_producer_binding(binding, producer, declared.name)
             if resolved_spec.completion.kind == "reused":
                 invocation_reference = None
             elif invocation_index >= len(attempt.invocations):
@@ -982,6 +1036,7 @@ def verify_attempt_stages(
                 )
 
         verified_stages[stage_reference.stage_id] = resolved_spec
+        completed_refs[stage_reference.stage_id] = stage_reference
 
     remaining_invocations = len(attempt.invocations) - invocation_index
     if require_complete and remaining_invocations:

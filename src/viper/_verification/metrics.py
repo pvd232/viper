@@ -166,8 +166,7 @@ def verify_recomputed_metrics(
     plan: VerifiedRunPlan,
     resolved_stages: Mapping[StageId, StageResult],
     measurements: tuple[Measurement, ...],
-    stored_inputs: Mapping[StageId, Mapping[InputName, VerifiedInput]],
-    future_inputs: Mapping[StageId, Mapping[InputName, VerifiedInput]],
+    producer_inputs: Mapping[StageId, Mapping[InputName, VerifiedInput]],
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
@@ -274,10 +273,7 @@ def verify_recomputed_metrics(
                 )
                 for name, resolved_artifact in resolved_stage.artifacts.items()
             }
-            inputs = {
-                **stored_inputs.get(stage_id, {}),
-                **future_inputs.get(stage_id, {}),
-            }
+            inputs = producer_inputs.get(stage_id, {})
             metric_inputs: dict[str, VerifiedInput] = {}
             metric_artifacts: dict[str, VerifiedArtifact] = {}
             for dependency in metric.dependencies:

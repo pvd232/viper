@@ -17,7 +17,9 @@ from ._verification.attempt import (
     verify_attempt_stages,
     verify_download_retrieval,
     verify_external_inputs,
+    verify_input_application,
     verify_measurement_stage_times,
+    verify_producer_binding,
     verify_stage_application,
 )
 from ._verification.metrics import (
@@ -65,12 +67,10 @@ from .inputs import (
     ExternalInputRef,
     FutureInputRef,
     InputRef,
-    ResolvedFutureInputRef,
     ResolvedInputRef,
-    ResolvedStoredInputRef,
+    ResolvedProducerInputRef,
     StoredInputRef,
     VerifiedDownloadSource,
-    pointer_location_matches,
 )
 from .metrics import (
     Measurement,
@@ -628,94 +628,70 @@ def _verify_download_source_closure(
             raise VerificationError(
                 f"input {input_name!r} originates from an external local file"
             )
+        verify_input_application(input_name, input_ref, resolved_input)
+        assert isinstance(resolved_input, ResolvedProducerInputRef)
         if isinstance(input_ref, FutureInputRef):
-            if not isinstance(resolved_input, ResolvedFutureInputRef):
-                raise VerificationError("future input resolved as another input kind")
-            producer_result = selected_results.get(input_ref.producer_stage_id)
-            producer_ref = selected_refs.get(input_ref.producer_stage_id)
-            if producer_result is None or producer_ref is None:
-                raise VerificationError("future input producer is unavailable")
-            producer_spec = selected_specs.get(input_ref.producer_stage_id)
-            if producer_spec is None or input_ref.name not in producer_spec.outputs:
-                raise VerificationError("future input output is unavailable")
-            if resolved_input.producer != producer_ref:
-                raise VerificationError(
-                    "future input resolves a different producer stage"
-                )
-            output_node = stage_node(
+            producer_id, artifact_name = input_ref.producer_stage_id, input_ref.name
+            source_node = input_node
+            relation: Literal["future", "selects"] = "future"
+        else:
+            assert isinstance(input_ref, StoredInputRef)
+            assert resolved_input.pointer is not None
+            pointer_raw = read_resolved_file(resolved_input.pointer, fetcher=fetcher)
+            source_node = reference_node("pointer", resolved_input.pointer.sha256)
+            connect(input_node, source_node, "stored")
+            try:
+                pointer = ArtifactPointer.model_validate(parse_yaml_bytes(pointer_raw))
+            except (yaml.YAMLError, ValueError) as exc:
+                raise VerificationError("download source pointer is invalid") from exc
+            producer_id, artifact_name = (
+                pointer.artifact.stage_id,
+                pointer.artifact.artifact_name,
+            )
+            (
                 selected_run,
-                selected_attempt,
-                input_ref.producer_stage_id,
-                "output",
-                input_ref.name,
-                producer_ref,
-            )
-            connect(input_node, output_node, "future")
-            return walk_stage(
-                str(input_ref.name),
-                selected_run=selected_run,
-                selected_attempt=selected_attempt,
-                selected_specs=selected_specs,
-                selected_refs=selected_refs,
-                selected_results=selected_results,
-                producer_stage_id=input_ref.producer_stage_id,
-            )
-        if not isinstance(input_ref, StoredInputRef) or not isinstance(
-            resolved_input, ResolvedStoredInputRef
+                source_attempt,
+                selected_specs,
+                selected_refs,
+                selected_results,
+            ) = selected_context(pointer.run, producer_id)
+            selected_attempt = source_attempt.attempt_id
+            relation = "selects"
+        producer = selected_results.get(producer_id)
+        producer_ref = selected_refs.get(producer_id)
+        producer_spec = selected_specs.get(producer_id)
+        if producer is None or producer_ref is None or producer_spec is None:
+            raise VerificationError("download source producer is unavailable")
+        verify_producer_binding(resolved_input, producer_ref, artifact_name)
+        if (
+            artifact_name not in producer.artifacts
+            or artifact_name not in producer_spec.outputs
         ):
-            raise VerificationError("stored input resolved as another input kind")
-        pointer_raw = read_resolved_file(resolved_input.pointer, fetcher=fetcher)
-        pointer_node = reference_node("pointer", resolved_input.pointer.sha256)
-        connect(input_node, pointer_node, "stored")
-        try:
-            pointer = ArtifactPointer.model_validate(parse_yaml_bytes(pointer_raw))
-        except (yaml.YAMLError, ValueError) as exc:
-            raise VerificationError("download source pointer is invalid") from exc
-        if not pointer_location_matches(
-            input_ref.pointer,
-            resolved_input.pointer.stored_at,
+            raise VerificationError("download source selects an undeclared artifact")
+        if (
+            isinstance(input_ref, StoredInputRef)
+            and producer_spec.outputs[artifact_name].data_role != input_ref.data_role
         ):
-            raise VerificationError(
-                f"input {input_name!r} resolved a different pointer location"
-            )
-        (
-            source_run,
-            source_attempt,
-            source_specs,
-            source_refs,
-            source_results,
-        ) = selected_context(
-            pointer.run,
-            pointer.artifact.stage_id,
-        )
-        producer = source_results[pointer.artifact.stage_id]
-        artifact_name = pointer.artifact.artifact_name
-        if artifact_name not in producer.artifacts:
-            raise VerificationError(
-                "download source pointer selects an undeclared artifact"
-            )
-        declaration = source_specs[pointer.artifact.stage_id].outputs[artifact_name]
-        if declaration.data_role != input_ref.data_role:
             raise VerificationError(
                 "download source pointer selects an incompatible data role"
             )
         output_node = stage_node(
-            source_run,
-            source_attempt.attempt_id,
-            pointer.artifact.stage_id,
+            selected_run,
+            selected_attempt,
+            producer_id,
             "output",
-            pointer.artifact.artifact_name,
-            source_refs[pointer.artifact.stage_id],
+            resolved_input.name,
+            resolved_input.producer,
         )
-        connect(pointer_node, output_node, "selects")
+        connect(source_node, output_node, relation)
         return walk_stage(
-            str(pointer.artifact.artifact_name),
-            selected_run=source_run,
-            selected_attempt=source_attempt.attempt_id,
-            selected_specs=source_specs,
-            selected_refs=source_refs,
-            selected_results=source_results,
-            producer_stage_id=pointer.artifact.stage_id,
+            str(resolved_input.name),
+            selected_run=selected_run,
+            selected_attempt=selected_attempt,
+            selected_specs=selected_specs,
+            selected_refs=selected_refs,
+            selected_results=selected_results,
+            producer_stage_id=producer_id,
         )
 
     roots_by_input: dict[InputName, tuple[VerifiedDownloadSource, ...]] = {}
@@ -1420,11 +1396,35 @@ def verify_artifact_in_run(
     fetcher: StorageFetcher | None,
 ) -> VerifiedArtifact:
     """Verify one pointer selection against its already verified producer run."""
+    _, artifact = verify_producer_artifact(
+        pointer,
+        verified_run=verified_run,
+        policy=policy,
+        expected_data_role=expected_data_role,
+        materialization_path=materialization_path,
+        fetcher=fetcher,
+    )
+    return artifact
+
+
+def verify_producer_artifact(
+    pointer: ArtifactPointer,
+    *,
+    verified_run: VerifiedRunResult | VerifiedProducerRun,
+    policy: VerificationPolicy,
+    expected_data_role: DataRole | None,
+    materialization_path: RelPath | None,
+    fetcher: StorageFetcher | None,
+    binding: ResolvedProducerInputRef | None = None,
+) -> tuple[ResolvedStageRef, VerifiedArtifact]:
+    """Verify one selection and return its exact producing occurrence."""
     producer_attempt, producer_stage, producer_spec, declaration, artifact = (
         select_artifact_in_run(
             pointer, verified_run=verified_run, policy=policy, fetcher=fetcher
         )
     )
+    if binding is not None:
+        verify_producer_binding(binding, producer_stage, pointer.artifact.artifact_name)
     verified_artifact = verify_snapshot_artifact(
         producer_stage,
         artifact,
@@ -1462,7 +1462,7 @@ def verify_artifact_in_run(
             materialization_path=materialization_path,
             fetcher=fetcher,
         )
-    return verified_artifact
+    return producer_stage, verified_artifact
 
 
 def verify_stored_input_selections(
@@ -1536,21 +1536,14 @@ def verify_stored_inputs(
                 continue
 
             resolved_input = resolved_stage.inputs.get(input_name)
-            if not isinstance(resolved_input, ResolvedStoredInputRef):
+            if not isinstance(resolved_input, ResolvedProducerInputRef):
                 raise VerificationError(
                     f"stored input {input_name!r} of stage {stage_id!r} has no "
                     "resolved stored-input reference"
                 )
 
-            if not pointer_location_matches(
-                spec_input.pointer,
-                resolved_input.pointer.stored_at,
-            ):
-                raise VerificationError(
-                    f"stored input {input_name!r} of stage {stage_id!r} resolved "
-                    "a different pointer location than the stage spec"
-                )
-
+            verify_input_application(input_name, spec_input, resolved_input)
+            assert resolved_input.pointer is not None
             pointer_raw = read_resolved_file(
                 resolved_input.pointer,
                 fetcher=fetcher,
@@ -1571,8 +1564,9 @@ def verify_stored_inputs(
                     policy=policy,
                     fetcher=fetcher,
                 )
-            verified_artifact = verify_artifact_in_run(
+            _, verified_artifact = verify_producer_artifact(
                 pointer,
+                binding=resolved_input,
                 verified_run=verified_runs[pointer.run],
                 policy=policy,
                 expected_data_role=spec_input.data_role,
@@ -1630,13 +1624,14 @@ def verify_attempt_future_inputs(
 
             resolved_input = resolved_consumer_spec.inputs[input_name]
 
-            if not isinstance(resolved_input, ResolvedFutureInputRef):
+            if not isinstance(resolved_input, ResolvedProducerInputRef):
                 raise VerificationError(
                     f"future input {input_name!r} of stage "
                     f"{consumer_stage_id!r} has no resolved future-input "
                     "reference"
                 )
 
+            verify_input_application(input_name, spec_input, resolved_input)
             producer_stage_id = spec_input.producer_stage_id
 
             if consumer_stage_id not in stage_positions:
@@ -1668,14 +1663,11 @@ def verify_attempt_future_inputs(
                     f"{producer_stage_id!r}"
                 )
 
-            if resolved_input.producer != producer_stage_reference:
-                raise VerificationError(
-                    f"future input {input_name!r} of stage "
-                    f"{consumer_stage_id!r} does not identify the completed "
-                    "producer stage"
-                )
+            verify_producer_binding(
+                resolved_input, producer_stage_reference, spec_input.name
+            )
 
-            artifact_name = spec_input.name
+            artifact_name = resolved_input.name
             artifact = resolved_producer.artifacts.get(artifact_name)
             if artifact is None:
                 raise VerificationError(
@@ -1897,8 +1889,7 @@ def verify_benchmark_evidence(
         verified_run.plan,
         confirmation_stages,
         confirmation_measurements,
-        confirmation_stored_inputs,
-        confirmation_future_inputs,
+        _merge_stage_inputs(confirmation_stored_inputs, confirmation_future_inputs),
         policy=policy,
         fetcher=fetcher,
     )
@@ -2139,11 +2130,8 @@ def _verify_run_result(
             )
             if verified_external:
                 external_inputs[stage_id] = verified_external
-        current_inputs = _merge_stage_inputs(
-            stored_inputs,
-            future_inputs,
-            external_inputs,
-        )
+        producer_inputs = _merge_stage_inputs(stored_inputs, future_inputs)
+        current_inputs = _merge_stage_inputs(producer_inputs, external_inputs)
         for stage_id, resolved_stage in verified_stages.items():
             stage = plan.stages[stage_id]
             if (
@@ -2190,8 +2178,7 @@ def _verify_run_result(
             plan,
             verified_stages,
             attempt_measurements,
-            stored_inputs,
-            future_inputs,
+            producer_inputs,
             policy=policy,
             fetcher=fetcher,
         )

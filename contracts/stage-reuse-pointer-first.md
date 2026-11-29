@@ -120,7 +120,7 @@ The missing connector is therefore exact and local: `resolve_inputs()` already r
 | `ArtifactPointer` | Stores `run` and `artifact` so verification can select one prior-run artifact. | Remains the stored-input source record and seeds producer-run reuse discovery through `ArtifactPointer.run`. |
 | `VerifiedProducerRun` | Verifies a pointer's producer structure without retaining input payload bytes. | Remains sufficient for artifact selection, but `SRPF-PB-01` must use full `verify_run_result()` when building `StageReuseKey` candidates because reuse identity needs verified input evidence. |
 | `StageReuseKey` | Hashes normalized stage spec, input identities, seed, environment, reproducibility, and metric identities. | Remains the single equality used by manual catalog reuse and automatic pointer-backed reuse discovery. |
-| `ResolvedStoredInputRef` | Records the exact pointer file resolved during execution. | Remains the resolved input record for byte-materialized stages and pointer-first stages. |
+| `ResolvedProducerInputRef` | Records the exact producer, output and (for a stored input) pointer file resolved during execution. | Remains the resolved input record for byte-materialized stages and pointer-first stages. |
 
 ## 4. Execution
 
@@ -138,7 +138,7 @@ The missing connector is therefore exact and local: `resolve_inputs()` already r
 | Record or file | Evidence stored |
 |---|---|
 | `ResolvedRunRef` in `ArtifactPointer.run` | Exact producer run selected by a stored pointer. |
-| `ResolvedStoredInputRef.pointer` | Exact pointer file used by the consumer attempt. |
+| `ResolvedProducerInputRef.pointer` | Exact pointer file used by the consumer attempt. |
 | `StageReuseReceipt` | Source run, source attempt, source stage, reused files, selected metrics, and the accepted `StageReuseKey`. |
 | `ResolvedStageRef.snapshot` | New run snapshot containing either executed outputs or remapped reused outputs. |
 | Attempt measurement and metric verification files | Metric evidence used by `StageReuseKey` and `StageReuseReceipt.metrics`. |
