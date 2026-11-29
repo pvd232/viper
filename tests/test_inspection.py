@@ -162,9 +162,6 @@ def _write_plan(root: Path, *, seed: int) -> Path:
     """Write one complete frozen plan beneath a temporary repository root."""
     stage_data = parse_yaml_bytes(EXAMPLE_STAGE.read_bytes())
     stage_data.pop("env", None)
-    for output in stage_data["outputs"].values():
-        if output["data_role"] == "evaluation":
-            output["data_role"] = "eval"
     stage_raw = serialize_document(DownloadApplication.model_validate(stage_data))
     stage_path = root / RUN_ROOT / "stages/download/spec.yaml"
     stage_path.parent.mkdir(parents=True)
@@ -869,7 +866,7 @@ def test_catalog_returns_an_exact_stage_reuse_candidate(tmp_path: Path) -> None:
             "inputs": (
                 ReuseInputIdentity(
                     input_name="dataset",
-                    data_role="training",
+                    data_role="train",
                     files=(
                         ReuseFileIdentity(
                             sha256="f" * 64,

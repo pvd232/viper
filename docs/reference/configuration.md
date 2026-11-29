@@ -22,11 +22,13 @@ header. VIPER supplies the running function's `StageContext`: `config` contains
 writable destination paths. Save the code in an importable workspace module:
 
 ```python
+from viper.roles import DataRole
+
 from pathlib import Path
 
 from pydantic import Field
 
-from viper.artifacts import ArtifactObject, FileObject
+from viper.artifact_values import ArtifactObject, FileObject
 from viper.authoring import input, stage
 from viper.config import BuildConfig
 from viper.outputs import StageOutputs, output
@@ -58,9 +60,9 @@ limited = stage(
     limit_rows,
     stage_id="prepare",
     config=RowLimit(rows=2),
-    inputs=(input("dataset", path="examples/data/tiny.csv", data_role="training"),),
+    inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs=StageOutputs(
-        dataset=output(path="limited.csv", loader=load_text, data_role="training")
+        dataset=output(path="limited.csv", loader=load_text, data_role=DataRole.TRAIN)
     ),
 )
 ```

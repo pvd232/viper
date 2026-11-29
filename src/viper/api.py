@@ -28,7 +28,7 @@ from pydantic import (
 
 from ._offload import PublicationError, PublicationRetryError
 from ._source import RunFetcher, run_git
-from .artifacts import (
+from .artifact_values import (
     ArtifactPointer,
     ResolvedArtifact,
 )

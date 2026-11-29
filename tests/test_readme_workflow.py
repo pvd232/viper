@@ -13,17 +13,20 @@ from pathlib import Path
 
 import pytest
 
+import viper.artifacts as artifact_access
 from tests._documentation import python_blocks
 from viper import _subprocess as subprocess
 from viper import api, execution
 from viper._workers.objects import LiveOutputObjects
-from viper.artifacts import StageArtifactRef
+from viper.artifact_values import FileObject, StageArtifactRef
 from viper.authoring import run_artifact
+from viper.catalog import ArtifactQuery, catalog
 from viper.journals import JournalSettings
 from viper.metrics import MeasurementSink, MetricContext, MetricHandle
 from viper.references import LocalFileRef, RunResultRef
 from viper.repository import RootError, read_source
 from viper.resume import load_resume_state
+from viper.roles import DataRole
 from viper.runs import RunAttempt, RunResult
 from viper.serialization import parse_yaml_bytes
 from viper.stages import StageContext
@@ -46,7 +49,7 @@ def _run(root: Path, *command: str) -> subprocess.CompletedProcess[str]:
 
 def _artifact(root: Path, run: Path, stage: str, name: str) -> Path:
     """Resolve a declared file while the test holds its native workflow."""
-    return execution.artifact_path(
+    return artifact_access.artifact_path(
         root,
         execution.resolve_run_reference(root, run),
         StageArtifactRef(stage_id=stage, artifact_name=name),
@@ -324,7 +327,7 @@ def test_extended_examples_execute_complete_workflows(
             )
             assert len(runs) == 2
             store = LocalArtifactStore(root)
-            reference = execution.artifact_reference(
+            reference = artifact_access.artifact_reference(
                 root,
                 execution.resolve_run_reference(root, runs[0]),
                 StageArtifactRef(stage_id="train", artifact_name="model"),
@@ -396,6 +399,22 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
     )
     result_path = root / result_line.removeprefix("result: ")
     assert result_path.is_file()
+    model = artifact_access.artifact(result_path)
+    assert isinstance(model, FileObject)
+    weight = json.loads(model.read_text())["weight"]
+    assert weight == pytest.approx(2, abs=1e-5)
+    rows = (
+        catalog(root=root)
+        .artifacts(
+            ArtifactQuery(experiment_id="cpu_quickstart", artifact_names=("model",))
+        )
+        .items
+    )
+    assert len(rows) == 1
+    selected = artifact_access.artifact(rows[0], repository_root=root)
+    assert isinstance(selected, FileObject)
+    assert selected.identity == model.identity
+    assert selected.read_text() == model.read_text()
     with workflow(root):
         attempt = _successful_attempt(root, result_path)
         measurement_file = next(
@@ -509,7 +528,7 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
             reference,
             StageArtifactRef(stage_id="build", artifact_name=name),
             path=f"inputs/{name}.json",
-            data_role="benchmark",
+            data_role=DataRole.BENCHMARK,
         )
     evaluation = namespace["evaluation_stage"](
         saved_inputs["test_data"], saved_inputs["test_split"]

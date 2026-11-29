@@ -7,9 +7,13 @@ from importlib import resources
 from importlib.util import resolve_name
 from pathlib import Path
 
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
 import viper
 import viper.api as api
 import viper.artifact_loaders as artifact_loaders
+import viper.artifact_values as artifact_values
 import viper.artifacts as artifacts
 import viper.authoring as authoring
 import viper.benchmark as benchmark
@@ -42,6 +46,7 @@ import viper.restoration as restoration
 import viper.resume as resume
 import viper.retention as retention
 import viper.reuse as reuse
+import viper.roles as roles
 import viper.runs as runs
 import viper.runtime as runtime
 import viper.serialization as serialization
@@ -66,6 +71,7 @@ PUBLIC_MODULES_BY_NAME = {
         api,
         artifact_loaders,
         artifacts,
+        artifact_values,
         authoring,
         benchmark,
         catalog,
@@ -99,6 +105,7 @@ PUBLIC_MODULES_BY_NAME = {
         resume,
         reuse,
         runs,
+        roles,
         runtime,
         serialization,
         stages,
@@ -120,13 +127,34 @@ def test_root_package_defines_no_forwarding_exports() -> None:
     assert len(tree.body) == 1
 
 
+def test_artifact_namespace_owns_saved_artifact_selection() -> None:
+    """Keep the consumer entry point separate from immutable value definitions."""
+    assert artifacts.__all__ == ["artifact", "artifact_path", "artifact_reference"]
+    assert artifacts.artifact.__module__ == "viper.artifacts"
+    assert artifact_values.FileObject.__module__ == "viper.artifact_values"
+    assert not hasattr(execution, "artifact")
+    assert not hasattr(execution, "artifact_object")
+
+
+def test_public_data_role_enum_has_canonical_values() -> None:
+    """Expose only the scientific role vocabulary used by protocol records."""
+    adapter = TypeAdapter(roles.DataRole)
+    assert tuple(role.value for role in roles.DataRole) == (
+        "train",
+        "validation",
+        "test",
+        "benchmark",
+    )
+    assert adapter.validate_python("train") is roles.DataRole.TRAIN
+    assert adapter.dump_json(roles.DataRole.TEST) == b'"test"'
+    for retired in ("training", "eval", "evaluation", "custom"):
+        with pytest.raises(ValidationError):
+            adapter.validate_python(retired)
+
+
 def test_execution_namespace_owns_only_operations() -> None:
     """Keep execution records and errors in their defining modules."""
     assert tuple(execution.__all__) == (
-        "artifact",
-        "artifact_object",
-        "artifact_path",
-        "artifact_reference",
         "benchmark",
         "enroll",
         "export_run",

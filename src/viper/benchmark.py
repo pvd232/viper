@@ -13,8 +13,8 @@ from pydantic import (
     model_validator,
 )
 
-from ._schema import SHA256, BenchmarkId, DataRole, ProtocolModel, RelPath
-from .artifacts import StageArtifactRef
+from ._schema import SHA256, BenchmarkId, ProtocolModel, RelPath
+from .artifact_values import StageArtifactRef
 from .ids import EvalId, InputName, MetricId
 from .inputs import validate_stored_input_path
 from .metrics import MetricCriterionDraft, MetricDraft, metric_definition
@@ -25,6 +25,7 @@ from .references import (
     RunResultRef,
     StageResultRef,
 )
+from .roles import DataRole
 from .runs import ResolvedAttemptRef
 
 

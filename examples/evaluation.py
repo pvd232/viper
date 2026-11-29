@@ -8,7 +8,7 @@ from examples.workflow_functions import (
     root_mean_squared_error,
 )
 from viper import execution
-from viper.artifacts import StageArtifactRef
+from viper.artifact_values import StageArtifactRef
 from viper.authoring import (
     StageDraft,
     experiment,
@@ -29,19 +29,24 @@ from viper.metrics import (
 from viper.outputs import EvalOutputs, StageOutputs, output
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
+from viper.roles import DataRole
 from viper.runtime import LocalEnvSpec, observe_python_env
 
 data_stage = stage(
     prepare_test_data,
     stage_id="build",
-    inputs=(input("source", path="examples/data/held_out.csv", data_role="benchmark"),),
+    inputs=(
+        input(
+            "source", path="examples/data/held_out.csv", data_role=DataRole.BENCHMARK
+        ),
+    ),
     outputs=StageOutputs.model_validate(
         {
             "test_data": output(
-                path="test.csv", loader=load_text, data_role="benchmark"
+                path="test.csv", loader=load_text, data_role=DataRole.BENCHMARK
             ),
             "test_split": output(
-                path="holdout.json", loader=load_text, data_role="benchmark"
+                path="holdout.json", loader=load_text, data_role=DataRole.BENCHMARK
             ),
         }
     ),
@@ -62,7 +67,9 @@ data_study = experiment(
 rmse = measure(
     root_mean_squared_error,
     dependencies=(
-        MetricDependency(source="artifact", name="predictions", data_role="benchmark"),
+        MetricDependency(
+            source="artifact", name="predictions", data_role=DataRole.BENCHMARK
+        ),
     ),
     comparator=FloatComparator(mode="absolute", tolerance=1e-12),
 )
@@ -85,7 +92,7 @@ def evaluation_stage(
         split_inputs=("holdout",),
         outputs=EvalOutputs(
             predictions=output(
-                path="predictions.json", loader=load_text, data_role="benchmark"
+                path="predictions.json", loader=load_text, data_role=DataRole.BENCHMARK
             )
         ),
         metrics=(rmse,),
@@ -114,13 +121,13 @@ def main() -> None:
         data_run.reference,
         StageArtifactRef(stage_id="build", artifact_name="test_data"),
         path="inputs/test.csv",
-        data_role="benchmark",
+        data_role=DataRole.BENCHMARK,
     )
     test_split = run_artifact(
         data_run.reference,
         StageArtifactRef(stage_id="build", artifact_name="test_split"),
         path="inputs/holdout.json",
-        data_role="benchmark",
+        data_role=DataRole.BENCHMARK,
     )
     evaluation = evaluation_stage(test_data, test_split)
     study = experiment(

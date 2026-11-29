@@ -12,6 +12,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
+import viper.artifacts as artifact_access
 import viper.execution as execution
 import viper.execution._batch as batch
 import viper.execution._materialization as materialization
@@ -30,7 +31,7 @@ from viper._offload import PublicationError, current_session, load_operation
 from viper._source import RunFetcher, run_git
 from viper._storage_locks import PayloadLocks
 from viper._verification.plan import verify_run_plan
-from viper.artifacts import (
+from viper.artifact_values import (
     ArtifactPointer,
     FileObject,
     ResolvedBundleArtifact,
@@ -354,7 +355,7 @@ def _reference_selection(
         estimator=selected,
     )
     spec = TrainApplication.model_construct(
-        outputs={"model": OutputSpec.model_construct(data_role="training")}
+        outputs={"model": OutputSpec.model_construct(data_role="train")}
     )
     artifact = (
         ResolvedBundleArtifact(
@@ -418,7 +419,7 @@ def test_artifact_reference_returns_expected_identity_without_restoring_payload(
         side_effect=AssertionError("reference selection materialized a payload")
     )
     monkeypatch.setattr(fetcher, "path", forbidden)
-    reference = execution.artifact_reference(
+    reference = artifact_access.artifact_reference(
         tmp_path, pointer.run, pointer.artifact, member="old-filename-hint.bin"
     )
     assert reference.sha256 == member.sha256
@@ -428,10 +429,9 @@ def test_artifact_reference_returns_expected_identity_without_restoring_payload(
     assert not (tmp_path / ".viper/store/objects").exists()
 
 
-@pytest.mark.parametrize("legacy", (False, True))
 @pytest.mark.parametrize("bundle", (False, True))
 def test_artifact_object_binds_before_opening_selected_payload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bundle: bool, legacy: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bundle: bool
 ) -> None:
     """Keep binding, byte access, and workflow reader lifetime separate."""
     _workspace(tmp_path)
@@ -444,10 +444,8 @@ def test_artifact_object_binds_before_opening_selected_payload(
     )
     forbidden = Mock(side_effect=AssertionError("binding materialized the payload"))
     monkeypatch.setattr(fetcher, "path", forbidden)
-    value = (
-        execution.artifact_object(tmp_path, pointer.run, pointer.artifact)
-        if legacy
-        else execution.artifact(pointer.run, "train", "model", repository_root=tmp_path)
+    value = artifact_access.artifact(
+        pointer.run, "train", "model", repository_root=tmp_path
     )
     forbidden.assert_not_called()
     assert not (tmp_path / ".viper/store/objects").exists()
@@ -549,10 +547,10 @@ def test_documented_cloud_inference_manages_local_lifetime(
     program = next(
         block
         for block in python_blocks((ROOT / "docs/how-to/cloud-storage.md").read_text())
-        if 'with execution.artifact(run_ref, "train", "model").open()' in block
+        if "with artifact(result.path).open()" in block
     )
     namespace: dict[str, Any] = {
-        "run_ref": pointer.run,
+        "result": type("SavedRun", (), {"path": pointer.run})(),
         "batch": batch,
         "model": torch.nn.Linear(2, 2, bias=False),
     }
@@ -604,7 +602,7 @@ def test_reference_selection_keeps_the_benchmark_estimator_guard(
         ),
     )
     with pytest.raises(VerificationError, match="requires a benchmark result"):
-        execution.artifact_reference(tmp_path, pointer.run, pointer.artifact)
+        artifact_access.artifact_reference(tmp_path, pointer.run, pointer.artifact)
 
 
 def test_artifact_path_requires_a_tracked_workflow(tmp_path: Path) -> None:
@@ -612,7 +610,7 @@ def test_artifact_path_requires_a_tracked_workflow(tmp_path: Path) -> None:
     _workspace(tmp_path)
     _, pointer, _, _ = _reference_selection(tmp_path)
     with pytest.raises(ValueError, match="active storage.workflow"):
-        execution.artifact_path(tmp_path, pointer.run, pointer.artifact)
+        artifact_access.artifact_path(tmp_path, pointer.run, pointer.artifact)
 
 
 def test_native_reuse_keeps_the_existing_original_without_another_payload(

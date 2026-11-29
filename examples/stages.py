@@ -11,6 +11,7 @@ from viper.metrics import min
 from viper.outputs import StageOutputs, TrainOutputs, output
 from viper.references import GitFileRef
 from viper.repository import read_source
+from viper.roles import DataRole
 from viper.runtime import LocalEnvSpec, observe_python_env
 from viper.stages import StageContext, build, diagnostic, embed
 
@@ -27,9 +28,9 @@ def sort_rows(context: StageContext[BuildConfig]) -> None:
 prepared = stage(
     sort_rows,
     stage_id="prepare",
-    inputs=(input("source", path="examples/data/tiny.csv", data_role="training"),),
+    inputs=(input("source", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs=StageOutputs(
-        dataset=output(path="sorted.csv", loader=load_text, data_role="training")
+        dataset=output(path="sorted.csv", loader=load_text, data_role=DataRole.TRAIN)
     ),
     file_access="declared",
 )
@@ -51,7 +52,9 @@ embedded = stage(
     stage_id="embed",
     inputs=(prepared.outputs["dataset"],),
     outputs=StageOutputs(
-        features=output(path="features.json", loader=load_text, data_role="training")
+        features=output(
+            path="features.json", loader=load_text, data_role=DataRole.TRAIN
+        )
     ),
 )
 
@@ -70,7 +73,7 @@ report = stage(
     stage_id="report",
     inputs=(prepared.outputs["dataset"],),
     outputs=StageOutputs(
-        report=output(path="rows.txt", loader=load_text, data_role="training")
+        report=output(path="rows.txt", loader=load_text, data_role=DataRole.TRAIN)
     ),
 )
 training = stage(
@@ -78,9 +81,9 @@ training = stage(
     stage_id="train",
     inputs=(prepared.outputs["dataset"],),
     outputs=TrainOutputs(
-        model=output(path="model.json", loader=load_json, data_role="training"),
+        model=output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
         resume_state=output(
-            path="resume_state.pt", loader=load_state, data_role="training"
+            path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
     ),
     metrics=(mse,),

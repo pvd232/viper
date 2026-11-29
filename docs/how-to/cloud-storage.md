@@ -133,8 +133,8 @@ requires current offload permission, completed readers and an unchanged owned fi
 Busy or retained files remain local. Cleanup requires an exact owned file binding.
 Inventory, reference and recovery metadata survive removal.
 
-`execution.artifact_reference(root, run_ref, selection, member=...)` returns an expected
-immutable file reference. `execution.artifact_path(...)` resolves a verified path and
+`artifact_reference(root, run_ref, selection, member=...)` returns an expected
+immutable file reference. `artifact_path(...)` resolves a verified path and
 requires the enclosing `workflow`, which protects the file through its
 consumer's use. Ordinary native stages already have that protection. Physical paths may
 change after restoration; serialized references remain unchanged.
@@ -142,19 +142,39 @@ change after restoration; serialized references remain unchanged.
 
 ### Download, infer, and release
 
-Given a saved run reference whose `train` stage produced a single-file
-PyTorch state dict, an initialized model architecture, and an inference batch:
+The training driver prints the saved run path. With a PyTorch model whose
+architecture matches the saved estimator and an inference batch, read that
+run's `resolved.yaml`:
 
 ```python
 import torch
 
-from viper import execution
+from viper.artifacts import artifact
 
-with execution.artifact(run_ref, "train", "model").open() as stream:
+with artifact(result.path).open() as stream:
     model.load_state_dict(torch.load(stream, map_location="cpu", weights_only=True))
     with torch.inference_mode():
         predictions = model.eval()(batch)
 ```
+
+In a separate process, replace `result.path` with the saved YAML path. To
+discover an artifact instead, search the workspace catalog:
+
+```python
+from viper.artifacts import artifact
+from viper.catalog import ArtifactQuery, catalog
+
+page = catalog().artifacts(ArtifactQuery(experiment_id="cpu_quickstart"))
+for index, candidate in enumerate(page.items):
+    print(index, candidate.run_id, candidate.stage_id, candidate.artifact_name)
+
+selected = page.items[int(input("Select artifact: "))]
+value = artifact(selected)
+```
+
+The catalog record supplies the immutable run reference and both names. The
+saved YAML selects the estimator declared in its frozen run plan. Supply a
+stage ID and artifact name to select a different output.
 
 The artifact accessor discovers the current workspace; pass
 `repository_root=root` to select another workspace. A single file returns a

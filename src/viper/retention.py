@@ -27,7 +27,7 @@ from ._schema import ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks
 from ._storage_registry import RetentionPreference
 from ._verified_cache import VerifiedObjectCache
-from .artifacts import StageArtifactRef
+from .artifact_values import StageArtifactRef
 from .cloud import ViperCloud
 from .evidence import VerificationError
 from .execution.results import RunExecutionResult

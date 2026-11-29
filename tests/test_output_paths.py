@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from viper.execution._stage import StageExecutionError, _resolved_output_paths
 from viper.outputs import OutputDraft, OutputSpec, StageOutputs, output, run_output_path
 from viper.references import output_pointer_path
+from viper.roles import DataRole
 
 PAIR_BLOCK_ID = "P1-PAC-03"
 REQUIREMENT_ID = "PAC-03"
@@ -24,7 +25,7 @@ def _load_bytes(path: Path) -> bytes:
 
 def _output(path: str) -> OutputDraft:
     """Build one future output declaration."""
-    return output(path=path, loader=_load_bytes, data_role="training")
+    return output(path=path, loader=_load_bytes, data_role=DataRole.TRAIN)
 
 
 def test_output_paths_are_relative_to_the_named_output() -> None:
@@ -91,7 +92,7 @@ def test_repeated_output_detaches_readonly_snapshot_inode(tmp_path: Path) -> Non
                 "sha256": "b" * 64,
                 "bytes": 1,
             },
-            "data_role": "training",
+            "data_role": "train",
         }
     )
     resolved = _resolved_output_paths(
@@ -131,7 +132,7 @@ def test_output_preparation_rejects_symlinks_without_touching_store(
                 "sha256": "b" * 64,
                 "bytes": 1,
             },
-            "data_role": "training",
+            "data_role": "train",
         }
     )
     with pytest.raises(StageExecutionError, match="symlink"):

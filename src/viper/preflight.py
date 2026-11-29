@@ -26,7 +26,7 @@ from ._verification.plan import (
 )
 from ._verification.storage import RecordResolver
 from ._verified_cache import verify_resolved_file_bytes
-from .artifacts import ArtifactPointer
+from .artifact_values import ArtifactPointer
 from .evidence import StorageFetcher, VerificationError
 from .http import (
     HttpRetrievalError,
@@ -528,7 +528,7 @@ def preflight_plan(
                     pointer = ArtifactPointer.model_validate(
                         parse_yaml_bytes(pointer_raw)
                     )
-                    producer = session.verify_producer(pointer)
+                    producer = session.verify_producer(pointer.run)
                     repository = producer.plan.run.source.repository
                     if not policy.permits_source(repository):
                         raise VerificationError(

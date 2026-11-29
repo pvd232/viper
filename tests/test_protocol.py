@@ -21,8 +21,7 @@ from tests.fixtures import (
     stage_implementation_ref,
 )
 from viper import artifact_loaders, config
-from viper._schema import DataRole
-from viper.artifacts import ResolvedBundleArtifact
+from viper.artifact_values import ResolvedBundleArtifact
 from viper.authoring import RunPlanDraft, VariantDraft
 from viper.evidence import build_stage_reuse_key
 from viper.experiments import VariantSpec, stage_config_sha256
@@ -66,6 +65,7 @@ from viper.reuse import (
     bound_computation_sha256,
     stage_reuse_key_sha256,
 )
+from viper.roles import DataRole
 from viper.runs import (
     RunAttempt,
     RunPlan,
@@ -409,7 +409,7 @@ def artifact(
     path: str,
     relative_path: str,
     loader: str,
-    data_role: DataRole = "training",
+    data_role: DataRole = DataRole.TRAIN,
 ) -> dict:
     """Build one declared single-file artifact payload."""
     return {
@@ -419,14 +419,14 @@ def artifact(
         "loader": artifact_loader_ref(f"project/loaders/{loader}.py").model_dump(
             mode="json"
         ),
-        "data_role": data_role,
+        "data_role": data_role.value,
     }
 
 
 def stored_input(
     path: str,
     pointer_path: str,
-    data_role: DataRole = "training",
+    data_role: DataRole = DataRole.TRAIN,
 ) -> dict:
     """Build one promoted-input materialization payload."""
     output_name = Path(pointer_path).parent.name
@@ -436,7 +436,7 @@ def stored_input(
             f".viper/pointers/{SHA_A}/download/{output_name}.pointer.yaml"
         ),
         "path": path,
-        "data_role": data_role,
+        "data_role": data_role.value,
     }
 
 
@@ -686,7 +686,7 @@ class ConfigContractTests(unittest.TestCase):
                 MetricDependency(
                     source="artifact",
                     name="predictions",
-                    data_role="eval",
+                    data_role=DataRole.TEST,
                 ),
             ),
             comparator=FloatComparator(mode="exact", tolerance=0),
@@ -712,7 +712,7 @@ class ConfigContractTests(unittest.TestCase):
                     MetricDependency(
                         source="artifact",
                         name="predictions",
-                        data_role="eval",
+                        data_role=DataRole.TEST,
                     ),
                 ),
                 comparator=FloatComparator(mode="exact", tolerance=0),
@@ -964,12 +964,12 @@ class EvaluationTests(unittest.TestCase):
                     "test": stored_input(
                         "inputs/datasets/replogle_test/dataset.h5ad",
                         "inputs/datasets/replogle_test/current.pointer.yaml",
-                        "eval",
+                        DataRole.TEST,
                     ),
                     "perturbation_split": stored_input(
                         "inputs/benchmarks/replogle/perturbations.json",
                         "inputs/benchmarks/replogle/perturbations.pointer.yaml",
-                        "eval",
+                        DataRole.TEST,
                     ),
                 },
                 "config": {},
@@ -978,7 +978,7 @@ class EvaluationTests(unittest.TestCase):
                         f"{RUN_ROOT}/artifacts/eval/predictions/predictions.json",
                         "predictions.json",
                         "json_file",
-                        "eval",
+                        DataRole.TEST,
                     )
                 },
             }
@@ -1011,12 +1011,12 @@ class EvaluationTests(unittest.TestCase):
                 "test": stored_input(
                     "inputs/datasets/test/data.bin",
                     "inputs/datasets/test/current.pointer.yaml",
-                    "eval",
+                    DataRole.TEST,
                 ),
                 "test_split": stored_input(
                     "inputs/benchmarks/test/split.json",
                     "inputs/benchmarks/test/current.pointer.yaml",
-                    "eval",
+                    DataRole.TEST,
                 ),
             },
             "config": {},
@@ -1028,7 +1028,7 @@ class EvaluationTests(unittest.TestCase):
                     "loader": artifact_loader_ref(
                         "custom_code/load_prediction_bundle.py"
                     ).model_dump(mode="json"),
-                    "data_role": "eval",
+                    "data_role": "test",
                 }
             },
         }
@@ -1060,12 +1060,12 @@ class EvaluationTests(unittest.TestCase):
                 "test": stored_input(
                     "inputs/datasets/replogle_test/dataset.h5ad",
                     "inputs/datasets/replogle_test/current.pointer.yaml",
-                    "eval",
+                    DataRole.TEST,
                 ),
                 "split": stored_input(
                     "inputs/benchmarks/replogle/split.json",
                     "inputs/benchmarks/replogle/split.pointer.yaml",
-                    "eval",
+                    DataRole.TEST,
                 ),
             },
             "config": {},
@@ -1074,7 +1074,7 @@ class EvaluationTests(unittest.TestCase):
                     f"{RUN_ROOT}/artifacts/eval/predictions/predictions.json",
                     "predictions.json",
                     "json_file",
-                    "eval",
+                    DataRole.TEST,
                 )
             },
         }
@@ -1088,34 +1088,34 @@ class EvaluationTests(unittest.TestCase):
         payload["inputs"]["test"] = stored_input(
             "inputs/priors/replogle_test/dataset.h5ad",
             "inputs/priors/replogle_test/current.pointer.yaml",
-            "eval",
+            DataRole.TEST,
         )
         EvaluateSpec.model_validate(payload)
 
         payload["inputs"]["test"] = stored_input(
             "inputs/datasets/replogle_test/dataset.h5ad",
             "inputs/datasets/replogle_test/current.pointer.yaml",
-            "eval",
+            DataRole.TEST,
         )
         payload["inputs"]["split"] = stored_input(
             "inputs/datasets/replogle/split.json",
             "inputs/datasets/replogle/split.pointer.yaml",
-            "eval",
+            DataRole.TEST,
         )
         EvaluateSpec.model_validate(payload)
 
         payload["inputs"]["split"] = stored_input(
             "inputs/benchmarks/replogle/split.json",
             "inputs/benchmarks/replogle/split.pointer.yaml",
-            "eval",
+            DataRole.TEST,
         )
         payload["inputs"]["model"] = ExternalInputRef(
             source=LocalSource(path="inputs/raw/parameters.safetensors"),
-            data_role="training",
+            data_role=DataRole.TRAIN,
         ).model_dump(mode="json")
         EvaluateSpec.model_validate(payload)
 
-        payload["inputs"]["model"]["data_role"] = "eval"
+        payload["inputs"]["model"]["data_role"] = "test"
         with self.assertRaisesRegex(
             ValidationError,
             "external evaluation model data_role",
@@ -1145,12 +1145,12 @@ class EvaluationTests(unittest.TestCase):
                 "test": stored_input(
                     "inputs/datasets/replogle_test/dataset.h5ad",
                     "inputs/datasets/replogle_test/current.pointer.yaml",
-                    "eval",
+                    DataRole.TEST,
                 ),
                 "split": stored_input(
                     "inputs/benchmarks/replogle/split.json",
                     "inputs/benchmarks/replogle/split.pointer.yaml",
-                    "eval",
+                    DataRole.TEST,
                 ),
             },
             "config": {},
@@ -1159,13 +1159,13 @@ class EvaluationTests(unittest.TestCase):
                     f"{RUN_ROOT}/artifacts/eval/predictions/predictions.json",
                     "predictions.json",
                     "json_file",
-                    "eval",
+                    DataRole.TEST,
                 ),
                 TrainKeys.MODEL: artifact(
                     f"{RUN_ROOT}/artifacts/eval/model/parameters.safetensors",
                     "parameters.safetensors",
                     "parameters",
-                    "eval",
+                    DataRole.TEST,
                 ),
             },
         }
@@ -1380,7 +1380,7 @@ def test_external_inputs_are_local_only() -> None:
     """Keep external roots local and same-run selection artifact-named."""
     declared = ExternalInputRef(
         source=LocalSource(path="inputs/raw/dataset.bin"),
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
     resolved = ResolvedExternalInputRef(
         source=declared.source,
@@ -1404,7 +1404,7 @@ def test_external_inputs_are_local_only() -> None:
             {
                 "kind": "external",
                 "source": {"kind": "http", "url": "https://example.com/data"},
-                "data_role": "training",
+                "data_role": "train",
             }
         )
 
@@ -1587,7 +1587,7 @@ def _bound_key_arguments() -> _BoundKeyArguments:
         "inputs": (
             ReuseInputIdentity(
                 input_name="training_dataset",
-                data_role="training",
+                data_role=DataRole.TRAIN,
                 files=(ReuseFileIdentity(sha256=SHA_A, bytes=7),),
             ),
         ),
@@ -1683,7 +1683,7 @@ def test_bound_computation_identity_rejects_changed_argument(field: str) -> None
         )
     elif field == "role":
         args["inputs"] = (
-            args["inputs"][0].model_copy(update={"data_role": "validation"}),
+            args["inputs"][0].model_copy(update={"data_role": DataRole.VALIDATION}),
         )
     elif field == "config":
         stage["config"]["epochs"] += 1
@@ -1740,7 +1740,7 @@ def test_bound_computation_requires_complete_inputs_and_lockfile() -> None:
     with pytest.raises(ValidationError, match="bundle identity requires named members"):
         ReuseInputIdentity(
             input_name="training_dataset",
-            data_role="training",
+            data_role=DataRole.TRAIN,
             files=(
                 args["inputs"][0].files[0],
                 ReuseFileIdentity(relative_path="other.bin", sha256=SHA_B, bytes=7),
@@ -1783,7 +1783,7 @@ def test_reuse_identity_rejects_noncanonical_members(
     with pytest.raises(ValidationError, match=match):
         ReuseInputIdentity(
             input_name="data",
-            data_role="training",
+            data_role=DataRole.TRAIN,
             files=tuple(
                 ReuseFileIdentity(relative_path=path, sha256=SHA_A, bytes=1)
                 for path in paths
@@ -1794,7 +1794,9 @@ def test_reuse_identity_rejects_noncanonical_members(
 def test_named_single_member_differs_from_unnamed_blob() -> None:
     """Distinguish a single named tree member from an unnamed file value."""
     member = ReuseFileIdentity(relative_path="one.bin", sha256=SHA_A, bytes=1)
-    named = ReuseInputIdentity(input_name="data", data_role="training", files=(member,))
+    named = ReuseInputIdentity(
+        input_name="data", data_role=DataRole.TRAIN, files=(member,)
+    )
     unnamed = named.model_copy(
         update={"files": (member.model_copy(update={"relative_path": None}),)}
     )

@@ -12,7 +12,7 @@ import yaml
 
 from .. import keys
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
-from .._schema import DataRole, RelPath, repo_file_paths_overlap
+from .._schema import RelPath, repo_file_paths_overlap
 from ..artifact_loaders import ArtifactLoaderError, verify_artifact_loader_bytes
 from ..benchmark import BenchmarkSpec
 from ..config import Config, ConfigTypeRef
@@ -35,6 +35,7 @@ from ..references import (
     StorageModel,
     storage_file,
 )
+from ..roles import DataRole
 from ..runs import RunPlan, RunResult
 from ..serialization import load_stage_document, parse_yaml_bytes
 from ..stages import (
@@ -53,10 +54,10 @@ from . import storage
 from .paths import run_root, stage_spec_path
 
 _DATA_ROLE_RANK: dict[DataRole, int] = {
-    "training": 0,
-    "validation": 1,
-    "eval": 2,
-    "benchmark": 3,
+    DataRole.TRAIN: 0,
+    DataRole.VALIDATION: 1,
+    DataRole.TEST: 2,
+    DataRole.BENCHMARK: 3,
 }
 
 
@@ -177,7 +178,7 @@ def _verify_stage_data_roles(
         restricted = {
             name: role
             for name, role in input_roles.items()
-            if _DATA_ROLE_RANK[role] > _DATA_ROLE_RANK["validation"]
+            if _DATA_ROLE_RANK[role] > _DATA_ROLE_RANK[DataRole.VALIDATION]
         }
         if restricted:
             names = ", ".join(sorted(restricted))
@@ -188,7 +189,7 @@ def _verify_stage_data_roles(
 
     if isinstance(stage, EvalApplication):
         model_role = input_roles[keys.Eval.MODEL]
-        if _DATA_ROLE_RANK[model_role] > _DATA_ROLE_RANK["validation"]:
+        if _DATA_ROLE_RANK[model_role] > _DATA_ROLE_RANK[DataRole.VALIDATION]:
             raise VerificationError(
                 f"evaluation stage {stage_id!r} model must have training "
                 "or validation data_role"
@@ -206,7 +207,7 @@ def _verify_stage_data_roles(
             names = ", ".join(sorted(incompatible))
             raise VerificationError(
                 f"evaluation stage {stage_id!r} consumes inputs more restricted "
-                f"than its {evaluation_role!r} evaluation: {names}"
+                f"than its {str(evaluation_role)!r} evaluation: {names}"
             )
 
     if not input_roles:
@@ -522,13 +523,15 @@ def verify_run_plan_relationships(
     eval_stages = [
         stage for stage in stages.values() if isinstance(stage, EvalApplication)
     ]
-    expected_eval_role: DataRole = "benchmark" if benchmark is not None else "eval"
+    expected_eval_role: DataRole = (
+        DataRole.BENCHMARK if benchmark is not None else DataRole.TEST
+    )
     for eval in eval_stages:
         dataset_input = eval.inputs[keys.Eval.TEST]
         assert isinstance(dataset_input, StoredInputRef)
         if dataset_input.data_role != expected_eval_role:
             raise VerificationError(
-                f"eval {eval.eval_id!r} must use {expected_eval_role!r} data_role"
+                f"eval {eval.eval_id!r} must use {str(expected_eval_role)!r} data_role"
             )
 
     for stage_id, stage in stages.items():

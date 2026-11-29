@@ -38,7 +38,7 @@ with value.open() as stream:
     dataset = stream.read()
 ```
 
-Import `FileObject` from `viper.artifacts`. For a bundle input, select the
+Import `FileObject` from `viper.artifact_values`. For a bundle input, select the
 relative member name from the mapping and open that file value. The resolver
 checks the bytes and supplies a seekable, read-only stream. Output sinks remain
 writable paths. The file value's `identity` holds its SHA-256 and byte count.
@@ -108,6 +108,8 @@ a plan, and supply the source and runtime records shown in the
 This build stage sorts the rows of a CSV file while preserving its header:
 
 ```python
+from viper.roles import DataRole
+
 from examples.workflow_functions import load_text
 
 from viper.authoring import input, stage
@@ -127,9 +129,9 @@ def sort_rows(context: StageContext[BuildConfig]) -> None:
 prepared = stage(
     sort_rows,
     stage_id="prepare",
-    inputs=(input("source", path="examples/data/tiny.csv", data_role="training"),),
+    inputs=(input("source", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs=StageOutputs(
-        dataset=output(path="sorted.csv", loader=load_text, data_role="training")
+        dataset=output(path="sorted.csv", loader=load_text, data_role=DataRole.TRAIN)
     ),
     file_access="declared",
 )
@@ -145,6 +147,8 @@ This example imports the CSV preparation stage as `prepared` from the
 two features: the value and its square.
 
 ```python
+from viper.roles import DataRole
+
 import json
 
 from examples.stages import prepared
@@ -170,7 +174,7 @@ embedded = stage(
     stage_id="embed",
     inputs=(prepared.outputs["dataset"],),
     outputs=StageOutputs(
-        features=output(path="features.json", loader=load_text, data_role="training")
+        features=output(path="features.json", loader=load_text, data_role=DataRole.TRAIN)
     ),
 )
 ```
@@ -233,6 +237,8 @@ The variant contains both stages. Each has a `stage_id`; output names such as
 that produced the files.
 
 ```python
+from viper.roles import DataRole
+
 import json
 
 from examples.cpu_quickstart import training
@@ -279,7 +285,7 @@ def root_mean_squared_error(context: MetricContext[MetricConfig]) -> float:
 rmse = measure(
     root_mean_squared_error,
     dependencies=(
-        MetricDependency(source="artifact", name="predictions", data_role="benchmark"),
+        MetricDependency(source="artifact", name="predictions", data_role=DataRole.BENCHMARK),
     ),
     comparator=FloatComparator(mode="absolute", tolerance=1e-12),
 )
@@ -304,7 +310,7 @@ def evaluation_stage(
             predictions=output(
                 path="predictions.json",
                 loader=load_text,
-                data_role="benchmark",
+                data_role=DataRole.BENCHMARK,
             )
         ),
         metrics=(rmse,),
@@ -331,6 +337,8 @@ Its outputs are terminal: downstream stages and the variant's estimator
 must select outputs from other stage kinds.
 
 ```python
+from viper.roles import DataRole
+
 from examples.stages import prepared
 from examples.workflow_functions import load_text
 from viper.authoring import stage
@@ -352,7 +360,7 @@ report = stage(
     stage_id="report",
     inputs=(prepared.outputs["dataset"],),
     outputs=StageOutputs(
-        report=output(path="rows.txt", loader=load_text, data_role="training")
+        report=output(path="rows.txt", loader=load_text, data_role=DataRole.TRAIN)
     ),
 )
 ```

@@ -30,9 +30,9 @@ from pydantic import (
 from . import keys
 from ._graph import enroll_run
 from ._offload import current_session
-from ._schema import DataRole, RelPath, RNGSeed
+from ._schema import RelPath, RNGSeed
 from ._source_closure import workspace_dependency_refs
-from .artifacts import ArtifactPointer, StageArtifactRef
+from .artifact_values import ArtifactPointer, StageArtifactRef
 from .benchmark import (
     BenchmarkDraft,
     BenchmarkSpec,
@@ -110,6 +110,7 @@ from .references import (
 )
 from .repository import read_source, resolve_path, resolve_root
 from .reuse import StageReuseMode
+from .roles import DataRole
 from .runs import (
     RunPlan,
     RunStageRef,

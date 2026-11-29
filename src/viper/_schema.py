@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -68,7 +68,6 @@ BenchmarkId = HumanId
 
 SelectionName = HumanId
 RNGSeed = Annotated[int, Field(ge=0, le=2**32 - 1)]
-DataRole = Literal["training", "validation", "eval", "benchmark"]
 
 
 class ProtocolModel(BaseModel):

@@ -37,7 +37,7 @@ def test_output_spec_rejects_a_storage_path_outside_its_declared_path() -> None:
             "01JABCDEFGHJKMNPQRSTVWXYZ0/artifacts/train/model/result.bin",
             relative_path="parameters.bin",
             loader=artifact_loader_ref("project/loaders/parameters.py"),
-            data_role="training",
+            data_role="train",
         )
 
 
@@ -257,7 +257,7 @@ def test_stage_config_validation_runs_in_a_worker(tmp_path: Path) -> None:
                     }
                 ),
                 path="inputs/datasets/example/data.bin",
-                data_role="training",
+                data_role="train",
             )
         },
         config=config.TrainConfig.model_validate({"epochs": 2, "learning_rate": 0.1}),
@@ -267,7 +267,7 @@ def test_stage_config_validation_runs_in_a_worker(tmp_path: Path) -> None:
                 "01JABCDEFGHJKMNPQRSTVWXYZ0/artifacts/train/model/parameters.bin",
                 relative_path="parameters.bin",
                 loader=artifact_loader_ref("project/loaders/parameters.py"),
-                data_role="training",
+                data_role="train",
             ),
             TrainKeys.RESUME_STATE: OutputSpec(
                 path="experiments/example/runs/baseline/"
@@ -275,7 +275,7 @@ def test_stage_config_validation_runs_in_a_worker(tmp_path: Path) -> None:
                 "resume_state/resume.bin",
                 relative_path="resume.bin",
                 loader=artifact_loader_ref("project/loaders/resume.py"),
-                data_role="training",
+                data_role="train",
             ),
         },
     )

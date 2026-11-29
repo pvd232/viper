@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- Select saved artifacts with `execution.artifact(run_ref, stage_id, artifact_name)`.
-  Opening a file manages restoration and reader lifetime; offload follows storage
-  policy. Existing 0.4.0 calls to `artifact_object()` remain compatible.
+- Select saved artifacts through `viper.artifacts.artifact()`, including the
+  frozen estimator of a saved run and a catalog artifact selection.
+- Declare scientific data roles with `viper.roles.DataRole`: `train`,
+  `validation`, `test`, and `benchmark`. Older role names are invalid.
+- Import immutable artifact value types from `viper.artifact_values`.
 
 ## 0.4.0 — release candidate
 

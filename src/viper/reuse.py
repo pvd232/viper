@@ -13,12 +13,11 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from ._schema import (
     SHA256,
     ArtifactName,
-    DataRole,
     ProtocolModel,
     RelPath,
     RNGSeed,
 )
-from .artifacts import (
+from .artifact_values import (
     ResolvedArtifact,
     artifact_members,
     open_file,
@@ -35,6 +34,7 @@ from .references import (
     SnapshotFileRef,
     StageResultRef,
 )
+from .roles import DataRole
 from .runs import ResolvedAttemptRef
 from .runtime import (
     ExecutionContext,

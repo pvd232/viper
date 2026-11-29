@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from ._schema import DataRole, ProtocolModel, RelPath, repo_file_paths_overlap
+from ._schema import ProtocolModel, RelPath, repo_file_paths_overlap
 from .http import HttpRequestSpec
 from .ids import InputName, OutputName, RunId, StageId
 from .references import (
@@ -16,6 +16,7 @@ from .references import (
     StageResultRef,
     StorageModel,
 )
+from .roles import DataRole
 
 
 class LocalSource(ProtocolModel):

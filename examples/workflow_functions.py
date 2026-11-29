@@ -5,7 +5,7 @@ from pathlib import Path
 
 from pydantic import Field
 
-from viper.artifacts import ArtifactObject, FileObject
+from viper.artifact_values import ArtifactObject, FileObject
 from viper.config import BuildConfig, EvalConfig, MetricConfig
 from viper.metrics import MetricContext, metric
 from viper.stages import StageContext, build, eval

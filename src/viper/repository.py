@@ -321,6 +321,7 @@ from viper.authoring import input, stage
 from viper.config import MetricConfig
 from viper.metrics import measure, min
 from viper.outputs import TrainOutputs, output
+from viper.roles import DataRole
 
 
 def declare_training():
@@ -329,17 +330,17 @@ def declare_training():
     return stage(
         train,
         config=TrainConfig(),
-        inputs=(input("dataset", path="inputs/train.csv", data_role="training"),),
+        inputs=(input("dataset", path="inputs/train.csv", data_role=DataRole.TRAIN),),
         outputs=TrainOutputs(
             model=output(
                 path="model.bin",
                 loader=load_bytes,
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
             resume_state=output(
                 path="resume_state.pt",
                 loader=load_resume_state,
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
         ),
         metrics=(loss,),

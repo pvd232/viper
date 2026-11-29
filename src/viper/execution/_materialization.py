@@ -17,8 +17,8 @@ from typing import BinaryIO
 from .._offload import current_session
 from .._schema import RelPath
 from .._source import RunFetcher
-from .._verification.storage import snapshot_artifact_files
-from ..artifacts import (
+from .._verification.storage import RecordResolver, snapshot_artifact_files
+from ..artifact_values import (
     ArtifactObject,
     ArtifactPointer,
     ResolvedArtifact,
@@ -77,6 +77,7 @@ from ..stages import (
 )
 from ..storage import LocalArtifactStore, snapshot_file, workflow
 from ..verification import (
+    VerificationSession,
     bind_producer,
     select_artifact_in_run,
     verify_artifact_in_run,
@@ -516,7 +517,7 @@ def capture_external_input(
 def _artifact_producer(
     root: Path,
     reference: RunResultRef,
-    selection: StageArtifactRef,
+    selection: StageArtifactRef | None,
     benchmark_result: ResolvedBenchmarkResultRef | None,
     trusted_source_repositories: frozenset[str],
 ) -> tuple[RunFetcher, VerificationPolicy, ArtifactPointer, VerifiedProducerRun]:
@@ -527,17 +528,21 @@ def _artifact_producer(
         trusted_source_repositories=frozenset({repository})
         | trusted_source_repositories
     )
-    pointer = ArtifactPointer(
-        run=reference, artifact=selection, benchmark_result=benchmark_result
+    producer = VerificationSession(policy, RecordResolver(fetcher)).verify_producer(
+        reference
     )
-    producer = verify_pointer_producer(pointer, policy=policy, fetcher=fetcher)
+    pointer = ArtifactPointer(
+        run=reference,
+        artifact=producer.plan.run.estimator if selection is None else selection,
+        benchmark_result=benchmark_result,
+    )
     return fetcher, policy, pointer, producer
 
 
 def _artifact_members(
     repository_root: Path | None,
     reference: RunResultRef,
-    selection: StageArtifactRef,
+    selection: StageArtifactRef | None,
     benchmark_result: ResolvedBenchmarkResultRef | None,
     trusted_source_repositories: frozenset[str],
 ) -> tuple[Path, str, dict[RelPath | None, ResolvedFileRef]]:
@@ -607,7 +612,7 @@ def _open_object(
 def bind_artifact(
     repository_root: Path | None,
     reference: RunResultRef,
-    selection: StageArtifactRef,
+    selection: StageArtifactRef | None,
     *,
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),

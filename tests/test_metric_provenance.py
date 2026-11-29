@@ -10,7 +10,7 @@ import yaml
 from pydantic import Field
 
 import viper._verification.metrics as metric_verification
-import viper.artifacts as artifacts
+import viper.artifact_values as artifacts
 import viper.execution._metric as metric_execution
 import viper.metrics as metrics
 import viper.references as references
@@ -36,6 +36,7 @@ from viper.metrics import (
     invoke_metric,
 )
 from viper.reuse import input_identity
+from viper.roles import DataRole
 from viper.runs import AttemptFailure
 from viper.stages import ComputationResult
 from viper.storage import LocalArtifactStore, import_publication_copies
@@ -309,7 +310,7 @@ def test_metric_dependencies_reuse_snapshot_references() -> None:
     dependency = metrics.MetricDependency(
         source="artifact",
         name="predictions",
-        data_role="eval",
+        data_role=DataRole.TEST,
     )
     resolved = metric_execution._resolve_metric_dependencies(
         ComputationResult.model_construct(
@@ -357,7 +358,7 @@ def test_metric_dependency_rejects_republished_payload() -> None:
     dependency = metrics.MetricDependency(
         source="artifact",
         name="predictions",
-        data_role="eval",
+        data_role=DataRole.TEST,
     )
     with pytest.raises(VerificationError, match="dependency references differ"):
         metric_verification.verify_metric_dependency_references(
@@ -395,14 +396,14 @@ def test_metric_dependency_hashing_streams_files(
     assert (
         tuple(
             (file.sha256, file.bytes)
-            for file in input_identity("data", "training", bundle).files
+            for file in input_identity("data", DataRole.TRAIN, bundle).files
         )
         == expected
     )
     assert (
         tuple(
             (file.sha256, file.bytes)
-            for file in input_identity("data", "training", bundle / "a.bin").files
+            for file in input_identity("data", DataRole.TRAIN, bundle / "a.bin").files
         )
         == expected[:1]
     )
@@ -410,7 +411,7 @@ def test_metric_dependency_hashing_streams_files(
     assert (
         tuple(
             (file.sha256, file.bytes)
-            for file in input_identity("data", "training", bundle).files
+            for file in input_identity("data", DataRole.TRAIN, bundle).files
         )
         != expected
     )
@@ -429,7 +430,7 @@ def test_metric_dependency_hashing_rejects_invalid_paths(
         original.write_bytes(b"data")
         path.symlink_to(original)
     with pytest.raises(ValueError, match="absent|no regular files|symbolic link"):
-        input_identity("data", "training", path)
+        input_identity("data", DataRole.TRAIN, path)
 
 
 @pytest.mark.parametrize("mode", ["before", "between", "corrupt", "wrong_stage"])

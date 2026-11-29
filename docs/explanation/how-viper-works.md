@@ -76,20 +76,22 @@ stateful metrics and recomputation from saved files.
 `stage()` connects a function to its inputs and outputs:
 
 ```python
+from viper.roles import DataRole
+
 training = stage(
     fit,
     stage_id="train",
-    inputs=(input("dataset", path="examples/data/tiny.csv", data_role="training"),),
+    inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs=TrainOutputs(
         model=output(
             path="model.json",
             loader=load_json,
-            data_role="training",
+            data_role=DataRole.TRAIN,
         ),
         resume_state=output(
             path="resume_state.pt",
             loader=load_state,
-            data_role="training",
+            data_role=DataRole.TRAIN,
         ),
     ),
     metrics=(mse,),
@@ -145,7 +147,8 @@ shows how to expand those combinations into run plans.
 from its entry point:
 
 ```python
-from viper.artifacts import FileObject
+from viper.artifact_values import FileObject
+from viper.artifacts import artifact
 
 
 def main() -> None:
@@ -163,7 +166,7 @@ def main() -> None:
         env=environment,
     )
     resolved_run = execution.run(draft)
-    model = execution.artifact(resolved_run.reference, "train", "model")
+    model = artifact(resolved_run.path)
     assert isinstance(model, FileObject)
     print(f"status: {resolved_run.status}")
     print(f"model: {model.read_text(encoding='utf-8').strip()}")

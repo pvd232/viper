@@ -11,7 +11,7 @@ outputs:
       symbol: load
       sha256: bd95723e8f125165e4fa975e965b2038ca02e88897976baa6183d1bc5495bacc
       bytes: 178
-    data_role: training
+    data_role: train
   split:
     kind: file
     path: experiments/example/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAE/artifacts/download/split/split.txt
@@ -21,7 +21,7 @@ outputs:
       symbol: load
       sha256: bd95723e8f125165e4fa975e965b2038ca02e88897976baa6183d1bc5495bacc
       bytes: 178
-    data_role: eval
+    data_role: test
 inputs:
   dataset:
     kind: http

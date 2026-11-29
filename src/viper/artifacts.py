@@ -1,209 +1,114 @@
-"""Define artifact declarations, identities, pointers, and resolved values."""
+"""Select and read artifacts from saved runs."""
 
 from __future__ import annotations
 
-import hashlib
-import os
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
-from types import MappingProxyType
-from typing import Annotated, BinaryIO, Literal, TypeVar
 
-from pydantic import (
-    Field,
-    model_validator,
-)
-
-from ._schema import (
-    ArtifactName,
-    ProtocolModel,
-    RelPath,
-    repo_file_paths_overlap,
-)
+from ._schema import ArtifactName, RelPath
+from .artifact_values import ArtifactObject, StageArtifactRef
+from .catalog import CatalogArtifact
+from .execution._materialization import artifact_path as resolve_path
+from .execution._materialization import artifact_reference as resolve_reference
+from .execution._materialization import bind_artifact
+from .execution._restore import resolve_run_reference
 from .ids import StageId
-from .references import (
-    FileIdentity,
-    ResolvedBenchmarkResultRef,
-    RunResultRef,
-    SnapshotFileRef,
-)
+from .references import ResolvedBenchmarkResultRef, ResolvedFileRef, RunResultRef
+from .repository import resolve_root
+from .storage import workflow
 
 
-class StageArtifactRef(ProtocolModel):
-    """Select one named artifact produced by one stage."""
-
-    stage_id: StageId
-    artifact_name: ArtifactName
-
-
-class ArtifactPointer(ProtocolModel):
-    """Select one artifact accepted as a reusable input."""
-
-    schema_version: Literal[2] = 2
-    run: RunResultRef
-    artifact: StageArtifactRef
-    benchmark_result: ResolvedBenchmarkResultRef | None = None
-
-
-class ResolvedSingleFileArtifact(ProtocolModel):
-    """Record the exact file representing one artifact."""
-
-    kind: Literal["file"] = "file"
-    relative_path: RelPath = Field(
-        description="Workspace-relative path declared for artifact materialization."
-    )
-    file: SnapshotFileRef = Field(
-        description="Immutable identity and storage path of the produced file."
-    )
-
-
-class ResolvedBundleMember(ProtocolModel):
-    """Record one exact file beneath a bundle artifact's directory root."""
-
-    relative_path: RelPath
-    file: SnapshotFileRef
-
-
-def validate_member_paths(paths: tuple[RelPath, ...]) -> None:
-    """Require unique, canonically ordered, disjoint file paths."""
-    if len(set(paths)) != len(paths):
-        raise ValueError("bundle member paths must be unique")
-    if paths != tuple(sorted(paths)):
-        raise ValueError("bundle members must use canonical path order")
-    if any(
-        repo_file_paths_overlap(left, right)
-        for index, left in enumerate(paths)
-        for right in paths[index + 1 :]
-    ):
-        raise ValueError("bundle member paths must not overlap")
-
-
-class ResolvedBundleArtifact(ProtocolModel):
-    """Record every exact file representing one bundle artifact."""
-
-    kind: Literal["bundle"] = "bundle"
-    relative_path: RelPath = Field(
-        description="Workspace-relative root declared for bundle materialization."
-    )
-    members: tuple[ResolvedBundleMember, ...] = Field(
-        min_length=2,
-        description="Ordered identities of the files beneath the output directory.",
-    )
-
-    @model_validator(mode="after")
-    def validate_member_paths(self) -> ResolvedBundleArtifact:
-        """Require unique, ordered, and nonoverlapping bundle member paths."""
-        validate_member_paths(tuple(member.relative_path for member in self.members))
-        return self
-
-
-ResolvedArtifact = Annotated[
-    ResolvedSingleFileArtifact | ResolvedBundleArtifact,
-    Field(discriminator="kind"),
-]
-
-
-def artifact_members(
-    artifact: ResolvedArtifact,
-) -> dict[RelPath | None, SnapshotFileRef]:
-    """Derive the unnamed blob or exact relative members of an artifact."""
-    if artifact.kind == "file":
-        return {None: artifact.file}
-    return {member.relative_path: member.file for member in artifact.members}
-
-
-@dataclass(frozen=True, slots=True)
-class FileObject:
-    """Expose an immutable file value through a scoped, read-only stream.
-
-    Its identity excludes the producing occurrence and storage address.
-    The runtime supplies an opener that resolves the payload on access.
-    """
-
-    identity: FileIdentity
-    _opener: Callable[[], AbstractContextManager[BinaryIO]] = field(
-        repr=False, compare=False
-    )
-
-    def open(self) -> AbstractContextManager[BinaryIO]:
-        """Access verified bytes through a scoped read-only stream."""
-        return self._opener()
-
-    def read_bytes(self) -> bytes:
-        """Read the complete value through its managed access scope."""
-        with self.open() as stream:
-            return stream.read()
-
-    def read_text(self, encoding: str = "utf-8") -> str:
-        """Decode the entire verified file value as text."""
-        return self.read_bytes().decode(encoding)
-
-
-def stream_file_identity(stream: BinaryIO) -> FileIdentity:
-    """Hash an open file in bounded chunks and rewind it for reading."""
-    digest = hashlib.sha256()
-    size = 0
-    stream.seek(0)
-    while chunk := stream.read(1024 * 1024):
-        digest.update(chunk)
-        size += len(chunk)
-    stream.seek(0)
-    return FileIdentity(sha256=digest.hexdigest(), bytes=size)
-
-
-@contextmanager
-def open_file(
-    path: Path, *, expected: FileIdentity | None = None
-) -> Iterator[BinaryIO]:
-    """Open read-only bytes and check mutable content when an identity is supplied."""
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        stream = os.fdopen(descriptor, "rb")
-    except BaseException:
-        os.close(descriptor)
-        raise
-    with stream:
-        if expected is not None and stream_file_identity(stream) != expected:
-            raise ValueError("live output bytes differ from the selected identity")
-        yield stream
-
-
-ArtifactObject = FileObject | Mapping[RelPath, FileObject]
-
-
-_File = TypeVar("_File", bound=FileIdentity)
-
-
-def artifact_value(
-    members: Mapping[RelPath | None, _File],
-    opener: Callable[[_File], AbstractContextManager[BinaryIO]],
+def artifact(
+    source: RunResultRef | CatalogArtifact | Path | str,
+    stage_id: StageId | None = None,
+    artifact_name: ArtifactName | None = None,
+    *,
+    repository_root: Path | None = None,
+    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ArtifactObject:
-    """Build a read-only value whose opener resolves its payload on demand."""
-    values = {
-        name: FileObject(
-            FileIdentity(sha256=file.sha256, bytes=file.bytes), partial(opener, file)
+    """Open the declared estimator or a selected artifact from a saved run.
+
+    Accept a catalog artifact, a run reference, or a saved resolved.yaml path.
+    The catalog row supplies its own selection. For a run, omit both names to
+    select its frozen estimator; supply both to select another output. Missing
+    payloads are restored when a file is opened.
+    """
+    selection = None
+    if isinstance(source, CatalogArtifact):
+        if stage_id is not None or artifact_name is not None:
+            raise ValueError("catalog artifact already specifies the selection")
+        selection = StageArtifactRef(
+            stage_id=source.stage_id, artifact_name=source.artifact_name
         )
-        for name, file in members.items()
-    }
-    if None in values:
-        if len(values) != 1:
-            raise ValueError("bundle identity requires named members")
-        return values[None]
-    return MappingProxyType(
-        {name: value for name, value in values.items() if name is not None}
+        source = source.run
+    elif (stage_id is None) != (artifact_name is None):
+        raise ValueError("stage_id and artifact_name must be supplied together")
+    elif stage_id is not None and artifact_name is not None:
+        selection = StageArtifactRef(stage_id=stage_id, artifact_name=artifact_name)
+
+    if isinstance(source, RunResultRef):
+        return bind_artifact(
+            repository_root,
+            source,
+            selection,
+            benchmark_result=benchmark_result,
+            trusted_source_repositories=trusted_source_repositories,
+        )
+    path = Path(source)
+    if repository_root is None:
+        path = path.absolute()
+        root = resolve_root(path.parent)
+    else:
+        root = resolve_root(repository_root)
+    with workflow(root):
+        reference = resolve_run_reference(root, path)
+        return bind_artifact(
+            root,
+            reference,
+            selection,
+            benchmark_result=benchmark_result,
+            trusted_source_repositories=trusted_source_repositories,
+        )
+
+
+def artifact_reference(
+    repository_root: Path | None,
+    reference: RunResultRef,
+    selection: StageArtifactRef,
+    *,
+    member: RelPath | None = None,
+    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> ResolvedFileRef:
+    """Select an immutable file reference before accessing its payload."""
+    return resolve_reference(
+        repository_root,
+        reference,
+        selection,
+        member=member,
+        benchmark_result=benchmark_result,
+        trusted_source_repositories=trusted_source_repositories,
     )
 
 
-__all__ = [
-    "ArtifactObject",
-    "ArtifactPointer",
-    "FileObject",
-    "ResolvedArtifact",
-    "ResolvedBundleArtifact",
-    "ResolvedBundleMember",
-    "ResolvedSingleFileArtifact",
-    "StageArtifactRef",
-]
+def artifact_path(
+    repository_root: Path | None,
+    reference: RunResultRef,
+    selection: StageArtifactRef,
+    *,
+    member: RelPath | None = None,
+    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> Path:
+    """Resolve a verified path for a consumer inside a storage workflow."""
+    return resolve_path(
+        repository_root,
+        reference,
+        selection,
+        member=member,
+        benchmark_result=benchmark_result,
+        trusted_source_repositories=trusted_source_repositories,
+    )
+
+
+__all__ = ["artifact", "artifact_path", "artifact_reference"]

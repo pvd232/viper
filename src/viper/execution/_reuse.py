@@ -13,7 +13,7 @@ from .._source import RunFetcher
 from .._verification.attempt import verify_stage_application
 from .._verification.paths import run_root
 from .._verification.storage import RecordResolver, read_snapshot_file
-from ..artifacts import (
+from ..artifact_values import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
     ResolvedBundleMember,

@@ -19,7 +19,7 @@ import viper.config as config
 from examples.cpu_quickstart import training as example_training
 from viper import _subprocess as subprocess
 from viper._source_closure import workspace_dependency_refs
-from viper.artifacts import StageArtifactRef
+from viper.artifact_values import StageArtifactRef
 from viper.authoring import (
     ComputationDraft,
     RunIdMap,
@@ -75,6 +75,7 @@ from viper.outputs import EvalOutputs, OutputDraft, StageOutputs, output
 from viper.preflight import preflight_plan
 from viper.references import CallableRef, GitSource, LocalFileRef, RunResultRef
 from viper.resume import DataLoaderConfiguration
+from viper.roles import DataRole
 from viper.runs import RunPlan
 from viper.runtime import (
     EnvSpec,
@@ -224,7 +225,7 @@ def training_spec(
                         ),
                     },
                     "path": "inputs/datasets/replogle/dataset.h5ad",
-                    "data_role": "training",
+                    "data_role": "train",
                 }
             },
             "config": {"schema_version": 2, "epochs": 2},
@@ -238,7 +239,7 @@ def training_spec(
                     "loader": loader_ref(
                         "project_code/loaders/parameters.py"
                     ).model_dump(mode="json"),
-                    "data_role": "training",
+                    "data_role": "train",
                 },
                 TrainKeys.RESUME_STATE: {
                     "kind": "file",
@@ -249,7 +250,7 @@ def training_spec(
                     "loader": loader_ref(
                         "project_code/loaders/resume_state.py"
                     ).model_dump(mode="json"),
-                    "data_role": "training",
+                    "data_role": "train",
                 },
             },
         }
@@ -429,11 +430,11 @@ def test_output_constructor_selects_file_or_bundle() -> None:
     def load(path: Path) -> bytes:
         return path.read_bytes()
 
-    file = output(path="model.bin", loader=load, data_role="training")
+    file = output(path="model.bin", loader=load, data_role=DataRole.TRAIN)
     bundle = output(
         path="tokenizer",
         loader=load,
-        data_role="training",
+        data_role=DataRole.TRAIN,
         kind="bundle",
     )
 
@@ -477,12 +478,12 @@ def test_python_stage_drafts_replace_yaml_authoring() -> None:
     model = output(
         path="model.bin",
         loader=lambda path: path.read_bytes(),
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
     dataset = external_input(
         "dataset",
         path="inputs/raw/dataset.csv",
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
     loss = measure(training_loss, config=config.MetricConfig())
     draft = stage(
@@ -495,7 +496,7 @@ def test_python_stage_drafts_replace_yaml_authoring() -> None:
                 "resume_state": output(
                     path="resume_state.bin",
                     loader=lambda path: path.read_bytes(),
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
             }
         ),
@@ -529,7 +530,7 @@ def _immutable_plan() -> tuple[RunPlanDraft, dict[str, VariantDraft]]:
             "dataset": external_input(
                 "dataset",
                 path="inputs/raw/dataset.csv",
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
         outputs=StageOutputs[OutputDraft].model_validate(
@@ -537,12 +538,12 @@ def _immutable_plan() -> tuple[RunPlanDraft, dict[str, VariantDraft]]:
                 "model": output(
                     path="model.bin",
                     loader=lambda path: path.read_bytes(),
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
                 "resume_state": output(
                     path="resume_state.bin",
                     loader=lambda path: path.read_bytes(),
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
             }
         ),
@@ -601,7 +602,7 @@ def test_workspace_stage_may_derive_outputs_without_input_artifacts() -> None:
             dataset=output(
                 path="generated.txt",
                 loader=load_generated,
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         ),
     )
@@ -634,7 +635,7 @@ def test_plan_freezes_config_and_output_extras(expanded: bool) -> None:
     extras["first"] = shared
     extras["second"] = shared
     outputs["report"] = output(
-        path="report.bin", loader=load_generated, data_role="training"
+        path="report.bin", loader=load_generated, data_role=DataRole.TRAIN
     )
     study = old.experiment.model_copy(update={"variants": variants})
     arguments = dict(
@@ -747,7 +748,7 @@ def test_workspace_source_freeze_preserves_exact_reference_fields(
                 report=output(
                     path="report.bin",
                     loader=module.load,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 )
             ),
         )
@@ -855,7 +856,7 @@ def _compiled_plan(
             "dataset": external_input(
                 "dataset",
                 path="inputs/raw/dataset.csv",
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
         outputs=StageOutputs[OutputDraft].model_validate(
@@ -863,12 +864,12 @@ def _compiled_plan(
                 "model": output(
                     path="model.bin",
                     loader=module.load,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
                 "resume_state": output(
                     path="resume_state.bin",
                     loader=module.load,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
             }
         ),
@@ -1057,7 +1058,7 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
             MetricDependency(
                 source="artifact",
                 name="predictions",
-                data_role="benchmark",
+                data_role=DataRole.BENCHMARK,
             ),
         ),
         comparator=FloatComparator(),
@@ -1074,7 +1075,7 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
         ),
         artifact=StageArtifactRef(stage_id="eval", artifact_name="predictions"),
         path="inputs/datasets/holdout/test.bin",
-        data_role="benchmark",
+        data_role=DataRole.BENCHMARK,
     )
     benchmark_draft = benchmark(
         benchmark_id="holdout",
@@ -1133,7 +1134,7 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
         ),
         artifact=StageArtifactRef(stage_id="build", artifact_name="dataset"),
         path="inputs/holdout.bin",
-        data_role="benchmark",
+        data_role=DataRole.BENCHMARK,
     )
     split = dataset.model_copy(update={"path": "inputs/split.bin"})
     evaluation = stage(
@@ -1142,7 +1143,7 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
         inputs={"model": training.outputs["model"], "test": dataset, "holdout": split},
         outputs=EvalOutputs(
             predictions=output(
-                path="predictions.bin", loader=module.load, data_role="benchmark"
+                path="predictions.bin", loader=module.load, data_role=DataRole.BENCHMARK
             )
         ),
         metrics=(loss,),
@@ -1560,7 +1561,7 @@ def test_download_only_variant_compiles_without_workspace_stage_config() -> None
     raw = output(
         path="source.bin",
         loader=lambda path: path.read_bytes(),
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
     source = download(
         stage_id="download_source",
@@ -1680,7 +1681,7 @@ def test_named_inputs_preserve_paths_roles_and_reject_name_conflicts() -> None:
     """Preserve input values and reject duplicate or conflicting names."""
     assert isinstance(example_training.spec, ComputationDraft)
     dataset = external_input(
-        "dataset", path="examples/data/tiny.csv", data_role="training"
+        "dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN
     )
     arguments = {
         "outputs": example_training.spec.outputs,
@@ -1697,7 +1698,7 @@ def test_named_inputs_preserve_paths_roles_and_reject_name_conflicts() -> None:
     assert isinstance(selected.spec, ComputationDraft)
     assert selected.spec.inputs["dataset"] == dataset
     assert dataset.path == "examples/data/tiny.csv"
-    assert dataset.data_role == "training"
+    assert dataset.data_role == "train"
     with pytest.raises(ValueError, match="duplicate input name"):
         stage(
             example_training.spec.implementation, inputs=(dataset, dataset), **arguments

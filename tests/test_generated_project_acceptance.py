@@ -19,8 +19,7 @@ from tests.git_repository import REPOSITORY, run_git
 from tests.test_run_execution import http_source as execution_http_source
 from viper import _subprocess as subprocess
 from viper import config
-from viper._schema import DataRole
-from viper.artifacts import ArtifactPointer, StageArtifactRef
+from viper.artifact_values import ArtifactPointer, StageArtifactRef
 from viper.authoring import (
     write_benchmark_spec,
     write_experiment_spec,
@@ -57,6 +56,7 @@ from viper.references import (
     RunResultRef,
 )
 from viper.repository import init_workspace
+from viper.roles import DataRole
 from viper.runs import RunPlan, RunResult, RunStageRef
 from viper.runtime import (
     CPUComputeSpec,
@@ -331,19 +331,19 @@ def test_generated_project_uses_runner_owned_downloads(
                 root,
                 f"{acquisition_root}/artifacts/download/seed_training/seed.bin",
                 "seed.bin",
-                "training",
+                DataRole.TRAIN,
             ),
             "evaluation_dataset": _artifact(
                 root,
                 f"{acquisition_root}/artifacts/download/evaluation_dataset/evaluation.bin",
                 "evaluation.bin",
-                "benchmark",
+                DataRole.BENCHMARK,
             ),
             "test_split": _artifact(
                 root,
                 f"{acquisition_root}/artifacts/download/test_split/test_split.bin",
                 "test_split.bin",
-                "benchmark",
+                DataRole.BENCHMARK,
             ),
         },
     )
@@ -367,13 +367,13 @@ def test_generated_project_uses_runner_owned_downloads(
                 root,
                 f"{acquisition_root}/artifacts/train/model/model.bin",
                 "model.bin",
-                "training",
+                DataRole.TRAIN,
             ),
             TrainKeys.RESUME_STATE: _artifact(
                 root,
                 f"{acquisition_root}/artifacts/train/resume_state/resume_state.bin",
                 "resume_state.bin",
-                "training",
+                DataRole.TRAIN,
                 loader_name="resume_state",
             ),
         },
@@ -465,7 +465,7 @@ def test_generated_project_uses_runner_owned_downloads(
             MetricDependency(
                 source="artifact",
                 name=EvalKeys.PREDICTIONS,
-                data_role="benchmark",
+                data_role=DataRole.BENCHMARK,
             ),
         ),
         comparator=FloatComparator(),
@@ -533,7 +533,7 @@ def test_generated_project_uses_runner_owned_downloads(
                 root,
                 f"{candidate_root}/artifacts/download/dataset/dataset.bin",
                 "dataset.bin",
-                "training",
+                DataRole.TRAIN,
             )
         },
     )
@@ -553,7 +553,7 @@ def test_generated_project_uses_runner_owned_downloads(
                 root,
                 f"{candidate_root}/artifacts/build/result/result.bin",
                 "result.bin",
-                "training",
+                DataRole.TRAIN,
             )
         },
     )
@@ -573,7 +573,7 @@ def test_generated_project_uses_runner_owned_downloads(
                 root,
                 f"{candidate_root}/artifacts/embed/embedding/embedding.bin",
                 "embedding.bin",
-                "training",
+                DataRole.TRAIN,
             )
         },
     )
@@ -598,13 +598,13 @@ def test_generated_project_uses_runner_owned_downloads(
                 root,
                 f"{candidate_root}/artifacts/train/model/model.bin",
                 "model.bin",
-                "training",
+                DataRole.TRAIN,
             ),
             TrainKeys.RESUME_STATE: _artifact(
                 root,
                 f"{candidate_root}/artifacts/train/resume_state/resume_state.bin",
                 "resume_state.bin",
-                "training",
+                DataRole.TRAIN,
                 loader_name="resume_state",
             ),
         },
@@ -628,12 +628,12 @@ def test_generated_project_uses_runner_owned_downloads(
             EvalKeys.TEST: StoredInputRef(
                 pointer=evaluation_pointer,
                 path="inputs/datasets/starter/evaluation.bin",
-                data_role="benchmark",
+                data_role=DataRole.BENCHMARK,
             ),
             "test_split": StoredInputRef(
                 pointer=split_pointer,
                 path="inputs/benchmarks/starter/test_split.bin",
-                data_role="benchmark",
+                data_role=DataRole.BENCHMARK,
             ),
         },
         config=evaluate_params,
@@ -642,7 +642,7 @@ def test_generated_project_uses_runner_owned_downloads(
                 root,
                 (f"{candidate_root}/artifacts/eval/predictions/predictions.bin"),
                 "predictions.bin",
-                "benchmark",
+                DataRole.BENCHMARK,
             )
         },
     )

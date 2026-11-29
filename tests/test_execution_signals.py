@@ -52,6 +52,7 @@ from viper.references import (
     ResolvedStageInvocationRef,
     resolve_snapshot_file_ref,
 )
+from viper.roles import DataRole
 from viper.runs import (
     RunPlan,
     RunResult,
@@ -219,7 +220,7 @@ def _freeze_signal_plan(
     prior_artifact = output(
         path="prior.bin",
         loader=fixture.load_bytes,
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
     assert isinstance(prior_artifact, OutputDraft)
     acquisition = download(
@@ -246,12 +247,12 @@ def _freeze_signal_plan(
                 "model": output(
                     path="model.bin",
                     loader=fixture.load_bytes,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
                 "resume_state": output(
                     path="resume_state.bin",
                     loader=fixture.load_resume_state,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
             }
         ),

@@ -22,9 +22,9 @@ from tests._documentation import python_blocks
 from tests.test_inspection import _catalog_source, _verified_result, _write_plan
 from viper import _subprocess as subprocess
 from viper._offload import Operation, save_operation
-from viper.artifacts import StageArtifactRef
+from viper.artifact_values import StageArtifactRef
+from viper.artifacts import artifact_path
 from viper.catalog import _reference_key, catalog
-from viper.execution import artifact_path
 from viper.journal import DurableJournal
 from viper.journals import JournalSettings, encode_journal, parse_journal
 from viper.knowledge import (

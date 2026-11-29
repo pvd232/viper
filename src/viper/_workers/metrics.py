@@ -10,7 +10,7 @@ from types import MappingProxyType
 
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
-from ..artifacts import ArtifactObject
+from ..artifact_values import ArtifactObject
 from ..execution._metric import MetricWorkerContext, MetricWorkerResult
 from ..metrics import (
     MetricContext,

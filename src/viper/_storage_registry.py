@@ -24,7 +24,7 @@ from ._cloud import (
 )
 from ._git_proof import GitFileProof, verify_git_file_proof
 from ._schema import SHA256, ProtocolModel, RelPath
-from .artifacts import (
+from .artifact_values import (
     ResolvedArtifact,
     StageArtifactRef,
     artifact_members,

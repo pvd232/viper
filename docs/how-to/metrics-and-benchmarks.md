@@ -119,6 +119,8 @@ Attach the metric below to that stage. `MetricDependency` selects its
 `predictions` output, and `context.artifacts["predictions"]` supplies the immutable file value. For example, `[[2.0, 3.0], [6.0, 7.0]]` gives RMSE `1.0`.
 
 ```python
+from viper.roles import DataRole
+
 import json
 
 from viper.config import MetricConfig
@@ -147,7 +149,7 @@ rmse = measure(
         MetricDependency(
             source="artifact",
             name="predictions",
-            data_role="benchmark",
+            data_role=DataRole.BENCHMARK,
         ),
     ),
     comparator=FloatComparator(mode="absolute", tolerance=1e-12),

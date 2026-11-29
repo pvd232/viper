@@ -33,7 +33,7 @@ from viper._offload import (
 )
 from viper._source import run_git
 from viper._storage_locks import PayloadLocks, WorkflowReaders
-from viper.artifacts import ResolvedSingleFileArtifact, StageArtifactRef
+from viper.artifact_values import ResolvedSingleFileArtifact, StageArtifactRef
 from viper.cloud import PublicationReceipt, PublicationTarget, ViperCloud
 from viper.execution._promotion_journal import (
     PublicationJournal,

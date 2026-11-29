@@ -15,7 +15,7 @@ from ._schema import (
     RelPath,
     RNGSeed,
 )
-from .artifacts import StageArtifactRef
+from .artifact_values import StageArtifactRef
 from .ids import ExperimentId, ReplicateId, RunId, StageId, VariantId
 from .references import (
     GitSource,

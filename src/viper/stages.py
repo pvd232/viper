@@ -25,7 +25,7 @@ from ._schema import (
     RelPath,
     repo_file_paths_overlap,
 )
-from .artifacts import (
+from .artifact_values import (
     ArtifactObject,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
@@ -59,6 +59,7 @@ from .outputs import OutputDraft, OutputSpec, StageOutputs
 from .randomness import JaxKey
 from .references import CallableRef, ResolvedFileRef, byte_identity_mismatch
 from .reuse import StageCompletion, StageReuseMode
+from .roles import DataRole
 from .runtime import (
     EnvSpec,
     ExecutionContext,
@@ -386,7 +387,7 @@ class TrainApplication(ComputationApplication):
             raise ValueError("checkpoint inputs must use the same input kind")
         if model_input.kind == "stored" and state_input.kind == "stored":
             if any(
-                value.data_role not in {"training", "validation"}
+                value.data_role not in {DataRole.TRAIN, DataRole.VALIDATION}
                 for value in (model_input, state_input)
             ):
                 raise ValueError(
@@ -426,7 +427,7 @@ class EvalApplication(ComputationApplication):
             raise ValueError("eval requires a test input")
         if dataset.kind != "stored":
             raise ValueError("test must be a stored input")
-        if dataset.data_role not in {"eval", "benchmark"}:
+        if dataset.data_role not in {DataRole.TEST, DataRole.BENCHMARK}:
             raise ValueError("test has an invalid data role")
         reserved = {keys.Train.MODEL, keys.Eval.TEST}
         if reserved & set(self.split_inputs):
@@ -445,11 +446,11 @@ class EvalApplication(ComputationApplication):
             if model_input.name != keys.Train.MODEL:
                 raise ValueError("same-run eval must consume model")
         elif model_input.kind == "stored":
-            if model_input.data_role not in {"training", "validation"}:
+            if model_input.data_role not in {DataRole.TRAIN, DataRole.VALIDATION}:
                 raise ValueError(
                     "stored eval model data_role must be training or validation"
                 )
-        elif model_input.data_role not in {"training", "validation"}:
+        elif model_input.data_role not in {DataRole.TRAIN, DataRole.VALIDATION}:
             raise ValueError(
                 "external evaluation model data_role must be training or validation"
             )

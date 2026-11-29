@@ -12,7 +12,7 @@ import pytest
 from tests.git_repository import REPOSITORY
 from tests.test_run_execution import _freeze_retry_plan
 from tests.test_verification_acceptance import POLICY, build_complete_fixture
-from viper.artifacts import ArtifactPointer
+from viper.artifact_values import ArtifactPointer
 from viper.config import Config, ConfigTypeRef
 from viper.execution import export_run, retry, verify_run_bundle
 from viper.execution._attempt import execute_attempt

@@ -16,7 +16,7 @@ from .._offload import PublicationSession
 from .._source import RunFetcher, resolve_git_file
 from .._verification.paths import run_root as canonical_run_root
 from .._verification.paths import stage_invocation_path
-from ..artifacts import artifact_members
+from ..artifact_values import artifact_members
 from ..catalog import Catalog, CatalogRunSource
 from ..evidence import (
     VerificationError,

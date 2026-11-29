@@ -35,11 +35,10 @@ from tests.fixtures import (
 )
 from viper import config, verification
 from viper import config as current_config
-from viper._schema import DataRole
 from viper._verification import storage as verification_storage
 from viper._verification.attempt import verify_external_inputs
 from viper._workers.stages import _planned_stage_context
-from viper.artifacts import (
+from viper.artifact_values import (
     ArtifactPointer,
     ResolvedArtifact,
     ResolvedBundleArtifact,
@@ -141,6 +140,7 @@ from viper.reuse import (
     StageReuseKey,
     StageReuseReceipt,
 )
+from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
     AttemptJournalRef,
@@ -990,7 +990,7 @@ def resolved_pointer(
 def publish_producer_run(
     store: DocumentStore,
     *,
-    evaluation_role: DataRole = "eval",
+    evaluation_role: DataRole = DataRole.TEST,
     download_rooted: bool = False,
     forged_closure: bool = False,
 ) -> tuple[RunResultRef, dict[str, Any]]:
@@ -1022,7 +1022,7 @@ def publish_producer_run(
                 path=f"{run_root}/artifacts/download/dataset/dataset.bin",
                 relative_path="dataset.bin",
                 loader=loader_ref("bytes_file"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
             "evaluation_dataset": OutputSpec(
                 kind="file",
@@ -1071,14 +1071,14 @@ def publish_producer_run(
                 path=f"{run_root}/artifacts/train/model/parameters.bin",
                 relative_path="parameters.bin",
                 loader=loader_ref("bytes_file"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
             TrainKeys.RESUME_STATE: OutputSpec(
                 kind="file",
                 path=f"{run_root}/artifacts/train/resume_state/resume_state.bin",
                 relative_path="resume_state.bin",
                 loader=loader_ref("resume_state"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
         },
     )
@@ -1344,7 +1344,7 @@ def build_complete_fixture(
 ]:
     """Publish one complete valid provenance chain and return its roots."""
     store = DocumentStore()
-    evaluation_role = "benchmark" if benchmark_enabled else "eval"
+    evaluation_role = DataRole.BENCHMARK if benchmark_enabled else DataRole.TEST
     producer_run_ref, producer_records = publish_producer_run(
         store,
         evaluation_role=producer_evaluation_role or evaluation_role,
@@ -1408,13 +1408,15 @@ def build_complete_fixture(
         ),
         config_type=config_type_ref("build"),
         inputs={
-            "dataset": ExternalInputRef(source=external_source, data_role="training")
+            "dataset": ExternalInputRef(
+                source=external_source, data_role=DataRole.TRAIN
+            )
             if external_training is not None
             else StoredInputRef(
                 kind="stored",
                 pointer=resolved_training_dataset_pointer,
                 path="inputs/datasets/toy/current.bin",
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
         config=config.BuildConfig(),
@@ -1424,7 +1426,7 @@ def build_complete_fixture(
                 path=f"{run_root}/artifacts/build/prior/toy",
                 relative_path="toy",
                 loader=loader_ref("prior_bundle", bundle=True),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
     )
@@ -1459,14 +1461,14 @@ def build_complete_fixture(
                 path=f"{run_root}/artifacts/train/model/parameters.bin",
                 relative_path="parameters.bin",
                 loader=loader_ref("bytes_file"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
             TrainKeys.RESUME_STATE: OutputSpec(
                 kind="file",
                 path=f"{run_root}/artifacts/train/resume_state/resume_state.bin",
                 relative_path="resume_state.bin",
                 loader=loader_ref("resume_state"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
         },
     )
@@ -1639,7 +1641,7 @@ def build_complete_fixture(
         store.put(hf_file(build_commit, captured), external_training)
         build_binding = ResolvedExternalInputRef(
             source=external_source,
-            data_role="training",
+            data_role=DataRole.TRAIN,
             file=SnapshotFileRef(
                 path=captured,
                 sha256=sha256(external_training),
@@ -2394,14 +2396,14 @@ def test_download_source_closure_rejects_external_input() -> None:
         inputs={
             "training_dataset": ExternalInputRef(
                 source=LocalSource(path="inputs/raw/dataset.bin"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         }
     )
     resolved = ResolvedExternalInputRef(
         source=LocalSource(path="inputs/raw/dataset.bin"),
         file=SnapshotFileRef(path="inputs/raw/dataset.bin", sha256="a" * 64, bytes=1),
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
 
     with pytest.raises(VerificationError, match="external local file"):
@@ -2459,7 +2461,7 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
             "prior": StoredInputRef(
                 pointer=resolved,
                 path="inputs/prior.bin",
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         }
     )
@@ -2904,7 +2906,7 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
                 "source": StoredInputRef(
                     pointer=pointers[next_suffix],
                     path=f"inputs/cycle_{suffix}.bin",
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 )
             },
             config=config.BuildConfig(),
@@ -3023,7 +3025,7 @@ def test_download_source_closure_rejects_cross_run_stored_cycle(
             "source": StoredInputRef(
                 pointer=pointers["a"],
                 path="inputs/cycle.bin",
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         }
     )
@@ -3060,7 +3062,7 @@ def test_external_input_identity_survives_execution() -> None:
     attempt_id = 1
     stage_id = "train"
     source = LocalSource(path="inputs/raw/original.bin")
-    declared = ExternalInputRef(source=source, data_role="training")
+    declared = ExternalInputRef(source=source, data_role=DataRole.TRAIN)
     captured_path = captured_input_snapshot_path(
         stage_id=stage_id,
         input_name="dataset",
@@ -3078,7 +3080,7 @@ def test_external_input_identity_survives_execution() -> None:
             "dataset": ResolvedExternalInputRef(
                 source=source,
                 file=captured,
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
     )
@@ -3115,7 +3117,7 @@ def test_external_input_identity_rejects_tampering() -> None:
     attempt_id = 1
     stage_id = "train"
     source = LocalSource(path="inputs/raw/dataset.bin")
-    declared = ExternalInputRef(source=source, data_role="training")
+    declared = ExternalInputRef(source=source, data_role=DataRole.TRAIN)
     captured_path = captured_input_snapshot_path(
         stage_id=stage_id,
         input_name="dataset",
@@ -3132,7 +3134,7 @@ def test_external_input_identity_rejects_tampering() -> None:
             "dataset": ResolvedExternalInputRef(
                 source=source,
                 file=captured,
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
     )
@@ -3173,7 +3175,7 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
         inputs={
             "dataset": ExternalInputRef(
                 source=LocalSource(path="inputs/raw/dataset.bin"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
         config=config.TrainConfig.model_validate(
@@ -3184,13 +3186,13 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
                 path=f"{run_root}/artifacts/train/model/parameters.bin",
                 relative_path="parameters.bin",
                 loader=loader_ref("bytes_file"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
             TrainKeys.RESUME_STATE: OutputSpec(
                 path=f"{run_root}/artifacts/train/resume_state/resume_state.bin",
                 relative_path="resume_state.bin",
                 loader=loader_ref("resume_state"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
         },
     )
@@ -3237,7 +3239,7 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
                         ),
                     ),
                     path="inputs/parity/historical_predictions.npz",
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 )
             }
         }
@@ -3366,7 +3368,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
     def test_stored_input_role_must_match_the_selected_artifact(self) -> None:
         """Reject a stored input whose declared role differs from its source."""
         resolved_run, store, _ = build_complete_fixture(
-            producer_evaluation_role="validation"
+            producer_evaluation_role=DataRole.VALIDATION
         )
 
         with self.assertRaisesRegex(VerificationError, "does not match stored input"):
@@ -4599,7 +4601,7 @@ def test_download_source_closure_decodes_shared_producer_records_once(
             ),
         )
         inputs[name] = StoredInputRef(
-            pointer=pointer, path=f"inputs/{name}.bin", data_role="training"
+            pointer=pointer, path=f"inputs/{name}.bin", data_role=DataRole.TRAIN
         )
         resolved_inputs[name] = ResolvedProducerInputRef(
             producer=next(
@@ -4666,7 +4668,7 @@ def test_download_source_records_are_shared_across_one_audit(
             ),
         )
         inputs[name] = StoredInputRef(
-            pointer=pointer, path=f"inputs/{name}.bin", data_role="training"
+            pointer=pointer, path=f"inputs/{name}.bin", data_role=DataRole.TRAIN
         )
         resolved_inputs[name] = ResolvedProducerInputRef(
             producer=next(
@@ -4692,7 +4694,7 @@ def test_download_source_records_are_shared_across_one_audit(
             artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
         )
         structural = verification.VerificationSession(POLICY, cache).verify_producer(
-            pointer
+            pointer.run
         )
         assert set(structural.resolved_stages) == {"download", "train"}
     for consumer in ("consumer_a", "consumer_b"):

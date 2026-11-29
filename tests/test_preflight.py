@@ -34,7 +34,7 @@ def _output(path: str, relative_path: str) -> OutputSpec:
         path=path,
         relative_path=relative_path,
         loader=artifact_loader_ref("project/loaders/bytes_file.py"),
-        data_role="training",
+        data_role="train",
     )
 
 

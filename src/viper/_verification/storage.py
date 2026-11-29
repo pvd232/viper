@@ -14,7 +14,7 @@ import yaml
 
 import viper._subprocess as subprocess
 
-from .._schema import ArtifactName, DataRole, RelPath
+from .._schema import ArtifactName, RelPath
 from .._storage_registry import StorageRegistryError
 from .._verified_cache import verify_resolved_file_bytes
 from ..artifact_loaders import (
@@ -24,7 +24,7 @@ from ..artifact_loaders import (
     materialized_loader_context,
     verify_artifact_loader_bytes,
 )
-from ..artifacts import (
+from ..artifact_values import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
     ResolvedSingleFileArtifact,
@@ -54,6 +54,7 @@ from ..references import (
     resolve_snapshot_file_ref,
     snapshot_for,
 )
+from ..roles import DataRole
 from ..runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes
 from ..storage import LocalStoreError, local_artifact_store

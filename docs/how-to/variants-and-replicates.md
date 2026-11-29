@@ -44,6 +44,7 @@ from viper.metrics import min
 from viper.outputs import StageOutputs, TrainOutputs, output
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
+from viper.roles import DataRole
 from viper.runtime import LocalEnvSpec, observe_python_env
 
 training_rows = factor("training_rows", levels=("two", "three"))
@@ -55,9 +56,13 @@ def training_variant(name: str, rows: int, level: str) -> VariantDraft:
         limit_rows,
         stage_id="prepare",
         config=RowLimit(rows=rows),
-        inputs=(input("dataset", path="examples/data/tiny.csv", data_role="training"),),
+        inputs=(
+            input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),
+        ),
         outputs=StageOutputs(
-            dataset=output(path="selected.csv", loader=load_text, data_role="training")
+            dataset=output(
+                path="selected.csv", loader=load_text, data_role=DataRole.TRAIN
+            )
         ),
     )
     training = stage(
@@ -65,9 +70,9 @@ def training_variant(name: str, rows: int, level: str) -> VariantDraft:
         stage_id="train",
         inputs=(prepared.outputs["dataset"],),
         outputs=TrainOutputs(
-            model=output(path="model.json", loader=load_json, data_role="training"),
+            model=output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
             resume_state=output(
-                path="resume_state.pt", loader=load_state, data_role="training"
+                path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
             ),
         ),
         metrics=(mse,),

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from viper import execution
-from viper.artifacts import FileObject
+from viper.artifact_values import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
@@ -22,6 +22,7 @@ from viper.resume import (
     load_resume_state,
     save_resume_state,
 )
+from viper.roles import DataRole
 from viper.runtime import LocalEnvSpec, observe_python_env
 from viper.stages import StageContext, train
 
@@ -100,17 +101,17 @@ training = stage(
     fit,
     stage_id="train",
     file_access="declared",
-    inputs=(input("dataset", path="examples/data/tiny.csv", data_role="training"),),
+    inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs=TrainOutputs(
         model=output(
             path="model.json",
             loader=load_json,
-            data_role="training",
+            data_role=DataRole.TRAIN,
         ),
         resume_state=output(
             path="resume_state.pt",
             loader=load_state,
-            data_role="training",
+            data_role=DataRole.TRAIN,
         ),
     ),
     metrics=(mse,),

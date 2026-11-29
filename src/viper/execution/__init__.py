@@ -12,11 +12,9 @@ from typing import overload
 import viper._subprocess as subprocess
 
 from .._graph import enroll_run
-from .._schema import SHA256, ArtifactName, RelPath
-from ..artifacts import ArtifactObject, StageArtifactRef
+from .._schema import SHA256
 from ..authoring import RunPlanDraft, freeze_run_plan
 from ..cloud import ViperCloud
-from ..ids import StageId
 from ..references import (
     GcsFileRef,
     HuggingFaceFileRef,
@@ -36,9 +34,6 @@ from ._batch import run_many as _run_many
 from ._benchmark import benchmark as _benchmark
 from ._export import export_run as _export_run
 from ._export import verify_run_bundle as _verify_run_bundle
-from ._materialization import artifact_path as _artifact_path
-from ._materialization import artifact_reference as _artifact_reference
-from ._materialization import bind_artifact
 from ._promotion import promote_run_to_cloud as _promote_run_to_cloud
 from ._restore import resolve_run_reference, restore
 from ._run import retry as _retry
@@ -243,84 +238,6 @@ def enroll(
         return EnrolledRun(publication.operation_path, sources)
 
 
-def artifact(
-    reference: RunResultRef,
-    stage_id: StageId,
-    artifact_name: ArtifactName,
-    *,
-    repository_root: Path | None = None,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-) -> ArtifactObject:
-    """Select a saved file or bundle for managed read-only access."""
-    return bind_artifact(
-        repository_root,
-        reference,
-        StageArtifactRef(stage_id=stage_id, artifact_name=artifact_name),
-        benchmark_result=benchmark_result,
-        trusted_source_repositories=trusted_source_repositories,
-    )
-
-
-def artifact_object(
-    repository_root: Path | None,
-    reference: RunResultRef,
-    selection: StageArtifactRef,
-    *,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-) -> ArtifactObject:
-    """Preserve the 0.4.0 accessor; use artifact for new callers."""
-    return artifact(
-        reference,
-        selection.stage_id,
-        selection.artifact_name,
-        repository_root=repository_root,
-        benchmark_result=benchmark_result,
-        trusted_source_repositories=trusted_source_repositories,
-    )
-
-
-def artifact_reference(
-    repository_root: Path | None,
-    reference: RunResultRef,
-    selection: StageArtifactRef,
-    *,
-    member: RelPath | None = None,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-) -> ResolvedFileRef:
-    """Select the immutable file reference before accessing its payload."""
-    return _artifact_reference(
-        repository_root,
-        reference,
-        selection,
-        member=member,
-        benchmark_result=benchmark_result,
-        trusted_source_repositories=trusted_source_repositories,
-    )
-
-
-def artifact_path(
-    repository_root: Path | None,
-    reference: RunResultRef,
-    selection: StageArtifactRef,
-    *,
-    member: RelPath | None = None,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-) -> Path:
-    """Find a verified artifact or exact bundle member through Viper storage."""
-    return _artifact_path(
-        repository_root,
-        reference,
-        selection,
-        member=member,
-        benchmark_result=benchmark_result,
-        trusted_source_repositories=trusted_source_repositories,
-    )
-
-
 def run(
     plan: RunPlanDraft | Path,
     *,
@@ -438,10 +355,6 @@ def run_many(
 
 
 __all__ = [
-    "artifact",
-    "artifact_object",
-    "artifact_path",
-    "artifact_reference",
     "benchmark",
     "enroll",
     "export_run",

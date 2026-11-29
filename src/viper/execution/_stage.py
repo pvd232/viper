@@ -20,7 +20,7 @@ import viper._subprocess as subprocess
 from .._cloud import source_file
 from .._schema import ArtifactName, RelPath
 from .._verification.paths import run_root
-from ..artifacts import (
+from ..artifact_values import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
     ResolvedBundleMember,

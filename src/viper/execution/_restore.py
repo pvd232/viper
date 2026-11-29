@@ -16,7 +16,7 @@ from .._storage_registry import StorageRegistryError
 from .._verification.attempt import verify_stage_application
 from .._verification.paths import benchmark_mirror_path, run_root
 from .._verification.storage import read_resolved_file
-from ..artifacts import artifact_members
+from ..artifact_values import artifact_members
 from ..benchmark import BenchmarkResult
 from ..cloud import ViperCloud
 from ..evidence import StorageFetcher, VerificationError

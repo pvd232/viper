@@ -12,6 +12,7 @@ from urllib.parse import unquote
 from pydantic import BaseModel
 
 import viper.api as api
+import viper.artifact_values as artifact_values
 import viper.artifacts as artifacts
 import viper.authoring as authoring
 import viper.benchmark as benchmark
@@ -31,6 +32,7 @@ import viper.repository as repository
 import viper.restoration as restoration
 import viper.resume as resume
 import viper.retention as retention
+import viper.roles as roles
 import viper.runtime as runtime
 import viper.serialization as serialization
 import viper.stages as stages
@@ -44,6 +46,7 @@ DOCUMENTED_MODULES = {
     for module in (
         api,
         artifacts,
+        artifact_values,
         authoring,
         benchmark,
         catalog,
@@ -62,6 +65,7 @@ DOCUMENTED_MODULES = {
         restoration,
         resume,
         retention,
+        roles,
         runtime,
         serialization,
         stages,

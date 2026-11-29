@@ -19,7 +19,7 @@ from ._schema import RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._verification.storage import fetch_git_file_bytes
 from ._verified_cache import VerifiedObjectCache, verify_resolved_file_bytes
-from .artifacts import open_file
+from .artifact_values import open_file
 from .cloud import CloudReference, ViperCloud
 from .evidence import VerificationError, VerificationPolicy, VerifiedProducerRun
 from .huggingface import HuggingFaceProvider

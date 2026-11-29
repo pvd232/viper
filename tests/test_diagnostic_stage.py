@@ -13,6 +13,7 @@ import viper.config as config
 import viper.metrics as metrics
 import viper.outputs as outputs
 import viper.stages as stages
+from viper.roles import DataRole
 
 PAIR_BLOCK_ID = "P2-PAC-04"
 REQUIREMENT_ID = "PAC-04"
@@ -80,7 +81,7 @@ def test_diagnostic_output_cannot_be_an_estimator() -> None:
         config=DiagnosticConfig(),
         outputs=DiagnosticOutputs[outputs.OutputDraft](
             report=outputs.output(
-                path="report.json", loader=load_bytes, data_role="eval"
+                path="report.json", loader=load_bytes, data_role=DataRole.TEST
             )
         ),
     )
@@ -123,11 +124,13 @@ def test_diagnostic_output_cannot_feed_a_later_stage() -> None:
         inspect_model,
         config=DiagnosticConfig(),
         inputs={
-            "model": authoring.input("model", path="model.json", data_role="training")
+            "model": authoring.input(
+                "model", path="model.json", data_role=DataRole.TRAIN
+            )
         },
         outputs=DiagnosticOutputs[outputs.OutputDraft](
             report=outputs.output(
-                path="report.json", loader=load_bytes, data_role="eval"
+                path="report.json", loader=load_bytes, data_role=DataRole.TEST
             )
         ),
     )
@@ -145,7 +148,7 @@ def test_diagnostic_output_cannot_feed_a_later_stage() -> None:
                 inputs=selected,
                 outputs=BuildOutputs[outputs.OutputDraft](
                     result=outputs.output(
-                        path="result.json", loader=load_bytes, data_role="eval"
+                        path="result.json", loader=load_bytes, data_role=DataRole.TEST
                     )
                 ),
             )

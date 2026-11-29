@@ -17,13 +17,13 @@ from typing import Any, Generic, Literal, TypeVar, cast
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from ._schema import (
-    DataRole,
     ProtocolModel,
 )
-from .artifacts import ArtifactObject
+from .artifact_values import ArtifactObject
 from .config import ConfigTypeRef, MetricConfig
 from .ids import HumanId, MetricId, RunId, StageId
 from .references import CallableRef, ResolvedFileRef, byte_identity_mismatch
+from .roles import DataRole
 from .runtime import ExecutionContext, ProcessStartupReceipt, PythonEnvSpec
 
 MetricKind = Literal["training", "evaluation", "diagnostic"]

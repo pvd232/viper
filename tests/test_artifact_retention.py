@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from viper._cloud import SnapshotInventory, SnapshotSources, manifest_revision
 from viper._storage_registry import StorageRegistry, StorageRegistryError
-from viper.artifacts import (
+from viper.artifact_values import (
     ResolvedBundleArtifact,
     ResolvedBundleMember,
     ResolvedSingleFileArtifact,

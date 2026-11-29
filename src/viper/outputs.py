@@ -9,9 +9,10 @@ from typing import Any, Generic, Literal, Self, TypeVar, cast
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-from ._schema import DataRole, ProtocolModel, RelPath
+from ._schema import ProtocolModel, RelPath
 from .ids import OutputName, StageId
 from .references import CallableRef
+from .roles import DataRole
 
 OutputT = TypeVar("OutputT")
 SpecializedOutputT = TypeVar("SpecializedOutputT")

@@ -53,7 +53,7 @@ from ._schema import ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
 from ._verified_cache import VerifiedObjectCache
-from .artifacts import ResolvedSingleFileArtifact
+from .artifact_values import ResolvedSingleFileArtifact
 from .cloud import CloudReference, PublicationReceipt, PublicationTarget, ViperCloud
 from .evidence import VerificationError
 from .gcs import GcsProgressSink, stderr_gcs_progress

@@ -9,7 +9,7 @@ import pytest
 
 from viper._source import RunFetcher
 from viper._workers.objects import LiveOutputObjects, local_object
-from viper.artifacts import FileObject
+from viper.artifact_values import FileObject
 from viper.execution._recovery import (
     read_abandoned_attempts,
     reconcile_abandoned_attempts,
@@ -17,6 +17,7 @@ from viper.execution._recovery import (
 from viper.journal import DurableJournal, JournalEntry
 from viper.references import GitFileRef, RunPlanRef
 from viper.reuse import input_identity
+from viper.roles import DataRole
 from viper.storage import LocalArtifactStore, LocalStorageDestination
 from viper.worker import (
     ExecutionPolicy,
@@ -196,8 +197,8 @@ def test_stage_inputs_are_read_only_objects(tmp_path: Path) -> None:
     second = tmp_path / "b.bin"
     first.write_bytes(b"same")
     second.write_bytes(b"same")
-    a = local_object(first, input_identity("data", "training", first).files)
-    b = local_object(second, input_identity("data", "training", second).files)
+    a = local_object(first, input_identity("data", DataRole.TRAIN, first).files)
+    b = local_object(second, input_identity("data", DataRole.TRAIN, second).files)
     assert isinstance(a, FileObject) and isinstance(b, FileObject)
     assert a == b
     with a.open() as stream:
@@ -205,7 +206,9 @@ def test_stage_inputs_are_read_only_objects(tmp_path: Path) -> None:
         assert not stream.writable()
         assert stream.seekable()
     assert stream.closed
-    bundle = local_object(tmp_path, input_identity("data", "training", tmp_path).files)
+    bundle = local_object(
+        tmp_path, input_identity("data", DataRole.TRAIN, tmp_path).files
+    )
     assert not isinstance(bundle, FileObject)
     assert tuple(bundle) == ("a.bin", "b.bin")
     assert bundle["b.bin"].read_bytes() == b"same"
@@ -215,7 +218,7 @@ def test_scientific_input_rejects_path_coercion(tmp_path: Path) -> None:
     """Reject implicit filesystem access and writes through an input value."""
     path = tmp_path / "data.bin"
     path.write_bytes(b"data")
-    value = local_object(path, input_identity("data", "training", path).files)
+    value = local_object(path, input_identity("data", DataRole.TRAIN, path).files)
     assert isinstance(value, FileObject)
     assert not hasattr(value, "path")
     assert not hasattr(value, "__fspath__")
@@ -278,11 +281,11 @@ def test_bundle_identity_preserves_members_not_single_file_names(
     """Renaming a blob preserves its identity; renaming a member changes its tree."""
     first = tmp_path / "first.bin"
     first.write_bytes(b"same")
-    before = input_identity("data", "training", first)
-    original_tree = input_identity("data", "training", tmp_path)
+    before = input_identity("data", DataRole.TRAIN, first)
+    original_tree = input_identity("data", DataRole.TRAIN, tmp_path)
     renamed = first.rename(tmp_path / "other.bin")
-    assert before == input_identity("data", "training", renamed)
-    assert original_tree != input_identity("data", "training", tmp_path)
+    assert before == input_identity("data", DataRole.TRAIN, renamed)
+    assert original_tree != input_identity("data", DataRole.TRAIN, tmp_path)
 
 
 @pytest.mark.parametrize("change", ["journal", "terminal"])

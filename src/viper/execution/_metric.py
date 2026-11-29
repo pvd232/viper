@@ -16,7 +16,7 @@ import viper._subprocess as subprocess
 
 from .._schema import RelPath
 from .._verification.metrics import resolve_metric_dependencies
-from ..artifacts import artifact_members
+from ..artifact_values import artifact_members
 from ..cloud import PublicationTarget
 from ..experiments import ExperimentSpec
 from ..ids import InputName, StageId

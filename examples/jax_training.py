@@ -13,8 +13,9 @@ import jax.numpy as jnp
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
+import viper.artifacts as artifact_access
 from viper import execution
-from viper.artifacts import FileObject, StageArtifactRef
+from viper.artifact_values import FileObject, StageArtifactRef
 from viper.authoring import (
     StageDraft,
     experiment,
@@ -37,6 +38,7 @@ from viper.resume import (
     load_resume_state,
     save_resume_state,
 )
+from viper.roles import DataRole
 from viper.runtime import LocalEnvSpec, observe_python_env, resolve_execution_policy
 from viper.stages import StageContext, train
 from viper.storage import workflow
@@ -228,7 +230,7 @@ def training_stage(
     name: str, steps: int, previous: StageDraft | None = None
 ) -> StageDraft:
     """Declare a fresh stage or consume both checkpoint files from its producer."""
-    dataset = input("dataset", path="examples/data/tiny.csv", data_role="training")
+    dataset = input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN)
     inputs = (
         (dataset,)
         if previous is None
@@ -240,9 +242,11 @@ def training_stage(
         config=JaxTrainConfig(steps=steps),
         inputs=tuple(inputs),
         outputs=TrainOutputs(
-            model=output(path="model.json", loader=load_model, data_role="training"),
+            model=output(
+                path="model.json", loader=load_model, data_role=DataRole.TRAIN
+            ),
             resume_state=output(
-                path="state.pt", loader=load_checkpoint, data_role="training"
+                path="state.pt", loader=load_checkpoint, data_role=DataRole.TRAIN
             ),
         ),
         metrics=(mse,),
@@ -292,14 +296,14 @@ def main() -> None:
     with workflow(root):
         for name, loader in (("model", load_model), ("resume_state", load_checkpoint)):
             expected = loader(
-                execution.artifact_path(
+                artifact_access.artifact_path(
                     root,
                     result.reference,
                     StageArtifactRef(stage_id="whole", artifact_name=name),
                 )
             )
             actual = loader(
-                execution.artifact_path(
+                artifact_access.artifact_path(
                     root,
                     result.reference,
                     StageArtifactRef(stage_id="resumed", artifact_name=name),

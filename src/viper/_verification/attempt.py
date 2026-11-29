@@ -13,7 +13,7 @@ import yaml
 
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
 from .._schema import repo_file_paths_overlap
-from ..artifacts import ResolvedSingleFileArtifact
+from ..artifact_values import ResolvedSingleFileArtifact
 from ..evidence import (
     StorageFetcher,
     VerificationError,

@@ -8,7 +8,7 @@ from functools import cache
 from typing import Generic, Literal, Protocol, TypeVar, runtime_checkable
 
 from . import keys
-from ._schema import DataRole, RelPath
+from ._schema import RelPath
 from ._verification.attempt import (
     attempt_snapshot_footprint,
     interrupted_metric_stage,
@@ -38,7 +38,7 @@ from ._verification.storage import (
     verify_run_attempt_references,
     verify_snapshot_artifact,
 )
-from .artifacts import (
+from .artifact_values import (
     ArtifactPointer,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
@@ -100,6 +100,7 @@ from .reuse import (
     StageReuseKey,
     StageReuseReceipt,
 )
+from .roles import DataRole
 from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from .serialization import (
     document_digest,
@@ -999,7 +1000,9 @@ def verify_pointer_producer(
     fetcher: StorageFetcher | None,
 ) -> VerifiedProducerRun:
     """Verify the selected producer's immutable execution structure."""
-    return VerificationSession(policy, RecordResolver(fetcher)).verify_producer(pointer)
+    return VerificationSession(policy, RecordResolver(fetcher)).verify_producer(
+        pointer.run
+    )
 
 
 class VerificationSession:
@@ -1067,35 +1070,35 @@ class VerificationSession:
             cycle_key=run_result_ref.sha256,
         )
 
-    def verify_producer(self, pointer: ArtifactPointer) -> VerifiedProducerRun:
+    def verify_producer(self, reference: RunResultRef) -> VerifiedProducerRun:
         """Recursively verify the structural proof required by stored inputs."""
         return self.structural_proofs.walk(
-            pointer.run,
-            lambda: self._prove_producer(pointer),
-            cycle_key=pointer.run.sha256,
+            reference,
+            lambda: self._prove_producer(reference),
+            cycle_key=reference.sha256,
         )
 
-    def _prove_producer(self, pointer: ArtifactPointer) -> VerifiedProducerRun:
+    def _prove_producer(self, reference: RunResultRef) -> VerifiedProducerRun:
         """Reuse or establish a structural proof under this session's policy."""
         if self.cache is not None:
-            cached = self.cache.read_verified_producer(pointer.run, self.policy)
+            cached = self.cache.read_verified_producer(reference, self.policy)
             if cached is not None:
                 return cached
-        producer = _verify_pointer_producer_structure(pointer, session=self)
+        producer = _verify_pointer_producer_structure(reference, session=self)
         if self.cache is not None:
-            self.cache.remember_verified_producer(pointer.run, self.policy, producer)
+            self.cache.remember_verified_producer(reference, self.policy, producer)
         return producer
 
 
 def _verify_pointer_producer_structure(
-    pointer: ArtifactPointer,
+    reference: RunResultRef,
     *,
     session: VerificationSession,
 ) -> VerifiedProducerRun:
     """Verify producer structure and its stored-input selection metadata."""
     policy, fetcher, records = session.policy, session.fetcher, session.records
     resolved_run = records.resolve(
-        pointer.run,
+        reference,
         RunResult.model_validate,
         "artifact pointer run is not a valid RunResult document",
     )
@@ -1163,7 +1166,7 @@ def _verify_benchmark_plan_pointers(
         )
         verify_artifact_in_run(
             pointer,
-            verified_run=session.verify_producer(pointer),
+            verified_run=session.verify_producer(pointer.run),
             policy=policy,
             expected_data_role=None,
             materialization_path=None,
@@ -1189,8 +1192,8 @@ def bind_producer(
     output = spec.outputs[name]
     if expected_data_role is not None and output.data_role != expected_data_role:
         raise VerificationError(
-            f"selected artifact data_role {output.data_role!r} does not "
-            f"match stored input data_role {expected_data_role!r}"
+            f"selected artifact data_role {str(output.data_role)!r} does not "
+            f"match stored input data_role {str(expected_data_role)!r}"
         )
     return output, result.artifacts[name]
 
@@ -1537,7 +1540,7 @@ def _verify_producer_inputs(
                     name, declared, binding, fetcher=fetcher, records=session.records
                 )
                 pointers[name] = pointer
-                source = session.verify_producer(pointer)
+                source = session.verify_producer(pointer.run)
                 if not verify_payloads:
                     _select_artifact_occurrence(
                         pointer,

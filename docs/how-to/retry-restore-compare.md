@@ -238,7 +238,7 @@ the binary stream to `torch.load(..., weights_only=True)`. For saved VIPER resum
 state, open the file value and load the checkpoint inside the stream scope:
 
 ```python
-from viper.artifacts import FileObject
+from viper.artifact_values import FileObject
 from viper.resume import load_resume_state
 
 state = context.inputs["resume_state"]

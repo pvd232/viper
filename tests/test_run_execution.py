@@ -26,6 +26,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+import viper.artifacts as artifact_access
 import viper.config as current_config
 import viper.execution as execution_module
 from tests.fixtures import (
@@ -59,7 +60,7 @@ from viper._workers.objects import reference_object
 from viper.api import CompareRunsRequest, RunSuccess
 from viper.api import compare_runs as compare_runs_application
 from viper.api import run as run_stage
-from viper.artifacts import (
+from viper.artifact_values import (
     ArtifactPointer,
     FileObject,
     ResolvedSingleFileArtifact,
@@ -172,6 +173,7 @@ from viper.references import (
     snapshot_for,
 )
 from viper.reuse import ReusedStageCompletion
+from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
     AttemptJournalRef,
@@ -237,7 +239,7 @@ def test_reuse_identity_ignores_the_consumer_filename(consumer_name: str) -> Non
     artifact = ResolvedSingleFileArtifact(relative_path="original.npz", file=reference)
     value = VerifiedInput(
         path=f"inputs/control/{consumer_name}",
-        data_role="training",
+        data_role=DataRole.TRAIN,
         artifact=artifact,
         files=(VerifiedSnapshotFile(reference=reference, content=payload),),
     )
@@ -245,7 +247,7 @@ def test_reuse_identity_ignores_the_consumer_filename(consumer_name: str) -> Non
     identity = verified_input_identity("control_program_bank", value)
 
     assert identity.input_name == "control_program_bank"
-    assert identity.data_role == "training"
+    assert identity.data_role == "train"
     assert len(identity.files) == 1
     assert identity.files[0].relative_path is None
     assert identity.files[0].sha256 == hashlib.sha256(payload).hexdigest()
@@ -271,7 +273,7 @@ def test_bundle_resolution_sorts_serialized_member_paths(tmp_path: Path) -> None
             sha256="0" * 64,
             bytes=1,
         ),
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
 
     artifact = _resolve_artifact(tmp_path, declaration, output_path=bundle)
@@ -615,7 +617,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
             MetricDependency(
                 source="artifact",
                 name=TrainKeys.MODEL,
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
         ),
         comparator=FloatComparator(),
@@ -743,7 +745,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
                     ).hexdigest(),
                     bytes=len(source_files["project/loaders/bytes_file.py"]),
                 ),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
     )
@@ -786,7 +788,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
                     ).hexdigest(),
                     bytes=len(source_files["project/loaders/bytes_file.py"]),
                 ),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
             TrainKeys.RESUME_STATE: OutputSpec(
                 path=f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.bin",
@@ -799,7 +801,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
                     ).hexdigest(),
                     bytes=len(source_files["project/loaders/resume_state.py"]),
                 ),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
         },
     )
@@ -1150,9 +1152,9 @@ def test_train_stage_captures_local_external_input(
             MetricDependency(
                 source="artifact",
                 name=TrainKeys.MODEL,
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
-            MetricDependency(source="input", name="prior", data_role="training"),
+            MetricDependency(source="input", name="prior", data_role=DataRole.TRAIN),
         ),
         comparator=FloatComparator(),
     )
@@ -1278,7 +1280,7 @@ def test_train_stage_captures_local_external_input(
         inputs={
             "prior": ExternalInputRef(
                 source=LocalSource(path="inputs/raw/prior.bin"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
         config=train_config,
@@ -1295,7 +1297,7 @@ def test_train_stage_captures_local_external_input(
                     ).hexdigest(),
                     bytes=len(source_files["project/loaders/bytes_file.py"]),
                 ),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
             TrainKeys.RESUME_STATE: OutputSpec(
                 path=f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.bin",
@@ -1308,7 +1310,7 @@ def test_train_stage_captures_local_external_input(
                     ).hexdigest(),
                     bytes=len(source_files["project/loaders/resume_state.py"]),
                 ),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
         },
     )
@@ -1412,7 +1414,7 @@ def test_local_input_is_captured_by_attempt(tmp_path: Path) -> None:
     workspace = AttemptWorkspace.create(root / ".viper/workspaces", RUN_ID, 1)
     declared = ExternalInputRef(
         source=LocalSource(path="inputs/raw/dataset.bin"),
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
 
     resolved, captured = capture_external_input(
@@ -1467,13 +1469,13 @@ def test_stored_input_reuses_verified_local_payload(
             "reference_predictions": StoredInputRef.model_construct(
                 pointer=pointer_reference,
                 path="inputs/parity/historical_predictions.npz",
-                data_role="training",
+                data_role=DataRole.TRAIN,
                 materialization="attempt_workspace",
             ),
             "reference_predictions_copy": StoredInputRef.model_construct(
                 pointer=pointer_reference,
                 path="inputs/parity/historical_predictions_copy.npz",
-                data_role="training",
+                data_role=DataRole.TRAIN,
                 materialization="attempt_workspace",
             ),
         },
@@ -1497,7 +1499,7 @@ def test_stored_input_reuses_verified_local_payload(
                 local_path=cached_predictions,
             ),
         ),
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
     producer_run = RunResultRef.model_construct(sha256="b" * 64, bytes=1)
     monkeypatch.setattr(
@@ -1582,7 +1584,7 @@ def test_future_input_materializes_verified_producer_snapshot(
     verified = VerifiedArtifact(
         artifact=artifact,
         files=(VerifiedSnapshotFile(reference=artifact_file, content=b"rebuilt"),),
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
     producer = StageResultRef.model_construct(
         stage_id="build",
@@ -1599,7 +1601,7 @@ def test_future_input_materializes_verified_producer_snapshot(
         outputs={
             "data": OutputSpec.model_construct(
                 path=artifact_path,
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         }
     )
@@ -1665,7 +1667,7 @@ def test_stage_does_not_materialize_unused_bound_input(
     spec = SimpleNamespace(
         outputs={
             name: OutputSpec.model_construct(
-                path=artifact.file.path, data_role="training"
+                path=artifact.file.path, data_role=DataRole.TRAIN
             )
             for name, artifact in artifacts.items()
         }
@@ -1726,7 +1728,7 @@ def test_local_input_rejects_symlink_escape(tmp_path: Path) -> None:
             input_name="dataset",
             input_ref=ExternalInputRef(
                 source=LocalSource(path="inputs/raw/dataset.bin"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
         )
 
@@ -1747,7 +1749,7 @@ def test_local_input_mutation_fails_attempt(tmp_path: Path) -> None:
         input_name="dataset",
         input_ref=ExternalInputRef(
             source=LocalSource(path="inputs/raw/dataset.bin"),
-            data_role="training",
+            data_role=DataRole.TRAIN,
         ),
     )
     captured.write_bytes(b"changed")
@@ -2036,7 +2038,7 @@ def _freeze_retry_plan(
             outputs=StageOutputs.model_validate(
                 {
                     "prior": output(
-                        path="prior.bin", loader=module.load, data_role="training"
+                        path="prior.bin", loader=module.load, data_role=DataRole.TRAIN
                     )
                 }
             ),
@@ -2057,7 +2059,7 @@ def _freeze_retry_plan(
                 "features": output(
                     path="features.bin",
                     loader=module.load,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 )
             }
         ),
@@ -2070,7 +2072,7 @@ def _freeze_retry_plan(
                 "embedding": output(
                     path="embedding.bin",
                     loader=module.load,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 )
             }
         ),
@@ -2327,7 +2329,7 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
         module.model_bytes,
         config=current_config.MetricConfig(),
         dependencies=(
-            MetricDependency(source="artifact", name="model", data_role="training"),
+            MetricDependency(source="artifact", name="model", data_role=DataRole.TRAIN),
         ),
         comparator=FloatComparator(),
     )
@@ -2338,7 +2340,7 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
             "dataset": external_input(
                 "dataset",
                 path="inputs/raw/dataset.bin",
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
         outputs=StageOutputs[OutputDraft].model_validate(
@@ -2346,12 +2348,12 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
                 "model": output(
                     path="model.bin",
                     loader=module.load,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
                 "resume_state": output(
                     path="resume_state.bin",
                     loader=module.load_state,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
             }
         ),
@@ -2634,7 +2636,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
             producer.reference,
             StageArtifactRef(stage_id="prepare", artifact_name="features"),
             path="inputs/raw/prior.bin",
-            data_role="training",
+            data_role=DataRole.TRAIN,
         ),
     )
     run_git(root, "fetch", "--quiet", str(producer_root), "HEAD")
@@ -3218,7 +3220,7 @@ def test_workspace_config_helper_change_invalidates_reuse(
                     "model": output(
                         path="model.bin",
                         loader=sys.modules["config_test_loader"].load,
-                        data_role="training",
+                        data_role=DataRole.TRAIN,
                     )
                 }
             ),
@@ -3349,7 +3351,7 @@ def test_verified_reuse_skips_stage_process(
             "dataset": external_input(
                 "dataset",
                 path="inputs/raw/dataset.bin",
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
         outputs=StageOutputs[OutputDraft].model_validate(
@@ -3357,12 +3359,12 @@ def test_verified_reuse_skips_stage_process(
                 "model": output(
                     path="model.bin",
                     loader=module.load,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
                 "resume_state": output(
                     path="resume_state.bin",
                     loader=module.load_state,
-                    data_role="training",
+                    data_role=DataRole.TRAIN,
                 ),
             }
         ),
@@ -4374,7 +4376,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
         store.resolve(source_reference).unlink()
         downloads = len(provider.fetch_to_path_calls)
         uploads = len(provider.upload_calls)
-        restored = execution_module.artifact_path(
+        restored = artifact_access.artifact_path(
             fresh, produced.reference, frozen.run.estimator
         )
         assert restored.read_bytes() == b"features"

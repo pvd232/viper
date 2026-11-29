@@ -14,7 +14,6 @@ import requests
 from huggingface_hub.errors import HfHubHTTPError
 
 from viper import config
-from viper._schema import DataRole
 from viper.config import ConfigTypeRef
 from viper.evidence import VerificationPolicy
 from viper.http import (
@@ -38,6 +37,7 @@ from viper.resume import (
     DataLoaderResumeState,
     ResumeState,
 )
+from viper.roles import DataRole
 from viper.runtime import (
     PythonEnvSpec as PythonEnvironmentSpec,
 )
@@ -232,7 +232,7 @@ def verification_policy(*repositories: object) -> VerificationPolicy:
 def metric_spec(
     metric_id: str,
     kind: MetricKind,
-    data_role: DataRole = "eval",
+    data_role: DataRole = DataRole.TEST,
 ) -> MetricSpec:
     """Build one metric bound to an exact user-repository implementation path."""
     source = metric_source(metric_id, kind)

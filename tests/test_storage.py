@@ -28,7 +28,7 @@ from viper._verification.storage import (
     read_snapshot_file,
     verify_resolved_file_bytes,
 )
-from viper.artifacts import ResolvedBundleArtifact, ResolvedSingleFileArtifact
+from viper.artifact_values import ResolvedBundleArtifact, ResolvedSingleFileArtifact
 from viper.cloud import ViperCloud
 from viper.evidence import VerificationError
 from viper.execution._publication import persist_terminal_reference

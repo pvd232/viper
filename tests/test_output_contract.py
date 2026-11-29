@@ -9,7 +9,7 @@ from typing import Generic, TypeVar, get_type_hints
 import pytest
 from pydantic import ValidationError
 
-import viper.artifacts as artifacts
+import viper.artifact_values as artifacts
 from viper.authoring import StageDraftOutputRef, download, stage
 from viper.http import HttpRequestSpec, HttpRetrievalPolicy
 from viper.ids import OutputName
@@ -21,6 +21,7 @@ from viper.outputs import (
     output,
     specialize_outputs,
 )
+from viper.roles import DataRole
 from viper.stages import DownloadApplication, DownloadResult, StageApplication
 
 PAIR_BLOCK_ID = "P1-PAC-02"
@@ -35,7 +36,7 @@ def _load_bytes(path: Path) -> bytes:
 
 def _draft(path: str) -> OutputDraft:
     """Declare one output through the approved public constructor."""
-    return output(path=path, loader=_load_bytes, data_role="training")
+    return output(path=path, loader=_load_bytes, data_role=DataRole.TRAIN)
 
 
 def _request() -> HttpRequestSpec:
@@ -161,7 +162,7 @@ def test_download_rejects_bundle_outputs() -> None:
     bundle = output(
         path="downloaded",
         loader=_load_bytes,
-        data_role="training",
+        data_role=DataRole.TRAIN,
         kind="bundle",
     )
     with pytest.raises(ValidationError, match="outputs must be single files"):
@@ -181,7 +182,7 @@ def test_resolved_results_remain_artifacts() -> None:
 def test_generic_output_extras_deserialize_to_the_declared_value_type() -> None:
     """Validate workspace-defined output fields during protocol loading."""
     declared = StageOutputs[OutputDraft].model_validate(
-        {"report": {"path": "report.json", "loader": _load_bytes, "data_role": "eval"}}
+        {"report": {"path": "report.json", "loader": _load_bytes, "data_role": "test"}}
     )
     assert isinstance(declared["report"], OutputDraft)
 

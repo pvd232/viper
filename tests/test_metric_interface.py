@@ -57,9 +57,9 @@ class RunningMean(StatefulMetric):
 def test_metric_dependency_uses_data_role_in_schema_and_serialization() -> None:
     """Expose the same role field in Python, stored declarations, and JSON Schema."""
     dependency = MetricDependency(
-        source="artifact", name="predictions", data_role="eval"
+        source="artifact", name="predictions", data_role="test"
     )
-    payload = {"source": "artifact", "name": "predictions", "data_role": "eval"}
+    payload = {"source": "artifact", "name": "predictions", "data_role": "test"}
     assert dependency.model_dump() == payload
     assert (
         MetricDependency.model_validate_json(dependency.model_dump_json()) == dependency
@@ -120,7 +120,7 @@ def test_metric_lifecycle_rejections_match_authoring_and_protocol(
 ) -> None:
     """Preserve the predicates and boundary-specific exception classes."""
     dependency = MetricDependency(
-        source="artifact", name="predictions", data_role="eval"
+        source="artifact", name="predictions", data_role="test"
     )
     dependencies = (
         (dependency, dependency)
@@ -192,7 +192,7 @@ def test_frozen_metric_matches_decorator_metadata(tmp_path: Path) -> None:
             MetricDependency(
                 source="artifact",
                 name="predictions",
-                data_role="eval",
+                data_role="test",
             ),
         ),
         comparator=FloatComparator(),
@@ -272,7 +272,7 @@ def test_metric_drafts_freeze_through_public_constructors() -> None:
             MetricDependency(
                 source="artifact",
                 name="predictions",
-                data_role="eval",
+                data_role="test",
             ),
         ),
         comparator=FloatComparator(),

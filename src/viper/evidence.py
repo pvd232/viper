@@ -6,8 +6,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ._schema import DataRole, RelPath, RNGSeed
-from .artifacts import ResolvedArtifact
+from ._schema import RelPath, RNGSeed
+from .artifact_values import ResolvedArtifact
 from .benchmark import BenchmarkResult, BenchmarkSpec
 from .experiments import ExperimentSpec, VariantSpec
 from .ids import InputName, MetricId, StageId
@@ -29,6 +29,7 @@ from .reuse import (
     artifact_input_identity,
     reuse_digest,
 )
+from .roles import DataRole
 from .runs import RunAttempt, RunPlan, RunResult
 from .runtime import EnvSpec, ReproducibilitySpec
 from .stages import (

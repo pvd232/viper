@@ -223,8 +223,10 @@ See [Define metrics and benchmarks](../how-to/metrics-and-benchmarks.md).
 `HttpRequestSpec`, `HttpRetrievalPolicy`, outputs, and an optional workspace HTTP
 implementation.
 
-`execution.artifact(run_ref, stage_id, artifact_name)` selects a saved file or
-bundle. Open a file with `.open()`; bundle members use their exact relative names. See
+Import `artifact` from `viper.artifacts`. Pass a saved run path, a run
+reference, or a catalog artifact. A run selects its frozen estimator unless
+both stage and artifact names are supplied. Open a file with `.open()`;
+bundle members use their exact relative names. See
 [cloud storage](../how-to/cloud-storage.md#restore-on-another-machine) for
 the storage and reader lifetime. Stage contexts and metric readers use the same object interface; output sinks remain paths.
 
@@ -263,7 +265,9 @@ knowledge records. Journal parsing and encoding belong to publication.
 | `viper.stages` | Stage specifications, decorators, contexts, and invocation evidence |
 | `viper.experiments` | Frozen experiments, variants, factors, levels, and replicates |
 | `viper.runs` | Run plans, attempts, and terminal run records |
-| `viper.artifacts` | Resolved artifacts, immutable file objects, and pointers |
+| `viper.artifacts` | Saved-run artifact selection and managed retrieval |
+| `viper.artifact_values` | Immutable file values, resolved artifacts, and pointers |
+| `viper.roles` | Scientific data-use roles |
 | `viper.references` | Hash-bound references to separately stored values |
 | `viper.metrics` | Metric decorators, specifications, measurements, and receipts |
 | `viper.benchmark` | Benchmark specifications, criteria, comparisons, and results |

@@ -17,7 +17,7 @@ from .._config.validation import config_type_path, instantiate_config
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from .._verification.paths import run_root
-from ..artifacts import ArtifactObject
+from ..artifact_values import ArtifactObject
 from ..config import MetricConfig
 from ..execution._stage import StageWorkerContext, StageWorkerResult
 from ..experiments import ExperimentSpec

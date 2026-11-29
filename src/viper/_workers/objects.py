@@ -5,9 +5,10 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import BinaryIO
 
-from ..artifacts import ArtifactObject, artifact_value, open_file
+from ..artifact_values import ArtifactObject, artifact_value, open_file
 from ..references import FileIdentity, ResolvedFileRef
 from ..reuse import ReuseFileIdentity, input_identity
+from ..roles import DataRole
 
 
 def local_object(
@@ -62,7 +63,7 @@ class LiveOutputObjects(Mapping[str, ArtifactObject]):
         """Identify the output's current value only when a metric needs it."""
         path = self._paths[name]
         return local_object(
-            path, input_identity(name, "training", path).files, live=True
+            path, input_identity(name, DataRole.TRAIN, path).files, live=True
         )
 
     def __iter__(self) -> Iterator[str]:

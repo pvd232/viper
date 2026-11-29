@@ -8,7 +8,7 @@ import pytest
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper._source import RunFetcher
 from viper._verification.storage import fetch_local_file_bytes
-from viper.artifacts import ArtifactPointer, StageArtifactRef
+from viper.artifact_values import ArtifactPointer, StageArtifactRef
 from viper.authoring import RunArtifactDraft, _freeze_input, run_artifact
 from viper.inputs import StoredInputRef
 from viper.references import (
@@ -17,6 +17,7 @@ from viper.references import (
     ResolvedArtifactPointerRef,
     RunResultRef,
 )
+from viper.roles import DataRole
 from viper.serialization import parse_yaml_bytes
 from viper.storage import LocalArtifactStore, ViperCloudDestination
 
@@ -37,7 +38,7 @@ def test_prior_run_input_publishes_verified_pointer(tmp_path) -> None:
         run=run,
         artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
         path="inputs/datasets/toy/current.bin",
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
 
     frozen = _freeze_input(tmp_path, {}, draft)
@@ -70,7 +71,7 @@ def test_prior_run_input_rejects_non_input_destination_before_pointer_publicatio
             run=run,
             artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
             path="experiments/consumer/dataset.bin",
-            data_role="training",
+            data_role=DataRole.TRAIN,
         )
 
     assert not (tmp_path / ".viper/pointers").exists()
@@ -96,7 +97,7 @@ def test_prior_run_pointer_uses_the_selected_cloud_destination(
         run=run,
         artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
         path="inputs/datasets/toy/current.bin",
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
     destination = ViperCloudDestination(owner="machina", workspace="weekend_models")
     client = InMemoryViperCloudProvider(tmp_path)
@@ -133,7 +134,7 @@ def test_cloud_pointer_rejects_a_local_producer(
         ),
         artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
         path="inputs/datasets/toy/current.bin",
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
 
     client = InMemoryViperCloudProvider(tmp_path)
@@ -163,7 +164,7 @@ def test_local_pointer_accepts_a_run_from_another_workspace(
         run=run,
         artifact=StageArtifactRef(stage_id="build", artifact_name="dataset"),
         path="inputs/dataset.bin",
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
 
     stored = _freeze_input(consumer, {}, draft)
@@ -202,7 +203,7 @@ def test_local_pointer_rejects_a_missing_producer_revision(tmp_path) -> None:
         run=run,
         artifact=StageArtifactRef(stage_id="build", artifact_name="dataset"),
         path="inputs/dataset.bin",
-        data_role="training",
+        data_role=DataRole.TRAIN,
     )
 
     with pytest.raises(ValueError, match="storage_graph_unreachable"):

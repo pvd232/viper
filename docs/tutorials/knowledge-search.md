@@ -83,7 +83,7 @@ from datetime import UTC, datetime
 
 from examples.cpu_quickstart import fit, load_json, load_state, mse
 from viper import execution
-from viper.artifacts import FileObject
+from viper.artifact_values import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.catalog import MeasurementQuery, RunQuery, catalog
 from viper.config import MetricConfig
@@ -110,6 +110,7 @@ from viper.metrics import (
 from viper.outputs import TrainOutputs, output
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
+from viper.roles import DataRole
 from viper.runtime import LocalEnvSpec, observe_python_env
 
 
@@ -125,18 +126,18 @@ def slope_error(context: MetricContext[MetricConfig]) -> float:
 slope = measure(
     slope_error,
     dependencies=(
-        MetricDependency(source="artifact", name="model", data_role="training"),
+        MetricDependency(source="artifact", name="model", data_role=DataRole.TRAIN),
     ),
     comparator=FloatComparator(mode="exact"),
 )
 training = stage(
     fit,
     stage_id="train",
-    inputs=(input("dataset", path="examples/data/tiny.csv", data_role="training"),),
+    inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs=TrainOutputs(
-        model=output(path="model.json", loader=load_json, data_role="training"),
+        model=output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
         resume_state=output(
-            path="resume_state.pt", loader=load_state, data_role="training"
+            path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
     ),
     metrics=(mse, slope),

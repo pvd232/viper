@@ -6,7 +6,7 @@ from datetime import datetime
 
 from .._source import RunFetcher, resolve_git_file
 from .._verification.attempt import verify_stage_application
-from ..artifacts import ResolvedArtifact
+from ..artifact_values import ResolvedArtifact
 from ..http import ResolvedHttpRetrieval
 from ..ids import InputName
 from ..inputs import DownloadSourceClosureReceipt, ResolvedInputRef

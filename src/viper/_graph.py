@@ -14,7 +14,7 @@ from ._git_proof import proof_member_path
 from ._offload import current_session
 from ._schema import ArtifactName, ProtocolModel
 from ._source import RunFetcher
-from .artifacts import (
+from .artifact_values import (
     ArtifactPointer,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,

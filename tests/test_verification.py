@@ -52,7 +52,7 @@ from viper._verification.storage import (
     read_resolved_file,
     read_snapshot_file,
 )
-from viper.artifacts import (
+from viper.artifact_values import (
     ArtifactPointer,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
@@ -103,6 +103,7 @@ from viper.references import (
 )
 from viper.resume import DataLoaderConfiguration
 from viper.reuse import ExecutedStageCompletion
+from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
     AttemptJournalRef,
@@ -428,7 +429,7 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
             kind="stored",
             pointer=artifact_pointer("inputs/datasets/replogle/current.pointer.yaml"),
             path="inputs/datasets/replogle/dataset.h5ad",
-            data_role="training",
+            data_role=DataRole.TRAIN,
         )
 
     return TrainApplication(
@@ -453,14 +454,14 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
                 path=(f"{RUN_ROOT}/artifacts/train/model/parameters.safetensors"),
                 relative_path="parameters.safetensors",
                 loader=loader_ref("parameters"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
             TrainKeys.RESUME_STATE: OutputSpec(
                 kind="file",
                 path=f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.pt",
                 relative_path="resume_state.pt",
                 loader=loader_ref("resume_state"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
         },
     )
@@ -480,7 +481,7 @@ def build_spec() -> BuildApplication:
                 kind="stored",
                 pointer=artifact_pointer("inputs/priors/depmap/current.pointer.yaml"),
                 path="inputs/priors/depmap/prior.parquet",
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
         config=config.BuildConfig(),
@@ -490,7 +491,7 @@ def build_spec() -> BuildApplication:
                 path=f"{RUN_ROOT}/artifacts/build/prior/prior.pt",
                 relative_path="prior.pt",
                 loader=loader_ref("prior"),
-                data_role="training",
+                data_role=DataRole.TRAIN,
             )
         },
     )
@@ -1829,12 +1830,14 @@ class RunPlanRelationshipTests(unittest.TestCase):
                             "inputs/datasets/replogle_validation/current.pointer.yaml"
                         ),
                         path=("inputs/datasets/replogle_validation/dataset.h5ad"),
-                        data_role="validation",
+                        data_role=DataRole.VALIDATION,
                     ),
                 },
                 "outputs": type(train.outputs).model_validate(
                     {
-                        name: output.model_copy(update={"data_role": "validation"})
+                        name: output.model_copy(
+                            update={"data_role": DataRole.VALIDATION}
+                        )
                         for name, output in train.outputs.items()
                     }
                 ),
@@ -1870,7 +1873,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 outputs = type(train.outputs).model_validate(
                     {
                         output_name: declared.model_copy(
-                            update={"data_role": "training"}
+                            update={"data_role": DataRole.TRAIN}
                         )
                         if output_name == name
                         else declared
@@ -1894,7 +1897,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             update={
                 "inputs": {
                     "training_dataset": training_dataset.model_copy(
-                        update={"data_role": "eval"}
+                        update={"data_role": DataRole.TEST}
                     )
                 }
             }
@@ -1930,7 +1933,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
         build = build.model_copy(
             update={
                 "outputs": type(build.outputs).model_validate(
-                    {"prior": prior.model_copy(update={"data_role": "eval"})}
+                    {"prior": prior.model_copy(update={"data_role": DataRole.TEST})}
                 )
             }
         )
@@ -1970,7 +1973,9 @@ class RunPlanRelationshipTests(unittest.TestCase):
             self.fail("depmap must be a stored input")
         build = build.model_copy(
             update={
-                "inputs": {"depmap": depmap.model_copy(update={"data_role": "eval"})}
+                "inputs": {
+                    "depmap": depmap.model_copy(update={"data_role": DataRole.TEST})
+                }
             }
         )
         train = train_spec(future_prior=True)
@@ -2157,7 +2162,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                         "inputs/datasets/replogle_test/current.pointer.yaml"
                     ),
                     path="inputs/datasets/replogle_test/dataset.h5ad",
-                    data_role="benchmark",
+                    data_role=DataRole.BENCHMARK,
                 ),
                 "perturbation_split": StoredInputRef(
                     kind="stored",
@@ -2165,7 +2170,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                         "inputs/benchmarks/replogle/test_split.pointer.yaml"
                     ),
                     path="inputs/benchmarks/replogle/test_split.json",
-                    data_role="benchmark",
+                    data_role=DataRole.BENCHMARK,
                 ),
             },
             config=config.EvalConfig(),
@@ -2177,7 +2182,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                     ),
                     relative_path="predictions.json",
                     loader=loader_ref("json_file"),
-                    data_role="benchmark",
+                    data_role=DataRole.BENCHMARK,
                 )
             },
         )
@@ -2194,7 +2199,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 metric_spec(
                     "pearson_correlation",
                     "evaluation",
-                    data_role="benchmark",
+                    data_role=DataRole.BENCHMARK,
                 ),
             ),
         )
@@ -2258,7 +2263,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             )
 
         wrong_role = selected_metric.dependencies[0].model_copy(
-            update={"data_role": "training"}
+            update={"data_role": DataRole.TRAIN}
         )
         invalid_experiment = experiment.model_copy(
             update={
@@ -2278,9 +2283,9 @@ class RunPlanRelationshipTests(unittest.TestCase):
             )
 
         ordinary_payload = evaluation.model_dump(mode="python")
-        ordinary_payload["inputs"]["test"]["data_role"] = "eval"
-        ordinary_payload["inputs"]["perturbation_split"]["data_role"] = "eval"
-        ordinary_payload["outputs"]["predictions"]["data_role"] = "eval"
+        ordinary_payload["inputs"]["test"]["data_role"] = "test"
+        ordinary_payload["inputs"]["perturbation_split"]["data_role"] = "test"
+        ordinary_payload["outputs"]["predictions"]["data_role"] = "test"
         ordinary_evaluation = EvalApplication.model_validate(ordinary_payload)
         with self.assertRaisesRegex(VerificationError, "must use 'benchmark'"):
             verify_run_plan_relationships(
@@ -2369,7 +2374,7 @@ class StoredInputSelectionTests(unittest.TestCase):
             {
                 TrainKeys.MODEL: {
                     "kind": "stored",
-                    "data_role": "training",
+                    "data_role": "train",
                     "pointer": artifact_pointer(
                         "inputs/models/toy/parameters.pointer.yaml"
                     ),
@@ -2377,7 +2382,7 @@ class StoredInputSelectionTests(unittest.TestCase):
                 },
                 TrainKeys.RESUME_STATE: {
                     "kind": "stored",
-                    "data_role": "training",
+                    "data_role": "train",
                     "pointer": artifact_pointer(
                         "inputs/models/toy/resume_state.pointer.yaml"
                     ),
@@ -2644,7 +2649,7 @@ def test_stage_objectives_preserve_identity_and_direction() -> None:
             MetricDependency(
                 source="artifact",
                 name="model",
-                data_role="training",
+                data_role=DataRole.TRAIN,
             ),
         ),
     )
@@ -2762,7 +2767,7 @@ def test_pointer_producer_structure_skips_unselected_payloads(
     monkeypatch.setattr("viper.verification.verify_attempt_stages", verify_stages)
 
     producer = _verify_pointer_producer_structure(
-        pointer,
+        pointer.run,
         session=VerificationSession(
             POLICY, RecordResolver(lambda location: resolved_raw)
         ),
@@ -2812,7 +2817,7 @@ def test_pointer_producer_rejects_active_run_cycle(
 
     def visit_self(*args, **kwargs):
         """Simulate a stored metadata back-edge without a hash collision."""
-        return kwargs["session"].verify_producer(pointer)
+        return kwargs["session"].verify_producer(pointer.run)
 
     monkeypatch.setattr(
         "viper.verification._verify_pointer_producer_structure", visit_self

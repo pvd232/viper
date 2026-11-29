@@ -44,7 +44,7 @@ def _output() -> OutputSpec:
         path=f"experiments/demo/runs/base/{_RUN}/artifacts/build/result/result.bin",
         relative_path="result.bin",
         loader=artifact_loader_ref("loader.py"),
-        data_role="training",
+        data_role="train",
     )
 
 
@@ -165,7 +165,7 @@ def test_stage_child_holds_inputs_before_validation_and_releases_on_failure(
         input_identities=(
             ReuseInputIdentity(
                 input_name="data",
-                data_role="training",
+                data_role="train",
                 files=(
                     ReuseFileIdentity(sha256=identity.sha256, bytes=identity.bytes),
                 ),
@@ -202,7 +202,7 @@ def test_metric_child_holds_dependency_files_before_validation(
         bytes=identity.bytes,
         stored_at=LocalFileRef(workspace=tmp_path, commit="a" * 64, path="predictions"),
     )
-    dependency = MetricDependency(source="artifact", name="result", data_role="eval")
+    dependency = MetricDependency(source="artifact", name="result", data_role="test")
     store = ".viper/metric-store"
     locks = PayloadLocks(tmp_path, store)
     context = MetricWorkerContext.model_construct(

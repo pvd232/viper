@@ -23,11 +23,10 @@ from ._schema import (
     SHA256,
     ArtifactName,
     BenchmarkId,
-    DataRole,
     GitCommit,
 )
 from ._verification.storage import read_resolved_file
-from .artifacts import artifact_members
+from .artifact_values import artifact_members
 from .benchmark import BenchmarkMetricResult
 from .evidence import (
     StorageFetcher,
@@ -79,6 +78,7 @@ from .references import (
 )
 from .repository import resolve_path
 from .reuse import StageReuseCandidate, StageReuseKey, stage_reuse_key_sha256
+from .roles import DataRole
 from .runs import RunAttempt
 from .serialization import document_digest, parse_yaml_bytes, serialize_document
 from .stages import ComputationApplication, DownloadApplication

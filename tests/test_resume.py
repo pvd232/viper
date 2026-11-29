@@ -27,7 +27,7 @@ from examples.jax_training import (
 )
 from tests.fixtures import resume_state
 from viper._workers.objects import local_object
-from viper.artifacts import FileObject
+from viper.artifact_values import FileObject
 from viper.randomness import (
     JaxKeyState,
     capture_jax_key,
@@ -42,6 +42,7 @@ from viper.resume import (
     save_resume_state,
 )
 from viper.reuse import input_identity
+from viper.roles import DataRole
 
 
 def dataloader(workers: int) -> StatefulDataLoader:
@@ -284,7 +285,7 @@ def test_resume_state_from_scoped_checkpoint(tmp_path: Path) -> None:
     path = tmp_path / "checkpoint.pt"
     saved = resume_state()
     save_resume_state(path, saved)
-    value = local_object(path, input_identity("state", "training", path).files)
+    value = local_object(path, input_identity("state", DataRole.TRAIN, path).files)
     assert isinstance(value, FileObject)
     with value.open() as stream:
         assert stream.seek(0) == 0
@@ -293,7 +294,7 @@ def test_resume_state_from_scoped_checkpoint(tmp_path: Path) -> None:
     assert stream.closed
 
     torch.save({"schema_version": 999}, path)
-    invalid = local_object(path, input_identity("state", "training", path).files)
+    invalid = local_object(path, input_identity("state", DataRole.TRAIN, path).files)
     assert isinstance(invalid, FileObject)
     with (
         invalid.open() as stream,
@@ -303,7 +304,7 @@ def test_resume_state_from_scoped_checkpoint(tmp_path: Path) -> None:
 
     saved.dataloader.state_dict["objects"] = np.array([1], dtype=object)
     save_resume_state(path, saved)
-    unsafe = local_object(path, input_identity("state", "training", path).files)
+    unsafe = local_object(path, input_identity("state", DataRole.TRAIN, path).files)
     assert isinstance(unsafe, FileObject)
     with unsafe.open() as stream, pytest.raises(pickle.UnpicklingError):
         load_resume_state(stream)

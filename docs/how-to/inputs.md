@@ -13,9 +13,11 @@ to the training stage. The sections below explain each declaration.
 Give `input()` a name, repository-relative path, and data role:
 
 ```python
+from viper.roles import DataRole
+
 from viper.authoring import input
 
-dataset = input("dataset", path="examples/data/tiny.csv", data_role="training")
+dataset = input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN)
 ```
 
 In the [CPU tutorial](../tutorials/getting-started.md#3-declare-the-experiment),
@@ -23,14 +25,16 @@ use `dataset` in the training declaration before constructing `study`.
 The tutorial defines `fit`, `mse`, `load_json`, and `load_state`:
 
 ```python
+from viper.roles import DataRole
+
 from viper.authoring import stage
 from viper.metrics import min
 from viper.outputs import TrainOutputs, output
 
 training_outputs = TrainOutputs(
-    model=output(path="model.json", loader=load_json, data_role="training"),
+    model=output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
     resume_state=output(
-        path="resume_state.pt", loader=load_state, data_role="training"
+        path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
     ),
 )
 
@@ -66,6 +70,8 @@ The expected digest and size identify that committed file.
 and reads the retrieved CSV as UTF-8 text.
 
 ```python
+from viper.roles import DataRole
+
 from examples.workflow_functions import load_text
 from pydantic import HttpUrl
 from viper.outputs import StageOutputs, output
@@ -92,7 +98,7 @@ fetch_data = download(
         dataset=output(
             path="train.csv",
             loader=load_text,
-            data_role="training",
+            data_role=DataRole.TRAIN,
         )
     ),
     policy=HttpRetrievalPolicy(
@@ -163,8 +169,8 @@ are satisfied by the installed VIPER environment.
 `TrainOutputs` specifies required output names. Set each output’s `data_role`
 explicitly to preserve the restrictions inherited from input data. If a
 training stage consumes validation data, its outputs must retain at least the
-`validation` role. Declaring them as `training` would discard that restriction
-and is rejected. Training stages accept only `training` and `validation` inputs.
+`validation` role. Declaring them as `train` would discard that restriction
+and is rejected. Training stages accept only `train` and `validation` inputs.
 
 ## Use an artifact from a completed run
 
@@ -174,20 +180,22 @@ It stores the completed result in `data_run`. Inside that example's `main()`,
 the following calls select those outputs for the evaluation run:
 
 ```python
-from viper.artifacts import StageArtifactRef
+from viper.roles import DataRole
+
+from viper.artifact_values import StageArtifactRef
 from viper.authoring import run_artifact
 
 test_data = run_artifact(
     data_run.reference,
     StageArtifactRef(stage_id="build", artifact_name="test_data"),
     path="inputs/test.csv",
-    data_role="benchmark",
+    data_role=DataRole.BENCHMARK,
 )
 test_split = run_artifact(
     data_run.reference,
     StageArtifactRef(stage_id="build", artifact_name="test_split"),
     path="inputs/holdout.json",
-    data_role="benchmark",
+    data_role=DataRole.BENCHMARK,
 )
 ```
 
@@ -211,7 +219,7 @@ machine, use verified cloud publication and import the portable receipt to
 register the original inventory and its backing copies.
 
 The selected data role must agree with the stored artifact. Training accepts
-`training` and `validation` inputs. Evaluation test data uses `eval` or
+`train` and `validation` inputs. Evaluation test data uses `test` or
 `benchmark`. Output roles retain the restrictions imposed by their inputs;
 VIPER rejects relabeling benchmark data as training data.
 
