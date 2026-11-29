@@ -65,6 +65,12 @@ class WorkerResult(BaseModel):
     stderr: bytes
 
 
+def worker_python_path(existing: str | None) -> str:
+    """Prepend VIPER's package root, preserving an explicitly empty path."""
+    package_root = str(Path(__file__).resolve().parents[1])
+    return package_root if existing is None else f"{package_root}{os.pathsep}{existing}"
+
+
 def execute_worker(request: WorkerRequest) -> WorkerResult:
     """Run one command after validating its workspace."""
     request.working_directory.mkdir(parents=True, exist_ok=True)

@@ -15,8 +15,16 @@ from .._graph import enroll_plan_inputs, register_stage_artifacts
 from .._offload import PublicationSession
 from .._source import RunFetcher, resolve_git_file, run_git
 from .._verification.storage import read_attempt_reference
+from ..artifacts import artifact_members
 from ..catalog import Catalog, CatalogRunSource
-from ..evidence import VerificationError, VerificationPolicy, VerifiedRunResult
+from ..evidence import (
+    VerificationError,
+    VerificationPolicy,
+    VerifiedRunResult,
+    attempt_reuse_candidates,
+    build_stage_reuse_key,
+    catalog_reuse_candidates,
+)
 from ..experiments import ExperimentSpec
 from ..http import HttpRetrievalError, ResolvedHttpRetrieval
 from ..ids import InputName, StageId
@@ -45,13 +53,12 @@ from ..references import (
 from ..reuse import (
     ReuseInputIdentity,
     StageReuseCandidate,
-    attempt_reuse_candidates,
-    build_stage_reuse_key,
-    catalog_reuse_candidates,
 )
 from ..runs import (
     AttemptFailure,
     AttemptPurpose,
+    AttemptStatus,
+    ResolvedAttemptRef,
     RunAttempt,
     RunPlan,
     RunResult,
@@ -59,7 +66,6 @@ from ..runs import (
 from ..serialization import (
     load_stage_document,
     parse_yaml_bytes,
-    replace_synchronized,
     serialize_document,
     write_synchronized,
 )
@@ -90,9 +96,9 @@ from ._materialization import (
 )
 from ._metric import MetricExecutionError, run_after_stage_metrics
 from ._publication import (
-    persist_terminal_reference,
     publish_attempt_files,
     publish_invocation_receipt,
+    publish_terminal_result,
     write_attempt_document,
 )
 from ._recovery import reconcile_abandoned_attempts
@@ -344,7 +350,6 @@ def execute_attempt(
         workspace = allocation.workspace
         journal = allocation.journal
         attempt_started = datetime.now(UTC)
-        resolved_stage_refs: list[StageResultRef] = []
         invocation_refs: list[ResolvedStageInvocationRef] = []
         completed: dict[StageId, StageResultRef] = {}
         completed_results: dict[StageId, StageResult] = {}
@@ -353,6 +358,103 @@ def execute_attempt(
         metric_verification_paths: list[Path] = []
         log_files: dict[str, bytes] = {}
         active_stage_id: StageId | None = None
+
+        def record_completion(reference: StageResultRef, result: StageResult) -> None:
+            """Retain the canonical ordered stage occurrence and its loaded result."""
+            completed[reference.stage_id] = reference
+            completed_results[reference.stage_id] = result
+
+        def capture_logs(stage_id: StageId, stdout: bytes, stderr: bytes) -> None:
+            """Retain process logs before any subsequent fallible publication."""
+            log_root = f"{run_root}/attempts/{attempt_id}/logs"
+            log_files[f"{log_root}/{stage_id}.stdout.log"] = stdout
+            log_files[f"{log_root}/{stage_id}.stderr.log"] = stderr
+
+        def close_attempt(
+            status: AttemptStatus, failure: AttemptFailure | None = None
+        ) -> tuple[RunAttempt, ResolvedAttemptRef]:
+            """Publish all available evidence before writing the attempt record."""
+            journal_ref, measurements, metric_receipts, logs = publish_attempt_files(
+                root,
+                destination,
+                run_root,
+                attempt_id,
+                journal,
+                log_files,
+                measurement_paths,
+                metric_verification_paths,
+            )
+            attempt = RunAttempt(
+                attempt_id=attempt_id,
+                purpose=purpose,
+                status=status,
+                started_at=attempt_started,
+                completed_at=datetime.now(UTC),
+                resolved_stages=tuple(completed.values()),
+                invocations=tuple(invocation_refs),
+                journal=journal_ref,
+                measurement_files=measurements,
+                metric_verification_files=metric_receipts,
+                log_files=logs,
+                failure=failure,
+            )
+            return attempt, write_attempt_document(
+                root,
+                run_root,
+                attempt,
+                destination,
+                replace_existing=failure is not None,
+            )
+
+        def terminal_record(
+            attempt: RunAttempt, reference: ResolvedAttemptRef
+        ) -> RunResult:
+            """Build a normal run head without mutating the benchmark candidate."""
+            attempt_references = tuple(
+                write_attempt_document(root, run_root, value, destination)
+                for value in previous_attempts
+            ) + (reference,)
+            return RunResult(
+                spec=RunPlanRef(
+                    sha256=hashlib.sha256(run_raw).hexdigest(),
+                    bytes=len(run_raw),
+                    stored_at=plan_location,
+                ),
+                status=(
+                    "succeeded"
+                    if attempt.status == "succeeded"
+                    else "cancelled"
+                    if attempt.status == "cancelled"
+                    else "failed"
+                ),
+                attempts=attempt_references,
+                successful_attempt_id=attempt_id
+                if attempt.status == "succeeded"
+                else None,
+                completed_at=datetime.now(UTC),
+            )
+
+        def publish_terminal(
+            record: RunResult, attempt: RunAttempt, raw: bytes
+        ) -> RunExecutionResult:
+            """Persist the selected terminal bytes and return their exact reference."""
+            reference = publish_terminal_result(
+                root,
+                destination,
+                terminal_path,
+                workspace.terminal,
+                raw,
+                succeeded=attempt.status == "succeeded",
+                replace_existing=previous_run is not None,
+            )
+            return RunExecutionResult(
+                publication_path=publication.operation_path,
+                record=record,
+                reference=reference,
+                path=terminal_path,
+                journal_path=journal.path,
+                latest_attempt=attempt,
+            )
 
         def cancel_attempt(signum: int, frame: object) -> None:
             """Convert an interrupt request into a durable cancellation outcome."""
@@ -600,11 +702,7 @@ def execute_attempt(
                                 reused.resolved.artifacts,
                                 captured_inputs,
                             )
-                            resolved_stage_refs.append(resolved_stage_ref)
-                            completed[stage_reference.stage_id] = resolved_stage_ref
-                            completed_results[stage_reference.stage_id] = (
-                                reused.resolved
-                            )
+                            record_completion(resolved_stage_ref, reused.resolved)
                             active_stage_id = None
                             continue
                     reader_files = tuple(
@@ -629,13 +727,7 @@ def execute_attempt(
                             timeout_seconds=timeout_seconds,
                         )
                     except (StageExecutionError, StageProcessInterrupted) as exc:
-                        run_log_root = f"{run_root}/attempts/{attempt_id}/logs"
-                        log_files[
-                            f"{run_log_root}/{stage_reference.stage_id}.stdout.log"
-                        ] = exc.stdout
-                        log_files[
-                            f"{run_log_root}/{stage_reference.stage_id}.stderr.log"
-                        ] = exc.stderr
+                        capture_logs(stage_reference.stage_id, exc.stdout, exc.stderr)
                         if exc.invocation is not None:
                             invocation_path = (
                                 f"{run_root}/attempts/{attempt_id}/invocations/"
@@ -650,6 +742,9 @@ def execute_attempt(
                                 )
                             )
                         raise
+                    capture_logs(
+                        stage_reference.stage_id, process.stdout, process.stderr
+                    )
                     invocation_path = (
                         f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}"
                         f"/attempts/{attempt_id}/invocations/{stage_reference.stage_id}.yaml"
@@ -716,14 +811,7 @@ def execute_attempt(
                     process.publication_sources if process is not None else {}
                 )
                 for artifact in resolved_artifacts.values():
-                    artifact_references: tuple[SnapshotFileRef, ...]
-                    if artifact.kind == "file":
-                        artifact_references = (artifact.file,)
-                    else:
-                        artifact_references = tuple(
-                            member.file for member in artifact.members
-                        )
-                    for reference in artifact_references:
+                    for reference in artifact_members(artifact).values():
                         snapshot_paths[reference.path] = (
                             artifact_publication_sources.get(
                                 reference.path,
@@ -763,9 +851,7 @@ def execute_attempt(
                     snapshot=snapshot,
                     resolved_spec=snapshot_file(resolved_path, resolved_raw),
                 )
-                resolved_stage_refs.append(resolved_stage_ref)
-                completed[stage_reference.stage_id] = resolved_stage_ref
-                completed_results[stage_reference.stage_id] = resolved
+                record_completion(resolved_stage_ref, resolved)
                 if isinstance(resolved, ComputationResult):
                     assert isinstance(stage, ComputationApplication)
                     run_after_stage_metrics(
@@ -785,15 +871,6 @@ def execute_attempt(
                         targets=publication.targets,
                         reader_store=store.store,
                     )
-                if process is not None:
-                    log_files[
-                        f"{run_root}/attempts/{attempt_id}/logs/"
-                        f"{stage_reference.stage_id}.stdout.log"
-                    ] = process.stdout
-                    log_files[
-                        f"{run_root}/attempts/{attempt_id}/logs/"
-                        f"{stage_reference.stage_id}.stderr.log"
-                    ] = process.stderr
                 active_stage_id = None
 
             journal.append(
@@ -812,42 +889,7 @@ def execute_attempt(
                 "attempt succeeded",
                 recorded_at=datetime.now(UTC),
             )
-            (
-                journal_reference,
-                measurement_references,
-                metric_verification_references,
-                log_references,
-            ) = publish_attempt_files(
-                root,
-                destination,
-                run_root,
-                attempt_id,
-                journal,
-                log_files,
-                measurement_paths,
-                metric_verification_paths,
-            )
-            attempt_completed = datetime.now(UTC)
-            attempt = RunAttempt(
-                attempt_id=attempt_id,
-                purpose=purpose,
-                status="succeeded",
-                started_at=attempt_started,
-                completed_at=attempt_completed,
-                resolved_stages=tuple(resolved_stage_refs),
-                invocations=tuple(invocation_refs),
-                journal=journal_reference,
-                measurement_files=measurement_references,
-                metric_verification_files=metric_verification_references,
-                log_files=log_references,
-                failure=None,
-            )
-            attempt_reference = write_attempt_document(
-                root,
-                run_root,
-                attempt,
-                destination,
-            )
+            attempt, attempt_reference = close_attempt("succeeded")
             if purpose == "benchmark_confirmation":
                 return ConfirmationRunResult(
                     attempt=attempt,
@@ -857,57 +899,16 @@ def execute_attempt(
                     ),
                     journal_path=journal.path,
                 )
-            attempt_references = tuple(
-                write_attempt_document(
-                    root,
-                    run_root,
-                    value,
-                    destination,
-                )
-                for value in previous_attempts
-            ) + (attempt_reference,)
-            resolved_run = RunResult(
-                spec=RunPlanRef(
-                    sha256=hashlib.sha256(run_raw).hexdigest(),
-                    bytes=len(run_raw),
-                    stored_at=plan_location,
-                ),
-                status="succeeded",
-                attempts=attempt_references,
-                successful_attempt_id=attempt_id,
-                completed_at=datetime.now(UTC),
-            )
+            resolved_run = terminal_record(attempt, attempt_reference)
             terminal_raw = serialize_document(resolved_run)
             verified_run = verify_run_result(
                 resolved_run, policy=policy, fetcher=fetcher
             )
-            replace_synchronized(terminal_path, terminal_raw)
-            write_synchronized(workspace.terminal, terminal_raw)
-            terminal_reference = publish_resolved_files(
-                root,
-                destination,
-                {terminal_path.relative_to(root).as_posix(): terminal_raw},
-            )[terminal_path.relative_to(root).as_posix()]
-            run_reference = RunResultRef(
-                sha256=terminal_reference.sha256,
-                bytes=terminal_reference.bytes,
-                stored_at=terminal_reference.stored_at,
-            )
-            persist_terminal_reference(
-                terminal_path,
-                run_reference,
-                replace_existing=previous_run is not None,
-            )
-            _index_completed_run(root, run_reference, verified_run)
-            capture_completed_journal(root, run_reference, verified_run)
-            return RunExecutionResult(
-                publication_path=publication.operation_path,
-                record=resolved_run,
-                reference=run_reference,
-                path=terminal_path,
-                journal_path=journal.path,
-                latest_attempt=attempt,
-            )
+            result = publish_terminal(resolved_run, attempt, terminal_raw)
+            result._run_id = verified_run.plan.run.run_id
+            _index_completed_run(root, result.reference, verified_run)
+            capture_completed_journal(root, result.reference, verified_run)
+            return result
         except (Exception, KeyboardInterrupt) as exc:
             publication.note_result(False)
             failed_at = datetime.now(UTC)
@@ -946,47 +947,14 @@ def execute_attempt(
                 )
                 else "internal_error"
             )
-            (
-                journal_reference,
-                measurement_references,
-                metric_verification_references,
-                log_references,
-            ) = publish_attempt_files(
-                root,
-                destination,
-                run_root,
-                attempt_id,
-                journal,
-                log_files,
-                measurement_paths,
-                metric_verification_paths,
-            )
-            completed_at = datetime.now(UTC)
-            failed_attempt = RunAttempt(
-                attempt_id=attempt_id,
-                purpose=purpose,
-                status=status,
-                started_at=attempt_started,
-                completed_at=completed_at,
-                resolved_stages=tuple(resolved_stage_refs),
-                invocations=tuple(invocation_refs),
-                journal=journal_reference,
-                measurement_files=measurement_references,
-                metric_verification_files=metric_verification_references,
-                log_files=log_references,
-                failure=AttemptFailure(
+            failed_attempt, failed_attempt_reference = close_attempt(
+                status,
+                AttemptFailure(
                     code=code,
                     stage_id=active_stage_id,
                     message=str(exc) or type(exc).__name__,
                     occurred_at=failed_at,
                 ),
-            )
-            failed_attempt_reference = write_attempt_document(
-                root,
-                run_root,
-                failed_attempt,
-                destination,
-                replace_existing=True,
             )
             if purpose == "benchmark_confirmation":
                 failed_attempt_path = (
@@ -996,52 +964,9 @@ def execute_attempt(
                     f"benchmark confirmation attempt {attempt_id} failed; evidence "
                     f"written to {failed_attempt_path}"
                 ) from exc
-            attempt_references = tuple(
-                write_attempt_document(
-                    root,
-                    run_root,
-                    value,
-                    destination,
-                )
-                for value in previous_attempts
-            ) + (failed_attempt_reference,)
-            failed_run = RunResult(
-                spec=RunPlanRef(
-                    sha256=hashlib.sha256(run_raw).hexdigest(),
-                    bytes=len(run_raw),
-                    stored_at=plan_location,
-                ),
-                status="cancelled" if status == "cancelled" else "failed",
-                attempts=attempt_references,
-                successful_attempt_id=None,
-                completed_at=datetime.now(UTC),
-            )
-            terminal_raw = serialize_document(failed_run)
-            replace_synchronized(terminal_path, terminal_raw)
-            replace_synchronized(workspace.terminal, terminal_raw)
-            terminal_relative_path = terminal_path.relative_to(root).as_posix()
-            terminal_reference = publish_resolved_files(
-                root,
-                destination,
-                {terminal_relative_path: terminal_raw},
-            )[terminal_relative_path]
-            run_reference = RunResultRef(
-                sha256=terminal_reference.sha256,
-                bytes=terminal_reference.bytes,
-                stored_at=terminal_reference.stored_at,
-            )
-            persist_terminal_reference(
-                terminal_path,
-                run_reference,
-                replace_existing=previous_run is not None,
-            )
-            result = RunExecutionResult(
-                publication_path=publication.operation_path,
-                record=failed_run,
-                reference=run_reference,
-                path=terminal_path,
-                journal_path=journal.path,
-                latest_attempt=failed_attempt,
+            failed_run = terminal_record(failed_attempt, failed_attempt_reference)
+            result = publish_terminal(
+                failed_run, failed_attempt, serialize_document(failed_run)
             )
             raise RunError(
                 f"attempt {attempt_id} failed; evidence written to {terminal_path}",

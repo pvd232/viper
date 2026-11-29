@@ -13,6 +13,7 @@ from typing import Any, Literal, NoReturn
 import viper._subprocess as subprocess
 
 from .api import (
+    OPERATIONS,
     APIModel,
     OperationName,
     SuccessModel,
@@ -569,6 +570,18 @@ def build_parser() -> ArgumentParser:
     return parser
 
 
+_CLI_COMMAND_OVERRIDES: dict[OperationName, str] = {
+    "validate_run_spec": "validate-run",
+    "get_schema": "schema",
+    "get_capabilities": "capabilities",
+    "init_workspace": "init",
+}
+CLI_OPERATION_REGISTRY = {
+    _CLI_COMMAND_OVERRIDES.get(operation, operation.replace("_", "-")): operation
+    for operation in OPERATIONS
+}
+
+
 def _operation_and_payload(
     arguments: argparse.Namespace,
 ) -> tuple[OperationName, dict[str, Any]]:
@@ -587,58 +600,7 @@ def _operation_and_payload(
             command = "publish-run-journal"
         else:
             command = values.pop("kind").replace("_", "-")
-    mapping: dict[str, OperationName] = {
-        "validate-stage": "validate_stage",
-        "validate-resolved-stage": "validate_resolved_stage",
-        "validate-run": "validate_run_spec",
-        "freeze-run": "freeze_run",
-        "preflight": "preflight",
-        "execute-stage": "execute_stage",
-        "run": "run",
-        "run-many": "run_many",
-        "catalog-refresh": "catalog_refresh",
-        "search-runs": "search_runs",
-        "search-artifacts": "search_artifacts",
-        "search-measurements": "search_measurements",
-        "search-benchmarks": "search_benchmarks",
-        "knowledge-refresh": "knowledge_refresh",
-        "publish-run-journal": "publish_run_journal",
-        "search-primitives": "search_primitives",
-        "search-assignments": "search_assignments",
-        "search-modulations": "search_modulations",
-        "search-effects": "search_effects",
-        "search-impacts": "search_impacts",
-        "search-diagnostics": "search_diagnostics",
-        "search-assertions": "search_assertions",
-        "search-retrieval-judgments": "search_retrieval_judgments",
-        "search-similar": "search_similar",
-        "publish-ontology": "publish_ontology",
-        "publish-assignment": "publish_assignment",
-        "publish-modulation": "publish_modulation",
-        "publish-effect": "publish_effect",
-        "publish-impact-policy": "publish_impact_policy",
-        "publish-impact": "publish_impact",
-        "publish-diagnostic": "publish_diagnostic",
-        "publish-assertion": "publish_assertion",
-        "publish-vector": "publish_vector",
-        "publish-retrieval-judgment": "publish_retrieval_judgment",
-        "retry": "retry",
-        "execute-benchmark": "execute_benchmark",
-        "export-run": "export_run",
-        "env-doctor": "env_doctor",
-        "restore": "restore",
-        "plan-diff": "plan_diff",
-        "lineage": "lineage",
-        "status": "status",
-        "compare-runs": "compare_runs",
-        "verify-run": "verify_run",
-        "verify-benchmark": "verify_benchmark",
-        "verify-pointer": "verify_pointer",
-        "schema": "get_schema",
-        "capabilities": "get_capabilities",
-        "init": "init_workspace",
-    }
-    operation = mapping[command]
+    operation = CLI_OPERATION_REGISTRY[command]
     if operation == "restore":
         reference = values.pop("run_reference")
         values["run_reference"] = (

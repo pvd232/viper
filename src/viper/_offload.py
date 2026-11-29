@@ -68,6 +68,9 @@ class _Location(ProtocolModel):
     location: LocalSource
 
 
+Location = _Location
+
+
 class Operation(ProtocolModel):
     """Persist one workflow's collection boundary and publication outcome."""
 
@@ -78,7 +81,7 @@ class Operation(ProtocolModel):
     closed: bool = False
     science_succeeded: bool = True
     used: tuple[ResolvedFileRef, ...] = ()
-    locations: tuple[_Location, ...] = ()
+    locations: tuple[Location, ...] = ()
     jobs: tuple[SHA256, ...] = ()
     publication_complete: bool = False
     final_receipts: tuple[SnapshotCopy, ...] = ()
@@ -229,7 +232,7 @@ class PublicationSession:
         self.before_close: Callable[[], None] | None = None
         self._readers: dict[tuple[Path, str], WorkflowReaders] = {}
         self._used: dict[str, ResolvedFileRef] = {}
-        self._locations: dict[str, _Location] = {}
+        self._locations: dict[str, Location] = {}
         self.enrolled_runs: dict[RunResultRef, tuple[StageResultSnapshotRef, ...]] = {}
         try:
             write_synchronized(
@@ -278,7 +281,7 @@ class PublicationSession:
             bytes=reference.bytes,
             stored_at=reference.stored_at,
         )
-        selection = _Location(reference=base, location=location)
+        selection = Location(reference=base, location=location)
         self._locations[document_digest(selection)] = selection
 
     def admit(
@@ -336,12 +339,7 @@ class PublicationSession:
         except ValueError:
             return
         status = path.stat()
-        observed = (
-            status.st_dev,
-            status.st_ino,
-            status.st_mtime_ns,
-            status.st_ctime_ns,
-        )
+        observed = LocalSource.observation(status)
         location = StorageRegistry(root, store).binding(reference, relative)
         with self._mutex:
             if (
@@ -489,15 +487,9 @@ def _status(path: Path) -> dict[str, Any]:
         load_job(path.parent / "jobs" / f"{key}.json") for key in operation.jobs
     )
     errors = [job.error for job in jobs if job.status == "failed"]
-    if operation.final_attempts >= 3 and not operation.publication_complete:
+    if operation.final_attempts >= 3:
         errors.append(operation.error)
-    status = (
-        "complete"
-        if operation.publication_complete
-        else "failed"
-        if errors
-        else "pending"
-    )
+    status = "failed" if errors else "pending"
     return {
         "operation_path": path,
         "status": status,
@@ -694,7 +686,7 @@ def _validate_receipt_members(receipt: PublicationReceipt) -> None:
             raise PublicationError("receipt is missing a used snapshot member")
 
 
-def read_publication_receipt(path: Path) -> dict[str, Any]:
+def read_publication_receipt(path: Path) -> PublicationReceipt:
     """Validate the immutable local receipt and every final cloud proof."""
     path = path.absolute()
     operation = load_operation(path)
@@ -755,7 +747,7 @@ def read_publication_receipt(path: Path) -> dict[str, Any]:
             raise PublicationError("final proof was published to another target")
     if remaining:
         raise PublicationError("final receipt publication is missing a target")
-    return receipt.model_dump(mode="json")
+    return receipt
 
 
 def retry_publication(path: Path) -> None:

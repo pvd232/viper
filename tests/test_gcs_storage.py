@@ -204,6 +204,9 @@ class _RangeResponse:
         assert chunk_size == 1024 * 1024
         return [self.raw]
 
+    def close(self) -> None:
+        """Release the response stream."""
+
 
 class _FlakyRangeSession:
     """Fail the first range request and succeed on retry."""
@@ -719,6 +722,68 @@ def test_sliced_range_fetch_retries_transient_read_failure(
     ]
     assert len(retry_events) == 1
     assert retry_events[0].bytes == len(b"bounded")
+
+
+@pytest.mark.parametrize("bad_status", (False, True))
+def test_failed_stream_closes_response_before_retry(
+    tmp_path: Path, bad_status: bool
+) -> None:
+    """Release an HTTP response on both status failure and interrupted streaming."""
+
+    class Response(_RangeResponse):
+        """Expose failure and close observations for one range response."""
+
+        def __init__(self, *, fail: bool) -> None:
+            """Configure the selected failure mode."""
+            super().__init__(b"bounded")
+            self.fail = fail
+            self.closed = False
+            if fail and bad_status:
+                self.status_code = 500
+
+        def iter_content(self, *, chunk_size: int) -> list[bytes]:
+            """Simulate a transport interruption or return the payload."""
+            if self.fail:
+                raise RequestException("interrupted stream")
+            return super().iter_content(chunk_size=chunk_size)
+
+        def close(self) -> None:
+            """Record explicit stream closure."""
+            self.closed = True
+
+    first, second = Response(fail=True), Response(fail=False)
+    responses = iter((first, second))
+
+    class Session:
+        """Check that retry happens only after the preceding response closes."""
+
+        def request(self, *_args: object, **_kwargs: object) -> Response:
+            """Return the next response after the previous one closes."""
+            response = next(responses)
+            if response is second:
+                assert first.closed
+            return response
+
+    fake = _Client()
+    fake._http = Session()  # type: ignore[attr-defined]
+    client = GcsProvider(tmp_path, "mantra-fixture", client=cast(Any, fake))
+    destination = tmp_path / "range.bin"
+    destination.write_bytes(b"\0" * 7)
+    kwargs = dict(
+        key="range",
+        start=0,
+        stop=7,
+        destination=destination,
+        progress=lambda size: None,
+    )
+    if bad_status:
+        with pytest.raises(ViperCloudError, match="expected HTTP 206"):
+            client._download_range_to_path(**kwargs)
+        assert first.closed and not second.closed
+    else:
+        assert client._download_range_to_path(**kwargs) == 7
+        assert first.closed and second.closed
+        assert destination.read_bytes() == b"bounded"
 
 
 def test_large_restore_rejects_bad_sliced_bytes(

@@ -82,3 +82,7 @@ review and full gate results remain to be recorded.
 ## Expanded release boundary
 
 Owner-approved PB-11–14 now precede final acceptance of PB-10. Prior focused and full gate observations retain their original scope. Do not publish a separate pre-object candidate. Recheck the integrated runtime reduction, scientific parity, complete gates, review and consumer migration.
+
+## Final parsimony wave and support boundary
+
+Five MAO implementation packages were integrated against 96d9697. Their original reports and candidate hashes are retained in the local audit packet. The first integrated fast gate reported 901 passing tests, 4 skips and three failures; seven targeted tests passed after fixing the import placement, catalog diagnostic and vocabulary violations. The integrated correctness selection passed 25 tests. The owner approved exact logical metric dependency binding with transparent verified-copy resolution; four targeted regression tests passed. The owner subsequently approved retiring unregistered inventory adoption, the five shadow reuse typing protocols and redundant computation draft subclasses. Keep registered original and verified-copy recovery, one public stage() authoring constructor, distinct frozen applications, and independent proof boundaries. Final integrated validation and measured acceptance remain pending.

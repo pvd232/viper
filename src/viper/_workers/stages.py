@@ -21,7 +21,6 @@ from ..artifacts import ArtifactObject
 from ..config import MetricConfig
 from ..execution._stage import StageWorkerContext, StageWorkerResult
 from ..experiments import ExperimentSpec
-from ..inputs import ExternalInputRef, FutureInputRef, StoredInputRef
 from ..metrics import (
     MeasurementSink,
     MetricContext,
@@ -39,7 +38,6 @@ from ..runtime import (
     observe_python_env,
 )
 from ..serialization import (
-    document_digest,
     load_stage_spec,
     parse_yaml_bytes,
     semantic_document_digest,
@@ -54,7 +52,7 @@ from ..stages import (
     stage_definition,
 )
 from ..storage import LocalArtifactStore
-from ..workspace import captured_input_path, stored_input_path
+from ..workspace import stage_context_binding
 from .file_access import StageFileAccessObserver
 from .objects import LiveOutputObjects, local_object, reference_object
 
@@ -140,11 +138,9 @@ def _planned_stage_context(
     run: RunPlan,
     stage_id: str,
     attempt_id: int,
-) -> tuple[ComputationApplication, dict[str, str]]:
+) -> tuple[ComputationApplication, StageContextBinding]:
     """Load the selected stage and derive its plan-owned logical input paths."""
     loaded: dict[str, StageApplication] = {}
-    selected: ComputationApplication | None = None
-    expected_inputs: dict[str, str] = {}
     for reference in run.stages:
         path = root / reference.spec
         raw = path.read_bytes()
@@ -156,38 +152,11 @@ def _planned_stage_context(
         if reference.stage_id == stage_id:
             if not isinstance(candidate, ComputationApplication):
                 raise ValueError("startup.plan: selected stage is not parameterized")
-            selected = candidate
-            for name, input_reference in candidate.inputs.items():
-                if isinstance(input_reference, StoredInputRef):
-                    expected_inputs[name] = str(
-                        stored_input_path(
-                            run_id=run.run_id,
-                            attempt_id=attempt_id,
-                            stage_id=reference.stage_id,
-                            input_name=name,
-                            declared_path=input_reference.path,
-                        )
-                    )
-                elif isinstance(input_reference, ExternalInputRef):
-                    expected_inputs[name] = str(
-                        captured_input_path(
-                            run_id=run.run_id,
-                            attempt_id=attempt_id,
-                            stage_id=reference.stage_id,
-                            input_name=name,
-                            source_path=input_reference.source.path,
-                        )
-                    )
-                elif isinstance(input_reference, FutureInputRef):
-                    producer = loaded[input_reference.producer_stage_id]
-                    expected_inputs[name] = str(
-                        producer.outputs[input_reference.name].path
-                    )
-            break
+            return candidate, stage_context_binding(
+                run, attempt_id, stage_id, candidate, loaded
+            )
         loaded[reference.stage_id] = candidate
-    if selected is None:
-        raise ValueError("startup.plan: context stage ID is absent from RunPlan")
-    return selected, expected_inputs
+    raise ValueError("startup.plan: context stage ID is absent from RunPlan")
 
 
 def _stage_metric_handles(
@@ -273,11 +242,34 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("stage worker requires a parameterized stage")
     readers = WorkflowReaders(PayloadLocks(root, worker_context.reader_store))
     fetcher: RunFetcher | None = None
+
+    def finish(error: str | None) -> int:
+        """Write actual child evidence before releasing its input readers."""
+        _write_result(
+            worker_context.result_path,
+            StageWorkerResult(
+                execution_context=execution_context,
+                python_env=python_env,
+                startup=startup,
+                invocation=StageInvocationReceipt(
+                    implementation=stage.implementation,
+                    context=binding,
+                    context_digest=semantic_document_digest(binding),
+                    started_at=started_at,
+                    completed_at=datetime.now(UTC),
+                    outcome="succeeded" if error is None else "failed",
+                    file_access=file_access,
+                ),
+                error=error,
+            ),
+        )
+        return int(error is not None)
+
     try:
         for identity in worker_context.input_identities:
             for reference in identity.files:
                 readers.hold(reference)
-        planned_stage, expected_inputs = _planned_stage_context(
+        planned_stage, expected_binding = _planned_stage_context(
             root,
             run,
             binding.stage_id,
@@ -299,18 +291,15 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("startup.plan: selected stage path differs")
         if binding.run_id != run.run_id:
             raise ValueError("startup.plan: context run ID differs from RunPlan")
-        if binding.config_type != stage.config_type:
+        if binding.config_type != expected_binding.config_type:
             raise ValueError("startup.context: config type differs")
-        if binding.config_digest != document_digest(stage.config):
+        if binding.config_digest != expected_binding.config_digest:
             raise ValueError("startup.context: config digest differs")
-        if binding.inputs != expected_inputs:
+        if binding.inputs != expected_binding.inputs:
             raise ValueError("startup.context: input paths differ")
-        expected_outputs = {
-            name: str(output.path) for name, output in stage.outputs.items()
-        }
-        if binding.outputs != expected_outputs:
+        if binding.outputs != expected_binding.outputs:
             raise ValueError("startup.context: output paths differ")
-        if binding.metric_ids != stage.metric_ids:
+        if binding.metric_ids != expected_binding.metric_ids:
             raise ValueError("startup.context: metric IDs differ")
 
         effective_environment = stage.env or run.env
@@ -440,53 +429,13 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 function(context)
     except Exception as exc:
-        completed_at = datetime.now(UTC)
-        invocation = StageInvocationReceipt(
-            implementation=stage.implementation,
-            context=binding,
-            context_digest=semantic_document_digest(binding),
-            started_at=started_at,
-            completed_at=completed_at,
-            outcome="failed",
-            file_access=file_access,
-        )
-        _write_result(
-            worker_context.result_path,
-            StageWorkerResult(
-                execution_context=execution_context,
-                python_env=python_env,
-                startup=startup,
-                invocation=invocation,
-                error=f"{type(exc).__name__}: {exc}",
-            ),
-        )
-        return 1
-
+        return finish(f"{type(exc).__name__}: {exc}")
     else:
-        completed_at = datetime.now(UTC)
-        invocation = StageInvocationReceipt(
-            implementation=stage.implementation,
-            context=binding,
-            context_digest=semantic_document_digest(binding),
-            started_at=started_at,
-            completed_at=completed_at,
-            outcome="succeeded",
-            file_access=file_access,
-        )
         assert initialization is not None
         assert startup is not None
         assert execution_context is not None
         assert python_env is not None
-        _write_result(
-            worker_context.result_path,
-            StageWorkerResult(
-                execution_context=execution_context,
-                python_env=python_env,
-                startup=startup,
-                invocation=invocation,
-            ),
-        )
-        return 0
+        return finish(None)
     finally:
         if fetcher is not None:
             fetcher.close()

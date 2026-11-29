@@ -14,8 +14,10 @@ import viper.artifacts as artifacts
 import viper.execution._metric as metric_execution
 import viper.metrics as metrics
 import viper.references as references
+from tests.test_offload_recovery import _copy, _services
 from tests.test_verification_acceptance import (
     POLICY,
+    DocumentStore,
     build_complete_fixture,
     fetch_attempt,
     replace_run_attempts,
@@ -24,6 +26,7 @@ from tests.test_verification_acceptance import (
 )
 from viper import config
 from viper.evidence import VerificationError
+from viper.execution._promotion import _ImportedReader
 from viper.metrics import (
     MeasurementSink,
     MetricContext,
@@ -33,6 +36,7 @@ from viper.metrics import (
 )
 from viper.reuse import input_identity
 from viper.stages import ComputationResult
+from viper.storage import LocalArtifactStore, import_publication_copies
 from viper.verification import verify_run_result
 
 
@@ -73,6 +77,160 @@ def test_metric_receipt_rejects_a_different_recomputed_value() -> None:
 
     with pytest.raises(VerificationError, match="does not match its measurement"):
         verify_run_result(invalid_run, policy=POLICY, fetcher=store.fetch)
+
+
+def test_metric_receipt_rejects_wrong_frozen_config_type() -> None:
+    """Reject two matching worker bindings that disagree with the frozen metric."""
+    resolved_run, store, _ = build_complete_fixture()
+    attempt = fetch_attempt(store, resolved_run.attempts[0])
+    reference = attempt.metric_verification_files[0]
+    receipt = MetricVerificationReceipt.model_validate(
+        yaml.safe_load(store.fetch(reference.stored_at))
+    )
+    changed_type = receipt.production.config_type.model_copy(
+        update={"sha256": "9" * 64}
+    )
+    tampered = receipt.model_copy(
+        update={
+            "production": receipt.production.model_copy(
+                update={"config_type": changed_type}
+            ),
+            "recomputation": receipt.recomputation.model_copy(
+                update={"config_type": changed_type}
+            ),
+        }
+    )
+    raw = yaml_bytes(tampered)
+    store.put(reference.stored_at, raw)
+    invalid_attempt = attempt.model_copy(
+        update={
+            "metric_verification_files": (
+                reference.model_copy(update={"sha256": sha256(raw), "bytes": len(raw)}),
+            ),
+        }
+    )
+    invalid_run = replace_run_attempts(store, resolved_run, (invalid_attempt,))
+    with pytest.raises(VerificationError, match="production config type differs"):
+        verify_run_result(invalid_run, policy=POLICY, fetcher=store.fetch)
+
+
+@pytest.mark.parametrize("path", ["unrelated/metric-input.bin", None])
+def test_metric_receipt_rejects_same_byte_occurrence(path: str | None) -> None:
+    """Reject unrelated occurrences even when the immutable payload bytes agree."""
+    resolved_run, store, _ = build_complete_fixture()
+    attempt = fetch_attempt(store, resolved_run.attempts[0])
+    reference = attempt.metric_verification_files[0]
+    receipt = MetricVerificationReceipt.model_validate(
+        yaml.safe_load(store.fetch(reference.stored_at))
+    )
+    dependency = receipt.production.dependencies[0]
+    original = dependency.files[0]
+    assert isinstance(original.stored_at, references.HuggingFaceFileRef)
+    copied_location = original.stored_at.model_copy(
+        update={"commit": "0" * 40, "path": path or original.stored_at.path}
+    )
+    copied_bytes = store.fetch(original.stored_at)
+    store.put(copied_location, copied_bytes)
+    copied = original.model_copy(update={"stored_at": copied_location})
+    dependencies = (
+        dependency.model_copy(update={"files": (copied, *dependency.files[1:])}),
+        *receipt.production.dependencies[1:],
+    )
+    changed = receipt.model_copy(
+        update={
+            "production": receipt.production.model_copy(
+                update={"dependencies": dependencies}
+            ),
+            "recomputation": receipt.recomputation.model_copy(
+                update={"dependencies": dependencies}
+            ),
+        }
+    )
+    raw = yaml_bytes(changed)
+    store.put(reference.stored_at, raw)
+    changed_attempt = attempt.model_copy(
+        update={
+            "metric_verification_files": (
+                reference.model_copy(update={"sha256": sha256(raw), "bytes": len(raw)}),
+            )
+        }
+    )
+    changed_run = replace_run_attempts(store, resolved_run, (changed_attempt,))
+    with pytest.raises(VerificationError, match="dependency references differ"):
+        verify_run_result(changed_run, policy=POLICY, fetcher=store.fetch)
+
+
+def test_metric_receipt_uses_verified_backing_without_rebinding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify a metric from an imported snapshot with its original receipt intact."""
+    resolved_run, documents, _ = build_complete_fixture()
+    attempt = fetch_attempt(documents, resolved_run.attempts[0])
+    reference = attempt.metric_verification_files[0]
+    receipt_raw = documents.fetch(reference.stored_at)
+    receipt = MetricVerificationReceipt.model_validate(yaml.safe_load(receipt_raw))
+    original = receipt.production.dependencies[0].files[0]
+    location = original.stored_at
+    assert isinstance(location, references.HuggingFaceFileRef)
+    snapshot = references.HuggingFaceStageResultSnapshotRef(
+        repository=location.repository,
+        repo_type=location.repo_type,
+        commit=location.commit,
+    )
+    members = {
+        path: documents.fetch(location.model_copy(update={"path": path}))
+        for path in documents.list_snapshot_files(snapshot)
+    }
+    copy, cloud = _copy(tmp_path, members)
+    copy = copy.model_copy(update={"source": snapshot})
+    _services(monkeypatch, cloud)
+    import_publication_copies(tmp_path, (copy,))
+    local = LocalArtifactStore(tmp_path)
+    reader = _ImportedReader(local)
+
+    class BackedDocuments(DocumentStore):
+        """Use the actual imported reader for the now-unavailable snapshot."""
+
+        def fetch(self, location: references.StorageModel) -> bytes:
+            """Read the original coordinate through verified backing storage."""
+            if (
+                isinstance(location, references.HuggingFaceFileRef)
+                and location.repository == snapshot.repository
+                and location.repo_type == snapshot.repo_type
+                and location.commit == snapshot.commit
+            ):
+                return reader(location)
+            return super().fetch(location)
+
+        def list_snapshot_files(
+            self,
+            snapshot: references.HuggingFaceStageResultSnapshotRef
+            | references.LocalStageResultSnapshotRef,
+        ) -> tuple[str, ...]:
+            """Keep the original membership after removing its simulated backend."""
+            if snapshot == copy.source:
+                return reader.list_snapshot_files(snapshot)
+            return super().list_snapshot_files(snapshot)
+
+    restored = BackedDocuments()
+    restored.documents = dict(documents.documents)
+    for path in members:
+        del restored.documents[
+            documents.key(location.model_copy(update={"path": path}))
+        ]
+    downloads = cloud.downloads
+    verified = verify_run_result(resolved_run, policy=POLICY, fetcher=restored.fetch)
+    assert verified.result == resolved_run
+    assert restored.fetch(reference.stored_at) == receipt_raw
+    assert cloud.downloads == downloads
+    # A fresh audit cannot accept changed backing bytes under the original identity.
+    payload = local.resolve(original)
+    raw = payload.read_bytes()
+    assert raw
+    payload.chmod(0o600)
+    payload.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+    with pytest.raises(VerificationError):
+        verify_run_result(resolved_run, policy=POLICY, fetcher=restored.fetch)
 
 
 def test_metric_receipt_rejects_worker_ownership_tampering() -> None:

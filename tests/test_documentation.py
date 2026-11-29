@@ -19,7 +19,7 @@ from tests._documentation import (
     python_blocks,
 )
 from viper.api import OPERATIONS, REQUEST_REGISTRY, OperationName
-from viper.cli import build_parser
+from viper.cli import CLI_OPERATION_REGISTRY, build_parser
 from viper.mcp import prompt_registry
 
 PROTOCOL = ROOT / "docs/reference/protocol.md"
@@ -193,23 +193,9 @@ def test_api_operation_table_matches_python_and_cli_surfaces() -> None:
     )
     documented = dict(rows)
 
-    cli_tree = ast.parse((ROOT / "src/viper/cli.py").read_text())
-    cli_mapping: dict[str, str] | None = None
-    for node in ast.walk(cli_tree):
-        if not isinstance(node, ast.AnnAssign):
-            continue
-        if not isinstance(node.target, ast.Name) or node.target.id != "mapping":
-            continue
-        if isinstance(node.value, ast.Dict):
-            cli_mapping = {
-                ast.literal_eval(key): ast.literal_eval(value)
-                for key, value in zip(node.value.keys, node.value.values, strict=True)
-                if key is not None
-            }
-            break
-
-    assert cli_mapping is not None
-    expected = {operation: command for command, operation in cli_mapping.items()}
+    expected = {
+        operation: command for command, operation in CLI_OPERATION_REGISTRY.items()
+    }
     for operation in expected:
         if operation == "env_doctor":
             expected[operation] = "env doctor"

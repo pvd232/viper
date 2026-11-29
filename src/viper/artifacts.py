@@ -104,7 +104,7 @@ ResolvedArtifact = Annotated[
 def artifact_members(
     artifact: ResolvedArtifact,
 ) -> dict[RelPath | None, SnapshotFileRef]:
-    """Project the unnamed blob or exact relative members of an artifact."""
+    """Derive the unnamed blob or exact relative members of an artifact."""
     if artifact.kind == "file":
         return {None: artifact.file}
     return {member.relative_path: member.file for member in artifact.members}

@@ -138,19 +138,16 @@ def serialize_document(document: BaseModel) -> bytes:
 
 def document_digest(document: BaseModel) -> str:
     """Hash one model through a key-order-independent canonical JSON mapping."""
-    value = document.model_dump(mode="json")
-    raw = json.dumps(
-        value,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
+    return _mapping_digest(document.model_dump(mode="json"))
 
 
 def semantic_document_digest(document: BaseModel) -> str:
     """Hash present semantic fields while ignoring absent optional extensions."""
-    value = document.model_dump(mode="json", exclude_none=True)
+    return _mapping_digest(document.model_dump(mode="json", exclude_none=True))
+
+
+def _mapping_digest(value: dict[str, Any]) -> str:
+    """Render a canonical JSON mapping and hash its UTF-8 bytes."""
     raw = json.dumps(
         value,
         ensure_ascii=False,
@@ -177,6 +174,11 @@ def load_stage_spec(path: str | Path) -> StageApplicationUnion:
     return load_stage_document(_load_yaml(Path(path)))
 
 
+def load_stage_result_document(value: object) -> StageResultUnion:
+    """Validate one stage result mapping without loading its application."""
+    return _RESULT_ADAPTER.validate_python(value)
+
+
 def load_resolved_stage(path: str | Path) -> StageResultUnion:
     """Validate a stage result without loading its referenced application."""
-    return _RESULT_ADAPTER.validate_python(_load_yaml(Path(path)))
+    return load_stage_result_document(_load_yaml(Path(path)))

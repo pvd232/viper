@@ -13,6 +13,7 @@ from ._cloud import (
     GcsRepository,
     HuggingFaceRepository,
     PublicationSource,
+    RevisionManifest,
     SnapshotCopy,
     SnapshotInventory,
     ViperCloudDestination,
@@ -212,11 +213,7 @@ class ViperCloud:
         """Publish related files and return exact references by canonical path."""
         snapshot, files = self.publish(destination, sources)
         return {
-            identity.path: ResolvedFileRef(
-                sha256=identity.sha256,
-                bytes=identity.bytes,
-                stored_at=self.provider.file_ref(snapshot, identity.path),
-            )
+            identity.path: resolve_snapshot_file_ref(snapshot, identity)
             for identity in files
         }
 
@@ -300,6 +297,14 @@ class ViperCloud:
             ),
         )
 
+    def manifest_matches(
+        self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
+    ) -> bool:
+        """Compare provider metadata without claiming payload verification."""
+        if isinstance(self.provider, HuggingFaceProvider):
+            return self.provider.read_manifest(snapshot) == expected
+        return self.list_files(snapshot) == expected.files
+
     def verify_copy(self, value: object) -> SnapshotCopy:
         """Validate an exact snapshot copy and independently verify its cloud bytes."""
         copy = validate_snapshot_copy(SnapshotCopy.model_validate(value))
@@ -308,11 +313,13 @@ class ViperCloud:
         snapshot = copy.published
         if self._repository_for(snapshot) != self.repository:
             raise ViperCloudError("snapshot copy belongs to another repository")
-        if isinstance(self.provider, HuggingFaceProvider):
-            if self.provider.read_manifest(snapshot) != copy.expected:
-                raise ViperCloudError("snapshot copy manifest differs")
-        elif self.list_files(snapshot) != copy.expected.files:
-            raise ViperCloudError("snapshot copy file inventory differs")
+        if not self.manifest_matches(snapshot, copy.expected):
+            detail = (
+                "manifest"
+                if isinstance(self.provider, HuggingFaceProvider)
+                else "file inventory"
+            )
+            raise ViperCloudError(f"snapshot copy {detail} differs")
         for member in copy.expected.files:
             self.verify_file(resolve_snapshot_file_ref(snapshot, member))
         return copy

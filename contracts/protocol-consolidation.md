@@ -104,6 +104,9 @@ acceptance. The remaining interfaces and observing tests are planned.
 - A file value is its verified byte identity; a bundle is its named relative
   members and their verified content. Exact producer and storage references
   remain independent evidence. A URI is optional syntax, not a new identity.
+  Independent metric receipts retain the exact original dependency references.
+  The existing resolver locates verified backing copies automatically; the
+  user does not manage physical coordinates, copy proofs or verification flags.
 - Scientific readers receive objects, not filesystem paths. A single-file name
   and arbitrary materialization directory stop contributing to reuse identity
   only after the stage and metric interface migration. This refines the logical
@@ -125,6 +128,10 @@ trusted path-dependent loaders remain internal/explicitly bounded mechanisms.
 Retire obsolete identity formats only when the replacement is implemented.
 Final validation covers the integrated revision; previous validation remains
 regression evidence for its own scope.
+
+## Final pre-release cleanup
+
+The owner approved retirement of automatic unregistered local inventory adoption, five shadow reuse typing protocols, and redundant computation draft subclasses. Publication and verified import establish registered inventories; historical resident directories are not an inventory authority. Concrete reuse-key and candidate builders use the existing evidence module, avoiding circular imports. The stage() constructor still selects its kind from the decorated callable; one computation draft preserves kind-specific config and objective/split constraints, and the canonical decoder produces the existing distinct frozen applications. Download declarations remain separate. These changes do not require users to manage provenance or copy identities.
 
 ## Completion
 

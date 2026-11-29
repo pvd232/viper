@@ -4,20 +4,27 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-import os
 import re
 import secrets
 import string
-import tempfile
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
-from typing import Annotated, Any, Literal, Never, TypeVar, cast, overload
+from typing import Annotated, Any, Literal, Never, TypeVar, overload
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    TypeAdapter,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from . import keys
 from ._graph import enroll_run
@@ -32,17 +39,13 @@ from .benchmark import (
     RunArtifactDraft,
 )
 from .config import (
-    BuildConfig,
     Config,
     ConfigTypeRef,
-    DiagnosticConfig,
-    EmbedConfig,
-    EvalConfig,
     HttpConfig,
     MetricConfig,
-    TrainConfig,
     config_definition_sha256,
     config_schema_sha256,
+    stage_config_type,
     type_ref,
 )
 from .experiments import (
@@ -87,9 +90,16 @@ from .metrics import (
     MetricSpec,
     metric_definition,
 )
-from .outputs import OutputDraft, OutputSpec, StageOutputs, run_output_path
+from .outputs import (
+    OutputDraft,
+    OutputSpec,
+    StageOutputs,
+    run_output_path,
+    specialize_outputs,
+)
 from .references import (
     CallableRef,
+    FileIdentity,
     GitSource,
     LocalFileRef,
     ResolvedArtifactPointerRef,
@@ -110,18 +120,19 @@ from .runtime import (
     ReproducibilitySpec,
     resolve_execution_policy,
 )
-from .serialization import parse_yaml_bytes, serialize_document
+from .serialization import (
+    load_stage_document,
+    parse_yaml_bytes,
+    serialize_document,
+    write_synchronized,
+)
 from .stages import (
-    BuildApplication,
-    DiagnosticApplication,
     DownloadApplication,
-    EmbedApplication,
     EvalApplication,
     StageApplicationUnion,
     StageContext,
     StageFileAccessMode,
     StageImplementationRef,
-    TrainApplication,
     stage_definition,
 )
 from .storage import (
@@ -140,6 +151,55 @@ HTTP_URL_ADAPTER = TypeAdapter(HttpUrl)
 UrlValue = str | int | float | bool
 
 
+def _python_source(value: Any, missing: str) -> Path:
+    """Resolve the source file of a workspace Python definition."""
+    source = inspect.getsourcefile(value)
+    if source is None:
+        raise ValueError(missing)
+    return Path(source).resolve()
+
+
+def _callable_reference(
+    root: Path, value: Any, path: Path, *, outside: str | None = None
+) -> CallableRef:
+    """Freeze a callable's exact workspace source identity."""
+    if outside is not None and not path.is_relative_to(root):
+        raise ValueError(outside)
+    relative = path.relative_to(root).as_posix()
+    identity = FileIdentity.from_bytes(path.read_bytes())
+    return CallableRef(
+        path=relative,
+        symbol=value.__name__,
+        sha256=identity.sha256,
+        bytes=identity.bytes,
+    )
+
+
+def _config_reference(
+    root: Path,
+    config_type: type[Config],
+    path: Path,
+    domain: Literal["HTTP", "stage", "metric"],
+) -> ConfigTypeRef:
+    """Freeze a config identity, with fingerprints for workspace stages only."""
+    if domain != "HTTP" and config_type.__module__ == Config.__module__:
+        return type_ref(config_type)
+    if not path.is_relative_to(root):
+        raise ValueError(f"{domain} config type is outside the workspace root")
+    identity = FileIdentity.from_bytes(path.read_bytes())
+    return ConfigTypeRef(
+        owner="workspace",
+        path=path.relative_to(root).as_posix(),
+        symbol=config_type.__name__,
+        sha256=identity.sha256,
+        bytes=identity.bytes,
+        definition_sha256=(
+            config_definition_sha256(config_type) if domain == "stage" else None
+        ),
+        schema_sha256=config_schema_sha256(config_type) if domain == "stage" else None,
+    )
+
+
 def _freeze_http(root: Path, draft: HttpDraft) -> HttpImplementationSpec:
     """Freeze one built-in selection or decorated workspace HTTP callable."""
     if isinstance(draft, BuiltinHttpImplementationSpec):
@@ -147,32 +207,19 @@ def _freeze_http(root: Path, draft: HttpDraft) -> HttpImplementationSpec:
     definition = getattr(draft.implementation, "__viper_http__", None)
     if not isinstance(definition, HttpDefinition):
         raise ValueError("HTTP callable lacks a VIPER decorator")
-    source = inspect.getsourcefile(draft.implementation)
-    config_source = inspect.getsourcefile(definition.config_type)
-    if source is None or config_source is None:
-        raise ValueError("HTTP callable or config type has no Python source")
-    implementation_path = Path(source).resolve()
-    config_path = Path(config_source).resolve()
-    if not implementation_path.is_relative_to(root):
-        raise ValueError("HTTP callable is outside the workspace root")
-    if not config_path.is_relative_to(root):
-        raise ValueError("HTTP config type is outside the workspace root")
-    implementation_raw = implementation_path.read_bytes()
-    config_raw = config_path.read_bytes()
+    missing = "HTTP callable or config type has no Python source"
+    implementation_path = _python_source(draft.implementation, missing)
+    config_path = _python_source(definition.config_type, missing)
     return WorkspaceHttpImplementationSpec(
         id=definition.id,
-        implementation=CallableRef(
-            path=implementation_path.relative_to(root).as_posix(),
-            symbol=draft.implementation.__name__,
-            sha256=hashlib.sha256(implementation_raw).hexdigest(),
-            bytes=len(implementation_raw),
+        implementation=_callable_reference(
+            root,
+            draft.implementation,
+            implementation_path,
+            outside="HTTP callable is outside the workspace root",
         ),
-        config_type=ConfigTypeRef(
-            owner="workspace",
-            path=config_path.relative_to(root).as_posix(),
-            symbol=definition.config_type.__name__,
-            sha256=hashlib.sha256(config_raw).hexdigest(),
-            bytes=len(config_raw),
+        config_type=_config_reference(
+            root, definition.config_type, config_path, "HTTP"
         ),
         config=HttpConfig.model_validate(draft.config.model_dump(mode="json")),
         executables=definition.executables,
@@ -223,22 +270,6 @@ class BaseSpecDraft(BaseModel):
     env: EnvSpec | None = None
 
 
-class ParameterizedSpecDraft(BaseSpecDraft):
-    """Hold one decorated workspace stage and its config values."""
-
-    implementation: Callable[[StageContext[Any]], None]
-    config: Config
-    metrics: tuple[MetricDraft[Any], ...] = ()
-    reuse: StageReuseMode = Field(
-        default="verified",
-        description=(
-            "Reuse a fully verified matching stage result by default; "
-            "never forces computation in a new run."
-        ),
-    )
-    file_access: StageFileAccessMode = "unrestricted"
-
-
 class DownloadSpecDraft(BaseSpecDraft):
     """Hold runner-owned HTTP requests and their promised outputs."""
 
@@ -257,67 +288,61 @@ class DownloadSpecDraft(BaseSpecDraft):
         return self
 
 
-class InternalSpecDraft(ParameterizedSpecDraft):
-    """Hold a workspace stage with zero or more authored inputs."""
+class ComputationDraft(BaseSpecDraft):
+    """Hold one decorated workspace stage and its config values."""
+
+    kind: Literal["build", "embed", "diagnostic", "train", "eval"]
+    implementation: Callable[[StageContext[Any]], None]
+    config: Config
+    metrics: tuple[MetricDraft[Any], ...] = ()
+    reuse: StageReuseMode = Field(
+        default="verified",
+        description=(
+            "Reuse a fully verified matching stage result by default; "
+            "never forces computation in a new run."
+        ),
+    )
+    file_access: StageFileAccessMode = "unrestricted"
 
     inputs: dict[InputName, StageInputDraft] = Field(default_factory=dict)
     input_roots: Literal["any", "download"] = "any"
+    objective: MetricObjectiveDraft | None = None
+    eval_id: EvalId | None = None
+    split_inputs: tuple[InputName, ...] = ()
+
+    @field_validator("config", mode="before")
+    @classmethod
+    def validate_config(cls, value: object, info: ValidationInfo) -> Config:
+        """Retain the kind-specific config class and any workspace subclass."""
+        kind = info.data.get("kind")
+        expected = stage_config_type(kind) if isinstance(kind, str) else Config
+        return expected.model_validate(value)
 
     @model_validator(mode="after")
-    def validate_input_roots(self) -> InternalSpecDraft:
-        """Require a declared input when Download-root closure is requested."""
+    def validate_kind(self) -> ComputationDraft:
+        """Apply the authored computation's kind-specific declaration rules."""
         if self.input_roots == "download" and not self.inputs:
             raise ValueError("download input roots require at least one input")
+        if self.kind == "diagnostic" and self.objective is not None:
+            raise ValueError("diagnostic stages do not accept an objective")
+        if self.kind == "build" and self.objective is not None:
+            raise ValueError("build stages do not accept an objective")
+        if self.kind == "train" and self.objective is None:
+            raise ValueError("training stages require an objective")
+        if self.kind == "eval":
+            if self.objective is None:
+                raise ValueError("evaluation stages require an objective")
+            if self.eval_id is None:
+                raise ValueError("evaluation stages require eval_id")
+            if not self.split_inputs:
+                raise ValueError("evaluation stages require split_inputs")
+        elif self.eval_id is not None or self.split_inputs:
+            raise ValueError("evaluation identifiers require an evaluation stage")
         return self
 
 
-class BuildSpecDraft(InternalSpecDraft):
-    """Declare a workspace function that prepares data or other input artifacts."""
-
-    kind: Literal["build"] = "build"  # pyright: ignore[reportIncompatibleVariableOverride]
-    config: BuildConfig  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
-class EmbedSpecDraft(InternalSpecDraft):
-    """Hold one configured embedding stage."""
-
-    kind: Literal["embed"] = "embed"  # pyright: ignore[reportIncompatibleVariableOverride]
-    config: EmbedConfig  # pyright: ignore[reportIncompatibleVariableOverride]
-    objective: MetricObjectiveDraft | None = None
-
-
-class DiagnosticSpecDraft(InternalSpecDraft):
-    """Declare a diagnostic stage whose outputs cannot feed downstream stages."""
-
-    kind: Literal["diagnostic"] = "diagnostic"  # pyright: ignore[reportIncompatibleVariableOverride]
-    config: DiagnosticConfig  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
-class TrainSpecDraft(InternalSpecDraft):
-    """Hold one configured training stage and required objective."""
-
-    kind: Literal["train"] = "train"  # pyright: ignore[reportIncompatibleVariableOverride]
-    config: TrainConfig  # pyright: ignore[reportIncompatibleVariableOverride]
-    objective: MetricObjectiveDraft
-
-
-class EvalSpecDraft(InternalSpecDraft):
-    """Hold one configured evaluation stage and required objective."""
-
-    kind: Literal["eval"] = "eval"  # pyright: ignore[reportIncompatibleVariableOverride]
-    eval_id: EvalId
-    config: EvalConfig  # pyright: ignore[reportIncompatibleVariableOverride]
-    objective: MetricObjectiveDraft
-    split_inputs: tuple[InputName, ...] = Field(min_length=1)
-
-
 StageSpecDraft = Annotated[
-    DownloadSpecDraft
-    | BuildSpecDraft
-    | EmbedSpecDraft
-    | DiagnosticSpecDraft
-    | TrainSpecDraft
-    | EvalSpecDraft,
+    DownloadSpecDraft | ComputationDraft,
     Field(discriminator="kind"),
 ]
 
@@ -335,21 +360,11 @@ class StageDraft(BaseModel):
     @property
     def outputs(self) -> StageOutputs[StageDraftOutputRef]:
         """Return typed handles for every output promised by this stage."""
-        declared_type = type(self.spec.outputs)
-        origin = declared_type.__pydantic_generic_metadata__.get("origin")
-        output_type = (
-            StageOutputs[StageDraftOutputRef]
-            if origin is None
-            else cast(Any, origin)[StageDraftOutputRef]
-        )
         references = {
             name: StageDraftOutputRef(producer=self, output_name=name)
             for name in self.spec.outputs.keys()
         }
-        return cast(
-            "StageOutputs[StageDraftOutputRef]",
-            output_type.model_validate(references),
-        )
+        return specialize_outputs(self.spec.outputs, StageDraftOutputRef, references)
 
 
 class FactorLevel(BaseModel):
@@ -411,7 +426,7 @@ class VariantDraft(BaseModel):
         """Require the estimator to come from this variant's stage graph."""
         if not any(stage is self.estimator.producer for stage in self.stages.values()):
             raise ValueError("estimator producer is absent from the variant")
-        if isinstance(self.estimator.producer.spec, DiagnosticSpecDraft):
+        if self.estimator.producer.spec.kind == "diagnostic":
             raise ValueError("diagnostic outputs are terminal and cannot be estimators")
         return self
 
@@ -470,6 +485,10 @@ class RunPlanDraft(BaseModel):
 
 class _FrozenDict(dict[Any, Any]):
     """Keep mapping behavior while rejecting every mutation."""
+
+    def __copy__(self) -> dict[Any, Any]:
+        """Allow Pydantic to copy extra storage before freezing it again."""
+        return dict(self)
 
     def _reject(self, *args: object, **kwargs: object) -> Never:
         raise TypeError("frozen plan values cannot be changed")
@@ -547,6 +566,12 @@ def _deep_freeze(
                 for name, field in value.__dict__.items()
             }
             result = value.model_copy(update=updates)
+            # Pydantic stores allowed extras separately from declared fields.
+            object.__setattr__(
+                result,
+                "__pydantic_extra__",
+                _deep_freeze(value.model_extra, frozen, visiting),
+            )
         elif isinstance(value, dict):
             result = _FrozenDict(
                 (
@@ -904,18 +929,10 @@ def _write_exact_file(path: Path, raw: bytes) -> None:
             return
         raise FileExistsError(f"refusing to replace a different file: {path}")
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-            temporary_path = Path(handle.name)
-            handle.write(raw)
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary_path.replace(path)
-    finally:
-        if temporary_path is not None and temporary_path.exists():
-            temporary_path.unlink()
+        write_synchronized(path, raw)
+    except FileExistsError as exc:
+        raise FileExistsError(f"refusing to replace a different file: {path}") from exc
 
 
 def write_experiment_spec(
@@ -1047,13 +1064,10 @@ def _freeze_output(
     draft: OutputDraft,
 ) -> OutputSpec:
     """Freeze one promised output into its pre-execution declaration."""
-    source = inspect.getsourcefile(draft.loader)
-    if source is None:
-        raise ValueError("output loader has no Python source")
-    path = Path(source).resolve()
-    if not path.is_relative_to(root):
-        raise ValueError("output loader is outside the workspace root")
-    raw = path.read_bytes()
+    path = _python_source(draft.loader, "output loader has no Python source")
+    loader = _callable_reference(
+        root, draft.loader, path, outside="output loader is outside the workspace root"
+    )
     relative_output_path = run_output_path(
         stage_id=stage_id,
         output_name=output_name,
@@ -1063,12 +1077,7 @@ def _freeze_output(
         kind=draft.kind,
         path=f"{run_root}/{relative_output_path}",
         relative_path=draft.path,
-        loader=CallableRef(
-            path=path.relative_to(root).as_posix(),
-            symbol=draft.loader.__name__,
-            sha256=hashlib.sha256(raw).hexdigest(),
-            bytes=len(raw),
-        ),
+        loader=loader,
         data_role=draft.data_role,
     )
 
@@ -1080,19 +1089,11 @@ def _freeze_declared_outputs(
     declared: StageOutputs[OutputDraft],
 ) -> StageOutputs[OutputSpec]:
     """Freeze output values while retaining their declared output class."""
-    declared_type = type(declared)
-    origin = declared_type.__pydantic_generic_metadata__.get("origin")
-    output_type = (
-        StageOutputs[OutputSpec] if origin is None else cast(Any, origin)[OutputSpec]
-    )
     values = {
         name: _freeze_output(root, run_root, stage_id, name, output)
         for name, output in declared.items()
     }
-    return cast(
-        "StageOutputs[OutputSpec]",
-        output_type.model_validate(values),
-    )
+    return specialize_outputs(declared, OutputSpec, values)
 
 
 def _freeze_stage(
@@ -1117,36 +1118,18 @@ def _freeze_stage(
             policy=draft.policy,
         )
     definition = stage_definition(draft.implementation)
-    source = inspect.getsourcefile(draft.implementation)
-    config_source = inspect.getsourcefile(definition.config_type)
-    if source is None or config_source is None:
-        raise ValueError("stage callable or config type has no Python source")
-    source_path = Path(source).resolve()
-    config_path = Path(config_source).resolve()
-    source_raw = source_path.read_bytes()
-    config_raw = config_path.read_bytes()
-    if definition.config_type.__module__ == Config.__module__:
-        config_reference = type_ref(definition.config_type)
-    else:
-        if not config_path.is_relative_to(root):
-            raise ValueError("stage config type is outside the workspace root")
-        config_reference = ConfigTypeRef(
-            owner="workspace",
-            path=config_path.relative_to(root).as_posix(),
-            symbol=definition.config_type.__name__,
-            sha256=hashlib.sha256(config_raw).hexdigest(),
-            bytes=len(config_raw),
-            definition_sha256=config_definition_sha256(definition.config_type),
-            schema_sha256=config_schema_sha256(definition.config_type),
-        )
-    common = {
+    missing = "stage callable or config type has no Python source"
+    source_path = _python_source(draft.implementation, missing)
+    config_path = _python_source(definition.config_type, missing)
+    implementation = _callable_reference(root, draft.implementation, source_path)
+    config_reference = _config_reference(
+        root, definition.config_type, config_path, "stage"
+    )
+    common: dict[str, Any] = {
         "outputs": outputs,
         "env": draft.env,
         "implementation": StageImplementationRef(
-            path=source_path.relative_to(root).as_posix(),
-            symbol=draft.implementation.__name__,
-            sha256=hashlib.sha256(source_raw).hexdigest(),
-            bytes=len(source_raw),
+            **implementation.model_dump(),
             dependencies=workspace_dependency_refs(
                 root,
                 draft.implementation,
@@ -1176,32 +1159,21 @@ def _freeze_stage(
             for metric in draft.metrics
         ),
     }
-    if isinstance(draft, BuildSpecDraft):
-        return BuildApplication(**common)
-    if isinstance(draft, DiagnosticSpecDraft):
-        return DiagnosticApplication(**common)
-    objective = (
-        None
-        if draft.objective is None
-        else MetricObjectiveSpec(
-            metric_id=metric_definition(
-                draft.objective.metric.implementation
-            ).metric_id,
-            direction=draft.objective.direction,
+    common["kind"] = draft.kind
+    if draft.kind in {"embed", "train", "eval"}:
+        common["objective"] = (
+            None
+            if draft.objective is None
+            else MetricObjectiveSpec(
+                metric_id=metric_definition(
+                    draft.objective.metric.implementation
+                ).metric_id,
+                direction=draft.objective.direction,
+            )
         )
-    )
-    if isinstance(draft, EmbedSpecDraft):
-        return EmbedApplication(**common, objective=objective)
-    if objective is None:
-        raise ValueError("train and eval stages require an objective")
-    if isinstance(draft, TrainSpecDraft):
-        return TrainApplication(**common, objective=objective)
-    return EvalApplication(
-        **common,
-        objective=objective,
-        eval_id=draft.eval_id,
-        split_inputs=draft.split_inputs,
-    )
+    if draft.kind == "eval":
+        common.update(eval_id=draft.eval_id, split_inputs=draft.split_inputs)
+    return load_stage_document(common)
 
 
 @overload
@@ -1372,70 +1344,37 @@ def stage(
         "file_access": file_access,
         "input_roots": input_roots,
     }
-    spec: StageSpecDraft
-    if definition.kind == "build":
-        spec = BuildSpecDraft(**values)
-    elif definition.kind == "embed":
-        spec = EmbedSpecDraft(**values, objective=objective)
-    elif definition.kind == "diagnostic":
-        if objective is not None:
-            raise ValueError("diagnostic stages do not accept an objective")
-        spec = DiagnosticSpecDraft(**values)
-    elif definition.kind == "train":
-        if objective is None:
-            raise ValueError("training stages require an objective")
-        spec = TrainSpecDraft(**values, objective=objective)
-    elif definition.kind == "eval":
-        if objective is None:
-            raise ValueError("evaluation stages require an objective")
-        if eval_id is None:
-            raise ValueError("evaluation stages require eval_id")
-        spec = EvalSpecDraft(
-            **values,
-            objective=objective,
-            eval_id=eval_id,
-            split_inputs=split_inputs,
-        )
-    else:
-        raise ValueError(f"unsupported stage kind: {definition.kind}")
-    return StageDraft(spec=spec, stage_id=stage_id)
+    return StageDraft(
+        spec=ComputationDraft.model_validate(
+            {
+                **values,
+                "kind": definition.kind,
+                "objective": None if definition.kind == "build" else objective,
+                "eval_id": eval_id if definition.kind == "eval" else None,
+                "split_inputs": split_inputs if definition.kind == "eval" else (),
+            }
+        ),
+        stage_id=stage_id,
+    )
 
 
 def _compile_metric(root: Path, draft: MetricDraft[Any]) -> MetricSpec:
     """Compile one configured metric from its exact Python definitions."""
     definition = metric_definition(draft.implementation)
-    implementation_source = inspect.getsourcefile(draft.implementation)
+    missing = "metric callable or config type has no Python source"
     config_type = type(draft.config)
-    config_source = inspect.getsourcefile(config_type)
-    if implementation_source is None or config_source is None:
-        raise ValueError("metric callable or config type has no Python source")
-
-    implementation_path = Path(implementation_source).resolve()
-    implementation_raw = implementation_path.read_bytes()
-    if not implementation_path.is_relative_to(root):
-        raise ValueError("metric callable is outside the workspace root")
-    if config_type.__module__ == Config.__module__:
-        config_reference = type_ref(config_type)
-    else:
-        config_path = Path(config_source).resolve()
-        config_raw = config_path.read_bytes()
-        if not config_path.is_relative_to(root):
-            raise ValueError("metric config type is outside the workspace root")
-        config_reference = ConfigTypeRef(
-            owner="workspace",
-            path=config_path.relative_to(root).as_posix(),
-            symbol=config_type.__name__,
-            sha256=hashlib.sha256(config_raw).hexdigest(),
-            bytes=len(config_raw),
-        )
+    implementation_path = _python_source(draft.implementation, missing)
+    config_path = _python_source(config_type, missing)
+    implementation = _callable_reference(
+        root,
+        draft.implementation,
+        implementation_path,
+        outside="metric callable is outside the workspace root",
+    )
+    config_reference = _config_reference(root, config_type, config_path, "metric")
     return MetricSpec(
         metric_id=definition.metric_id,
-        implementation=CallableRef(
-            path=implementation_path.relative_to(root).as_posix(),
-            symbol=draft.implementation.__name__,
-            sha256=hashlib.sha256(implementation_raw).hexdigest(),
-            bytes=len(implementation_raw),
-        ),
+        implementation=implementation,
         config_type=config_reference,
         config=MetricConfig.model_validate(draft.config.model_dump(mode="json")),
         mode=definition.mode,
@@ -1450,10 +1389,10 @@ def _compile_metrics(root: Path, draft: ExperimentDraft) -> tuple[MetricSpec, ..
     for variant_draft in draft.variants.values():
         for stage_draft in variant_draft.stages.values():
             spec = stage_draft.spec
-            if not isinstance(spec, ParameterizedSpecDraft):
+            if not isinstance(spec, ComputationDraft):
                 continue
             configured = list(spec.metrics)
-            objective = getattr(spec, "objective", None)
+            objective = spec.objective
             if objective is not None:
                 configured.append(objective.metric)
             for metric_draft in configured:
@@ -1478,7 +1417,7 @@ def _compile_variant(
         config_digests={
             stage_id: stage_config_sha256(spec.kind, spec.config)
             for stage_id, stage in draft.stages.items()
-            if isinstance(spec := stage.spec, ParameterizedSpecDraft)
+            if isinstance(spec := stage.spec, ComputationDraft)
         },
     )
 

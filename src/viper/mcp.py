@@ -8,8 +8,9 @@ import sqlite3
 from argparse import ArgumentParser
 from collections.abc import Iterator, Mapping
 from contextlib import closing
+from importlib.metadata import version
 from pathlib import Path
-from typing import Any, Literal, cast, get_type_hints
+from typing import Any, Literal, cast
 
 import anyio
 from mcp import types
@@ -25,9 +26,9 @@ from .api import (
     REQUEST_REGISTRY,
     CapabilitiesSuccess,
     OperationName,
-    SuccessModel,
     ViperFailure,
     dispatch,
+    operation_success_model,
     result_json_bytes,
 )
 
@@ -143,20 +144,12 @@ def _operations(access: AccessMode) -> tuple[OperationName, ...]:
     return tuple(sorted(operations))
 
 
-def _success_model(operation: OperationName) -> type[SuccessModel]:
-    """Read the success model from the same handler used by API dispatch."""
-    result = get_type_hints(HANDLER_REGISTRY[operation])["return"]
-    if not isinstance(result, type) or not issubclass(result, SuccessModel):
-        raise TypeError(f"{operation} handler has no concrete success model")
-    return result
-
-
 def tool_registry(access: AccessMode = "read") -> tuple[types.Tool, ...]:
     """Build deterministic MCP tools from VIPER's API registries."""
     tools = []
     for operation in _operations(access):
         request = REQUEST_REGISTRY[operation]
-        success = _success_model(operation)
+        success = operation_success_model(operation)
         read_only = operation in READ_OPERATIONS
         schema = request.model_json_schema()
         for field in _ROOT_FIELDS:
@@ -537,7 +530,7 @@ def build_server(root: Path, access: AccessMode = "read") -> Server[dict[str, An
     adapter = MCPAdapter(root, access)
     return Server(
         "viper",
-        version="0.1.0a3",
+        version=version("viper-provenance"),
         instructions=_INSTRUCTIONS,
         on_list_tools=adapter.list_tools,
         on_call_tool=adapter.call_tool,

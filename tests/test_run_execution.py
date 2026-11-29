@@ -66,9 +66,9 @@ from viper.artifacts import (
     StageArtifactRef,
 )
 from viper.authoring import (
+    ComputationDraft,
     FrozenPlanFiles,
     RunArtifactDraft,
-    TrainSpecDraft,
     download,
     experiment,
     freeze_run_plan,
@@ -89,6 +89,8 @@ from viper.evidence import (
     VerifiedInput,
     VerifiedRunResult,
     VerifiedSnapshotFile,
+    catalog_reuse_candidates,
+    verified_input_identity,
 )
 from viper.execution import _attempt, _batch
 from viper.execution import retry as execute_retry
@@ -167,11 +169,7 @@ from viper.references import (
     StageResultRef,
     resolve_snapshot_file_ref,
 )
-from viper.reuse import (
-    ReusedStageCompletion,
-    catalog_reuse_candidates,
-    verified_input_identity,
-)
+from viper.reuse import ReusedStageCompletion
 from viper.runs import (
     AttemptFailure,
     AttemptJournalRef,
@@ -273,7 +271,7 @@ def test_bundle_resolution_sorts_serialized_member_paths(tmp_path: Path) -> None
         data_role="training",
     )
 
-    artifact = _resolve_artifact(tmp_path, declaration)
+    artifact = _resolve_artifact(tmp_path, declaration, output_path=bundle)
 
     assert artifact.kind == "bundle"
     assert tuple(member.relative_path for member in artifact.members) == (
@@ -947,6 +945,9 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     )
     result = execute_retry(root, frozen.files[-1])
 
+    assert result.run_id == RUN_ID
+    assert "_run_id" not in result.model_dump()
+    assert "run_id" not in result.model_dump()
     assert result.status == result.record.status == "succeeded"
     destination_path = (
         root / ".viper" / "workspaces" / RUN_ID / "storage-destination.json"
@@ -1104,7 +1105,8 @@ def test_train_stage_captures_local_external_input(
         b'@metric(metric_id="parameter_bytes", '
         b'mode="stateless")\n'
         b"def compute(context):\n"
-        b"    return float(len(context.artifacts['model'].read_bytes()))\n"
+        b"    return float(len(context.artifacts['model'].read_bytes()) + "
+        b"len(context.inputs['prior'].read_bytes()))\n"
     )
     stateful_metric_source = (
         b"from viper.metrics import StatefulMetric, metric\n\n"
@@ -1134,6 +1136,7 @@ def test_train_stage_captures_local_external_input(
                 name=TrainKeys.MODEL,
                 data_role="training",
             ),
+            MetricDependency(source="input", name="prior", data_role="training"),
         ),
         comparator=FloatComparator(),
     )
@@ -1342,6 +1345,19 @@ def test_train_stage_captures_local_external_input(
         if reference.stage_id == "train"
     )
     assert isinstance(train_stage_ref.snapshot, LocalStageResultSnapshotRef)
+    verified_capture = verified.inputs["train"]["prior"]
+    assert len(verified_capture.references) == 1
+    expected_capture = verified_capture.references[0]
+    assert expected_capture.stored_at == LocalFileRef(
+        workspace=root,
+        store=train_stage_ref.snapshot.store,
+        commit=train_stage_ref.snapshot.commit,
+        path=expected_snapshot_path,
+    )
+    assert expected_capture.sha256 == resolved_input.file.sha256
+    assert next(
+        row.value for row in verified.measurements if row.metric_id == "parameter_bytes"
+    ) == float(len(b"parameters") + len(b"prior"))
     assert (
         store.fetch(
             LocalFileRef(
@@ -1923,6 +1939,7 @@ def _freeze_retry_plan(
         "    )\n\n"
         "@build(config=config.BuildConfig)\n"
         "def prepare(context: StageContext[config.BuildConfig]):\n"
+        "    print('prepare completed work', flush=True)\n"
         "    marker = Path('build_calls.txt')\n"
         "    prior = marker.read_text() if marker.exists() else ''\n"
         "    marker.write_text(prior + '1\\n')\n"
@@ -2408,7 +2425,7 @@ def test_promotion_document_reader_uses_fetcher(
     error = OSError("source unavailable")
     read = Mock(side_effect=[b"status: succeeded\n", error])
     monkeypatch.setattr(fetcher, "read", read)
-    promoter = RunGraphReader(tmp_path, fetcher=fetcher, error_type=RunPromotionError)
+    promoter = RunGraphReader(fetcher=fetcher, error_type=RunPromotionError)
 
     assert promoter.read_document(reference) == b"status: succeeded\n"
     read.assert_called_once_with(reference)
@@ -2417,6 +2434,33 @@ def test_promotion_document_reader_uses_fetcher(
     ) as raised:
         promoter.read_document(reference)
     assert raised.value.__cause__ is error
+
+
+@pytest.mark.parametrize("missing", (False, True))
+def test_graph_companion_requires_membership_and_checked_bytes(
+    tmp_path: Path, missing: bool
+) -> None:
+    """Use the enumerated companion identity and reject missing or corrupted bytes."""
+    store = LocalArtifactStore(tmp_path)
+    snapshot = store.snapshot({"spec.yaml": b"original"})
+    with RunFetcher(tmp_path, store, REPOSITORY) as fetcher:
+        reader = RunGraphReader(fetcher=fetcher, error_type=RunPromotionError)
+        reader.discover_snapshot(snapshot)
+        if missing:
+            with pytest.raises(RunPromotionError, match="missing from snapshot"):
+                reader.discover_plan_document(
+                    snapshot, "absent.yaml", RunPlan.model_validate
+                )
+        else:
+            member = store.snapshot_files(snapshot)[0]
+            path = store.path(resolve_snapshot_file_ref(snapshot, member).stored_at)
+            path.write_bytes(b"CORRUPT!")
+            with pytest.raises(
+                RunPromotionError, match="source run graph is unavailable"
+            ):
+                reader.discover_plan_document(
+                    snapshot, member.path, RunPlan.model_validate
+                )
 
 
 @pytest.mark.parametrize("download_rooted", (False, True))
@@ -2661,6 +2705,30 @@ def test_cloud_promotion_stages_verified_neighboring_store(
     assert staged_paths and all(not path.exists() for path in staged_paths)
     assert store.list_snapshot_files(snapshot) == ("artifacts/measurement.bin",)
 
+    def forbid_staging(*args, **kwargs):
+        """Completed native resume must not stage foreign source bytes."""
+        pytest.fail("completed copy staged its source again")
+
+    monkeypatch.setattr("viper.execution._promotion.os.link", forbid_staging)
+    monkeypatch.setattr("viper.execution._promotion.shutil.copyfile", forbid_staging)
+    downloads = len(provider.fetch_to_path_calls)
+    with PublicationJournal(
+        root / ".viper/promotion/progress.json", "a" * 64, cloud, destination
+    ) as journal:
+        resumed = _copy_snapshot(
+            journal,
+            LocalArtifactStore(root),
+            SnapshotInventory(source=snapshot, source_files=members),
+            {
+                member.path: store.path(
+                    resolve_snapshot_file_ref(snapshot, member).stored_at
+                )
+            },
+            verify_only=True,
+        )
+    assert resumed == copy
+    assert len(provider.fetch_to_path_calls) == downloads
+
 
 def test_download_source_failure_prevents_consumer_process_start(
     tmp_path: Path,
@@ -2690,6 +2758,40 @@ def test_run_error_exposes_partial_attempt_result(tmp_path: Path) -> None:
     assert result.latest_attempt.status == "failed"
     assert result.completed_stage_ids == ("prepare",)
     assert result.failed_stage_id == "embed"
+
+
+def test_post_stage_metric_failure_preserves_successful_process_logs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retain actual child output if subsequent metric processing fails."""
+    root = tmp_path / "project"
+    frozen = _freeze_retry_plan(root)
+
+    def fail_metrics(*args: object, **kwargs: object) -> None:
+        """Fail after the successful stage has been published."""
+        raise RuntimeError("injected post-stage metric failure")
+
+    monkeypatch.setattr(
+        "viper.execution._attempt.run_after_stage_metrics", fail_metrics
+    )
+    with pytest.raises(RunError, match="attempt 1 failed") as caught:
+        execute_attempt(root, frozen.files[-1], plan=frozen.reference)
+    result = caught.value.result
+    assert result is not None
+    assert result.completed_stage_ids == ("prepare",)
+    assert result.failed_stage_id == "prepare"
+    assert result._run_id is None
+    store = LocalArtifactStore(root)
+    stdout = next(
+        item
+        for item in result.latest_attempt.log_files
+        if item.stored_at.path.endswith("prepare.stdout.log")
+    )
+    assert store.fetch(stdout.stored_at) == b"prepare completed work\n"
+    assert any(
+        item.stored_at.path.endswith("prepare.stderr.log")
+        for item in result.latest_attempt.log_files
+    )
 
 
 def test_preflight_failure_exposes_no_completed_stage(
@@ -3001,7 +3103,7 @@ def test_verified_reuse_skips_stage_process(
         metrics=(loss,),
         objective=minimize(loss),
     )
-    assert isinstance(trained.spec, TrainSpecDraft)
+    assert isinstance(trained.spec, ComputationDraft)
     assert trained.spec.reuse == "verified"
     if scenario == "never":
         trained = trained.model_copy(
@@ -3276,7 +3378,7 @@ def test_promotion_discovers_mixed_cloud_ancestors(
         return original(location)
 
     monkeypatch.setattr(case.cloud, "fetch", metadata_only)
-    promoter = RunGraphReader(tmp_path, fetcher=fetcher, error_type=RunPromotionError)
+    promoter = RunGraphReader(fetcher=fetcher, error_type=RunPromotionError)
     inventory = PromotionInventory(roots=(case.selected,), required_files={})
     order = promoter.discover_inventory(inventory)
     assert {snapshot.kind for snapshot in order} >= {"local", "gcs", "huggingface"}

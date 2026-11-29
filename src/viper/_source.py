@@ -28,7 +28,6 @@ from .references import (
     GcsStageResultSnapshotRef,
     GitFileRef,
     HuggingFaceFileRef,
-    HuggingFaceStageResultSnapshotRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
@@ -164,23 +163,9 @@ class RunFetcher:
             key: tuple[str, ...] = ("gcs", reference.bucket, reference.prefix)
         else:
             key = ("hf", reference.repository, reference.repo_type)
-        target = None
-        session = current_session()
-        targets = self.store.targets or (() if session is None else session.targets)
-        if targets:
-            repository = ViperCloud._repository_for(reference)
-            target = next(
-                (selected for selected in targets if selected.repository == repository),
-                None,
-            )
-            if target is not None:
-                key = (*key, document_digest(target))
-        if (
-            target is None
-            and isinstance(reference, (GcsFileRef, GcsStageResultSnapshotRef))
-            and any(selected.gcp_service_account is not None for selected in targets)
-        ):
-            raise ValueError("cloud source has no matching attached target")
+        target = self.store.cloud_target(reference, error_type=ValueError)
+        if target is not None:
+            key = (*key, document_digest(target))
         remembered = self._cloud_services.get(key)
         if remembered is not None:
             return remembered
@@ -337,21 +322,38 @@ class RunFetcher:
         self._verified_paths[reference] = path
         return raw, path
 
+    def _route(
+        self, location: StorageModel | StageResultSnapshotRef
+    ) -> tuple[LocalArtifactStore, Callable[[], ViperCloud] | None]:
+        """Choose the same local store and deferred cloud service for ordinary reads."""
+        if isinstance(location, (LocalFileRef, LocalStageResultSnapshotRef)):
+            return self._local_store(location), None
+        if isinstance(location, GitFileRef):
+            raise TypeError("Git reads require their membership proof")
+        return self.store, lambda: self._cloud_service(location)
+
     def __call__(self, location: StorageModel) -> bytes:
         """Read a file from the location recorded in its reference."""
         if isinstance(location, GitFileRef):
             return self._git_file(location)[0]
-        store = (
-            self._local_store(location)
-            if isinstance(location, LocalFileRef)
-            else self.store
-        )
-        cloud = (
-            None
-            if isinstance(location, LocalFileRef)
-            else lambda: self._cloud_service(location)
-        )
+        store, cloud = self._route(location)
         return self.read(store.reference(location, cloud=cloud))
+
+    def _access(self, reference: ResolvedFileRef, *, as_bytes: bool) -> bytes | Path:
+        """Hold a checked file before reading or returning its materialized path."""
+        self._hold(reference)
+        path = self._verified_paths.get(reference)
+        if path is not None:
+            result = path.read_bytes() if as_bytes else path
+        else:
+            store, cloud = self._route(reference.stored_at)
+            if as_bytes:
+                result, path = store.read_resolved(reference, cloud=cloud)
+            else:
+                result = path = store.resolve(reference, cloud=cloud)
+        self._record_path(reference, path)
+        self._verified_paths[reference] = path
+        return result
 
     def read(self, reference: ResolvedFileRef) -> bytes:
         """Read the file and check its byte count and SHA-256 on first use."""
@@ -360,25 +362,8 @@ class RunFetcher:
             raw = verify_resolved_file_bytes(reference, raw)
             self._verified_paths[reference] = path
             return raw
-        self._hold(reference)
-        remembered = self._verified_paths.get(reference)
-        if remembered is not None:
-            raw = remembered.read_bytes()
-            self._record_path(reference, remembered)
-            return raw
-        store = (
-            self._local_store(reference.stored_at)
-            if isinstance(reference.stored_at, LocalFileRef)
-            else self.store
-        )
-        cloud = (
-            None
-            if isinstance(reference.stored_at, LocalFileRef)
-            else lambda: self._cloud_service(reference.stored_at)
-        )
-        raw, path = store.read_resolved(reference, cloud=cloud)
-        self._record_path(reference, path)
-        self._verified_paths[reference] = path
+        raw = self._access(reference, as_bytes=True)
+        assert isinstance(raw, bytes)
         return raw
 
     def path(self, reference: ResolvedFileRef) -> Path:
@@ -386,19 +371,8 @@ class RunFetcher:
         if isinstance(reference.stored_at, GitFileRef):
             self.read(reference)
             return self._verified_paths[reference]
-        self._hold(reference)
-        remembered = self._verified_paths.get(reference)
-        if remembered is not None:
-            self._record_path(reference, remembered)
-            return remembered
-        if isinstance(reference.stored_at, LocalFileRef):
-            path = self._local_store(reference.stored_at).resolve(reference)
-        else:
-            path = self.store.resolve(
-                reference, cloud=lambda: self._cloud_service(reference.stored_at)
-            )
-        self._record_path(reference, path)
-        self._verified_paths[reference] = path
+        path = self._access(reference, as_bytes=False)
+        assert isinstance(path, Path)
         return path
 
     @contextmanager
@@ -450,26 +424,15 @@ class RunFetcher:
         self, snapshot: StageResultSnapshotRef
     ) -> tuple[SnapshotFileRef, ...]:
         """List every snapshot file with its byte count and SHA-256."""
-        if isinstance(snapshot, LocalStageResultSnapshotRef):
-            return self._local_store(snapshot).snapshot_files(snapshot)
-        return self.store.snapshot_files(
-            snapshot, cloud=lambda: self._cloud_service(snapshot)
-        )
+        store, cloud = self._route(snapshot)
+        return store.snapshot_files(snapshot, cloud=cloud)
 
     def list_snapshot_files(
         self,
         snapshot: StageResultSnapshotRef,
     ) -> tuple[RelPath, ...]:
         """Return the snapshot's complete list of file paths."""
-        if isinstance(
-            snapshot,
-            (
-                GcsStageResultSnapshotRef,
-                HuggingFaceStageResultSnapshotRef,
-            ),
-        ):
-            return tuple(file.path for file in self.snapshot_files(snapshot))
-        return self._local_store(snapshot).list_snapshot_files(snapshot)
+        return tuple(file.path for file in self.snapshot_files(snapshot))
 
 
 def resolve_git_file(

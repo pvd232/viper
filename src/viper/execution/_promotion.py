@@ -45,6 +45,7 @@ from ..storage import (
     ViperCloudDestination,
     import_publication_copies,
     load_storage_settings,
+    snapshot_file,
 )
 from ..verification import verify_benchmark_result, verify_run_result
 from ._promotion_journal import PublicationJournal, publish_captured_snapshot
@@ -126,7 +127,7 @@ def publish_exact_graph(
         or any(copy.published is None for copy in journal.progress.copies.values())
     ):
         raise RunPromotionError("publication is incomplete")
-    reader = RunGraphReader(root, fetcher=fetcher, error_type=RunPromotionError)
+    reader = RunGraphReader(fetcher=fetcher, error_type=RunPromotionError)
     reader._read_budget = space
     if space is not None:
         space.prepare_reader(fetcher)
@@ -151,9 +152,7 @@ def publish_exact_graph(
         if space is not None:
             # Preserve the bounded worker's preflight before loading artifacts.
             unique = {
-                (digest, size): size
-                for size, digest in reader.source_files.values()
-                if digest is not None
+                (digest, size): size for size, digest in reader.source_files.values()
             }
             space.check(sum(unique.values()))
         for record in records:
@@ -200,8 +199,6 @@ def publish_exact_graph(
             source = GitSource.model_validate(location.model_dump(exclude={"path"}))
             git_groups.setdefault(source, []).append(location)
         else:
-            if digest is None:
-                raise RunPromotionError("source file hash is missing")
             used[location] = ResolvedFileRef(
                 stored_at=location, bytes=size, sha256=digest
             )
@@ -232,16 +229,12 @@ def publish_exact_graph(
         files: dict[str, PublicationSource] = {}
         members = []
         for location in locations:
-            raw = fetcher(location)
-            identity = SnapshotFileRef(
-                path=location.path,
-                bytes=len(raw),
-                sha256=hashlib.sha256(raw).hexdigest(),
-            )
-            reader._record_file(location, identity.bytes, identity.sha256)
+            size, digest = reader.source_files[location]
+            identity = SnapshotFileRef(path=location.path, bytes=size, sha256=digest)
             reference = ResolvedGitFileRef(
                 stored_at=location, sha256=identity.sha256, bytes=identity.bytes
             )
+            path = fetcher.path(reference)
             proof = store.registry.git_file_proof(location)
             if proof is None or proof.reference != reference:
                 raise RunPromotionError("Git source has no verified membership proof")
@@ -250,11 +243,10 @@ def publish_exact_graph(
                 raise RunPromotionError(
                     "Git proof snapshot contains a conflicting path"
                 )
-            files[location.path] = fetcher.path(reference)
-            files[metadata_path] = canonical_json_bytes(proof)
-            members.extend(
-                (identity, reader.source_identity(metadata_path, files[metadata_path]))
-            )
+            files[location.path] = path
+            proof_bytes = canonical_json_bytes(proof)
+            files[metadata_path] = proof_bytes
+            members.extend((identity, snapshot_file(metadata_path, proof_bytes)))
             used[location] = reference
             if space is not None:
                 space.check()
@@ -299,7 +291,7 @@ def publish_exact_graph(
         raise RunPromotionError("saved publication receipt differs")
     write_synchronized(receipt_path, receipt_raw)
     relative = receipt_path.relative_to(root).as_posix()
-    member = reader.source_identity(relative, receipt_raw)
+    member = snapshot_file(relative, receipt_raw)
     receipt_source = LocalStageResultSnapshotRef(
         workspace=root, store=store.store, commit=manifest_revision((member,))
     )
@@ -343,6 +335,8 @@ def _copy_snapshot(
     saved = journal.progress.copies.get(document_digest(inventory.source))
     if verify_only and (saved is None or saved.published is None):
         raise RunPromotionError("publication is incomplete")
+    if saved is not None and saved.published is not None:
+        return publish_captured_snapshot(journal, inventory, {})
     staging_root = (
         space.root / "staging" if space is not None else journal.path.parent / "staging"
     )
@@ -369,8 +363,7 @@ def _copy_snapshot(
 def _register_verified_copy(store: LocalArtifactStore, copy: SnapshotCopy) -> None:
     """Persist a binding only after independent verification of the remote bytes."""
     proof_path = f".viper/promotion/proofs/{document_digest(copy)}.json"
-    write_synchronized(store.repository_root / proof_path, canonical_json_bytes(copy))
-    store.registry.register_backing(copy, proof_path)
+    store.registry.persist_backing(copy, proof_path)
 
 
 def _copied_file(

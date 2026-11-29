@@ -4,11 +4,22 @@ from __future__ import annotations
 
 import fcntl
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from ._schema import RelPath
 from .ids import InputName, RunId, StageId
+from .inputs import ExternalInputRef, FutureInputRef
+from .runs import RunPlan
+from .serialization import document_digest
+from .stages import (
+    ComputationApplication,
+    ComputationApplicationUnion,
+    StageApplication,
+    StageContextBinding,
+)
 
 
 class WorkspaceError(RuntimeError):
@@ -40,9 +51,13 @@ class RunWorkspaceLock:
             if descriptor is not None:
                 os.close(descriptor)
             raise WorkspaceError("run workspace already has an active owner") from exc
-        os.ftruncate(descriptor, 0)
-        os.write(descriptor, f"{os.getpid()}\n".encode())
-        os.fsync(descriptor)
+        try:
+            os.ftruncate(descriptor, 0)
+            os.write(descriptor, f"{os.getpid()}\n".encode())
+            os.fsync(descriptor)
+        except BaseException:
+            os.close(descriptor)
+            raise
         object.__setattr__(self, "_descriptor", descriptor)
 
     def release(self) -> None:
@@ -115,34 +130,15 @@ class AttemptWorkspace:
 
     def acquire(self) -> None:
         """Acquire operating-system-managed ownership of the run workspace."""
-        if self._lock_descriptor is not None:
-            raise WorkspaceError("run workspace already has an active owner")
-        self.lock.parent.mkdir(parents=True, exist_ok=True)
-        descriptor: int | None = None
-        try:
-            descriptor = os.open(
-                self.lock,
-                os.O_CREAT | os.O_RDWR,
-                0o600,
-            )
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (BlockingIOError, OSError) as exc:
-            if descriptor is not None:
-                os.close(descriptor)
-            raise WorkspaceError("run workspace already has an active owner") from exc
-        os.ftruncate(descriptor, 0)
-        os.write(descriptor, f"{os.getpid()}\n".encode())
-        os.fsync(descriptor)
-        object.__setattr__(self, "_lock_descriptor", descriptor)
+        lock = RunWorkspaceLock(self.lock, self._lock_descriptor)
+        lock.acquire()
+        object.__setattr__(self, "_lock_descriptor", lock._descriptor)
 
     def release(self) -> None:
         """Release this process's advisory run-workspace lock."""
-        descriptor = self._lock_descriptor
-        if descriptor is None:
-            return
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
-        object.__setattr__(self, "_lock_descriptor", None)
+        lock = RunWorkspaceLock(self.lock, self._lock_descriptor)
+        lock.release()
+        object.__setattr__(self, "_lock_descriptor", lock._descriptor)
 
 
 def next_attempt_id(workspace_root: Path, run_id: RunId) -> int:
@@ -199,4 +195,49 @@ def stored_input_path(
     return (
         f".viper/workspaces/{run_id}/attempt-{attempt_id}/"
         f"inputs/{stage_id}/{input_name}/{relative_path.as_posix()}"
+    )
+
+
+def stage_context_binding(
+    run: RunPlan,
+    attempt_id: int,
+    stage_id: StageId,
+    stage: ComputationApplication,
+    predecessors: Mapping[StageId, StageApplication],
+) -> StageContextBinding:
+    """Derive independently loaded plan declarations into the logical invocation."""
+    paths: dict[InputName, RelPath] = {}
+    for name, reference in stage.inputs.items():
+        if isinstance(reference, FutureInputRef):
+            paths[name] = (
+                predecessors[reference.producer_stage_id].outputs[reference.name].path
+            )
+        elif isinstance(reference, ExternalInputRef):
+            paths[name] = captured_input_path(
+                run_id=run.run_id,
+                attempt_id=attempt_id,
+                stage_id=stage_id,
+                input_name=name,
+                source_path=reference.source.path,
+            )
+        else:
+            paths[name] = stored_input_path(
+                run_id=run.run_id,
+                attempt_id=attempt_id,
+                stage_id=stage_id,
+                input_name=name,
+                declared_path=reference.path,
+            )
+    return StageContextBinding(
+        run_id=run.run_id,
+        attempt_id=attempt_id,
+        stage_id=stage_id,
+        config_type=stage.config_type,
+        config_digest=document_digest(cast(ComputationApplicationUnion, stage).config),
+        inputs=paths,
+        outputs={name: value.path for name, value in stage.outputs.items()},
+        metric_ids=stage.metric_ids,
+        numpy_generator_names=tuple(
+            sorted(run.reproducibility.numpy_randomness.generators)
+        ),
     )

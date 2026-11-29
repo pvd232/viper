@@ -184,7 +184,7 @@ verifies each new supplied remote copy and retains downloaded bytes for reuse;
 already registered verified proofs are reused. Reimporting a known proof does not
 prefetch its evicted payloads; the resolver restores requested files. Complete inventory remains separate
 from resident files, including inventories whose bytes share another snapshot's backing.
-It does not recreate the previous machine's absolute directories.
+It does not recreate the previous machine's absolute directories. Local snapshot inventories must be registered by publication or verified import; old unregistered directories are not adopted automatically.
 
 For a selected set of snapshot proofs use `import_publication_copies(...)`. These are
 verified per-snapshot copies; they do not assert that a still-open driver has finished.

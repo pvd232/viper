@@ -35,6 +35,7 @@ from ._schema import (
 from .ids import HumanId
 from .references import GitFileRef, ResolvedGitFileRef
 from .resume import DataLoaderConfiguration
+from .worker import worker_python_path
 
 
 class GCEBootImageRef(ProtocolModel):
@@ -731,6 +732,27 @@ def process_environment(
     else:
         values["CUDA_VISIBLE_DEVICES"] = ""
     return values
+
+
+def child_process_environment(
+    seed: RNGSeed,
+    reproducibility: ReproducibilitySpec,
+    compute: ComputeSpec,
+) -> dict[str, str]:
+    """Prepare fresh startup controls and package precedence for a scientific child."""
+    cuda_ordinal = select_cuda_device(compute.model) if compute.kind == "cuda" else None
+    env = os.environ.copy()
+    env.pop("CUBLAS_WORKSPACE_CONFIG", None)
+    env.update(
+        {
+            str(key): value
+            for key, value in process_environment(
+                seed, reproducibility, compute, cuda_ordinal=cuda_ordinal
+            ).items()
+        }
+    )
+    env["PYTHONPATH"] = worker_python_path(env.get("PYTHONPATH"))
+    return env
 
 
 def _sha256(value: bytes) -> str:

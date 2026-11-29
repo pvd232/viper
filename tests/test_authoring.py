@@ -2,6 +2,8 @@
 
 import hashlib
 import importlib.util
+import os
+import sys
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -19,9 +21,9 @@ from viper import _subprocess as subprocess
 from viper._source_closure import workspace_dependency_refs
 from viper.artifacts import StageArtifactRef
 from viper.authoring import (
+    ComputationDraft,
     RunIdMap,
     RunPlanDraft,
-    TrainSpecDraft,
     VariantDraft,
     _compile_plan,
     _compile_variant,
@@ -82,6 +84,7 @@ from viper.runtime import (
 )
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import (
+    BuildApplication,
     StageContext,
     StageFileAccessMode,
     StageImplementationRef,
@@ -501,7 +504,7 @@ def test_python_stage_drafts_replace_yaml_authoring() -> None:
         file_access="declared",
     )
 
-    assert isinstance(draft.spec, TrainSpecDraft)
+    assert isinstance(draft.spec, ComputationDraft)
     assert draft.spec.implementation is fit
     assert draft.spec.file_access == "declared"
     assert draft.outputs["model"].producer is draft
@@ -616,6 +619,189 @@ def test_plan_rejects_every_nested_mutator() -> None:
         draft.experiment.variants.clear()
     with pytest.raises(TypeError, match="frozen plan"):
         draft.experiment.variants["baseline"].stages.update({})
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+def test_plan_freezes_config_and_output_extras(expanded: bool) -> None:
+    """Freeze Pydantic extras, aliases and the estimator's exact producer."""
+    old, variants = _immutable_plan()
+    original = variants["baseline"].stages["train"]
+    assert isinstance(original.spec, ComputationDraft)
+    extras = original.spec.config.model_extra
+    outputs = original.spec.outputs.model_extra
+    assert extras is not None and outputs is not None
+    shared = {"nested": ["original"]}
+    extras["first"] = shared
+    extras["second"] = shared
+    outputs["report"] = output(
+        path="report.bin", loader=load_generated, data_role="training"
+    )
+    study = old.experiment.model_copy(update={"variants": variants})
+    arguments = dict(
+        source=old.source, env=old.env, reproducibility=old.reproducibility
+    )
+    frozen = (
+        expand(study, **arguments)[0]
+        if expanded
+        else plan(experiment=study, **arguments)
+    )
+    selected = frozen.experiment.variants["baseline"]
+    producer = selected.stages["train"]
+    assert selected.estimator.producer is producer
+    assert isinstance(producer.spec, ComputationDraft)
+    frozen_extras = producer.spec.config.model_extra
+    frozen_outputs = producer.spec.outputs.model_extra
+    assert frozen_extras is not None and frozen_outputs is not None
+    assert frozen_extras["first"] is frozen_extras["second"]
+    assert producer.outputs["report"].producer is producer
+    shared["nested"].append("mutated")
+    outputs.pop("report")
+    assert producer.spec.config.model_dump(mode="json") == {
+        "schema_version": 2,
+        "first": {"nested": ["original"]},
+        "second": {"nested": ["original"]},
+    }
+    assert producer.spec.outputs["report"].path == "report.bin"
+    with pytest.raises(TypeError, match="frozen plan"):
+        frozen_extras["new"] = 1
+    with pytest.raises(TypeError, match="frozen plan"):
+        frozen_extras["first"]["nested"].append("mutated")
+    with pytest.raises(TypeError, match="frozen plan"):
+        frozen_outputs.clear()
+
+
+def test_plan_rejects_cycles_in_config_extras() -> None:
+    """Reject recursive extra-field values with the existing cycle boundary."""
+    old, variants = _immutable_plan()
+    stage_spec = variants["baseline"].stages["train"].spec
+    assert isinstance(stage_spec, ComputationDraft)
+    extras = stage_spec.config.model_extra
+    assert extras is not None
+    extras["recursive"] = extras
+    with pytest.raises(TypeError, match="recursive plan values"):
+        plan(
+            experiment=old.experiment.model_copy(update={"variants": variants}),
+            source=old.source,
+            env=old.env,
+            reproducibility=old.reproducibility,
+        )
+
+
+@pytest.mark.parametrize("competing", [b"same", b"different"])
+def test_authoring_exact_install_resists_competing_writer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    competing: bytes,
+) -> None:
+    """Install immutable bytes without clobbering a winner at link time."""
+    target = tmp_path / "spec.yaml"
+    original_link = os.link
+
+    def competing_link(source, destination):
+        """Install competing bytes immediately before the atomic operation."""
+        target.write_bytes(competing)
+        return original_link(source, destination)
+
+    monkeypatch.setattr(os, "link", competing_link)
+    if competing == b"same":
+        authoring._write_exact_file(target, b"same")
+    else:
+        with pytest.raises(FileExistsError, match="refusing to replace"):
+            authoring._write_exact_file(target, b"same")
+    assert target.read_bytes() == competing
+    assert tuple(tmp_path.iterdir()) == (target,)
+    authoring._write_exact_file(target, competing)
+    assert target.read_bytes() == competing
+
+
+def test_workspace_source_freeze_preserves_exact_reference_fields(
+    tmp_path: Path,
+) -> None:
+    """Independently match the four source reference paths and hash policies."""
+    source = tmp_path / "definitions.py"
+    source.write_text(
+        "from viper import config\n"
+        "from viper.stages import build\n"
+        "from viper.metrics import metric\n"
+        "from viper.http import http\n"
+        "class Build(config.BuildConfig):\n    count: int = 2\n"
+        "class Metric(config.MetricConfig):\n    label: str = 'é'\n"
+        "class Http(config.HttpConfig):\n    retries: int = 3\n"
+        "@build(config=Build)\ndef compute(context):\n    pass\n"
+        "@metric(metric_id='value', mode='stateless')\n"
+        "def value(context):\n    return 1.0\n"
+        "@http(id='fetch', config=Http)\ndef fetch(context):\n    pass\n"
+        "def load(path):\n    return path.read_bytes()\n",
+        encoding="utf-8",
+    )
+    _git(tmp_path, "init", "--quiet")
+    _git(tmp_path, "add", "definitions.py")
+    spec = importlib.util.spec_from_file_location("definitions", source)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {"definitions": module}):
+        spec.loader.exec_module(module)
+        draft = stage(
+            module.compute,
+            outputs=StageOutputs[OutputDraft](
+                report=output(
+                    path="report.bin",
+                    loader=module.load,
+                    data_role="training",
+                )
+            ),
+        )
+        application = authoring._freeze_stage(
+            tmp_path, RUN_ROOT, "build", {}, draft.spec
+        )
+        metric_spec = authoring._compile_metric(
+            tmp_path, measure(module.value, config=module.Metric())
+        )
+        http_spec = authoring._freeze_http(
+            tmp_path,
+            CustomHttpDraft(implementation=module.fetch, config=module.Http()),
+        )
+        raw = source.read_bytes()
+        identity = {
+            "path": "definitions.py",
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "bytes": len(raw),
+        }
+        assert isinstance(application, BuildApplication)
+        assert isinstance(http_spec, authoring.WorkspaceHttpImplementationSpec)
+        assert application.implementation.model_dump(mode="json") == {
+            **identity,
+            "symbol": "compute",
+            "dependencies": [],
+        }
+        assert application.outputs["report"].loader.model_dump() == {
+            **identity,
+            "symbol": "load",
+        }
+        assert metric_spec.implementation.model_dump() == {
+            **identity,
+            "symbol": "value",
+        }
+        assert http_spec.implementation.model_dump() == {**identity, "symbol": "fetch"}
+        for record, symbol in (
+            (application.config_type, "Build"),
+            (metric_spec.config_type, "Metric"),
+            (http_spec.config_type, "Http"),
+        ):
+            expected = ConfigTypeRef(
+                owner="workspace",
+                symbol=symbol,
+                **identity,
+                definition_sha256=hashlib.sha256(
+                    b"class Build(config.BuildConfig):\n    count: int = 2\n"
+                ).hexdigest()
+                if symbol == "Build"
+                else None,
+                schema_sha256=config.config_schema_sha256(module.Build)
+                if symbol == "Build"
+                else None,
+            )
+            assert serialize_document(record) == serialize_document(expected)
 
 
 def _compiled_plan(
@@ -937,7 +1123,7 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     training = existing.experiment.variants["baseline"].stages["train"]
-    assert isinstance(training.spec, TrainSpecDraft)
+    assert isinstance(training.spec, ComputationDraft)
     loss = training.spec.metrics[0]
     dataset = RunArtifactDraft(
         run=RunResultRef.model_validate(
@@ -1492,7 +1678,7 @@ def test_plan_requires_an_explicit_choice_when_ambiguous(selection: str) -> None
 
 def test_named_inputs_preserve_paths_roles_and_reject_name_conflicts() -> None:
     """Preserve input values and reject duplicate or conflicting names."""
-    assert isinstance(example_training.spec, TrainSpecDraft)
+    assert isinstance(example_training.spec, ComputationDraft)
     dataset = external_input(
         "dataset", path="examples/data/tiny.csv", data_role="training"
     )
@@ -1508,7 +1694,7 @@ def test_named_inputs_preserve_paths_roles_and_reject_name_conflicts() -> None:
         example_training.spec.implementation, inputs={"dataset": dataset}, **arguments
     )
     assert selected.spec == mapped.spec
-    assert isinstance(selected.spec, TrainSpecDraft)
+    assert isinstance(selected.spec, ComputationDraft)
     assert selected.spec.inputs["dataset"] == dataset
     assert dataset.path == "examples/data/tiny.csv"
     assert dataset.data_role == "training"
@@ -1524,7 +1710,7 @@ def test_named_inputs_preserve_paths_roles_and_reject_name_conflicts() -> None:
 
 def test_download_input_roots_require_an_input_at_authoring() -> None:
     """Reject a closure policy that has no provenance branch to prove."""
-    assert isinstance(example_training.spec, TrainSpecDraft)
+    assert isinstance(example_training.spec, ComputationDraft)
 
     with pytest.raises(ValueError, match="require at least one input"):
         stage(
@@ -1539,7 +1725,7 @@ def test_download_input_roots_require_an_input_at_authoring() -> None:
 
 def test_stage_uses_the_decorators_config_defaults() -> None:
     """Omitting config preserves the decorator's config class and defaults."""
-    assert isinstance(example_training.spec, TrainSpecDraft)
+    assert isinstance(example_training.spec, ComputationDraft)
     selected = stage(
         example_training.spec.implementation,
         inputs=example_training.spec.inputs,
@@ -1547,14 +1733,14 @@ def test_stage_uses_the_decorators_config_defaults() -> None:
         metrics=example_training.spec.metrics,
         objective=example_training.spec.objective,
     )
-    assert isinstance(selected.spec, TrainSpecDraft)
+    assert isinstance(selected.spec, ComputationDraft)
     assert type(selected.spec.config) is config.TrainConfig
     assert selected.spec.config == example_training.spec.config
 
 
 def test_stage_defaults_to_verified_reuse_with_explicit_opt_out() -> None:
     """Preserve default reuse and explicit recomputation in Python stage drafts."""
-    assert isinstance(example_training.spec, TrainSpecDraft)
+    assert isinstance(example_training.spec, ComputationDraft)
     arguments = {
         "inputs": example_training.spec.inputs,
         "outputs": example_training.spec.outputs,
@@ -1563,19 +1749,19 @@ def test_stage_defaults_to_verified_reuse_with_explicit_opt_out() -> None:
     }
     selected = stage(example_training.spec.implementation, **arguments)
     recomputed = stage(example_training.spec.implementation, reuse="never", **arguments)
-    assert isinstance(selected.spec, TrainSpecDraft)
-    assert isinstance(recomputed.spec, TrainSpecDraft)
+    assert isinstance(selected.spec, ComputationDraft)
+    assert isinstance(recomputed.spec, ComputationDraft)
     assert selected.spec.reuse == "verified"
     assert recomputed.spec.reuse == "never"
 
     draft_values = example_training.spec.model_dump()
     draft_values.pop("reuse")
-    assert TrainSpecDraft.model_validate(draft_values).reuse == "verified"
+    assert ComputationDraft.model_validate(draft_values).reuse == "verified"
 
 
 def test_upstream_input_tuples_preserve_producers_and_allow_aliases() -> None:
     """Keep upstream identity when inheriting or changing the receiving input name."""
-    assert isinstance(example_training.spec, TrainSpecDraft)
+    assert isinstance(example_training.spec, ComputationDraft)
     model = example_training.outputs["model"]
     alias = external_input("dataset", source=model)
     arguments = {
@@ -1586,7 +1772,7 @@ def test_upstream_input_tuples_preserve_producers_and_allow_aliases() -> None:
     consumer = stage(
         example_training.spec.implementation, inputs=(model, alias), **arguments
     )
-    assert isinstance(consumer.spec, TrainSpecDraft)
+    assert isinstance(consumer.spec, ComputationDraft)
     direct = consumer.spec.inputs["model"]
     renamed = consumer.spec.inputs["dataset"]
     assert isinstance(direct, authoring.StageDraftOutputRef)
@@ -1713,7 +1899,7 @@ def test_matrix_rejects_incomplete_mismatched_or_duplicate_cells() -> None:
 
 def test_stage_requires_values_for_required_custom_config_fields() -> None:
     """A missing custom setting fails during declaration, before execution."""
-    assert isinstance(example_training.spec, TrainSpecDraft)
+    assert isinstance(example_training.spec, ComputationDraft)
 
     class RequiredConfig(config.TrainConfig):
         epochs: int

@@ -37,14 +37,14 @@ completion_evidence = ["implementation_review"]
 
 [[requirements]]
 id = "CFO-REQ-02"
-claim = "Persist each original SnapshotInventory independently of resident payloads. One store-owned registry is authoritative for immutable inventory links, current physical bindings, artifact preferences and coordinated access; per-operation journals are not a second binding or retention authority. Reconstruct a fully resident legacy snapshot inventory once and validate it with the existing shared inventory validator before allowing partial residency. A missing registration is distinct from malformed or conflicting metadata. Retiring a binding invalidates its location without granting authority to delete an external file."
+claim = "Persist each original SnapshotInventory independently of resident payloads. One store-owned registry is authoritative for immutable inventory links, current physical bindings, artifact preferences and coordinated access; per-operation journals are not a second binding or retention authority. Require an original inventory registered by publication or verified import before listing or resolving a local snapshot. Do not infer membership by scanning historical resident directories, even when complete. A missing registration is distinct from malformed or conflicting metadata. Retiring a binding invalidates its location without granting authority to delete an external file."
 depends_on = ["CFO-REQ-01"]
 verifier_ids = ["CFO-VR-02"]
 
 
 [[requirements]]
 id = "CFO-REQ-03"
-claim = "LocalArtifactStore owns ordinary verified file resolution and complete snapshot listing. Select an available verified registered original first, then a shared content-addressed payload beneath .viper/store; only an absent usable local payload requires download from existing verified backing. Fresh RunFetcher instances use the same registry, and current-workspace bindings for an unchanged original reference are consulted before legacy workspace paths. Resident resolution does not construct a cloud client or require cloud credentials. Managed payload downloads use existing streaming and atomic-installation code without a second persistent provider payload cache. Preserve serialized references and complete inventory during partial residency, including bundle-relative filenames. RunFetcher retains execution-scoped verification reuse while delegating ordinary persistent caching; bounded transfer staging stays separate. Original outputs are not copied merely to populate a cache."
+claim = "LocalArtifactStore owns ordinary verified file resolution and complete snapshot listing. Select an available verified registered original first, then a shared content-addressed payload beneath .viper/store; only an absent usable local payload requires download from existing verified backing. Fresh RunFetcher instances use the same registry, and current-workspace bindings for an unchanged original reference are consulted before the registered original workspace. Resident resolution does not construct a cloud client or require cloud credentials. Managed payload downloads use existing streaming and atomic-installation code without a second persistent provider payload cache. Preserve serialized references and complete inventory during partial residency, including bundle-relative filenames. RunFetcher retains execution-scoped verification reuse while delegating ordinary persistent caching; bounded transfer staging stays separate. Original outputs are not copied merely to populate a cache."
 depends_on = ["CFO-REQ-02"]
 verifier_ids = ["CFO-VR-03", "CFO-VR-14"]
 
@@ -108,12 +108,13 @@ success_case = { repository_id = "viper", path = "tests/test_storage_registry.py
 rejection_cases = [
   { repository_id = "viper", path = "tests/test_storage_registry.py", symbol = "test_registered_inventory_cannot_change" },
   { repository_id = "viper", path = "tests/test_storage_registry.py", symbol = "test_custody_conflict_rolls_back_new_snapshot" },
+  { repository_id = "viper", path = "tests/test_storage_inventory.py", symbol = "test_unregistered_inventory_rejects_resident_legacy_layout" },
 ]
 
 [[verifiers]]
 id = "CFO-VR-03"
 requirement_ids = ["CFO-REQ-03"]
-acceptance_conditions = ["Distinct immutable member addresses with equal verified content share one ordinary managed payload while preserving references and bundle-relative materialization.", "A selected changed original and a downloaded size or SHA-256 mismatch fail before a usable path is returned; failed downloads never install payloads. Legacy inventory is complete before partial residency."]
+acceptance_conditions = ["Distinct immutable member addresses with equal verified content share one ordinary managed payload while preserving references and bundle-relative materialization.", "A selected changed original and a downloaded size or SHA-256 mismatch fail before a usable path is returned; failed downloads never install payloads. Registered inventory remains complete during partial residency."]
 success_case = { repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_local_members_share_payload_without_changing_references" }
 rejection_cases = [
   { repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_corrupt_registered_original_is_reported" },
@@ -239,7 +240,7 @@ id = "CFO-PB-02"
 requirement_ids = ["CFO-REQ-02"]
 depends_on = ["CFO-PB-01"]
 repository_id = "viper"
-requirement_contribution = "Persist immutable inventories and current bindings in one registry; connect publication and listing immediately, with validated resident-snapshot adoption."
+requirement_contribution = "Persist immutable inventories and current bindings in one registry; connect publication and listing immediately, with required registered inventories and fail-closed rejection of unregistered layouts."
 completion_evidence = ["implementation_review"]
 
 [[pair_blocks]]
@@ -316,7 +317,7 @@ id = "CFO-VR-14"
 requirement_ids = ["CFO-REQ-03"]
 acceptance_conditions = [
   "Fresh fetchers and current-workspace bindings resolve resident originals before provider construction, credentials or network access; unchanged references survive original workspace loss when registered locally.",
-  "Corrupt active metadata is not treated as a legacy miss, and managed Hugging Face payload restoration uses the existing direct stream into the shared store rather than a second persistent Hub payload copy.",
+  "Corrupt active metadata is not treated as a missing registration, and managed Hugging Face payload restoration uses the existing direct stream into the shared store rather than a second persistent Hub payload copy.",
 ]
 success_case = { repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_fresh_fetcher_reuses_registered_original_without_cloud_client" }
 rejection_cases = [

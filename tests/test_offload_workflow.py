@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -41,11 +40,12 @@ from viper.evidence import (
     VerificationPolicy,
     VerifiedProducerRun,
     VerifiedRunPlan,
+    verified_input_identity,
 )
 from viper.execution.errors import RunError
 from viper.execution.results import RunExecutionResult
 from viper.experiments import ExperimentSpec, VariantSpec
-from viper.metrics import MetricVerificationReceipt
+from viper.metrics import MetricExecutionReceipt, MetricVerificationReceipt
 from viper.outputs import OutputSpec
 from viper.references import (
     FileIdentity,
@@ -60,7 +60,6 @@ from viper.references import (
     resolve_snapshot_file_ref,
     storage_file,
 )
-from viper.reuse import verified_input_identity
 from viper.runs import RunAttempt, RunPlan, RunResult
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import ComputationApplication, ComputationResult, TrainApplication
@@ -261,7 +260,7 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
     inputs = verified.inputs.get(template.stage_id, {})
     calls = []
 
-    def execute(*args: Any, **kwargs: Any) -> SimpleNamespace:
+    def execute(*args: Any, **kwargs: Any) -> MetricExecutionReceipt:
         calls.append(kwargs)
         assert kwargs["dependencies"] == template.production.dependencies
         assert len(kwargs["member_names"]) == len(template.production.dependencies)
@@ -271,7 +270,7 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
             if kwargs["purpose"] == "measurement"
             else template.recomputation
         )
-        return SimpleNamespace(receipt=receipt)
+        return receipt
 
     monkeypatch.setattr(metric_execution, "execute_metric_process", execute)
     measurement_paths = []
@@ -523,10 +522,9 @@ def test_native_reuse_keeps_the_existing_original_without_another_payload(
     original.write_bytes(raw)
     publisher = LocalSnapshotPublisher(tmp_path)
     with workflow(tmp_path):
-        commit, members = publisher.store._publish(
+        source, members = publisher.store._publish(
             {"old/model.pt": original}, path_custody="output"
         )
-        source = LocalStageResultSnapshotRef(workspace=tmp_path, commit=commit)
         write = type(publisher.store._objects).write
 
         def store_metadata(cache, reference: ResolvedFileRef, content: bytes) -> None:

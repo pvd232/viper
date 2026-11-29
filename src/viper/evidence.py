@@ -2,25 +2,41 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ._schema import DataRole, RelPath
+from ._schema import DataRole, RelPath, RNGSeed
 from .artifacts import ResolvedArtifact
 from .benchmark import BenchmarkResult, BenchmarkSpec
 from .experiments import ExperimentSpec, VariantSpec
-from .ids import InputName, StageId
-from .metrics import Measurement
+from .ids import InputName, MetricId, StageId
+from .metrics import Measurement, MetricSpec
 from .references import (
+    FileIdentity,
     ResolvedFileRef,
     RunPlanRef,
+    RunResultRef,
     SnapshotFileRef,
     StorageModel,
 )
-from .reuse import StageReuseReceipt
+from .reuse import (
+    ReusedStageCompletion,
+    ReuseInputIdentity,
+    StageReuseCandidate,
+    StageReuseKey,
+    StageReuseReceipt,
+    artifact_input_identity,
+    reuse_digest,
+)
 from .runs import RunAttempt, RunPlan, RunResult
-from .stages import StageApplication, StageResult
+from .runtime import EnvSpec, ReproducibilitySpec
+from .stages import (
+    ComputationApplication,
+    ComputationResult,
+    StageApplication,
+    StageResult,
+)
 
 
 class VerificationError(ValueError):
@@ -134,6 +150,161 @@ class VerifiedBenchmarkResult:
 
 
 StorageFetcher = Callable[[StorageModel], bytes]
+
+
+def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:
+    """Normalize a stage application for the bound computation identity."""
+    payload = stage.model_dump(mode="json")
+    if not isinstance(payload.get("inputs"), dict):
+        raise ValueError("stage inputs are invalid")
+    # Bound input names, roles and file structure are recorded in key.inputs.
+    # Producer references and root admissibility are verified independently.
+    for name in ("reuse", "inputs", "input_roots", "env"):
+        payload.pop(name, None)
+    config_type = payload.get("config_type")
+    if isinstance(config_type, dict) and config_type.get("definition_sha256"):
+        config_type.pop("sha256", None)
+        config_type.pop("bytes", None)
+    outputs = payload["outputs"]
+    if not isinstance(outputs, dict):
+        raise ValueError("stage outputs are invalid")
+    for output in outputs.values():
+        if not isinstance(output, dict) or not isinstance(output.get("path"), str):
+            raise ValueError("stage output path is invalid")
+        # Retain the named output and its author-selected relative path.
+        output.pop("path")
+    return payload
+
+
+def _normalized_environment(
+    env: EnvSpec,
+    lockfile: FileIdentity | None,
+) -> dict[str, object]:
+    """Separate immutable lockfile content from its Git storage address."""
+    if lockfile is None:
+        raise ValueError("bound computation requires verified lockfile identity")
+    payload = env.model_dump(mode="json")
+    payload["lockfile"] = {"sha256": lockfile.sha256, "bytes": lockfile.bytes}
+    return payload
+
+
+def verified_input_identity(
+    input_name: InputName,
+    value: VerifiedInput,
+) -> ReuseInputIdentity:
+    """Identify the same immutable input values used at execution."""
+    return artifact_input_identity(
+        input_name,
+        value.data_role,
+        value.artifact,
+    )
+
+
+def build_stage_reuse_key(
+    *,
+    stage_id: StageId,
+    stage: ComputationApplication,
+    inputs: Sequence[ReuseInputIdentity],
+    seed: RNGSeed,
+    env: EnvSpec,
+    reproducibility: ReproducibilitySpec,
+    metrics: Mapping[MetricId, MetricSpec],
+    lockfile: FileIdentity | None,
+) -> StageReuseKey:
+    """Build the version-four identity of one bound stage."""
+    names = tuple(item.input_name for item in inputs)
+    if len(set(names)) != len(names) or set(names) != set(stage.inputs):
+        raise ValueError("bound computation requires every declared input once")
+    selected_metrics = tuple(metrics[metric_id] for metric_id in stage.metric_ids)
+    return StageReuseKey(
+        stage_id=stage_id,
+        stage_sha256=reuse_digest(_normalized_stage(stage)),
+        inputs=tuple(sorted(inputs, key=lambda item: item.input_name)),
+        seed=seed,
+        env_sha256=reuse_digest(_normalized_environment(env, lockfile)),
+        reproducibility_sha256=reuse_digest(reproducibility),
+        metric_sha256s=tuple(reuse_digest(metric) for metric in selected_metrics),
+    )
+
+
+def attempt_reuse_candidates(
+    source_run: RunResultRef,
+    verified: VerifiedRunResult,
+    attempt_id: int,
+) -> tuple[StageReuseCandidate, ...]:
+    """Build reuse candidates from one verified attempt, successful or failed."""
+    attempt_pairs = tuple(zip(verified.attempts, verified.result.attempts, strict=True))
+    selected = next(
+        (
+            (attempt, reference)
+            for attempt, reference in attempt_pairs
+            if attempt.attempt_id == attempt_id
+        ),
+        None,
+    )
+    if selected is None:
+        raise ValueError("verified run has no selected attempt reference")
+    attempt, attempt_reference = selected
+    stage_references = {item.stage_id: item for item in attempt.resolved_stages}
+    resolved_stages = verified.attempt_stages.get(attempt_id, {})
+    attempt_inputs = verified.attempt_inputs.get(attempt_id, {})
+    metrics = {item.metric_id: item for item in verified.plan.experiment.metrics}
+    candidates = []
+    for stage_id, resolved in resolved_stages.items():
+        if not isinstance(resolved, ComputationResult):
+            continue
+        completion = resolved.completion
+        stage = verified.plan.stages[stage_id]
+        if not isinstance(stage, ComputationApplication):
+            raise ValueError("verified computation has a different application kind")
+        source_stage = stage_references.get(stage_id)
+        if source_stage is None:
+            raise ValueError("verified stage has no selected attempt reference")
+        inputs = tuple(
+            verified_input_identity(name, value)
+            for name, value in sorted(attempt_inputs.get(stage_id, {}).items())
+        )
+        if len(inputs) != len(stage.inputs):
+            continue
+        if isinstance(completion, ReusedStageCompletion):
+            receipt = verified.attempt_reuse.get(attempt_id, {}).get(stage_id)
+            if receipt is None:
+                continue
+            key = receipt.key
+        else:
+            key = build_stage_reuse_key(
+                stage_id=stage_id,
+                stage=stage,
+                inputs=inputs,
+                seed=verified.plan.run.seed,
+                env=stage.env or verified.plan.run.env,
+                reproducibility=verified.plan.run.reproducibility,
+                metrics=metrics,
+                lockfile=completion.env.lockfile,
+            )
+        candidates.append(
+            StageReuseCandidate(
+                key=key,
+                source_run=source_run,
+                source_attempt=attempt_reference,
+                attempt_id=attempt.attempt_id,
+                source_stage=source_stage,
+                completed_at=resolved.completed_at,
+            )
+        )
+    return tuple(candidates)
+
+
+def catalog_reuse_candidates(
+    source_run: RunResultRef,
+    verified: VerifiedRunResult,
+) -> tuple[StageReuseCandidate, ...]:
+    """Build catalog candidates from one fully verified successful run."""
+    successful_id = verified.result.successful_attempt_id
+    if successful_id is None:
+        return ()
+    return attempt_reuse_candidates(source_run, verified, successful_id)
+
 
 __all__ = [
     "StorageFetcher",

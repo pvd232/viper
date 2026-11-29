@@ -23,17 +23,15 @@ from ..evidence import VerificationError, VerificationPolicy
 from ..http import ExternalExecutableSpec, ResolvedExternalExecutable
 from ..references import (
     GcsFileRef,
-    GcsStageResultSnapshotRef,
     GitFileRef,
     HuggingFaceFileRef,
-    HuggingFaceStageResultSnapshotRef,
     LocalFileRef,
-    LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
     StorageRef,
+    snapshot_location,
 )
 from ..runs import RunPlan, RunResult
 from ..serialization import parse_yaml_bytes
@@ -48,7 +46,6 @@ from .results import (
 )
 
 _STORAGE_ADAPTER = TypeAdapter(StorageRef)
-_SNAPSHOT_ADAPTER = TypeAdapter(StageResultSnapshotRef)
 
 
 def _canonical_json(value: object) -> bytes:
@@ -59,36 +56,6 @@ def _canonical_json(value: object) -> bytes:
 def _source_key(source: Mapping[str, Any]) -> str:
     """Return one stable identity for an original payload location."""
     return hashlib.sha256(_canonical_json(dict(source))).hexdigest()
-
-
-def _snapshot_location(
-    snapshot: StageResultSnapshotRef,
-    path: RelPath,
-) -> StorageModel:
-    """Build the concrete storage location of one snapshot member."""
-    if isinstance(snapshot, HuggingFaceStageResultSnapshotRef):
-        return HuggingFaceFileRef(
-            repository=snapshot.repository,
-            commit=snapshot.commit,
-            path=path,
-            repo_type=snapshot.repo_type,
-        )
-    if isinstance(snapshot, LocalStageResultSnapshotRef):
-        return LocalFileRef(
-            workspace=snapshot.workspace,
-            store=snapshot.store,
-            commit=snapshot.commit,
-            path=path,
-        )
-    assert isinstance(snapshot, GcsStageResultSnapshotRef)
-    return GcsFileRef(
-        bucket=snapshot.bucket,
-        prefix=snapshot.prefix,
-        owner=snapshot.owner,
-        workspace=snapshot.workspace,
-        revision=snapshot.revision,
-        path=path,
-    )
 
 
 class _RecordingFetcher:
@@ -185,7 +152,7 @@ class _RecordingFetcher:
         paths = self.delegate.list_snapshot_files(snapshot)
         members = []
         for path in paths:
-            location = _snapshot_location(snapshot, path)
+            location = snapshot_location(snapshot, path)
             self(location)
             members.append(_source_key(location.model_dump(mode="json")))
         self.snapshots[snapshot_key] = tuple(members)
@@ -306,7 +273,7 @@ class _BundleFetcher:
                 (GitFileRef, HuggingFaceFileRef, LocalFileRef, GcsFileRef),
             ):
                 raise RunExportError("snapshot member has no storage binding")
-            if location != _snapshot_location(snapshot, location.path):
+            if location != snapshot_location(snapshot, location.path):
                 raise RunExportError("snapshot member belongs to another snapshot")
             paths.append(location.path)
         return tuple(paths)

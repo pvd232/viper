@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from pathlib import Path
@@ -147,6 +148,11 @@ class LocalSource(ProtocolModel):
             "marking it retired does not authorize deleting the file."
         ),
     )
+
+    @staticmethod
+    def observation(status: os.stat_result) -> tuple[int, int, int, int]:
+        """Return the stat fields that identify a previously observed local copy."""
+        return status.st_dev, status.st_ino, status.st_mtime_ns, status.st_ctime_ns
 
 
 class SnapshotSources(ProtocolModel):

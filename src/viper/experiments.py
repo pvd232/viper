@@ -10,12 +10,8 @@ from pydantic import Field, model_validator
 
 from ._schema import SHA256, ProtocolModel, RNGSeed
 from .config import (
-    BuildConfig,
     Config,
-    DiagnosticConfig,
-    EmbedConfig,
-    EvalConfig,
-    TrainConfig,
+    stage_config_type,
 )
 from .ids import ExperimentId, FactorId, LevelId, ReplicateId, StageId, VariantId
 from .metrics import MetricSpec
@@ -78,20 +74,11 @@ class ExperimentSpec(ProtocolModel):
         return self
 
 
-_STAGE_CONFIG_TYPES: dict[str, type[Config]] = {
-    "build": BuildConfig,
-    "embed": EmbedConfig,
-    "diagnostic": DiagnosticConfig,
-    "train": TrainConfig,
-    "eval": EvalConfig,
-}
-
-
 def stage_config_sha256(kind: str, config: Config) -> SHA256:
     """Identify a concrete stage kind and its configuration, independent of the run."""
     # Authored workspace subclasses may serialize differently from the frozen
     # base config. Commit to the same validated JSON mapping as the stage spec.
-    config_type = _STAGE_CONFIG_TYPES[kind]
+    config_type = stage_config_type(kind)
     frozen = (
         config
         if type(config) is config_type

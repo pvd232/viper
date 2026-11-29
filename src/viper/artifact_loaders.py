@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import sys
 from pathlib import Path
@@ -16,7 +15,7 @@ from ._schema import ArtifactName
 from .references import CallableRef, byte_identity_mismatch
 from .resume import ResumeState, resume_state_load_context
 from .runs import RunPlan
-from .worker import ExecutionPolicy, WorkerRequest, execute_worker
+from .worker import ExecutionPolicy, WorkerRequest, execute_worker, worker_python_path
 
 
 class ArtifactLoaderError(RuntimeError):
@@ -153,13 +152,7 @@ def execute_artifact_loader(
 ) -> ArtifactValidationResult:
     """Invoke one artifact loader in a dedicated trusted-local worker."""
     root = workspace_root.resolve()
-    package_root = str(Path(__file__).resolve().parents[1])
-    existing_python_path = os.environ.get("PYTHONPATH")
-    python_path = (
-        package_root
-        if existing_python_path is None
-        else f"{package_root}{os.pathsep}{existing_python_path}"
-    )
+    python_path = worker_python_path(os.environ.get("PYTHONPATH"))
     context.result_path.unlink(missing_ok=True)
     context.result_path.parent.mkdir(parents=True, exist_ok=True)
     context_path = context.result_path.with_name("context.json")
@@ -183,7 +176,7 @@ def execute_artifact_loader(
         result = ArtifactLoaderWorkerResult.model_validate_json(
             context.result_path.read_text(encoding="utf-8")
         )
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise ArtifactLoaderError(
             "artifact loader worker wrote an invalid result"
         ) from exc

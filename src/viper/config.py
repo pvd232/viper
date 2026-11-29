@@ -72,6 +72,20 @@ class DiagnosticConfig(Config):
     """Config consumed by one workspace-defined diagnostic stage."""
 
 
+_STAGE_CONFIG_TYPES: dict[str, type[Config]] = {
+    "build": BuildConfig,
+    "embed": EmbedConfig,
+    "diagnostic": DiagnosticConfig,
+    "train": TrainConfig,
+    "eval": EvalConfig,
+}
+
+
+def stage_config_type(kind: str) -> type[Config]:
+    """Return the scientific configuration base for a computation kind."""
+    return _STAGE_CONFIG_TYPES[kind]
+
+
 ConfigOwner = Literal["workspace", "viper"]
 
 

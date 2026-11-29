@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Any, Literal, Protocol, Self, cast
+from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
@@ -19,9 +18,7 @@ from ._schema import (
     RNGSeed,
 )
 from .artifacts import ResolvedArtifact, artifact_members
-from .experiments import ExperimentSpec
 from .ids import InputName, MetricId, StageId
-from .metrics import MetricSpec
 from .references import (
     FileIdentity,
     ResolvedFileRef,
@@ -31,94 +28,14 @@ from .references import (
     SnapshotFileRef,
     StageResultRef,
 )
-from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
+from .runs import ResolvedAttemptRef
 from .runtime import (
-    EnvSpec,
     ExecutionContext,
     ProcessStartupReceipt,
-    ReproducibilitySpec,
     ResolvedEnv,
 )
 
 StageReuseMode = Literal["never", "verified"]
-
-
-class _ParameterizedStage(Protocol):
-    """Expose the stage fields needed to compute a reuse identity."""
-
-    @property
-    def metric_ids(self) -> tuple[MetricId, ...]: ...
-
-    @property
-    def env(self) -> EnvSpec | None: ...
-
-    @property
-    def inputs(self) -> Mapping[InputName, object]: ...
-
-    def model_dump(self, *, mode: Literal["json"]) -> dict[str, Any]: ...
-
-
-class _VerifiedInput(Protocol):
-    """Expose verified input evidence used by reuse-key construction."""
-
-    @property
-    def data_role(self) -> DataRole: ...
-
-    @property
-    def artifact(self) -> ResolvedArtifact: ...
-
-
-class _VerifiedPlan(Protocol):
-    """Expose the frozen run and experiment selected for reuse."""
-
-    @property
-    def run(self) -> RunPlan: ...
-
-    @property
-    def experiment(self) -> ExperimentSpec: ...
-
-    @property
-    def stages(self) -> Mapping[StageId, object]: ...
-
-
-class _ResolvedStage(Protocol):
-    """Expose one resolved stage result used by reuse discovery."""
-
-    @property
-    def application(self) -> ResolvedFileRef: ...
-
-    @property
-    def completed_at(self) -> AwareDatetime: ...
-
-
-class _VerifiedRun(Protocol):
-    """Expose terminal evidence needed to discover reusable stages."""
-
-    @property
-    def result(self) -> RunResult: ...
-
-    @property
-    def plan(self) -> _VerifiedPlan: ...
-
-    @property
-    def attempts(self) -> tuple[RunAttempt, ...]: ...
-
-    @property
-    def resolved_stages(self) -> Mapping[StageId, _ResolvedStage]: ...
-
-    @property
-    def inputs(self) -> Mapping[StageId, Mapping[InputName, _VerifiedInput]]: ...
-
-    @property
-    def attempt_stages(self) -> Mapping[int, Mapping[StageId, _ResolvedStage]]: ...
-
-    @property
-    def attempt_inputs(
-        self,
-    ) -> Mapping[int, Mapping[StageId, Mapping[InputName, _VerifiedInput]]]: ...
-
-    @property
-    def attempt_reuse(self) -> Mapping[int, Mapping[StageId, StageReuseReceipt]]: ...
 
 
 class ReuseFileIdentity(FileIdentity):
@@ -249,47 +166,11 @@ class StageReuseCandidate(ProtocolModel):
     completed_at: AwareDatetime
 
 
-def _canonical_sha256(value: BaseModel | dict[str, object]) -> SHA256:
+def reuse_digest(value: BaseModel | dict[str, object]) -> SHA256:
     """Hash one model or mapping through canonical JSON bytes."""
     payload = value.model_dump(mode="json") if isinstance(value, BaseModel) else value
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(raw).hexdigest()
-
-
-def _normalized_stage(stage: _ParameterizedStage) -> dict[str, object]:
-    """Normalize a stage application for the bound computation identity."""
-    payload = stage.model_dump(mode="json")
-    if not isinstance(payload.get("inputs"), dict):
-        raise ValueError("stage inputs are invalid")
-    # Bound input names, roles and file structure are recorded in key.inputs.
-    # Producer references and root admissibility are verified independently.
-    for field in ("reuse", "inputs", "input_roots", "env"):
-        payload.pop(field, None)
-    config_type = payload.get("config_type")
-    if isinstance(config_type, dict) and config_type.get("definition_sha256"):
-        config_type.pop("sha256", None)
-        config_type.pop("bytes", None)
-    outputs = payload["outputs"]
-    if not isinstance(outputs, dict):
-        raise ValueError("stage outputs are invalid")
-    for output in outputs.values():
-        if not isinstance(output, dict) or not isinstance(output.get("path"), str):
-            raise ValueError("stage output path is invalid")
-        # Retain the named output and its author-selected relative path.
-        output.pop("path")
-    return payload
-
-
-def _normalized_environment(
-    env: EnvSpec,
-    lockfile: FileIdentity | None,
-) -> dict[str, object]:
-    """Separate immutable lockfile content from its Git storage address."""
-    if lockfile is None:
-        raise ValueError("bound computation requires verified lockfile identity")
-    payload = env.model_dump(mode="json")
-    payload["lockfile"] = {"sha256": lockfile.sha256, "bytes": lockfile.bytes}
-    return payload
 
 
 def input_identity(
@@ -347,139 +228,19 @@ def artifact_input_identity(
     )
 
 
-def verified_input_identity(
-    input_name: InputName,
-    value: _VerifiedInput,
-) -> ReuseInputIdentity:
-    """Identify the same immutable input values used at execution."""
-    return artifact_input_identity(
-        input_name,
-        value.data_role,
-        value.artifact,
-    )
-
-
-def build_stage_reuse_key(
-    *,
-    stage_id: StageId,
-    stage: _ParameterizedStage,
-    inputs: Sequence[ReuseInputIdentity],
-    seed: RNGSeed,
-    env: EnvSpec,
-    reproducibility: ReproducibilitySpec,
-    metrics: Mapping[MetricId, MetricSpec],
-    lockfile: FileIdentity | None,
-) -> StageReuseKey:
-    """Build the version-four identity of one bound stage."""
-    names = tuple(item.input_name for item in inputs)
-    if len(set(names)) != len(names) or set(names) != set(stage.inputs):
-        raise ValueError("bound computation requires every declared input once")
-    selected_metrics = tuple(metrics[metric_id] for metric_id in stage.metric_ids)
-    return StageReuseKey(
-        stage_id=stage_id,
-        stage_sha256=_canonical_sha256(_normalized_stage(stage)),
-        inputs=tuple(sorted(inputs, key=lambda item: item.input_name)),
-        seed=seed,
-        env_sha256=_canonical_sha256(_normalized_environment(env, lockfile)),
-        reproducibility_sha256=_canonical_sha256(reproducibility),
-        metric_sha256s=tuple(_canonical_sha256(metric) for metric in selected_metrics),
-    )
-
-
 def bound_computation_sha256(key: StageReuseKey) -> SHA256:
     """Identify a v4 bound computation independently of its stage lookup scope."""
-    return _canonical_sha256(key.model_dump(mode="json", exclude={"stage_id"}))
+    return reuse_digest(key.model_dump(mode="json", exclude={"stage_id"}))
 
 
 def stage_reuse_key_sha256(key: StageReuseKey) -> SHA256:
     """Index a versioned computation within the admitted stage-name scope."""
-    return _canonical_sha256(
+    return reuse_digest(
         {
             "stage_id": key.stage_id,
             "computation_sha256": bound_computation_sha256(key),
         }
     )
-
-
-def attempt_reuse_candidates(
-    source_run: RunResultRef,
-    verified: _VerifiedRun,
-    attempt_id: int,
-) -> tuple[StageReuseCandidate, ...]:
-    """Build reuse candidates from one verified attempt, successful or failed."""
-    attempt_pairs = tuple(zip(verified.attempts, verified.result.attempts, strict=True))
-    selected = next(
-        (
-            (attempt, reference)
-            for attempt, reference in attempt_pairs
-            if attempt.attempt_id == attempt_id
-        ),
-        None,
-    )
-    if selected is None:
-        raise ValueError("verified run has no selected attempt reference")
-    attempt, attempt_reference = selected
-    stage_references = {item.stage_id: item for item in attempt.resolved_stages}
-    resolved_stages = verified.attempt_stages.get(attempt_id, {})
-    attempt_inputs = verified.attempt_inputs.get(attempt_id, {})
-    metrics = {item.metric_id: item for item in verified.plan.experiment.metrics}
-    candidates = []
-    for stage_id, resolved in resolved_stages.items():
-        completion = getattr(resolved, "completion", None)
-        if not isinstance(
-            completion,
-            (ExecutedStageCompletion, ReusedStageCompletion),
-        ):
-            continue
-        stage = cast("_ParameterizedStage", verified.plan.stages[stage_id])
-        source_stage = stage_references.get(stage_id)
-        if source_stage is None:
-            raise ValueError("verified stage has no selected attempt reference")
-        inputs = tuple(
-            verified_input_identity(name, value)
-            for name, value in sorted(attempt_inputs.get(stage_id, {}).items())
-        )
-        declared_inputs = getattr(stage, "inputs", {})
-        if len(inputs) != len(declared_inputs):
-            continue
-        if isinstance(completion, ReusedStageCompletion):
-            receipt = verified.attempt_reuse.get(attempt_id, {}).get(stage_id)
-            if receipt is None:
-                continue
-            key = receipt.key
-        else:
-            key = build_stage_reuse_key(
-                stage_id=stage_id,
-                stage=stage,
-                inputs=inputs,
-                seed=verified.plan.run.seed,
-                env=stage.env or verified.plan.run.env,
-                reproducibility=verified.plan.run.reproducibility,
-                metrics=metrics,
-                lockfile=completion.env.lockfile,
-            )
-        candidates.append(
-            StageReuseCandidate(
-                key=key,
-                source_run=source_run,
-                source_attempt=attempt_reference,
-                attempt_id=attempt.attempt_id,
-                source_stage=source_stage,
-                completed_at=resolved.completed_at,
-            )
-        )
-    return tuple(candidates)
-
-
-def catalog_reuse_candidates(
-    source_run: RunResultRef,
-    verified: _VerifiedRun,
-) -> tuple[StageReuseCandidate, ...]:
-    """Build catalog candidates from one fully verified successful run."""
-    successful_id = verified.result.successful_attempt_id
-    if successful_id is None:
-        return ()
-    return attempt_reuse_candidates(source_run, verified, successful_id)
 
 
 __all__ = [
@@ -496,11 +257,7 @@ __all__ = [
     "StageReuseMode",
     "StageReuseReceipt",
     "artifact_input_identity",
-    "attempt_reuse_candidates",
     "bound_computation_sha256",
-    "build_stage_reuse_key",
-    "catalog_reuse_candidates",
     "input_identity",
     "stage_reuse_key_sha256",
-    "verified_input_identity",
 ]

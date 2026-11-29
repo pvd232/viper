@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from .._schema import SHA256, RelPath
 from ..benchmark import BenchmarkResult
@@ -46,6 +46,17 @@ class RunExecutionResult(BaseModel):
         default=None,
         description="Durable publication operation, when cloud storage is configured.",
     )
+
+    # Populated only from independently verified run evidence, never from path
+    # conventions or a deserialized adapter result.
+    _run_id: RunId | None = PrivateAttr(default=None)
+
+    @property
+    def run_id(self) -> RunId:
+        """Return the verified run identity for the in-process API handoff."""
+        if self._run_id is None:
+            raise ValueError("verified run identity is unavailable")
+        return self._run_id
 
     @property
     def status(self) -> Literal["succeeded", "failed", "cancelled"]:

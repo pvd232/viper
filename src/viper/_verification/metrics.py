@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Literal, cast
-
-import yaml
 
 from ..benchmark import (
     ArtifactComparisonReceipt,
@@ -26,7 +23,9 @@ from ..ids import InputName, MetricId, StageId
 from ..metrics import (
     FloatComparator,
     Measurement,
+    MetricDependency,
     MetricExecutionReceipt,
+    MetricSpec,
     MetricVerificationReceipt,
     ResolvedMetricDependency,
     compare_metric_values,
@@ -36,16 +35,24 @@ from ..references import GcsFileRef, HuggingFaceFileRef, LocalFileRef, ResolvedF
 from ..reuse import ReusedStageCompletion, StageReuseReceipt
 from ..runs import RunAttempt, RunPlan
 from ..runtime import (
-    CUDABackendContext,
     GCEEnvSpec,
     GCEHostContext,
-    process_environment,
 )
-from ..serialization import parse_yaml_bytes
 from ..stages import StageApplication, StageResult
 from . import storage
 from .paths import run_root
-from .runtime import verify_runtime_controls
+from .runtime import verify_process_startup, verify_startup_backend
+
+
+def resolve_metric_dependencies(
+    metric: MetricSpec,
+    select: Callable[[MetricDependency], tuple[ResolvedFileRef, ...]],
+) -> tuple[ResolvedMetricDependency, ...]:
+    """Bind the declared dependencies in order to caller-selected exact files."""
+    return tuple(
+        ResolvedMetricDependency(dependency=dependency, files=select(dependency))
+        for dependency in metric.dependencies
+    )
 
 
 def eval_metric_receipts(
@@ -54,8 +61,10 @@ def eval_metric_receipts(
     *,
     reused: StageReuseReceipt | None,
     fetcher: StorageFetcher | None,
+    records: storage.RecordResolver | None = None,
 ) -> dict[str, tuple[ResolvedFileRef, MetricVerificationReceipt]]:
     """Read evaluation receipts from this attempt or its verified reuse source."""
+    records = records or storage.RecordResolver(fetcher)
     references = list(attempt.metric_verification_files)
     if reused is not None:
         for evidence in reused.metrics:
@@ -64,13 +73,11 @@ def eval_metric_receipts(
             references.append(evidence.verification)
     receipts: dict[str, tuple[ResolvedFileRef, MetricVerificationReceipt]] = {}
     for reference in references:
-        raw = storage.read_resolved_file(reference, fetcher=fetcher)
-        try:
-            receipt = MetricVerificationReceipt.model_validate(parse_yaml_bytes(raw))
-        except (yaml.YAMLError, ValueError) as exc:
-            raise VerificationError(
-                "benchmark.metrics: metric verification receipt is invalid"
-            ) from exc
+        receipt = records.resolve(
+            reference,
+            MetricVerificationReceipt.model_validate,
+            "benchmark.metrics: metric verification receipt is invalid",
+        )
         if receipt.stage_id != stage_id:
             continue
         if receipt.metric_id in receipts:
@@ -85,50 +92,15 @@ def _verify_metric_worker_runtime(
     receipt: MetricExecutionReceipt,
 ) -> None:
     """Match one metric worker's startup and runtime facts to the run plan."""
-    startup = receipt.startup
-    if startup.reproducibility != run.reproducibility:
-        raise VerificationError("metric worker reproducibility controls differ")
     compute = (stage.env or run.env).compute
-
-    try:
-        verify_runtime_controls(
-            observed=startup.observed_controls,
-            reproducibility=run.reproducibility,
-            backend=compute.kind,
-        )
-    except ValueError as exc:
-        raise VerificationError(str(exc)) from exc
-    recorded_cuda = startup.env.get("CUDA_VISIBLE_DEVICES")
-    if compute.kind == "cuda":
-        if recorded_cuda is None or not recorded_cuda.isdigit():
-            raise VerificationError("metric worker omitted its selected CUDA device")
-        expected_environment = process_environment(
-            run.seed,
-            run.reproducibility,
-            compute,
-            cuda_ordinal=int(recorded_cuda),
-        )
-    else:
-        expected_environment = process_environment(
-            run.seed,
-            run.reproducibility,
-            compute,
-        )
-    if startup.env != expected_environment:
-        raise VerificationError("metric worker startup env differs")
-    if any(generator.seed != run.seed for generator in startup.generators):
-        raise VerificationError("metric worker generator seed differs")
-    family_counts = Counter(generator.family for generator in startup.generators)
-    if family_counts["python"] != 1 or family_counts["torch_cpu"] != 1:
-        raise VerificationError("metric worker generator receipts are incomplete")
-    expected_numpy_names = set(run.reproducibility.numpy_randomness.generators)
-    received_numpy_names = {
-        generator.name
-        for generator in startup.generators
-        if generator.family == "numpy_generator"
-    }
-    if received_numpy_names != expected_numpy_names:
-        raise VerificationError("metric worker NumPy generators differ")
+    verify_process_startup(
+        receipt.stage_id,
+        run.seed,
+        run.reproducibility,
+        compute,
+        receipt.startup,
+        metric=True,
+    )
     context = receipt.execution_context
     effective_environment = stage.env or run.env
     if receipt.python_env != effective_environment.python_env:
@@ -140,15 +112,9 @@ def _verify_metric_worker_runtime(
             raise VerificationError("metric worker omitted its GCE host context")
         if context.host.machine_type != effective_environment.machine_type:
             raise VerificationError("metric worker machine type differs")
-    if context.backend.kind != compute.kind:
-        raise VerificationError("metric worker compute backend differs")
-    if compute.kind == "cuda":
-        if not isinstance(context.backend, CUDABackendContext):
-            raise VerificationError("metric worker omitted its CUDA context")
-        if len(context.backend.gpu_devices) != compute.count:
-            raise VerificationError("metric worker CUDA device count differs")
-        if any(device.model != compute.model for device in context.backend.gpu_devices):
-            raise VerificationError("metric worker CUDA model differs")
+        if context.host.provisioning != effective_environment.provisioning:
+            raise VerificationError("metric worker provisioning source differs")
+    verify_startup_backend(receipt.stage_id, compute, context.backend, metric=True)
 
 
 def verify_metric_dependency_references(
@@ -170,9 +136,11 @@ def verify_recomputed_metrics(
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
+    records: storage.RecordResolver | None = None,
 ) -> None:
     """Verify persisted production and recomputation evidence for each metric."""
     del policy
+    records = records or storage.RecordResolver(fetcher)
     metric_specs = {metric.metric_id: metric for metric in plan.experiment.metrics}
     stage_refs = {stage.stage_id: stage for stage in attempt.resolved_stages}
     expected_keys = {
@@ -200,11 +168,11 @@ def verify_recomputed_metrics(
             raise VerificationError(
                 "metric verification files must use immutable artifact storage"
             )
-        raw = storage.read_resolved_file(reference, fetcher=fetcher)
-        try:
-            receipt = MetricVerificationReceipt.model_validate(parse_yaml_bytes(raw))
-        except (yaml.YAMLError, ValueError) as exc:
-            raise VerificationError("metric verification receipt is invalid") from exc
+        receipt = records.resolve(
+            reference,
+            MetricVerificationReceipt.model_validate,
+            "metric verification receipt is invalid",
+        )
         expected_path = (
             f"{root_path}/attempts/{attempt.attempt_id}/metric_verification/"
             f"{receipt.stage_id}.{receipt.metric_id}.yaml"
@@ -230,6 +198,7 @@ def verify_recomputed_metrics(
             ReusedStageCompletion,
         ):
             continue
+        verified_artifacts: dict[str, VerifiedArtifact] | None = None
         for metric_id in stage.metric_ids:
             metric = metric_specs[metric_id]
             if not is_recomputed_metric(metric):
@@ -254,6 +223,10 @@ def verify_recomputed_metrics(
                 raise VerificationError(
                     f"metric {metric_id!r} production implementation differs"
                 )
+            if receipt.production.config_type != metric.config_type:
+                raise VerificationError(
+                    f"metric {metric_id!r} production config type differs"
+                )
             if receipt.production.config != metric.config:
                 raise VerificationError(
                     f"metric {metric_id!r} production config differs"
@@ -264,52 +237,37 @@ def verify_recomputed_metrics(
                 )
             resolved_stage = resolved_stages[stage_id]
             stage_ref = stage_refs[stage_id]
-            verified_artifacts = {
-                name: storage.verify_snapshot_artifact(
-                    stage_ref,
-                    resolved_artifact,
-                    data_role=stage.outputs[name].data_role,
-                    fetcher=fetcher,
-                )
-                for name, resolved_artifact in resolved_stage.artifacts.items()
-            }
+            if verified_artifacts is None:
+                verified_artifacts = {
+                    name: storage.verify_snapshot_artifact(
+                        stage_ref,
+                        resolved_artifact,
+                        data_role=stage.outputs[name].data_role,
+                        fetcher=fetcher,
+                    )
+                    for name, resolved_artifact in resolved_stage.artifacts.items()
+                }
             inputs = producer_inputs.get(stage_id, {})
-            metric_inputs: dict[str, VerifiedInput] = {}
-            metric_artifacts: dict[str, VerifiedArtifact] = {}
-            for dependency in metric.dependencies:
-                if dependency.source == "input":
-                    selected_input = inputs.get(dependency.name)
-                    if selected_input is None:
-                        raise VerificationError(
-                            f"metric dependency {dependency.name!r} is absent"
-                        )
-                    if selected_input.data_role != dependency.data_role:
-                        raise VerificationError(
-                            f"metric dependency {dependency.name!r} data role differs"
-                        )
-                    metric_inputs[dependency.name] = selected_input
-                else:
-                    selected_artifact = verified_artifacts.get(dependency.name)
-                    if selected_artifact is None:
-                        raise VerificationError(
-                            f"metric dependency {dependency.name!r} is absent"
-                        )
-                    if selected_artifact.data_role != dependency.data_role:
-                        raise VerificationError(
-                            f"metric dependency {dependency.name!r} data role differs"
-                        )
-                    metric_artifacts[dependency.name] = selected_artifact
-            expected_dependencies = tuple(
-                ResolvedMetricDependency(
-                    dependency=dependency,
-                    files=(
-                        metric_inputs[dependency.name].references
-                        if dependency.source == "input"
-                        else metric_artifacts[dependency.name].references
-                    ),
+            artifacts = verified_artifacts
+
+            def select(dependency: MetricDependency) -> tuple[ResolvedFileRef, ...]:
+                """Select independently verified references with matching role."""
+                selected = (
+                    inputs.get(dependency.name)
+                    if dependency.source == "input"
+                    else artifacts.get(dependency.name)
                 )
-                for dependency in metric.dependencies
-            )
+                if selected is None:
+                    raise VerificationError(
+                        f"metric dependency {dependency.name!r} is absent"
+                    )
+                if selected.data_role != dependency.data_role:
+                    raise VerificationError(
+                        f"metric dependency {dependency.name!r} data role differs"
+                    )
+                return selected.references
+
+            expected_dependencies = resolve_metric_dependencies(metric, select)
             if tuple(
                 value.dependency for value in receipt.production.dependencies
             ) != tuple(value.dependency for value in expected_dependencies):
@@ -321,18 +279,9 @@ def verify_recomputed_metrics(
                 expected_dependencies,
                 strict=True,
             ):
-                received_identities = tuple(
-                    (reference.sha256, reference.bytes) for reference in received.files
-                )
-                expected_identities = tuple(
-                    (reference.sha256, reference.bytes) for reference in expected.files
-                )
-                if received_identities != expected_identities:
-                    raise VerificationError(
-                        f"metric {metric_id!r} dependency file identities differ"
-                    )
-                for reference in received.files:
-                    storage.read_resolved_file(reference, fetcher=fetcher)
+                # The original dependencies have already been verified in this
+                # audit; physical backing copies do not change their references.
+                verify_metric_dependency_references(received, expected, metric_id)
             for worker in (receipt.production, receipt.recomputation):
                 _verify_metric_worker_runtime(plan.run, stage, worker)
             if not (

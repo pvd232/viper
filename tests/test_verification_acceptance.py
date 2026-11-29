@@ -58,6 +58,8 @@ from viper.benchmark import (
 from viper.evidence import (
     VerificationError,
     VerifiedRunResult,
+    build_stage_reuse_key,
+    verified_input_identity,
 )
 from viper.experiments import (
     ExperimentSpec,
@@ -138,8 +140,6 @@ from viper.reuse import (
     ReusedStageFile,
     StageReuseKey,
     StageReuseReceipt,
-    build_stage_reuse_key,
-    verified_input_identity,
 )
 from viper.runs import (
     AttemptFailure,
@@ -3985,6 +3985,50 @@ def test_stage_reuse_rejects_each_severed_relationship() -> None:
         verify_stage_reuse(
             receipt.model_copy(update={"metrics": (severed_metric,)}),
             **arguments,
+        )
+
+
+@pytest.mark.parametrize("direction", ["candidate-stage", "candidate-attempt"])
+def test_benchmark_rejects_cross_category_snapshot_reuse(direction: str) -> None:
+    """Candidate stage/attempt snapshots cannot serve the opposite confirmation role."""
+    result, resolved_run, store = build_benchmark_fixture()
+    confirmation = fetch_attempt(store, result.confirmation)
+    candidate = fetch_attempt(store, resolved_run.attempts[-1])
+    if direction == "candidate-stage":
+        measurement = confirmation.measurement_files[0]
+        changed = measurement.model_copy(
+            update={
+                "stored_at": measurement.stored_at.model_copy(
+                    update={
+                        "commit": snapshot_revision(
+                            candidate.resolved_stages[0].snapshot
+                        ),
+                    }
+                ),
+            }
+        )
+        confirmation = confirmation.model_copy(update={"measurement_files": (changed,)})
+    else:
+        stage = confirmation.resolved_stages[0]
+        location = candidate.measurement_files[0].stored_at
+        assert isinstance(location, HuggingFaceFileRef)
+        changed_stage = stage.model_copy(
+            update={
+                "snapshot": stage.snapshot.model_copy(
+                    update={"commit": location.commit}
+                ),
+            }
+        )
+        confirmation = confirmation.model_copy(
+            update={
+                "resolved_stages": (changed_stage, *confirmation.resolved_stages[1:]),
+            }
+        )
+    with pytest.raises(VerificationError, match="cross-category snapshots"):
+        verify_benchmark_result(
+            replace_confirmation(store, result, confirmation),
+            policy=POLICY,
+            fetcher=store.fetch,
         )
 
 

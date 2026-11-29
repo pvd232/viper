@@ -1,16 +1,20 @@
 """Tests for VIPER's typed Python API."""
 
+import hashlib
 import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast, get_type_hints
 
 import pytest
 from mcp import types
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
+from viper import api
 from viper.api import (
     HANDLER_REGISTRY,
     KNOWLEDGE_PUBLICATION_MODELS,
@@ -31,6 +35,7 @@ from viper.api import (
     StatusRequest,
     SuccessModel,
     ValidateStageRequest,
+    ViperError,
     ViperFailure,
     catalog_refresh,
     dispatch,
@@ -48,15 +53,34 @@ from viper.api import (
 )
 from viper.catalog import Catalog, CatalogRefreshResult
 from viper.cli import _compare_runs_summary, main
-from viper.execution.results import ExperimentExecutionResult, ExperimentRunResult
+from viper.evidence import VerificationError
+from viper.execution._stage import StageExecutionError
+from viper.execution.errors import (
+    BenchmarkExecutionError,
+    RestoreError,
+    RunError,
+    RunExportError,
+)
+from viper.execution.results import (
+    ExperimentExecutionResult,
+    ExperimentRunResult,
+    RunExecutionResult,
+)
 from viper.inspection import RunChange
 from viper.journal import DurableJournal
 from viper.knowledge import (
+    DiagnosticComponent,
+    KnowledgePage,
+    KnowledgePublicationResult,
     KnowledgeRecordEnvelope,
     OntologySpec,
+    PrimitivePage,
     PrimitiveSpec,
+    SimilarityPage,
+    diagnostic_component_sha256,
 )
 from viper.mcp import (
+    build_server,
     call_tool,
     prompt_registry,
     read_resource,
@@ -64,13 +88,15 @@ from viper.mcp import (
     resource_templates,
     tool_registry,
 )
-from viper.references import LocalFileRef, RunResultRef
+from viper.references import LocalFileRef, ResolvedFileRef, RunResultRef
+from viper.repository import InitError, RootError
 from viper.restoration import (
     ArtifactRestoreSelector,
     RestoredArtifact,
     RestoredFile,
     RestoreResult,
 )
+from viper.runs import RunPlan, RunStageRef
 
 
 def test_mcp_tool_schemas_match_typed_operations() -> None:
@@ -709,3 +735,767 @@ def test_catalog_result_matches_python_api_and_cli(
     output = capsys.readouterr().out
     assert status_code == 0
     assert json.loads(output) == json.loads(result_json_bytes(search))
+
+
+@pytest.mark.parametrize("access", ("read", "execute"))
+def test_mcp_advertises_installed_distribution_version(
+    tmp_path: Path, access: str
+) -> None:
+    """Advertise the installed package version in either startup mode."""
+    server = build_server(tmp_path, cast(Any, access))
+    assert server.version == version("viper-provenance")
+
+
+@pytest.mark.parametrize("operation,attempt_id", (("run", 1), ("retry", 2)))
+@pytest.mark.parametrize("delete_plan", (False, True))
+def test_run_api_uses_verified_execution_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: OperationName,
+    attempt_id: int,
+    delete_plan: bool,
+) -> None:
+    """Return the executor's run ID even if the caller's plan changes or vanishes."""
+    plan = tmp_path / "spec.yaml"
+    plan.write_text("original input")
+    run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    reference = RunResultRef(
+        sha256="a" * 64,
+        bytes=1,
+        stored_at=LocalFileRef(
+            workspace=tmp_path, commit="b" * 64, path="resolved.yaml"
+        ),
+    )
+    result = SimpleNamespace(
+        run_id=run_id,
+        record=SimpleNamespace(successful_attempt_id=attempt_id),
+        path=tmp_path / "resolved.yaml",
+        journal_path=tmp_path / "journal.jsonl",
+        reference=reference,
+        publication_path=None,
+    )
+
+    def execute(
+        root: Path, path: Path, *, timeout_seconds: float | None, retry: bool
+    ) -> Any:
+        """Simulate the execution owner's verified nonserialized handoff."""
+        assert (root, path, timeout_seconds, retry) == (
+            tmp_path,
+            plan,
+            4.0,
+            operation == "retry",
+        )
+        if delete_plan:
+            plan.unlink()
+        else:
+            plan.write_text("run_id: 00000000000000000000000000")
+        return result
+
+    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "execute_run", execute)
+    request = REQUEST_REGISTRY[operation].model_validate(
+        {"root": tmp_path, "run_spec": plan, "timeout_seconds": 4.0}
+    )
+    success = HANDLER_REGISTRY[operation](request)
+    expected = {
+        "status": "ok",
+        "operation": operation,
+        "warnings": [],
+        "run_id": run_id,
+        "attempt_id": attempt_id,
+        "resolved_run": str(result.path),
+        "journal": str(result.journal_path),
+        "reference": reference.model_dump(mode="json"),
+        "publication_path": None,
+    }
+    if operation == "run":
+        expected["resolved_attempt"] = str(
+            tmp_path / "attempts" / str(attempt_id) / "resolved.yaml"
+        )
+    assert json.loads(result_json_bytes(success)) == expected
+    assert "run_id" not in RunExecutionResult.model_json_schema()["properties"]
+
+
+@pytest.mark.parametrize("operation", ("run", "retry"))
+@pytest.mark.parametrize(
+    "error,code,suffix",
+    (
+        (RunError("private"), "execution_failed", "failed"),
+        (StageExecutionError("private"), "execution_failed", "failed"),
+        (VerificationError("private"), "verification_failed", "verification failed"),
+        (FileNotFoundError("private"), "not_found", "document path does not exist"),
+        (OSError("private"), "io_failed", "document could not be read"),
+        (
+            ValueError("private"),
+            "invalid_document",
+            "document failed schema validation",
+        ),
+    ),
+)
+def test_run_api_preserves_failure_envelopes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: OperationName,
+    error: Exception,
+    code: api.ErrorCode,
+    suffix: str,
+) -> None:
+    """Preserve expected error code, details, origin and Python exception chaining."""
+    path = tmp_path / "spec.yaml"
+
+    def execute(*args: Any, **kwargs: Any) -> Any:
+        """Raise the selected execution failure."""
+        raise error
+
+    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "execute_run", execute)
+    payload = {"root": tmp_path, "run_spec": path}
+    request = REQUEST_REGISTRY[operation].model_validate(payload)
+    is_document = suffix.startswith("document")
+    expected = ViperFailure(
+        operation=operation,
+        origin="application",
+        code=code,
+        message=suffix if is_document else f"{operation} {suffix}",
+        details={"path": path.as_posix()} if is_document else {},
+    )
+    with pytest.raises(ViperError) as raised:
+        HANDLER_REGISTRY[operation](request)
+    assert raised.value.__cause__ is error
+    assert raised.value.failure == expected
+    assert dispatch(operation, payload) == expected
+
+
+def test_python_entrypoint_parses_checked_stage_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject a verified download application even if its local file disappears."""
+    plan = tmp_path / "spec.yaml"
+    plan.write_text("{}")
+    stage = tmp_path / "stage.yaml"
+    raw = (Path(__file__).parent / "data/download_stage.yaml").read_bytes()
+    stage.write_bytes(raw)
+    frozen = RunPlan.model_construct(
+        stages=(
+            RunStageRef(
+                stage_id="download",
+                spec=stage.name,
+                sha256=hashlib.sha256(raw).hexdigest(),
+                bytes=len(raw),
+            ),
+        )
+    )
+    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(RunPlan, "model_validate", lambda value: frozen)
+    read = Path.read_bytes
+
+    def remove_after_read(path: Path) -> bytes:
+        """Delete the selected stage immediately after the first successful read."""
+        value = read(path)
+        if path == stage:
+            path.unlink()
+        return value
+
+    monkeypatch.setattr(Path, "read_bytes", remove_after_read)
+    with pytest.raises(api.PythonRunError, match="selected stage is not parameterized"):
+        api.run(
+            lambda context: None,
+            argv=["--run", str(plan), "--stage", "download", "--root", str(tmp_path)],
+        )
+
+
+@pytest.mark.parametrize(
+    "operation,method,model,page",
+    (
+        ("search_primitives", "primitives", "PrimitiveQuery", PrimitivePage(items=())),
+        (
+            "search_assignments",
+            "assignments",
+            "AssignmentQuery",
+            KnowledgePage(items=()),
+        ),
+        (
+            "search_modulations",
+            "modulations",
+            "ModulationQuery",
+            KnowledgePage(items=()),
+        ),
+        ("search_effects", "effects", "EffectQuery", KnowledgePage(items=())),
+        ("search_impacts", "impacts", "ImpactQuery", KnowledgePage(items=())),
+        (
+            "search_diagnostics",
+            "diagnostics",
+            "DiagnosticQuery",
+            KnowledgePage(items=()),
+        ),
+        ("search_assertions", "assertions", "AssertionQuery", KnowledgePage(items=())),
+        (
+            "search_retrieval_judgments",
+            "retrieval_judgments",
+            "RetrievalJudgmentQuery",
+            KnowledgePage(items=()),
+        ),
+        ("search_similar", "similar", "SimilarityQuery", SimilarityPage(items=())),
+    ),
+)
+def test_each_knowledge_query_routes_through_all_surfaces(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    operation: OperationName,
+    method: str,
+    model: str,
+    page: PrimitivePage | KnowledgePage | SimilarityPage,
+) -> None:
+    """Route every independently specified method and typed query."""
+    query = (
+        {"view_id": "view", "view_version": "1", "values": [1.0]}
+        if (operation == "search_similar")
+        else {"limit": 3}
+    )
+    calls = []
+
+    def search(value: Any) -> Any:
+        """Record the validated query reaching only the expected catalog method."""
+        assert type(value).__name__ == model
+        calls.append(value.model_dump(mode="json"))
+        return page
+
+    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(
+        api,
+        "catalog",
+        lambda **kwargs: SimpleNamespace(knowledge=SimpleNamespace(**{method: search})),
+    )
+    request = KnowledgeSearchRequest(root=tmp_path, query=query)
+    direct = HANDLER_REGISTRY[operation](request)
+    expected = json.loads(result_json_bytes(direct))
+    assert expected["operation"] == operation
+    assert expected["page"] == page.model_dump(mode="json")
+    assert dispatch(operation, request.model_dump(mode="json")) == direct
+    assert (
+        main(
+            [
+                "--json",
+                "knowledge",
+                "search",
+                operation,
+                "--root",
+                str(tmp_path),
+                "--query",
+                json.dumps(query),
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == expected
+    mcp_result = call_tool(tmp_path, "read", operation, {"query": query})
+    assert not mcp_result.is_error
+    assert mcp_result.structured_content == expected
+    assert len(calls) == 4 and all(value == calls[0] for value in calls)
+    invalid = KnowledgeSearchRequest(root=tmp_path, query={"unknown": True})
+    with pytest.raises(ValidationError):
+        HANDLER_REGISTRY[operation](invalid)
+    assert isinstance(
+        dispatch(operation, invalid.model_dump(mode="json")), ViperFailure
+    )
+    assert len(calls) == 4
+
+
+def _knowledge_records(root: Path) -> dict[str, dict[str, Any]]:
+    """Construct valid record payloads with independent exact references."""
+    created = "2026-01-01T00:00:00Z"
+
+    def ref(digit: str, path: str) -> dict[str, Any]:
+        """Describe one synthetic immutable reference."""
+        return {
+            "sha256": digit * 64,
+            "bytes": 10,
+            "stored_at": {
+                "kind": "local",
+                "workspace": str(root),
+                "commit": "f" * 64,
+                "path": path,
+            },
+        }
+
+    first = ref("a", "first.yaml")
+    second = ref("b", "second.yaml")
+    run = {"kind": "resolved_run", **first}
+    other_run = {"kind": "resolved_run", **second}
+    target = {"kind": "run", "run": run}
+    primitive = {
+        "ontology_id": "ontology",
+        "ontology_version": "1",
+        "primitive_id": "term",
+    }
+    comparison = {
+        "input_sha256": ["a" * 64],
+        "split_sha256": "a" * 64,
+        "eval_spec_sha256": "a" * 64,
+        "env_sha256": "a" * 64,
+        "reproducibility_sha256": "a" * 64,
+        "compute_sha256": "a" * 64,
+    }
+    component = {"metric_id": "loss", "measurement": first, "value": 1.0}
+    return {
+        "ontology": {
+            "ontology_id": "ontology",
+            "version": "1",
+            "created_at": created,
+            "primitives": [
+                {
+                    "primitive_id": "term",
+                    "dimension": "model",
+                    "label": "Term",
+                    "definition": "A term",
+                }
+            ],
+        },
+        "declared": {
+            "origin": "declared",
+            "target": target,
+            "primitive": primitive,
+            "assigned_by": "author",
+            "assigned_at": created,
+        },
+        "inferred": {
+            "origin": "inferred",
+            "target": target,
+            "primitive": primitive,
+            "classifier": {
+                "kind": "artifact_pointer",
+                **ref("c", f".viper/pointers/{'d' * 64}/train/model.pointer.yaml"),
+            },
+            "confidence": 0.5,
+            "assigned_at": created,
+        },
+        "reviewed": {
+            "origin": "reviewed",
+            "target": target,
+            "primitive": primitive,
+            "source_assignment": first,
+            "decision": "accepted",
+            "reviewed_by": "author",
+            "reviewed_at": created,
+        },
+        "modulation": {
+            "baseline_run": run,
+            "candidate_run": other_run,
+            "created_at": created,
+            "changes": [{"dimension": "model", "candidate_assignment": second}],
+            "context": {
+                "baseline": comparison,
+                "candidate": comparison,
+                "matched": ["inputs"],
+            },
+        },
+        "effect": {
+            "metric_id": "loss",
+            "direction": "min",
+            "mean_improvement": 1.0,
+            "created_at": created,
+            "pairs": [
+                {
+                    "modulation": first,
+                    "baseline_measurement": first,
+                    "candidate_measurement": second,
+                    "baseline_value": 2.0,
+                    "candidate_value": 1.0,
+                    "improvement": 1.0,
+                }
+            ],
+        },
+        "impact_policy": {
+            "policy_id": "policy",
+            "version": "1",
+            "metric_id": "loss",
+            "context_sha256": "a" * 64,
+            "minimum_pairs": 2,
+            "maximum_interval_width": 1.0,
+            "low_threshold": 0.1,
+            "medium_threshold": 0.2,
+            "high_threshold": 0.3,
+        },
+        "impact": {
+            "effect": first,
+            "policy": second,
+            "impact": "low",
+            "assessed_at": created,
+        },
+        "diagnostic": {
+            "run": run,
+            "stage_id": "train",
+            "components": [component],
+            "component_sha256": diagnostic_component_sha256(
+                (DiagnosticComponent.model_validate(component),)
+            ),
+            "created_at": created,
+        },
+        "assertion": {
+            "assertion_id": "claim",
+            "kind": "note",
+            "text": "Note",
+            "evidence": [{"kind": "run", "reference": first}],
+            "status": "proposed",
+            "authored_by": "author",
+            "created_at": created,
+        },
+        "vector": {
+            "view": {
+                "kind": "diagnostic",
+                "view_id": "view",
+                "version": "1",
+                "metric_ids": ["loss"],
+                "dimensions": 1,
+            },
+            "source": first,
+            "values": [1.0],
+            "created_at": created,
+        },
+        "retrieval_judgment": {
+            "query_vector": first,
+            "candidate_vector": second,
+            "aspects": ["diagnostic"],
+            "relevance": 1,
+            "reviewed_by": "author",
+            "reviewed_at": created,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "operation,method,record_key",
+    (
+        ("publish_ontology", "publish_ontology", "ontology"),
+        ("publish_assignment", "publish_assignment", "declared"),
+        ("publish_assignment", "publish_assignment", "inferred"),
+        ("publish_assignment", "publish_assignment", "reviewed"),
+        ("publish_modulation", "publish_modulation", "modulation"),
+        ("publish_effect", "publish_effect", "effect"),
+        ("publish_impact_policy", "publish_impact_policy", "impact_policy"),
+        ("publish_impact", "publish_impact", "impact"),
+        ("publish_diagnostic", "publish_signature", "diagnostic"),
+        ("publish_assertion", "publish_assertion", "assertion"),
+        ("publish_vector", "publish_vector", "vector"),
+        (
+            "publish_retrieval_judgment",
+            "publish_retrieval_judgment",
+            "retrieval_judgment",
+        ),
+    ),
+)
+def test_each_knowledge_publication_routes_through_all_surfaces(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    operation: OperationName,
+    method: str,
+    record_key: str,
+) -> None:
+    """Use the correct store method for every record, including assignment variants."""
+    records = _knowledge_records(tmp_path)
+    record = {
+        "record_kind": operation.removeprefix("publish_"),
+        "value": records[record_key],
+    }
+    timestamp = "2026-01-01T00:00:00Z"
+    payload: dict[str, Any] = {"record": record}
+    if operation == "publish_impact_policy":
+        payload["published_at"] = timestamp
+    request = PublishKnowledgeRequest.model_validate({"root": tmp_path, **payload})
+    reference = ResolvedFileRef(
+        sha256="a" * 64,
+        bytes=10,
+        stored_at=LocalFileRef(workspace=tmp_path, commit="b" * 64, path="record.yaml"),
+    )
+    publication = KnowledgePublicationResult(record=reference, manifest=reference)
+    calls = []
+
+    def publish(value: Any, **kwargs: Any) -> KnowledgePublicationResult:
+        """Record the exact selected publication and timestamp."""
+        assert type(value) is type(request.record.value)
+        assert value == request.record.value
+        calls.append(kwargs)
+        return publication
+
+    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(
+        api, "open_knowledge", lambda **kwargs: SimpleNamespace(**{method: publish})
+    )
+    direct = HANDLER_REGISTRY[operation](request)
+    expected = json.loads(result_json_bytes(direct))
+    assert expected["operation"] == operation
+    assert expected["publication"] == publication.model_dump(mode="json")
+    assert dispatch(operation, {"root": tmp_path, **payload}) == direct
+    argv = [
+        "--json",
+        "knowledge",
+        "publish",
+        operation,
+        json.dumps(record),
+        "--root",
+        str(tmp_path),
+    ]
+    if operation == "publish_impact_policy":
+        argv.extend(("--published-at", timestamp))
+    assert main(argv) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+    mcp_result = call_tool(tmp_path, "execute", operation, payload)
+    assert not mcp_result.is_error, mcp_result.structured_content
+    assert mcp_result.structured_content == expected
+    assert (
+        calls
+        == [
+            {"published_at": datetime(2026, 1, 1, tzinfo=UTC)}
+            if operation == "publish_impact_policy"
+            else {}
+        ]
+        * 4
+    )
+    with pytest.raises(ValueError, match="unavailable in read mode"):
+        call_tool(tmp_path, "read", operation, payload)
+    wrong_record = {
+        "record_kind": "vector" if record_key == "ontology" else "ontology",
+        "value": records["vector" if record_key == "ontology" else "ontology"],
+    }
+    wrong = PublishKnowledgeRequest.model_validate(
+        {"root": tmp_path, "record": wrong_record}
+    )
+    # Neither typed calls nor raw dispatch may open a store for invalid requests.
+    monkeypatch.setattr(
+        api, "open_knowledge", lambda **kwargs: pytest.fail("opened store")
+    )
+    with pytest.raises(ValueError, match="knowledge record kind differs"):
+        HANDLER_REGISTRY[operation](wrong)
+    rejected = dispatch(operation, wrong.model_dump(mode="json"))
+    assert isinstance(rejected, ViperFailure)
+    assert rejected.origin == "request" and rejected.code == "invalid_request"
+    if operation == "publish_impact_policy":
+        missing = request.model_copy(update={"published_at": None})
+        with pytest.raises(ValueError, match="publication requires published_at"):
+            HANDLER_REGISTRY[operation](missing)
+        rejected = dispatch(operation, missing.model_dump(mode="json"))
+        assert isinstance(rejected, ViperFailure)
+        assert rejected.origin == "request" and rejected.code == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    "operation,target,error,code,message,details",
+    (
+        (
+            "validate_stage",
+            "load_stage_spec",
+            FileNotFoundError(),
+            "not_found",
+            "document path does not exist",
+            {"path": "missing.yaml"},
+        ),
+        (
+            "preflight",
+            "resolve_root",
+            RootError("invalid"),
+            "invalid_document",
+            "workspace root is invalid",
+            {"root": "."},
+        ),
+        (
+            "execute_stage",
+            "_load_model",
+            StageExecutionError("private"),
+            "execution_failed",
+            "stage process failed",
+            {"stage_id": "train"},
+        ),
+        (
+            "execute_benchmark",
+            "execute_benchmark_run",
+            BenchmarkExecutionError("private"),
+            "verification_failed",
+            "benchmark execution failed",
+            {},
+        ),
+        (
+            "execute_benchmark",
+            "execute_benchmark_run",
+            RunError("private"),
+            "execution_failed",
+            "benchmark confirmation failed",
+            {},
+        ),
+        (
+            "execute_benchmark",
+            "execute_benchmark_run",
+            VerificationError("private"),
+            "verification_failed",
+            "benchmark verification failed",
+            {},
+        ),
+        (
+            "plan_diff",
+            "compare_frozen_plans",
+            ValueError("private"),
+            "invalid_document",
+            "frozen plans could not be compared",
+            {"left_run_spec": "left.yaml", "right_run_spec": "right.yaml"},
+        ),
+        (
+            "export_run",
+            "execute_run_export",
+            RunExportError("private"),
+            "verification_failed",
+            "run export failed",
+            {},
+        ),
+        (
+            "verify_run",
+            "_load_model",
+            VerificationError("private"),
+            "verification_failed",
+            "run verification failed",
+            {},
+        ),
+        (
+            "lineage",
+            "_load_model",
+            VerificationError("private"),
+            "verification_failed",
+            "run verification failed before lineage construction",
+            {},
+        ),
+        (
+            "compare_runs",
+            "_load_model",
+            VerificationError("private"),
+            "verification_failed",
+            "run verification failed before comparison",
+            {"left_path": "left.yaml", "right_path": "right.yaml"},
+        ),
+        (
+            "compare_runs",
+            "_load_model",
+            ValueError("private"),
+            "invalid_document",
+            "terminal runs could not be loaded",
+            {"left_path": "left.yaml", "right_path": "right.yaml"},
+        ),
+        (
+            "verify_benchmark",
+            "_load_model",
+            VerificationError("private"),
+            "verification_failed",
+            "benchmark verification failed",
+            {},
+        ),
+        (
+            "verify_pointer",
+            "_load_model",
+            VerificationError("private"),
+            "verification_failed",
+            "artifact verification failed",
+            {},
+        ),
+        (
+            "init_workspace",
+            "create_workspace",
+            InitError("private"),
+            "write_conflict",
+            "private",
+            {"path": "."},
+        ),
+        (
+            "restore",
+            "restore_run_artifacts",
+            RestoreError("private"),
+            "verification_failed",
+            "artifact restore failed private",
+            {},
+        ),
+        (
+            "catalog_refresh",
+            "_catalog_run_source",
+            VerificationError("private"),
+            "verification_failed",
+            "catalog source verification failed",
+            {},
+        ),
+        (
+            "catalog_refresh",
+            "_catalog_run_source",
+            sqlite3.Error("private"),
+            "invalid_document",
+            "catalog refresh failed",
+            {},
+        ),
+    ),
+)
+def test_application_error_mapping_preserves_each_handler(
+    monkeypatch: pytest.MonkeyPatch,
+    operation: OperationName,
+    target: str,
+    error: Exception,
+    code: api.ErrorCode,
+    message: str,
+    details: dict[str, Any],
+) -> None:
+    """Retain each handler's existing application failure and exception chaining."""
+    fields: dict[str, Any] = {
+        "root": ".",
+        "repository_root": ".",
+        "left_root": ".",
+        "right_root": ".",
+        "path": "." if operation == "init_workspace" else "missing.yaml",
+        "run_spec": "missing.yaml",
+        "stage_id": "train",
+        "resolved_run": "missing.yaml",
+        "benchmark_spec": "benchmark.yaml",
+        "output": "bundle",
+        "left_run_spec": "left.yaml",
+        "right_run_spec": "right.yaml",
+        "left_path": "left.yaml",
+        "right_path": "right.yaml",
+        "package": "workspace",
+        "run_reference": {"kind": "local_path", "path": "missing.yaml"},
+        "run_paths": ["missing.yaml"],
+        "trusted_source_repositories": ["https://example.test/workspace"],
+    }
+    request_type = REQUEST_REGISTRY[operation]
+    payload = {
+        key: value for key, value in fields.items() if key in request_type.model_fields
+    }
+    request = request_type.model_validate(payload)
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        """Raise the selected collaborator error without performing work."""
+        raise error
+
+    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "_local_fetcher", lambda *args: None)
+    monkeypatch.setattr(api, target, fail)
+    with pytest.raises(ViperError) as raised:
+        HANDLER_REGISTRY[operation](request)
+    expected = ViperFailure(
+        operation=operation,
+        origin="application",
+        code=code,
+        message=message,
+        details=details,
+    )
+    assert raised.value.failure == expected
+    assert raised.value.__cause__ is error
+    assert dispatch(operation, payload) == expected
+
+
+def test_unknown_schema_failure_preserves_application_origin() -> None:
+    """Keep an unknown schema distinct from a malformed schema request."""
+    request = SchemaRequest(name="MissingSchema")
+    with pytest.raises(ViperError) as raised:
+        get_schema(request)
+    assert raised.value.failure == ViperFailure(
+        operation="get_schema",
+        origin="application",
+        code="invalid_request",
+        message="schema name is not registered",
+        details={"name": "MissingSchema"},
+    )
+    assert dispatch("get_schema", request.model_dump()) == raised.value.failure

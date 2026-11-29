@@ -27,7 +27,13 @@ metrics that need settings or saved files. For example, the
 For a metric recorded during a stage, `context.inputs` contains the stage's
 immutable inputs and `context.artifacts` provides read-only views of current output values. For a recomputed
 metric, these mappings contain the files selected by `MetricDependency`.
-Their values are local `Path` objects, keyed by the declared names.
+Each name selects a read-only `FileObject` or a mapping of bundle-relative names
+to file objects. VIPER binds the original producing references automatically.
+Independent metric receipts retain those exact references, while the storage
+resolver can serve their verified bytes from local or cloud backing copies.
+Identical bytes from an unrelated producing occurrence cannot replace the
+recorded reference. No additional metric declarations or storage-management
+steps are required.
 
 The stage itself receives a different object, [`StageContext`](stages.md#use-the-stage-context).
 Its `metrics` mapping contains `MetricHandle` objects for the stage-recorded

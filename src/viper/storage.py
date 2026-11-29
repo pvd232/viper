@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import shutil
 import tempfile
@@ -53,7 +52,7 @@ from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
 from ._verified_cache import VerifiedObjectCache
 from .artifacts import ResolvedSingleFileArtifact
-from .cloud import PublicationReceipt, PublicationTarget, ViperCloud
+from .cloud import CloudReference, PublicationReceipt, PublicationTarget, ViperCloud
 from .evidence import VerificationError
 from .gcs import GcsProgressSink, stderr_gcs_progress
 from .huggingface import HuggingFaceProvider
@@ -75,7 +74,7 @@ from .references import (
     resolve_snapshot_file_ref,
 )
 from .repository import PathError, resolve_path
-from .serialization import document_digest, write_synchronized
+from .serialization import document_digest
 
 _CloudSource = ViperCloud | Callable[[], ViperCloud]
 
@@ -241,15 +240,15 @@ class LocalArtifactStore:
 
     def publish(self, files: Mapping[RelPath, bytes]) -> str:
         """Save the files and return their snapshot ID."""
-        commit, _ = self._publish(files)
-        return commit
+        snapshot, _ = self._publish(files)
+        return snapshot.commit
 
     def _publish(
         self,
         files: Mapping[RelPath, PublicationSource],
         *,
         path_custody: Literal["output", "cache", "external"] | None = None,
-    ) -> tuple[str, tuple[SnapshotFileRef, ...]]:
+    ) -> tuple[LocalStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
         """Store supplied bytes and register completed files at their existing paths.
 
         Path callers must finish writing and give up further writes before capture.
@@ -301,7 +300,24 @@ class LocalArtifactStore:
         session = current_session()
         if session is not None and session.root == self.repository_root:
             session.admit(inventory, locations=locations)
-        return commit, identities
+        return snapshot, identities
+
+    def capture(
+        self,
+        files: Mapping[RelPath, PublicationSource],
+        *,
+        path_custody: Literal["output", "cache"],
+    ) -> tuple[LocalStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
+        """Capture managed files in place, otherwise own independent bytes."""
+        session = current_session()
+        if session is not None and session.root == self.repository_root:
+            return self._publish(files, path_custody=path_custody)
+        return self._publish(
+            {
+                path: read_publication_source(self.repository_root, source)
+                for path, source in files.items()
+            }
+        )
 
     def hold(self, reference: ResolvedFileRef) -> None:
         """Protect this store's file until the active workflow finishes."""
@@ -411,12 +427,7 @@ class LocalArtifactStore:
         status = path.stat()
         return LocalSource(
             path=path.relative_to(self.repository_root).as_posix(),
-            observed_stat=(
-                status.st_dev,
-                status.st_ino,
-                status.st_mtime_ns,
-                status.st_ctime_ns,
-            ),
+            observed_stat=LocalSource.observation(status),
             custody=custody,
         )
 
@@ -425,21 +436,14 @@ class LocalArtifactStore:
         files: Mapping[RelPath, bytes],
     ) -> LocalStageResultSnapshotRef:
         """Save the files and return their snapshot reference."""
-        return LocalStageResultSnapshotRef(
-            workspace=self.repository_root,
-            store=self.store,
-            commit=self.publish(files),
-        )
+        return self._publish(files)[0]
 
     def resolved_files(
         self,
         files: Mapping[RelPath, bytes],
     ) -> tuple[ResolvedFileRef, ...]:
         """Save the files and return a reference for each one."""
-        commit, identities = self._publish(files)
-        snapshot = LocalStageResultSnapshotRef(
-            workspace=self.repository_root, store=self.store, commit=commit
-        )
+        snapshot, identities = self._publish(files)
         return tuple(
             resolve_snapshot_file_ref(snapshot, member) for member in identities
         )
@@ -448,48 +452,13 @@ class LocalArtifactStore:
         self,
         source: LocalStageResultSnapshotRef,
     ) -> SnapshotSources:
-        """Read the saved file list or register files from the older store layout."""
+        """Require the original inventory registered at publication or import."""
         registered = self.registry.snapshot(source)
         if registered is not None:
             return registered
-
         if source.workspace != self.repository_root or source.store != self.store:
             raise LocalStoreError("local snapshot belongs to a different store")
-
-        directory = resolve_path(
-            self.repository_root,
-            f"{self.store}/{source.commit}",
-            operation="write",
-        )
-        if not directory.is_dir():
-            raise LocalStoreError("local snapshot revision is missing")
-
-        members = []
-        locations = {}
-        for path in sorted(directory.rglob("*")):
-            if path.is_symlink():
-                raise LocalStoreError("local snapshot contains a symlink")
-            if path.is_file():
-                member_path = path.relative_to(directory).as_posix()
-                member = source_file(self.repository_root, member_path, path)
-                members.append(member)
-                locations[member_path] = (self._observe(path, custody="cache"),)
-
-        try:
-            inventory = SnapshotInventory(
-                source=source,
-                source_files=tuple(sorted(members, key=lambda member: member.path)),
-            )
-        except ValueError as error:
-            raise LocalStoreError(
-                "local snapshot inventory differs from its revision"
-            ) from error
-
-        record = SnapshotSources(
-            inventory=inventory,
-            locations=locations,
-        )
-        return self._register_snapshot(record)
+        raise LocalStoreError("local snapshot inventory is not registered")
 
     def _register_snapshot(self, record: SnapshotSources) -> SnapshotSources:
         """Save the snapshot's file list and look up its known local copies."""
@@ -701,27 +670,18 @@ class LocalArtifactStore:
                 status = path.stat()
                 if (status.st_dev, status.st_ino) != alias.observed_stat[:2]:
                     continue
-                observed = (
-                    status.st_dev,
-                    status.st_ino,
-                    status.st_mtime_ns,
-                    status.st_ctime_ns,
+                observed = LocalSource.observation(status)
+                result = (
+                    (VerifiedObjectCache.read_path(reference, path), path)
+                    if as_bytes
+                    else VerifiedObjectCache.verify_path(reference, path)
                 )
-                if as_bytes:
-                    raw = VerifiedObjectCache.read_path(reference, path)
-                    if observed != alias.observed_stat and record is not None:
-                        self.registry.record_materialization(
-                            source, member, path, custody=alias.custody
-                        )
-                    self.record_path(reference, path)
-                    return raw, path
-                checked = VerifiedObjectCache.verify_path(reference, path)
                 if observed != alias.observed_stat and record is not None:
                     self.registry.record_materialization(
-                        source, member, checked, custody=alias.custody
+                        source, member, path, custody=alias.custody
                     )
-                self.record_path(reference, checked)
-                return checked
+                self.record_path(reference, path)
+                return result
             except (FileNotFoundError, PathError):
                 continue
             except VerificationError as error:
@@ -845,6 +805,25 @@ class LocalArtifactStore:
         assert restore_error is not None
         raise restore_error
 
+    def cloud_target(
+        self,
+        location: CloudReference,
+        *,
+        error_type: type[Exception] = StorageConfigurationError,
+    ) -> PublicationTarget | None:
+        """Select ordinary read credentials without falling back across identities."""
+        session = current_session()
+        targets = self.targets or (() if session is None else session.targets)
+        repository = ViperCloud._repository_for(location)
+        for target in targets:
+            if target.repository == repository:
+                return target
+        if isinstance(location, (GcsFileRef, GcsStageResultSnapshotRef)) and any(
+            target.gcp_service_account is not None for target in targets
+        ):
+            raise error_type("cloud source has no matching attached target")
+        return None
+
     def _cloud(
         self,
         location: StorageModel | CloudStageResultSnapshotRef,
@@ -863,18 +842,9 @@ class LocalArtifactStore:
             ),
         ):
             raise TypeError("reference is not cloud-backed")
-        session = current_session()
-        targets = self.targets or (() if session is None else session.targets)
-        repository = ViperCloud._repository_for(location)
-        for target in targets:
-            if target.repository == repository:
-                return ViperCloud.for_target(self.repository_root, target)
-        if isinstance(location, (GcsFileRef, GcsStageResultSnapshotRef)) and any(
-            target.gcp_service_account is not None for target in targets
-        ):
-            raise StorageConfigurationError(
-                "cloud source has no matching attached target"
-            )
+        target = self.cloud_target(location)
+        if target is not None:
+            return ViperCloud.for_target(self.repository_root, target)
         if isinstance(
             location, (GcsStageResultSnapshotRef, HuggingFaceStageResultSnapshotRef)
         ):
@@ -909,22 +879,9 @@ class LocalSnapshotPublisher:
         files: Mapping[RelPath, Path],
     ) -> tuple[LocalStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
         """Save a stage snapshot, retaining original files inside a workflow."""
-        session = current_session()
-        if session is not None and session.root == self.root:
-            commit, members = self.store._publish(
-                {resolved_stage_path: resolved_stage, **files}, path_custody="output"
-            )
-        else:
-            payload: dict[RelPath, bytes] = {resolved_stage_path: resolved_stage}
-            for path, source in files.items():
-                payload[path] = read_publication_source(self.root, source)
-            commit, members = self.store._publish(payload)
-        snapshot = LocalStageResultSnapshotRef(
-            workspace=self.store.repository_root,
-            store=self.store.store,
-            commit=commit,
+        return self.store.capture(
+            {resolved_stage_path: resolved_stage, **files}, path_custody="output"
         )
-        return snapshot, members
 
     def publish_reuse(
         self,
@@ -936,8 +893,6 @@ class LocalSnapshotPublisher:
         source_bytes: Mapping[RelPath, PublicationSource],
     ) -> LocalStageResultSnapshotRef:
         """Reuse checked local files while preserving their existing ownership."""
-        session = current_session()
-        managed = session is not None and session.root == self.root
         payload: dict[RelPath, PublicationSource] = {
             resolved_stage_path: resolved_stage
         }
@@ -948,15 +903,8 @@ class LocalSnapshotPublisher:
             actual = source_file(self.root, member.path, source)
             if (actual.sha256, actual.bytes) != (member.sha256, member.bytes):
                 raise StorageConfigurationError("reused snapshot file identity changed")
-            payload[target_path] = (
-                source if managed else read_publication_source(self.root, source)
-            )
-        commit, _ = self.store._publish(
-            payload, path_custody="cache" if managed else None
-        )
-        return LocalStageResultSnapshotRef(
-            workspace=self.store.repository_root, store=self.store.store, commit=commit
-        )
+            payload[target_path] = source
+        return self.store.capture(payload, path_custody="cache")[0]
 
 
 def _parse_storage_destination(value: object) -> StorageDestination:
@@ -1093,7 +1041,7 @@ def publication_copies(
 
 def publication_receipt(operation_path: Path) -> PublicationReceipt:
     """Return the portable receipt after every cloud destination is verified."""
-    return PublicationReceipt.model_validate(read_publication_receipt(operation_path))
+    return read_publication_receipt(operation_path)
 
 
 @contextmanager
@@ -1171,12 +1119,7 @@ def import_publication_copies(
             )
             if prepare_cloud is not None:
                 prepare_cloud(cloud)
-            if isinstance(cloud.provider, HuggingFaceProvider):
-                if cloud.provider.read_manifest(published) != copy.expected:
-                    raise VerificationError(
-                        "cloud inventory differs from its saved proof"
-                    )
-            elif cloud.list_files(published) != copy.expected.files:
+            if not ViperCloud.manifest_matches(cloud, published, copy.expected):
                 raise VerificationError("cloud inventory differs from its saved proof")
             locations: dict[RelPath, tuple[LocalSource, ...]] = {}
             for member in copy.source_files:
@@ -1201,9 +1144,7 @@ def import_publication_copies(
                 )
             )
             proof = f".viper/store/proofs/{document_digest(copy)}.json"
-            path = resolve_path(root, proof, operation="write")
-            write_synchronized(path, canonical_json_bytes(copy))
-            registry.register_backing(copy, proof)
+            registry.persist_backing(copy, proof)
             _import_git_file_proofs(store, copy)
             if check_space is not None:
                 check_space(0)
@@ -1335,12 +1276,6 @@ def read_publication_source(root: Path, source: PublicationSource) -> bytes:
     return resolved if isinstance(resolved, bytes) else resolved.read_bytes()
 
 
-def _verify_reuse_source(source: SnapshotFileRef, raw: bytes) -> None:
-    """Reject bytes that differ from the recorded byte count or SHA-256."""
-    if len(raw) != source.bytes or hashlib.sha256(raw).hexdigest() != source.sha256:
-        raise StorageConfigurationError("reused snapshot file identity changed")
-
-
 def viper_cloud(root: Path) -> ViperCloud:
     """Create the cloud service configured for this workspace."""
     settings = load_storage_settings(root)
@@ -1435,40 +1370,17 @@ def publish_resolved_files(
     managed = session is not None and session.root == root.resolve(strict=True)
     store = LocalArtifactStore(root)
     if isinstance(destination, LocalStorageDestination) or managed:
-        if managed:
-            commit, members = store._publish(files, path_custody="output")
-            snapshot = LocalStageResultSnapshotRef(
-                workspace=store.repository_root, store=store.store, commit=commit
-            )
-            references = {
-                member.path: resolve_snapshot_file_ref(snapshot, member)
-                for member in members
-            }
-        else:
-            payload = {
-                path: read_publication_source(root, source)
-                for path, source in files.items()
-            }
-            references = {
-                reference.stored_at.path: reference
-                for reference in store.resolved_files(payload)
-                if isinstance(reference.stored_at, LocalFileRef)
-            }
+        snapshot, members = store.capture(files, path_custody="output")
     else:
-        references = viper_cloud(root).resolved_files(destination, files)
-    first = next(iter(references.values()))
-    snapshot = TypeAdapter[StageResultSnapshotRef](
-        StageResultSnapshotRef
-    ).validate_python(first.stored_at.model_dump(exclude={"path"}))
-    members = tuple(
-        SnapshotFileRef(path=name, sha256=reference.sha256, bytes=reference.bytes)
-        for name, reference in sorted(references.items())
-    )
-    store.registry.register_snapshot(
-        SnapshotSources(
-            inventory=SnapshotInventory(source=snapshot, source_files=members)
+        snapshot, members = viper_cloud(root).publish(destination, files)
+        store.registry.register_snapshot(
+            SnapshotSources(
+                inventory=SnapshotInventory(source=snapshot, source_files=members)
+            )
         )
-    )
+    references = {
+        member.path: resolve_snapshot_file_ref(snapshot, member) for member in members
+    }
     for member in members:
         store.registry.register_artifact(
             snapshot,
@@ -1492,14 +1404,7 @@ def bind_run_destination(
             "storage destination path is invalid"
         ) from error
     target.parent.mkdir(parents=True, exist_ok=True)
-    raw = (
-        json.dumps(
-            destination.model_dump(mode="json"),
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        + b"\n"
-    )
+    raw = canonical_json_bytes(destination)
 
     descriptor, temporary_name = tempfile.mkstemp(
         dir=target.parent,

@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal, cast
 
@@ -16,14 +15,16 @@ from pydantic import BaseModel, ConfigDict, Field
 import viper._subprocess as subprocess
 
 from .._schema import RelPath
+from .._verification.metrics import resolve_metric_dependencies
 from ..artifacts import artifact_members
 from ..cloud import PublicationTarget
 from ..experiments import ExperimentSpec
 from ..ids import InputName, StageId
-from ..inputs import ResolvedExternalInputRef, ResolvedProducerInputRef
+from ..inputs import ResolvedExternalInputRef
 from ..metrics import (
     FloatComparator,
     MeasurementSink,
+    MetricDependency,
     MetricExecutionReceipt,
     MetricSpec,
     MetricVerificationReceipt,
@@ -38,7 +39,7 @@ from ..references import (
 )
 from ..reuse import ReuseInputIdentity
 from ..runs import RunPlan
-from ..runtime import process_environment, select_cuda_device
+from ..runtime import child_process_environment
 from ..serialization import serialize_document, write_synchronized
 from ..stages import ComputationApplication, ComputationResult, StageApplication
 from .errors import RunError
@@ -77,15 +78,6 @@ class MetricWorkerResult(BaseModel):
     error: str | None = None
 
 
-@dataclass(frozen=True)
-class MetricProcessResult:
-    """Return the worker receipt and captured process output."""
-
-    receipt: MetricExecutionReceipt
-    stdout: bytes
-    stderr: bytes
-
-
 def execute_metric_process(
     repository_root: Path,
     run: RunPlan,
@@ -100,7 +92,7 @@ def execute_metric_process(
     dependencies: tuple[ResolvedMetricDependency, ...],
     timeout_seconds: float | None = None,
     reader_store: RelPath = ".viper/store",
-) -> MetricProcessResult:
+) -> MetricExecutionReceipt:
     """Apply startup controls and execute one frozen metric callable."""
     root = repository_root.resolve()
     if not is_recomputed_metric(metric):
@@ -113,28 +105,8 @@ def execute_metric_process(
             "resolved metric dependencies differ from MetricSpec"
         )
 
-    effective_environment = stage.env or run.env
-    compute = effective_environment.compute
-    cuda_ordinal = select_cuda_device(compute.model) if compute.kind == "cuda" else None
-    env = os.environ.copy()
-    env.pop("CUBLAS_WORKSPACE_CONFIG", None)
-    env.update(
-        {
-            str(key): value
-            for key, value in process_environment(
-                run.seed,
-                run.reproducibility,
-                compute,
-                cuda_ordinal=cuda_ordinal,
-            ).items()
-        }
-    )
-    package_root = str(Path(__file__).resolve().parents[2])
-    existing_python_path = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        package_root
-        if existing_python_path is None
-        else f"{package_root}{os.pathsep}{existing_python_path}"
+    env = child_process_environment(
+        run.seed, run.reproducibility, (stage.env or run.env).compute
     )
 
     runtime_root = root / ".viper" / "runtime"
@@ -185,11 +157,7 @@ def execute_metric_process(
         )
     if worker_result.receipt is None:
         raise MetricExecutionError("successful metric worker omitted its receipt")
-    return MetricProcessResult(
-        receipt=worker_result.receipt,
-        stdout=completed.stdout,
-        stderr=completed.stderr,
-    )
+    return worker_result.receipt
 
 
 def _resolve_metric_dependencies(
@@ -199,37 +167,22 @@ def _resolve_metric_dependencies(
     producer_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
 ) -> tuple[ResolvedMetricDependency, ...]:
     """Reuse the immutable snapshot references selected by each dependency."""
-    resolved: list[ResolvedMetricDependency] = []
-    for dependency in metric.dependencies:
+
+    def select(dependency: MetricDependency) -> tuple[ResolvedFileRef, ...]:
+        """Select the exact reference recorded by execution."""
         if dependency.source == "artifact":
-            files = tuple(
+            return tuple(
                 resolve_snapshot_file_ref(current_stage.snapshot, file)
                 for file in artifact_members(
                     resolved_stage.artifacts[dependency.name]
                 ).values()
             )
-        else:
-            realized = resolved_stage.inputs[dependency.name]
-            if isinstance(realized, ResolvedExternalInputRef):
-                files = (
-                    resolve_snapshot_file_ref(
-                        current_stage.snapshot,
-                        realized.file,
-                    ),
-                )
-            elif isinstance(realized, ResolvedProducerInputRef):
-                files = producer_inputs[dependency.name]
-            else:
-                raise TypeError(
-                    f"unsupported resolved input: {type(realized).__name__}"
-                )
-        resolved.append(
-            ResolvedMetricDependency(
-                dependency=dependency,
-                files=files,
-            )
-        )
-    return tuple(resolved)
+        realized = resolved_stage.inputs[dependency.name]
+        if isinstance(realized, ResolvedExternalInputRef):
+            return (resolve_snapshot_file_ref(current_stage.snapshot, realized.file),)
+        return producer_inputs[dependency.name]
+
+    return resolve_metric_dependencies(metric, select)
 
 
 def run_after_stage_metrics(
@@ -269,21 +222,22 @@ def run_after_stage_metrics(
             else tuple(artifact_members(resolved_stage.artifacts[dependency.name]))
             for dependency in metric.dependencies
         )
+        invoke = partial(
+            execute_metric_process,
+            root,
+            run,
+            stage_id,
+            stage,
+            metric,
+            attempt_id=attempt_id,
+            member_names=member_names,
+            targets=targets,
+            dependencies=dependencies,
+            timeout_seconds=timeout_seconds,
+            reader_store=reader_store,
+        )
         try:
-            production = execute_metric_process(
-                root,
-                run,
-                stage_id,
-                stage,
-                metric,
-                purpose="measurement",
-                attempt_id=attempt_id,
-                member_names=member_names,
-                targets=targets,
-                dependencies=dependencies,
-                timeout_seconds=timeout_seconds,
-                reader_store=reader_store,
-            )
+            production = invoke(purpose="measurement")
         except MetricExecutionError as exc:
             raise RunError(f"metric {metric_id!r} invocation failed") from exc
         path = (
@@ -298,37 +252,24 @@ def run_after_stage_metrics(
             attempt_id=attempt_id,
             stage_id=stage_id,
             metric_id=metric_id,
-        ).append(production.receipt.value)
+        ).append(production.value)
         measurement_paths.append(path)
         try:
-            recomputation = execute_metric_process(
-                root,
-                run,
-                stage_id,
-                stage,
-                metric,
-                purpose="verification",
-                attempt_id=attempt_id,
-                member_names=member_names,
-                targets=targets,
-                dependencies=dependencies,
-                timeout_seconds=timeout_seconds,
-                reader_store=reader_store,
-            )
+            recomputation = invoke(purpose="verification")
         except MetricExecutionError as exc:
             raise RunError(f"metric {metric_id!r} verification failed") from exc
         comparator = cast(FloatComparator, metric.comparator)
         passed = compare_metric_values(
             measurement.value,
-            recomputation.receipt.value,
+            recomputation.value,
             comparator,
         )
         receipt = MetricVerificationReceipt(
             metric_id=metric_id,
             stage_id=stage_id,
             measurement=measurement,
-            production=production.receipt,
-            recomputation=recomputation.receipt,
+            production=production,
+            recomputation=recomputation,
             comparator=comparator,
             passed=passed,
             completed_at=datetime.now(UTC),

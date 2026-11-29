@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter
 from .._schema import RelPath, repo_file_paths_overlap
 from .._source import RunFetcher
 from .._verification.attempt import verify_stage_application
-from ..artifacts import ResolvedBundleArtifact, ResolvedSingleFileArtifact
+from ..artifacts import artifact_members
 from ..cloud import ViperCloud
 from ..evidence import StorageFetcher
 from ..references import (
@@ -22,6 +22,7 @@ from ..references import (
     ResolvedFileRef,
     RunResultRef,
     resolve_snapshot_file_ref,
+    snapshot_location,
 )
 from ..repository import PathError, RootError, read_source, resolve_path
 from ..restoration import (
@@ -136,14 +137,7 @@ def _cloud_run_reference(root: Path, uri: str) -> RunResultRef:
     return RunResultRef(
         sha256=file.sha256,
         bytes=file.bytes,
-        stored_at=GcsFileRef(
-            bucket=settings.repository.bucket,
-            prefix=settings.repository.prefix,
-            owner=owner,
-            workspace=workspace,
-            revision=revision,
-            path=file.path,
-        ),
+        stored_at=snapshot_location(snapshot, file.path),
     )
 
 
@@ -206,17 +200,15 @@ def _stage_artifacts(
                 stage_id=stage.stage_id,
                 artifact_name=name,
             )
-            if isinstance(artifact, ResolvedSingleFileArtifact):
-                files = ((artifact.relative_path, artifact.file),)
-            else:
-                assert isinstance(artifact, ResolvedBundleArtifact)
-                files = tuple(
-                    (
-                        f"{artifact.relative_path}/{member.relative_path}",
-                        member.file,
-                    )
-                    for member in artifact.members
+            files = (
+                (
+                    artifact.relative_path
+                    if name is None
+                    else f"{artifact.relative_path}/{name}",
+                    file,
                 )
+                for name, file in artifact_members(artifact).items()
+            )
             indexed[selector] = tuple(
                 _IndexedFile(
                     reference=resolve_snapshot_file_ref(stage.snapshot, file),
