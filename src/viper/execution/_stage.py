@@ -32,7 +32,7 @@ from ..artifacts import (
 )
 from ..inputs import ExternalInputRef, FutureInputRef, StoredInputRef
 from ..outputs import OutputSpec
-from ..references import SnapshotFileRef
+from ..references import ResolvedFileRef, SnapshotFileRef
 from ..repository import PathError, resolve_path
 from ..reuse import ReuseInputIdentity
 from ..runs import (
@@ -100,6 +100,9 @@ class StageWorkerContext(BaseModel):
     result_path: Path
     physical_inputs: dict[str, RelPath] | None = None
     input_identities: tuple[ReuseInputIdentity, ...] = ()
+    producer_inputs: dict[str, tuple[ResolvedFileRef, ...]] = Field(
+        default_factory=dict
+    )
     reader_store: RelPath = ".viper/store"
     physical_outputs: dict[str, RelPath] | None = Field(
         default=None,
@@ -298,7 +301,7 @@ def _logical_input_paths(
     stage_reference: RunStageRef,
     stage_spec: ComputationApplication,
     attempt_id: int,
-    supplied_inputs: dict[str, Path],
+    supplied_inputs: set[str],
 ) -> dict[str, str]:
     """Derive plan-owned input paths for the invocation receipt."""
     loaded: dict[str, StageApplication] = {}
@@ -331,7 +334,7 @@ def _logical_input_paths(
         elif isinstance(input_ref, FutureInputRef):
             producer = loaded[input_ref.producer_stage_id]
             logical_inputs[name] = str(producer.outputs[input_ref.name].path)
-    if set(logical_inputs) != set(supplied_inputs):
+    if set(logical_inputs) != supplied_inputs:
         raise StageExecutionError("stage input paths do not match stage inputs")
     return logical_inputs
 
@@ -359,6 +362,7 @@ def execute_stage_process(
     input_paths: dict[str, Path] | None = None,
     timeout_seconds: float | None = None,
     input_identities: tuple[ReuseInputIdentity, ...] = (),
+    producer_inputs: dict[str, tuple[ResolvedFileRef, ...]] | None = None,
     reader_store: RelPath = ".viper/store",
 ) -> StageProcessResult:
     """Invoke one frozen callable and hash every declared output file."""
@@ -404,7 +408,13 @@ def execute_stage_process(
         if not resolved_path.is_relative_to(root):
             raise StageExecutionError("stage input path escapes the repository root")
         physical_inputs[name] = resolved_path.relative_to(root).as_posix()
-    if set(supplied_inputs) != {item.input_name for item in input_identities}:
+    lazy_inputs = {
+        name: references
+        for name, references in (producer_inputs or {}).items()
+        if name not in supplied_inputs
+    }
+    input_names = set(supplied_inputs) | set(lazy_inputs)
+    if input_names != {item.input_name for item in input_identities}:
         raise StageExecutionError("stage input identities do not match supplied inputs")
     logical_inputs = _logical_input_paths(
         root,
@@ -412,7 +422,7 @@ def execute_stage_process(
         stage_reference,
         parameterized_stage,
         attempt_id,
-        supplied_inputs,
+        input_names,
     )
     attempt_root = (
         root / ".viper/workspaces" / str(run.run_id) / f"attempt-{attempt_id}"
@@ -477,6 +487,7 @@ def execute_stage_process(
             binding=binding,
             result_path=result_path,
             input_identities=input_identities,
+            producer_inputs=lazy_inputs,
             reader_store=reader_store,
             physical_outputs={
                 name: path.relative_to(root).as_posix()

@@ -479,6 +479,21 @@ def test_artifact_object_binds_before_opening_selected_payload(
     assert store.resolve(reference) == store.resolve(resident)
 
 
+def test_object_open_rejects_corrupt_payload(tmp_path: Path) -> None:
+    """A bound identity must not serve changed cache bytes."""
+    _workspace(tmp_path)
+    store = LocalArtifactStore(tmp_path)
+    reference = store.resolved_files({"weights.bin": b"weights"})[0]
+    store.resolve(reference).write_bytes(b"corrupt")
+    with RunFetcher(tmp_path, store, "local") as fetcher:
+        value = FileObject(
+            FileIdentity(sha256=reference.sha256, bytes=reference.bytes),
+            lambda: fetcher.open(reference),
+        )
+        with pytest.raises((VerificationError, LocalStoreError)):
+            value.read_bytes()
+
+
 def test_reference_selection_keeps_the_benchmark_estimator_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

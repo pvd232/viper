@@ -165,6 +165,13 @@ A bundle member is opened independently, without assembling a bundle
 directory. Producer and benchmark evidence verification may itself require
 payload access; lazy object access does not skip those checks.
 
+Unrestricted stages bind same-run producer inputs from their sealed snapshot
+inventories and resolve payloads when the scientific function opens them.
+Declared-file observation, required recomputed-metric paths, external input
+capture and prior-run evidence preflight can still require eager access.
+Full-run verification may check unused payloads independently of stage access.
+The existing offload configuration and safety gates remain unchanged.
+
 ### Restore on another machine
 
 `publication_receipt(path)` returns the completed portable receipt after all required

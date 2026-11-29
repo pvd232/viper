@@ -1,6 +1,6 @@
 # PC-PB-13 — On-demand stage materialization
 
-Approved design; implementation and observing tests are planned, not passed.
+Implemented; focused observing checks passed. Integrated acceptance and independent review remain pending.
 
 See the [contract package](../../../contracts/protocol-consolidation.toml) for the authoritative requirement, dependencies and verifier.
 
@@ -14,3 +14,9 @@ Bind immutable input identities and exact source selections before execution or 
 - `tests/test_offload_cleanup.py::test_every_target_needs_final_and_data_proof`
 
 No formal acceptance receipt is claimed. Use the exact integrated revision and the existing PairBlock protocol when eligible.
+
+## Implementation evidence
+
+The focused checks listed above passed, as did both existing eager-materialization regressions (six tests total). The unused-input observer binds two sealed values with one payload unavailable, observes zero resolver-path calls during binding, and observes exactly one call when reading the selected value. Opening the unavailable value fails. Pyrefly reported zero errors; Ruff lint and formatting checks passed.
+
+Prior-run evidence preflight, declared-file observation, and recomputed-metric path dependencies retain eager access where required. Final verification can inspect unused payloads. No default offload policy changed. Full comparative operation-count and timing gates remain pending.

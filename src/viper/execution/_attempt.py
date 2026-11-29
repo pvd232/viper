@@ -497,6 +497,14 @@ def execute_attempt(
                         source_location
                     ):
                         raise RunError("stage source differs from the frozen source")
+                    metric_input_paths = frozenset(
+                        dependency.name
+                        for metric in experiment.metrics
+                        if metric.metric_id in stage.metric_ids
+                        and is_recomputed_metric(metric)
+                        for dependency in metric.dependencies
+                        if dependency.source == "input"
+                    )
                     (
                         resolved_inputs,
                         input_paths,
@@ -515,6 +523,7 @@ def execute_attempt(
                         loaded_stages,
                         fetcher,
                         policy,
+                        required_paths=metric_input_paths,
                     )
                     if stage.input_roots == "download":
                         download_source_closure = verify_download_source_closure(
@@ -623,6 +632,7 @@ def execute_attempt(
                             attempt_id=attempt_id,
                             input_paths=input_paths,
                             input_identities=reuse_input_identities,
+                            producer_inputs=producer_input_references,
                             reader_store=store.store,
                             timeout_seconds=timeout_seconds,
                         )

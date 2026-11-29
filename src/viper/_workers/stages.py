@@ -15,6 +15,7 @@ from typing import cast
 import viper._subprocess as subprocess
 
 from .._config.validation import config_type_path, instantiate_config
+from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from ..artifacts import ArtifactObject
 from ..config import MetricConfig
@@ -52,9 +53,10 @@ from ..stages import (
     load_stage_callable,
     stage_definition,
 )
+from ..storage import LocalArtifactStore
 from ..workspace import captured_input_path, stored_input_path
 from .file_access import StageFileAccessObserver
-from .objects import LiveOutputObjects, local_object
+from .objects import LiveOutputObjects, local_object, reference_object
 
 _MISSING_MODULE = object()
 
@@ -270,6 +272,7 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(stage, ComputationApplication):
         raise ValueError("stage worker requires a parameterized stage")
     readers = WorkflowReaders(PayloadLocks(root, worker_context.reader_store))
+    fetcher: RunFetcher | None = None
     try:
         for identity in worker_context.input_identities:
             for reference in identity.files:
@@ -348,16 +351,34 @@ def main(argv: list[str] | None = None) -> int:
             else _workspace_paths(root, binding.inputs)
         )
         identities = {item.input_name: item for item in worker_context.input_identities}
-        if len(identities) != len(worker_context.input_identities) or set(
-            identities
-        ) != set(input_paths):
+        lazy = worker_context.producer_inputs
+        if (
+            len(identities) != len(worker_context.input_identities)
+            or set(identities) != set(input_paths) | set(lazy)
+            or set(input_paths) & set(lazy)
+        ):
             raise ValueError("startup.context: input identities differ")
-        input_objects = MappingProxyType(
-            {
-                name: local_object(path, identities[name].files)
-                for name, path in input_paths.items()
-            }
-        )
+        if lazy and stage.file_access == "declared":
+            raise ValueError(
+                "startup.context: declared file access requires local inputs"
+            )
+        values = {
+            name: local_object(path, identities[name].files)
+            for name, path in input_paths.items()
+        }
+        if lazy:
+            fetcher = RunFetcher(
+                root,
+                LocalArtifactStore(root, worker_context.reader_store),
+                str(run.source.repository),
+            )
+            values.update(
+                {
+                    name: reference_object(identities[name].files, refs, fetcher.open)
+                    for name, refs in lazy.items()
+                }
+            )
+        input_objects = MappingProxyType(values)
         output_locations = worker_context.physical_outputs
         if output_locations is None:
             output_locations = binding.outputs
@@ -469,6 +490,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     finally:
+        if fetcher is not None:
+            fetcher.close()
         readers.close()
 
 

@@ -55,11 +55,13 @@ from viper._cloud import (
 from viper._graph import PromotionInventory, RunGraphReader
 from viper._source import RunFetcher
 from viper._verification.storage import read_attempt_reference, snapshot_identity
+from viper._workers.objects import reference_object
 from viper.api import CompareRunsRequest, RunSuccess
 from viper.api import compare_runs as compare_runs_application
 from viper.api import run as run_stage
 from viper.artifacts import (
     ArtifactPointer,
+    FileObject,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
 )
@@ -199,6 +201,7 @@ from viper.stages import (
 from viper.storage import (
     LocalArtifactStore,
     LocalStorageDestination,
+    LocalStoreError,
     RunPromotionPolicy,
     TransferLimits,
     ViperCloudDestination,
@@ -1512,6 +1515,7 @@ def test_stored_input_reuses_verified_local_payload(
         {},
         Fetcher(),  # type: ignore[arg-type]
         VerificationPolicy(trusted_source_repositories=frozenset()),
+        required_paths=frozenset(stage.inputs),
     )
 
     assert paths["reference_predictions"] == cached_predictions
@@ -1584,10 +1588,90 @@ def test_future_input_materializes_verified_producer_snapshot(
         {"build": producer_spec},  # type: ignore[dict-item]
         SimpleNamespace(),  # type: ignore[arg-type]
         VerificationPolicy(trusted_source_repositories=frozenset()),
+        required_paths=frozenset(stage.inputs),
     )
 
     assert paths["data"] == root / artifact_path
     assert paths["data"].read_bytes() == b"rebuilt"
+
+
+def test_stage_does_not_materialize_unused_bound_input(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bind both exact producer values, but restore only the opened value."""
+    store = LocalArtifactStore(tmp_path)
+    snapshot = store.snapshot(
+        {
+            "artifacts/build/used.bin": b"used",
+            "artifacts/build/unused.bin": b"unused",
+            "stages/build/resolved.yaml": b"receipt",
+        }
+    )
+    members = {file.path: file for file in store.snapshot_files(snapshot)}
+    producer = StageResultRef(
+        stage_id="build",
+        snapshot=snapshot,
+        resolved_spec=members["stages/build/resolved.yaml"],
+    )
+    names = ("used", "unused")
+    artifacts = {
+        name: ResolvedSingleFileArtifact(
+            relative_path=f"{name}.bin",
+            file=members[f"artifacts/build/{name}.bin"],
+        )
+        for name in names
+    }
+    missing = resolve_snapshot_file_ref(snapshot, artifacts["unused"].file)
+    store.resolve(missing).unlink()
+    stage = TrainApplication.model_construct(
+        inputs={
+            name: FutureInputRef(producer_stage_id="build", name=name) for name in names
+        },
+        file_access="unrestricted",
+    )
+    spec = SimpleNamespace(
+        outputs={
+            name: OutputSpec.model_construct(
+                path=artifact.file.path, data_role="training"
+            )
+            for name, artifact in artifacts.items()
+        }
+    )
+    workspace = AttemptWorkspace.create(tmp_path / ".viper/workspaces", RUN_ID, 1)
+    with RunFetcher(tmp_path, store, REPOSITORY) as fetcher:
+        observed = Mock(wraps=fetcher.path)
+        monkeypatch.setattr(fetcher, "path", observed)
+        _, paths, _, references, identities = resolve_inputs(
+            tmp_path,
+            workspace,
+            RUN_ID,
+            1,
+            "train",
+            stage,
+            {"build": producer},
+            {"build": SimpleNamespace(artifacts=artifacts)},  # type: ignore[dict-item]
+            {"build": spec},  # type: ignore[dict-item]
+            fetcher,
+            VerificationPolicy(trusted_source_repositories=frozenset()),
+        )
+        assert not paths
+        assert set(references) == set(names)
+        values = {
+            identity.input_name: reference_object(
+                identity.files, references[identity.input_name], fetcher.open
+            )
+            for identity in identities
+        }
+        observed.assert_not_called()
+        used = values["used"]
+        unused = values["unused"]
+        assert isinstance(used, FileObject)
+        assert isinstance(unused, FileObject)
+        assert used.read_bytes() == b"used"
+        observed.assert_called_once_with(references["used"][0])
+        with pytest.raises(LocalStoreError, match="unavailable"):
+            unused.read_bytes()
 
 
 def test_local_input_rejects_symlink_escape(tmp_path: Path) -> None:

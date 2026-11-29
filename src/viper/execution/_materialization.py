@@ -235,6 +235,8 @@ def resolve_inputs(
     stage_specs: Mapping[StageId, StageApplication],
     fetcher: RunFetcher,
     policy: VerificationPolicy,
+    *,
+    required_paths: frozenset[str] = frozenset(),
 ) -> tuple[
     dict[InputName, ResolvedInputRef],
     dict[str, Path],
@@ -242,7 +244,7 @@ def resolve_inputs(
     dict[InputName, tuple[ResolvedFileRef, ...]],
     tuple[ReuseInputIdentity, ...],
 ]:
-    """Materialize inputs and retain their existing immutable references."""
+    """Bind exact input identities; materialize only when a path is required."""
     resolved: dict[InputName, ResolvedInputRef] = {}
     paths: dict[str, Path] = {}
     captured: dict[InputName, SnapshotFileRef] = {}
@@ -250,6 +252,7 @@ def resolve_inputs(
     identities: list[ReuseInputIdentity] = []
     verified_runs: dict[RunResultRef, VerifiedProducerRun] = {}
     for name, input_ref in stage.inputs.items():
+        eager = stage.file_access == "declared" or name in required_paths
         if input_ref.kind == "future":
             producer = completed.get(input_ref.producer_stage_id)
             if producer is None:
@@ -266,14 +269,25 @@ def resolve_inputs(
                 producer_result,
                 input_ref.name,
             )
-            verified = verify_snapshot_artifact(
-                producer,
-                artifact,
-                data_role=output_spec.data_role,
-                fetcher=fetcher,
-            )
             materialized_path = output_spec.path
             data_role = output_spec.data_role
+            if eager:
+                verified = verify_snapshot_artifact(
+                    producer, artifact, data_role=data_role, fetcher=fetcher
+                )
+            else:
+                members = snapshot_artifact_files(producer, artifact, fetcher=fetcher)
+                inventory = fetcher.snapshot_files(producer.snapshot)
+                if not set(members).issubset(inventory):
+                    raise VerificationError(
+                        "artifact files differ from the snapshot inventory"
+                    )
+                produced[name] = tuple(
+                    resolve_snapshot_file_ref(producer.snapshot, member)
+                    for member in members
+                )
+                identities.append(artifact_input_identity(name, data_role, artifact))
+                continue
         elif input_ref.kind == "external":
             resolved_input, captured_path = capture_external_input(
                 root,
@@ -341,7 +355,10 @@ def resolve_inputs(
                 pointer=resolved_pointer,
             )
             data_role = input_ref.data_role
-        paths[name] = materialize_verified_artifact(root, materialized_path, verified)
+        if eager:
+            paths[name] = materialize_verified_artifact(
+                root, materialized_path, verified
+            )
         produced[name] = verified.references
         identities.append(artifact_input_identity(name, data_role, verified.artifact))
     return (
