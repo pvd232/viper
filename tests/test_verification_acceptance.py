@@ -4413,7 +4413,7 @@ def test_benchmark_verification_shares_immutable_proofs() -> None:
     ):
         verify_promoted_artifact(pointer, policy=POLICY, fetcher=store.fetch)
         assert sum(call.args[0] == candidate for call in full.call_args_list) == 1
-        roots = [call.args[0].run for call in structural.call_args_list]
+        roots = [call.args[0] for call in structural.call_args_list]
         assert roots and len(roots) == len(set(roots))
     session = verification.VerificationSession(
         POLICY, verification_storage.RecordResolver(store.fetch)
