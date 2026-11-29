@@ -20,6 +20,7 @@ from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, TypeAdapter
 
 from ._local_scope import scoped_local_resolution
+from ._storage_registry import StorageRegistry, StorageRegistryError
 from .api import (
     HANDLER_REGISTRY,
     KNOWLEDGE_PUBLICATION_MODELS,
@@ -36,7 +37,7 @@ from .api import (
     result_json_bytes,
 )
 from .catalog import catalog
-from .references import LocalFileRef, LocalStageResultSnapshotRef
+from .references import LocalFileRef, LocalStageResultSnapshotRef, snapshot_for
 from .repository import RootError, resolve_path, resolve_root
 
 AccessMode = Literal["read", "execute"]
@@ -46,7 +47,8 @@ _INSTRUCTIONS = """VIPER inspects and executes reproducible ML experiments.
 Use tools/list to discover permitted operations, get_capabilities for schema
 names, and get_schema for definitions. Read viper://guide for task guidance.
 Requests use the startup workspace; omit root fields. Use symlink-free request
-paths and retain the original coordinates of local references from this workspace.
+paths and retain original local-reference coordinates. Imported references
+require their inventory in the startup workspace registry.
 Source approval belongs to the user. Verification can load approved artifact
 loaders and retrieve files,
 including in read mode. Loaded code retains the server process's permissions.
@@ -223,11 +225,24 @@ def _workspace_path(root: Path, path: Path) -> Path:
 
 
 def _check_references(root: Path, value: object) -> None:
-    """Reject foreign local addresses until resolver confinement is available."""
+    """Require local addresses or registered original snapshot coordinates."""
     if isinstance(value, (LocalFileRef, LocalStageResultSnapshotRef)):
-        if value.workspace != root:
-            raise ValueError("local reference belongs to another MCP workspace")
-        _workspace_path(root, root / value.store)
+        if value.workspace == root:
+            _workspace_path(root, root / value.store)
+            return
+        source = snapshot_for(value) if isinstance(value, LocalFileRef) else value
+        try:
+            record = StorageRegistry(root).snapshot(source)
+        except StorageRegistryError as exc:
+            raise ValueError("local reference inventory is unavailable") from exc
+        if record is None or (
+            isinstance(value, LocalFileRef)
+            and value.path
+            not in {member.path for member in record.inventory.source_files}
+        ):
+            raise ValueError(
+                "local reference is absent from the MCP workspace registry"
+            )
     elif isinstance(value, BaseModel):
         for name in type(value).model_fields:
             _check_references(root, getattr(value, name))

@@ -144,7 +144,11 @@ Call `search_runs` with:
 Results are ordered by completion time and run ID, oldest first. Follow every
 page to find the latest matching indexed run. Restart pagination when the
 catalog changes. Read the returned `page.items`. Use each item's `run` reference to identify its saved
-run. Local references contain the record's path under `stored_at.path`.
+run. Local references contain the record's path under `stored_at.path`. Imported
+local references retain their original workspace and store coordinates. MCP
+requires their original inventory in the startup workspace registry and resolves
+their bytes through verified backing copies in that workspace or its configured
+storage providers.
 Call `verify_run` with that path and the source repository URLs the user has
 approved through `trusted_source_repositories`. Verification can import artifact
 loaders from those repositories. A catalog entry alone supplies neither approval

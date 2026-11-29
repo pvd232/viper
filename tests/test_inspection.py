@@ -252,6 +252,37 @@ def test_plan_diff_rejects_stage_bytes_outside_run_spec(tmp_path: Path) -> None:
         raise AssertionError("tampered stage spec was accepted")
 
 
+@pytest.mark.parametrize("directory", (False, True))
+def test_plan_diff_rejects_stage_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: bool
+) -> None:
+    """Reject a stage symlink before reading the referenced document."""
+    root = tmp_path / "workspace"
+    run_path = _write_plan(root, seed=42)
+    stage_path = root / RUN_ROOT / "stages/download/spec.yaml"
+    outside = tmp_path / "external"
+    outside.mkdir()
+    if directory:
+        target = outside / stage_path.parent.name
+        stage_path.parent.rename(target)
+        stage_path.parent.symlink_to(target, target_is_directory=True)
+    else:
+        target = outside / stage_path.name
+        stage_path.rename(target)
+        stage_path.symlink_to(target)
+    original = Path.read_bytes
+
+    def read_bytes(path: Path) -> bytes:
+        """Track whether inspection attempts to read the stage document."""
+        assert path != stage_path
+        assert path.resolve().is_relative_to(root)
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    with pytest.raises(InspectionError, match="symlink"):
+        plan_diff(root, run_path, root, run_path)
+
+
 def test_plan_inspection_parses_only_checked_stage_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

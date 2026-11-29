@@ -138,6 +138,7 @@ from viper.inputs import (
 )
 from viper.journal import DurableJournal
 from viper.keys import Train as TrainKeys
+from viper.mcp import call_tool
 from viper.metrics import (
     FloatComparator,
     Measurement,
@@ -4358,6 +4359,15 @@ def test_fresh_workspace_verifies_producer_without_original_git(
             )
         ),
     )
+    request = {
+        "run_reference": original_reference,
+        "artifacts": [frozen.run.estimator.model_dump(mode="json")],
+        "output": "restored-model.bin",
+    }
+    rejected = call_tool(fresh, "execute", "restore", request)
+    assert rejected.is_error
+    assert rejected.structured_content["origin"] == "request"
+    assert not (fresh / "restored-model.bin").exists()
     with workflow(fresh, targets=(target,)):
         import_publication_receipt(fresh, receipt, targets=(target,))
         store = LocalArtifactStore(fresh)
@@ -4370,6 +4380,10 @@ def test_fresh_workspace_verifies_producer_without_original_git(
         assert restored.read_bytes() == b"features"
         assert len(provider.fetch_to_path_calls) > downloads
         assert len(provider.upload_calls) == uploads
+        restored_mcp = call_tool(fresh, "execute", "restore", request)
+        assert not restored_mcp.is_error, restored_mcp.structured_content
+        assert (fresh / "restored-model.bin").read_bytes() == b"features"
+        assert restored_mcp.structured_content["result"]["run"] == original_reference
     forbidden.assert_not_called()
     assert not original.exists()
     assert produced.reference.model_dump(mode="json") == original_reference

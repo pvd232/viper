@@ -14,6 +14,7 @@ from .evidence import VerifiedRunResult
 from .ids import RunId, StageId
 from .inputs import ExternalInputRef, FutureInputRef, StoredInputRef, pointer_path
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
+from .repository import PathError, resolve_path
 from .reuse import StageReuseReceipt, stage_reuse_key_sha256
 from .runs import RunPlan
 from .serialization import parse_yaml_bytes
@@ -133,10 +134,10 @@ def _load_plan(
     run = RunPlan.model_validate(parse_yaml_bytes(run_raw))
     stages: dict[str, Any] = {}
     for reference in run.stages:
-        stage_path = repository_root / reference.spec
         try:
+            stage_path = resolve_path(repository_root, reference.spec, operation="read")
             stage = checked_stage_document(reference, stage_path.read_bytes())
-        except WorkspaceError as exc:
+        except (PathError, WorkspaceError) as exc:
             raise InspectionError(f"stage {reference.stage_id!r}: {exc}") from exc
         stages[str(reference.stage_id)] = stage.model_dump(mode="json")
     document = {
