@@ -6,7 +6,8 @@ Separate baseline type-check repair: `75e2e239aed71558c2d00b6d4b357023ce632e1f`.
 PC-PB-01 through PC-PB-06 have reconstructed implementation commits. These
 commits recover review boundaries from accumulated changes; they are not
 historical acceptance receipts. Formal gate and implementation-review
-records remain pending. Later blocks have not been started.
+records remain pending. PC-PB-07 has its own implementation commit and
+[focused validation record](PC-PB-07/README.md). PC-PB-08 onward have not started.
 
 | Block | Work | Implementation commit | Status |
 | --- | --- | --- | --- |
@@ -16,7 +17,7 @@ records remain pending. Later blocks have not been started.
 | PC-PB-04 | Canonical content and callable identity | `1fb88f064a67b80b29c0ae8338f610988c82b380` | Reconstructed; review pending |
 | PC-PB-05 | Verification consolidation and cost | `cd65b244e32df5dade4c800b77a554d827a12d3a` | Reconstructed; review pending |
 | PC-PB-06 | Bound computation identity | `425d890ef98ab501711b5c72ff08a490c0eb719f` | Reconstructed; review pending |
-| PC-PB-07 | Completion and provenance | — | Pending dependency |
+| PC-PB-07 | Completion and provenance | `8aa3e4935dbc1f64fd84a0e95b71810d79478057` | Implemented; focused checks passed; review pending |
 | PC-PB-08 | Storage-independent scientific identity | — | Pending dependency |
 | PC-PB-09 | Canonical graph compilation | — | Pending dependency |
 | PC-PB-10 | End-to-end reduction and parity | — | Pending dependency |
