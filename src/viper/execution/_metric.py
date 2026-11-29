@@ -15,8 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import viper._subprocess as subprocess
 
-from .._schema import ArtifactName, RelPath
-from ..artifacts import ResolvedArtifact, ResolvedSingleFileArtifact
+from .._schema import RelPath
+from ..artifacts import artifact_members
+from ..cloud import PublicationTarget
 from ..experiments import ExperimentSpec
 from ..ids import InputName, StageId
 from ..inputs import ResolvedExternalInputRef, ResolvedProducerInputRef
@@ -32,10 +33,10 @@ from ..metrics import (
 )
 from ..references import (
     ResolvedFileRef,
-    SnapshotFileRef,
     StageResultRef,
     resolve_snapshot_file_ref,
 )
+from ..reuse import ReuseInputIdentity
 from ..runs import RunPlan
 from ..runtime import process_environment, select_cuda_device
 from ..serialization import serialize_document, write_synchronized
@@ -60,8 +61,8 @@ class MetricWorkerContext(BaseModel):
     stage: StageApplication
     metric: MetricSpec
     purpose: Literal["measurement", "verification"]
-    input_paths: dict[InputName, Path]
-    artifact_paths: dict[ArtifactName, Path]
+    member_names: tuple[tuple[RelPath | None, ...], ...]
+    targets: tuple[PublicationTarget, ...] = ()
     dependencies: tuple[ResolvedMetricDependency, ...]
     result_path: Path
     reader_store: RelPath = ".viper/store"
@@ -94,8 +95,8 @@ def execute_metric_process(
     *,
     attempt_id: int = 1,
     purpose: Literal["measurement", "verification"],
-    input_paths: dict[InputName, Path],
-    artifact_paths: dict[ArtifactName, Path],
+    member_names: tuple[tuple[RelPath | None, ...], ...],
+    targets: tuple[PublicationTarget, ...] = (),
     dependencies: tuple[ResolvedMetricDependency, ...],
     timeout_seconds: float | None = None,
     reader_store: RelPath = ".viper/store",
@@ -150,8 +151,8 @@ def execute_metric_process(
         stage=stage,
         metric=metric,
         purpose=purpose,
-        input_paths=input_paths,
-        artifact_paths=artifact_paths,
+        member_names=member_names,
+        targets=targets,
         dependencies=dependencies,
         result_path=result_path,
         reader_store=reader_store,
@@ -191,18 +192,6 @@ def execute_metric_process(
     )
 
 
-def _artifact_paths(root: Path, stage: StageApplication) -> dict[str, Path]:
-    """Return the materialized path of each artifact declared by one stage."""
-    return {name: root / output.path for name, output in stage.outputs.items()}
-
-
-def _artifact_files(artifact: ResolvedArtifact) -> tuple[SnapshotFileRef, ...]:
-    """Return every snapshot member represented by one resolved artifact."""
-    if isinstance(artifact, ResolvedSingleFileArtifact):
-        return (artifact.file,)
-    return tuple(member.file for member in artifact.members)
-
-
 def _resolve_metric_dependencies(
     resolved_stage: ComputationResult,
     current_stage: StageResultRef,
@@ -215,7 +204,9 @@ def _resolve_metric_dependencies(
         if dependency.source == "artifact":
             files = tuple(
                 resolve_snapshot_file_ref(current_stage.snapshot, file)
-                for file in _artifact_files(resolved_stage.artifacts[dependency.name])
+                for file in artifact_members(
+                    resolved_stage.artifacts[dependency.name]
+                ).values()
             )
         else:
             realized = resolved_stage.inputs[dependency.name]
@@ -250,20 +241,18 @@ def run_after_stage_metrics(
     current_stage: StageResultRef,
     producer_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
     experiment: ExperimentSpec,
-    input_paths: Mapping[str, Path],
+    input_identities: tuple[ReuseInputIdentity, ...],
     measurement_paths: list[Path],
     metric_verification_paths: list[Path],
     timeout_seconds: float | None,
     attempt_id: int,
     *,
-    artifact_paths: Mapping[str, Path] | None = None,
+    targets: tuple[PublicationTarget, ...] = (),
     reader_store: RelPath = ".viper/store",
 ) -> None:
     """Invoke selected recomputed metrics with existing immutable references."""
     metrics = {metric.metric_id: metric for metric in experiment.metrics}
-    available_artifacts = (
-        _artifact_paths(root, stage) if artifact_paths is None else artifact_paths
-    )
+    inputs = {value.input_name: value.files for value in input_identities}
     for metric_id in stage.metric_ids:
         metric = metrics[metric_id]
         if not is_recomputed_metric(metric):
@@ -274,16 +263,12 @@ def run_after_stage_metrics(
             metric,
             producer_inputs,
         )
-        metric_inputs = {
-            dependency.name: input_paths[dependency.name]
-            for dependency in metric.dependencies
+        member_names = tuple(
+            tuple(file.relative_path for file in inputs[dependency.name])
             if dependency.source == "input"
-        }
-        metric_artifacts = {
-            dependency.name: available_artifacts[dependency.name]
+            else tuple(artifact_members(resolved_stage.artifacts[dependency.name]))
             for dependency in metric.dependencies
-            if dependency.source == "artifact"
-        }
+        )
         try:
             production = execute_metric_process(
                 root,
@@ -293,8 +278,8 @@ def run_after_stage_metrics(
                 metric,
                 purpose="measurement",
                 attempt_id=attempt_id,
-                input_paths=metric_inputs,
-                artifact_paths=metric_artifacts,
+                member_names=member_names,
+                targets=targets,
                 dependencies=dependencies,
                 timeout_seconds=timeout_seconds,
                 reader_store=reader_store,
@@ -324,8 +309,8 @@ def run_after_stage_metrics(
                 metric,
                 purpose="verification",
                 attempt_id=attempt_id,
-                input_paths=metric_inputs,
-                artifact_paths=metric_artifacts,
+                member_names=member_names,
+                targets=targets,
                 dependencies=dependencies,
                 timeout_seconds=timeout_seconds,
                 reader_store=reader_store,

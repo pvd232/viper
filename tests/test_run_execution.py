@@ -1430,6 +1430,7 @@ def test_stored_input_reuses_verified_local_payload(
         ),
     )
     stage = TrainApplication.model_construct(
+        file_access="declared",
         inputs={
             "reference_predictions": StoredInputRef.model_construct(
                 pointer=pointer_reference,
@@ -1443,7 +1444,7 @@ def test_stored_input_reuses_verified_local_payload(
                 data_role="training",
                 materialization="attempt_workspace",
             ),
-        }
+        },
     )
     snapshot = SnapshotFileRef(
         path="artifact-store/predictions.npz",
@@ -1515,7 +1516,6 @@ def test_stored_input_reuses_verified_local_payload(
         {},
         Fetcher(),  # type: ignore[arg-type]
         VerificationPolicy(trusted_source_repositories=frozenset()),
-        required_paths=frozenset(stage.inputs),
     )
 
     assert paths["reference_predictions"] == cached_predictions
@@ -1558,9 +1558,10 @@ def test_future_input_materializes_verified_producer_snapshot(
         resolved_spec=artifact_file,
     )
     stage = TrainApplication.model_construct(
+        file_access="declared",
         inputs={
             "data": FutureInputRef(producer_stage_id="build", name="data"),
-        }
+        },
     )
     producer_spec = SimpleNamespace(
         outputs={
@@ -1588,7 +1589,6 @@ def test_future_input_materializes_verified_producer_snapshot(
         {"build": producer_spec},  # type: ignore[dict-item]
         SimpleNamespace(),  # type: ignore[arg-type]
         VerificationPolicy(trusted_source_repositories=frozenset()),
-        required_paths=frozenset(stage.inputs),
     )
 
     assert paths["data"] == root / artifact_path

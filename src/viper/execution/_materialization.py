@@ -12,7 +12,6 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from types import MappingProxyType
 from typing import BinaryIO
 
 from pydantic import TypeAdapter
@@ -24,10 +23,11 @@ from .._verification.storage import snapshot_artifact_files
 from ..artifacts import (
     ArtifactObject,
     ArtifactPointer,
-    FileObject,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
+    artifact_members,
+    artifact_value,
 )
 from ..evidence import (
     VerificationError,
@@ -54,7 +54,6 @@ from ..inputs import (
     ResolvedProducerInputRef,
 )
 from ..references import (
-    FileIdentity,
     ResolvedArtifactPointerRef,
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
@@ -223,6 +222,19 @@ def _http_helper(
     return result
 
 
+def _bound_members(
+    stage: StageResultRef, artifact: ResolvedArtifact, fetcher: RunFetcher
+) -> dict[RelPath | None, ResolvedFileRef]:
+    """Bind exact members of a sealed inventory, without reading payloads."""
+    files = snapshot_artifact_files(stage, artifact, fetcher=fetcher)
+    if not set(files).issubset(fetcher.snapshot_files(stage.snapshot)):
+        raise VerificationError("artifact files differ from the snapshot inventory")
+    return {
+        name: resolve_snapshot_file_ref(stage.snapshot, file)
+        for name, file in artifact_members(artifact).items()
+    }
+
+
 def resolve_inputs(
     root: Path,
     workspace: AttemptWorkspace,
@@ -235,8 +247,6 @@ def resolve_inputs(
     stage_specs: Mapping[StageId, StageApplication],
     fetcher: RunFetcher,
     policy: VerificationPolicy,
-    *,
-    required_paths: frozenset[str] = frozenset(),
 ) -> tuple[
     dict[InputName, ResolvedInputRef],
     dict[str, Path],
@@ -251,8 +261,8 @@ def resolve_inputs(
     produced: dict[InputName, tuple[ResolvedFileRef, ...]] = {}
     identities: list[ReuseInputIdentity] = []
     verified_runs: dict[RunResultRef, VerifiedProducerRun] = {}
+    eager = stage.file_access == "declared"
     for name, input_ref in stage.inputs.items():
-        eager = stage.file_access == "declared" or name in required_paths
         if input_ref.kind == "future":
             producer = completed.get(input_ref.producer_stage_id)
             if producer is None:
@@ -271,23 +281,13 @@ def resolve_inputs(
             )
             materialized_path = output_spec.path
             data_role = output_spec.data_role
-            if eager:
-                verified = verify_snapshot_artifact(
+            verified = (
+                verify_snapshot_artifact(
                     producer, artifact, data_role=data_role, fetcher=fetcher
                 )
-            else:
-                members = snapshot_artifact_files(producer, artifact, fetcher=fetcher)
-                inventory = fetcher.snapshot_files(producer.snapshot)
-                if not set(members).issubset(inventory):
-                    raise VerificationError(
-                        "artifact files differ from the snapshot inventory"
-                    )
-                produced[name] = tuple(
-                    resolve_snapshot_file_ref(producer.snapshot, member)
-                    for member in members
-                )
-                identities.append(artifact_input_identity(name, data_role, artifact))
-                continue
+                if eager
+                else None
+            )
         elif input_ref.kind == "external":
             resolved_input, captured_path = capture_external_input(
                 root,
@@ -355,12 +355,16 @@ def resolve_inputs(
                 pointer=resolved_pointer,
             )
             data_role = input_ref.data_role
-        if eager:
-            paths[name] = materialize_verified_artifact(
-                root, materialized_path, verified
-            )
-        produced[name] = verified.references
-        identities.append(artifact_input_identity(name, data_role, verified.artifact))
+            artifact = verified.artifact
+        if verified is None:
+            produced[name] = tuple(_bound_members(producer, artifact, fetcher).values())
+        else:
+            produced[name] = verified.references
+            if eager:
+                paths[name] = materialize_verified_artifact(
+                    root, materialized_path, verified
+                )
+        identities.append(artifact_input_identity(name, data_role, artifact))
     return (
         resolved,
         paths,
@@ -562,25 +566,11 @@ def _artifact_members(
             _, stage, _, _, artifact = select_artifact_in_run(
                 pointer, verified_run=producer, policy=policy, fetcher=fetcher
             )
-            files = snapshot_artifact_files(stage, artifact, fetcher=fetcher)
-            inventory = fetcher.snapshot_files(stage.snapshot)
-            if not set(files).issubset(inventory):
-                raise VerificationError(
-                    "artifact files differ from the snapshot inventory"
-                )
-            members: dict[RelPath | None, ResolvedFileRef]
-            if artifact.kind == "file":
-                members = {
-                    None: resolve_snapshot_file_ref(stage.snapshot, artifact.file)
-                }
-            else:
-                members = {
-                    member.relative_path: resolve_snapshot_file_ref(
-                        stage.snapshot, member.file
-                    )
-                    for member in artifact.members
-                }
-            return root, fetcher.source_repository, members
+            return (
+                root,
+                fetcher.source_repository,
+                _bound_members(stage, artifact, fetcher),
+            )
 
 
 def artifact_reference(
@@ -638,18 +628,7 @@ def artifact_object(
         benchmark_result,
         trusted_source_repositories,
     )
-    values = {
-        name: FileObject(
-            FileIdentity(sha256=file.sha256, bytes=file.bytes),
-            partial(_open_object, root, repository, file),
-        )
-        for name, file in members.items()
-    }
-    if None in values:
-        return values[None]
-    return MappingProxyType(
-        {name: value for name, value in values.items() if name is not None}
-    )
+    return artifact_value(members, partial(_open_object, root, repository))
 
 
 def artifact_path(

@@ -6,8 +6,10 @@ import os
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Annotated, BinaryIO, Literal
+from types import MappingProxyType
+from typing import Annotated, BinaryIO, Literal, TypeVar
 
 from pydantic import (
     Field,
@@ -99,6 +101,15 @@ ResolvedArtifact = Annotated[
 ]
 
 
+def artifact_members(
+    artifact: ResolvedArtifact,
+) -> dict[RelPath | None, SnapshotFileRef]:
+    """Project the unnamed blob or exact relative members of an artifact."""
+    if artifact.kind == "file":
+        return {None: artifact.file}
+    return {member.relative_path: member.file for member in artifact.members}
+
+
 @dataclass(frozen=True, slots=True)
 class FileObject:
     """Expose an immutable file value through a scoped, read-only stream.
@@ -140,6 +151,29 @@ def open_file(path: Path) -> Iterator[BinaryIO]:
 
 
 ArtifactObject = FileObject | Mapping[RelPath, FileObject]
+
+
+_File = TypeVar("_File", bound=FileIdentity)
+
+
+def artifact_value(
+    members: Mapping[RelPath | None, _File],
+    opener: Callable[[_File], AbstractContextManager[BinaryIO]],
+) -> ArtifactObject:
+    """Build one read-only scientific value without resolving its payload."""
+    values = {
+        name: FileObject(
+            FileIdentity(sha256=file.sha256, bytes=file.bytes), partial(opener, file)
+        )
+        for name, file in members.items()
+    }
+    if None in values:
+        if len(values) != 1:
+            raise ValueError("bundle identity requires named members")
+        return values[None]
+    return MappingProxyType(
+        {name: value for name, value in values.items() if name is not None}
+    )
 
 
 __all__ = [

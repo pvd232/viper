@@ -30,6 +30,7 @@ from ..artifacts import (
     ResolvedBundleMember,
     ResolvedSingleFileArtifact,
 )
+from ..cloud import PublicationTarget
 from ..inputs import ExternalInputRef, FutureInputRef, StoredInputRef
 from ..outputs import OutputSpec
 from ..references import ResolvedFileRef, SnapshotFileRef
@@ -98,11 +99,12 @@ class StageWorkerContext(BaseModel):
     stage_spec_path: Path
     binding: StageContextBinding
     result_path: Path
-    physical_inputs: dict[str, RelPath] | None = None
+    physical_inputs: dict[str, RelPath] = Field(default_factory=dict)
     input_identities: tuple[ReuseInputIdentity, ...] = ()
     producer_inputs: dict[str, tuple[ResolvedFileRef, ...]] = Field(
         default_factory=dict
     )
+    targets: tuple[PublicationTarget, ...] = ()
     reader_store: RelPath = ".viper/store"
     physical_outputs: dict[str, RelPath] | None = Field(
         default=None,
@@ -363,6 +365,7 @@ def execute_stage_process(
     timeout_seconds: float | None = None,
     input_identities: tuple[ReuseInputIdentity, ...] = (),
     producer_inputs: dict[str, tuple[ResolvedFileRef, ...]] | None = None,
+    targets: tuple[PublicationTarget, ...] = (),
     reader_store: RelPath = ".viper/store",
 ) -> StageProcessResult:
     """Invoke one frozen callable and hash every declared output file."""
@@ -488,14 +491,13 @@ def execute_stage_process(
             result_path=result_path,
             input_identities=input_identities,
             producer_inputs=lazy_inputs,
+            targets=targets,
             reader_store=reader_store,
             physical_outputs={
                 name: path.relative_to(root).as_posix()
                 for name, path in physical_output_paths.items()
             },
-            physical_inputs=physical_inputs
-            if physical_inputs != logical_inputs
-            else None,
+            physical_inputs=physical_inputs,
         ).model_dump_json(),
         encoding="utf-8",
     )

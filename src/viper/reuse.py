@@ -18,7 +18,7 @@ from ._schema import (
     RelPath,
     RNGSeed,
 )
-from .artifacts import ResolvedArtifact, ResolvedBundleArtifact
+from .artifacts import ResolvedArtifact, artifact_members
 from .experiments import ExperimentSpec
 from .ids import InputName, MetricId, StageId
 from .metrics import MetricSpec
@@ -337,26 +337,13 @@ def artifact_input_identity(
     artifact: ResolvedArtifact,
 ) -> ReuseInputIdentity:
     """Build a reuse identity directly from an artifact receipt."""
-    if isinstance(artifact, ResolvedBundleArtifact):
-        files = tuple(
-            ReuseFileIdentity(
-                relative_path=member.relative_path,
-                sha256=member.file.sha256,
-                bytes=member.file.bytes,
-            )
-            for member in artifact.members
-        )
-    else:
-        files = (
-            ReuseFileIdentity(
-                sha256=artifact.file.sha256,
-                bytes=artifact.file.bytes,
-            ),
-        )
     return ReuseInputIdentity(
         input_name=input_name,
         data_role=data_role,
-        files=files,
+        files=tuple(
+            ReuseFileIdentity(relative_path=name, sha256=file.sha256, bytes=file.bytes)
+            for name, file in artifact_members(artifact).items()
+        ),
     )
 
 
@@ -364,7 +351,7 @@ def verified_input_identity(
     input_name: InputName,
     value: _VerifiedInput,
 ) -> ReuseInputIdentity:
-    """Identify verified bytes under the same consumer paths used at execution."""
+    """Identify the same immutable input values used at execution."""
     return artifact_input_identity(
         input_name,
         value.data_role,

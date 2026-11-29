@@ -15,3 +15,5 @@ Expose FileObject and immutable bundle-member mappings through the existing reso
 - `tests/test_shared_storage.py::test_corrupt_registered_original_is_reported`
 
 No formal acceptance receipt is claimed. Use the exact integrated revision and the existing PairBlock protocol when eligible.
+
+PB-13a consolidates external and worker object construction into the common artifact member/value helpers. See [PB-13](../PC-PB-13/README.md).

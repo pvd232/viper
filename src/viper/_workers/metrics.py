@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 
+from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from ..artifacts import ArtifactObject
 from ..execution._metric import MetricWorkerContext, MetricWorkerResult
@@ -19,7 +19,7 @@ from ..metrics import (
     load_metric,
     validate_metric_definition,
 )
-from ..reuse import input_identity
+from ..reuse import ReuseFileIdentity, ReuseInputIdentity
 from ..runtime import (
     apply_reproducibility,
     autocast_context,
@@ -27,25 +27,13 @@ from ..runtime import (
     observe_process_startup,
     observe_python_env,
 )
-from .objects import local_object
+from ..storage import LocalArtifactStore
+from .objects import reference_object
 
 
 def _write_result(path: Path, result: MetricWorkerResult) -> None:
     """Write the complete metric-worker result as one JSON document."""
     path.write_text(result.model_dump_json(), encoding="utf-8")
-
-
-def _validated_paths(root: Path, paths: Mapping[str, Path]) -> dict[str, Path]:
-    """Resolve metric dependency paths and reject workspace escape."""
-    resolved: dict[str, Path] = {}
-    for name, path in paths.items():
-        value = path.resolve()
-        if not value.is_relative_to(root):
-            raise ValueError("metric dependency path escapes the repository root")
-        if not value.exists():
-            raise ValueError(f"metric dependency {name!r} is absent")
-        resolved[name] = value
-    return resolved
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -64,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     root = context.repository_root.resolve()
     started_at = datetime.now(UTC)
     readers = WorkflowReaders(PayloadLocks(root, context.reader_store))
+    fetcher: RunFetcher | None = None
     try:
         for dependency in context.dependencies:
             for reference in dependency.files:
@@ -91,27 +80,34 @@ def main(argv: list[str] | None = None) -> int:
             root / context.metric.implementation.path,
             context.metric.implementation.symbol,
         )
-        input_paths = _validated_paths(root, context.input_paths)
-        artifact_paths = _validated_paths(root, context.artifact_paths)
+        fetcher = RunFetcher(
+            root,
+            LocalArtifactStore(root, context.reader_store, targets=context.targets),
+            str(context.run.source.repository),
+        )
         inputs: dict[str, ArtifactObject] = {}
         artifacts: dict[str, ArtifactObject] = {}
-        for binding in context.dependencies:
+        for binding, names in zip(
+            context.dependencies, context.member_names, strict=True
+        ):
             dependency = binding.dependency
-            selected = input_paths if dependency.source == "input" else artifact_paths
-            path = selected[dependency.name]
-            identity = input_identity(dependency.name, dependency.data_role, path)
-            if tuple((file.sha256, file.bytes) for file in identity.files) != tuple(
-                (file.sha256, file.bytes) for file in binding.files
-            ):
-                raise ValueError("metric dependency bytes differ from their receipt")
-            if any(
-                file.relative_path is not None
-                and not reference.stored_at.path.endswith(f"/{file.relative_path}")
-                for file, reference in zip(identity.files, binding.files, strict=True)
-            ):
-                raise ValueError("metric bundle member differs from its receipt")
+            identity = ReuseInputIdentity(
+                input_name=dependency.name,
+                data_role=dependency.data_role,
+                files=tuple(
+                    ReuseFileIdentity(
+                        relative_path=name, sha256=ref.sha256, bytes=ref.bytes
+                    )
+                    for name, ref in zip(names, binding.files, strict=True)
+                ),
+            )
             values = inputs if dependency.source == "input" else artifacts
-            values[dependency.name] = local_object(path, identity.files)
+            values[dependency.name] = reference_object(
+                identity.files, binding.files, fetcher.open
+            )
+            # Each independent measurement still verifies every dependency.
+            for ref in binding.files:
+                fetcher.path(ref)
         with autocast_context(
             context.run.reproducibility, backend=effective_environment.compute.kind
         ):
@@ -157,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
         _write_result(context.result_path, MetricWorkerResult(receipt=receipt))
         return 0
     finally:
+        if fetcher is not None:
+            fetcher.close()
         readers.close()
 
 

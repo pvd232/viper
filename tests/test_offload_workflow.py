@@ -60,6 +60,7 @@ from viper.references import (
     resolve_snapshot_file_ref,
     storage_file,
 )
+from viper.reuse import verified_input_identity
 from viper.runs import RunAttempt, RunPlan, RunResult
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import ComputationApplication, ComputationResult, TrainApplication
@@ -72,6 +73,7 @@ from viper.storage import (
     snapshot_file,
     workflow,
 )
+from viper.verification import verify_run_result
 
 
 @pytest.fixture(autouse=True)
@@ -218,10 +220,10 @@ def test_queued_input_is_held_before_its_consumer_starts(
         assert not load_operation(owner.operation_path).closed
 
 
-def test_post_stage_metrics_receive_the_actual_output_path(
+def test_post_stage_metrics_receive_exact_immutable_dependencies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Use the original output in both independent metric worker invocations."""
+    """Use the exact saved artifact members in both independent metric invocations."""
     record, documents, _ = build_complete_fixture()
     attempt = fetch_attempt(documents, record.attempts[0])
     template = MetricVerificationReceipt.model_validate(
@@ -241,24 +243,29 @@ def test_post_stage_metrics_receive_the_actual_output_path(
             )
         )
     )
-    selected = next(
-        metric
-        for metric in experiment.metrics
-        if metric.metric_id == template.metric_id
+    verified = verify_run_result(
+        record,
+        policy=VerificationPolicy(
+            trusted_source_repositories=frozenset({str(run.source.repository)})
+        ),
+        fetcher=documents.fetch,
     )
-    stage = ComputationApplication.model_construct(
-        metric_ids=(selected.metric_id,), inputs={}
+    stage = verified.plan.stages[template.stage_id]
+    resolved = verified.resolved_stages[template.stage_id]
+    assert isinstance(stage, ComputationApplication) and isinstance(
+        resolved, ComputationResult
     )
-    resolved = ComputationResult.model_construct()
-    actual = tmp_path / ".viper/workspaces/output.bin"
-    actual.parent.mkdir(parents=True)
-    actual.write_bytes(b"original output")
+    current_stage = next(
+        ref for ref in attempt.resolved_stages if ref.stage_id == template.stage_id
+    )
+    inputs = verified.inputs.get(template.stage_id, {})
     calls = []
 
     def execute(*args: Any, **kwargs: Any) -> SimpleNamespace:
         calls.append(kwargs)
-        assert set(kwargs["artifact_paths"].values()) == {actual}
-        assert actual.read_bytes() == b"original output"
+        assert kwargs["dependencies"] == template.production.dependencies
+        assert len(kwargs["member_names"]) == len(template.production.dependencies)
+        assert "artifact_paths" not in kwargs and "input_paths" not in kwargs
         receipt = (
             template.production
             if kwargs["purpose"] == "measurement"
@@ -266,22 +273,7 @@ def test_post_stage_metrics_receive_the_actual_output_path(
         )
         return SimpleNamespace(receipt=receipt)
 
-    monkeypatch.setattr(
-        metric_execution,
-        "_resolve_metric_dependencies",
-        lambda *args: template.production.dependencies,
-    )
     monkeypatch.setattr(metric_execution, "execute_metric_process", execute)
-    names = {
-        dependency.name: actual
-        for dependency in selected.dependencies
-        if dependency.source == "artifact"
-    }
-    inputs = {
-        dependency.name: actual
-        for dependency in selected.dependencies
-        if dependency.source == "input"
-    }
     measurement_paths = []
     verification_paths = []
     metric_execution.run_after_stage_metrics(
@@ -290,15 +282,14 @@ def test_post_stage_metrics_receive_the_actual_output_path(
         template.stage_id,
         stage,
         resolved,
-        attempt.resolved_stages[0],
-        {},
+        current_stage,
+        {name: value.references for name, value in inputs.items()},
         experiment,
-        inputs,
+        tuple(verified_input_identity(name, value) for name, value in inputs.items()),
         measurement_paths,
         verification_paths,
         None,
         attempt.attempt_id,
-        artifact_paths=names,
     )
     assert [call["purpose"] for call in calls] == ["measurement", "verification"]
     assert len(measurement_paths) == len(verification_paths) == 1

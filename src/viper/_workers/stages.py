@@ -345,11 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         ):
             raise ValueError("startup.callable: config type source differs")
 
-        input_paths = (
-            _workspace_paths(root, worker_context.physical_inputs)
-            if worker_context.physical_inputs is not None
-            else _workspace_paths(root, binding.inputs)
-        )
+        input_paths = _workspace_paths(root, worker_context.physical_inputs)
         identities = {item.input_name: item for item in worker_context.input_identities}
         lazy = worker_context.producer_inputs
         if (
@@ -369,7 +365,9 @@ def main(argv: list[str] | None = None) -> int:
         if lazy:
             fetcher = RunFetcher(
                 root,
-                LocalArtifactStore(root, worker_context.reader_store),
+                LocalArtifactStore(
+                    root, worker_context.reader_store, targets=worker_context.targets
+                ),
                 str(run.source.repository),
             )
             values.update(

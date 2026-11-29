@@ -497,14 +497,6 @@ def execute_attempt(
                         source_location
                     ):
                         raise RunError("stage source differs from the frozen source")
-                    metric_input_paths = frozenset(
-                        dependency.name
-                        for metric in experiment.metrics
-                        if metric.metric_id in stage.metric_ids
-                        and is_recomputed_metric(metric)
-                        for dependency in metric.dependencies
-                        if dependency.source == "input"
-                    )
                     (
                         resolved_inputs,
                         input_paths,
@@ -523,7 +515,6 @@ def execute_attempt(
                         loaded_stages,
                         fetcher,
                         policy,
-                        required_paths=metric_input_paths,
                     )
                     if stage.input_roots == "download":
                         download_source_closure = verify_download_source_closure(
@@ -633,6 +624,7 @@ def execute_attempt(
                             input_paths=input_paths,
                             input_identities=reuse_input_identities,
                             producer_inputs=producer_input_references,
+                            targets=publication.targets,
                             reader_store=store.store,
                             timeout_seconds=timeout_seconds,
                         )
@@ -785,14 +777,12 @@ def execute_attempt(
                         resolved_stage_ref,
                         producer_input_references,
                         experiment,
-                        input_paths,
+                        reuse_input_identities,
                         measurement_paths,
                         metric_verification_paths,
                         timeout_seconds,
                         attempt_id,
-                        artifact_paths=None
-                        if process is None
-                        else process.output_paths,
+                        targets=publication.targets,
                         reader_store=store.store,
                     )
                 if process is not None:
