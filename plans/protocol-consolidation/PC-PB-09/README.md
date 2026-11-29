@@ -234,3 +234,17 @@ This is semantic readability work rather than a runtime reduction. The
 conditional session restructuring is not included in this commit; it must
 justify its own size and readability impact. Independent review, full
 integration, external consumer migration and PB-10 remain outstanding.
+
+
+## PB-09d: Conditional verification session
+
+Baseline: 34cc5e1. Retain the session because it removes 33 runtime lines,
+replaces the four recursive closure definitions in full and producer proof
+coordination with named methods, and reduces the private full verifier's
+state parameters to one session. The record resolver and structural and full
+proof caches retain separate roles. Download-specific traversal remains local
+to its receipt builder; specialized scientific validators remain functions.
+No wire format or policy changes. Focused regression selection: 146 passed,
+149 deselected, 15 subtests passed (106.12 s); Pyrefly and Ruff passed.
+Runtime: 39,722 lines, 91 files (-961 from the original baseline).
+Independent review and full integration remain open for PB-10.

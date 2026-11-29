@@ -4642,7 +4642,9 @@ def test_download_source_records_are_shared_across_one_audit(
             run=producer,
             artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
         )
-        structural = verification._producer_walk(policy=POLICY, records=cache)(pointer)
+        structural = verification._VerificationSession(POLICY, cache).verify_producer(
+            pointer
+        )
         assert set(structural.resolved_stages) == {"download", "train"}
     for consumer in ("consumer_a", "consumer_b"):
         receipt = verification._verify_download_source_closure(

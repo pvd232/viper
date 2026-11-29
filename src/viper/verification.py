@@ -273,30 +273,33 @@ def _verify_download_source_closure(
         )
 
     def selected_context(
-        reference: RunResultRef,
+        run_result_ref: RunResultRef,
         selected_stage_id: StageId,
         *,
         attempt_reference: ResolvedAttemptRef | None = None,
     ) -> _StageContext:
         """Resolve only the selected attempt; its stages are loaded on demand."""
-        result = records.resolve(
-            reference,
+        run_result = records.resolve(
+            run_result_ref,
             RunResult.model_validate,
             "download source run receipt is invalid",
         )
-        selected_run = verify_run_spec(result, fetcher=fetcher, records=records)
-        if reference.stored_at.path != f"{run_root(selected_run)}/resolved.yaml":
+        selected_run = verify_run_spec(run_result, fetcher=fetcher, records=records)
+        if run_result_ref.stored_at.path != f"{run_root(selected_run)}/resolved.yaml":
             raise VerificationError(
                 "download source run receipt is outside its canonical path"
             )
         if not policy.permits_source(selected_run.source.repository):
             raise VerificationError("download source run repository is not trusted")
-        if attempt_reference is not None and attempt_reference not in result.attempts:
+        if (
+            attempt_reference is not None
+            and attempt_reference not in run_result.attempts
+        ):
             raise VerificationError("download source reuse attempt is unavailable")
         candidates = (
             (attempt_reference,)
             if attempt_reference is not None
-            else reversed(result.attempts)
+            else reversed(run_result.attempts)
         )
         for candidate in candidates:
             attempt = read_attempt_reference(
@@ -304,8 +307,8 @@ def _verify_download_source_closure(
             )
             if (
                 attempt_reference is None
-                and result.successful_attempt_id is not None
-                and attempt.attempt_id != result.successful_attempt_id
+                and run_result.successful_attempt_id is not None
+                and attempt.attempt_id != run_result.successful_attempt_id
             ):
                 continue
             if any(
@@ -317,7 +320,7 @@ def _verify_download_source_closure(
                 f"download source stage {selected_stage_id!r} not found in run attempts"
             )
 
-        key = (reference, candidate)
+        key = (run_result_ref, candidate)
         if key not in contexts:
             planned = {ref.stage_id: ref for ref in selected_run.stages}
             completed = {ref.stage_id: ref for ref in attempt.resolved_stages}
@@ -343,9 +346,9 @@ def _verify_download_source_closure(
                     raise VerificationError(
                         "download source stage receipt is outside its canonical path"
                     )
-                application = planned[stage_id].resolve(result.spec.stored_at)
-                spec = records.resolve(
-                    application,
+                application_ref = planned[stage_id].resolve(run_result.spec.stored_at)
+                application = records.resolve(
+                    application_ref,
                     APPLICATION_ADAPTER.validate_python,
                     "download source stage spec is invalid",
                 )
@@ -354,8 +357,8 @@ def _verify_download_source_closure(
                     RESULT_ADAPTER.validate_python,
                     "download source stage receipt is invalid",
                 )
-                verify_stage_application(resolved, spec, application)
-                return ref, spec, resolved
+                verify_stage_application(resolved, application, application_ref)
+                return ref, application, resolved
 
             contexts[key] = _StageContext(selected_run, attempt.attempt_id, stage_at)
         return contexts[key]
@@ -849,13 +852,11 @@ def _input_identities(
 
 def _verify_reused_stages(
     *,
-    result: RunResult,
     plan: VerifiedRunPlan,
     attempts: tuple[RunAttempt, ...],
     stages: Mapping[int, Mapping[StageId, StageResult]],
     inputs: Mapping[int, Mapping[StageId, Mapping[InputName, VerifiedInput]]],
-    verify_source: Callable[[RunResultRef], VerifiedRunResult],
-    records: RecordResolver,
+    session: _VerificationSession,
 ) -> dict[int, dict[StageId, StageReuseReceipt]]:
     """Follow and verify every reuse receipt in every recorded attempt."""
     receipts_by_attempt: dict[int, dict[StageId, StageReuseReceipt]] = {}
@@ -869,12 +870,12 @@ def _verify_reused_stages(
                 target.completion, ReusedStageCompletion
             ):
                 continue
-            receipt = records.resolve(
+            receipt = session.records.resolve(
                 target.completion.receipt,
                 StageReuseReceipt.model_validate,
                 "stage reuse receipt is invalid",
             )
-            source = verify_source(receipt.source_run)
+            source = session.verify_run_reference(receipt.source_run)
             source_attempt_id = next(
                 (
                     source_attempt.attempt_id
@@ -917,38 +918,9 @@ def verify_run_result(
     fetcher: StorageFetcher | None = None,
 ) -> VerifiedRunResult:
     """Verify a terminal run from its RunPlan through every completed attempt."""
-    records = RecordResolver(fetcher)
-    verify_upstream = _producer_walk(policy=policy, records=records)
-    proofs = _ProofWalk[RunResultRef, VerifiedRunResult](
-        "stage reuse sources form a cycle"
+    return _VerificationSession(policy, RecordResolver(fetcher)).verify_run(
+        resolved_run
     )
-
-    def visit(reference: RunResultRef) -> VerifiedRunResult:
-        """Recursively establish the full scientific proof for a reused source."""
-        return proofs.walk(
-            reference,
-            lambda: verify(
-                records.resolve(
-                    reference,
-                    RunResult.model_validate,
-                    "stage reuse source run is invalid",
-                )
-            ),
-            cycle_key=reference.sha256,
-        )
-
-    def verify(result: RunResult) -> VerifiedRunResult:
-        """Apply the full proof obligations to one run in this session."""
-        return _verify_run_result(
-            result,
-            policy=policy,
-            fetcher=fetcher,
-            verify_source=visit,
-            verify_upstream=verify_upstream,
-            records=records,
-        )
-
-    return verify(resolved_run)
 
 
 def verify_promoted_artifact(
@@ -1026,55 +998,72 @@ def verify_pointer_producer(
     fetcher: StorageFetcher | None,
 ) -> VerifiedProducerRun:
     """Verify one producer structure without restoring unrelated payloads."""
-    return _producer_walk(policy=policy, records=RecordResolver(fetcher))(pointer)
-
-
-def _producer_walk(
-    *,
-    policy: VerificationPolicy,
-    records: RecordResolver,
-) -> Callable[[ArtifactPointer], VerifiedProducerRun]:
-    """Construct a recursive structural proof in the same record-resolution scope."""
-    cache = _verified_producer_cache(records.fetcher)
-    proofs = _ProofWalk[RunResultRef, VerifiedProducerRun](
-        "cycle in stored producer relationships"
+    return _VerificationSession(policy, RecordResolver(fetcher)).verify_producer(
+        pointer
     )
 
-    def visit(pointer: ArtifactPointer) -> VerifiedProducerRun:
-        """Prove a producer's structure, reusing only completed structural proofs."""
 
-        def prove() -> VerifiedProducerRun:
-            """Load or establish the structural proof under the selected policy."""
-            if cache is not None:
-                cached = cache.read_verified_producer(pointer.run, policy)
-                if cached is not None:
-                    return cached
-            producer = _verify_pointer_producer_structure(
-                pointer,
-                policy=policy,
-                fetcher=records.fetcher,
-                verify_upstream=visit,
-                records=records,
-            )
-            if cache is not None:
-                cache.remember_verified_producer(pointer.run, policy, producer)
-            return producer
+class _VerificationSession:
+    """Own shared records and distinct completed proofs for one verification audit."""
 
-        return proofs.walk(pointer.run, prove, cycle_key=pointer.run.sha256)
+    def __init__(self, policy: VerificationPolicy, records: RecordResolver) -> None:
+        """Bind the proof caches to a single retrieval and policy scope."""
+        self.policy = policy
+        self.records = records
+        self.fetcher = records.fetcher
+        self.cache = _verified_producer_cache(self.fetcher)
+        self.structural_proofs = _ProofWalk[RunResultRef, VerifiedProducerRun](
+            "cycle in stored producer relationships"
+        )
+        self.execution_proofs = _ProofWalk[RunResultRef, VerifiedRunResult](
+            "stage reuse sources form a cycle"
+        )
 
-    return visit
+    def verify_run(self, run_result: RunResult) -> VerifiedRunResult:
+        """Verify a complete run, including the scientific evidence."""
+        return _verify_run_result(run_result, session=self)
+
+    def verify_run_reference(self, run_result_ref: RunResultRef) -> VerifiedRunResult:
+        """Recursively verify the historical source of a reused computation."""
+        return self.execution_proofs.walk(
+            run_result_ref,
+            lambda: self.verify_run(
+                self.records.resolve(
+                    run_result_ref,
+                    RunResult.model_validate,
+                    "stage reuse source run is invalid",
+                )
+            ),
+            cycle_key=run_result_ref.sha256,
+        )
+
+    def verify_producer(self, pointer: ArtifactPointer) -> VerifiedProducerRun:
+        """Recursively verify the structural proof required by stored inputs."""
+        return self.structural_proofs.walk(
+            pointer.run,
+            lambda: self._prove_producer(pointer),
+            cycle_key=pointer.run.sha256,
+        )
+
+    def _prove_producer(self, pointer: ArtifactPointer) -> VerifiedProducerRun:
+        """Reuse or establish a structural proof under this session's policy."""
+        if self.cache is not None:
+            cached = self.cache.read_verified_producer(pointer.run, self.policy)
+            if cached is not None:
+                return cached
+        producer = _verify_pointer_producer_structure(pointer, session=self)
+        if self.cache is not None:
+            self.cache.remember_verified_producer(pointer.run, self.policy, producer)
+        return producer
 
 
 def _verify_pointer_producer_structure(
     pointer: ArtifactPointer,
     *,
-    policy: VerificationPolicy,
-    fetcher: StorageFetcher | None,
-    verify_upstream: Callable[[ArtifactPointer], VerifiedProducerRun],
-    records: RecordResolver | None = None,
+    session: _VerificationSession,
 ) -> VerifiedProducerRun:
     """Verify producer structure and its stored-input selection metadata."""
-    records = records or RecordResolver(fetcher)
+    policy, fetcher, records = session.policy, session.fetcher, session.records
     resolved_run = records.resolve(
         pointer.run,
         RunResult.model_validate,
@@ -1107,11 +1096,8 @@ def _verify_pointer_producer_structure(
             plan.stages,
             run=plan.run,
             attempt=attempt,
-            policy=policy,
-            fetcher=fetcher,
-            verify_upstream=verify_upstream,
+            session=session,
             verify_payloads=False,
-            records=records,
         )
         resolved_stages.update(stages)
 
@@ -1132,13 +1118,10 @@ def _verify_pointer_producer_structure(
 
 def _verify_benchmark_plan_pointers(
     plan: VerifiedRunPlan,
-    *,
-    policy: VerificationPolicy,
-    fetcher: StorageFetcher | None,
-    records: RecordResolver,
-    verify_upstream: Callable[[ArtifactPointer], VerifiedProducerRun],
+    session: _VerificationSession,
 ) -> None:
     """Verify benchmark pointer payloads reachable before their eval executes."""
+    policy, fetcher, records = session.policy, session.fetcher, session.records
     if plan.benchmark is None or getattr(fetcher, "read_plan_source", None) is None:
         return
     references = (plan.benchmark.test, *plan.benchmark.splits.values())
@@ -1150,7 +1133,7 @@ def _verify_benchmark_plan_pointers(
         )
         verify_artifact_in_run(
             pointer,
-            verified_run=verify_upstream(pointer),
+            verified_run=session.verify_producer(pointer),
             policy=policy,
             expected_data_role=None,
             materialization_path=None,
@@ -1460,12 +1443,10 @@ def _verify_producer_inputs(
     *,
     run: RunPlan | None = None,
     attempt: RunAttempt | None = None,
-    policy: VerificationPolicy | None = None,
     fetcher: StorageFetcher | None = None,
     kind: Literal["future", "stored"] | None = None,
     verify_payloads: bool = True,
-    verify_upstream: Callable[[ArtifactPointer], VerifiedProducerRun] | None = None,
-    records: RecordResolver | None = None,
+    session: _VerificationSession | None = None,
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
     """Verify declared producer edges; retrieve payloads only at the full boundary."""
     positions = (
@@ -1477,9 +1458,8 @@ def _verify_producer_inputs(
         else {ref.stage_id: ref for ref in attempt.resolved_stages}
     )
     verified_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
-    records = records or RecordResolver(fetcher)
-    if verify_upstream is None and policy is not None:
-        verify_upstream = _producer_walk(policy=policy, records=records)
+    if session is not None:
+        fetcher = session.fetcher
     for stage_id, result in resolved_stages.items():
         if not isinstance(result, ComputationResult):
             continue
@@ -1516,13 +1496,12 @@ def _verify_producer_inputs(
                 )
                 path = output.path
             else:
-                assert policy is not None
+                assert session is not None
                 pointer = _read_stored_pointer(
-                    name, declared, binding, fetcher=fetcher, records=records
+                    name, declared, binding, fetcher=fetcher, records=session.records
                 )
                 pointers[name] = pointer
-                assert verify_upstream is not None
-                source = verify_upstream(pointer)
+                source = session.verify_producer(pointer)
                 if not verify_payloads:
                     _select_artifact_occurrence(
                         pointer,
@@ -1534,7 +1513,7 @@ def _verify_producer_inputs(
                 _, verified = verify_producer_artifact(
                     pointer,
                     verified_run=source,
-                    policy=policy,
+                    policy=session.policy,
                     expected_data_role=declared.data_role,
                     materialization_path=declared.path,
                     fetcher=fetcher,
@@ -1564,7 +1543,10 @@ def verify_stored_inputs(
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
     """Verify the stored subset of the canonical producer input relationships."""
     return _verify_producer_inputs(
-        resolved_stages, stage_specs, policy=policy, fetcher=fetcher, kind="stored"
+        resolved_stages,
+        stage_specs,
+        session=_VerificationSession(policy, RecordResolver(fetcher)),
+        kind="stored",
     )
 
 
@@ -1747,8 +1729,7 @@ def verify_benchmark_evidence(
         verified_run.plan.stages,
         run=verified_run.plan.run,
         attempt=confirmation,
-        policy=policy,
-        fetcher=fetcher,
+        session=_VerificationSession(policy, RecordResolver(fetcher)),
     )
     confirmation_measurements = verify_attempt_files(
         confirmation,
@@ -1906,25 +1887,16 @@ def verify_benchmark_evidence(
 
 
 def _verify_run_result(
-    resolved_run: RunResult,
+    run_result: RunResult,
     *,
-    policy: VerificationPolicy,
-    fetcher: StorageFetcher | None,
-    verify_source: Callable[[RunResultRef], VerifiedRunResult],
-    verify_upstream: Callable[[ArtifactPointer], VerifiedProducerRun],
-    records: RecordResolver,
+    session: _VerificationSession,
 ) -> VerifiedRunResult:
     """Verify one run while retaining the reuse chain already visited."""
-    plan = verify_run_plan(resolved_run, fetcher=fetcher, records=records)
-    _verify_benchmark_plan_pointers(
-        plan,
-        policy=policy,
-        fetcher=fetcher,
-        records=records,
-        verify_upstream=verify_upstream,
-    )
+    policy, fetcher, records = session.policy, session.fetcher, session.records
+    plan = verify_run_plan(run_result, fetcher=fetcher, records=records)
+    _verify_benchmark_plan_pointers(plan, session)
     attempts = verify_run_attempt_references(
-        resolved_run,
+        run_result,
         plan.run,
         fetcher=fetcher,
         records=records,
@@ -1991,10 +1963,7 @@ def _verify_run_result(
             plan.stages,
             run=plan.run,
             attempt=attempt,
-            policy=policy,
-            fetcher=fetcher,
-            records=records,
-            verify_upstream=verify_upstream,
+            session=session,
         )
         external_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
         stage_references = {item.stage_id: item for item in attempt.resolved_stages}
@@ -2066,11 +2035,11 @@ def _verify_run_result(
             fetcher=fetcher,
         )
         all_measurements.extend(attempt_measurements)
-        if attempt.attempt_id == resolved_run.successful_attempt_id:
+        if attempt.attempt_id == run_result.successful_attempt_id:
             successful_stages = verified_stages
             successful_inputs = current_inputs
 
-    if resolved_run.status == "succeeded":
+    if run_result.status == "succeeded":
         estimator_stage = successful_stages.get(plan.run.estimator.stage_id)
         if estimator_stage is None:
             raise VerificationError("successful run has no estimator-producing stage")
@@ -2078,22 +2047,20 @@ def _verify_run_result(
             raise VerificationError("successful run has no selected estimator artifact")
 
     attempt_reuse = _verify_reused_stages(
-        result=resolved_run,
         plan=plan,
         attempts=attempts,
         stages=attempt_stages,
         inputs=all_attempt_inputs,
-        verify_source=verify_source,
-        records=records,
+        session=session,
     )
     reuse = (
-        attempt_reuse.get(resolved_run.successful_attempt_id, {})
-        if resolved_run.successful_attempt_id is not None
+        attempt_reuse.get(run_result.successful_attempt_id, {})
+        if run_result.successful_attempt_id is not None
         else {}
     )
 
     return VerifiedRunResult(
-        result=resolved_run,
+        result=run_result,
         plan=plan,
         attempts=attempts,
         resolved_stages=successful_stages,

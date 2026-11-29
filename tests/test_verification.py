@@ -46,6 +46,7 @@ from viper._verification.plan import (
     verify_stage_plan,
 )
 from viper._verification.storage import (
+    RecordResolver,
     fetch_git_file_bytes,
     load_verified_artifact,
     read_resolved_file,
@@ -145,6 +146,7 @@ from viper.stages import (
 )
 from viper.storage import LocalArtifactStore
 from viper.verification import (
+    _VerificationSession,
     _verify_pointer_producer_structure,
     verify_attempt_future_inputs,
     verify_pointer_producer,
@@ -2698,9 +2700,9 @@ def test_pointer_producer_structure_skips_unselected_payloads(
 
     producer = _verify_pointer_producer_structure(
         pointer,
-        policy=POLICY,
-        fetcher=lambda location: resolved_raw,
-        verify_upstream=lambda _: pytest.fail("unexpected upstream producer"),
+        session=_VerificationSession(
+            POLICY, RecordResolver(lambda location: resolved_raw)
+        ),
     )
 
     assert producer.resolved_stages == {"build": stage}
@@ -2747,7 +2749,7 @@ def test_pointer_producer_rejects_active_run_cycle(
 
     def visit_self(*args, **kwargs):
         """Simulate a stored metadata back-edge without a hash collision."""
-        return kwargs["verify_upstream"](pointer)
+        return kwargs["session"].verify_producer(pointer)
 
     monkeypatch.setattr(
         "viper.verification._verify_pointer_producer_structure", visit_self
