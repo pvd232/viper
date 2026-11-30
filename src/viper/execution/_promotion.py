@@ -434,6 +434,7 @@ def _verify_imported_graph(
             restored.path(reference)
         if space is not None:
             space.check()
+            space.release(source_reader)
 
 
 def promote_run_to_cloud(
