@@ -74,6 +74,24 @@ retains named artifact selections. See
 [`viper.execution.results`](../../src/viper/execution/results.py) for the return
 models and [the protocol reference](../reference/protocol.md) for stored records.
 
+## Execute one stage
+
+Pass the canonical stage specification path to `execution.stage(stage_spec_path)`
+or `viper stage stage_spec_path`. VIPER infers the workspace from the file.
+The MCP `execute_stage` tool takes the same `stage_spec` within its startup workspace.
+
+A single-stage plan executes unchanged. A stage selected from a larger plan
+gets a new run ID and a projected experiment with the parent's variant,
+factors, replicate, source and environment. Existing plan records are unchanged.
+The new run uses the normal attempt coordinator, verification and publication;
+success never completes the original run. Bind every future input explicitly
+with `inputs` using the existing `authoring.run_artifact()` selector for an
+immutable completed-run artifact. Select `output` when multiple outputs leave
+the terminal result ambiguous. A diagnostic report can be the result of an
+unbenchmarked run. Benchmark evaluation requires its complete benchmark
+workflow; independent evaluations use ordinary test inputs.
+
+
 ## Handle a failed operation
 
 A single-run call raises when execution or verification fails. Inspect the
@@ -92,7 +110,7 @@ The [variants example](../../examples/variants.py) constructs `root` and
 `drafts` for its four variant-replicate pairs. Replace its batch call and result loop with:
 
 ```python
-batch = execution.run_many(root, drafts, max_concurrency=2, stop_on_failure=True)
+batch = execution.run_many(drafts, repository_root=root, max_concurrency=2, stop_on_failure=True)
 for entry in batch.runs:
     if entry.status == "succeeded":
         assert entry.result is not None

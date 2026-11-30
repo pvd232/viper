@@ -31,11 +31,17 @@ from . import keys
 from ._graph import enroll_run
 from ._offload import current_session
 from ._schema import RelPath, RNGSeed
+from ._source import RunFetcher
 from ._source_closure import workspace_dependency_refs
 from ._verification.paths import (
     benchmark_spec_path,
     experiment_spec_path,
     variant_spec_path,
+)
+from ._verification.plan import (
+    verify_benchmark_spec,
+    verify_experiment_and_variant,
+    verify_run_plan_relationships,
 )
 from .artifact_values import ArtifactPointer, StageArtifactRef
 from .benchmark import (
@@ -113,7 +119,7 @@ from .references import (
     RunResultRef,
     output_pointer_path,
 )
-from .repository import require_source_history, resolve_path, resolve_root
+from .repository import read_source, require_source_history, resolve_path, resolve_root
 from .reuse import StageReuseMode
 from .roles import DataRole
 from .runs import (
@@ -128,11 +134,14 @@ from .runtime import (
     resolve_execution_policy,
 )
 from .serialization import (
+    document_digest,
     load_stage_document,
+    parse_yaml_bytes,
     serialize_document,
     write_synchronized,
 )
 from .stages import (
+    ComputationApplication,
     DownloadApplication,
     EvalApplication,
     StageApplicationUnion,
@@ -144,6 +153,7 @@ from .stages import (
     validate_download_outputs,
 )
 from .storage import (
+    ArtifactStore,
     LocalStorageDestination,
     LocalStoreError,
     StorageDestination,
@@ -154,6 +164,7 @@ from .storage import (
     publish_resolved_files,
     workflow,
 )
+from .workspace import checked_plan_reference, checked_plan_stages
 
 HTTP_URL_ADAPTER = TypeAdapter(HttpUrl)
 UrlValue = str | int | float | bool
@@ -444,8 +455,6 @@ class VariantDraft(BaseModel):
         """Require the estimator to come from this variant's stage graph."""
         if not any(stage is self.estimator.producer for stage in self.stages.values()):
             raise ValueError("estimator producer is absent from the variant")
-        if self.estimator.producer.spec.kind == "diagnostic":
-            raise ValueError("diagnostic outputs are terminal and cannot be estimators")
         return self
 
 
@@ -1619,20 +1628,210 @@ def freeze_run_plan(
             destination=destination,
             trusted_source_repositories=trusted_source_repositories,
         )
-        paths = tuple(_target_path(repository_root, path) for path in compiled.files)
-        for path, raw in zip(paths, compiled.files.values(), strict=True):
-            _write_exact_file(path, raw)
-        published = publish_resolved_files(repository_root, destination, compiled.files)
-        run_reference = published[compiled.run_path]
+        return _publish_compiled_plan(
+            repository_root, compiled, destination, publication.operation_path
+        )
+
+
+def _publish_compiled_plan(
+    root: Path,
+    compiled: _CompiledPlan,
+    destination: StorageDestination,
+    publication_path: Path | None,
+) -> FrozenPlanFiles:
+    """Save one complete plan graph through the common publication boundary."""
+    paths = tuple(_target_path(root, path) for path in compiled.files)
+    for path, raw in zip(paths, compiled.files.values(), strict=True):
+        _write_exact_file(path, raw)
+    published = publish_resolved_files(root, destination, compiled.files)
+    run_reference = published[compiled.run_path]
+    return FrozenPlanFiles(
+        run=compiled.run,
+        reference=RunPlanRef(
+            sha256=run_reference.sha256,
+            bytes=run_reference.bytes,
+            stored_at=run_reference.stored_at,
+        ),
+        files=paths,
+        publication_path=publication_path,
+    )
+
+
+def freeze_stage_plan(
+    root: Path,
+    stage_spec_path: Path,
+    *,
+    inputs: Mapping[InputName, RunArtifactDraft] | None = None,
+    output: OutputName | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> FrozenPlanFiles:
+    """Select a single-stage plan or freeze an independent stage from a larger run.
+
+    Bind every former future input explicitly to a completed run artifact.
+    A projected experiment preserves the source variant, factors, replicate
+    and selected metrics without rewriting the original experiment records.
+    """
+    root = resolve_root(root)
+    selected = (
+        stage_spec_path if stage_spec_path.is_absolute() else root / stage_spec_path
+    )
+    selected = resolve_path(
+        root, selected.relative_to(root).as_posix(), operation="read"
+    )
+    if selected.name != "spec.yaml" or selected.parents[1].name != "stages":
+        raise ValueError("stage specification must use its canonical run path")
+    parent_path = selected.parents[2] / "spec.yaml"
+    parent_raw = parent_path.read_bytes()
+    parent = RunPlan.model_validate(parse_yaml_bytes(parent_raw))
+    require_source_history(root, parent.source)
+    origin = read_source(root)
+    with RunFetcher(root, ArtifactStore(root), str(origin.repository)) as fetcher:
+        reference = checked_plan_reference(
+            root, parent_path, parent, parent_raw, origin, plan=None, fetcher=fetcher
+        )
+        stages = checked_plan_stages(root, parent, reference, fetcher=fetcher)
+        stage_ref = next(
+            (ref for ref in parent.stages if root / ref.spec == selected), None
+        )
+        if stage_ref is None:
+            raise ValueError("stage specification is absent from the frozen run plan")
+        stage_id = stage_ref.stage_id
+        application = stages[stage_id]
+        experiment, variant = verify_experiment_and_variant(
+            parent, plan=reference, fetcher=fetcher
+        )
+        benchmark = verify_benchmark_spec(parent, plan=reference, fetcher=fetcher)
+        verify_run_plan_relationships(parent, experiment, variant, benchmark, stages)
+
+    bindings = dict(inputs or {})
+    future = {
+        name: value
+        for name, value in application.inputs.items()
+        if isinstance(value, FutureInputRef)
+    }
+    if set(bindings) != set(future):
+        raise ValueError("stage inputs must bind exactly the unresolved future inputs")
+    for name, value in future.items():
+        original = stages[value.producer_stage_id].outputs[value.name]
+        if bindings[name].data_role != original.data_role:
+            raise ValueError(f"stage input {name!r} changes the frozen data role")
+    if isinstance(application, EvalApplication):
+        test = application.inputs[keys.Eval.TEST]
+        if isinstance(test, StoredInputRef) and test.data_role == DataRole.BENCHMARK:
+            raise ValueError(
+                "benchmark evaluation requires the complete benchmark workflow"
+            )
+
+    if output is None:
+        if parent.estimator.stage_id == stage_id:
+            output = parent.estimator.artifact_name
+        elif application.kind == "train":
+            output = keys.Train.MODEL
+        elif application.kind == "eval":
+            output = keys.Eval.PREDICTIONS
+        elif len(application.outputs) == 1:
+            output = application.outputs.keys()[0]
+        else:
+            raise ValueError("select a terminal output for this stage")
+    if output not in application.outputs:
+        raise ValueError("selected output is absent from the stage")
+    if len(parent.stages) == 1 and parent.estimator.artifact_name == output:
         return FrozenPlanFiles(
-            run=compiled.run,
-            reference=RunPlanRef(
-                sha256=run_reference.sha256,
-                bytes=run_reference.bytes,
-                stored_at=run_reference.stored_at,
+            run=parent,
+            reference=reference,
+            files=(parent_path, selected),
+        )
+
+    run_id = _new_run_id()
+    projection = hashlib.sha256(
+        f"{document_digest(experiment)}:{document_digest(variant)}:{stage_id}".encode()
+    ).hexdigest()[:16]
+    experiment_id = f"{parent.experiment_id}_stage_{stage_id}_{projection}"
+    projected_experiment = experiment.model_copy(
+        update={
+            "experiment_id": experiment_id,
+            "variant_ids": (parent.variant_id,),
+            "metrics": tuple(
+                metric
+                for metric in experiment.metrics
+                if metric.metric_id in application.metric_ids
             ),
-            files=paths,
-            publication_path=publication.operation_path,
+        }
+    )
+    projected_variant = variant.model_copy(
+        update={
+            "experiment_id": experiment_id,
+            "config_digests": (
+                {stage_id: variant.config_digests[stage_id]}
+                if isinstance(application, ComputationApplication)
+                else {}
+            ),
+        }
+    )
+    run_root = f"experiments/{experiment_id}/runs/{parent.variant_id}/{run_id}"
+    path = f"{run_root}/stages/{stage_id}/spec.yaml"
+    with workflow(root) as publication:
+        destination = bind_run_destination(
+            root, run_id, load_storage_settings(root).destination
+        )
+        payload = application.model_dump(mode="json")
+        payload["outputs"] = {}
+        for name, value in application.outputs.items():
+            relative = run_output_path(
+                stage_id=stage_id, output_name=name, relative_path=value.relative_path
+            )
+            payload["outputs"][name] = value.model_copy(
+                update={"path": f"{run_root}/{relative}"}
+            ).model_dump(mode="json")
+        for name, binding in bindings.items():
+            payload["inputs"][name] = _freeze_input(
+                root,
+                {},
+                binding,
+                destination=destination,
+                trusted_source_repositories=trusted_source_repositories,
+            ).model_dump(mode="json")
+        projected_stage = load_stage_document(payload)
+        raw = serialize_document(projected_stage)
+        run = RunPlan.model_validate(
+            {
+                **parent.model_dump(mode="json"),
+                "run_id": run_id,
+                "experiment_id": experiment_id,
+                "benchmark_id": None,
+                "stages": (
+                    RunStageRef(
+                        stage_id=stage_id,
+                        spec=path,
+                        sha256=hashlib.sha256(raw).hexdigest(),
+                        bytes=len(raw),
+                    ),
+                ),
+                "estimator": StageArtifactRef(stage_id=stage_id, artifact_name=output),
+            }
+        )
+        verify_run_plan_relationships(
+            run,
+            projected_experiment,
+            projected_variant,
+            None,
+            {stage_id: projected_stage},
+        )
+        run_path = f"{run_root}/spec.yaml"
+        compiled = _CompiledPlan(
+            run=run,
+            run_path=run_path,
+            files={
+                _spec_path(projected_experiment): serialize_document(
+                    projected_experiment
+                ),
+                _spec_path(projected_variant): serialize_document(projected_variant),
+                path: raw,
+                run_path: serialize_document(run),
+            },
+        )
+        return _publish_compiled_plan(
+            root, compiled, destination, publication.operation_path
         )
 
 

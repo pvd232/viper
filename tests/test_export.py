@@ -198,7 +198,7 @@ def test_export_run_verifies_offline(
         for entry in failed_manifest["entries"]
     )
 
-    succeeded = retry(root, frozen.files[-1])
+    succeeded = retry(frozen.files[-1], repository_root=root)
     succeeded_bundle = tmp_path / "succeeded-bundle"
     succeeded_export = export_run(
         root,

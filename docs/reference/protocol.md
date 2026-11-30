@@ -167,8 +167,8 @@ VIPER's storage resolver.
 
 The artifact address in a snapshot reference is logical. Use Viper resolution for
 an actual path; native original outputs live under the attempt-owned directory above,
-and restored bytes normally live under `.viper/store/objects`. `api.execute_stage()`
-returns its actual `output_paths` alongside logical artifact identities.
+and restored bytes normally live under `.viper/store/objects`. A stage execution
+returns the same complete run reference, attempt and journal as full-run execution.
 
 The GCS client stores one sealed content revision at:
 

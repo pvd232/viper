@@ -409,7 +409,7 @@ operations.
 | `validate_resolved_stage` | `ValidateResolvedStageRequest` | `ValidateResolvedStageSuccess` | `validate-resolved-stage` |
 | `validate_run_spec` | `ValidateRunSpecRequest` | `ValidateRunSpecSuccess` | `validate-run` |
 | `preflight` | `PreflightRequest` | `PreflightSuccess` | `preflight` |
-| `execute_stage` | `ExecuteStageRequest` | `ExecuteStageSuccess` | `execute-stage` |
+| `execute_stage` | `ExecuteStageRequest` | `ExecuteStageSuccess` | `stage` |
 | `run` | `RunRequest` | `RunSuccess` | `run` |
 | `run_many` | `RunManyRequest` | `RunManySuccess` | `run-many` |
 | `retry` | `RetryRequest` | `RetrySuccess` | `retry` |

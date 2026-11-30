@@ -56,7 +56,7 @@ def main() -> None:
         plan_path = (
             root / f"experiments/recovery/runs/baseline/{draft.run_id}/spec.yaml"
         )
-        recovered = execution.retry(root, plan_path)
+        recovered = execution.retry(plan_path, repository_root=root)
     else:
         raise RuntimeError("The demonstration expected its first attempt to fail")
     print(f"successful attempt: {recovered.record.successful_attempt_id}")

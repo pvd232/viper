@@ -164,6 +164,7 @@ def test_execution_namespace_owns_only_operations() -> None:
         "restore",
         "run",
         "run_many",
+        "stage",
         "verify_run_bundle",
     )
     assert issubclass(BenchmarkExecutionError, RuntimeError)
@@ -179,6 +180,7 @@ def test_execution_namespace_owns_only_operations() -> None:
     assert callable(execution.resolve_run_reference)
     assert callable(execution.restore)
     assert callable(execution.run_many)
+    assert callable(execution.stage)
     assert callable(execution.export_run)
     assert callable(execution.verify_run_bundle)
 

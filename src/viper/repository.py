@@ -94,6 +94,17 @@ def resolve_root(root: Path | None = None, *, require_git: bool = True) -> Path:
     return resolved
 
 
+def execution_path(path: Path, root: Path | None = None) -> tuple[Path, Path]:
+    """Discover the workspace from a file path, or use the supplied root."""
+    selected = path.absolute() if root is None else path
+    root = resolve_root(selected if root is None else root)
+    if not selected.is_absolute():
+        selected = root / selected
+    return root, resolve_path(
+        root, selected.relative_to(root).as_posix(), operation="write"
+    )
+
+
 def read_source(root: Path | None = None, *, remote: str = "origin") -> GitSource:
     """Read the checked-out commit and HTTP(S) URL of the selected Git remote.
 

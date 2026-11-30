@@ -1487,11 +1487,11 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
         ),
         (
             "execute_stage",
-            "resolve_path",
+            "execute_stage_run",
             StageExecutionError("private"),
             "execution_failed",
-            "stage process failed",
-            {"stage_id": "train"},
+            "stage execution failed",
+            {},
         ),
         (
             "execute_benchmark",
@@ -1633,6 +1633,7 @@ def test_application_error_mapping_preserves_each_handler(
         "path": "." if operation == "init_workspace" else "missing.yaml",
         "run_spec": "missing.yaml",
         "stage_id": "train",
+        "stage_spec": "missing.yaml",
         "resolved_run": "missing.yaml",
         "output": "bundle",
         "left_run_spec": "left.yaml",

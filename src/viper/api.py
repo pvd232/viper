@@ -28,12 +28,10 @@ from pydantic import (
 
 from ._offload import PublicationError, PublicationRetryError
 from ._source import RunFetcher, run_git
-from ._verification.paths import experiment_spec_path
 from .artifact_values import (
     ArtifactPointer,
-    ResolvedArtifact,
 )
-from .benchmark import BenchmarkResult
+from .benchmark import BenchmarkResult, RunArtifactDraft
 from .catalog import (
     ArtifactPage,
     ArtifactQuery,
@@ -53,13 +51,14 @@ from .evidence import (
     VerificationError,
     VerificationPolicy,
 )
+from .execution import stage as execute_stage_run
 from .execution._batch import run_many as execute_many
 from .execution._benchmark import benchmark as execute_benchmark_run
 from .execution._export import export_run as execute_run_export
 from .execution._restore import read_local_benchmark_terminal, read_local_run_terminal
 from .execution._restore import restore as restore_run_artifacts
 from .execution._run import run as execute_run
-from .execution._stage import StageExecutionError, execute_stage_process
+from .execution._stage import StageExecutionError
 from .execution.errors import (
     BenchmarkExecutionError,
     RestoreError,
@@ -72,7 +71,7 @@ from .execution.results import (
     RunExecutionResult,
     RunExportResult,
 )
-from .ids import RunId, StageId
+from .ids import InputName, OutputName, RunId, StageId
 from .inspection import (
     InspectionError,
     PlanDiff,
@@ -106,17 +105,14 @@ from .knowledge import (
 from .knowledge import knowledge as open_knowledge
 from .preflight import PreflightCheck, preflight_plan
 from .references import (
-    FileIdentity,
     ResolvedFileRef,
     RunResultRef,
-    storage_file,
 )
 from .repository import (
     InitConflict,
     InitError,
     PathError,
     RootError,
-    read_source,
     resolve_path,
     resolve_root,
     workspace_package_name,
@@ -160,8 +156,6 @@ from .verification import (
 from .workspace import (
     WorkspaceError,
     attempt_directories,
-    checked_plan_reference,
-    checked_plan_stages,
     checked_stage_document,
 )
 
@@ -371,36 +365,21 @@ class PreflightSuccess(SuccessModel):
     checks: tuple[PreflightCheck, ...]
 
 
-class ExecuteStageRequest(APIModel):
-    """Select one stage from a frozen local run plan."""
+class ExecuteStageRequest(_OptionalSourceTrust):
+    """Select one frozen stage and bind any dependencies outside its new run."""
 
-    run_spec: Path
-    stage_id: StageId
-    root: Path
+    stage_spec: Path
+    root: Path | None = None
+    inputs: dict[InputName, RunArtifactDraft] = Field(default_factory=dict)
+    output: OutputName | None = None
     timeout_seconds: float | None = Field(default=None, gt=0)
-
-
-class ExecuteStageSuccess(SuccessModel):
-    """Return the observed result of one completed stage process."""
-
-    operation: Literal["execute_stage"] = "execute_stage"  # pyright: ignore[reportIncompatibleVariableOverride]
-    stage_id: StageId
-    command: tuple[str, ...]
-    artifacts: dict[str, ResolvedArtifact]
-    stdout: bytes
-    stderr: bytes
-
-    output_paths: dict[str, Path] = Field(
-        default_factory=dict,
-        description="Actual local output paths for this invocation.",
-    )
 
 
 class RunRequest(_OptionalSourceTrust):
     """Select one frozen plan for complete execution on the active host."""
 
     run_spec: Path
-    root: Path
+    root: Path | None = None
     timeout_seconds: float | None = Field(default=None, gt=0)
 
 
@@ -439,6 +418,13 @@ class RunSuccess(_RunCompletion):
     resolved_attempt: Path
 
 
+class ExecuteStageSuccess(_RunCompletion):
+    """Report the complete run produced by a single-stage execution."""
+
+    operation: Literal["execute_stage"] = "execute_stage"
+    resolved_attempt: Path
+
+
 class RetryRequest(RunRequest):
     """Select a failed frozen run for one new attempt."""
 
@@ -454,7 +440,7 @@ class ExecuteBenchmarkRequest(_OptionalSourceTrust):
     """Select a candidate run for its frozen benchmark."""
 
     resolved_run: Path
-    root: Path
+    root: Path | None = None
     timeout_seconds: float | None = Field(default=None, gt=0)
 
 
@@ -739,7 +725,7 @@ class RunManyRequest(_OptionalSourceTrust):
     """Select frozen plans for bounded execution on the active host."""
 
     run_specs: tuple[Path, ...] = Field(min_length=1)
-    root: Path
+    root: Path | None = None
     max_concurrency: int = Field(default=1, ge=1)
     timeout_seconds: float | None = Field(default=None, gt=0)
     stop_on_failure: bool = False
@@ -1066,65 +1052,28 @@ def preflight(request: PreflightRequest) -> PreflightSuccess:
 
 
 def execute_stage(request: ExecuteStageRequest) -> ExecuteStageSuccess:
-    """Execute one selected stage and identify its declared outputs."""
-    repository_root = _root(request.root, "execute_stage")
-    try:
-        selected = (
-            request.run_spec
-            if request.run_spec.is_absolute()
-            else repository_root / request.run_spec
+    """Execute one selected stage as a complete verified run."""
+    repository_root = _root(
+        request.root or request.stage_spec.absolute(), "execute_stage"
+    )
+    selected = (
+        request.stage_spec.absolute() if request.root is None else request.stage_spec
+    )
+    with _execution_errors("execute_stage", selected):
+        result = execute_stage_run(
+            selected,
+            repository_root=repository_root,
+            inputs=request.inputs,
+            output=request.output,
+            timeout_seconds=request.timeout_seconds,
+            trusted_source_repositories=request.trusted_source_repositories,
         )
-        path = resolve_path(
-            repository_root,
-            selected.relative_to(repository_root).as_posix(),
-            operation="read",
-        )
-        raw = path.read_bytes()
-        run = RunPlan.model_validate(parse_yaml_bytes(raw))
-        source = read_source(repository_root)
-        with RunFetcher(
-            repository_root, ArtifactStore(repository_root), str(source.repository)
-        ) as fetcher:
-            plan = checked_plan_reference(
-                repository_root, path, run, raw, source, plan=None, fetcher=fetcher
-            )
-            stages = checked_plan_stages(repository_root, run, plan, fetcher=fetcher)
-            reference = next(
-                (item for item in run.stages if item.stage_id == request.stage_id), None
-            )
-            if reference is None:
-                raise ValueError("selected stage is absent from the run plan")
-            stage = stages[reference.stage_id]
-            if not isinstance(stage, ComputationApplication):
-                raise ValueError("runner-owned download stages require execute_attempt")
-            experiment_raw = fetcher(
-                storage_file(plan.stored_at, experiment_spec_path(run.experiment_id))
-            )
-            result = execute_stage_process(
-                repository_root,
-                run,
-                reference,
-                stage,
-                plan_identity=FileIdentity(sha256=plan.sha256, bytes=plan.bytes),
-                experiment_identity=FileIdentity.from_bytes(experiment_raw),
-                timeout_seconds=request.timeout_seconds,
-            )
-    except StageExecutionError as exc:
-        raise _application_error(
-            operation="execute_stage",
-            code="execution_failed",
-            message="stage process failed",
-            details={"stage_id": request.stage_id},
-        ) from exc
-    except (OSError, ValueError, WorkspaceError, yaml.YAMLError) as exc:
-        raise _document_error("execute_stage", request.run_spec, exc) from exc
-    return ExecuteStageSuccess(
-        stage_id=request.stage_id,
-        command=result.command,
-        artifacts=result.artifacts,
-        output_paths=result.output_paths or {},
-        stdout=result.stdout,
-        stderr=result.stderr,
+    return ExecuteStageSuccess._from_execution(
+        result,
+        resolved_attempt=result.path.parent
+        / "attempts"
+        / str(result.record.successful_attempt_id)
+        / "resolved.yaml",
     )
 
 
@@ -1198,20 +1147,37 @@ def _run_failure(
 
 @contextmanager
 def _execution_errors(
-    operation: Literal["run", "retry", "execute_benchmark"], path: Path
+    operation: Literal["run", "retry", "execute_benchmark", "execute_stage"], path: Path
 ) -> Iterator[None]:
     """Translate execution failures and preserve durable recovery identity."""
     benchmark = operation == "execute_benchmark"
-    label = "benchmark confirmation" if benchmark else operation
+    label = (
+        "benchmark confirmation"
+        if benchmark
+        else "stage execution"
+        if operation == "execute_stage"
+        else operation
+    )
     try:
         yield
     except RunAdmissionError as exc:
         raise _admission_failure(operation, exc, path) from exc
     except RunError as exc:
         raise _run_failure(
-            operation, exc, f"{label} failed", None if benchmark else path
+            operation,
+            exc,
+            f"{label} failed",
+            None
+            if benchmark
+            else (
+                exc.result.path.with_name("spec.yaml")
+                if operation == "execute_stage" and exc.result is not None
+                else path
+            ),
         ) from exc
     except WorkspaceError as exc:
+        if operation == "execute_stage":
+            raise _document_error(operation, path, exc) from exc
         message = "run workspace is active; inspect status"
         if not benchmark:
             message += " before another execution"
@@ -1246,12 +1212,14 @@ def _execute_run_request(
 def run_request(request: RunRequest) -> RunSuccess:
     """Execute, publish, and verify one complete run on the active host.
 
-    Execute a committed run_spec on the server host and wait for its terminal
+    Execute a saved run_spec on the server host and wait for its terminal
     result. timeout_seconds bounds each worker. On a client timeout, inspect status
     by run_id before another execution call. Failed results include available
     journal and immutable references.
     """
-    repository_root = _root(request.root, "run")
+    repository_root = _root(request.root or request.run_spec.absolute(), "run")
+    if request.root is None:
+        request = request.model_copy(update={"run_spec": request.run_spec.absolute()})
     result = _execute_run_request(repository_root, request, "run")
     return RunSuccess._from_execution(
         result,
@@ -1270,7 +1238,9 @@ def retry_request(request: RetryRequest) -> RetrySuccess:
     Inspect its journal and resolve the cause first. Reuse the same run_spec; source
     or configuration changes require a new plan.
     """
-    repository_root = _root(request.root, "retry")
+    repository_root = _root(request.root or request.run_spec.absolute(), "retry")
+    if request.root is None:
+        request = request.model_copy(update={"run_spec": request.run_spec.absolute()})
     result = _execute_run_request(repository_root, request, "retry")
     return RetrySuccess._from_execution(result)
 
@@ -1283,7 +1253,13 @@ def execute_benchmark(
     Independently confirm the saved candidate using the benchmark in its frozen
     plan. Inspect result.status, including failed criteria, and preserve result_path.
     """
-    repository_root = _root(request.root, "execute_benchmark")
+    repository_root = _root(
+        request.root or request.resolved_run.absolute(), "execute_benchmark"
+    )
+    if request.root is None:
+        request = request.model_copy(
+            update={"resolved_run": request.resolved_run.absolute()}
+        )
     try:
         with _execution_errors("execute_benchmark", request.resolved_run):
             execution = execute_benchmark_run(
@@ -1777,12 +1753,16 @@ def restore_artifacts(request: RestoreRequest) -> RestoreSuccess:
 
 
 def run_many(request: RunManyRequest) -> RunManySuccess:
-    """Execute committed run_specs with bounded max_concurrency.
+    """Execute saved run_specs with bounded max_concurrency.
 
     Inspect every result.runs entry, including failed and skipped runs.
     stop_on_failure affects unscheduled work.
     """
-    repository_root = _root(request.root, "run_many")
+    repository_root = _root(request.root or request.run_specs[0].absolute(), "run_many")
+    if request.root is None:
+        request = request.model_copy(
+            update={"run_specs": tuple(path.absolute() for path in request.run_specs)}
+        )
     try:
         result = execute_many(
             repository_root,
@@ -2131,7 +2111,7 @@ _OPERATION_REGISTRY: dict[OperationName, tuple[Handler, OperationEffect]] = {
     "validate_resolved_stage": (validate_resolved_stage, "excluded"),
     "validate_run_spec": (validate_run_spec, "excluded"),
     "preflight": (preflight, "execute"),
-    "execute_stage": (execute_stage, "excluded"),
+    "execute_stage": (execute_stage, "execute"),
     "run": (run_request, "execute"),
     "run_many": (run_many, "execute"),
     "retry": (retry_request, "execute"),

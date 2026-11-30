@@ -35,6 +35,7 @@ from .references import (
     GitFileRef,
     GitSource,
     HuggingFaceFileRef,
+    LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
@@ -312,6 +313,40 @@ class StorageRegistry:
                 inventory=inventory,
                 locations={name: tuple(copies) for name, copies in locations.items()},
             )
+
+    def local_reference(self, member: SnapshotFileRef) -> ResolvedFileRef | None:
+        """Find an exact member of an original snapshot owned by this store."""
+        if not self.path.exists():
+            return None
+        with self._transaction() as cnx:
+            rows = cnx.execute(
+                "SELECT s.inventory FROM snapshots AS s JOIN snapshot_members AS m "
+                "ON s.key = m.snapshot_key WHERE m.path = ? AND m.sha256 = ? "
+                "AND m.bytes = ? ORDER BY s.key",
+                (member.path, member.sha256, member.bytes),
+            ).fetchall()
+            sources = []
+            for row in rows:
+                inventory = SnapshotInventory.model_validate(
+                    parse_yaml_bytes(row["inventory"])
+                )
+                source = inventory.source
+                if not isinstance(source, LocalStageResultSnapshotRef) or (
+                    source.workspace != self.repository_root
+                    or source.store != self.store
+                ):
+                    continue
+                if (
+                    self._inventory(cnx, source) != inventory
+                    or member not in inventory.source_files
+                ):
+                    raise StorageRegistryError("registered snapshot membership differs")
+                sources.append(source)
+            if len(sources) > 1:
+                raise StorageRegistryError(
+                    "local file belongs to multiple original snapshots"
+                )
+            return resolve_snapshot_file_ref(sources[0], member) if sources else None
 
     def _prepare(
         self,

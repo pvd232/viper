@@ -39,15 +39,21 @@ class ViperArgumentParser(ArgumentParser):
         raise CliParseError(message)
 
 
-def add_root(parser: ArgumentParser, name: RootArg = "root") -> None:
-    """Add one workspace-root option with current-directory discovery."""
+def add_root(
+    parser: ArgumentParser, name: RootArg = "root", *, from_path: bool = False
+) -> None:
+    """Add a workspace-root override with the appropriate discovery default."""
     option = f"--{name.replace('_', '-')}"
     parser.add_argument(
         option,
         dest=name,
         type=Path,
-        default=Path.cwd(),
-        help="VIPER workspace root; defaults to discovery from the current directory",
+        default=None if from_path else Path.cwd(),
+        help=(
+            "VIPER workspace root; defaults to discovery from the supplied path"
+            if from_path
+            else "VIPER workspace root; inferred from the current directory"
+        ),
     )
 
 
@@ -320,20 +326,22 @@ def build_parser() -> ArgumentParser:
     _add_source_trust(preflight)
 
     execute = commands.add_parser(
-        "execute-stage",
-        help="run one stage from a frozen local run plan",
+        "stage",
+        help="execute one frozen stage as a complete verified run",
     )
-    execute.add_argument("run_spec", type=Path)
-    execute.add_argument("stage_id")
-    add_root(execute)
+    execute.add_argument("stage_spec", type=Path)
+    execute.add_argument("--inputs", type=parse_query, default={})
+    execute.add_argument("--output")
+    add_root(execute, from_path=True)
     execute.add_argument("--timeout-seconds", type=float)
+    _add_source_trust(execute)
 
     run_command = commands.add_parser(
         "run",
         help="execute and verify one complete run on this host",
     )
     run_command.add_argument("run_spec", type=Path)
-    add_root(run_command)
+    add_root(run_command, from_path=True)
     run_command.add_argument("--timeout-seconds", type=float)
     _add_source_trust(run_command)
 
@@ -342,7 +350,7 @@ def build_parser() -> ArgumentParser:
         help="execute several frozen run plans with bounded concurrency",
     )
     run_many.add_argument("run_specs", nargs="+", type=Path)
-    add_root(run_many)
+    add_root(run_many, from_path=True)
     run_many.add_argument("--max-concurrency", type=int, default=1)
     run_many.add_argument("--timeout-seconds", type=float)
     run_many.add_argument("--stop-on-failure", action="store_true")
@@ -439,7 +447,7 @@ def build_parser() -> ArgumentParser:
         help="append one attempt to a failed frozen run",
     )
     retry_command.add_argument("run_spec", type=Path)
-    add_root(retry_command)
+    add_root(retry_command, from_path=True)
     retry_command.add_argument("--timeout-seconds", type=float)
     _add_source_trust(retry_command)
 
@@ -448,7 +456,7 @@ def build_parser() -> ArgumentParser:
         help="execute and verify one independent benchmark confirmation",
     )
     benchmark_command.add_argument("resolved_run", type=Path)
-    add_root(benchmark_command)
+    add_root(benchmark_command, from_path=True)
     benchmark_command.add_argument("--timeout-seconds", type=float)
     _add_source_trust(benchmark_command)
 
@@ -564,6 +572,7 @@ def build_parser() -> ArgumentParser:
 
 _CLI_COMMAND_OVERRIDES: dict[OperationName, str] = {
     "validate_run_spec": "validate-run",
+    "execute_stage": "stage",
     "get_schema": "schema",
     "get_capabilities": "capabilities",
     "init_workspace": "init",
@@ -626,14 +635,7 @@ def _human_success(result: SuccessModel) -> str:
             else f"preflight found {failures} failures"
         )
     if result.operation == "execute_stage":
-        artifacts = getattr(result, "artifacts")
-        count = sum(
-            1 if artifact.kind == "file" else len(artifact.members)
-            for artifact in artifacts.values()
-        )
-        return (
-            f"executed stage {getattr(result, 'stage_id')} and identified {count} files"
-        )
+        return f"completed and verified stage run {getattr(result, 'run_id')}"
     if result.operation == "run":
         return f"completed and verified run {getattr(result, 'run_id')}"
     if result.operation == "run_many":

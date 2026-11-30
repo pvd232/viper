@@ -12,12 +12,19 @@ from types import TracebackType
 from typing import cast
 
 from ._schema import ArtifactName, RelPath
+from ._storage_registry import StorageRegistry, StorageRegistryError
 from ._verification.paths import run_root
 from .evidence import StorageFetcher, VerificationPolicy
 from .ids import InputName, RunId, StageId
 from .inputs import ExternalInputRef, FutureInputRef
 from .outputs import OutputSpec
-from .references import GitFileRef, GitSource, RunPlanRef, byte_identity_mismatch
+from .references import (
+    GitFileRef,
+    GitSource,
+    RunPlanRef,
+    SnapshotFileRef,
+    byte_identity_mismatch,
+)
 from .repository import resolve_path
 from .runs import RunPlan, RunStageRef
 from .serialization import document_digest, load_stage_document, parse_yaml_bytes
@@ -224,11 +231,24 @@ def checked_plan_reference(
     if path.resolve() != root / expected:
         raise WorkspaceError("run path differs from the canonical plan path")
     if plan is None:
+        member = SnapshotFileRef(
+            path=expected, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
+        )
+        try:
+            registered = StorageRegistry(root).local_reference(member)
+        except StorageRegistryError as error:
+            raise WorkspaceError(
+                "frozen plan membership is ambiguous or invalid"
+            ) from error
         plan = RunPlanRef(
-            sha256=hashlib.sha256(raw).hexdigest(),
-            bytes=len(raw),
-            stored_at=GitFileRef(
-                repository=source.repository, commit=source.commit, path=expected
+            sha256=member.sha256,
+            bytes=member.bytes,
+            stored_at=(
+                registered.stored_at
+                if registered is not None
+                else GitFileRef(
+                    repository=source.repository, commit=source.commit, path=expected
+                )
             ),
         )
     if plan.stored_at.path != expected or (

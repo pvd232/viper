@@ -311,7 +311,7 @@ class CommandLineTests(unittest.TestCase):
             ],
             "validate-run": ["validate-run", "missing.yaml"],
             "preflight": ["preflight", "missing.yaml"],
-            "execute-stage": ["execute-stage", "missing.yaml", "train"],
+            "stage": ["stage", "missing.yaml"],
             "run": ["run", "missing.yaml"],
             "retry": ["retry", "missing.yaml"],
             "execute-benchmark": [

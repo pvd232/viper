@@ -1792,8 +1792,8 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 {"build": build},
             )
 
-    def test_plan_rejects_diagnostic_estimator(self) -> None:
-        """Reject a hand-edited plan that selects a terminal diagnostic output."""
+    def test_plan_accepts_diagnostic_terminal_output(self) -> None:
+        """Accept a terminal diagnostic output in an unbenchmarked plan."""
         build = build_spec()
         diagnostic = DiagnosticApplication(
             implementation=build.implementation,
@@ -1823,14 +1823,13 @@ class RunPlanRelationshipTests(unittest.TestCase):
             },
         )
 
-        with self.assertRaisesRegex(VerificationError, "diagnostic stage"):
-            verify_run_plan_relationships(
-                run,
-                experiment,
-                variant,
-                None,
-                {"diagnose": diagnostic},
-            )
+        verify_run_plan_relationships(
+            run,
+            experiment,
+            variant,
+            None,
+            {"diagnose": diagnostic},
+        )
 
     def test_training_accepts_validation_inputs_and_preserves_the_role(self) -> None:
         """Allow validation-guided training when every output stays validation."""
