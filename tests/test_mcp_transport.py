@@ -265,12 +265,12 @@ def test_mcp_latest_attempt_and_publication_recovery(
     path = root / ".viper/publications" / operation_id / "operation.json"
     path.parent.mkdir(parents=True)
     operation = Operation(
-        operation_id=operation_id,
-        repository_root=root,
+        id=operation_id,
+        root=root,
         store=".viper/store",
         targets=(),
-        closed=True,
-        final_attempts=3,
+        status="succeeded",
+        attempts=3,
         error="private provider detail",
     )
     save_operation(path, operation)

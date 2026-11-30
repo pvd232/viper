@@ -26,7 +26,7 @@ Original reference fields, file hashes, snapshot membership and scientific run r
 
 A cached file with the expected SHA-256 and size does not by itself prove that the file belongs to a named Git commit and path. The private `GitFileProof` keeps the original `ResolvedGitFileRef`, the raw commit object, and each directory object along that path. Viper checks their Git object hashes through to the file object, then checks the payload size and SHA-256. Both 40-character SHA-1 and 64-character SHA-256 Git object IDs are supported. A stale plan cannot authorize different cached code by changing only its declared payload hash.
 
-The proof is additional verification metadata. It does not change public reference fields, scientific records, complete snapshot membership, or the publication receipt format. Existing published snapshots continue to use their original inventories.
+The proof is additional verification metadata. It does not change public reference fields, scientific records, or complete snapshot membership. Existing published snapshots continue to use their original inventories.
 
 ## Implementation owners
 
@@ -41,7 +41,7 @@ The proof is additional verification metadata. It does not change public referen
 | [`PublicationSession`, `Operation` and `PublicationJob`](../src/viper/_offload.py) | Own the admitted workflow, persist upload admission, retain pending sources and record collection closure. |
 | [`PayloadLocks` and `WorkflowReaders`](../src/viper/_storage_locks.py) | Protect files before access and through managed consumer lifetimes. |
 | [`PublicationJournal`](../src/viper/execution/_promotion_journal.py) and providers | Upload original paths, verify cloud bytes and retain retry/proof records. |
-| [`PublicationReceipt`](../src/viper/cloud.py) | Carry completed exact-copy proof and inventories for restoration on another host. |
+| [`SnapshotCopy`](../src/viper/_cloud.py) and [discovery](../src/viper/_discovery.py) | Register exact-copy evidence, inventories and locators for restoration on another host. |
 | [`retention.py`](../src/viper/retention.py) and the [same publication worker](../src/viper/execution/_offload_worker.py) | Recheck current permission, proof, readers and the exact owned file before removal in the publication worker. |
 | [`serialization.py`](../src/viper/serialization.py) | Write complete control files atomically and synchronize their file and directory entries. |
 
@@ -53,17 +53,17 @@ A native entry point establishes the workflow before authoring or execution. Rel
 
 The producer finishes writing before its output is hashed and admitted. Each stage attempt writes its own physical files, while logical output addresses stay unchanged. Child stage and metric processes acquire their own read locks. Parent and child paths therefore remain protected across computation and verification. Benchmark confirmation still executes independently.
 
-Admission persists the original inventory and durable work before reporting acceptance. A failed admission surfaces immediately. A failed worker launch leaves recoverable work. Publication is queued with offload enabled or disabled. The detached worker performs transfer, remote verification, final receipts and retry. Pending source obligations persist while no worker is running and between attempts.
+Admission persists the original inventory and durable work before reporting acceptance. A failed admission surfaces immediately. A failed worker launch leaves recoverable work. Publication is queued with offload enabled or disabled. The detached worker performs transfer, remote verification, discovery registration and retry. Pending source obligations persist while no worker is running and between attempts.
 
-The resolver uses a valid local original first. A cold filesystem-path request waits for verified downloaded bytes. Existing APIs promising a completed cloud reference still wait. `RunResult.publication_path`, `publication_status(...)`, `publication_copies(...)`, `publication_receipt(...)` and `retry_publication(...)` expose publication separately from scientific results. A pending job is never presented as a verified cloud reference.
+The resolver uses a valid local original first. A cold filesystem-path request waits for verified downloaded bytes. Existing APIs promising a completed cloud reference still wait. `RunResult.publication_path`, `publication_status(...)`, `publication_copies(...)`, `retry_publication(...)` expose publication separately from scientific results. A pending job is never presented as a verified cloud reference.
 
-Successful outer closure records the real scientific outcome, closes collection and requests cleanup. Cleanup may remove an owned local copy only after all required data and final receipts verify at every admitted target, current subscribers permit offload, no readers or pending source obligations remain, and the observed physical file still matches. Failed science or unresolved publication retains its sources. Keep, busy readers and incomplete proof defer cleanup. Later cleanup reuses completed proof without uploading again. Legacy and recursive managed deletion must use this same decision.
+Successful outer closure records the real scientific outcome, closes collection and requests cleanup. Cleanup may remove an owned local copy only after every admitted job has a verified copy at each required target and discovery registration has completed, current subscribers permit offload, no readers or pending source obligations remain, and the observed physical file still matches. Failed science or unresolved publication retains its sources. Keep, busy readers and incomplete proof defer cleanup. Later cleanup reuses completed proof without uploading again. Legacy and recursive managed deletion must use this same decision.
 
 ## Source restoration
 
 Before closing the admitted workflow, Viper groups used Git source files with their proofs and queues them as ordinary auxiliary local snapshots through the existing publisher. Explicit run enrollment uses the same transport. The proof's logical member path is `.viper/git-proofs/<address>.json`; it is a member of that auxiliary snapshot, not a new reference kind or a second publication queue.
 
-Receipt import verifies the ordinary copy, checks each proof against its source bytes, and saves the Git-address proof in the same registry. Reimporting a known copy can restore its missing proof index without downloading payloads again. Later source access can restore missing bytes from verified cloud backing and recheck membership without the original Git repository. A cloud copy with matching bytes but no Git membership proof cannot establish a Git address. Corrupt bytes from an available original Git source fail rather than being hidden by a cloud fallback.
+Copy import verifies the ordinary copy, checks each proof against its source bytes, and saves the Git-address proof in the same registry. Reimporting a known copy can restore its missing proof index without downloading payloads again. Later source access can restore missing bytes from verified cloud backing and recheck membership without the original Git repository. A cloud copy with matching bytes but no Git membership proof cannot establish a Git address. Corrupt bytes from an available original Git source fail rather than being hidden by a cloud fallback.
 
 ## Persisted records
 
@@ -74,7 +74,7 @@ Receipt import verifies the ordinary copy, checks each proof against its source 
 | `.viper/publications/<id>/operation.json` | Workflow admission, closure, scientific outcome and final publication coverage. |
 | `.viper/publications/<id>/jobs/<snapshot-key>.json` | Durable per-snapshot upload status and retry state. Current location and retention authority remain in the registry. |
 | Per-target publication journal | Expected bytes, interrupted transfer recovery and verified destination copies. |
-| `.viper/publications/<id>/receipt.json` | Closed portable publication evidence; existing references remain unchanged. |
+| Cloud `discovery/` | Individual copy proofs, inventories, file locators and canonical terminal references. |
 
 ## Observing examples
 

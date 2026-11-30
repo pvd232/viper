@@ -227,7 +227,7 @@ Current stored-input declarations use the attempt-workspace materialization mode
 A local file reference records the producer's workspace path and store directory.
 VIPER first checks whether the current workspace's registry knows that snapshot.
 Otherwise, it opens the producer's store at the recorded path. For another
-machine, use verified cloud publication and import the portable receipt to
+machine, use verified cloud publication and import verified snapshot copies to
 register the original inventory and its backing copies.
 
 The selected data role must agree with the stored artifact. Training accepts

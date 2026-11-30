@@ -350,11 +350,11 @@ resident originals or cache before restoring missing bytes from verified backing
 Older synchronous cloud publications may retain `resolved.ref.yaml` beside their
 terminal record. The three-argument `execution.promote_run_to_cloud()` copies a
 completed graph while preserving its original documents and outputs. The
-returned cloud run reference has the original byte count and SHA-256. The portable
-`receipt.json` and its cloud `receipt.ref.json` are saved under
-`.viper/promotion/<operation-digest>/`. On another machine, import the receipt
-with `storage.import_publication_receipt()` before resolving the run's unchanged
-dependencies. Publication independently verifies the graph in a temporary
+returned cloud run reference has the original byte count and SHA-256. The promotion journal is saved under `.viper/promotion/<operation-digest>/`.
+The destination discovery namespace contains verified copy records and original
+dependency evidence. Import selected complete snapshot copies with
+`storage.import_publication_copies()`; automatic discovery resolution is the
+next integration. Publication independently verifies the graph in a temporary
 workspace; it preserves the source workspace and retention settings.
 New native cloud-managed runs use direct queued publication.
 

@@ -185,8 +185,13 @@ repository commit.
 The cloud providers also support immutable discovery records under a logical
 workspace's `discovery/` directory. GCS uses conditional object creation.
 Hugging Face uses conditional commits against the current repository head.
-Automatic publication and resolution of scientific discovery records require
-the subsequent discovery integration.
+Publication registers individual verified copies under
+`snapshots/<source-digest>/copies/<copy-digest>.json` within that namespace.
+Original inventories and shared-file locators are indexed under the original
+snapshot digest. Git membership locators are indexed under `git/<address-digest>/`.
+Canonical run and benchmark references are indexed under
+`paths/<relative-path>/<reference-digest>.json`.
+Automatic resolution from those records is the next integration.
 
 ### Disk retention boundary
 
@@ -199,8 +204,9 @@ of its current physical location. Original files and equal-content store payload
 
 Native cloud publication is durably queued before acceptance. Cloud completion is
 separate from local scientific success. The original references and records
-remain unchanged when publication completes. Final portable receipts cover the closed collection
-at every required destination. Existing explicit cloud-return APIs still verify before
+remain unchanged when publication completes. Completed jobs establish all-target
+copy coverage. The worker registers individual discovery records and canonical
+terminal references before marking the operation published. Existing explicit cloud-return APIs still verify before
 returning. Older direct-cloud terminal references may retain `resolved.ref.yaml`.
 
 With `storage.offload = true`, successful outer workflow completion requests cleanup.

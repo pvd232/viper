@@ -1,0 +1,210 @@
+"""Publish immutable storage evidence at deterministic discovery addresses."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+
+from ._cloud import (
+    SnapshotCopy,
+    SnapshotInventory,
+    ViperCloudDestination,
+    ViperCloudError,
+    canonical_json_bytes,
+    validate_snapshot_copy,
+)
+from ._git_proof import GIT_PROOF_PREFIX, proof_member_path
+from ._schema import ProtocolModel
+from ._storage_registry import StorageRegistry
+from .cloud import ViperCloud
+from .references import (
+    GitFileRef,
+    GitSource,
+    LocalFileRef,
+    ResolvedBenchmarkResultRef,
+    ResolvedFileRef,
+    RunResultRef,
+    SnapshotFileRef,
+    StageResultSnapshotRef,
+    resolve_snapshot_file_ref,
+    snapshot_for,
+)
+from .serialization import document_digest
+
+
+def _write(
+    cloud: ViperCloud,
+    destination: ViperCloudDestination,
+    directory: str,
+    record: ProtocolModel,
+    *,
+    verify_only: bool = False,
+) -> None:
+    """Create or check the record at its content-derived address."""
+    path = f"{directory}/{document_digest(record)}.json"
+    raw = canonical_json_bytes(record)
+    if verify_only:
+        if cloud.provider.read_discovery(destination, path) != raw:
+            raise ViperCloudError("discovery record differs from verified evidence")
+    else:
+        cloud.provider.write_discovery(destination, path, raw)
+
+
+def register_copy(
+    cloud: ViperCloud,
+    destination: ViperCloudDestination,
+    copy: SnapshotCopy,
+    *,
+    verify_only: bool = False,
+) -> None:
+    """Expose a completed copy and its Git membership locators."""
+    validate_snapshot_copy(copy)
+    if copy.published is None:
+        raise ViperCloudError("discovery requires a verified cloud copy")
+    _write(
+        cloud,
+        destination,
+        f"snapshots/{document_digest(copy.source)}/copies",
+        copy,
+        verify_only=verify_only,
+    )
+    for member in copy.source_files:
+        if member.path.startswith(GIT_PROOF_PREFIX):
+            key = member.path.removeprefix(GIT_PROOF_PREFIX).removesuffix(".json")
+            if re.fullmatch(r"[0-9a-f]{64}", key):
+                _write(
+                    cloud,
+                    destination,
+                    f"git/{key}",
+                    resolve_snapshot_file_ref(copy.published, member),
+                    verify_only=verify_only,
+                )
+
+
+def register_discovery(
+    cloud: ViperCloud,
+    destination: ViperCloudDestination,
+    registry: StorageRegistry,
+    refs: Iterable[ResolvedFileRef],
+    copies: Iterable[SnapshotCopy],
+    terminals: Iterable[RunResultRef | ResolvedBenchmarkResultRef],
+    *,
+    verify_only: bool = False,
+    copies_registered: bool = False,
+) -> None:
+    """Expose original inventories and their verified backing before result paths."""
+    registered: set[SnapshotCopy] = set()
+    inventories: set[SnapshotInventory] = set()
+    covered: dict[tuple[str, int], ResolvedFileRef] = {}
+    exact: dict[StageResultSnapshotRef | GitSource, set[SnapshotFileRef]] = {}
+    git = set()
+    known_inventories: dict[
+        StageResultSnapshotRef | GitSource, SnapshotInventory | None
+    ] = {}
+    emitted_files: set[tuple[StageResultSnapshotRef | GitSource, ResolvedFileRef]] = (
+        set()
+    )
+
+    def register(copy: SnapshotCopy, *, already_registered: bool = False) -> None:
+        """Index a copy once and retain its exact member identities."""
+        if copy in registered:
+            return
+        if not already_registered:
+            register_copy(cloud, destination, copy, verify_only=verify_only)
+        registered.add(copy)
+        members = set(copy.source_files)
+        if exact.setdefault(copy.source, members) != members:
+            raise ViperCloudError("copy inventory differs from its original")
+        assert copy.published is not None
+        for member in copy.source_files:
+            covered.setdefault(
+                (member.sha256, member.bytes),
+                resolve_snapshot_file_ref(copy.published, member),
+            )
+            if member.path.startswith(GIT_PROOF_PREFIX):
+                git.add(member.path)
+
+    for copy in copies:
+        register(copy, already_registered=copies_registered)
+    terminal_refs = tuple(terminals)
+    for reference in refs:
+        source = snapshot_for(reference.stored_at)
+        member = reference.snapshot_member()
+        if source in exact:
+            if member not in exact[source]:
+                raise ViperCloudError("reference differs from original inventory")
+            continue
+        if source not in known_inventories:
+            record = registry.snapshot(source)
+            known_inventories[source] = None if record is None else record.inventory
+        inventory = known_inventories[source]
+        if isinstance(reference.stored_at, LocalFileRef) and inventory is None:
+            raise ViperCloudError("original snapshot inventory is unavailable")
+        if inventory is not None and member not in inventory.source_files:
+            raise ViperCloudError("reference differs from original inventory")
+        for copy in registry.backings(source):
+            register(copy)
+            break
+        if source in exact:
+            if member not in exact[source]:
+                raise ViperCloudError("reference differs from original inventory")
+            continue
+        if inventory is not None and inventory not in inventories:
+            _write(
+                cloud,
+                destination,
+                f"snapshots/{document_digest(source)}/inventories",
+                inventory,
+                verify_only=verify_only,
+            )
+            inventories.add(inventory)
+        identity = (reference.sha256, reference.bytes)
+        backing = covered.get(identity)
+        if backing is None:
+            alternatives = registry.backings(source, identity=reference)
+            if alternatives:
+                register(alternatives[0])
+                backing = covered[identity]
+            else:
+                files = registry.file_backings(reference)
+                if files:
+                    backing = files[0]
+        if isinstance(reference.stored_at, GitFileRef):
+            if proof_member_path(reference.stored_at) in git:
+                continue
+            if terminal_refs:
+                raise ViperCloudError("Git membership proof is unavailable")
+        if backing is None:
+            if terminal_refs and isinstance(reference.stored_at, LocalFileRef):
+                raise ViperCloudError("result dependency has no verified cloud backing")
+            continue
+        key = (source, backing)
+        if key not in emitted_files:
+            _write(
+                cloud,
+                destination,
+                f"snapshots/{document_digest(source)}/files/{member.sha256}",
+                backing,
+                verify_only=verify_only,
+            )
+            emitted_files.add(key)
+
+    for reference in terminal_refs:
+        path = reference.stored_at.path
+        filename = (
+            "resolved.yaml"
+            if isinstance(reference, RunResultRef)
+            else "benchmark.result.yaml"
+        )
+        if re.fullmatch(
+            rf"experiments/[a-z][a-z0-9_]*/runs/[a-z][a-z0-9_]*/"
+            rf"[0-9A-HJKMNP-TV-Z]{{26}}/{re.escape(filename)}",
+            path,
+        ):
+            _write(
+                cloud,
+                destination,
+                f"paths/{path}",
+                reference,
+                verify_only=verify_only,
+            )

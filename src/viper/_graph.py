@@ -17,6 +17,7 @@ from ._source import RunFetcher
 from ._verification.paths import (
     benchmark_spec_path,
     experiment_spec_path,
+    run_root,
     variant_spec_path,
 )
 from .artifact_values import (
@@ -477,6 +478,8 @@ def enroll_run(
                 )
     sources = tuple(dict.fromkeys(admitted))
     session.enrolled_runs[key] = sources
+    if reference.stored_at.path == f"{run_root(plan)}/resolved.yaml":
+        session.record_terminal(reference)
     return sources
 
 

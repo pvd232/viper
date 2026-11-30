@@ -15,7 +15,6 @@ from ._cloud import (
     PublicationSource,
     RevisionManifest,
     SnapshotCopy,
-    SnapshotInventory,
     ViperCloudDestination,
     ViperCloudError,
     ViperCloudProvider,
@@ -64,52 +63,6 @@ class PublicationTarget(ProtocolModel):
         ):
             raise ValueError(
                 "attached GCP identity requires a GCS repository and project_id"
-            )
-        return self
-
-
-class PublicationReceipt(ProtocolModel):
-    """Keep the verified copies needed to restore unchanged artifact references."""
-
-    operation_id: str = Field(description="Identifier of the publication operation.")
-    targets: tuple[PublicationTarget, ...] = Field(description="Required destinations.")
-    science_succeeded: bool = Field(description="Whether the whole workflow succeeded.")
-    used: tuple[ResolvedFileRef, ...] = Field(
-        description="Original references used or produced."
-    )
-    copies: tuple[SnapshotCopy, ...] = Field(
-        description="Verified copies of original snapshots."
-    )
-
-    file_copies: tuple[ResolvedFileRef, ...] = Field(
-        default=(),
-        description="Cloud files verified individually while restoring shared bytes.",
-    )
-    inventories: tuple[SnapshotInventory, ...] = Field(
-        default=(),
-        description="Original inventories whose shared bytes use another copy's proof.",
-    )
-
-    @model_validator(mode="after")
-    def require_verified_copies(self) -> PublicationReceipt:
-        """Validate the declared copy identities; remote verification is separate."""
-        inventories = {inventory.source: inventory for inventory in self.inventories}
-        for copy in self.copies:
-            validate_snapshot_copy(copy)
-            if copy.published is None:
-                raise ValueError("publication receipt contains an unfinished copy")
-            inventory = SnapshotInventory(
-                source=copy.source, source_files=copy.source_files
-            )
-            previous = inventories.setdefault(copy.source, inventory)
-            if previous != inventory:
-                raise ValueError("publication receipt contains conflicting inventories")
-        if any(
-            not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef))
-            for reference in self.file_copies
-        ):
-            raise ValueError(
-                "verified file copies need self-describing cloud addresses"
             )
         return self
 
@@ -327,4 +280,4 @@ class ViperCloud:
         )
 
 
-__all__ = ["PublicationReceipt", "PublicationTarget", "ViperCloud"]
+__all__ = ["PublicationTarget", "ViperCloud"]

@@ -16,16 +16,18 @@ from .._cloud import (
     canonical_json_bytes,
     manifest_revision,
 )
+from .._discovery import register_discovery
 from .._git_proof import proof_member_path
 from .._graph import PromotionInventory, RunGraphReader, SourceSnapshot
 from .._source import RunFetcher
 from ..benchmark import BenchmarkResult
-from ..cloud import PublicationReceipt, PublicationTarget, ViperCloud
+from ..cloud import PublicationTarget, ViperCloud
 from ..evidence import VerificationPolicy
 from ..references import (
     GitFileRef,
     GitSource,
     LocalStageResultSnapshotRef,
+    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
     RunResultRef,
@@ -39,7 +41,6 @@ from ..runs import RunPlan, RunResult
 from ..serialization import (
     document_digest,
     parse_yaml_bytes,
-    write_synchronized,
 )
 from ..storage import (
     LocalArtifactStore,
@@ -110,21 +111,14 @@ def publish_exact_graph(
     journal: PublicationJournal,
     trusted_source_repositories: frozenset[str] = frozenset(),
     verify_only: bool = False,
-) -> tuple[PublicationReceipt, tuple[RunResultRef, ...], ResolvedFileRef]:
+) -> tuple[tuple[SnapshotCopy, ...], tuple[RunResultRef, ...], int]:
     """Copy complete snapshots and independently verify the unchanged graph."""
     root = fetcher.repository_root
     store = fetcher.store
     cloud = journal.cloud
     space = journal.space
-    target = PublicationTarget(
-        repository=cloud.repository, destination=journal.destination
-    )
-    receipt_path = journal.path.parent / "receipt.json"
-    receipt_ref_path = receipt_path.with_suffix(".ref.json")
     if verify_only and (
-        not receipt_path.is_file()
-        or not receipt_ref_path.is_file()
-        or not journal.progress.copies
+        not journal.progress.copies
         or any(copy.published is None for copy in journal.progress.copies.values())
     ):
         raise RunPromotionError("publication is incomplete")
@@ -267,59 +261,45 @@ def publish_exact_graph(
             space.check()
             space.release(fetcher)
 
-    receipt = PublicationReceipt(
-        operation_id=journal.progress.operation_sha256,
-        targets=(target,),
-        science_succeeded=all(record.status == "succeeded" for record in records)
-        and all(benchmark.status != "failed" for _, benchmark in benchmarks),
-        used=tuple(
-            used[key] for key in sorted(used, key=lambda key: key.model_dump_json())
-        ),
-        copies=tuple(copies.values()),
+    refs = tuple(
+        used[key] for key in sorted(used, key=lambda key: key.model_dump_json())
     )
+    verified = tuple(copies.values())
+    if set(journal.progress.copies) != {
+        document_digest(copy.source) for copy in verified
+    }:
+        raise RunPromotionError("publication journal contains unexpected copies")
     _verify_imported_graph(
-        receipt, inventory, benchmarks, policy=policy, journal=journal
+        verified, refs, inventory, benchmarks, policy=policy, journal=journal
     )
-    for copy in receipt.copies:
+    for copy in verified:
         _register_verified_copy(store, copy)
     published = tuple(
         RunResultRef.model_validate(_copied_file(reference, copies).model_dump())
         for reference in inventory.roots
     )
-
-    receipt_raw = canonical_json_bytes(receipt)
-    if verify_only and receipt_path.read_bytes() != receipt_raw:
-        raise RunPromotionError("saved publication receipt differs")
-    write_synchronized(receipt_path, receipt_raw)
-    relative = receipt_path.relative_to(root).as_posix()
-    member = snapshot_file(relative, receipt_raw)
-    receipt_source = LocalStageResultSnapshotRef(
-        workspace=root, store=store.store, commit=manifest_revision((member,))
+    terminals = (
+        *inventory.roots,
+        *(
+            reference
+            for reference in inventory.supporting_roots
+            if isinstance(reference, (RunResultRef, ResolvedBenchmarkResultRef))
+        ),
+        *(
+            ResolvedBenchmarkResultRef.model_validate(used[location].model_dump())
+            for location, _ in benchmarks
+        ),
     )
-    expected_keys = {document_digest(copy.source) for copy in receipt.copies}
-    expected_keys.add(document_digest(receipt_source))
-    if set(journal.progress.copies) - expected_keys:
-        raise RunPromotionError("publication journal contains unexpected copies")
-    final = _copy_snapshot(
-        journal,
-        store,
-        SnapshotInventory(source=receipt_source, source_files=(member,)),
-        {relative: receipt_path},
+    register_discovery(
+        cloud,
+        journal.destination,
+        store.registry,
+        refs,
+        verified,
+        terminals,
         verify_only=verify_only,
     )
-    assert final.published is not None
-    # A resumed publication must recheck the receipt payload too, not just its manifest.
-    journal._verify(final.published, final.expected)
-    _register_verified_copy(store, final)
-    receipt_reference = resolve_snapshot_file_ref(final.published, member)
-    if (
-        verify_only
-        and ResolvedFileRef.model_validate_json(receipt_ref_path.read_bytes())
-        != receipt_reference
-    ):
-        raise RunPromotionError("saved publication receipt reference differs")
-    write_synchronized(receipt_ref_path, canonical_json_bytes(receipt_reference))
-    return receipt, published, receipt_reference
+    return verified, published, len(refs)
 
 
 def _copy_snapshot(
@@ -382,7 +362,8 @@ def _copied_file(
 
 
 def _verify_imported_graph(
-    receipt: PublicationReceipt,
+    copies: tuple[SnapshotCopy, ...],
+    refs: tuple[ResolvedFileRef, ...],
     inventory: PromotionInventory,
     benchmarks: tuple[tuple[StorageModel, BenchmarkResult], ...],
     *,
@@ -396,7 +377,7 @@ def _verify_imported_graph(
     if space is not None:
         unique = {
             (member.sha256, member.bytes): member.bytes
-            for copy in receipt.copies
+            for copy in copies
             for member in copy.source_files
         }
         space.check(sum(unique.values()), max(unique.values(), default=0))
@@ -405,7 +386,7 @@ def _verify_imported_graph(
         # Both native restoration and promotion use this exact-copy importer.
         import_publication_copies(
             verification_root,
-            receipt.copies,
+            copies,
             check_space=None if space is None else space.check,
             prepare_cloud=None if space is None else space.configure_cloud,
         )
@@ -421,7 +402,7 @@ def _verify_imported_graph(
                 parse_yaml_bytes(restored(location))
             )
             verify_benchmark_result(benchmark, policy=policy, fetcher=restored)
-        for reference in receipt.used:
+        for reference in refs:
             original = restored._reference(reference.stored_at)
             if (original.sha256, original.bytes) != (reference.sha256, reference.bytes):
                 raise RunPromotionError(

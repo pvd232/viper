@@ -251,6 +251,7 @@ def benchmark(
                 stored_at=result_reference.stored_at,
             )
             persist_terminal_reference(result_path, reference)
+        publication.record_terminal(reference)
         publication.note_result(result.status != "failed")
         try:
             Catalog(root).register_benchmark(

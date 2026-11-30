@@ -42,7 +42,6 @@ from ._offload import (
     PublicationStatus,
     current_session,
     read_publication_copies,
-    read_publication_receipt,
     read_publication_status,
     session_scope,
 )
@@ -54,7 +53,7 @@ from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
 from ._verified_cache import VerifiedObjectCache
 from .artifact_values import ResolvedSingleFileArtifact
-from .cloud import CloudReference, PublicationReceipt, PublicationTarget, ViperCloud
+from .cloud import CloudReference, PublicationTarget, ViperCloud
 from .evidence import VerificationError
 from .gcs import GcsProgressSink, stderr_gcs_progress
 from .huggingface import HuggingFaceProvider
@@ -993,7 +992,7 @@ def _publish_git_sources(root: Path, session: PublicationSession) -> None:
         return
     store = LocalArtifactStore(root, session.store, targets=session.targets)
     groups: dict[GitSource, dict[RelPath, PublicationSource]] = {}
-    for reference in session.used_files():
+    for reference in session.refs():
         location = reference.stored_at
         if not isinstance(location, GitFileRef):
             continue
@@ -1044,11 +1043,6 @@ def publication_copies(
     return read_publication_copies(
         operation_path, source, wait=wait, timeout_seconds=timeout_seconds
     )
-
-
-def publication_receipt(operation_path: Path) -> PublicationReceipt:
-    """Return the portable receipt after every cloud destination is verified."""
-    return read_publication_receipt(operation_path)
 
 
 @contextmanager
@@ -1196,29 +1190,16 @@ def _import_git_file_proofs(store: LocalArtifactStore, copy: SnapshotCopy) -> No
             store.registry.register_git_file(proof, path.read_bytes())
 
 
-def import_publication_receipt(
+def import_discovered_files(
     repository_root: Path,
-    receipt: PublicationReceipt | Mapping[str, object],
+    references: tuple[ResolvedFileRef, ...],
     *,
     targets: tuple[PublicationTarget, ...] = (),
 ) -> None:
-    """Restore receipt copies and inventories while keeping original references."""
-    parsed = PublicationReceipt.model_validate(receipt)
-    references = (
-        *parsed.used,
-        *parsed.file_copies,
-        *(
-            resolve_snapshot_file_ref(copy.source, member)
-            for copy in parsed.copies
-            for member in copy.source_files
-        ),
-    )
+    """Verify individually discovered cloud files before registering their backing."""
     with _restore_holds(repository_root.resolve(strict=True), references):
-        import_publication_copies(repository_root, parsed.copies, targets=targets)
         store = LocalArtifactStore(repository_root)
-        for inventory in parsed.inventories:
-            store.registry.register_snapshot(SnapshotSources(inventory=inventory))
-        for reference in parsed.file_copies:
+        for reference in references:
             known = reference in store.registry.file_backings(reference)
             location = reference.stored_at
             if not isinstance(location, (GcsFileRef, HuggingFaceFileRef)):

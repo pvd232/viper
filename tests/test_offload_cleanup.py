@@ -24,7 +24,6 @@ from viper._git_proof import capture_git_file_proof
 from viper._offload import (
     Operation,
     PublicationJob,
-    build_receipt,
     load_job,
     load_operation,
     save_job,
@@ -34,7 +33,7 @@ from viper._offload import (
 from viper._source import run_git
 from viper._storage_locks import PayloadLocks, WorkflowReaders
 from viper.artifact_values import ResolvedSingleFileArtifact, StageArtifactRef
-from viper.cloud import PublicationReceipt, PublicationTarget, ViperCloud
+from viper.cloud import PublicationTarget, ViperCloud
 from viper.execution._promotion_journal import (
     PublicationJournal,
     publish_captured_snapshot,
@@ -47,7 +46,7 @@ from viper.references import (
     resolve_snapshot_file_ref,
 )
 from viper.retention import RunFileEvictionError, cleanup_operation
-from viper.serialization import document_digest, write_synchronized
+from viper.serialization import document_digest
 from viper.storage import LocalArtifactStore, ViperCloudDestination
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -60,7 +59,7 @@ class _CleanupCase:
         self,
         root: Path,
         *,
-        science_succeeded: bool = True,
+        succeeded: bool = True,
         reuse_previous: bool = False,
     ) -> None:
         """Build the persisted state presented to the cleanup worker."""
@@ -117,53 +116,29 @@ class _CleanupCase:
             for target in data_targets
         )
         identifier = "a" * 32
-        self.receipt_path = root / ".viper/publications" / identifier / "receipt.json"
-        self.receipt_path.parent.mkdir(parents=True)
-        self.receipt_path.write_bytes(
-            canonical_json_bytes(
-                PublicationReceipt(
-                    operation_id=identifier,
-                    targets=self.targets,
-                    science_succeeded=science_succeeded,
-                    used=(self.reference,),
-                    copies=self.copies,
-                )
-            )
+        self.operation_path = (
+            root / ".viper/publications" / identifier / "operation.json"
         )
-        relative = self.receipt_path.relative_to(root).as_posix()
-        receipt_source = self.storage.snapshot(
-            {relative: self.receipt_path.read_bytes()}
-        )
-        receipt_inventory = SnapshotInventory(
-            source=receipt_source,
-            source_files=self.storage.snapshot_files(receipt_source),
-        )
-        finals = tuple(
-            self._publish(receipt_inventory, {relative: self.receipt_path}, target)
-            for target in self.targets
-        )
+        self.operation_path.parent.mkdir(parents=True)
         registered = self.storage.registry.snapshot(self.source)
         assert registered is not None
         self.operation = Operation.model_validate(
             {
-                "operation_id": identifier,
-                "repository_root": root,
+                "id": identifier,
+                "root": root,
                 "store": self.storage.store,
                 "targets": self.targets,
-                "closed": True,
-                "science_succeeded": science_succeeded,
-                "used": (self.reference,),
+                "status": "succeeded" if succeeded else "failed",
+                "refs": (self.reference,),
                 "locations": tuple(
                     {"reference": self.reference, "location": location}
                     for location in registered.locations["weights.bin"]
                 ),
                 "jobs": () if reuse_previous else (document_digest(self.source),),
-                "publication_complete": True,
-                "final_receipts": finals,
+                "published": True,
             }
         )
 
-        self.operation_path = self.receipt_path.with_name("operation.json")
         for key in self.operation.jobs:
             path = self.operation_path.parent / "jobs" / f"{key}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -213,7 +188,6 @@ class _CleanupCase:
     def cleanup(
         self,
         operation: Operation | None = None,
-        copies: tuple[SnapshotCopy, ...] | None = None,
     ) -> bool:
         """Invoke the worker entry point with the saved proof and locations."""
         current = operation or self.operation
@@ -222,7 +196,6 @@ class _CleanupCase:
             cleanup_operation(
                 self.root,
                 current,
-                self.copies if copies is None else copies,
             )
         )
 
@@ -239,7 +212,9 @@ def test_cleanup_releases_original_and_cache_without_reopening_cloud(
     """Completed proof permits release while references and inventory survive."""
     case = cleanup_case
     before = case.reference.model_dump(mode="json")
-    receipt = case.receipt_path.read_bytes()
+    proof = load_job(
+        case.operation_path.parent / "jobs" / f"{case.operation.jobs[0]}.json"
+    )
 
     def reject_cloud(*_args: object, **_kwargs: object) -> None:
         """Reject any new cloud-client creation during cleanup."""
@@ -251,17 +226,22 @@ def test_cleanup_releases_original_and_cache_without_reopening_cloud(
     assert not case.path.exists()
     assert not case.cache_path.exists()
     assert case.reference.model_dump(mode="json") == before
-    assert case.receipt_path.read_bytes() == receipt
+    assert (
+        load_job(case.operation_path.parent / "jobs" / f"{case.operation.jobs[0]}.json")
+        == proof
+    )
     assert LocalArtifactStore(case.root).snapshot_files(case.source) == (case.member,)
 
 
-@pytest.mark.parametrize("field", ("closed", "publication_complete"))
+@pytest.mark.parametrize("field", ("status", "published"))
 def test_an_open_or_unpublished_operation_preserves_local_files(
     cleanup_case: _CleanupCase, field: str
 ) -> None:
     """Uploaded files alone cannot finish a still-open or unpublished workflow."""
     case = cleanup_case
-    pending = case.operation.model_copy(update={field: False})
+    pending = case.operation.model_copy(
+        update={field: "running" if field == "status" else False}
+    )
 
     assert not case.cleanup(pending)
     assert case.path.read_bytes() == case.raw
@@ -273,41 +253,25 @@ def test_failed_whole_workflow_preserves_even_verified_outputs(
     tmp_path: Path,
 ) -> None:
     """A successful upload does not turn failed science into cleanup permission."""
-    case = _CleanupCase(tmp_path, science_succeeded=False)
+    case = _CleanupCase(tmp_path, succeeded=False)
 
     assert not case.cleanup()
     assert case.path.read_bytes() == case.raw
     assert case.cache_path.read_bytes() == case.raw
 
 
-def test_every_target_needs_final_and_data_proof(
-    cleanup_case: _CleanupCase,
-) -> None:
-    """One successful destination cannot authorize releasing two-target work."""
+def test_every_target_needs_data_proof(cleanup_case: _CleanupCase) -> None:
+    """Reject incomplete jobs even if the operation claims completion."""
     case = cleanup_case
-    incomplete = case.operation.model_copy(
-        update={"final_receipts": case.operation.final_receipts[:-1]}
-    )
-
-    assert not case.cleanup(incomplete)
-    with pytest.raises(RunFileEvictionError):
-        case.cleanup(copies=case.copies[:-1])
-    assert case.path.read_bytes() == case.raw
-    assert case.cache_path.read_bytes() == case.raw
-    assert case.cleanup()
-
-
-def test_changed_final_receipt_cannot_authorize_deletion(
-    cleanup_case: _CleanupCase,
-) -> None:
-    """Equivalent JSON with changed bytes still fails the immutable receipt."""
-    case = cleanup_case
-    case.receipt_path.write_bytes(case.receipt_path.read_bytes() + b"\n")
-
+    path = case.operation_path.parent / "jobs" / f"{case.operation.jobs[0]}.json"
+    job = load_job(path)
+    save_job(path, job.model_copy(update={"copies": job.copies[:-1]}))
     with pytest.raises(RunFileEvictionError):
         case.cleanup()
     assert case.path.read_bytes() == case.raw
     assert case.cache_path.read_bytes() == case.raw
+    save_job(path, job)
+    assert case.cleanup()
 
 
 def test_new_keep_defeats_a_previously_queued_cleanup(
@@ -539,14 +503,13 @@ def test_verified_cloud_read_offloads_with_portable_file_proof(
     assert record is not None
     operation = Operation.model_validate(
         {
-            "operation_id": "c" * 32,
-            "repository_root": root,
+            "id": "c" * 32,
+            "root": root,
             "store": storage.store,
             "targets": (),
-            "closed": True,
-            "science_succeeded": True,
-            "publication_complete": True,
-            "used": (reference,),
+            "status": "succeeded",
+            "published": True,
+            "refs": (reference,),
             "locations": tuple(
                 {"reference": reference, "location": location}
                 for location in record.locations[remote.stored_at.path]
@@ -560,11 +523,8 @@ def test_verified_cloud_read_offloads_with_portable_file_proof(
         pytest.fail("verified read reopened the cloud during receipt or cleanup")
 
     monkeypatch.setattr(ViperCloud, "_create_provider", reject_cloud)
-    receipt = build_receipt(operation, ())
-    assert receipt.copies == ()
-    assert remote in receipt.file_copies
-
-    assert cleanup_operation(root, operation, ())
+    assert remote in storage.registry.file_backings(reference)
+    assert cleanup_operation(root, operation)
     assert not path.exists()
     assert (len(provider.upload_calls), len(provider.fetch_to_path_calls)) == transfers
     if git_reference is not None:
@@ -664,7 +624,7 @@ def test_cleanup_removes_both_selected_hardlinks_after_ctime_changes(
     operation = Operation.model_validate(document)
     save_operation(case.operation_path, operation)
     assert case.path.stat().st_ino == case.cache_path.stat().st_ino
-    assert cleanup_operation(tmp_path, operation, case.copies)
+    assert cleanup_operation(tmp_path, operation)
     assert not case.path.exists()
     assert not case.cache_path.exists()
 
@@ -679,7 +639,7 @@ def test_worker_runs_cleanup_after_verified_publication(cleanup_case, monkeypatc
     )
     assert case.path.exists() and case.cache_path.exists()
     worker.drain_once(case.root)
-    assert load_operation(case.operation_path).cleanup_complete
+    assert load_operation(case.operation_path).cleaned
     assert not case.path.exists() and not case.cache_path.exists()
 
 
@@ -731,7 +691,7 @@ def test_worker_retries_after_last_reader_without_registry_changes(cleanup_case)
         readers.close()
     assert case.storage.registry.path.stat().st_mtime_ns == registry_time
     assert worker.drain_once(case.root, cleanup_seen=seen) is None
-    assert load_operation(case.operation_path).cleanup_complete
+    assert load_operation(case.operation_path).cleaned
     assert not case.path.exists() and not case.cache_path.exists()
 
 
@@ -740,7 +700,7 @@ def test_worker_memoizes_mixed_keep_and_rechecks_changed_preference(cleanup_case
     case = cleanup_case
     save_operation(
         case.operation_path,
-        case.operation.model_copy(update={"cleanup_complete": True}),
+        case.operation.model_copy(update={"cleaned": True}),
     )
     source = case.storage.snapshot({"keep.bin": b"training data"})
     inventory = SnapshotInventory(
@@ -764,33 +724,26 @@ def test_worker_memoizes_mixed_keep_and_rechecks_changed_preference(cleanup_case
         for location in registered.locations[member.path]
     )
     operation = Operation(
-        operation_id="b" * 32,
-        repository_root=case.root,
+        id="b" * 32,
+        root=case.root,
         store=case.storage.store,
         targets=(),
-        closed=True,
-        science_succeeded=True,
-        used=(case.reference, reference),
+        status="succeeded",
+        refs=(case.reference, reference),
         locations=tuple(locations),
-        publication_complete=True,
+        published=True,
     )
-    operation_path = (
-        case.root / ".viper/publications" / operation.operation_id / "operation.json"
-    )
-    write_synchronized(
-        operation_path.with_name("receipt.json"),
-        canonical_json_bytes(build_receipt(operation, ())),
-    )
+    operation_path = case.root / ".viper/publications" / operation.id / "operation.json"
     save_operation(operation_path, operation)
     seen = set()
     assert worker.drain_once(case.root, cleanup_seen=seen) is None
     assert not case.path.exists() and not case.cache_path.exists()
     assert path.exists()
-    assert not load_operation(operation_path).cleanup_complete
+    assert not load_operation(operation_path).cleaned
     registry_time = case.storage.registry.path.stat().st_mtime_ns
     assert worker.drain_once(case.root, cleanup_seen=seen) is None
     assert registry_time == case.storage.registry.path.stat().st_mtime_ns
     case.storage.registry.set_retention(source, member.path, "offload")
     assert worker.drain_once(case.root, cleanup_seen=seen) is None
     assert not path.exists()
-    assert load_operation(operation_path).cleanup_complete
+    assert load_operation(operation_path).cleaned

@@ -15,6 +15,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.fixtures import discovered_copies
 from tests.test_storage import InMemoryViperCloudProvider
 from viper import _offload, _source
 from viper._cloud import (
@@ -23,13 +24,14 @@ from viper._cloud import (
     RevisionManifest,
     SnapshotCopy,
     SnapshotInventory,
+    SnapshotSources,
     ViperCloudDestination,
     manifest_revision,
 )
 from viper._source import RunFetcher
 from viper._storage_locks import PayloadLocks
 from viper._storage_registry import StorageRegistry, StorageRegistryError
-from viper.cloud import PublicationReceipt, PublicationTarget, ViperCloud
+from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError
 from viper.execution._offload_worker import drain_once
 from viper.execution._promotion import _ImportedReader
@@ -54,9 +56,8 @@ from viper.storage import (
     LocalSnapshotPublisher,
     LocalStorageDestination,
     StorageConfigurationError,
+    import_discovered_files,
     import_publication_copies,
-    import_publication_receipt,
-    publication_receipt,
     publication_status,
     publish_resolved_files,
     snapshot_file,
@@ -232,7 +233,7 @@ def test_import_verifies_duplicate_members_without_replacing_shared_payload(
     assert store.registry.snapshot(copy.source) is not None
 
 
-def test_receipt_preserves_another_snapshot_inventory_for_shared_bytes(
+def test_discovered_inventory_preserves_shared_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A copy of shared bytes also restores differently named original members."""
@@ -244,16 +245,12 @@ def test_receipt_preserves_another_snapshot_inventory_for_shared_bytes(
         commit=manifest_revision((member,)),
     )
     reference = resolve_snapshot_file_ref(source, member)
-    receipt = PublicationReceipt(
-        operation_id="a" * 32,
-        targets=(),
-        science_succeeded=True,
-        used=(reference,),
-        copies=(copy,),
-        inventories=(SnapshotInventory(source=source, source_files=(member,)),),
+    import_publication_copies(tmp_path, (copy,))
+    StorageRegistry(tmp_path).register_snapshot(
+        SnapshotSources(
+            inventory=SnapshotInventory(source=source, source_files=(member,))
+        )
     )
-
-    import_publication_receipt(tmp_path, receipt.model_dump(mode="json"))
     store = LocalArtifactStore(tmp_path)
     assert store.list_snapshot_files(source) == ("different/model.pt",)
     assert store.resolve(reference).read_bytes() == b"weights"
@@ -261,7 +258,7 @@ def test_receipt_preserves_another_snapshot_inventory_for_shared_bytes(
     assert cloud.downloads == 1
 
 
-def test_receipt_imports_individual_file_proofs_without_claiming_full_copy(
+def test_discovered_file_proofs_do_not_claim_full_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A verified cloud file backs shared bytes without a fabricated snapshot proof."""
@@ -273,17 +270,12 @@ def test_receipt_imports_individual_file_proofs_without_claiming_full_copy(
         workspace=tmp_path / "gone", commit=manifest_revision((member,))
     )
     reference = resolve_snapshot_file_ref(source, member)
-    receipt = PublicationReceipt(
-        operation_id="b" * 32,
-        targets=(),
-        science_succeeded=True,
-        used=(reference,),
-        copies=(),
-        file_copies=(remote,),
-        inventories=(SnapshotInventory(source=source, source_files=(member,)),),
+    StorageRegistry(tmp_path).register_snapshot(
+        SnapshotSources(
+            inventory=SnapshotInventory(source=source, source_files=(member,))
+        )
     )
-
-    import_publication_receipt(tmp_path, receipt)
+    import_discovered_files(tmp_path, (remote,))
     store = LocalArtifactStore(tmp_path)
     assert store.resolve(reference).read_bytes() == b"weights"
     assert store.registry.backings(source) == ()
@@ -729,21 +721,13 @@ def test_reused_file_proof_still_checks_explicit_targets(
     _, cloud = _copy(tmp_path, {"weights.pt": b"weights"})
     _services(monkeypatch, cloud)
     reference = resolve_snapshot_file_ref(cloud.snapshot, cloud.members[0])
-    receipt = PublicationReceipt(
-        operation_id="c" * 32,
-        targets=(),
-        science_succeeded=True,
-        used=(reference,),
-        copies=(),
-        file_copies=(reference,),
-    )
-    import_publication_receipt(tmp_path, receipt)
+    import_discovered_files(tmp_path, (reference,))
     wrong = PublicationTarget(
         repository=GcsRepository(bucket="other-bucket"),
         destination=ViperCloudDestination(owner="owner", workspace="models"),
     )
     with pytest.raises(StorageConfigurationError, match="does not match"):
-        import_publication_receipt(tmp_path, receipt, targets=(wrong,))
+        import_discovered_files(tmp_path, (reference,), targets=(wrong,))
     assert cloud.downloads == 1
 
 
@@ -886,9 +870,9 @@ def test_workflow_publishes_git_proof_and_restores_after_source_eviction(
     assert publication_status(owner.operation_path).status == "complete"
     assert not cached.exists()
     assert store.registry.git_file_proof(location) is not None
-    receipt = publication_receipt(owner.operation_path)
-    assert len(receipt.copies) == 1
-    assert len(receipt.copies[0].source_files) == 2
+    copies = discovered_copies(provider, target.destination)
+    assert len(copies) == 1
+    assert len(copies[0].source_files) == 2
     shutil.rmtree(original)
 
     fresh = tmp_path / "fresh"
@@ -899,20 +883,20 @@ def test_workflow_publishes_git_proof_and_restores_after_source_eviction(
     )
     monkeypatch.setattr(_source, "run_git", forbidden)
     monkeypatch.setattr(_source, "fetch_git_file_bytes", forbidden)
-    import_publication_receipt(fresh, receipt, targets=(target,))
+    import_publication_copies(fresh, copies, targets=(target,))
     current = LocalArtifactStore(fresh, targets=(target,))
     assert current.registry.git_file_proof(location) is not None
     transfers = len(provider.fetch_to_path_calls)
     with sqlite3.connect(current.registry.path) as connection:
         connection.execute("DELETE FROM verified_files WHERE key LIKE 'git:%'")
     assert current.registry.git_file_proof(location) is None
-    import_publication_copies(fresh, receipt.copies, targets=(target,))
+    import_publication_copies(fresh, copies, targets=(target,))
     assert current.registry.git_file_proof(location) is not None
     assert len(provider.fetch_to_path_calls) == transfers
-    for copy in receipt.copies:
+    for copy in copies:
         for member in copy.source_files:
             current.resolve(resolve_snapshot_file_ref(copy.source, member)).unlink()
-    import_publication_copies(fresh, receipt.copies, targets=(target,))
+    import_publication_copies(fresh, copies, targets=(target,))
     assert len(provider.fetch_to_path_calls) == transfers
     with RunFetcher(fresh, current, str(location.repository)) as restored:
         assert restored(location) == raw

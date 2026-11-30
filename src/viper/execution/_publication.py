@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from .._offload import current_session
 from ..journal import DurableJournal
 from ..references import (
     GcsFileRef,
@@ -167,4 +168,7 @@ def publish_terminal_result(
     persist_terminal_reference(
         terminal_path, reference, replace_existing=replace_existing
     )
+    session = current_session()
+    if session is not None:
+        session.record_terminal(reference)
     return reference

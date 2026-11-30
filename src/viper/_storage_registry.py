@@ -628,9 +628,9 @@ class StorageRegistry:
     ) -> None:
         """Index an immutable proof of a verified, unchanged cloud copy.
 
-        The publisher or verified receipt importer must establish cloud verification
+        The publisher or verified copy importer must establish cloud verification
         before indexing the proof. The registry stores the proof's address and hash;
-        the publication receipt remains authoritative for publication status.
+        the operation and its completed jobs govern publication status.
         """
         validate_snapshot_copy(copy)
         if copy.published is None:

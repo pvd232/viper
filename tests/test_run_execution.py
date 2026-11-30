@@ -33,9 +33,11 @@ from tests.fixtures import (
     RECOVERY_PROGRAM,
     MemoryHub,
     builtin_http,
+    discovered_copies,
     http_policy,
     http_request,
     hub_handler,
+    import_discovery_records,
     python_environment,
     reproducibility,
     resume_state,
@@ -81,7 +83,7 @@ from viper.authoring import (
 )
 from viper.authoring import input as external_input
 from viper.catalog import Catalog, CatalogRunSource
-from viper.cloud import PublicationReceipt, PublicationTarget, ViperCloud
+from viper.cloud import PublicationTarget, ViperCloud
 from viper.config import ConfigTypeRef
 from viper.evidence import (
     VerificationError,
@@ -208,9 +210,7 @@ from viper.storage import (
     TransferLimits,
     ViperCloudDestination,
     import_publication_copies,
-    import_publication_receipt,
     load_storage_settings,
-    publication_receipt,
     publication_status,
     snapshot_file,
     workflow,
@@ -2584,10 +2584,10 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
         result.reference.bytes,
     )
     assert cloud.fetch(promoted.stored_at) == result.path.read_bytes()
-    (receipt_path,) = (root / ".viper/promotion").glob("*/receipt.json")
-    receipt = PublicationReceipt.model_validate_json(receipt_path.read_bytes())
-    assert all(copy.source_files == copy.expected.files for copy in receipt.copies)
-    assert receipt.targets[0].destination == destination
+    copies = discovered_copies(provider, destination)
+    assert copies
+    assert all(copy.source_files == copy.expected.files for copy in copies)
+    assert all(copy.expected.workspace == destination.workspace for copy in copies)
     assert not result.path.with_name("resolved.ref.yaml").exists()
     assert (
         (root / "build_calls.txt").read_text(encoding="utf-8"),
@@ -2600,7 +2600,7 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
     fresh.mkdir()
     root.rename(offline)
     try:
-        import_publication_receipt(fresh, receipt)
+        import_publication_copies(fresh, copies)
         with RunFetcher(fresh, LocalArtifactStore(fresh), REPOSITORY) as fetcher:
             raw = fetcher.read(result.reference)
             assert raw == original_bytes
@@ -3745,18 +3745,14 @@ def test_republication_preserves_files_and_follows_new_references(
                 tmp_path / "progress.json", "a" * 64, target, destination
             ) as journal,
         ):
-            receipt, (published,), receipt_ref = publish_exact_graph(
+            copies, (published,), _ = publish_exact_graph(
                 inventory, fetcher=fetcher, journal=journal
             )
         assert isinstance(published.stored_at, HuggingFaceFileRef)
         assert published.sha256 == case.selected.sha256
         assert published.bytes == case.selected.bytes
-        assert all(copy.source_files == copy.expected.files for copy in receipt.copies)
-        assert isinstance(receipt_ref.stored_at, HuggingFaceFileRef)
-        assert (
-            target.fetch(receipt_ref.stored_at)
-            == (tmp_path / "receipt.json").read_bytes()
-        )
+        assert all(copy.source_files == copy.expected.files for copy in copies)
+        assert set(discovered_copies(provider, destination)) == set(copies)
 
         def destination_only(root, reference):
             """Fail any attempt to read an original cloud repository."""
@@ -3771,7 +3767,7 @@ def test_republication_preserves_files_and_follows_new_references(
         offline = case.root.with_name(case.root.name + "-offline")
         case.root.rename(offline)
         try:
-            import_publication_receipt(fresh, receipt)
+            import_publication_copies(fresh, copies)
             with RunFetcher(fresh, LocalArtifactStore(fresh), REPOSITORY) as fetcher:
                 raw = fetcher.read(case.selected)
                 assert hashlib.sha256(raw).hexdigest() == published.sha256
@@ -3842,12 +3838,12 @@ def test_republication_obeys_resource_limits(
                 copy.published is None for copy in journal.progress.copies.values()
             )
         else:
-            receipt, (published,), _ = publish_exact_graph(
+            copies, (published,), _ = publish_exact_graph(
                 inventory, fetcher=fetcher, journal=journal
             )
             assert isinstance(published.stored_at, HuggingFaceFileRef)
             assert published.sha256 == case.selected.sha256
-            assert all(copy.published is not None for copy in receipt.copies)
+            assert all(copy.published is not None for copy in copies)
             assert directory_bytes(fetcher._verified_objects.root) == 0
         space.check()
     assert 0 < space.peak_bytes <= limits.staging_bytes
@@ -4187,27 +4183,13 @@ def test_copy_worker_resumes_and_restores_a_model(
     assert isinstance(valid_root.stored_at, HuggingFaceFileRef)
     assert valid_root.sha256 == case.selected.sha256
     assert valid_root.bytes == case.selected.bytes
-    receipt_ref = ResolvedFileRef.model_validate(publication["publication_receipt"])
-    assert isinstance(receipt_ref.stored_at, HuggingFaceFileRef)
-    receipt = PublicationReceipt.model_validate_json(
-        target.fetch(receipt_ref.stored_at)
-    )
-    assert all(copy.source_files == copy.expected.files for copy in receipt.copies)
+    copies = discovered_copies(target.provider, request.destination)
+    assert copies
+    assert all(copy.source_files == copy.expected.files for copy in copies)
     assert target.fetch(valid_root.stored_at) == original_raw
-    # Removing the original HF attempt binding must prevent independent recovery.
     missing_source = snapshot_for(case.hf_location)
-    bad_receipt = receipt.model_copy(
-        update={
-            "copies": tuple(
-                copy for copy in receipt.copies if copy.source != missing_source
-            )
-        }
-    )
-    assert len(bad_receipt.copies) == len(receipt.copies) - 1
-    bad_receipt_ref = target.resolved_files(
-        request.destination,
-        {"bad/receipt.json": bad_receipt.model_dump_json().encode()},
-    )["bad/receipt.json"]
+    bad_copies = tuple(copy for copy in copies if copy.source != missing_source)
+    assert len(bad_copies) == len(copies) - 1
     reads = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), hub_handler(api, reads))
     server.daemon_threads = True
@@ -4225,9 +4207,10 @@ def test_copy_worker_resumes_and_restores_a_model(
             (recovery / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
             settings = {
                 "run": valid_root.model_dump(mode="json"),
-                "receipt": (
-                    bad_receipt_ref if failure == "source" else receipt_ref
-                ).model_dump(mode="json"),
+                "copies": [
+                    copy.model_dump(mode="json")
+                    for copy in (bad_copies if failure == "source" else copies)
+                ],
                 "inputs": [3.0, -2.0, 0.0],
                 "expected": [7.0, -4.0, 0.0]
                 if failure == "prediction"
@@ -4328,7 +4311,8 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     with workflow(original, targets=(target,)) as owner:
         execution_module.enroll(produced.reference, repository_root=original)
     _drain_native_publication(monkeypatch, original, provider, owner.operation_path)
-    receipt = publication_receipt(owner.operation_path)
+    copies = discovered_copies(provider, target.destination)
+    assert copies
     original_reference = produced.reference.model_dump(mode="json")
     shutil.rmtree(original)
     (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
@@ -4372,7 +4356,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     assert rejected.structured_content["origin"] == "request"
     assert not (fresh / "restored-model.bin").exists()
     with workflow(fresh, targets=(target,)):
-        import_publication_receipt(fresh, receipt, targets=(target,))
+        import_discovery_records(fresh, provider, target.destination, targets=(target,))
         store = LocalArtifactStore(fresh)
         store.resolve(source_reference).unlink()
         downloads = len(provider.fetch_to_path_calls)

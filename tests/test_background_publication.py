@@ -35,12 +35,12 @@ from viper._offload import (
     PublicationJob,
     PublicationRetryError,
     PublicationSession,
+    completed_copies,
     current_session,
     load_job,
     load_operation,
     operation_lock,
     read_publication_copies,
-    read_publication_receipt,
     read_publication_status,
     retry_publication,
     save_job,
@@ -61,8 +61,10 @@ from viper.execution.errors import RunPromotionError
 from viper.huggingface import HuggingFaceProvider
 from viper.references import (
     LocalStageResultSnapshotRef,
+    ResolvedFileRef,
     RunResultRef,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from viper.serialization import document_digest
 from viper.storage import LocalArtifactStore
@@ -143,7 +145,7 @@ def test_admission_is_durable_without_foreground_cloud_work(
         session.admit(record.inventory, locations=record.locations)
         session.admit(record.inventory, locations=record.locations)
         operation = load_operation(session.operation_path)
-        assert not operation.closed
+        assert operation.status == "running"
         assert len(operation.jobs) == 1
         assert (tmp_path / "weights.bin").read_bytes() == b"weights"
         assert not (tmp_path / ".viper/store/objects").exists()
@@ -153,7 +155,7 @@ def test_admission_is_durable_without_foreground_cloud_work(
         with PayloadLocks(tmp_path).exclusive(reference) as acquired:
             assert not acquired
         assert read_publication_status(session.operation_path).status == "pending"
-    assert load_operation(session.operation_path).closed
+    assert load_operation(session.operation_path).status != "running"
 
 
 def test_nested_scopes_retain_readers_until_the_outer_workflow_finishes(
@@ -168,7 +170,7 @@ def test_nested_scopes_retain_readers_until_the_outer_workflow_finishes(
         with session_scope(tmp_path) as inner:
             assert inner is outer is current_session()
             inner.hold(reference)
-        assert not load_operation(outer.operation_path).closed
+        assert load_operation(outer.operation_path).status == "running"
         with PayloadLocks(tmp_path).exclusive(reference) as acquired:
             assert not acquired
     assert current_session() is None
@@ -179,7 +181,7 @@ def test_nested_scopes_retain_readers_until_the_outer_workflow_finishes(
 def test_snapshot_copies_complete_while_the_workflow_remains_open(
     tmp_path: Path, target: PublicationTarget, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Publish data during the workflow and its final receipt after closure."""
+    """Publish individual proofs during the workflow and complete after closure."""
     provider = _cloud(tmp_path, target, monkeypatch)
     record = _snapshot(tmp_path, "weights.bin", b"weights")
     with session_scope(tmp_path, targets=(target,)) as session:
@@ -194,16 +196,25 @@ def test_snapshot_copies_complete_while_the_workflow_remains_open(
         assert read_publication_status(session.operation_path).status == "pending"
         with pytest.raises(PublicationError, match="still open"):
             read_publication_status(session.operation_path, wait=True)
-        with pytest.raises(PublicationError, match="not completed"):
-            read_publication_receipt(session.operation_path)
+        key = (
+            f"snapshots/{document_digest(record.inventory.source)}/copies/"
+            f"{document_digest(copies[0])}.json"
+        )
+        assert provider.read_discovery(target.destination, key) == canonical_json_bytes(
+            copies[0]
+        )
+        with pytest.raises(PublicationError, match="still open"):
+            completed_copies(
+                session.operation_path, load_operation(session.operation_path)
+            )
     assert drain_once(tmp_path) is None
     assert read_publication_status(session.operation_path).status == "complete"
-    receipt = read_publication_receipt(session.operation_path)
-    assert receipt.science_succeeded is True
-    assert len(receipt.copies) == 1
-    assert len(load_operation(session.operation_path).final_receipts) == 1
-    assert len(provider.upload_calls) == 2
-    assert len(provider.fetch_to_path_calls) == 2
+    operation = load_operation(session.operation_path)
+    assert operation.status == "succeeded"
+    assert completed_copies(session.operation_path, operation) == copies
+    assert not session.operation_path.with_name("receipt.json").exists()
+    assert len(provider.upload_calls) == 1
+    assert len(provider.fetch_to_path_calls) == 1
     assert StorageRegistry(tmp_path).backings(record.inventory.source) == copies
     assert (tmp_path / "weights.bin").read_bytes() == b"weights"
 
@@ -334,14 +345,14 @@ def test_orphaned_workflows_publish_without_authorizing_cleanup(
     os.close(session._owner)
     drain_once(tmp_path)
     operation = load_operation(session.operation_path)
-    assert operation.closed
-    assert operation.science_succeeded is False
-    assert operation.publication_complete
+    assert operation.status != "running"
+    assert operation.status == "failed"
+    assert operation.published
     assert (tmp_path / "weights.bin").exists()
 
 
 def test_runtime_subclass_refs_are_saved_as_base_file_refs(tmp_path: Path) -> None:
-    """Keep run-kind tags out of a receipt field that accepts ordinary file refs."""
+    """Keep run-kind tags out of the ordinary reference collection."""
     record = _snapshot(tmp_path, "resolved.yaml", b"run")
     base = resolve_snapshot_file_ref(
         record.inventory.source, record.inventory.source_files[0]
@@ -351,9 +362,9 @@ def test_runtime_subclass_refs_are_saved_as_base_file_refs(tmp_path: Path) -> No
         session.hold(run)
         session.note_result(False)
     operation = load_operation(session.operation_path)
-    assert operation.science_succeeded is False
-    assert "kind" not in operation.used[0].model_dump()
-    assert operation.used[0] == base
+    assert operation.status == "failed"
+    assert "kind" not in operation.refs[0].model_dump()
+    assert operation.refs[0] == base
 
 
 def test_workflow_exception_survives_a_failed_close(
@@ -473,7 +484,7 @@ def test_detached_worker_finishes_after_the_producer_process_exits(
             pytest.fail((tmp_path / "child.log").read_text())
         time.sleep(0.1)
     assert read_publication_status(path).status == "complete"
-    assert read_publication_receipt(path).science_succeeded is False
+    assert load_operation(path).status == "failed"
     assert (tmp_path / "weights.bin").read_bytes() == b"durable checkpoint"
 
 
@@ -490,7 +501,7 @@ def test_local_only_work_does_not_start_an_upload_process(
         session.admit(record.inventory, locations=record.locations)
     assert not calls
     assert read_publication_status(session.operation_path).status == "complete"
-    assert read_publication_receipt(session.operation_path).targets == ()
+    assert load_operation(session.operation_path).targets == ()
 
 
 def test_reused_shared_bytes_are_portable_without_reuploading_them(
@@ -515,28 +526,44 @@ def test_reused_shared_bytes_are_portable_without_reuploading_them(
     with session_scope(tmp_path, targets=(other_target,)) as second:
         second.record_path(reference, tmp_path / "renamed.bin")
     drain_once(tmp_path)
-    receipt = read_publication_receipt(second.operation_path)
-    assert receipt.copies == (previous[0],)
-    assert receipt.inventories == (alias.inventory,)
+    source = document_digest(alias.inventory.source)
+    inventory_key = (
+        f"snapshots/{source}/inventories/{document_digest(alias.inventory)}.json"
+    )
+    assert provider.read_discovery(
+        other_target.destination, inventory_key
+    ) == canonical_json_bytes(alias.inventory)
+    keys = list(
+        provider.iter_discovery(other_target.destination, f"snapshots/{source}/files")
+    )
+    assert len(keys) == 1
+    raw = provider.read_discovery(other_target.destination, keys[0])
+    assert raw is not None
+    backing = ResolvedFileRef.model_validate_json(raw)
+    assert backing.sha256 == reference.sha256
+    assert backing.stored_at.path == "original.bin"
+    assert previous[0].published == snapshot_for(backing.stored_at)
     assert not load_operation(second.operation_path).jobs
-    assert len(provider.upload_calls) == 3  # Data once, then two final receipts.
+    assert len(provider.upload_calls) == 1
     assert sum(call[-1] == "original.bin" for call in provider.upload_calls) == 1
     assert not any(call[-1] == "renamed.bin" for call in provider.upload_calls)
 
 
-def test_receipt_reader_rejects_bytes_changed_after_cloud_verification(
+def test_completed_copy_proof_rejects_tampering(
     tmp_path: Path, target: PublicationTarget, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Validate the local receipt against its final immutable cloud proofs."""
+    """Validate completed jobs against independently saved registry proof."""
     _cloud(tmp_path, target, monkeypatch)
     record = _snapshot(tmp_path, "weights.bin", b"weights")
     with session_scope(tmp_path, targets=(target,)) as session:
         session.admit(record.inventory, locations=record.locations)
     drain_once(tmp_path)
-    receipt_path = session.operation_path.with_name("receipt.json")
-    receipt_path.write_bytes(receipt_path.read_bytes() + b" ")
-    with pytest.raises(PublicationError, match="different receipt bytes"):
-        read_publication_receipt(session.operation_path)
+    operation = load_operation(session.operation_path)
+    job_path = session.operation_path.parent / "jobs" / f"{operation.jobs[0]}.json"
+    job = load_job(job_path)
+    save_job(job_path, job.model_copy(update={"copies": ()}))
+    with pytest.raises(PublicationError, match="missing a target"):
+        completed_copies(session.operation_path, operation)
 
 
 def test_reading_an_existing_cloud_file_carries_its_individual_backing(
@@ -556,12 +583,16 @@ def test_reading_an_existing_cloud_file_carries_its_individual_backing(
     assert not load_operation(session.operation_path).jobs
     assert not StorageRegistry(tmp_path).backings(snapshot)
     drain_once(tmp_path)
-    receipt = read_publication_receipt(session.operation_path)
-    assert receipt.copies == ()
-    assert receipt.file_copies == (reference,)
-    assert len(provider.upload_calls) == 3  # Original bundle, then the final receipt.
+    key = (
+        f"snapshots/{document_digest(snapshot)}/files/{reference.sha256}/"
+        f"{document_digest(reference)}.json"
+    )
+    assert provider.read_discovery(target.destination, key) == canonical_json_bytes(
+        reference
+    )
+    assert len(provider.upload_calls) == 2
     assert sum(call[-1] == "weights.bin" for call in provider.upload_calls) == 1
-    assert len(provider.fetch_to_path_calls) == 2  # One read, one final proof.
+    assert len(provider.fetch_to_path_calls) == 1
 
 
 def test_worker_restores_remote_snapshot_members_and_keeps_their_cleanup_selection(
@@ -594,7 +625,7 @@ def test_worker_restores_remote_snapshot_members_and_keeps_their_cleanup_selecti
         assert len(persisted.locations) == 1  # Worker downloaded the unread weights.
     closed = load_operation(session.operation_path)
     assert len(closed.locations) == 2  # Closing merges worker and foreground copies.
-    assert len(closed.used) == 2
+    assert len(closed.refs) == 2
     drain_once(tmp_path)
     assert read_publication_status(session.operation_path).status == "complete"
     copies = read_publication_copies(session.operation_path, snapshot)
@@ -729,7 +760,53 @@ def test_completed_observations_and_an_active_worker_do_not_spawn_waiters(
         assert not calls
 
 
-def test_third_final_receipt_attempt_stays_pending_until_the_transfer_finishes(
+def test_discovery_retries_preserve_verified_payloads(
+    tmp_path: Path, target: PublicationTarget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retry interrupted discovery without transferring the sealed payload again."""
+    provider = _cloud(tmp_path, target, monkeypatch)
+    (tmp_path / "viper.toml").write_text("[storage]\noffload = false\n")
+    run_path = (
+        "experiments/probe/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
+    )
+    record = _snapshot(tmp_path, run_path, b"terminal")
+    ref = RunResultRef.model_validate(
+        resolve_snapshot_file_ref(
+            record.inventory.source, record.inventory.source_files[0]
+        ).model_dump()
+    )
+    write = provider.write_discovery
+    interrupted = {"copy": False, "terminal": False}
+
+    def fail_once(destination, path, raw):
+        """Fail once at each of the two publication boundaries."""
+        category = "terminal" if path.startswith("paths/") else "copy"
+        if not interrupted[category]:
+            interrupted[category] = True
+            raise ConnectionError("lost discovery response")
+        write(destination, path, raw)
+
+    monkeypatch.setattr(provider, "write_discovery", fail_once)
+    monkeypatch.setattr(_offload_worker, "_retry_delay", lambda *args: 0)
+    with session_scope(tmp_path, targets=(target,)) as session:
+        session.admit(record.inventory, locations=record.locations)
+        session.record_terminal(ref)
+    path = session.operation_path
+    drain_once(tmp_path)
+    assert read_publication_status(path).status == "pending"
+    assert len(provider.upload_calls) == 1
+    drain_once(tmp_path)
+    assert read_publication_status(path).status == "pending"
+    assert len(provider.upload_calls) == 1
+    assert not list(provider.iter_discovery(target.destination, "paths"))
+    drain_once(tmp_path)
+    assert read_publication_status(path).status == "complete"
+    assert len(provider.upload_calls) == 1
+    key = f"paths/{run_path}/{document_digest(ref)}.json"
+    assert provider.read_discovery(target.destination, key) == canonical_json_bytes(ref)
+
+
+def test_third_discovery_attempt_stays_pending_until_registration_finishes(
     tmp_path: Path, target: PublicationTarget, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Avoid declaring failure while the final permitted upload is succeeding."""
@@ -741,19 +818,17 @@ def test_third_final_receipt_attempt_stays_pending_until_the_transfer_finishes(
         operation = load_operation(session.operation_path)
         save_operation(
             session.operation_path,
-            operation.model_copy(update={"final_attempts": 2}),
+            operation.model_copy(update={"attempts": 2}),
         )
-    publish = _offload_worker._publish_snapshot
+    register = _offload_worker.register_discovery
     observed: list[str] = []
 
     def inspect(*args: Any, **kwargs: Any) -> Any:
-        """Observe status from inside the actual final receipt transfer."""
-        inventory = args[2]
-        if inventory.source_files[0].path.endswith("/receipt.json"):
-            observed.append(read_publication_status(session.operation_path).status)
-        return publish(*args, **kwargs)
+        """Observe status during the final metadata registration."""
+        observed.append(read_publication_status(session.operation_path).status)
+        return register(*args, **kwargs)
 
-    monkeypatch.setattr(_offload_worker, "_publish_snapshot", inspect)
+    monkeypatch.setattr(_offload_worker, "register_discovery", inspect)
     drain_once(tmp_path)
     assert observed == ["pending"]
     assert read_publication_status(session.operation_path).status == "complete"

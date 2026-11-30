@@ -94,9 +94,9 @@ def promote_run_to_cloud(
     That form accepts several roots, checks required_files, and returns references
     in host order and then source-root order. Original publications and workspace
     settings remain unchanged. supporting_roots includes separately recorded source
-    builds, benchmarks and files. Portable receipts, progress and verification
-    records are saved under .viper/promotion. Import the receipt before retrieving
-    unchanged original dependencies on a new machine.
+    builds, benchmarks and files. Progress and verification records are saved
+    under .viper/promotion. Discovery records preserve original dependencies
+    at the cloud destination.
     """
     root = repository_root.resolve(strict=True)
     if policy is None:

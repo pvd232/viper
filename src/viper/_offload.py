@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import fcntl
-import hashlib
 import os
 import re
 import sys
@@ -27,20 +26,17 @@ from ._cloud import (
     canonical_json_bytes,
     validate_snapshot_copy,
 )
-from ._schema import SHA256, ProtocolModel, RelPath
+from ._schema import SHA256, AbsolutePath, ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
-from .cloud import PublicationReceipt, PublicationTarget, ViperCloud
+from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationPolicy
 from .references import (
     FileIdentity,
-    GcsFileRef,
-    GitFileRef,
     GitSource,
-    HuggingFaceFileRef,
+    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     RunResultRef,
-    SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
     snapshot_for,
@@ -90,30 +86,22 @@ Location = _Location
 class Operation(ProtocolModel):
     """Persist one workflow's collection boundary and publication outcome."""
 
-    operation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    repository_root: Path
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    root: AbsolutePath
     store: RelPath
     targets: tuple[PublicationTarget, ...]
-    closed: bool = False
-    science_succeeded: bool = True
-    used: tuple[ResolvedFileRef, ...] = ()
+    status: Literal["running", "succeeded", "failed"] = "running"
+    refs: tuple[ResolvedFileRef, ...] = ()
     locations: tuple[Location, ...] = ()
     jobs: tuple[SHA256, ...] = ()
-    publication_complete: bool = False
-    final_receipts: tuple[SnapshotCopy, ...] = ()
-    final_attempts: int = 0
-    final_ready_at: float = 0.0
+    terminals: dict[RelPath, RunResultRef | ResolvedBenchmarkResultRef] = Field(
+        default_factory=dict
+    )
+    published: bool = False
+    cleaned: bool = False
+    attempts: int = 0
+    ready_at: float = 0.0
     error: str | None = None
-    cleanup_complete: bool = False
-
-    def matches_receipt(self, receipt: PublicationReceipt) -> bool:
-        """Check the receipt's binding to this observed operation."""
-        return (
-            receipt.operation_id == self.operation_id
-            and receipt.targets == self.targets
-            and receipt.science_succeeded == self.science_succeeded
-            and receipt.used == self.used
-        )
 
 
 class PublicationJob(ProtocolModel):
@@ -173,9 +161,10 @@ def publication_member_path(
 def _check_operation(path: Path, operation: Operation) -> None:
     """Require exact operation coordinates and unique enrolled job keys."""
     if (
-        operation.repository_root != _operation_root(path)
-        or operation.operation_id != path.parent.name
+        operation.root != _operation_root(path)
+        or operation.id != path.parent.name
         or len(operation.jobs) != len(set(operation.jobs))
+        or any(path != ref.stored_at.path for path, ref in operation.terminals.items())
     ):
         raise PublicationError("publication record has inconsistent coordinates")
 
@@ -244,7 +233,7 @@ def save_job(path: Path, job: PublicationJob) -> None:
 
 def source_pin(operation: Operation, key: str) -> str:
     """Name this operation's durable obligation to keep the upload source."""
-    return f"{operation.operation_id}/{key}"
+    return f"{operation.id}/{key}"
 
 
 def start_publication_worker(root: Path) -> None:
@@ -300,10 +289,10 @@ class PublicationSession:
         self.root = root.resolve(strict=True)
         self.store = store
         self.targets = targets
-        self.operation_id = uuid4().hex
+        self.id = uuid4().hex
         self.operation_path = resolve_path(
             self.root,
-            f".viper/publications/{self.operation_id}/operation.json",
+            f".viper/publications/{self.id}/operation.json",
             operation="write",
         )
         ensure_directory_synchronized(self.operation_path.parent)
@@ -319,7 +308,8 @@ class PublicationSession:
         self._started = False
         self.before_close: Callable[[], None] | None = None
         self._readers: dict[tuple[Path, str], WorkflowReaders] = {}
-        self._used: dict[str, ResolvedFileRef] = {}
+        self._refs: dict[str, ResolvedFileRef] = {}
+        self._terminals: dict[RelPath, RunResultRef | ResolvedBenchmarkResultRef] = {}
         self._locations: dict[str, Location] = {}
         self.enrolled_runs: dict[
             tuple[RunResultRef, VerificationPolicy], tuple[StageResultSnapshotRef, ...]
@@ -329,8 +319,8 @@ class PublicationSession:
                 self.operation_path,
                 canonical_json_bytes(
                     Operation(
-                        operation_id=self.operation_id,
-                        repository_root=self.root,
+                        id=self.id,
+                        root=self.root,
                         store=store,
                         targets=targets,
                     )
@@ -361,7 +351,7 @@ class PublicationSession:
                     bytes=reference.bytes,
                     stored_at=reference.stored_at,
                 )
-                self._used[document_digest(base)] = base
+                self._refs[document_digest(base)] = base
 
     def _remember(self, reference: ResolvedFileRef, location: LocalSource) -> None:
         """Remember only the observed copy used by this workflow."""
@@ -441,20 +431,28 @@ class PublicationSession:
             ):
                 self._remember(reference, location)
 
+    def record_terminal(
+        self, reference: RunResultRef | ResolvedBenchmarkResultRef
+    ) -> None:
+        """Select the authoritative terminal reference for this workflow."""
+        with self._mutex:
+            self.hold(reference)
+            self._terminals[reference.stored_at.path] = reference
+
     def note_result(self, succeeded: bool) -> None:
         """Keep a returned scientific failure from becoming cleanup success."""
         with self._mutex:
             self._successful = self._successful and succeeded
 
-    def used_files(self) -> tuple[ResolvedFileRef, ...]:
+    def refs(self) -> tuple[ResolvedFileRef, ...]:
         """Include files found by background recovery as well as foreground reads."""
         with self._mutex:
-            used = {
+            refs = {
                 document_digest(ref): ref
-                for ref in load_operation(self.operation_path).used
+                for ref in load_operation(self.operation_path).refs
             }
-            used.update(self._used)
-            return tuple(used[key] for key in sorted(used))
+            refs.update(self._refs)
+            return tuple(refs[key] for key in sorted(refs))
 
     def close(self, succeeded: bool = True) -> None:
         """Close collection, release readers, and leave cloud work queued."""
@@ -469,11 +467,11 @@ class PublicationSession:
                 self._closed = True
                 with operation_lock(self.operation_path):
                     operation = load_operation(self.operation_path)
-                    used = {
+                    refs = {
                         document_digest(reference): reference
-                        for reference in operation.used
+                        for reference in operation.refs
                     }
-                    used.update(self._used)
+                    refs.update(self._refs)
                     locations = {
                         document_digest(selection): selection
                         for selection in operation.locations
@@ -481,24 +479,16 @@ class PublicationSession:
                     locations.update(self._locations)
                     operation = operation.model_copy(
                         update={
-                            "closed": True,
-                            "science_succeeded": self._successful,
-                            "used": tuple(used[key] for key in sorted(used)),
+                            "status": "succeeded" if self._successful else "failed",
+                            "refs": tuple(refs[key] for key in sorted(refs)),
+                            "terminals": self._terminals,
                             "locations": tuple(
                                 locations[key] for key in sorted(locations)
                             ),
                         }
                     )
                     if not self.targets:
-                        write_synchronized(
-                            publication_member_path(
-                                self.operation_path, "receipt.json", write=True
-                            ),
-                            canonical_json_bytes(build_receipt(operation, ())),
-                        )
-                        operation = operation.model_copy(
-                            update={"publication_complete": True}
-                        )
+                        operation = operation.model_copy(update={"published": True})
                     save_operation(self.operation_path, operation)
             finally:
                 self._closed = True
@@ -575,22 +565,18 @@ def _status(
     path: Path, operation: Operation, jobs: tuple[PublicationJob, ...]
 ) -> PublicationStatus:
     """Summarize the observed operation and job states once."""
-    if operation.publication_complete and any(job.status != "complete" for job in jobs):
+    if operation.published and any(job.status != "complete" for job in jobs):
         raise PublicationError("completed publication contains unfinished jobs")
     errors = [job.error for job in jobs if job.status == "failed"]
-    if operation.final_attempts >= 3:
+    if operation.attempts >= 3:
         errors.append(operation.error)
     return PublicationStatus(
         operation_path=path,
-        status="complete"
-        if operation.publication_complete
-        else "failed"
-        if errors
-        else "pending",
+        status="complete" if operation.published else "failed" if errors else "pending",
         completed=sum(job.status == "complete" for job in jobs),
         total=len(jobs),
         error=None
-        if operation.publication_complete
+        if operation.published
         else next((error for error in errors if error), None),
     )
 
@@ -598,7 +584,7 @@ def _status(
 def _wake_if_idle(operation: Operation) -> None:
     """Observation starts a stopped drainer or uses the running drainer."""
     path = resolve_path(
-        operation.repository_root,
+        operation.root,
         ".viper/publications/.worker.lock",
         operation="write",
     )
@@ -610,7 +596,7 @@ def _wake_if_idle(operation: Operation) -> None:
             return
     finally:
         os.close(descriptor)
-    start_publication_worker(operation.repository_root)
+    start_publication_worker(operation.root)
 
 
 def read_publication_status(
@@ -625,7 +611,7 @@ def read_publication_status(
     next_probe = 0.0
     while True:
         operation = load_operation(path)
-        if wait and not operation.closed:
+        if wait and operation.status == "running":
             raise PublicationError("workflow is still open; observe a snapshot instead")
         result = _status(path, operation, _jobs(path, operation))
         if not wait or result.status != "pending":
@@ -682,94 +668,6 @@ def copy_matches_target(copy: SnapshotCopy, target: PublicationTarget) -> bool:
     )
 
 
-def build_receipt(
-    operation: Operation, copies: tuple[SnapshotCopy, ...]
-) -> PublicationReceipt:
-    """Reuse existing verified backing and preserve used inventories."""
-    registry = StorageRegistry(operation.repository_root, operation.store)
-    available = {document_digest(copy): copy for copy in copies}
-    inventories = {
-        document_digest(copy.source): SnapshotInventory(
-            source=copy.source, source_files=copy.source_files
-        )
-        for copy in copies
-    }
-    members = {
-        key: set(inventory.source_files) for key, inventory in inventories.items()
-    }
-    covered = {
-        (file.sha256, file.bytes) for copy in copies for file in copy.source_files
-    }
-    file_copies: dict[str, ResolvedFileRef] = {}
-    for reference in operation.used:
-        source = snapshot_for(reference.stored_at)
-        member = reference.snapshot_member()
-        key = document_digest(source)
-        if key not in inventories:
-            record = registry.snapshot(source)
-            if record is not None:
-                inventories[key] = record.inventory
-                members[key] = set(record.inventory.source_files)
-            elif not isinstance(
-                reference.stored_at, (GitFileRef, GcsFileRef, HuggingFaceFileRef)
-            ):
-                raise PublicationError("used snapshot inventory is unavailable")
-        if key in members and member not in members[key]:
-            raise PublicationError(
-                "used reference differs from its immutable inventory"
-            )
-        identity = (reference.sha256, reference.bytes)
-        if identity in covered:
-            continue
-        backing = registry.backings(source, identity=reference)
-        if backing:
-            copy = backing[0]
-            available[document_digest(copy)] = copy
-            covered.update((file.sha256, file.bytes) for file in copy.source_files)
-        else:
-            backing_files = registry.file_backings(reference)
-            if backing_files:
-                file_copy = backing_files[0]
-                file_copies[document_digest(file_copy)] = file_copy
-                covered.add(identity)
-    represented = {document_digest(copy.source) for copy in available.values()}
-    return PublicationReceipt(
-        operation_id=operation.operation_id,
-        targets=operation.targets,
-        science_succeeded=operation.science_succeeded,
-        used=operation.used,
-        copies=tuple(available[key] for key in sorted(available)),
-        inventories=tuple(
-            inventories[key] for key in sorted(inventories) if key not in represented
-        ),
-        file_copies=tuple(file_copies[key] for key in sorted(file_copies)),
-    )
-
-
-def _validate_receipt_members(receipt: PublicationReceipt) -> None:
-    """Check original inventory membership for every portable file reference."""
-    inventories = {
-        document_digest(inventory.source): set(inventory.source_files)
-        for inventory in receipt.inventories
-    }
-    inventories.update(
-        (document_digest(copy.source), set(copy.source_files))
-        for copy in receipt.copies
-    )
-    for reference in receipt.used:
-        source = snapshot_for(reference.stored_at)
-        member = reference.snapshot_member()
-        inventory = inventories.get(document_digest(source))
-        if inventory is None:
-            if isinstance(
-                reference.stored_at, (GitFileRef, GcsFileRef, HuggingFaceFileRef)
-            ):
-                continue
-            raise PublicationError("receipt is missing a used snapshot inventory")
-        if member not in inventory:
-            raise PublicationError("receipt is missing a used snapshot member")
-
-
 def _verify_copy_targets(
     copies: tuple[SnapshotCopy, ...],
     targets: tuple[PublicationTarget, ...],
@@ -788,45 +686,26 @@ def _verify_copy_targets(
         raise PublicationError(f"{subject} publication is missing a target")
 
 
-def read_publication_receipt(path: Path) -> PublicationReceipt:
-    """Validate the immutable local receipt and every final cloud proof."""
-    path = path.absolute()
-    operation = load_operation(path)
-    if not operation.publication_complete:
-        raise PublicationError("publication has not completed")
-    raw = publication_member_path(path, "receipt.json").read_bytes()
-    receipt = PublicationReceipt.model_validate(parse_yaml_bytes(raw))
-    if not operation.matches_receipt(receipt):
-        raise PublicationError("receipt differs from the closed operation")
-    _validate_receipt_members(receipt)
-    recorded = {document_digest(copy) for copy in receipt.copies}
-    for key in operation.jobs:
-        job = load_job(path.parent / "jobs" / f"{key}.json")
-        if (
-            job.status != "complete"
-            or len(job.copies) != len(operation.targets)
-            or any(
+def completed_copies(path: Path, operation: Operation) -> tuple[SnapshotCopy, ...]:
+    """Validate all admitted jobs against the durable registry and destinations."""
+    if operation.status == "running":
+        raise PublicationError("workflow is still open")
+    registry = StorageRegistry(operation.root, operation.store)
+    copies = []
+    for job in _jobs(path, operation):
+        if job.status != "complete":
+            raise PublicationError("publication is incomplete")
+        _verify_copy_targets(job.copies, operation.targets, "snapshot")
+        registered = registry.backings(job.inventory.source)
+        for copy in job.copies:
+            if (
                 copy.source != job.inventory.source
                 or copy.source_files != job.inventory.source_files
-                for copy in job.copies
-            )
-        ):
-            raise PublicationError("receipt publication is incomplete")
-        if any(document_digest(copy) not in recorded for copy in job.copies):
-            raise PublicationError("receipt is missing a completed publication")
-        _verify_copy_targets(job.copies, operation.targets, "snapshot")
-    member = SnapshotFileRef(
-        path=path.with_name("receipt.json")
-        .relative_to(operation.repository_root)
-        .as_posix(),
-        bytes=len(raw),
-        sha256=hashlib.sha256(raw).hexdigest(),
-    )
-    for copy in operation.final_receipts:
-        if copy.source_files != (member,) or copy.expected.files != (member,):
-            raise PublicationError("final proof contains different receipt bytes")
-    _verify_copy_targets(operation.final_receipts, operation.targets, "final receipt")
-    return receipt
+                or copy not in registered
+            ):
+                raise PublicationError("completed copy differs from its verified proof")
+        copies.extend(job.copies)
+    return tuple(copies)
 
 
 def retry_publication(path: Path) -> PublicationStatus:
@@ -852,11 +731,11 @@ def retry_publication(path: Path) -> PublicationStatus:
                 )
                 save_job(path.parent / "jobs" / f"{key}.json", job)
             updated.append(job)
-        if operation.final_attempts >= 3:
+        if operation.attempts >= 3:
             operation = operation.model_copy(
-                update={"final_attempts": 0, "final_ready_at": 0.0, "error": None}
+                update={"attempts": 0, "ready_at": 0.0, "error": None}
             )
             save_operation(path, operation)
         result = _status(path, operation, tuple(updated))
-    start_publication_worker(operation.repository_root)
+    start_publication_worker(operation.root)
     return result

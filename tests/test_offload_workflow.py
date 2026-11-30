@@ -124,9 +124,9 @@ def test_native_freeze_admits_plan_without_constructing_cloud_client(
         assert isinstance(frozen.reference.stored_at, LocalFileRef)
         assert frozen.publication_path == owner.operation_path
         assert current_session() is owner
-        assert not load_operation(owner.operation_path).closed
+        assert load_operation(owner.operation_path).status == "running"
         assert publication_status(owner.operation_path).status == "pending"
-    assert load_operation(owner.operation_path).closed
+    assert load_operation(owner.operation_path).status != "running"
     assert publication_status(owner.operation_path).status == "pending"
     forbidden.assert_not_called()
 
@@ -150,9 +150,9 @@ def test_child_completion_does_not_close_parent_workflow(
         first = execution.run(Path("first.yaml"), repository_root=tmp_path)
         second = execution.run(Path("second.yaml"), repository_root=tmp_path)
         assert first.publication_path == second.publication_path == owner.operation_path
-        assert not load_operation(owner.operation_path).closed
+        assert load_operation(owner.operation_path).status == "running"
     assert observed == [owner.operation_path, owner.operation_path]
-    assert load_operation(owner.operation_path).closed
+    assert load_operation(owner.operation_path).status != "running"
 
 
 def test_failed_batch_does_not_authorize_cleanup(
@@ -177,8 +177,8 @@ def test_failed_batch_does_not_authorize_cleanup(
         result = batch.run_many(tmp_path, (Path("failed.yaml"),), _session=owner)
         assert result.runs[0].status == "failed"
         assert result.publication_path == owner.operation_path
-        assert not load_operation(owner.operation_path).closed
-    assert not load_operation(owner.operation_path).science_succeeded
+        assert load_operation(owner.operation_path).status == "running"
+    assert load_operation(owner.operation_path).status == "failed"
 
 
 def test_queued_input_is_held_before_its_consumer_starts(
@@ -241,7 +241,7 @@ def test_queued_input_is_held_before_its_consumer_starts(
             _session=owner,
         )
         assert all(entry.status == "succeeded" for entry in result.runs)
-        assert not load_operation(owner.operation_path).closed
+        assert load_operation(owner.operation_path).status == "running"
 
 
 def test_post_stage_metrics_receive_exact_immutable_dependencies(

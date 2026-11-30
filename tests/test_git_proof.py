@@ -134,12 +134,12 @@ def test_explicit_owner_close_admits_sources_and_restores_current_workflow(
     try:
         with workflow(tmp_path, session=owner, targets=(target,)):
             owner.hold(proof.reference)
-        assert not load_operation(owner.operation_path).closed
+        assert load_operation(owner.operation_path).status == "running"
         with workflow(tmp_path, targets=()) as other:
             owner.close()
             assert current_session() is other
         operation = load_operation(owner.operation_path)
-        assert operation.closed and len(operation.jobs) == 1
+        assert operation.status != "running" and len(operation.jobs) == 1
         job = load_job(
             owner.operation_path.parent / "jobs" / f"{operation.jobs[0]}.json"
         )

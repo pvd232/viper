@@ -18,15 +18,13 @@ from .._cloud import (
     PublicationSource,
     SnapshotCopy,
     SnapshotInventory,
-    SnapshotSources,
-    canonical_json_bytes,
-    manifest_revision,
 )
+from .._discovery import register_copy, register_discovery
 from .._offload import (
     Location,
     Operation,
     PublicationJob,
-    build_receipt,
+    completed_copies,
     copy_matches_target,
     load_job,
     load_operation,
@@ -38,16 +36,14 @@ from .._offload import (
 )
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from .._storage_registry import StorageRegistry
-from ..cloud import PublicationReceipt, PublicationTarget, ViperCloud
+from ..cloud import PublicationTarget, ViperCloud
 from ..huggingface import HuggingFaceProvider
 from ..references import (
-    LocalStageResultSnapshotRef,
-    SnapshotFileRef,
     resolve_snapshot_file_ref,
 )
 from ..repository import resolve_path
 from ..retention import cleanup_operation
-from ..serialization import document_digest, parse_yaml_bytes, write_synchronized
+from ..serialization import document_digest
 from ..storage import LocalArtifactStore
 from ._promotion_journal import PublicationJournal, publish_captured_snapshot
 
@@ -75,8 +71,8 @@ def _recover(path: Path) -> Operation:
     """Close orphaned collection conservatively and recover interrupted admissions."""
     with operation_lock(path):
         operation = load_operation(path)
-        registry = StorageRegistry(operation.repository_root, operation.store)
-        alive = not operation.closed and _owner_alive(path)
+        registry = StorageRegistry(operation.root, operation.store)
+        alive = operation.status == "running" and _owner_alive(path)
         if alive:
             return operation
         keys = set(operation.jobs)
@@ -92,8 +88,8 @@ def _recover(path: Path) -> Operation:
         updates: dict[str, object] = {}
         if keys != set(operation.jobs):
             updates["jobs"] = tuple(sorted(keys))
-        if not operation.closed:
-            updates.update(closed=True, science_succeeded=False)
+        if operation.status == "running":
+            updates.update(status="failed")
         if updates:
             operation = operation.model_copy(update=updates)
             save_operation(path, operation)
@@ -104,14 +100,14 @@ def _sources(
     path: Path, operation: Operation, inventory: SnapshotInventory
 ) -> dict[str, Path]:
     """Select unchanged registered originals or shared copies for this inventory."""
-    registry = StorageRegistry(operation.repository_root, operation.store)
+    registry = StorageRegistry(operation.root, operation.store)
     record = registry.snapshot(inventory.source)
     if record is None or record.inventory != inventory:
         raise ValueError("queued snapshot inventory is unavailable")
     result: dict[str, Path] = {}
     restored: list[Location] = []
     storage = LocalArtifactStore(
-        operation.repository_root,
+        operation.root,
         operation.store,
         targets=operation.targets,
         allow_foreign_local=False,
@@ -122,7 +118,7 @@ def _sources(
                 continue
             try:
                 candidate = resolve_path(
-                    operation.repository_root, location.path, operation="read"
+                    operation.root, location.path, operation="read"
                 )
                 status = candidate.lstat()
             except (OSError, ValueError):
@@ -140,7 +136,7 @@ def _sources(
             resolved = storage.resolve(reference)
             result[member.path] = resolved
             location = registry.binding(
-                reference, resolved.relative_to(operation.repository_root).as_posix()
+                reference, resolved.relative_to(operation.root).as_posix()
             )
             if location is not None:
                 restored.append(Location(reference=reference, location=location))
@@ -148,7 +144,7 @@ def _sources(
         with operation_lock(path):
             current = load_operation(path)
             references = {
-                document_digest(reference): reference for reference in current.used
+                document_digest(reference): reference for reference in current.refs
             }
             for item in restored:
                 references[document_digest(item.reference)] = item.reference
@@ -156,7 +152,7 @@ def _sources(
                 path,
                 current.model_copy(
                     update={
-                        "used": tuple(references[key] for key in sorted(references)),
+                        "refs": tuple(references[key] for key in sorted(references)),
                         "locations": (*current.locations, *restored),
                     }
                 ),
@@ -176,7 +172,7 @@ def _publish_snapshot(
     proof_path = publication_member_path(
         path, f"proofs/{key}/{target_key}.json", write=True
     )
-    registry = StorageRegistry(operation.repository_root, operation.store)
+    registry = StorageRegistry(operation.root, operation.store)
     if proof_path.exists():
         copy = SnapshotCopy.model_validate_json(proof_path.read_bytes())
         if (
@@ -186,7 +182,7 @@ def _publish_snapshot(
         ):
             raise ValueError("saved publication proof differs from its request")
         registry.register_backing(
-            copy, proof_path.relative_to(operation.repository_root).as_posix()
+            copy, proof_path.relative_to(operation.root).as_posix()
         )
         return copy
     for copy in registry.backings(inventory.source):
@@ -194,19 +190,15 @@ def _publish_snapshot(
             copy, target
         ):
             registry.persist_backing(
-                copy, proof_path.relative_to(operation.repository_root).as_posix()
+                copy, proof_path.relative_to(operation.root).as_posix()
             )
             return copy
-    cloud = ViperCloud.for_target(operation.repository_root, target)
+    cloud = ViperCloud.for_target(operation.root, target)
     if isinstance(cloud.provider, HuggingFaceProvider):
         cloud.provider.stream_files = True
         cloud.provider.wait_for_rate_limit = False
-    request_hash = hashlib.sha256(
-        f"{operation.operation_id}/{target_key}".encode()
-    ).hexdigest()
-    with WorkflowReaders(
-        PayloadLocks(operation.repository_root, operation.store)
-    ) as readers:
+    request_hash = hashlib.sha256(f"{operation.id}/{target_key}".encode()).hexdigest()
+    with WorkflowReaders(PayloadLocks(operation.root, operation.store)) as readers:
         for member in inventory.source_files:
             readers.hold(member)
         sources: dict[str, PublicationSource] = dict(
@@ -219,9 +211,7 @@ def _publish_snapshot(
             target.destination,
         ) as journal:
             copy = publish_captured_snapshot(journal, inventory, sources)
-    registry.persist_backing(
-        copy, proof_path.relative_to(operation.repository_root).as_posix()
-    )
+    registry.persist_backing(copy, proof_path.relative_to(operation.root).as_posix())
     return copy
 
 
@@ -246,10 +236,13 @@ def _publish_job(path: Path, operation: Operation, key: str) -> None:
         job = job.model_copy(update={"attempts": job.attempts + 1})
         save_job(job_path, job)
     try:
-        copies = tuple(
-            _publish_snapshot(path, operation, job.inventory, target)
-            for target in operation.targets
-        )
+        verified = []
+        for target in operation.targets:
+            copy = _publish_snapshot(path, operation, job.inventory, target)
+            cloud = ViperCloud.for_target(operation.root, target)
+            register_copy(cloud, target.destination, copy)
+            verified.append(copy)
+        copies = tuple(verified)
     except Exception as error:
         traceback.print_exc()
         with operation_lock(path):
@@ -271,85 +264,42 @@ def _publish_job(path: Path, operation: Operation, key: str) -> None:
                 update={"status": "complete", "copies": copies, "error": None}
             ),
         )
-    StorageRegistry(operation.repository_root, operation.store).unpin_source(
+    StorageRegistry(operation.root, operation.store).unpin_source(
         source_pin(operation, key)
     )
 
 
-def _receipt_inventory(
-    path: Path, operation: Operation, copies: tuple[SnapshotCopy, ...]
-) -> SnapshotInventory:
-    """Save the closed operation's portable receipt as one immutable snapshot."""
-    receipt_path = publication_member_path(path, "receipt.json", write=True)
-    if receipt_path.exists():
-        raw = receipt_path.read_bytes()
-        receipt = PublicationReceipt.model_validate(parse_yaml_bytes(raw))
-        if not operation.matches_receipt(receipt) or not {
-            document_digest(copy) for copy in copies
-        }.issubset(document_digest(copy) for copy in receipt.copies):
-            raise ValueError("saved receipt differs from the closed publication")
-    else:
-        raw = canonical_json_bytes(build_receipt(operation, copies))
-        write_synchronized(receipt_path, raw)
-    relative = receipt_path.relative_to(operation.repository_root).as_posix()
-    member = SnapshotFileRef(
-        path=relative, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
-    )
-    inventory = SnapshotInventory(
-        source=LocalStageResultSnapshotRef(
-            workspace=operation.repository_root,
-            store=operation.store,
-            commit=manifest_revision((member,)),
-        ),
-        source_files=(member,),
-    )
-    status = receipt_path.stat()
-    StorageRegistry(operation.repository_root, operation.store).register_snapshot(
-        SnapshotSources(
-            inventory=inventory,
-            locations={
-                relative: (
-                    LocalSource(
-                        path=relative,
-                        observed_stat=LocalSource.observation(status),
-                        custody="external",
-                    ),
-                )
-            },
-        )
-    )
-    return inventory
-
-
-def _finalize(
-    path: Path, operation: Operation, copies: tuple[SnapshotCopy, ...]
-) -> Operation:
-    """Publish final receipts only after collection and every data job finish."""
+def _finalize(path: Path, operation: Operation) -> Operation:
+    """Register result paths after required copies and dependencies are available."""
     if (
-        operation.publication_complete
-        or operation.final_attempts >= _ATTEMPTS
-        or operation.final_ready_at > time.time()
+        operation.published
+        or operation.attempts >= _ATTEMPTS
+        or operation.ready_at > time.time()
     ):
         return operation
     operation = load_operation(path)
     try:
-        inventory = _receipt_inventory(path, operation, copies)
-        final = tuple(
-            _publish_snapshot(path, operation, inventory, target)
-            for target in operation.targets
-        )
-        updates = {
-            "publication_complete": True,
-            "final_receipts": final,
-            "error": None,
-        }
+        copies = completed_copies(path, operation)
+        registry = StorageRegistry(operation.root, operation.store)
+        for target in operation.targets:
+            cloud = ViperCloud.for_target(operation.root, target)
+            register_discovery(
+                cloud,
+                target.destination,
+                registry,
+                operation.refs,
+                (copy for copy in copies if copy_matches_target(copy, target)),
+                operation.terminals.values(),
+                copies_registered=True,
+            )
+        updates = {"published": True, "error": None}
     except Exception as error:
         traceback.print_exc()
-        failures = operation.final_attempts + 1
+        failures = operation.attempts + 1
         updates = {
             "error": f"{type(error).__name__}: {error}",
-            "final_attempts": failures,
-            "final_ready_at": time.time() + _retry_delay(error, failures),
+            "attempts": failures,
+            "ready_at": time.time() + _retry_delay(error, failures),
         }
     with operation_lock(path):
         operation = load_operation(path).model_copy(update=updates)
@@ -361,28 +311,25 @@ def _cleanup_published(
     path: Path, operation: Operation, seen: set[tuple[str, int, int]]
 ) -> float | None:
     """Retry reader holds; reconsider saved denials after policy or binding changes."""
-    if operation.cleanup_complete or not operation.science_succeeded:
+    if operation.cleaned or operation.status != "succeeded":
         return
-    registry_path = StorageRegistry(operation.repository_root, operation.store).path
-    marker = resolve_path(operation.repository_root, "viper.toml", operation="read")
+    registry_path = StorageRegistry(operation.root, operation.store).path
+    marker = resolve_path(operation.root, "viper.toml", operation="read")
     state = (
-        operation.operation_id,
+        operation.id,
         registry_path.stat().st_mtime_ns if registry_path.exists() else 0,
         marker.stat().st_mtime_ns,
     )
     if state in seen:
         return
-    receipt = PublicationReceipt.model_validate_json(
-        publication_member_path(path, "receipt.json").read_bytes()
-    )
-    complete = cleanup_operation(operation.repository_root, operation, receipt.copies)
+    complete = cleanup_operation(operation.root, operation)
     if complete is None:
         return time.time() + 1
     if not complete:
         seen.add(state)
         return None
     with operation_lock(path):
-        current = load_operation(path).model_copy(update={"cleanup_complete": True})
+        current = load_operation(path).model_copy(update={"cleaned": True})
         save_operation(path, current)
     return None
 
@@ -411,14 +358,14 @@ def drain_once(
             continue
         try:
             operation = load_operation(path)
-            if operation.publication_complete:
+            if operation.published:
                 cleanup_candidates.append((path, operation))
                 continue
             operation = _recover(path)
             registry = StorageRegistry(root, operation.store)
             jobs = []
             for key in operation.jobs:
-                memo_key = (operation.operation_id, key)
+                memo_key = (operation.id, key)
                 job_path = path.parent / "jobs" / f"{key}.json"
                 if memo_key in completed:
                     publication_member_path(path, f"jobs/{key}.json")
@@ -434,20 +381,21 @@ def drain_once(
                         if job.status == "complete":
                             completed[memo_key] = job
                 jobs.append(job)
-            if operation.closed and all(job.status == "complete" for job in jobs):
-                copies = tuple(copy for job in jobs for copy in job.copies)
-                operation = _finalize(path, operation, copies)
-                if operation.publication_complete:
+            if operation.status != "running" and all(
+                job.status == "complete" for job in jobs
+            ):
+                operation = _finalize(path, operation)
+                if operation.published:
                     cleanup_candidates.append((path, operation))
             deadlines = [job.ready_at for job in jobs if job.status == "pending"]
-            if not operation.closed:
+            if operation.status == "running":
                 deadlines.append(time.time() + 1)
             elif (
-                not operation.publication_complete
-                and operation.final_attempts < _ATTEMPTS
+                not operation.published
+                and operation.attempts < _ATTEMPTS
                 and all(job.status == "complete" for job in jobs)
             ):
-                deadlines.append(operation.final_ready_at)
+                deadlines.append(operation.ready_at)
             if deadlines:
                 due = max(time.time() + 0.1, min(deadlines))
                 next_wake = due if next_wake is None else min(due, next_wake)

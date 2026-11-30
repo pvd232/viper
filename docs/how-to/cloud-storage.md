@@ -224,7 +224,7 @@ Use `trusted_source_repositories` for additional approved source repositories.
 | --- | --- | --- |
 | Training finishes writing an output | VIPER registers the completed original in place. | The durable worker can begin uploading while later computation continues. |
 | Inference, evaluation or diagnostics still use it | Readers use the available local bytes. | Upload and verification continue independently. |
-| The whole driver succeeds | Current readers and keep preferences still protect required bytes. | Collection closes; required objects and final receipts must verify. |
+| The whole driver succeeds | Current readers and keep preferences still protect required bytes. | Collection closes; required copies and discovery records must be available. |
 | Offload becomes eligible | The worker may delete the exact managed local copy. Inventory and references remain. | Verified backing supplies future restoration. |
 | A later workflow requests an absent payload | The resolver downloads, verifies and installs it in the store before returning a path. | The existing published artifact is reused. |
 
@@ -244,7 +244,7 @@ the preference before resolving every member and returns only after local availa
 One keep subscriber preserves shared bytes. Reads add temporary reader holds.
 
 Automatic cleanup runs in the same worker after successful whole-driver completion,
-closed publication collection, verified required copies and final receipts. It also
+closed publication collection, verified required copies and completed discovery registration. It also
 requires current offload permission, completed readers and an unchanged owned file.
 Busy or retained files remain local. Cleanup requires an exact owned file binding.
 Inventory, reference and recovery metadata survive removal.
@@ -281,69 +281,17 @@ Full-run verification may check unused payloads independently of stage access.
 
 ### Restore on another machine
 
-The catalog and storage registry are workspace-local. To carry a completed
-cloud-backed run to another machine, export its original reference and
-portable publication receipt. Run this program in the training workspace,
-using the two actual paths printed by `train_cloud.py`.
+The catalog and storage registry are workspace-local. Cloud publication writes
+individual snapshot copies, original inventories, verified file references and
+Git membership locators in the configured workspace's discovery namespace.
+Canonical run and benchmark paths point to their original immutable references.
+The publication worker registers these records before reporting completion.
 
-```python
-from pathlib import Path
-
-from viper import execution
-from viper.repository import resolve_root
-from viper.storage import publication_receipt
-
-root = resolve_root()
-run_path = Path(input("Run YAML path: ").strip())
-operation_path = Path(input("Publication operation path: ").strip())
-run_ref = execution.resolve_run_reference(root, run_path)
-receipt = publication_receipt(operation_path)
-
-handoff = root / "cloud-handoff"
-handoff.mkdir(exist_ok=True)
-(handoff / "run-reference.json").write_text(run_ref.model_dump_json())
-(handoff / "publication.json").write_text(receipt.model_dump_json())
-print(handoff)
-```
-
-Copy the printed `cloud-handoff` directory to the receiving workspace.
-Use the matching source checkout and an authenticated environment with access
-to the published copies. From that workspace, run:
-
-```python
-import json
-from pathlib import Path
-
-from viper.artifacts import artifact
-from viper.cloud import PublicationReceipt
-from viper.references import RunResultRef
-from viper.repository import resolve_root
-from viper.storage import import_publication_receipt
-
-root = resolve_root()
-handoff = Path(input("Copied handoff directory: ").strip())
-receipt = PublicationReceipt.model_validate_json(
-    (handoff / "publication.json").read_text()
-)
-run_ref = RunResultRef.model_validate_json(
-    (handoff / "run-reference.json").read_text()
-)
-import_publication_receipt(root, receipt)
-
-with artifact(run_ref, repository_root=root).open() as stream:
-    weight = json.load(stream)["weight"]
-    predictions = [weight * x for x in [4.0, 5.0, 6.0]]
-print(predictions)
-```
-
-The importer verifies newly supplied remote copies and registers their original
-inventories and backing proofs. It can download entire supplied snapshots.
-Reimporting known proofs reuses their verified records; later file access
-restores evicted payloads on demand. The import preserves original references.
-
-For selected snapshot proofs, use `import_publication_copies()`. Whole-workflow
-completion requires a final receipt. Imported run records can be indexed using
-[the catalog refresh workflow](catalog-knowledge-mcp.md#build-the-local-catalog).
+The current resolver can import selected complete snapshot proofs with
+`storage.import_publication_copies(root, copies)`. Each supplied copy is
+verified against its cloud revision before registration. The next discovery
+integration adds automatic retrieval of original references and their evidence
+from these records.
 
 Applications requiring an attached GCP identity can pass explicit `PublicationTarget`
 records to the outer `workflow`. `google_project_id` and `gcp_service_account` select
@@ -432,10 +380,8 @@ with artifact(promoted, repository_root=root).open() as stream:
 
 Replace the owner and workspace names with your own. The returned reference
 locates an exact cloud copy of the original run record, retaining its SHA-256
-and size. Promotion copies the existing evidence. Keep the matching
-`receipt.json` and `receipt.ref.json` from
-`.viper/promotion/<operation-digest>/`. Use the portable receipt to register
-original inventory and pinned Git membership in another workspace.
+and size. Promotion preserves the existing evidence and publishes individual discovery
+records for the original inventory and pinned Git membership.
 
 ## Explicit cleanup of older cloud-backed runs
 
@@ -489,13 +435,12 @@ under that pool's control. Source file paths and shared caches remain intact.
 Progress is saved under `.viper/promotion/<request-digest>/`. Repeating the exact
 request checks saved publication intents and reuses completed destination
 commits. An uncertain upload stays recorded until its outcome can be verified.
-Each host has its own journal, `receipt.json`, cloud `receipt.ref.json`, and
-`verified.json`. `result.json` records the completed additional publications and
-their cloud receipt references. The receipt restores original snapshot identities
-and pinned Git membership, and every copied file must retain its exact bytes.
+Each host has its own journal and `verified.json`. `result.json` records the
+completed additional publications. The cloud discovery namespace contains
+individual original snapshot identities, copy proofs and Git membership locators.
+Every copied file retains its exact bytes.
 A temporary isolated import verifies the complete selected graph, including
-supporting benchmark results, before reporting success. Keep both the returned
-cloud run references and the receipt references.
+supporting benchmark results, before reporting success. Keep the returned cloud run references.
 
 The three-argument call retains its single-reference result and workspace-selected
 destination. The additional-host path is opt-in.

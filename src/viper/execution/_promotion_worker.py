@@ -82,7 +82,7 @@ def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:
                 ) as journal,
             ):
                 journal.space = space
-                receipt, published, receipt_reference = publish_exact_graph(
+                _, published, files_checked = publish_exact_graph(
                     request.inventory,
                     fetcher=fetcher,
                     journal=journal,
@@ -100,7 +100,7 @@ def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:
                     "destination_roots": [
                         ref.model_dump(mode="json") for ref in published
                     ],
-                    "files_checked": len(receipt.used),
+                    "files_checked": files_checked,
                     "required_files_checked": len(request.inventory.required_files),
                     "operation_sha256": operation,
                     "inventory_sha256": document_digest(request.inventory),
@@ -111,7 +111,6 @@ def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:
                         {"source": item.model_dump(mode="json")}
                         for item in request.inventory.supporting_roots
                     ],
-                    "publication_receipt": receipt_reference.model_dump(mode="json"),
                     "peak_staging_bytes": space.peak_bytes,
                     "peak_cache_bytes": space.peak_cache_bytes,
                     "connection_limit": request.limits.connections,

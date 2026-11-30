@@ -20,7 +20,8 @@ from ._offload import (
     Location,
     Operation,
     PublicationError,
-    read_publication_receipt,
+    completed_copies,
+    load_operation,
     start_publication_worker,
 )
 from ._schema import ProtocolModel, RelPath
@@ -71,46 +72,32 @@ class RunFileEviction(ProtocolModel):
     )
 
 
-def _completed(
-    root: Path, operation: Operation, copies: tuple[SnapshotCopy, ...]
-) -> bool:
-    """Require successful closure and reuse the shared final-receipt checks."""
-    if not (
-        operation.closed
-        and operation.science_succeeded
-        and operation.publication_complete
-    ):
+def _completed(root: Path, operation: Operation) -> bool:
+    """Require successful execution and every admitted verified publication."""
+    if operation.status != "succeeded" or not operation.published:
         return False
     if not operation.targets:
         return True
-    if len(operation.final_receipts) != len(operation.targets):
-        return False
     try:
         path = resolve_path(
             root,
-            f".viper/publications/{operation.operation_id}/operation.json",
+            f".viper/publications/{operation.id}/operation.json",
             operation="read",
         )
-        receipt = read_publication_receipt(path)
+        current = load_operation(path)
+        if current != operation:
+            raise PublicationError("operation differs from its saved state")
+        completed_copies(path, current)
     except (OSError, PathError):
         return False
     except PublicationError as error:
-        raise RunFileEvictionError("final publication receipt is invalid") from error
-    if not operation.matches_receipt(receipt):
-        raise RunFileEvictionError("final receipt differs from the closed operation")
-    if sorted(document_digest(copy) for copy in receipt.copies) != sorted(
-        document_digest(copy) for copy in copies
-    ):
-        raise RunFileEvictionError(
-            "final receipt contains different publication proofs"
-        )
+        raise RunFileEvictionError("publication proof is invalid") from error
     return True
 
 
 def _backed(
     storage: LocalArtifactStore,
     reference: ResolvedFileRef,
-    copies: tuple[SnapshotCopy, ...],
 ) -> bool:
     """Find verified cloud bytes with the requested size and hash."""
     source = snapshot_for(reference.stored_at)
@@ -121,11 +108,7 @@ def _backed(
             record is not None and member not in record.inventory.source_files
         ):
             raise RunFileEvictionError("cleanup reference differs from its snapshot")
-    available = (
-        *copies,
-        *storage.registry.backings(source, identity=reference),
-    )
-    for copy in available:
+    for copy in storage.registry.backings(source, identity=reference):
         if copy.published is not None and any(
             file.sha256 == reference.sha256 and file.bytes == reference.bytes
             for file in copy.expected.files
@@ -234,7 +217,6 @@ def _cleanup(
     storage: LocalArtifactStore,
     used: tuple[ResolvedFileRef, ...],
     locations: tuple[Location, ...],
-    copies: tuple[SnapshotCopy, ...],
     *,
     operation: Operation | None = None,
     default_offload: bool | None = None,
@@ -255,9 +237,7 @@ def _cleanup(
                 for reference, location in selected
             ):
                 return False, ()
-    if operation is not None and not _completed(
-        storage.repository_root, operation, copies
-    ):
+    if operation is not None and not _completed(storage.repository_root, operation):
         return False, ()
     if any(reference not in used for reference, _ in selected):
         raise RunFileEvictionError("cleanup location belongs to an unused reference")
@@ -276,7 +256,7 @@ def _cleanup(
             if complete is not None:
                 complete = False
             continue
-        if not _backed(storage, reference, copies):
+        if not _backed(storage, reference):
             if complete is not None:
                 complete = False
             continue
@@ -298,21 +278,19 @@ def _cleanup(
 def cleanup_operation(
     root: Path,
     operation: Operation,
-    receipt_copies: tuple[SnapshotCopy, ...],
 ) -> bool | None:
     """Remove eligible copies, returning None when a transient hold requires retry."""
     return _cleanup(
         LocalArtifactStore(root, operation.store),
-        operation.used,
+        operation.refs,
         operation.locations,
-        receipt_copies,
         operation=operation,
     )[0]
 
 
 def _ensure_backing(storage: LocalArtifactStore, reference: ResolvedFileRef) -> None:
     """Reuse saved proof or verify an existing cloud snapshot for manual cleanup."""
-    if _backed(storage, reference, ()):
+    if _backed(storage, reference):
         return
     source = snapshot_for(reference.stored_at)
     if isinstance(source, GitSource) or source.kind == "local":
@@ -456,7 +434,7 @@ def evict_cloud_backed_run_files(
         raise RunFileEvictionError("run workspace still has an active owner") from error
     try:
         _, removed = _cleanup(
-            storage, tuple(used), tuple(locations), (), default_offload=True
+            storage, tuple(used), tuple(locations), default_offload=True
         )
     finally:
         lock.release()
