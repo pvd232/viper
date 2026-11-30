@@ -30,7 +30,7 @@ def _node(node_id: str, *, kind: str = "function") -> dict[str, object]:
 @pytest.fixture
 def impact_files(tmp_path: Path) -> tuple[Path, Path, Path]:
     """Write one source graph and its declaration-observer manifest."""
-    target = "src/viper/storage.py:LocalArtifactStore"
+    target = "src/viper/storage.py:ArtifactStore"
     caller = "src/viper/authoring.py:_freeze_input"
     test = "tests/test_storage.py:test_store_identity"
     source_root = tmp_path / "source"
@@ -66,7 +66,7 @@ def impact_files(tmp_path: Path) -> tuple[Path, Path, Path]:
 "src/viper/storage.py" = "domain_storage"
 
 [[declarations]]
-id = "src/viper/storage.py:LocalArtifactStore"
+id = "src/viper/storage.py:ArtifactStore"
 fallback_domain = "domain_storage"
 tests = ["tests/test_storage.py::test_direct"]
 
@@ -89,7 +89,7 @@ def test_selects_target_observers_and_one_hop_test_declarations(
         graph_path=graph,
         source_root=source_root,
         observer_path=observers,
-        declarations=("src/viper/storage.py:LocalArtifactStore",),
+        declarations=("src/viper/storage.py:ArtifactStore",),
     )
 
     assert result["mode"] == "nodeids"
@@ -101,9 +101,9 @@ def test_selects_target_observers_and_one_hop_test_declarations(
     assert result["pytest_args"] == result["selected_tests"]
     assert result["target_ast_bindings"] == [
         {
-            "node_id": "src/viper/storage.py:LocalArtifactStore",
+            "node_id": "src/viper/storage.py:ArtifactStore",
             "path": "src/viper/storage.py",
-            "symbol": "LocalArtifactStore",
+            "symbol": "ArtifactStore",
             "line": 7,
             "byte_column": 4,
         }
@@ -122,7 +122,7 @@ def test_unmapped_neighbor_widens_to_the_target_domain(
         graph_path=graph,
         source_root=source_root,
         observer_path=observers,
-        declarations=("src/viper/storage.py:LocalArtifactStore",),
+        declarations=("src/viper/storage.py:ArtifactStore",),
     )
 
     assert result["mode"] == "domain"
@@ -156,7 +156,7 @@ def test_unmapped_neighbor_uses_its_graph_linked_observing_test(
         graph_path=graph,
         source_root=source_root,
         observer_path=observers,
-        declarations=("src/viper/storage.py:LocalArtifactStore",),
+        declarations=("src/viper/storage.py:ArtifactStore",),
     )
 
     assert result["mode"] == "nodeids"
@@ -173,12 +173,12 @@ def test_import_binding_does_not_widen_a_changed_declaration(
     """Ignore the local import name when callers already target its declaration."""
     graph, observers, source_root = impact_files
     payload = json.loads(graph.read_text(encoding="utf-8"))
-    imported_name = "src/viper/authoring.py:LocalArtifactStore"
+    imported_name = "src/viper/authoring.py:ArtifactStore"
     payload["nodes"].append(_node(imported_name, kind="import"))
     payload["edges"].append(
         {
             "source": imported_name,
-            "target": "src/viper/storage.py:LocalArtifactStore",
+            "target": "src/viper/storage.py:ArtifactStore",
             "kind": "imports",
         }
     )
@@ -188,7 +188,7 @@ def test_import_binding_does_not_widen_a_changed_declaration(
         graph_path=graph,
         source_root=source_root,
         observer_path=observers,
-        declarations=("src/viper/storage.py:LocalArtifactStore",),
+        declarations=("src/viper/storage.py:ArtifactStore",),
     )
 
     assert result["mode"] == "nodeids"
@@ -255,7 +255,7 @@ def test_rejects_an_edge_without_both_ast_nodes(
             graph_path=graph,
             source_root=source_root,
             observer_path=observers,
-            declarations=("src/viper/storage.py:LocalArtifactStore",),
+            declarations=("src/viper/storage.py:ArtifactStore",),
         )
 
 
@@ -271,7 +271,7 @@ def test_rejects_a_graph_for_different_source_bytes(
             graph_path=graph,
             source_root=source_root,
             observer_path=observers,
-            declarations=("src/viper/storage.py:LocalArtifactStore",),
+            declarations=("src/viper/storage.py:ArtifactStore",),
         )
 
 

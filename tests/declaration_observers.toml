@@ -282,7 +282,7 @@ tests = [
 ]
 
 [[declarations]]
-id = "src/viper/storage.py:LocalArtifactStore"
+id = "src/viper/storage.py:ArtifactStore"
 fallback_domain = "domain_storage"
 tests = [
   "tests/test_storage.py::test_local_stores_persist_distinct_workspace_identities",
@@ -317,12 +317,12 @@ fallback_domain = "domain_storage"
 tests = ["tests/test_storage.py::test_store_uses_selected_project_root"]
 
 [[declarations]]
-id = "src/viper/storage.py:LocalArtifactStore.resolved_files"
+id = "src/viper/storage.py:ArtifactStore.resolved_files"
 fallback_domain = "domain_storage"
 tests = ["tests/test_storage.py::test_storage_resolved_files_share_one_revision"]
 
 [[declarations]]
-id = "src/viper/storage.py:LocalArtifactStore.snapshot"
+id = "src/viper/storage.py:ArtifactStore.snapshot"
 fallback_domain = "domain_storage"
 tests = ["tests/test_storage.py::test_local_snapshot_reuse_remaps_source_files"]
 

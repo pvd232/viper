@@ -79,8 +79,8 @@ def _require_git_work_tree(root: Path) -> None:
         raise RootError(f"viper.toml must be a Git work-tree root: {root}")
 
 
-def resolve_root(root: Path | None = None) -> Path:
-    """Return a workspace root with a valid marker at its Git work-tree boundary."""
+def resolve_root(root: Path | None = None, *, require_git: bool = True) -> Path:
+    """Validate a workspace marker; require a Git root for execution by default."""
     resolved = find_root(root if root is not None else Path.cwd())
     marker = resolved / "viper.toml"
     try:
@@ -89,7 +89,8 @@ def resolve_root(root: Path | None = None) -> Path:
     except (OSError, tomllib.TOMLDecodeError, ValidationError) as error:
         raise RootError(f"invalid workspace marker: {marker}") from error
 
-    _require_git_work_tree(resolved)
+    if require_git:
+        _require_git_work_tree(resolved)
     return resolved
 
 

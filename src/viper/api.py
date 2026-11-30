@@ -146,7 +146,7 @@ from .stages import (
     verify_stage_implementation_bytes,
 )
 from .storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     LocalStoreError,
     PublicationStatus,
 )
@@ -988,7 +988,7 @@ def _local_fetcher(
     repository = next(
         (row.split()[1] for row in remotes if row.startswith("origin\t")), ""
     )
-    return RunFetcher(repository_root, LocalArtifactStore(repository_root), repository)
+    return RunFetcher(repository_root, ArtifactStore(repository_root), repository)
 
 
 def validate_stage(request: ValidateStageRequest) -> ValidateStageSuccess:
@@ -1061,7 +1061,7 @@ def execute_stage(request: ExecuteStageRequest) -> ExecuteStageSuccess:
         run = RunPlan.model_validate(parse_yaml_bytes(raw))
         source = read_source(repository_root)
         with RunFetcher(
-            repository_root, LocalArtifactStore(repository_root), str(source.repository)
+            repository_root, ArtifactStore(repository_root), str(source.repository)
         ) as fetcher:
             plan = checked_plan_reference(
                 repository_root, path, run, raw, source, plan=None, fetcher=fetcher

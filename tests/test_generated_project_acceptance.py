@@ -78,7 +78,7 @@ from viper.stages import (
     StageImplementationRef,
     TrainApplication,
 )
-from viper.storage import LocalArtifactStore
+from viper.storage import ArtifactStore
 
 ACQUISITION_RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAC"
 CANDIDATE_RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAD"
@@ -212,7 +212,7 @@ def _freeze(
     )
     run_path = f"{run_root}/spec.yaml"
     files[run_path] = serialize_document(run)
-    LocalArtifactStore(root).publish(files)
+    ArtifactStore(root).publish(files)
     for relative_path, raw in files.items():
         target = root / relative_path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -483,7 +483,7 @@ def test_generated_project_uses_runner_owned_downloads(
     )
     assert acquisition_result.status == "succeeded"
 
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     resolved_run_raw = acquisition_result_path.read_bytes()
     resolved_run_file = store.resolved_files(
         {acquisition_result_path.relative_to(root).as_posix(): resolved_run_raw}

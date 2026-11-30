@@ -16,7 +16,7 @@ from .._source import RunFetcher
 from ..cloud import ViperCloud
 from ..serialization import document_digest, replace_synchronized
 from ..storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     RunPromotionPolicy,
     TransferLimits,
     ViperCloudDestination,
@@ -70,7 +70,7 @@ def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:
             with (
                 RunFetcher(
                     root,
-                    LocalArtifactStore(root),
+                    ArtifactStore(root),
                     "",
                     cache_root=space.cache / "source",
                 ) as fetcher,

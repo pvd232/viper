@@ -39,7 +39,7 @@ from viper.reuse import input_identity
 from viper.roles import DataRole
 from viper.runs import AttemptFailure
 from viper.stages import ComputationResult
-from viper.storage import LocalArtifactStore, import_publication_copies
+from viper.storage import ArtifactStore, import_publication_copies
 from viper.verification import executed_reuse_metric_evidence, verify_run_result
 
 
@@ -188,7 +188,7 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
     copy = copy.model_copy(update={"source": snapshot})
     _services(monkeypatch, cloud)
     import_publication_copies(tmp_path, (copy,))
-    local = LocalArtifactStore(tmp_path)
+    local = ArtifactStore(tmp_path)
     reader = _ImportedReader(local)
 
     class BackedDocuments(DocumentStore):

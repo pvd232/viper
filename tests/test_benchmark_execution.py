@@ -64,7 +64,7 @@ from viper.references import (
 from viper.runs import ResolvedAttemptRef
 from viper.serialization import serialize_document
 from viper.stages import EvalApplication
-from viper.storage import LocalArtifactStore, snapshot_file
+from viper.storage import ArtifactStore, snapshot_file
 
 
 def _file(path: str) -> ResolvedFileRef:
@@ -281,7 +281,7 @@ def test_benchmark_reuses_verified_execution(
     def fetch(location):
         """Read newly published local records and immutable fixture records."""
         if isinstance(location, LocalFileRef):
-            return LocalArtifactStore(tmp_path).fetch(location)
+            return ArtifactStore(tmp_path).fetch(location)
         return store.fetch(location)
 
     monkeypatch.setattr(
@@ -529,7 +529,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     benchmark = terminal.with_name("benchmark.result.yaml")
     benchmark_raw = serialize_document(fixture)
     benchmark.write_bytes(benchmark_raw)
-    location = LocalArtifactStore(root).resolved_files(
+    location = ArtifactStore(root).resolved_files(
         {benchmark.relative_to(root).as_posix(): benchmark_raw}
     )[0]
     reference = ResolvedBenchmarkResultRef(
@@ -541,7 +541,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
         benchmark_paths=(benchmark,),
         trusted_source_repositories=POLICY.trusted_source_repositories,
     )
-    local = LocalArtifactStore(root)
+    local = ArtifactStore(root)
     member = snapshot_file(terminal.relative_to(root).as_posix(), raw)
     source = TypeAdapter(StageResultSnapshotRef).validate_python(
         original.stored_at.model_dump(exclude={"path"})
@@ -655,7 +655,7 @@ def test_catalog_refresh_requires_registered_terminal_original(
     publish = Mock(
         side_effect=AssertionError("refresh must not publish terminal evidence")
     )
-    monkeypatch.setattr(LocalArtifactStore, "resolved_files", publish)
+    monkeypatch.setattr(ArtifactStore, "resolved_files", publish)
     with pytest.raises(ViperError):
         catalog_refresh(
             CatalogRefreshRequest(

@@ -93,7 +93,7 @@ from viper.stages import (
     build,
     train,
 )
-from viper.storage import LocalArtifactStore
+from viper.storage import ArtifactStore
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 RUN_ROOT = f"experiments/e001_strand/runs/baseline/{RUN_ID}"
@@ -1000,7 +1000,7 @@ def test_freeze_publishes_one_immutable_plan(tmp_path: Path) -> None:
     _, draft = _compiled_plan(tmp_path)
 
     frozen = freeze_run_plan(tmp_path, draft)
-    run_raw = LocalArtifactStore(tmp_path).fetch(frozen.reference.stored_at)
+    run_raw = ArtifactStore(tmp_path).fetch(frozen.reference.stored_at)
 
     assert run_raw == (tmp_path / frozen.reference.stored_at.path).read_bytes()
     assert frozen.reference.sha256 == hashlib.sha256(run_raw).hexdigest()
@@ -1128,7 +1128,7 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
     loss = training.spec.metrics[0]
     dataset = RunArtifactDraft(
         run=RunResultRef.model_validate(
-            LocalArtifactStore(tmp_path)
+            ArtifactStore(tmp_path)
             .resolved_files({"runs/data/resolved.yaml": b"resolved run"})[0]
             .model_dump(mode="python")
         ),

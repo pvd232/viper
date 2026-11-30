@@ -35,7 +35,7 @@ from ..references import (
 )
 from ..runs import RunPlan, RunResult
 from ..serialization import parse_yaml_bytes
-from ..storage import LocalArtifactStore
+from ..storage import ArtifactStore
 from ..verification import verify_run_result
 from .errors import RunExportError
 from .results import (
@@ -331,7 +331,7 @@ def _source_repository(
     resolved_run: RunResult,
     *,
     repository_root: Path,
-    store: LocalArtifactStore,
+    store: ArtifactStore,
 ) -> str:
     """Read the run's source identity from its frozen plan."""
     if isinstance(resolved_run.spec.stored_at, GitFileRef):
@@ -372,7 +372,7 @@ def export_run(
         resolved_run = RunResult.model_validate(parse_yaml_bytes(terminal_raw))
     except (yaml.YAMLError, ValueError, TypeError) as exc:
         raise RunExportError("terminal run document is invalid") from exc
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     source_repository = _source_repository(
         resolved_run,
         repository_root=root,

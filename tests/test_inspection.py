@@ -78,7 +78,7 @@ from viper.serialization import (
     serialize_document,
 )
 from viper.stages import DownloadApplication
-from viper.storage import LocalArtifactStore
+from viper.storage import ArtifactStore
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 RUN_ROOT = f"experiments/inspection/runs/baseline/{RUN_ID}"
@@ -1005,7 +1005,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     )
 
     catalog = Catalog(tmp_path)
-    scoped_fetch = Mock(wraps=LocalArtifactStore(tmp_path).fetch)
+    scoped_fetch = Mock(wraps=ArtifactStore(tmp_path).fetch)
     catalog.refresh(knowledge_fetcher=scoped_fetch)
     assert scoped_fetch.call_count > 2
     before = catalog.path.read_bytes()

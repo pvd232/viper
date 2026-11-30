@@ -37,7 +37,6 @@ from tests.fixtures import (
     http_policy,
     http_request,
     hub_handler,
-    import_discovery_records,
     python_environment,
     reproducibility,
     resume_state,
@@ -203,7 +202,7 @@ from viper.stages import (
     load_stage_callable,
 )
 from viper.storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     LocalStorageDestination,
     LocalStoreError,
     RunPromotionPolicy,
@@ -431,7 +430,7 @@ def freeze_protocol_plan(
     run_path = f"{RUN_ROOT}/spec.yaml"
     run_raw = serialize_document(run)
     files[run_path] = run_raw
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     commit = store.publish(files)
     paths = tuple(root / path for path in files)
     for path, raw in zip(paths, files.values(), strict=True):
@@ -562,7 +561,7 @@ def test_local_fetcher_dispatches_hugging_face_inputs(
     )
     fetcher = RunFetcher(
         tmp_path,
-        LocalArtifactStore(tmp_path),
+        ArtifactStore(tmp_path),
         REPOSITORY,
     )
 
@@ -915,7 +914,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
         parse_yaml_bytes((root / RUN_ROOT / "resolved.yaml").read_bytes())
     )
     run_plan = RunPlan.model_validate(parse_yaml_bytes(frozen.files[-1].read_bytes()))
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     fetcher = RunFetcher(root, store, REPOSITORY)
     failed_attempts = tuple(
         read_attempt_reference(reference, run_plan, fetcher=fetcher)
@@ -1327,7 +1326,7 @@ def test_train_stage_captures_local_external_input(
     result = execute_run(frozen.files[-1], repository_root=root)
 
     assert result.status == result.record.status == "succeeded"
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     verified = verify_run_result(
         result.record,
         policy=VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY})),
@@ -1635,7 +1634,7 @@ def test_stage_does_not_materialize_unused_bound_input(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Bind both exact producer values, but restore only the opened value."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     snapshot = store.snapshot(
         {
             "artifacts/build/used.bin": b"used",
@@ -2417,13 +2416,13 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
         verify_run_result(
             failed.record,
             policy=policy,
-            fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+            fetcher=RunFetcher(root, ArtifactStore(root), REPOSITORY),
         )
         result = execute_retry(root, frozen.files[-1])
         verified = verify_run_result(
             result.record,
             policy=policy,
-            fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+            fetcher=RunFetcher(root, ArtifactStore(root), REPOSITORY),
         )
         resolved = verified.resolved_stages["train"]
         assert isinstance(resolved, ComputationResult)
@@ -2451,11 +2450,11 @@ def test_cloud_native_retry_replaces_the_verified_terminal_reference(
         execute_run(frozen.files[-1], repository_root=root)
     failed = failure.value.result
     assert failed is not None
-    failed_raw = LocalArtifactStore(root).read(failed.reference)
+    failed_raw = ArtifactStore(root).read(failed.reference)
     result = execute_retry(root, frozen.files[-1])
     assert result.reference != failed.reference
     assert isinstance(result.reference.stored_at, LocalFileRef)
-    assert LocalArtifactStore(root).read(failed.reference) == failed_raw
+    assert ArtifactStore(root).read(failed.reference) == failed_raw
     _drain_native_publication(
         monkeypatch,
         root,
@@ -2464,14 +2463,14 @@ def test_cloud_native_retry_replaces_the_verified_terminal_reference(
         failed.publication_path,
         result.publication_path,
     )
-    assert LocalArtifactStore(root).read(failed.reference) == failed_raw
+    assert ArtifactStore(root).read(failed.reference) == failed_raw
     assert not result.path.with_name("resolved.ref.yaml").exists()
     assert execution_module.resolve_run_reference(root, result.path) == result.reference
 
 
 def test_promotion_inventory_preserves_supporting_root_types(tmp_path: Path) -> None:
     """Keep plain files and typed provenance roots distinct across the worker."""
-    (reference,) = LocalArtifactStore(tmp_path).resolved_files({"data.bin": b"data"})
+    (reference,) = ArtifactStore(tmp_path).resolved_files({"data.bin": b"data"})
     run = RunResultRef.model_validate(reference.model_dump())
     benchmark = ResolvedBenchmarkResultRef.model_validate(reference.model_dump())
     inventory = PromotionInventory(
@@ -2490,7 +2489,7 @@ def test_promotion_document_reader_uses_fetcher(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Use the supplied reader and preserve the cause of a failed read."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     (reference,) = store.resolved_files({"run.yaml": b"status: succeeded\n"})
     fetcher = RunFetcher(tmp_path, store, REPOSITORY)
     error = OSError("source unavailable")
@@ -2512,7 +2511,7 @@ def test_graph_companion_requires_membership_and_checked_bytes(
     tmp_path: Path, missing: bool
 ) -> None:
     """Use the enumerated companion identity and reject missing or corrupted bytes."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     snapshot = store.snapshot({"spec.yaml": b"original"})
     with RunFetcher(tmp_path, store, REPOSITORY) as fetcher:
         reader = RunGraphReader(fetcher=fetcher, error_type=RunPromotionError)
@@ -2601,7 +2600,7 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
     root.rename(offline)
     try:
         import_publication_copies(fresh, copies)
-        with RunFetcher(fresh, LocalArtifactStore(fresh), REPOSITORY) as fetcher:
+        with RunFetcher(fresh, ArtifactStore(fresh), REPOSITORY) as fetcher:
             raw = fetcher.read(result.reference)
             assert raw == original_bytes
             restored = verify_run_result(
@@ -2648,7 +2647,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     local = verify_run_result(
         result.record,
         policy=VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY})),
-        fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+        fetcher=RunFetcher(root, ArtifactStore(root), REPOSITORY),
     )
     assert "prepare" in local.reuse
     (root / "viper.toml").write_text(
@@ -2670,7 +2669,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     verified = verify_run_result(
         record,
         policy=VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY})),
-        fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+        fetcher=RunFetcher(root, ArtifactStore(root), REPOSITORY),
     )
     old_key = local.reuse["prepare"].key
     new_key = verified.reuse["prepare"].key
@@ -2694,7 +2693,7 @@ def test_explicit_cloud_promotion_rejects_missing_source_bytes(
         execute_run(frozen.files[-1], repository_root=root)
     result = execute_retry(root, frozen.files[-1])
     assert isinstance(result.reference.stored_at, LocalFileRef)
-    LocalArtifactStore(root).path(result.reference.stored_at).unlink()
+    ArtifactStore(root).path(result.reference.stored_at).unlink()
     (root / "viper.toml").write_text(
         "[workspace]\nschema_version = 2\n"
         '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n',
@@ -2728,7 +2727,7 @@ def test_cloud_promotion_stages_verified_neighboring_store(
     root.mkdir()
     producer_root = tmp_path / "producer"
     producer_root.mkdir()
-    store = LocalArtifactStore(producer_root)
+    store = ArtifactStore(producer_root)
     payload = b"retained measurement"
     snapshot = store.snapshot({"artifacts/measurement.bin": payload})
     provider = InMemoryViperCloudProvider(root)
@@ -2759,7 +2758,7 @@ def test_cloud_promotion_stages_verified_neighboring_store(
     ) as journal:
         copy = _copy_snapshot(
             journal,
-            LocalArtifactStore(root),
+            ArtifactStore(root),
             SnapshotInventory(source=snapshot, source_files=members),
             {
                 member.path: store.path(
@@ -2788,7 +2787,7 @@ def test_cloud_promotion_stages_verified_neighboring_store(
     ) as journal:
         resumed = _copy_snapshot(
             journal,
-            LocalArtifactStore(root),
+            ArtifactStore(root),
             SnapshotInventory(source=snapshot, source_files=members),
             {
                 member.path: store.path(
@@ -2857,7 +2856,7 @@ def test_post_stage_metric_failure_preserves_successful_process_logs(
     assert journal[0].details["purpose"] == "run"
     assert journal[-1].details["phase"] == "post_stage_metrics"
     assert journal[-1].details["stage_id"] == "prepare"
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     stdout = next(
         item
         for item in result.latest_attempt.log_files
@@ -3002,7 +3001,7 @@ def test_retry_reuses_completed_stage_from_failed_attempt(tmp_path: Path) -> Non
             ),
         )
         result = execute_retry(root, frozen.files[-1])
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     verified = verify_run_result(
         result.record,
         policy=VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY})),
@@ -3035,7 +3034,7 @@ def test_retry_rejects_tampered_prior_attempt_evidence(tmp_path: Path) -> None:
     assert failed is not None
     snapshot = failed.latest_attempt.resolved_stages[0].snapshot
     assert isinstance(snapshot, LocalStageResultSnapshotRef)
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     member = next(
         file
         for file in store.snapshot_files(snapshot)
@@ -3058,7 +3057,7 @@ def test_retry_rejects_tampered_prior_attempt_evidence(tmp_path: Path) -> None:
             policy=VerificationPolicy(
                 trusted_source_repositories=frozenset({REPOSITORY})
             ),
-            fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+            fetcher=RunFetcher(root, ArtifactStore(root), REPOSITORY),
         )
 
 
@@ -3072,7 +3071,7 @@ def test_retry_setup_failure_releases_run_lock(tmp_path: Path) -> None:
     assert failed is not None
     stored_at = failed.record.attempts[-1].stored_at
     assert isinstance(stored_at, LocalFileRef)
-    stored_attempt = LocalArtifactStore(root).path(stored_at)
+    stored_attempt = ArtifactStore(root).path(stored_at)
     stored_attempt.write_bytes(stored_attempt.read_bytes() + b"\n")
 
     for _ in range(2):
@@ -3099,7 +3098,7 @@ def test_retry_reuses_completed_stage_across_repeated_failures(tmp_path: Path) -
     first_retry_result = first_retry.value.result
     assert first_retry_result is not None
 
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     failed_verified = verify_run_result(
         first_retry_result.record,
         policy=VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY})),
@@ -3143,7 +3142,7 @@ def test_retry_finds_completed_stage_before_empty_failed_retry(
             execute_retry(root, frozen.files[-1])
 
     result = execute_retry(root, frozen.files[-1])
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     verified = verify_run_result(
         result.record,
         policy=VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY})),
@@ -3181,7 +3180,7 @@ def test_workspace_config_helper_change_invalidates_reuse(
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     monkeypatch.syspath_prepend(str(root))
     policy = VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY}))
-    fetcher = RunFetcher(root, LocalArtifactStore(root), REPOSITORY)
+    fetcher = RunFetcher(root, ArtifactStore(root), REPOSITORY)
     applications = []
     keys = []
     for value in (2, 19):
@@ -3437,7 +3436,7 @@ def test_verified_reuse_skips_stage_process(
         plan=first_frozen.reference,
     )
     assert isinstance(first, RunExecutionResult)
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     fetcher = RunFetcher(root, store, REPOSITORY)
     policy = VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY}))
     first_verified = verify_run_result(
@@ -3558,7 +3557,7 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
     cloud = ViperCloud(root, GcsRepository(bucket=provider.bucket), provider=provider)
     record = completed.record
     assert len(record.attempts) == 2
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     first, attempt = record.attempts
     first_copy = cloud.resolved_files(
         ViperCloudDestination(owner="machina", workspace="models"),
@@ -3577,7 +3576,7 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
     changed = attempt.model_copy(update={"stored_at": hf_location})
     record = record.model_copy(update={"attempts": (first, changed)})
     raw = serialize_document(record)
-    (local,) = LocalArtifactStore(root).resolved_files({"selected/run.yaml": raw})
+    (local,) = ArtifactStore(root).resolved_files({"selected/run.yaml": raw})
     selected = RunResultRef(**local.model_dump(exclude={"kind"}))
     hf = Mock(spec=ViperCloud)
     hf.provider = None
@@ -3636,7 +3635,7 @@ def test_promotion_discovers_mixed_cloud_ancestors(
     monkeypatch.setattr(ViperCloud, "for_reference", source_client)
     monkeypatch.setattr(ViperCloud, "for_snapshot", source_client)
     destination = Mock(spec=ViperCloud)
-    fetcher = RunFetcher(tmp_path, LocalArtifactStore(tmp_path), REPOSITORY)
+    fetcher = RunFetcher(tmp_path, ArtifactStore(tmp_path), REPOSITORY)
     original = case.cloud.fetch
     reads = []
 
@@ -3658,7 +3657,7 @@ def test_promotion_discovers_mixed_cloud_ancestors(
             assert order.index(child) < order.index(parent)
     destination.publish.assert_not_called()
     assert len(reads) == len(set(reads))
-    (supporting,) = LocalArtifactStore(tmp_path).resolved_files(
+    (supporting,) = ArtifactStore(tmp_path).resolved_files(
         {"source-records/prior.json": b'{"source": "saved prior"}'}
     )
     required = inventory.model_copy(update={"required_files": {"prior": supporting}})
@@ -3740,7 +3739,7 @@ def test_republication_preserves_files_and_follows_new_references(
     with httpx.Client(transport=httpx.MockTransport(api.response)) as client:
         monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
         with (
-            RunFetcher(tmp_path, LocalArtifactStore(tmp_path), REPOSITORY) as fetcher,
+            RunFetcher(tmp_path, ArtifactStore(tmp_path), REPOSITORY) as fetcher,
             PublicationJournal(
                 tmp_path / "progress.json", "a" * 64, target, destination
             ) as journal,
@@ -3768,7 +3767,7 @@ def test_republication_preserves_files_and_follows_new_references(
         case.root.rename(offline)
         try:
             import_publication_copies(fresh, copies)
-            with RunFetcher(fresh, LocalArtifactStore(fresh), REPOSITORY) as fetcher:
+            with RunFetcher(fresh, ArtifactStore(fresh), REPOSITORY) as fetcher:
                 raw = fetcher.read(case.selected)
                 assert hashlib.sha256(raw).hexdigest() == published.sha256
                 verified = verify_run_result(
@@ -3822,7 +3821,7 @@ def test_republication_obeys_resource_limits(
     monkeypatch.setattr(ViperCloud, "for_reference", choose_cloud)
     monkeypatch.setattr(ViperCloud, "for_snapshot", choose_cloud)
     fetcher = RunFetcher(
-        tmp_path, LocalArtifactStore(tmp_path), REPOSITORY, cache_root=space.cache
+        tmp_path, ArtifactStore(tmp_path), REPOSITORY, cache_root=space.cache
     )
     destination = ViperCloudDestination(owner="machina", workspace="models")
     before = case.cloud.provider.uploads.copy()
@@ -3871,7 +3870,7 @@ def test_republication_rejects_changed_snapshot(
 ) -> None:
     """No changed metadata, relationship, defaults, or payload may pass as a copy."""
     root = tmp_path
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     document: dict[str, Any] = {
         "seed": 7,
         "spec": {"stored_at": {"kind": "git", "path": "source.py"}},
@@ -3920,9 +3919,7 @@ def test_republication_rejects_changed_snapshot(
             import_publication_copies(fresh, (copy,))
             for member in members:
                 assert (
-                    LocalArtifactStore(fresh).read(
-                        resolve_snapshot_file_ref(source, member)
-                    )
+                    ArtifactStore(fresh).read(resolve_snapshot_file_ref(source, member))
                     == originals[member.path]
                 )
         else:
@@ -3950,7 +3947,7 @@ def test_republication_rejects_changed_snapshot(
             fresh.mkdir()
             with pytest.raises(ValueError, match="cloud copy contains different files"):
                 import_publication_copies(fresh, (forged,))
-            assert LocalArtifactStore(fresh).registry.snapshot(source) is None
+            assert ArtifactStore(fresh).registry.snapshot(source) is None
 
 
 @pytest.mark.parametrize("change", ("none", "owner", "workspace", "revision", "files"))
@@ -3969,7 +3966,7 @@ def test_republication_reads_manifest_once(
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     monkeypatch.setattr(ViperCloud, "for_reference", lambda *args: cloud)
     monkeypatch.setattr(ViperCloud, "for_snapshot", lambda *args: cloud)
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     source = store.snapshot({"file.bin": b"x"})
     files = (
         SnapshotFileRef(
@@ -4027,7 +4024,7 @@ def test_copy_worker_preserves_failure_diagnostics(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     """Retain validation fields, chained storage errors, and silent worker exits."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     (reference,) = store.resolved_files({"run.yaml": b"status: succeeded\n"})
     source_path = store.path(reference.stored_at)
     source_path.unlink()
@@ -4116,12 +4113,12 @@ def test_copy_worker_resumes_and_restores_a_model(
     monkeypatch.setattr(TransferSpace, "configure_network", lambda self: None)
     client = httpx.Client(transport=httpx.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
-    original_raw = LocalArtifactStore(case.root).fetch(case.selected.stored_at)
-    (another,) = LocalArtifactStore(case.root).resolved_files(
+    original_raw = ArtifactStore(case.root).fetch(case.selected.stored_at)
+    (another,) = ArtifactStore(case.root).resolved_files(
         {"selected/another.yaml": original_raw}
     )
     roots = (case.selected, RunResultRef(**another.model_dump()))
-    (supporting,) = LocalArtifactStore(case.root).resolved_files(
+    (supporting,) = ArtifactStore(case.root).resolved_files(
         {"source-records/prior.json": b'{"source": "saved prior"}'}
     )
     request = CopyRequest(
@@ -4169,7 +4166,7 @@ def test_copy_worker_resumes_and_restores_a_model(
         mode="json"
     )
     assert publication["peak_staging_bytes"] <= request.limits.staging_bytes
-    assert LocalArtifactStore(case.root).fetch(case.selected.stored_at) == original_raw
+    assert ArtifactStore(case.root).fetch(case.selected.stored_at) == original_raw
     progress = case.root / ".viper/promotion" / result["operation_sha256"]
     journals = tuple(progress.glob("*/progress.json"))
     assert journals
@@ -4355,22 +4352,44 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     assert rejected.is_error
     assert rejected.structured_content["origin"] == "request"
     assert not (fresh / "restored-model.bin").exists()
-    with workflow(fresh, targets=(target,)):
-        import_discovery_records(fresh, provider, target.destination, targets=(target,))
-        store = LocalArtifactStore(fresh)
-        store.resolve(source_reference).unlink()
-        downloads = len(provider.fetch_to_path_calls)
-        uploads = len(provider.upload_calls)
-        restored = artifact_access.artifact_path(
-            fresh, produced.reference, frozen.run.estimator
-        )
-        assert restored.read_bytes() == b"features"
-        assert len(provider.fetch_to_path_calls) > downloads
-        assert len(provider.upload_calls) == uploads
-        restored_mcp = call_tool(fresh, "execute", "restore", request)
-        assert not restored_mcp.is_error, restored_mcp.structured_content
-        assert (fresh / "restored-model.bin").read_bytes() == b"features"
-        assert restored_mcp.structured_content["result"]["run"] == original_reference
+    (fresh / "viper.toml").write_text(
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://owner/models"\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+    )
+    assert not ArtifactStore(fresh).registry.path.exists()
+    uploads = len(provider.upload_calls)
+    relative = produced.reference.stored_at.path
+    assert (
+        execution_module.resolve_run_reference(fresh, Path(relative))
+        == produced.reference
+    )
+    for selected in (relative, produced.reference):
+        artifact = artifact_access.artifact(selected, repository_root=fresh)
+        assert isinstance(artifact, FileObject)
+        with artifact.open() as stream:
+            assert stream.read() == b"features"
+    store = ArtifactStore(fresh)
+    assert store.registry.git_file_proof(source_reference.stored_at) is not None
+    assert len(provider.upload_calls) == uploads
+    restored_mcp = call_tool(fresh, "execute", "restore", request)
+    assert not restored_mcp.is_error, restored_mcp.structured_content
+    assert (fresh / "restored-model.bin").read_bytes() == b"features"
+    assert restored_mcp.structured_content["result"]["run"] == original_reference
+    assert not (fresh / relative).exists()
+    # A second receiving workspace needs only configuration and explicit trust
+    # for any source code that verification might execute.
+    config_only = tmp_path / "config-only"
+    config_only.mkdir()
+    (config_only / "viper.toml").write_bytes((fresh / "viper.toml").read_bytes())
+    artifact = artifact_access.artifact(
+        relative,
+        repository_root=config_only,
+        trusted_source_repositories=frozenset({REPOSITORY}),
+    )
+    assert isinstance(artifact, FileObject)
+    with artifact.open() as stream:
+        assert stream.read() == b"features"
     forbidden.assert_not_called()
     assert not original.exists()
     assert produced.reference.model_dump(mode="json") == original_reference

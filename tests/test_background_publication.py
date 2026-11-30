@@ -67,7 +67,7 @@ from viper.references import (
     snapshot_for,
 )
 from viper.serialization import document_digest
-from viper.storage import LocalArtifactStore
+from viper.storage import ArtifactStore
 
 
 @pytest.fixture
@@ -439,7 +439,7 @@ def test_detached_worker_finishes_after_the_producer_process_exits(
         from viper._cloud import GcsRepository, ViperCloudDestination
         from viper._offload import PublicationSession, bind_session
         from viper.cloud import PublicationTarget
-        from viper.storage import LocalArtifactStore
+        from viper.storage import ArtifactStore
         root = Path(sys.argv[1])
         target = PublicationTarget(
             repository=GcsRepository(bucket="test-bucket"),
@@ -450,7 +450,7 @@ def test_detached_worker_finishes_after_the_producer_process_exits(
         original = root / "weights.bin"
         original.write_bytes(b"durable checkpoint")
         with bind_session(session):
-            LocalArtifactStore(root)._publish(
+            ArtifactStore(root)._publish(
                 {"weights.bin": original}, path_custody="output"
             )
         with (root / "child.log").open("ab") as log:
@@ -579,7 +579,7 @@ def test_reading_an_existing_cloud_file_carries_its_individual_backing(
         snapshot, next(file for file in files if file.path == "weights.bin")
     )
     with session_scope(tmp_path, targets=(target,)) as session:
-        LocalArtifactStore(tmp_path).resolve(reference, cloud=cloud)
+        ArtifactStore(tmp_path).resolve(reference, cloud=cloud)
     assert not load_operation(session.operation_path).jobs
     assert not StorageRegistry(tmp_path).backings(snapshot)
     drain_once(tmp_path)
@@ -607,7 +607,7 @@ def test_worker_restores_remote_snapshot_members_and_keeps_their_cleanup_selecti
     destination = target.model_copy(
         update={"destination": ViperCloudDestination(owner="machina", workspace="copy")}
     )
-    storage = LocalArtifactStore(tmp_path)
+    storage = ArtifactStore(tmp_path)
     inventory = SnapshotInventory(source=snapshot, source_files=files)
     storage.registry.register_snapshot(SnapshotSources(inventory=inventory))
     config = resolve_snapshot_file_ref(

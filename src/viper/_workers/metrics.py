@@ -27,7 +27,7 @@ from ..runtime import (
     observe_process_startup,
     observe_python_env,
 )
-from ..storage import LocalArtifactStore
+from ..storage import ArtifactStore
 from .objects import reference_object
 
 
@@ -82,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         fetcher = RunFetcher(
             root,
-            LocalArtifactStore(root, context.reader_store, targets=context.targets),
+            ArtifactStore(root, context.reader_store, targets=context.targets),
             str(context.run.source.repository),
         )
         inputs: dict[str, ArtifactObject] = {}

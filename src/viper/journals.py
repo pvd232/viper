@@ -33,7 +33,7 @@ from .references import ResolvedFileRef, RunResultRef
 from .repository import read_source, resolve_path, resolve_root
 from .runs import RunResult
 from .serialization import document_digest, parse_yaml_bytes
-from .storage import LocalArtifactStore, LocalStorageDestination, publish_resolved_files
+from .storage import ArtifactStore, LocalStorageDestination, publish_resolved_files
 from .verification import verify_run_result
 
 _LOGGER = logging.getLogger(__name__)
@@ -376,11 +376,11 @@ def publish_run_journal(
     if result.status != "succeeded":
         raise ValueError("journal publication requires a succeeded run")
     source = read_source(root)
-    fetcher = RunFetcher(root, LocalArtifactStore(root), str(source.repository))
+    fetcher = RunFetcher(root, ArtifactStore(root), str(source.repository))
     verified = verify_run_result(
         result, policy=VerificationPolicy(trusted_source_repositories), fetcher=fetcher
     )
-    reference = LocalArtifactStore(root).resolved_files(
+    reference = ArtifactStore(root).resolved_files(
         {path.relative_to(root).as_posix(): raw}
     )[0]
     run = RunResultRef(

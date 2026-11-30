@@ -18,7 +18,7 @@ from viper.journal import DurableJournal, JournalEntry
 from viper.references import GitFileRef, RunPlanRef
 from viper.reuse import input_identity
 from viper.roles import DataRole
-from viper.storage import LocalArtifactStore, LocalStorageDestination
+from viper.storage import ArtifactStore, LocalStorageDestination
 from viper.worker import (
     ExecutionPolicy,
     WorkerError,
@@ -313,7 +313,7 @@ def test_abandoned_allocation_rejects_changed_evidence(
             recorded_at=datetime.now(UTC),
             details={"purpose": "run", "plan": plan.model_dump(mode="json")},
         )
-        with RunFetcher(tmp_path, LocalArtifactStore(tmp_path), repository) as fetcher:
+        with RunFetcher(tmp_path, ArtifactStore(tmp_path), repository) as fetcher:
             abandoned = read_abandoned_attempts({1: workspace.root}, {}, fetcher)
         terminal = tmp_path / run_root / "attempts/1/resolved.yaml"
         if change == "journal":

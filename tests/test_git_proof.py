@@ -20,7 +20,7 @@ from viper._offload import PublicationSession, current_session, load_job, load_o
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError
 from viper.references import GitFileRef, ResolvedGitFileRef
-from viper.storage import LocalArtifactStore, workflow
+from viper.storage import ArtifactStore, workflow
 
 
 @pytest.fixture(params=("sha1", "sha256"))
@@ -118,7 +118,7 @@ def test_explicit_owner_close_admits_sources_and_restores_current_workflow(
     """Closing a borrowed owner later still queues sources under that owner."""
     proof, raw = git_file_proof
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     store.registry.register_git_file(proof, raw)
     store.cache_verified_bytes(proof.reference, raw)
     target = PublicationTarget(

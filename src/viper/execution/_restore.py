@@ -49,7 +49,7 @@ from ..serialization import (
     serialize_document,
 )
 from ..storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     LocalStoreError,
     content_revision,
     load_storage_settings,
@@ -98,7 +98,7 @@ def _verified_bytes(fetcher: StorageFetcher, reference: ResolvedFileRef) -> byte
 def _terminal_path(root: Path, path: Path) -> Path:
     """Select the original symlink-free terminal path."""
     candidate = path if path.is_absolute() else root / path
-    return resolve_path(root, candidate.relative_to(root).as_posix(), operation="read")
+    return resolve_path(root, candidate.relative_to(root).as_posix(), operation="write")
 
 
 def _terminal_reference(
@@ -152,6 +152,28 @@ def _terminal_reference(
     return reference
 
 
+def _terminal_bytes(
+    root: Path,
+    terminal: Path,
+    model: type[_TerminalReference],
+    reader: RunFetcher,
+) -> tuple[_TerminalReference, bytes]:
+    """Prefer a saved terminal and discover its original reference on absence."""
+    if terminal.is_file():
+        raw = terminal.read_bytes()
+        return _terminal_reference(root, terminal, raw, model, reader), raw
+    if terminal.exists():
+        raise RestoreError("terminal path must name a file")
+    relative = terminal.relative_to(root).as_posix()
+    try:
+        reference = reader.store.discover_terminal(relative, model)
+    except VerificationError as error:
+        raise RestoreError(str(error)) from error
+    if reference is None:
+        raise RestoreError("terminal result is unavailable")
+    return reference, _verified_bytes(reader, reference)
+
+
 def _terminal_plan(run: RunResult, fetcher: RunFetcher) -> RunPlan:
     """Read the pinned plan and check its canonical address."""
     plan = RunPlan.model_validate(parse_yaml_bytes(_verified_bytes(fetcher, run.spec)))
@@ -166,7 +188,7 @@ def _local_terminal_fetcher(root: Path) -> RunFetcher:
         repository = str(read_source(root).repository)
     except (OSError, RootError):
         repository = ""
-    return RunFetcher(root, LocalArtifactStore(root), repository)
+    return RunFetcher(root, ArtifactStore(root), repository)
 
 
 @contextmanager
@@ -199,11 +221,10 @@ def read_local_run_terminal(
     root = root.resolve(strict=True)
     with _terminal_reader(root, fetcher) as reader:
         terminal = _terminal_path(root, path)
-        raw = terminal.read_bytes()
+        reference, raw = _terminal_bytes(root, terminal, RunResultRef, reader)
         result = RunResult.model_validate(parse_yaml_bytes(raw))
         if serialize_document(result) != raw:
             raise RestoreError("terminal run bytes are not canonical")
-        reference = _terminal_reference(root, terminal, raw, RunResultRef, reader)
         plan = _terminal_plan(result, reader)
         if reference.stored_at.path != f"{run_root(plan)}/resolved.yaml":
             raise RestoreError("terminal run path is not canonical")
@@ -217,7 +238,9 @@ def read_local_benchmark_terminal(
     root = root.resolve(strict=True)
     with _terminal_reader(root, fetcher) as reader:
         selected = _terminal_path(root, path)
-        raw = selected.read_bytes()
+        reference, raw = _terminal_bytes(
+            root, selected, ResolvedBenchmarkResultRef, reader
+        )
         result = BenchmarkResult.model_validate(parse_yaml_bytes(raw))
         if serialize_document(result) != raw:
             raise RestoreError("benchmark result bytes are not canonical")
@@ -231,9 +254,7 @@ def read_local_benchmark_terminal(
         canonical = root / relative / "benchmark.result.yaml"
         if plan.benchmark_id is None or selected != canonical:
             raise RestoreError("benchmark result path is not canonical")
-        return _terminal_reference(
-            root, selected, raw, ResolvedBenchmarkResultRef, reader
-        ), result
+        return reference, result
 
 
 def resolve_benchmark_reference(
@@ -278,7 +299,7 @@ def resolve_run_reference(
     *,
     fetcher: RunFetcher | None = None,
 ) -> RunResultRef:
-    """Resolve a local path or cloud URI to an immutable terminal-run reference.
+    """Resolve a saved path or cloud URI to an immutable terminal-run reference.
 
     The returned reference can connect artifacts from an existing run to a new
     run plan through the public restoration boundary.

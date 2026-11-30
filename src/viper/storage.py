@@ -10,7 +10,7 @@ import tomllib
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Literal, Protocol, TypeVar
 
 from pydantic import (
     Field,
@@ -34,6 +34,7 @@ from ._cloud import (
     source_file,
     validate_snapshot_copy,
 )
+from ._discovery import read_records
 from ._git_proof import GIT_PROOF_PREFIX, GitFileProof, proof_member_path
 from ._local_scope import local_scope_root
 from ._offload import (
@@ -68,7 +69,9 @@ from .references import (
     HuggingFaceStageResultSnapshotRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
+    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
+    RunResultRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
@@ -79,6 +82,7 @@ from .repository import PathError, resolve_path
 from .serialization import document_digest
 
 _CloudSource = ViperCloud | Callable[[], ViperCloud]
+_Terminal = TypeVar("_Terminal", RunResultRef, ResolvedBenchmarkResultRef)
 
 
 class LocalStoreError(RuntimeError):
@@ -197,7 +201,7 @@ def content_revision(
     return manifest_revision(files)
 
 
-class LocalArtifactStore:
+class ArtifactStore:
     """Save snapshot file lists and find the files in local or cloud storage."""
 
     def __init__(
@@ -234,6 +238,162 @@ class LocalArtifactStore:
         if not download_root.is_relative_to(self.repository_root):
             raise LocalStoreError("file cache must be inside the workspace")
         self.downloads = VerifiedObjectCache(download_root)
+        self._discovery_clients: (
+            tuple[tuple[PublicationTarget, ViperCloud], ...] | None
+        ) = None
+        self._discovered: dict[StageResultSnapshotRef, tuple[SnapshotCopy, ...]] = {}
+
+    def discovery_clients(self) -> tuple[tuple[PublicationTarget, ViperCloud], ...]:
+        """Open only the configured or explicitly selected discovery workspaces."""
+        if self._discovery_clients is None:
+            session = current_session()
+            targets = self.targets or (() if session is None else session.targets)
+            if not targets and (self.repository_root / "viper.toml").exists():
+                settings = load_storage_settings(self.repository_root)
+                if isinstance(settings.destination, ViperCloudDestination):
+                    assert settings.repository is not None
+                    targets = (
+                        PublicationTarget(
+                            repository=settings.repository,
+                            destination=settings.destination,
+                        ),
+                    )
+            self._discovery_clients = tuple(
+                (target, ViperCloud.for_target(self.repository_root, target))
+                for target in targets
+            )
+        return self._discovery_clients
+
+    def discover_terminal(
+        self, path: RelPath, model: type[_Terminal]
+    ) -> _Terminal | None:
+        """Select an unambiguous original terminal reference from discovery."""
+        refs = tuple(read_records(self.discovery_clients(), f"paths/{path}", model))
+        if any(ref.stored_at.path != path for ref in refs):
+            raise VerificationError("discovered terminal has another logical path")
+        if len(refs) > 1:
+            raise VerificationError(
+                "ambiguous terminal path; select an exact reference"
+            )
+        return refs[0] if refs else None
+
+    def discover_snapshot(
+        self, source: StageResultSnapshotRef
+    ) -> SnapshotSources | None:
+        """Recover original inventory metadata; keep discovered copies unverified."""
+        if source in self._discovered:
+            return self.registry.snapshot(source)
+        clients = self.discovery_clients()
+        if not clients:
+            return None
+        directory = f"snapshots/{document_digest(source)}"
+        copies = tuple(read_records(clients, f"{directory}/copies", SnapshotCopy))
+        inventories = set(
+            read_records(clients, f"{directory}/inventories", SnapshotInventory)
+        )
+        for copy in copies:
+            validate_snapshot_copy(copy)
+            if copy.source != source or copy.published is None:
+                raise VerificationError("discovered copy has another original snapshot")
+            inventories.add(
+                SnapshotInventory(source=copy.source, source_files=copy.source_files)
+            )
+        if (
+            any(inventory.source != source for inventory in inventories)
+            or len(inventories) > 1
+        ):
+            raise VerificationError(
+                "discovery inventories disagree with the original snapshot"
+            )
+        if not inventories:
+            return None
+        inventory = next(iter(inventories))
+        if isinstance(source, GcsStageResultSnapshotRef) and (
+            manifest_revision(inventory.source_files) != source.revision
+        ):
+            raise VerificationError("discovered inventory differs from source revision")
+        registered = self._register_snapshot(SnapshotSources(inventory=inventory))
+        self._discovered[source] = copies
+        return registered
+
+    def _discovered_remotes(
+        self,
+        reference: ResolvedFileRef,
+    ) -> dict[ResolvedFileRef, SnapshotCopy | None]:
+        """Find candidates by original member identity, without certifying copies."""
+        source = snapshot_for(reference.stored_at)
+        if isinstance(source, GitSource):
+            return {}
+        record = self.discover_snapshot(source)
+        if record is None:
+            return {}
+        member = reference.snapshot_member()
+        if member not in record.inventory.source_files:
+            raise VerificationError("discovered file differs from original inventory")
+        candidates: dict[ResolvedFileRef, SnapshotCopy | None] = {}
+        for copy in self._discovered[source]:
+            assert copy.published is not None
+            candidates[resolve_snapshot_file_ref(copy.published, member)] = copy
+        directory = f"snapshots/{document_digest(source)}/files/{member.sha256}"
+        for remote in read_records(
+            self.discovery_clients(), directory, ResolvedFileRef
+        ):
+            if not isinstance(remote.stored_at, (GcsFileRef, HuggingFaceFileRef)) or (
+                remote.sha256,
+                remote.bytes,
+            ) != (reference.sha256, reference.bytes):
+                raise VerificationError("discovered file has another byte identity")
+            candidates.setdefault(remote, None)
+        return candidates
+
+    def _check_discovered_remote(
+        self, remote: ResolvedFileRef, copy: SnapshotCopy | None, service: ViperCloud
+    ) -> None:
+        """Check the sealed destination inventory before reading selected bytes."""
+        location = remote.stored_at
+        if not isinstance(location, (GcsFileRef, HuggingFaceFileRef)):
+            raise VerificationError("discovered file requires a cloud address")
+        snapshot = snapshot_for(location)
+        if copy is not None:
+            if copy.published != snapshot or not service.manifest_matches(
+                snapshot, copy.expected
+            ):
+                raise VerificationError(
+                    "discovered copy differs from sealed destination"
+                )
+        elif remote.snapshot_member() not in service.list_files(snapshot):
+            raise VerificationError("discovered file is outside sealed destination")
+
+    def discover_git(self, location: GitFileRef) -> GitFileProof | None:
+        """Recover a pinned Git membership proof and verify its exact source bytes."""
+        directory = f"git/{document_digest(location)}"
+        for locator in read_records(
+            self.discovery_clients(), directory, ResolvedFileRef
+        ):
+            address = locator.stored_at
+            if not isinstance(
+                address, (GcsFileRef, HuggingFaceFileRef)
+            ) or address.path != proof_member_path(location):
+                raise VerificationError("discovered Git proof has another address")
+            cloud = self._cloud(address)
+            snapshot = snapshot_for(address)
+            members = cloud.list_files(snapshot)
+            if locator.snapshot_member() not in members:
+                raise VerificationError("Git proof is outside sealed destination")
+            proof = GitFileProof.model_validate_json(self.read(locator, cloud=cloud))
+            if proof.reference.stored_at != location:
+                raise VerificationError(
+                    "discovered Git proof identifies another source"
+                )
+            member = proof.reference.snapshot_member()
+            if member not in members:
+                raise VerificationError("Git source is outside its proof snapshot")
+            remote = resolve_snapshot_file_ref(snapshot, member)
+            raw = self.read(remote, cloud=cloud)
+            self.registry.register_git_file(proof, raw)
+            self.cache_verified_bytes(proof.reference, raw)
+            return proof
+        return None
 
     def publish(self, files: Mapping[RelPath, bytes]) -> str:
         """Save the files and return their snapshot ID."""
@@ -464,9 +624,13 @@ class LocalArtifactStore:
     def _local_snapshot(
         self,
         source: LocalStageResultSnapshotRef,
+        *,
+        discover: bool = True,
     ) -> SnapshotSources:
-        """Require the original inventory registered at publication or import."""
+        """Require the original inventory registered at publication or discovery."""
         registered = self.registry.snapshot(source)
+        if registered is None and discover:
+            registered = self.discover_snapshot(source)
         if registered is not None:
             return registered
         if source.workspace != self.repository_root or source.store != self.store:
@@ -490,6 +654,9 @@ class LocalArtifactStore:
         registered = None if self.task_owned_cache else self.registry.snapshot(source)
         if registered is not None:
             return registered
+        discovered = self.discover_snapshot(source)
+        if discovered is not None:
+            return discovered
         service = self._cloud(source, cloud)
         record = SnapshotSources(
             inventory=SnapshotInventory(
@@ -650,7 +817,7 @@ class LocalArtifactStore:
             record = None
         else:
             record = (
-                self._snapshot_record(source, cloud=cloud)
+                self._local_snapshot(source, discover=not local_only)
                 if isinstance(source, LocalStageResultSnapshotRef)
                 else self.registry.snapshot(source)
             )
@@ -736,8 +903,6 @@ class LocalArtifactStore:
         original_cloud = not isinstance(
             source, (LocalStageResultSnapshotRef, GitSource)
         )
-        if original_cloud and record is not None:
-            candidates.append((reference, source, member))
         bind_original = record is not None and not git_source
         backings = (
             self.registry.backings(source, identity=reference)
@@ -770,7 +935,19 @@ class LocalArtifactStore:
                     member if bind_original else remote_member,
                 )
             )
-        if original_cloud and record is None:
+        # Local registered backing is preferred. Discovery supplies candidates on a
+        # cold lookup, never a fully verified snapshot proof.
+        discovered: dict[ResolvedFileRef, SnapshotCopy | None] = {}
+        if not candidates or source in self._discovered:
+            discovered = self._discovered_remotes(reference)
+            if discovered:
+                record = self.registry.snapshot(source)
+                if record is None or member not in record.inventory.source_files:
+                    raise VerificationError(
+                        "discovered inventory omits original member"
+                    )
+                candidates.extend((remote, source, member) for remote in discovered)
+        if original_cloud:
             candidates.append((reference, source, member))
         if not candidates:
             if failure is not None:
@@ -792,6 +969,10 @@ class LocalArtifactStore:
                 service = self._cloud(
                     download.stored_at, cloud if download == reference else None
                 )
+                if download in discovered:
+                    self._check_discovered_remote(
+                        download, discovered[download], service
+                    )
                 installed = self._download(reference, download, service, cache)
             except (OSError, ViperCloudError, VerificationError) as error:
                 restore_error = error
@@ -848,6 +1029,11 @@ class LocalArtifactStore:
         ):
             raise TypeError("reference is not cloud-backed")
         target = self.cloud_target(location)
+        for selected, service in self._discovery_clients or ():
+            if selected.repository == ViperCloud._repository_for(location) and (
+                target is None or selected == target
+            ):
+                return service
         if target is not None:
             return ViperCloud.for_target(self.repository_root, target)
         if isinstance(
@@ -863,12 +1049,12 @@ def local_artifact_store(
     location: LocalFileRef | LocalStageResultSnapshotRef,
     *,
     targets: tuple[PublicationTarget, ...] = (),
-) -> LocalArtifactStore:
+) -> ArtifactStore:
     """Open the store named in the original local reference."""
     if (scope := local_scope_root()) is not None:
         store = location.store if location.workspace == scope else ".viper/store"
-        return LocalArtifactStore(scope, store, targets=targets)
-    return LocalArtifactStore(location.workspace, location.store, targets=targets)
+        return ArtifactStore(scope, store, targets=targets)
+    return ArtifactStore(location.workspace, location.store, targets=targets)
 
 
 class LocalSnapshotPublisher:
@@ -877,7 +1063,7 @@ class LocalSnapshotPublisher:
     def __init__(self, root: Path):
         """Choose the workspace and its local store."""
         self.root = root.resolve(strict=True)
-        self.store = LocalArtifactStore(self.root)
+        self.store = ArtifactStore(self.root)
 
     def publish(
         self,
@@ -990,7 +1176,7 @@ def _publish_git_sources(root: Path, session: PublicationSession) -> None:
     """Queue verified source files and Git metadata through the existing publisher."""
     if not session.targets:
         return
-    store = LocalArtifactStore(root, session.store, targets=session.targets)
+    store = ArtifactStore(root, session.store, targets=session.targets)
     groups: dict[GitSource, dict[RelPath, PublicationSource]] = {}
     for reference in session.refs():
         location = reference.stored_at
@@ -1087,7 +1273,7 @@ def import_publication_copies(
         for member in copy.source_files
     )
     with _restore_holds(root, references):
-        store = LocalArtifactStore(root, targets=targets)
+        store = ArtifactStore(root, targets=targets)
         registry = store.registry
         for copy in normalized:
             published = copy.published
@@ -1154,7 +1340,7 @@ def import_publication_copies(
                 store.record_path(original, store._objects.path(original))
 
 
-def _import_git_file_proofs(store: LocalArtifactStore, copy: SnapshotCopy) -> None:
+def _import_git_file_proofs(store: ArtifactStore, copy: SnapshotCopy) -> None:
     """Check Git metadata against imported code before recording its source address."""
     assert copy.published is not None
     for member in copy.source_files:
@@ -1198,7 +1384,7 @@ def import_discovered_files(
 ) -> None:
     """Verify individually discovered cloud files before registering their backing."""
     with _restore_holds(repository_root.resolve(strict=True), references):
-        store = LocalArtifactStore(repository_root)
+        store = ArtifactStore(repository_root)
         for reference in references:
             known = reference in store.registry.file_backings(reference)
             location = reference.stored_at
@@ -1352,7 +1538,7 @@ def publish_resolved_files(
     """Save raw file references and queue cloud publication inside a workflow."""
     session = current_session()
     managed = session is not None and session.root == root.resolve(strict=True)
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     if isinstance(destination, LocalStorageDestination) or managed:
         snapshot, members = store.capture(files, path_custody="output")
     else:

@@ -80,7 +80,7 @@ from ..stages import (
     StageResult,
 )
 from ..storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     StorageDestination,
     bind_run_destination,
     create_snapshot_publisher,
@@ -380,7 +380,7 @@ def execute_attempt(
             raise RunAdmissionError(
                 str(error), reason="invalid_plan", run_id=run.run_id
             ) from error
-        store = LocalArtifactStore(root)
+        store = ArtifactStore(root)
         fetcher = RunFetcher(root, store, str(origin.repository))
         policy = workspace_policy(origin, trusted_source_repositories)
         destination = bind_run_destination(

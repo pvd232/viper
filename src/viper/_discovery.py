@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from typing import TypeVar
 
 from ._cloud import (
     SnapshotCopy,
@@ -14,9 +15,9 @@ from ._cloud import (
     validate_snapshot_copy,
 )
 from ._git_proof import GIT_PROOF_PREFIX, proof_member_path
-from ._schema import ProtocolModel
+from ._schema import ProtocolModel, RelPath, validate_repo_rel_path
 from ._storage_registry import StorageRegistry
-from .cloud import ViperCloud
+from .cloud import PublicationTarget, ViperCloud
 from .references import (
     GitFileRef,
     GitSource,
@@ -208,3 +209,30 @@ def register_discovery(
                 reference,
                 verify_only=verify_only,
             )
+
+
+_Record = TypeVar("_Record", bound=ProtocolModel)
+
+
+def read_records(
+    clients: Iterable[tuple[PublicationTarget, ViperCloud]],
+    directory: RelPath,
+    model: type[_Record],
+) -> Iterator[_Record]:
+    """Read exact content-addressed records in the selected workspace namespaces."""
+    directory = validate_repo_rel_path(directory)
+    seen: set[_Record] = set()
+    for target, cloud in clients:
+        for path in cloud.provider.iter_discovery(target.destination, directory):
+            raw = cloud.provider.read_discovery(target.destination, path)
+            if raw is None:
+                raise ViperCloudError("listed discovery record disappeared")
+            record = model.model_validate_json(raw)
+            if (
+                path != f"{directory}/{document_digest(record)}.json"
+                or raw != canonical_json_bytes(record)
+            ):
+                raise ViperCloudError("discovery record differs from its address")
+            if record not in seen:
+                seen.add(record)
+                yield record

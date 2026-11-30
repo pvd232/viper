@@ -28,7 +28,7 @@ def artifact(
 ) -> ArtifactObject:
     """Open the declared estimator or a selected artifact from a saved run.
 
-    Accept a catalog artifact, a run reference, or a saved resolved.yaml path.
+    Accept a catalog artifact, a run reference, or a local or discoverable result path.
     The catalog row supplies its own selection. For a run, omit both names to
     select its frozen estimator; supply both to select another output. Missing
     payloads are restored when a file is opened. A benchmarked estimator requires
@@ -58,9 +58,9 @@ def artifact(
     path = Path(source)
     if repository_root is None:
         path = path.absolute()
-        root = resolve_root(path.parent)
+        root = resolve_root(path.parent, require_git=False)
     else:
-        root = resolve_root(repository_root)
+        root = resolve_root(repository_root, require_git=False)
     with workflow(root):
         reference = resolve_run_reference(root, path)
         return bind_artifact(

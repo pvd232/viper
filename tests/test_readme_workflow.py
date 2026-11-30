@@ -36,7 +36,7 @@ from viper.roles import DataRole
 from viper.runs import RunAttempt, RunResult
 from viper.serialization import parse_yaml_bytes
 from viper.stages import StageContext
-from viper.storage import LocalArtifactStore, workflow
+from viper.storage import ArtifactStore, workflow
 
 pytest_plugins = ("tests.test_http_retrieval",)
 
@@ -64,7 +64,7 @@ def _artifact(root: Path, run: Path, stage: str, name: str) -> Path:
 
 def _successful_attempt(root: Path, run: Path) -> RunAttempt:
     """Read the selected successful attempt through its immutable reference."""
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     reference = execution.resolve_run_reference(root, run)
     result = RunResult.model_validate(parse_yaml_bytes(store.read(reference)))
     for saved in result.attempts:
@@ -332,7 +332,7 @@ def test_extended_examples_execute_complete_workflows(
                 root.glob("experiments/cpu_quickstart/runs/baseline/*/resolved.yaml")
             )
             assert len(runs) == 2
-            store = LocalArtifactStore(root)
+            store = ArtifactStore(root)
             reference = artifact_access.artifact_reference(
                 root,
                 execution.resolve_run_reference(root, runs[0]),
@@ -419,7 +419,7 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     )
     assert len(rows) == 1
     model = rows[0].files[0].file
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
 
     def model_is_local() -> bool:
         return any(
@@ -517,7 +517,7 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
         )
         measurements = [
             json.loads(line)
-            for line in LocalArtifactStore(root).read(measurement_file).splitlines()
+            for line in ArtifactStore(root).read(measurement_file).splitlines()
         ]
         assert [item["epoch"] for item in measurements] == list(range(1, 21))
         assert [item["step"] for item in measurements] == list(range(1, 21))
@@ -691,13 +691,13 @@ from viper._source import RunFetcher
 from viper.references import resolve_snapshot_file_ref
 from viper.runs import RunResult, RunPlan
 from viper.serialization import parse_yaml_bytes
-from viper.storage import LocalArtifactStore
+from viper.storage import ArtifactStore
 from viper.verification import verify_run_result
 from viper.evidence import VerificationPolicy
 
 root = Path(sys.argv[1])
 result = RunResult.model_validate(parse_yaml_bytes(Path(sys.argv[2]).read_bytes()))
-store = LocalArtifactStore(root)
+store = ArtifactStore(root)
 run = RunPlan.model_validate(parse_yaml_bytes(store.fetch(result.spec.stored_at)))
 fetcher = RunFetcher(root, store, str(run.source.repository))
 policy = VerificationPolicy(

@@ -62,7 +62,7 @@ from viper.restoration import ArtifactRestoreSelector
 from viper.runs import RunPlan, RunResult
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     LocalSnapshotPublisher,
     LocalStorageDestination,
     LocalStoreError,
@@ -150,7 +150,7 @@ def _saved_terminal(root: Path) -> Path:
 def _save_terminal(root: Path, result: RunResult, plan_raw: bytes) -> Path:
     """Save a terminal without registering its own publication."""
     plan_path = result.spec.stored_at.path
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     (plan_ref,) = store.resolved_files({plan_path: plan_raw})
     terminal = root / plan_path.replace("/spec.yaml", "/resolved.yaml")
     terminal.parent.mkdir(parents=True)
@@ -173,7 +173,7 @@ def _save_terminal(root: Path, result: RunResult, plan_raw: bytes) -> Path:
 def test_resolve_run_reference_identifies_local_terminal_bytes(tmp_path: Path) -> None:
     """Recover the registered original without manufacturing another publication."""
     terminal = _saved_terminal(tmp_path)
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     relative = terminal.relative_to(tmp_path).as_posix()
     (published,) = store.resolved_files({relative: terminal.read_bytes()})
     reference = execution.resolve_run_reference(tmp_path, terminal)
@@ -188,7 +188,7 @@ def test_resolve_run_reference_rejects_unregistered_or_relocated_terminal(
 ) -> None:
     """Reject unregistered bytes and registered bytes at another run address."""
     terminal = _saved_terminal(tmp_path)
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     with pytest.raises(RestoreError, match="no exact registered inventory"):
         execution.resolve_run_reference(tmp_path, terminal)
     other = tmp_path / "other/resolved.yaml"
@@ -205,7 +205,7 @@ def test_benchmark_requires_canonical_registered_original(tmp_path: Path) -> Non
     plan_raw = documents.fetch(run.spec.stored_at)
     plan = RunPlan.model_validate(parse_yaml_bytes(plan_raw))
     terminal = _save_terminal(tmp_path, run, plan_raw)
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     (run_ref,) = store.resolved_files(
         {terminal.relative_to(tmp_path).as_posix(): terminal.read_bytes()}
     )
@@ -251,7 +251,7 @@ def _cloud_terminal(root: Path, terminal: Path) -> RunResultRef:
         workspace="models",
         revision="a" * 64,
     )
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     store.registry.register_snapshot(
         SnapshotSources(
             inventory=SnapshotInventory(source=source, source_files=(member,))
@@ -390,9 +390,7 @@ def test_run_fetcher_reuses_one_external_git_file_within_an_execution(
     monkeypatch.setattr("viper._source.fetch_git_file_bytes", fetch)
     consumer = tmp_path / "consumer"
     consumer.mkdir()
-    with RunFetcher(
-        consumer, LocalArtifactStore(consumer), CONSUMER_REPOSITORY
-    ) as fetcher:
+    with RunFetcher(consumer, ArtifactStore(consumer), CONSUMER_REPOSITORY) as fetcher:
         assert fetcher(reference) == b"source"
         with monkeypatch.context() as context:
             context.setattr(
@@ -429,7 +427,7 @@ def test_run_fetcher_does_not_retain_an_external_git_file_over_its_budget(
     monkeypatch.setattr("viper._source._MAX_EXTERNAL_GIT_CACHE_BYTES", 5)
     consumer = tmp_path / "consumer"
     consumer.mkdir()
-    store = LocalArtifactStore(consumer)
+    store = ArtifactStore(consumer)
     resolved = ResolvedFileRef(
         stored_at=reference, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
     )
@@ -466,15 +464,11 @@ def test_run_fetcher_reuses_one_checkout_for_files_from_the_same_commit(
     monkeypatch.setattr("viper._source.fetch_git_file_bytes", fetch)
     consumer = tmp_path / "consumer"
     consumer.mkdir()
-    with RunFetcher(
-        consumer, LocalArtifactStore(consumer), CONSUMER_REPOSITORY
-    ) as fetcher:
+    with RunFetcher(consumer, ArtifactStore(consumer), CONSUMER_REPOSITORY) as fetcher:
         assert [fetcher(reference) for reference in references] == list(files.values())
     assert len(checkouts) == 2
     assert checkouts[0] == checkouts[1]
-    with RunFetcher(
-        consumer, LocalArtifactStore(consumer), CONSUMER_REPOSITORY
-    ) as second:
+    with RunFetcher(consumer, ArtifactStore(consumer), CONSUMER_REPOSITORY) as second:
         assert second(references[0]) == files[paths[0]]
     assert len(checkouts) == 2
     assert checkouts[0].is_relative_to(consumer / ".viper/cache/git-checkouts")
@@ -497,7 +491,7 @@ def test_run_fetcher_uses_only_proven_git_bytes_after_checkout_is_removed(
     reference = ResolvedFileRef(
         stored_at=location, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
     )
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     with RunFetcher(root, store, str(location.repository)) as fetcher:
         assert fetcher.read(reference) == raw
     shutil.rmtree(root / ".git")
@@ -542,7 +536,7 @@ def test_run_fetcher_reuses_verified_bytes_across_executions(
     fetches: list[HuggingFaceFileRef] = []
 
     _install_remote_bytes(monkeypatch, payload, fetches, reference)
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
 
     assert (
         read_resolved_file(
@@ -611,7 +605,7 @@ def test_run_fetcher_retains_cloud_service_across_files_and_snapshots(
 
     monkeypatch.setattr("viper._source.ViperCloud.for_reference", classmethod(service))
     monkeypatch.setattr("viper._source.ViperCloud.for_snapshot", classmethod(service))
-    fetcher = RunFetcher(tmp_path, LocalArtifactStore(tmp_path), CONSUMER_REPOSITORY)
+    fetcher = RunFetcher(tmp_path, ArtifactStore(tmp_path), CONSUMER_REPOSITORY)
     location = GcsFileRef(
         bucket="first-bucket",
         prefix="viper",
@@ -663,7 +657,7 @@ def test_run_fetcher_checks_download_once_before_caching(
             path="evidence.bin",
         ),
     )
-    fetcher = RunFetcher(tmp_path, LocalArtifactStore(tmp_path), CONSUMER_REPOSITORY)
+    fetcher = RunFetcher(tmp_path, ArtifactStore(tmp_path), CONSUMER_REPOSITORY)
     cache_path = (
         tmp_path / ".viper/store/objects" / reference.sha256[:2] / reference.sha256
     )
@@ -705,7 +699,7 @@ def test_run_fetcher_shares_first_content_check_between_read_and_path(
 ) -> None:
     """Check a pre-existing file once across byte reads and path reads."""
     payload = b"stored evidence"
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     (reference,) = store.resolved_files({"evidence.bin": payload})
     location = reference.stored_at
     assert isinstance(location, LocalFileRef)
@@ -754,7 +748,7 @@ def test_local_publication_reuses_hashes_and_preserves_revision(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Hash each publication payload once and preserve its existing revision ID."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     payloads = {"evidence.bin": b"evidence", "run.yaml": b"status: succeeded\n"}
     sha256 = hashlib.sha256
     hashed: list[bytes] = []
@@ -796,7 +790,7 @@ def test_run_fetcher_repairs_corrupt_verified_cache_entry(
     fetches: list[HuggingFaceFileRef] = []
 
     _install_remote_bytes(monkeypatch, payload, fetches, reference)
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     fetcher = RunFetcher(tmp_path, store, CONSUMER_REPOSITORY)
     fetcher.read(reference)
     cache_path = (
@@ -862,7 +856,7 @@ def test_snapshot_reads_reuse_verified_cache_across_executions(
         "for_reference",
         classmethod(lambda cls, root, reference: remote),
     )
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     assert (
         read_snapshot_file(
             snapshot,
@@ -890,7 +884,7 @@ def test_snapshot_reads_reuse_verified_cache_across_executions(
 
 def test_run_fetcher_does_not_duplicate_local_store_objects(tmp_path: Path) -> None:
     """Read workspace-local immutable bytes from their owning store."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     reference = store.resolved_files({"evidence.bin": b"evidence"})[0]
     resolved = ResolvedFileRef.model_validate(reference.model_dump(mode="python"))
 
@@ -902,13 +896,13 @@ def test_run_fetcher_does_not_duplicate_local_store_objects(tmp_path: Path) -> N
 
 def test_local_references_survive_an_identical_store_rebuild(tmp_path: Path) -> None:
     """Recover original references from rebuilt content and still reject corruption."""
-    original = LocalArtifactStore(tmp_path)
+    original = ArtifactStore(tmp_path)
     files = {"model.bin": b"model bytes"}
     reference = original.resolved_files(files)[0]
     snapshot = original.snapshot(files)
     original.store_root.rename(tmp_path / "original-store")
 
-    rebuilt = LocalArtifactStore(tmp_path)
+    rebuilt = ArtifactStore(tmp_path)
     assert rebuilt.resolved_files(files)[0] == reference
     assert rebuilt.snapshot(files) == snapshot
     assert rebuilt.list_snapshot_files(snapshot) == ("model.bin",)
@@ -930,8 +924,8 @@ def test_local_store_rejects_a_reference_owned_by_another_workspace(
     consumer_root = tmp_path / "consumer"
     producer_root.mkdir()
     consumer_root.mkdir()
-    producer = LocalArtifactStore(producer_root)
-    consumer = LocalArtifactStore(consumer_root)
+    producer = ArtifactStore(producer_root)
+    consumer = ArtifactStore(consumer_root)
     reference = producer.resolved_files({"artifact.bin": b"payload"})[0]
 
     with pytest.raises(LocalStoreError, match="different store"):
@@ -942,7 +936,7 @@ def test_storage_publishes_and_retrieves_one_content_revision(
     tmp_path: Path,
 ) -> None:
     """Verify stable revision identity and exact retrieval for related files."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     files = {
         "experiments/example/artifacts/parameters.bin": b"parameters",
         "experiments/example/logs/1.train.stdout.log": b"complete\n",
@@ -1312,7 +1306,7 @@ def test_cloud_fetcher_retrieves_the_selected_sealed_file(
     )
     fetcher = RunFetcher(
         tmp_path,
-        LocalArtifactStore(tmp_path),
+        ArtifactStore(tmp_path),
         "https://example.com/source.git",
     )
 
@@ -1362,7 +1356,7 @@ def test_cloud_fetcher_streams_one_verified_path_per_execution(
     )
     fetcher = RunFetcher(
         tmp_path,
-        LocalArtifactStore(tmp_path),
+        ArtifactStore(tmp_path),
         CONSUMER_REPOSITORY,
     )
 
@@ -1418,14 +1412,14 @@ def test_cloud_fetcher_rejects_corrupt_verified_cache_path(
     )
     first = RunFetcher(
         tmp_path,
-        LocalArtifactStore(tmp_path),
+        ArtifactStore(tmp_path),
         CONSUMER_REPOSITORY,
     ).path(reference)
     first.write_bytes(b"wrong artifact")
 
     repaired = RunFetcher(
         tmp_path,
-        LocalArtifactStore(tmp_path),
+        ArtifactStore(tmp_path),
         CONSUMER_REPOSITORY,
     ).path(reference)
 
@@ -1457,7 +1451,7 @@ def test_run_fetcher_reuses_remembered_verified_path_for_cloud_reference(
         bytes=len(raw),
         stored_at=location,
     )
-    fetcher = RunFetcher(tmp_path, LocalArtifactStore(tmp_path), CONSUMER_REPOSITORY)
+    fetcher = RunFetcher(tmp_path, ArtifactStore(tmp_path), CONSUMER_REPOSITORY)
     monkeypatch.setattr(
         hashlib,
         "file_digest",
@@ -1477,7 +1471,7 @@ def test_new_execution_checks_a_previously_read_local_file(
     method: str,
 ) -> None:
     """Reuse a check within one execution and detect changes in the next."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     raw = b"large artifact"
     reference = store.resolved_files({"runs/example/large.bin": raw})[0]
     trusted = RunFetcher(tmp_path, store, CONSUMER_REPOSITORY)
@@ -1494,7 +1488,7 @@ def test_new_execution_checks_a_previously_read_local_file(
 
 def test_storage_resolved_files_share_one_revision(tmp_path: Path) -> None:
     """Verify a related publication yields exact references in one revision."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     references = store.resolved_files(
         {
             "experiments/example/logs/1.train.stdout.log": b"out",
@@ -1519,13 +1513,13 @@ def test_store_uses_selected_project_root(tmp_path: Path) -> None:
     source = root / "artifacts" / "model.bin"
     source.parent.mkdir()
     source.write_bytes(b"original")
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     reference = store.resolved_files({"artifacts/model.bin": source.read_bytes()})[0]
     source.write_bytes(b"changed")
     assert store.store_root == root / ".viper" / "store"
     assert store.fetch(reference.stored_at) == b"original"
     with pytest.raises(LocalStoreError):
-        LocalArtifactStore(root, "../escape")
+        ArtifactStore(root, "../escape")
 
 
 def test_storage_settings_parse_local_and_cloud_destinations(tmp_path: Path) -> None:
@@ -1622,7 +1616,7 @@ def test_local_publishers_share_destination_neutral_interface(
         files={"artifacts/model.bin": artifact},
     )
     assert isinstance(snapshot, LocalStageResultSnapshotRef)
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     assert set(store.list_snapshot_files(snapshot)) == {
         "artifacts/model.bin",
         "runs/example/stages/train/resolved.yaml",
@@ -1874,7 +1868,7 @@ def test_local_snapshot_reuse_remaps_source_files(tmp_path: Path) -> None:
         source_bytes={"runs/target/artifacts/model.bin": b"parameters"},
     )
 
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     assert store.list_snapshot_files(target_snapshot) == (
         "runs/target/artifacts/model.bin",
         "runs/target/stages/train/resolved.yaml",

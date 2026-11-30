@@ -41,7 +41,7 @@ from .references import (
 from .repository import read_source
 from .serialization import document_digest
 from .storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     LocalStoreError,
     local_artifact_store,
 )
@@ -67,7 +67,7 @@ class RunFetcher:
     def __init__(
         self,
         repository_root: Path,
-        store: LocalArtifactStore,
+        store: ArtifactStore,
         source_repository: str,
         *,
         cache_root: Path | None = None,
@@ -97,7 +97,7 @@ class RunFetcher:
         self._external_git_cache_bytes = 0
         self._external_git_checkout_root = self.cache_root / "git-checkouts"
         if self.cache_root != self.repository_root / ".viper/cache":
-            self.store = LocalArtifactStore(
+            self.store = ArtifactStore(
                 store.repository_root,
                 store.store,
                 cache_root=self.cache_root / "verified-objects",
@@ -193,7 +193,7 @@ class RunFetcher:
 
     def _local_store(
         self, location: LocalFileRef | LocalStageResultSnapshotRef
-    ) -> LocalArtifactStore:
+    ) -> ArtifactStore:
         """Check this workspace, then the workspace saved in the reference."""
         if (
             location.workspace == self.store.repository_root
@@ -204,6 +204,8 @@ class RunFetcher:
             snapshot_for(location) if isinstance(location, LocalFileRef) else location
         )
         if self.store.registry.snapshot(source) is not None:
+            return self.store
+        if self.store.discover_snapshot(source) is not None:
             return self.store
         if not self.store.allow_foreign_local:
             raise LocalStoreError(
@@ -285,40 +287,45 @@ class RunFetcher:
         try:
             proof = self.store.registry.git_file_proof(location)
             if proof is None:
-                root, raw = self._actual_git_file(location)
-                reference = ResolvedGitFileRef(
-                    stored_at=location,
-                    sha256=hashlib.sha256(raw).hexdigest(),
-                    bytes=len(raw),
-                )
-                proof = capture_git_file_proof(
-                    reference, lambda kind, oid: self._git_object(root, kind, oid)
-                )
-                self.store.registry.register_git_file(proof, raw)
-                self._hold(reference)
-                path = self.store.cache_verified_bytes(reference, raw)
+                fetched: tuple[Path, bytes] | None
+                try:
+                    fetched = self._local_git_file(location)
+                except VerificationError:
+                    proof = self.store.discover_git(location)
+                    fetched = self._actual_git_file(location) if proof is None else None
+                if fetched is not None:
+                    root, raw = fetched
+                    reference = ResolvedGitFileRef(
+                        stored_at=location,
+                        sha256=hashlib.sha256(raw).hexdigest(),
+                        bytes=len(raw),
+                    )
+                    proof = capture_git_file_proof(
+                        reference, lambda kind, oid: self._git_object(root, kind, oid)
+                    )
+                    self.store.registry.register_git_file(proof, raw)
+                    self._hold(reference)
+                    self.store.cache_verified_bytes(reference, raw)
+            assert proof is not None
+            reference = proof.reference
+            self._hold(reference)
+            remembered = self._external_git_files.get(location)
+            cached = self.store.cached_read(reference) if remembered is None else None
+            if remembered is not None:
+                raw = remembered
+                path = self.store.downloads.verified_path(reference)
+                if path is None:
+                    path = self.store.cache_verified_bytes(reference, raw)
+            elif cached is not None:
+                raw, path = cached
             else:
-                reference = proof.reference
-                self._hold(reference)
-                remembered = self._external_git_files.get(location)
-                cached = (
-                    self.store.cached_read(reference) if remembered is None else None
-                )
-                if remembered is not None:
-                    raw = remembered
-                    path = self.store.downloads.verified_path(reference)
-                    if path is None:
-                        path = self.store.cache_verified_bytes(reference, raw)
-                elif cached is not None:
-                    raw, path = cached
-                else:
-                    try:
-                        raw, path = self.store.read_resolved(reference)
-                    except LocalStoreError:
-                        _, raw = self._actual_git_file(location)
-                        verify_git_file_proof(proof, raw)
-                        path = self.store.cache_verified_bytes(reference, raw)
-                verify_git_file_proof(proof, raw)
+                try:
+                    raw, path = self.store.read_resolved(reference)
+                except LocalStoreError:
+                    _, raw = self._actual_git_file(location)
+                    verify_git_file_proof(proof, raw)
+                    path = self.store.cache_verified_bytes(reference, raw)
+            verify_git_file_proof(proof, raw)
         except VerificationError:
             raise
         except (OSError, ValueError) as error:
@@ -338,7 +345,7 @@ class RunFetcher:
 
     def _route(
         self, location: StorageModel | StageResultSnapshotRef
-    ) -> tuple[LocalArtifactStore, Callable[[], ViperCloud] | None]:
+    ) -> tuple[ArtifactStore, Callable[[], ViperCloud] | None]:
         """Choose the same local store and deferred cloud service for ordinary reads."""
         if isinstance(location, (LocalFileRef, LocalStageResultSnapshotRef)):
             return self._local_store(location), None

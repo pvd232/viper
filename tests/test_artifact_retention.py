@@ -25,7 +25,7 @@ from viper.references import (
 )
 from viper.retention import set_artifact_retention
 from viper.storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     LocalStorageDestination,
     StorageSettings,
     ViperCloudDestination,
@@ -224,13 +224,13 @@ def test_standalone_input_can_keep_without_a_producer_selector(
     source, artifact = _input_version(registry)
     calls: list[ResolvedFileRef] = []
 
-    def resolve(storage: LocalArtifactStore, reference: ResolvedFileRef) -> Path:
+    def resolve(storage: ArtifactStore, reference: ResolvedFileRef) -> Path:
         """Confirm that dataset keep is durable before materialization starts."""
         assert storage.registry.retention(source, artifact.file.path) == "keep"
         calls.append(reference)
         return tmp_path / reference.stored_at.path
 
-    monkeypatch.setattr(LocalArtifactStore, "resolve", resolve)
+    monkeypatch.setattr(ArtifactStore, "resolve", resolve)
     set_artifact_retention(tmp_path, source, artifact.file.path, "keep")
 
     assert len(calls) == 1
@@ -276,13 +276,13 @@ def test_keep_resolves_every_member_after_persisting_preference(
     expected = registry.artifact_files(source, selection)
     calls: list[ResolvedFileRef] = []
 
-    def resolve(storage: LocalArtifactStore, reference: ResolvedFileRef) -> Path:
+    def resolve(storage: ArtifactStore, reference: ResolvedFileRef) -> Path:
         """Observe the retained preference while standing in for the normal resolver."""
         assert storage.registry.retention(source, selection) == "keep"
         calls.append(reference)
         return tmp_path / reference.stored_at.path
 
-    monkeypatch.setattr(LocalArtifactStore, "resolve", resolve)
+    monkeypatch.setattr(ArtifactStore, "resolve", resolve)
     set_artifact_retention(tmp_path, source, selection, "keep")
 
     assert tuple(calls) == expected
@@ -300,7 +300,7 @@ def test_keep_uses_current_registry_with_missing_original_workspace(
     original = registry.snapshot(source)
     calls: list[ResolvedFileRef] = []
 
-    def resolve(storage: LocalArtifactStore, reference: ResolvedFileRef) -> Path:
+    def resolve(storage: ArtifactStore, reference: ResolvedFileRef) -> Path:
         """Observe keep admission before ordinary current-host materialization."""
         assert storage.repository_root == tmp_path
         assert storage.registry.retention(source, selection) == "keep"
@@ -309,7 +309,7 @@ def test_keep_uses_current_registry_with_missing_original_workspace(
         calls.append(reference)
         return tmp_path / "current-cache" / reference.stored_at.path
 
-    monkeypatch.setattr(LocalArtifactStore, "resolve", resolve)
+    monkeypatch.setattr(ArtifactStore, "resolve", resolve)
     set_artifact_retention(tmp_path, source, selection, "keep")
 
     assert tuple(calls) == expected
@@ -326,7 +326,7 @@ def test_failed_keep_preserves_the_preference(
     source, selection, _ = _bundle(registry)
     calls: list[ResolvedFileRef] = []
 
-    def resolve(storage: LocalArtifactStore, reference: ResolvedFileRef) -> Path:
+    def resolve(storage: ArtifactStore, reference: ResolvedFileRef) -> Path:
         """Fail a later member after confirming that keep already committed."""
         assert storage.registry.retention(source, selection) == "keep"
         calls.append(reference)
@@ -334,7 +334,7 @@ def test_failed_keep_preserves_the_preference(
             raise OSError("cloud unavailable")
         return tmp_path / reference.stored_at.path
 
-    monkeypatch.setattr(LocalArtifactStore, "resolve", resolve)
+    monkeypatch.setattr(ArtifactStore, "resolve", resolve)
     with pytest.raises(OSError, match="cloud unavailable"):
         set_artifact_retention(tmp_path, source, selection, "keep")
 
@@ -352,11 +352,11 @@ def test_non_keep_changes_do_not_materialize_artifacts(
     registry = StorageRegistry(tmp_path)
     source, selection, _ = _bundle(registry)
 
-    def resolve(storage: LocalArtifactStore, reference: ResolvedFileRef) -> Path:
+    def resolve(storage: ArtifactStore, reference: ResolvedFileRef) -> Path:
         """Fail if a policy-only update accidentally requests payload bytes."""
         raise AssertionError("policy-only update invoked the resolver")
 
-    monkeypatch.setattr(LocalArtifactStore, "resolve", resolve)
+    monkeypatch.setattr(ArtifactStore, "resolve", resolve)
     set_artifact_retention(tmp_path, source, selection, preference)
     assert registry.retention(source, selection) == preference
 

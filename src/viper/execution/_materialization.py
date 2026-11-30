@@ -63,7 +63,7 @@ from ..references import (
     resolve_snapshot_file_ref,
     snapshot_for,
 )
-from ..repository import read_source, resolve_root
+from ..repository import RootError, read_source, resolve_root
 from ..reuse import (
     ReuseInputIdentity,
     artifact_input_identity,
@@ -76,7 +76,7 @@ from ..stages import (
     StageApplication,
     StageResult,
 )
-from ..storage import LocalArtifactStore, snapshot_file, workflow
+from ..storage import ArtifactStore, snapshot_file, workflow
 from ..verification import (
     VerificationSession,
     bind_producer,
@@ -136,7 +136,7 @@ def materialize_verified_artifact(
     artifact: VerifiedArtifact,
 ) -> Path:
     """Use an existing local artifact or assemble its required bundle layout."""
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     session = current_session()
     if artifact.references:
         local_files = []
@@ -524,10 +524,15 @@ def _artifact_producer(
     trusted_source_repositories: frozenset[str],
 ) -> tuple[RunFetcher, VerificationPolicy, ArtifactPointer, VerifiedProducerRun]:
     """Verify the shared producer records and preserve the caller's source trust."""
-    repository = str(read_source(root).repository)
-    fetcher = RunFetcher(root, LocalArtifactStore(root), repository)
+    try:
+        repository = str(read_source(root).repository)
+    except RootError:
+        repository = ""
+    fetcher = RunFetcher(root, ArtifactStore(root), repository)
     policy = VerificationPolicy(
-        trusted_source_repositories=frozenset({repository})
+        trusted_source_repositories=(
+            frozenset({repository}) if repository else frozenset()
+        )
         | trusted_source_repositories
     )
     producer = VerificationSession(policy, RecordResolver(fetcher)).verify_producer(
@@ -541,8 +546,12 @@ def _artifact_producer(
         and selected == run.estimator
     ):
         path = root / run_root(run) / "benchmark.result.yaml"
-        if path.is_file():
+        if path.exists() or path.is_symlink():
             benchmark_result = resolve_benchmark_reference(root, path, fetcher=fetcher)
+        else:
+            benchmark_result = fetcher.store.discover_terminal(
+                path.relative_to(root).as_posix(), ResolvedBenchmarkResultRef
+            )
     pointer = ArtifactPointer(
         run=reference, artifact=selected, benchmark_result=benchmark_result
     )
@@ -561,7 +570,7 @@ def _artifact_members(
     root = (
         owner.root
         if repository_root is None and owner is not None
-        else resolve_root()
+        else resolve_root(require_git=False)
         if repository_root is None
         else repository_root.resolve(strict=True)
     )
@@ -613,7 +622,7 @@ def _open_object(
     """Resolve and protect the exact file only for an opened object."""
     with (
         workflow(root),
-        RunFetcher(root, LocalArtifactStore(root), repository) as fetcher,
+        RunFetcher(root, ArtifactStore(root), repository) as fetcher,
         fetcher.open(reference) as stream,
     ):
         yield stream

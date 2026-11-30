@@ -34,7 +34,7 @@ The proof is additional verification metadata. It does not change public referen
 | --- | --- |
 | [`SnapshotInventory` and shared validators](../src/viper/_cloud.py) | Check the complete original file list and exact copied identities. |
 | [`StorageRegistry`](../src/viper/_storage_registry.py) | Store inventories, current locations, artifact preferences, shared subscribers and source obligations; index immutable, hash-checked cloud and Git proofs. |
-| [`LocalArtifactStore`](../src/viper/storage.py) | Find a verified original, reuse the shared content cache, or restore genuinely missing bytes. |
+| [`ArtifactStore`](../src/viper/storage.py) | Find a verified original, reuse the shared content cache, or restore genuinely missing bytes. |
 | [`RunFetcher`](../src/viper/_source.py) | Reuse checks during one execution while sharing ordinary storage across executions; require Git commit/path membership for cached source code. |
 | [`GitFileProof`](../src/viper/_git_proof.py) | Verify the pinned Git commit, directories and file bytes, independently of the original repository. |
 | [`verify_resolved_file_bytes`](../src/viper/_verified_cache.py) | Check the declared byte count and SHA-256 through one shared byte validator. Domain validators retain their own record checks. |

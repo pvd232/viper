@@ -43,7 +43,7 @@ from ..serialization import (
     parse_yaml_bytes,
 )
 from ..storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     ViperCloudDestination,
     import_publication_copies,
     load_storage_settings,
@@ -58,7 +58,7 @@ from .errors import RunPromotionError
 class _ImportedReader:
     """Verify the imported graph using its registered copy evidence."""
 
-    def __init__(self, store: LocalArtifactStore) -> None:
+    def __init__(self, store: ArtifactStore) -> None:
         self.store = store
 
     def _reference(self, location: StorageModel) -> ResolvedFileRef:
@@ -304,7 +304,7 @@ def publish_exact_graph(
 
 def _copy_snapshot(
     journal: PublicationJournal,
-    store: LocalArtifactStore,
+    store: ArtifactStore,
     inventory: SnapshotInventory,
     sources: dict[str, PublicationSource],
     *,
@@ -341,7 +341,7 @@ def _copy_snapshot(
         return publish_captured_snapshot(journal, inventory, confined)
 
 
-def _register_verified_copy(store: LocalArtifactStore, copy: SnapshotCopy) -> None:
+def _register_verified_copy(store: ArtifactStore, copy: SnapshotCopy) -> None:
     """Persist a binding only after independent verification of the remote bytes."""
     proof_path = f".viper/promotion/proofs/{document_digest(copy)}.json"
     store.registry.persist_backing(copy, proof_path)
@@ -390,7 +390,7 @@ def _verify_imported_graph(
             check_space=None if space is None else space.check,
             prepare_cloud=None if space is None else space.configure_cloud,
         )
-        restored = _ImportedReader(LocalArtifactStore(verification_root))
+        restored = _ImportedReader(ArtifactStore(verification_root))
         for reference in (*inventory.roots, *inventory.supporting_roots):
             if isinstance(reference, RunResultRef):
                 record = RunResult.model_validate(
@@ -435,7 +435,7 @@ def promote_run_to_cloud(
     ).hexdigest()
     directory = root / ".viper/promotion" / operation
     with (
-        RunFetcher(root, LocalArtifactStore(root), "") as fetcher,
+        RunFetcher(root, ArtifactStore(root), "") as fetcher,
         PublicationJournal(
             directory / "progress.json", operation, cloud, destination
         ) as journal,

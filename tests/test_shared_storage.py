@@ -39,7 +39,7 @@ from viper.references import (
     resolve_snapshot_file_ref,
 )
 from viper.storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     LocalStoreError,
     content_revision,
     local_artifact_store,
@@ -88,7 +88,7 @@ def test_local_members_share_payload_without_changing_references(
     tmp_path: Path,
 ) -> None:
     """Different immutable member addresses share one verified physical payload."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     first = store.resolved_files({"first/weights.bin": b"same weights"})[0]
     second = store.resolved_files({"second/weights.bin": b"same weights"})[0]
 
@@ -110,7 +110,7 @@ def test_registered_original_is_used_without_a_payload_copy(tmp_path: Path) -> N
         workspace=tmp_path, commit=content_revision((member,))
     )
     status = original.stat()
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     store.registry.register_snapshot(
         SnapshotSources(
             inventory=SnapshotInventory(source=source, source_files=(member,)),
@@ -137,7 +137,7 @@ def test_registered_original_is_used_without_a_payload_copy(tmp_path: Path) -> N
 
 def test_listing_survives_partial_residency_and_restart(tmp_path: Path) -> None:
     """Payload loss cannot silently turn an immutable bundle into a shorter listing."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     source = store.snapshot(
         {"bundle/config.json": b"{}", "bundle/weights.bin": b"weights"}
     )
@@ -145,7 +145,7 @@ def test_listing_survives_partial_residency_and_restart(tmp_path: Path) -> None:
         {"bundle/config.json": b"{}", "bundle/weights.bin": b"weights"}
     )
     store.resolve(references[0]).unlink()
-    restarted = LocalArtifactStore(tmp_path)
+    restarted = ArtifactStore(tmp_path)
 
     assert restarted.list_snapshot_files(source) == (
         "bundle/config.json",
@@ -165,7 +165,7 @@ def test_corrupt_registered_original_is_reported(tmp_path: Path) -> None:
         workspace=tmp_path, commit=content_revision((member,))
     )
     status = original.stat()
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     store.registry.register_snapshot(
         SnapshotSources(
             inventory=SnapshotInventory(source=source, source_files=(member,)),
@@ -200,9 +200,9 @@ def test_run_fetcher_uses_shared_store_across_executions(
     monkeypatch.setattr(
         RunFetcher, "_cloud_service", lambda *_: cast(ViperCloud, cloud)
     )
-    first = RunFetcher(tmp_path, LocalArtifactStore(tmp_path), "")
+    first = RunFetcher(tmp_path, ArtifactStore(tmp_path), "")
     path = first.path(reference)
-    second = RunFetcher(tmp_path, LocalArtifactStore(tmp_path), "")
+    second = RunFetcher(tmp_path, ArtifactStore(tmp_path), "")
 
     assert second.read(reference) == b"weights"
     assert second.path(reference) == path
@@ -215,7 +215,7 @@ def test_failed_download_never_installs_a_shared_payload(tmp_path: Path) -> None
     """An interrupted restore preserves inventory while discarding partial bytes."""
     cloud = MemoryCloud({"weights.bin": b"weights"})
     cloud.fail_download = True
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     reference = resolve_snapshot_file_ref(cloud.snapshot, cloud.members[0])
 
     with pytest.raises(VerificationError, match="interrupted"):
@@ -227,12 +227,12 @@ def test_failed_download_never_installs_a_shared_payload(tmp_path: Path) -> None
 
 def test_bounded_transfer_downloads_stay_in_their_task_cache(tmp_path: Path) -> None:
     """Independent transfer verification does not borrow a source's local bytes."""
-    ordinary = LocalArtifactStore(tmp_path)
+    ordinary = ArtifactStore(tmp_path)
     original = ordinary.resolved_files({"weights.bin": b"weights"})[0]
     cloud = MemoryCloud({"weights.bin": b"weights"})
     reference = resolve_snapshot_file_ref(cloud.snapshot, cloud.members[0])
     cache_root = tmp_path / "transfer/cache/verified-objects"
-    bounded = LocalArtifactStore(tmp_path, cache_root=cache_root)
+    bounded = ArtifactStore(tmp_path, cache_root=cache_root)
 
     path = bounded.resolve(reference, cloud=cast(ViperCloud, cloud))
     assert path.is_relative_to(cache_root)
@@ -247,13 +247,11 @@ def test_corrupt_shared_cache_is_repaired_on_the_next_execution(
     """Verified cloud restoration may replace a corrupt cache generation."""
     cloud = MemoryCloud({"weights.bin": b"weights"})
     reference = resolve_snapshot_file_ref(cloud.snapshot, cloud.members[0])
-    first = LocalArtifactStore(tmp_path)
+    first = ArtifactStore(tmp_path)
     path = first.resolve(reference, cloud=cast(ViperCloud, cloud))
     path.write_bytes(b"changed")
 
-    restored = LocalArtifactStore(tmp_path).resolve(
-        reference, cloud=cast(ViperCloud, cloud)
-    )
+    restored = ArtifactStore(tmp_path).resolve(reference, cloud=cast(ViperCloud, cloud))
     assert restored == path
     assert restored.read_bytes() == b"weights"
     assert cloud.downloads == 2
@@ -263,7 +261,7 @@ def test_republishing_exact_bytes_repairs_shared_cache_without_new_refs(
     tmp_path: Path,
 ) -> None:
     """Local publication can repair its verified cache without changing identity."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     reference = store.resolved_files({"weights.bin": b"weights"})[0]
     store.resolve(reference).write_bytes(b"changed")
 
@@ -272,7 +270,7 @@ def test_republishing_exact_bytes_repairs_shared_cache_without_new_refs(
 
 
 def _register_original(
-    store: LocalArtifactStore,
+    store: ArtifactStore,
     source: StageResultSnapshotRef,
     member: SnapshotFileRef,
     original: Path,
@@ -311,7 +309,7 @@ def test_fresh_fetcher_reuses_registered_original_without_cloud_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Separate runs use the registered original before another cache or cloud."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     cached = store.resolved_files({"already-cached.bin": b"weights"})[0]
     cached_path = store.resolve(cached)
     original = tmp_path / "outputs/checkpoint.pt"
@@ -323,7 +321,7 @@ def test_fresh_fetcher_reuses_registered_original_without_cloud_client(
     )
     monkeypatch.setattr(RunFetcher, "_cloud_service", _no_cloud_client)
     first = RunFetcher(tmp_path, store, "")
-    second = RunFetcher(tmp_path, LocalArtifactStore(tmp_path), "")
+    second = RunFetcher(tmp_path, ArtifactStore(tmp_path), "")
 
     assert cached_path != original
     assert first.path(reference) == original
@@ -345,7 +343,7 @@ def test_fetcher_uses_active_registry_for_foreign_local_reference(
     )
     original = tmp_path / "checkpoint.pt"
     original.write_bytes(b"weights")
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     reference = _register_original(store, source, member, original)
     monkeypatch.setattr("viper._source.local_artifact_store", _no_cloud_client)
     fetcher = RunFetcher(tmp_path, store, "")
@@ -368,9 +366,9 @@ def test_scoped_fetcher_reads_registered_foreign_identity_without_foreign_io(
     active_root = tmp_path / "active"
     producer_root.mkdir()
     active_root.mkdir()
-    producer = LocalArtifactStore(producer_root)
+    producer = ArtifactStore(producer_root)
     reference = producer.resolved_files({"weights.bin": b"weights"})[0]
-    store = LocalArtifactStore(active_root, allow_foreign_local=False)
+    store = ArtifactStore(active_root, allow_foreign_local=False)
     monkeypatch.setattr("viper._source.local_artifact_store", _no_cloud_client)
     monkeypatch.setattr("viper.storage.local_artifact_store", _no_cloud_client)
     with RunFetcher(active_root, store, "") as fetcher:
@@ -404,20 +402,20 @@ def test_scoped_local_resolution_reaches_framework_child(tmp_path: Path) -> None
     active_root = tmp_path / "active"
     producer_root.mkdir()
     active_root.mkdir()
-    reference = LocalArtifactStore(producer_root).resolved_files(
+    reference = ArtifactStore(producer_root).resolved_files(
         {"weights.bin": b"weights"}
     )[0]
     assert isinstance(reference.stored_at, LocalFileRef)
     assert local_artifact_store(reference.stored_at).read(reference) == b"weights"
     with scoped_local_resolution(active_root):
-        assert not LocalArtifactStore(active_root).allow_foreign_local
+        assert not ArtifactStore(active_root).allow_foreign_local
         with pytest.raises(LocalStoreError):
             local_artifact_store(reference.stored_at).read(reference)
         program = (
             "from pathlib import Path; "
-            "from viper.storage import LocalArtifactStore; "
+            "from viper.storage import ArtifactStore; "
             "import sys; "
-            "assert not LocalArtifactStore(Path(sys.argv[1])).allow_foreign_local"
+            "assert not ArtifactStore(Path(sys.argv[1])).allow_foreign_local"
         )
         run_subprocess([sys.executable, "-c", program, str(active_root)], check=True)
     assert local_artifact_store(reference.stored_at).read(reference) == b"weights"
@@ -431,9 +429,9 @@ def test_fetcher_propagates_invalid_active_registry_before_legacy_fallback(
     active_root = tmp_path / "active"
     producer_root.mkdir()
     active_root.mkdir()
-    producer = LocalArtifactStore(producer_root)
+    producer = ArtifactStore(producer_root)
     reference = producer.resolved_files({"weights.bin": b"weights"})[0]
-    current = LocalArtifactStore(active_root)
+    current = ArtifactStore(active_root)
     current.registry.path.parent.mkdir(parents=True)
     current.registry.path.write_bytes(b"malformed SQLite storage registry")
     fetcher = RunFetcher(active_root, current, "")
@@ -499,7 +497,7 @@ def test_managed_huggingface_restore_streams_into_shared_store(
 ) -> None:
     """An ordinary HF restore creates its verified payload only in shared storage."""
     _, reference, client, requests = _huggingface_cloud(tmp_path, monkeypatch)
-    fetcher = RunFetcher(tmp_path, LocalArtifactStore(tmp_path), "")
+    fetcher = RunFetcher(tmp_path, ArtifactStore(tmp_path), "")
 
     with client:
         restored = fetcher.path(reference)
@@ -514,7 +512,7 @@ def test_bounded_huggingface_restore_keeps_task_cache(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Transfer verification streams to its own cache despite shared local bytes."""
-    ordinary = LocalArtifactStore(tmp_path)
+    ordinary = ArtifactStore(tmp_path)
     resident = ordinary.resolved_files({"local-weights.bin": b"weights"})[0]
     _, reference, client, requests = _huggingface_cloud(tmp_path, monkeypatch)
     task_cache = tmp_path / "transfer/cache"
@@ -538,7 +536,7 @@ def test_scoped_stream_restores_cloud_payload_once(
     reference = resolve_snapshot_file_ref(published.snapshot, published.members[0])
     monkeypatch.setattr(RunFetcher, "_cloud_service", lambda *_: published)
     locks = PayloadLocks(tmp_path)
-    with RunFetcher(tmp_path, LocalArtifactStore(tmp_path), "") as fetcher:
+    with RunFetcher(tmp_path, ArtifactStore(tmp_path), "") as fetcher:
         assert published.downloads == 0
         with fetcher.open(reference) as stream:
             assert published.downloads == 1
@@ -553,7 +551,7 @@ def test_scoped_stream_restores_cloud_payload_once(
     with locks.exclusive(reference) as acquired:
         assert acquired
     assert (
-        LocalArtifactStore(tmp_path)
+        ArtifactStore(tmp_path)
         .resolve(reference)
         .is_relative_to(tmp_path / ".viper/store/objects")
     )
@@ -566,10 +564,10 @@ def test_registered_cache_hit_does_not_construct_cloud_provider(
     """A later run can reuse a verified shared cache without cloud credentials."""
     published = MemoryCloud({"weights.bin": b"weights"})
     reference = resolve_snapshot_file_ref(published.snapshot, published.members[0])
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     resident = store.resolve(reference, cloud=cast(ViperCloud, published))
     monkeypatch.setattr(RunFetcher, "_cloud_service", _no_cloud_client)
-    fresh = RunFetcher(tmp_path, LocalArtifactStore(tmp_path), "")
+    fresh = RunFetcher(tmp_path, ArtifactStore(tmp_path), "")
 
     assert fresh.read(reference) == b"weights"
     assert fresh.path(reference) == resident
@@ -580,7 +578,7 @@ def test_new_snapshot_uses_registered_equal_content_original_without_downloading
     tmp_path: Path,
 ) -> None:
     """First access to another snapshot reuses an original with the same bytes."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     original = tmp_path / "checkpoint.pt"
     original.write_bytes(b"weights")
     old_member = snapshot_file("old/weights.bin", b"weights")

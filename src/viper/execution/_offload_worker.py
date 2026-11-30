@@ -44,7 +44,7 @@ from ..references import (
 from ..repository import resolve_path
 from ..retention import cleanup_operation
 from ..serialization import document_digest
-from ..storage import LocalArtifactStore
+from ..storage import ArtifactStore
 from ._promotion_journal import PublicationJournal, publish_captured_snapshot
 
 _ATTEMPTS = 3
@@ -106,7 +106,7 @@ def _sources(
         raise ValueError("queued snapshot inventory is unavailable")
     result: dict[str, Path] = {}
     restored: list[Location] = []
-    storage = LocalArtifactStore(
+    storage = ArtifactStore(
         operation.root,
         operation.store,
         targets=operation.targets,

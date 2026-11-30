@@ -16,7 +16,7 @@ from ..repository import read_source
 from ..runs import RunPlan
 from ..serialization import parse_yaml_bytes
 from ..stages import StageApplicationUnion
-from ..storage import LocalArtifactStore, LocalStoreError, workflow
+from ..storage import ArtifactStore, LocalStoreError, workflow
 from ..workspace import WorkspaceError, checked_plan_reference, checked_plan_stages
 from ._run import run as execute_run
 from ._stage import StageExecutionError
@@ -44,7 +44,7 @@ def _check_batch_plan(
 ) -> tuple[RunPlanRef, dict[StageId, StageApplicationUnion]]:
     """Pin immutable plan and stage bytes before admitting queued inputs."""
     origin = read_source(root)
-    fetcher = RunFetcher(root, LocalArtifactStore(root), str(origin.repository))
+    fetcher = RunFetcher(root, ArtifactStore(root), str(origin.repository))
     raw = path.read_bytes()
     if RunPlan.model_validate(parse_yaml_bytes(raw)) != spec:
         raise WorkspaceError("run plan changed during batch admission")

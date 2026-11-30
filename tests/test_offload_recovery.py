@@ -52,7 +52,7 @@ from viper.references import (
 )
 from viper.retention import set_artifact_retention
 from viper.storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     LocalSnapshotPublisher,
     LocalStorageDestination,
     StorageConfigurationError,
@@ -172,7 +172,7 @@ def test_import_restores_unchanged_references_once(
     original = reference.model_dump(mode="json")
 
     import_publication_copies(tmp_path, (copy.model_dump(mode="json"),))
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     assert cloud.downloads == 2
     assert store.list_snapshot_files(
         cast(LocalStageResultSnapshotRef, copy.source)
@@ -194,7 +194,7 @@ def test_exact_promotion_rejects_unverified_binding(
     _services(monkeypatch, cloud)
     import_publication_copies(tmp_path, (copy,))
     reference = resolve_snapshot_file_ref(copy.source, copy.source_files[0])
-    reader = _ImportedReader(LocalArtifactStore(tmp_path))
+    reader = _ImportedReader(ArtifactStore(tmp_path))
     assert reader.read(reference) == b"weights"
     unknown = reference.model_copy(
         update={
@@ -222,7 +222,7 @@ def test_import_verifies_duplicate_members_without_replacing_shared_payload(
 
     import_publication_copies(tmp_path, (copy,))
 
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     paths = tuple(
         store.resolve(resolve_snapshot_file_ref(copy.source, member))
         for member in copy.source_files
@@ -251,7 +251,7 @@ def test_discovered_inventory_preserves_shared_bytes(
             inventory=SnapshotInventory(source=source, source_files=(member,))
         )
     )
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     assert store.list_snapshot_files(source) == ("different/model.pt",)
     assert store.resolve(reference).read_bytes() == b"weights"
     assert reference.stored_at.path == "different/model.pt"
@@ -276,7 +276,7 @@ def test_discovered_file_proofs_do_not_claim_full_copy(
         )
     )
     import_discovered_files(tmp_path, (remote,))
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     assert store.resolve(reference).read_bytes() == b"weights"
     assert store.registry.backings(source) == ()
     assert store.registry.file_backings(reference) == (remote,)
@@ -290,7 +290,7 @@ def test_git_fallback_rejects_shared_bytes_without_membership_proof(
     copy, cloud = _copy(tmp_path, {"backup/module.py": b"x = 1\n"})
     _services(monkeypatch, cloud)
     import_publication_copies(tmp_path, (copy,))
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     store.resolve(resolve_snapshot_file_ref(copy.source, copy.source_files[0])).unlink()
     location = GitFileRef(
         repository="https://example.com/source.git",
@@ -328,7 +328,7 @@ def test_available_git_is_checked_before_cloud_fallback(
     reference = ResolvedFileRef(
         stored_at=location, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest()
     )
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     fetcher = RunFetcher(tmp_path, store, str(location.repository))
     monkeypatch.setattr(_source, "run_git", lambda *args: b"different")
 
@@ -385,7 +385,7 @@ def test_unmatched_target_rejects_import_before_any_transfer(
     with pytest.raises(StorageConfigurationError, match="does not match"):
         import_publication_copies(tmp_path, (copy,), targets=(wrong,))
     assert cloud.downloads == 0
-    assert not LocalArtifactStore(tmp_path).registry.path.exists()
+    assert not ArtifactStore(tmp_path).registry.path.exists()
 
 
 def test_ordinary_read_refuses_unmatched_attached_identity(tmp_path: Path) -> None:
@@ -397,7 +397,7 @@ def test_ordinary_read_refuses_unmatched_attached_identity(tmp_path: Path) -> No
         google_project_id="project-one",
         gcp_service_account="worker@example.iam.gserviceaccount.com",
     )
-    store = LocalArtifactStore(tmp_path, targets=(wrong,))
+    store = ArtifactStore(tmp_path, targets=(wrong,))
     with pytest.raises(StorageConfigurationError, match="no matching attached target"):
         store._cloud(cloud.snapshot)
     fetcher = RunFetcher(tmp_path, store, "")
@@ -414,7 +414,7 @@ def test_failed_remote_hash_check_does_not_register_a_copy(
     cloud.files["weights.pt"] = b"changed"
     with pytest.raises(VerificationError, match="SHA-256"):
         import_publication_copies(tmp_path, (copy,))
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     reference = resolve_snapshot_file_ref(copy.source, copy.source_files[0])
     assert store.registry.backings(copy.source) == ()
     assert store.registry.file_backings(reference) == ()
@@ -427,7 +427,7 @@ def test_ordinary_cloud_read_records_only_its_verified_file(
     _, cloud = _copy(tmp_path, {"config.json": b"{}", "weights.pt": b"weights"})
     _services(monkeypatch, cloud)
     reference = resolve_snapshot_file_ref(cloud.snapshot, cloud.members[1])
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     assert store.read(reference) == b"weights"
     assert store.registry.file_backings(reference) == (reference,)
     assert store.registry.backings(cloud.snapshot) == ()
@@ -458,7 +458,7 @@ def test_raw_publication_registers_canonical_inventory_once(
         resolve_snapshot_file_ref(inventory.source, member)
         for member in inventory.source_files
     )
-    saved = LocalArtifactStore(tmp_path).registry.snapshot(inventory.source)
+    saved = ArtifactStore(tmp_path).registry.snapshot(inventory.source)
     assert saved is not None and saved.inventory == inventory
 
 
@@ -468,7 +468,7 @@ def test_only_raw_publications_get_standalone_retention_entries(tmp_path: Path) 
         tmp_path, LocalStorageDestination(), {"ready.json": b"ready"}
     )["ready.json"]
     source = _snapshot(reference)
-    registry = LocalArtifactStore(tmp_path).registry
+    registry = ArtifactStore(tmp_path).registry
     assert registry.retention(source, "ready.json") == "inherit"
     set_artifact_retention(tmp_path, source, "ready.json", "keep")
     assert registry.retention(source, "ready.json") == "keep"
@@ -527,10 +527,10 @@ def test_hardlink_adoption_keeps_foreign_file_observations_current(
     consumer = tmp_path / "consumer"
     producer.mkdir()
     consumer.mkdir()
-    original_store = LocalArtifactStore(producer)
+    original_store = ArtifactStore(producer)
     reference = original_store.resolved_files({"weights.pt": b"weights"})[0]
     original = original_store.resolve(reference)
-    adopted = LocalArtifactStore(consumer).adopt_verified_reference(reference, original)
+    adopted = ArtifactStore(consumer).adopt_verified_reference(reference, original)
     assert adopted.read_bytes() == original.read_bytes() == b"weights"
     source = _snapshot(reference)
     record = original_store.registry.snapshot(source)
@@ -552,7 +552,7 @@ def test_hardlink_adoption_keeps_foreign_file_observations_current(
 
 def test_standalone_fetcher_holds_protection_across_memo_reads(tmp_path: Path) -> None:
     """A standalone verifier protects cached paths until its fetcher closes."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     reference = store.resolved_files({"weights.pt": b"weights"})[0]
     fetcher = RunFetcher(tmp_path, store, "")
     assert fetcher.read(reference) == b"weights"
@@ -572,10 +572,8 @@ def test_standalone_fetcher_also_holds_the_foreign_store(tmp_path: Path) -> None
     consumer = tmp_path / "consumer"
     producer.mkdir()
     consumer.mkdir()
-    reference = LocalArtifactStore(producer).resolved_files({"weights.pt": b"weights"})[
-        0
-    ]
-    with RunFetcher(consumer, LocalArtifactStore(consumer), "") as fetcher:
+    reference = ArtifactStore(producer).resolved_files({"weights.pt": b"weights"})[0]
+    with RunFetcher(consumer, ArtifactStore(consumer), "") as fetcher:
         assert fetcher.read(reference) == b"weights"
         with PayloadLocks(producer).exclusive(reference) as acquired:
             assert not acquired
@@ -610,7 +608,7 @@ def test_nested_workflow_inherits_explicit_attached_targets(
 
 def test_bare_local_fetcher_call_holds_reader_until_close(tmp_path: Path) -> None:
     """Legacy callable readers retain the same protection as resolved reads."""
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     reference = store.resolved_files({"weights.pt": b"weights"})[0]
     with RunFetcher(tmp_path, store, "") as fetcher:
         assert fetcher(reference.stored_at) == b"weights"
@@ -652,7 +650,7 @@ def test_unseen_cloud_reference_reuses_registered_original_without_a_client(
     """Expected size and hash can find local bytes before unseen cloud metadata."""
     original = tmp_path / "original.pt"
     original.write_bytes(b"weights")
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     store._publish({"original/weights.pt": original}, path_custody="output")
     member = snapshot_file("unseen/remote.pt", b"weights")
     snapshot = GcsStageResultSnapshotRef(
@@ -681,7 +679,7 @@ def test_native_reuse_preserves_original_path_and_existing_custody(
     (tmp_path / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     original = tmp_path / "original.pt"
     original.write_bytes(b"weights")
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     monkeypatch.setattr(
         _offload, "start_publication_worker", lambda *args, **kwargs: None
     )
@@ -742,8 +740,8 @@ def test_cold_cloud_reference_uses_verified_alternate_before_original_host(
     if backing_kind == "snapshot":
         import_publication_copies(tmp_path, (copy,))
     else:
-        LocalArtifactStore(tmp_path).read(alternate)
-    store = LocalArtifactStore(tmp_path)
+        ArtifactStore(tmp_path).read(alternate)
+    store = ArtifactStore(tmp_path)
     store.resolve(alternate).unlink()
     member = snapshot_file("original/model.pt", b"weights")
     original_snapshot = GcsStageResultSnapshotRef(
@@ -775,12 +773,12 @@ def test_partial_foreign_adoption_preserves_access_to_remaining_original_members
     consumer = tmp_path / "consumer"
     producer.mkdir()
     consumer.mkdir()
-    source_store = LocalArtifactStore(producer)
+    source_store = ArtifactStore(producer)
     references = source_store.resolved_files(
         {"config.json": b"{}", "weights.pt": b"weights"}
     )
     configuration, weights = references
-    current = LocalArtifactStore(consumer)
+    current = ArtifactStore(consumer)
     adopted = current.adopt_verified_reference(
         configuration, source_store.resolve(configuration)
     )
@@ -857,7 +855,7 @@ def test_workflow_publishes_git_proof_and_restores_after_source_eviction(
     monkeypatch.setattr(ViperCloud, "for_target", classmethod(target_service))
     monkeypatch.setattr(ViperCloud, "for_reference", classmethod(reference_service))
     monkeypatch.setattr(ViperCloud, "for_snapshot", classmethod(reference_service))
-    store = LocalArtifactStore(original)
+    store = ArtifactStore(original)
     with workflow(original, targets=(target,)) as owner:
         with RunFetcher(original, store, str(location.repository)) as fetcher:
             cached = fetcher.path(reference)
@@ -884,7 +882,7 @@ def test_workflow_publishes_git_proof_and_restores_after_source_eviction(
     monkeypatch.setattr(_source, "run_git", forbidden)
     monkeypatch.setattr(_source, "fetch_git_file_bytes", forbidden)
     import_publication_copies(fresh, copies, targets=(target,))
-    current = LocalArtifactStore(fresh, targets=(target,))
+    current = ArtifactStore(fresh, targets=(target,))
     assert current.registry.git_file_proof(location) is not None
     transfers = len(provider.fetch_to_path_calls)
     with sqlite3.connect(current.registry.path) as connection:

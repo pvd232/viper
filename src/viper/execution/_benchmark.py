@@ -30,7 +30,7 @@ from ..repository import resolve_path
 from ..runs import RunAttempt, RunPlan, RunResult
 from ..serialization import parse_yaml_bytes, serialize_document, write_synchronized
 from ..storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     bind_run_destination,
     load_storage_settings,
     publish_resolved_files,
@@ -74,7 +74,7 @@ def benchmark(
         source_repository = (
             run_git(root, "remote", "get-url", "origin").decode().strip()
         )
-        fetcher = RunFetcher(root, LocalArtifactStore(root), source_repository)
+        fetcher = RunFetcher(root, ArtifactStore(root), source_repository)
         run = RunPlan.model_validate(parse_yaml_bytes(fetcher.read(candidate.spec)))
         if str(run.source.repository) != source_repository:
             raise BenchmarkExecutionError(

@@ -192,7 +192,7 @@ from viper.stages import (
     TrainApplication,
 )
 from viper.stages import EvalApplication as EvaluateSpec
-from viper.storage import LocalArtifactStore
+from viper.storage import ArtifactStore
 from viper.verification import (
     verify_benchmark_result,
     verify_promoted_artifact,
@@ -4154,7 +4154,7 @@ def test_knowledge_records_preserve_immutable_evidence(tmp_path: Path) -> None:
     )
     second = store.publish_assignment(assignment)
 
-    local = LocalArtifactStore(tmp_path)
+    local = ArtifactStore(tmp_path)
     first_record = KnowledgeRecordEnvelope.model_validate(
         parse_yaml_bytes(local.fetch(first.record.stored_at))
     )

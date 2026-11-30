@@ -146,7 +146,7 @@ from viper.stages import (
     StageInvocationReceipt,
     TrainApplication,
 )
-from viper.storage import LocalArtifactStore
+from viper.storage import ArtifactStore
 from viper.verification import (
     VerificationSession,
     _verify_pointer_producer_structure,
@@ -2694,7 +2694,7 @@ def test_pointer_producer_reuses_structural_proof_without_payloads(
     )
     fetcher = RunFetcher(
         tmp_path,
-        LocalArtifactStore(tmp_path),
+        ArtifactStore(tmp_path),
         str(REPOSITORY),
     )
 

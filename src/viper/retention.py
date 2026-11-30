@@ -50,7 +50,7 @@ from .references import (
 from .repository import PathError, resolve_path
 from .runs import RunAttempt, RunResult
 from .serialization import document_digest, parse_yaml_bytes
-from .storage import LocalArtifactStore, load_storage_settings
+from .storage import ArtifactStore, load_storage_settings
 from .workspace import RunWorkspaceLock, WorkspaceError
 
 
@@ -96,7 +96,7 @@ def _completed(root: Path, operation: Operation) -> bool:
 
 
 def _backed(
-    storage: LocalArtifactStore,
+    storage: ArtifactStore,
     reference: ResolvedFileRef,
 ) -> bool:
     """Find verified cloud bytes with the requested size and hash."""
@@ -119,7 +119,7 @@ def _backed(
 
 
 def _permitted(
-    storage: LocalArtifactStore,
+    storage: ArtifactStore,
     cnx: sqlite3.Connection,
     reference: ResolvedFileRef,
     default_offload: bool | None,
@@ -136,7 +136,7 @@ def _permitted(
 
 
 def _remove_copy(
-    storage: LocalArtifactStore,
+    storage: ArtifactStore,
     locks: PayloadLocks,
     reference: ResolvedFileRef,
     expected: LocalSource,
@@ -214,7 +214,7 @@ def _remove_copy(
 
 
 def _cleanup(
-    storage: LocalArtifactStore,
+    storage: ArtifactStore,
     used: tuple[ResolvedFileRef, ...],
     locations: tuple[Location, ...],
     *,
@@ -281,14 +281,14 @@ def cleanup_operation(
 ) -> bool | None:
     """Remove eligible copies, returning None when a transient hold requires retry."""
     return _cleanup(
-        LocalArtifactStore(root, operation.store),
+        ArtifactStore(root, operation.store),
         operation.refs,
         operation.locations,
         operation=operation,
     )[0]
 
 
-def _ensure_backing(storage: LocalArtifactStore, reference: ResolvedFileRef) -> None:
+def _ensure_backing(storage: ArtifactStore, reference: ResolvedFileRef) -> None:
     """Reuse saved proof or verify an existing cloud snapshot for manual cleanup."""
     if _backed(storage, reference):
         return
@@ -343,7 +343,7 @@ def evict_cloud_backed_run_files(
     deletion. Automatic cleanup instead follows the current storage.offload setting.
     Files outside Viper's ownership and nonempty directories remain untouched.
     """
-    storage = LocalArtifactStore(repository_root)
+    storage = ArtifactStore(repository_root)
     root = storage.repository_root
     reference = run.reference if isinstance(run, RunExecutionResult) else run
     if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
@@ -463,7 +463,7 @@ def set_artifact_retention(
     Save keep before resolving files. A failed resolution leaves keep saved
     and raises the error. Inherit and offload wake the existing cleanup worker.
     """
-    storage = LocalArtifactStore(repository_root, store)
+    storage = ArtifactStore(repository_root, store)
     storage.registry.set_retention(source, selection, preference)
     if preference == "keep":
         for reference in storage.registry.artifact_files(source, selection):

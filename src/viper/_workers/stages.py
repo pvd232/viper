@@ -50,7 +50,7 @@ from ..stages import (
     StageInvocationReceipt,
     validate_stage_definition,
 )
-from ..storage import LocalArtifactStore
+from ..storage import ArtifactStore
 from ..workspace import attempt_output_paths
 from ..workspace import planned_stage_context as _planned_stage_context
 from .file_access import StageFileAccessObserver
@@ -303,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
         if lazy:
             fetcher = RunFetcher(
                 root,
-                LocalArtifactStore(
+                ArtifactStore(
                     root, worker_context.reader_store, targets=worker_context.targets
                 ),
                 str(run.source.repository),

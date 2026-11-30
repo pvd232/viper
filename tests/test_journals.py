@@ -30,7 +30,7 @@ from viper.knowledge import (
 from viper.references import RunResultRef
 from viper.serialization import document_digest
 from viper.storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     LocalStorageDestination,
     publish_resolved_files,
 )
@@ -202,7 +202,7 @@ def test_publication_rejects_assertion_not_matching_retained_span(
     source = publish_resolved_files(
         tmp_path, LocalStorageDestination(), {"knowledge/journal.md": raw}
     )["knowledge/journal.md"]
-    run_ref = LocalArtifactStore(tmp_path).resolved_files({"run.yaml": b"run"})[0]
+    run_ref = ArtifactStore(tmp_path).resolved_files({"run.yaml": b"run"})[0]
     assertion = JournalAssertion(
         assertion_id="bad-span",
         kind="note",

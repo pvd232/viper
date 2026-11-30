@@ -60,7 +60,7 @@ from .serialization import (
     parse_yaml_bytes,
 )
 from .stages import StageApplication, StageResult
-from .storage import LocalArtifactStore, snapshot_file
+from .storage import ArtifactStore, snapshot_file
 from .verification import verify_pointer_producer
 from .workspace import workspace_policy
 
@@ -373,7 +373,7 @@ class RunGraphReader:
 
 
 def register_stage_artifacts(
-    store: LocalArtifactStore,
+    store: ArtifactStore,
     stage_id: StageId,
     snapshot: StageResultSnapshotRef,
     artifacts: Mapping[ArtifactName, ResolvedArtifact],
@@ -410,7 +410,7 @@ def enroll_run(
     previous = session.enrolled_runs.get(key)
     if previous is not None:
         return previous
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     fetcher = RunFetcher(root, store, str(source.repository))
     terminal = RunResult.model_validate(parse_yaml_bytes(fetcher.read(reference)))
     plan = RunPlan.model_validate(parse_yaml_bytes(fetcher.read(terminal.spec)))
@@ -496,7 +496,7 @@ def enroll_plan_inputs(
     repository = str(read_source(root).repository)
     if repository != str(run.source.repository):
         raise ValueError("Git origin differs from RunPlan.source.repository")
-    fetcher = RunFetcher(root, LocalArtifactStore(root), repository)
+    fetcher = RunFetcher(root, ArtifactStore(root), repository)
     enrolled: set[RunResultRef] = set()
     for stage in run.stages:
         spec = stages[stage.stage_id]

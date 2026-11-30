@@ -60,7 +60,7 @@ from .stages import (
     validate_stage_definition,
     verify_stage_implementation_bytes,
 )
-from .storage import LocalArtifactStore
+from .storage import ArtifactStore
 from .verification import (
     VerificationSession,
     verify_artifact_in_run,
@@ -185,7 +185,7 @@ def preflight_plan(
         source_repository_matches = False
     fetch = fetcher
     if origin is not None and fetch is None:
-        fetch = RunFetcher(root, LocalArtifactStore(root), str(origin.repository))
+        fetch = RunFetcher(root, ArtifactStore(root), str(origin.repository))
     plan_is_frozen = False
     if origin is not None and fetch is not None and source_repository_matches:
         try:

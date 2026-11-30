@@ -75,7 +75,7 @@ from viper.stages import (
     StageInvocationReceipt,
     TrainApplication,
 )
-from viper.storage import LocalArtifactStore
+from viper.storage import ArtifactStore
 from viper.verification import verify_run_result
 
 REPOSITORY = "https://github.com/example/viper-signal-project"
@@ -354,7 +354,7 @@ def test_live_l4_stage_records_requested_backend(
     )
 
     result = execute_run(run_path, repository_root=root)
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     fetcher = RunFetcher(root, store, REPOSITORY)
     verified = verify_run_result(
         result.record,
@@ -525,7 +525,7 @@ def test_signal_closes_attempt_with_active_stage_evidence(
         parse_yaml_bytes((root / RUN_ROOT / "resolved.yaml").read_bytes())
     )
     run_spec = RunPlan.model_validate(parse_yaml_bytes(run_path.read_bytes()))
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     fetcher = RunFetcher(root, store, REPOSITORY)
     attempt = read_attempt_reference(
         run.attempts[-1],
@@ -629,7 +629,7 @@ def test_python_adapter_and_cli_share_verification_boundary(
         resolved = RunResult.model_validate(
             parse_yaml_bytes((root / RUN_ROOT / "resolved.yaml").read_bytes())
         )
-        store = LocalArtifactStore(root)
+        store = ArtifactStore(root)
         verified_runs.append(
             verify_run_result(
                 resolved,
@@ -658,13 +658,11 @@ def test_python_adapter_and_cli_share_verification_boundary(
     assert isinstance(resolved_train, ComputationResult)
     original_reference = attempt.invocations[-1]
     original_receipt = StageInvocationReceipt.model_validate(
-        parse_yaml_bytes(
-            LocalArtifactStore(python_root).fetch(original_reference.stored_at)
-        )
+        parse_yaml_bytes(ArtifactStore(python_root).fetch(original_reference.stored_at))
     )
     fetcher = RunFetcher(
         python_root,
-        LocalArtifactStore(python_root),
+        ArtifactStore(python_root),
         REPOSITORY,
     )
 
@@ -672,7 +670,7 @@ def test_python_adapter_and_cli_share_verification_boundary(
         receipt: StageInvocationReceipt,
     ) -> ResolvedStageInvocationRef:
         """Publish one changed receipt at the canonical path for rejection."""
-        reference = LocalArtifactStore(python_root).resolved_files(
+        reference = ArtifactStore(python_root).resolved_files(
             {
                 original_reference.stored_at.path: serialize_document(receipt),
             }

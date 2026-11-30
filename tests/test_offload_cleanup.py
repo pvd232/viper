@@ -47,7 +47,7 @@ from viper.references import (
 )
 from viper.retention import RunFileEvictionError, cleanup_operation
 from viper.serialization import document_digest
-from viper.storage import LocalArtifactStore, ViperCloudDestination
+from viper.storage import ArtifactStore, ViperCloudDestination
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
@@ -66,7 +66,7 @@ class _CleanupCase:
         self.root = root.resolve(strict=True)
         root = self.root
         (root / "viper.toml").write_text("[storage]\noffload = true\n")
-        self.storage = LocalArtifactStore(root)
+        self.storage = ArtifactStore(root)
         self.raw = b"model weights"
         self.source = self.storage.snapshot({"weights.bin": self.raw})
         self.inventory = SnapshotInventory(
@@ -230,7 +230,7 @@ def test_cleanup_releases_original_and_cache_without_reopening_cloud(
         load_job(case.operation_path.parent / "jobs" / f"{case.operation.jobs[0]}.json")
         == proof
     )
-    assert LocalArtifactStore(case.root).snapshot_files(case.source) == (case.member,)
+    assert ArtifactStore(case.root).snapshot_files(case.source) == (case.member,)
 
 
 @pytest.mark.parametrize("field", ("status", "published"))
@@ -465,7 +465,7 @@ def test_verified_cloud_read_offloads_with_portable_file_proof(
         {"cloud/weights.bin": b"weights", "cloud/unread.bin": b"unread"},
     )
     remote = references["cloud/weights.bin"]
-    storage = LocalArtifactStore(root)
+    storage = ArtifactStore(root)
     path = storage.resolve(remote, cloud=cloud)
     cloud_source = GcsStageResultSnapshotRef.model_validate(
         remote.stored_at.model_dump(exclude={"path"})

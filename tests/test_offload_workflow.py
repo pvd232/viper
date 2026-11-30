@@ -70,7 +70,7 @@ from viper.runs import RunAttempt, RunPlan, RunResult
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import ComputationApplication, ComputationResult, TrainApplication
 from viper.storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     LocalSnapshotPublisher,
     LocalStoreError,
     ViperCloudDestination,
@@ -339,7 +339,7 @@ def _reference_selection(
     snapshot = LocalStageResultSnapshotRef(
         workspace=root, commit=manifest_revision(members)
     )
-    store = LocalArtifactStore(root)
+    store = ArtifactStore(root)
     store.registry.register_snapshot(
         SnapshotSources(
             inventory=SnapshotInventory(source=snapshot, source_files=members)
@@ -461,7 +461,7 @@ def test_artifact_object_binds_before_opening_selected_payload(
         pytest.fail("absent bytes must not be served")
 
     # Populate the existing cache through a distinct immutable occurrence.
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     resident = store.resolved_files({"independent/other.bin": b"weights"})[0]
     identity = selected.identity
     with workflow(tmp_path):
@@ -555,7 +555,7 @@ def test_cloud_checkpoint_inference_manages_local_lifetime(
     assert stream.closed
     # The single-file read owns its workflow; no manual release is required.
     assert current_session() is None
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     cached = store.resolve(reference)
     assert cached.read_bytes() == payload
     assert len(provider.fetch_to_path_calls) == 1
@@ -568,7 +568,7 @@ def test_cloud_checkpoint_inference_manages_local_lifetime(
 def test_object_open_rejects_corrupt_payload(tmp_path: Path) -> None:
     """A bound identity must not serve changed cache bytes."""
     _workspace(tmp_path)
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     reference = store.resolved_files({"weights.bin": b"weights"})[0]
     store.resolve(reference).write_bytes(b"corrupt")
     with RunFetcher(tmp_path, store, "local") as fetcher:
@@ -693,9 +693,9 @@ def test_local_producer_keeps_its_original_git_source_available(
     location = GitFileRef(repository=repository, commit=commit, path="source.py")
     with pytest.raises(VerificationError):
         run_git(consumer, "show", f"{commit}:source.py")
-    original = LocalArtifactStore(producer)
+    original = ArtifactStore(producer)
     record = original.resolved_files({"producer.yaml": b"producer record"})[0]
-    store = LocalArtifactStore(consumer)
+    store = ArtifactStore(consumer)
     if adopt_first:
         store.adopt_verified_reference(record, original.resolve(record))
     with RunFetcher(consumer, store, consumer_repository) as fetcher:
@@ -742,7 +742,7 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
 ) -> None:
     """A matching cached SHA cannot override the committed source at its address."""
     compiled, _ = _compiled_plan(tmp_path)
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     original = compiled.run.stages[0]
     spec = TrainApplication.model_validate(
         parse_yaml_bytes(compiled.files[original.spec])

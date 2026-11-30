@@ -147,7 +147,7 @@ python tools/select_impacted_tests.py \
   --graph /path/outside/the/repository/source-graph.json \
   --source-root . \
   --observers tests/declaration_observers.toml \
-  --declaration src/viper/storage.py:LocalArtifactStore
+  --declaration src/viper/storage.py:ArtifactStore
 ```
 
 To analyze another repository, keep the command in the VIPER checkout and pass

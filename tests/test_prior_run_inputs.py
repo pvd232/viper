@@ -19,12 +19,12 @@ from viper.references import (
 )
 from viper.roles import DataRole
 from viper.serialization import parse_yaml_bytes
-from viper.storage import LocalArtifactStore, ViperCloudDestination
+from viper.storage import ArtifactStore, ViperCloudDestination
 
 
 def _publish_run(root: Path, path: str, raw: bytes = b"resolved run") -> RunResultRef:
     """Publish one terminal document and return its bound local reference."""
-    reference = LocalArtifactStore(root).resolved_files({path: raw})[0]
+    reference = ArtifactStore(root).resolved_files({path: raw})[0]
     return RunResultRef.model_validate(reference.model_dump(mode="python"))
 
 
@@ -46,7 +46,7 @@ def test_prior_run_input_publishes_verified_pointer(tmp_path) -> None:
     assert isinstance(frozen, StoredInputRef)
     assert frozen.materialization == "attempt_workspace"
     assert isinstance(frozen.pointer, ResolvedArtifactPointerRef)
-    raw = LocalArtifactStore(tmp_path).fetch(frozen.pointer.stored_at)
+    raw = ArtifactStore(tmp_path).fetch(frozen.pointer.stored_at)
     assert len(raw) == frozen.pointer.bytes
     assert hashlib.sha256(raw).hexdigest() == frozen.pointer.sha256
     assert ArtifactPointer.model_validate(parse_yaml_bytes(raw)) == ArtifactPointer(
@@ -176,13 +176,13 @@ def test_local_pointer_accepts_a_run_from_another_workspace(
     assert (
         RunFetcher(
             consumer,
-            LocalArtifactStore(consumer),
+            ArtifactStore(consumer),
             "",
         )(run.stored_at)
         == b"resolved run"
     )
     assert stored.pointer.stored_at.workspace == consumer
-    pointer_raw = LocalArtifactStore(consumer).fetch(stored.pointer.stored_at)
+    pointer_raw = ArtifactStore(consumer).fetch(stored.pointer.stored_at)
     assert ArtifactPointer.model_validate(parse_yaml_bytes(pointer_raw)).run == run
     monkeypatch.chdir(consumer)
     assert fetch_local_file_bytes(run.stored_at) == b"resolved run"

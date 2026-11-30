@@ -55,7 +55,7 @@ from viper.references import (
     resolve_snapshot_file_ref,
 )
 from viper.storage import (
-    LocalArtifactStore,
+    ArtifactStore,
     RunPromotionPolicy,
     TransferLimits,
     snapshot_file,
@@ -342,7 +342,7 @@ def test_republication_recovers_commit_after_lost_response(
         provider=provider,
     )
     destination = ViperCloudDestination(owner="owner", workspace="models")
-    source = LocalArtifactStore(tmp_path).snapshot({"weights.bin": b"weights"})
+    source = ArtifactStore(tmp_path).snapshot({"weights.bin": b"weights"})
     files = (
         SnapshotFileRef(
             path="weights.bin",
@@ -395,7 +395,7 @@ def test_republication_reuses_prepared_identities(
         provider=provider,
     )
     destination = ViperCloudDestination(owner="owner", workspace="models")
-    source = LocalArtifactStore(tmp_path).snapshot({"weights.bin": b"weights"})
+    source = ArtifactStore(tmp_path).snapshot({"weights.bin": b"weights"})
     files = (snapshot_file("weights.bin", b"weights"),)
     payload = tmp_path / "weights.bin"
     payload.write_bytes(b"weights")
@@ -458,7 +458,7 @@ def test_republication_keeps_an_uncertain_write_pending(
         provider=provider,
     )
     destination = ViperCloudDestination(owner="owner", workspace="models")
-    source = LocalArtifactStore(tmp_path).snapshot({"file.bin": b"x"})
+    source = ArtifactStore(tmp_path).snapshot({"file.bin": b"x"})
     files = (
         SnapshotFileRef(
             path="file.bin", bytes=1, sha256=hashlib.sha256(b"x").hexdigest()
@@ -704,7 +704,7 @@ def test_transfer_space_checks_capacity_and_preserves_source_files(
     space = TransferSpace(tmp_path / "copy", limits)
     fetcher = RunFetcher(
         tmp_path,
-        LocalArtifactStore(tmp_path),
+        ArtifactStore(tmp_path),
         "https://example.test/code",
         cache_root=space.cache,
     )
@@ -712,7 +712,7 @@ def test_transfer_space_checks_capacity_and_preserves_source_files(
         space.check(40, 40)
     with pytest.raises(RunPromotionError, match="cache budget is insufficient"):
         space.check(33)
-    (local,) = LocalArtifactStore(tmp_path).resolved_files({"original.bin": b"weights"})
+    (local,) = ArtifactStore(tmp_path).resolved_files({"original.bin": b"weights"})
     original = fetcher.path(local)
     remote = ResolvedFileRef(
         stored_at=HuggingFaceFileRef(
@@ -739,7 +739,7 @@ def test_transfer_space_checks_capacity_and_preserves_source_files(
     assert original.read_bytes() == b"weights"
     assert fetcher.path(local) == original
     assert directory_bytes(space.root) == 0
-    shared = RunFetcher(tmp_path, LocalArtifactStore(tmp_path), "")
+    shared = RunFetcher(tmp_path, ArtifactStore(tmp_path), "")
     with pytest.raises(RunPromotionError, match="cleanup requires the copy's cache"):
         space.release(shared)
 
@@ -861,7 +861,7 @@ def test_republication_retains_bounded_destination_cache(
         tmp_path / "copy",
         TransferLimits(staging_bytes=128, cache_bytes=budget, connections=2),
     )
-    store = LocalArtifactStore(tmp_path)
+    store = ArtifactStore(tmp_path)
     payloads = {"a.bin": b"weights", "b.bin": b"another"}
     source = store.snapshot(payloads)
     api = MemoryHub(tmp_path / "hub")
@@ -886,7 +886,7 @@ def test_republication_retains_bounded_destination_cache(
     source_reader = RunFetcher(tmp_path, store, "", cache_root=space.cache / "source")
     # The comparison keeps its source readable, while this destination namespace
     # has no resident originals that could bypass the remote-only cache exercise.
-    destination_store = LocalArtifactStore(tmp_path, store=".viper/destination-store")
+    destination_store = ArtifactStore(tmp_path, store=".viper/destination-store")
     reader = RunFetcher(
         tmp_path, destination_store, "", cache_root=space.cache / "destination"
     )
