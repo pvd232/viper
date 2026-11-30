@@ -885,6 +885,13 @@ def test_stage_api_matches_cli_and_mcp(
         path == stage and kwargs["repository_root"] == root for path, kwargs in calls
     )
     assert "execute_stage" not in {tool.name for tool in tool_registry("read")}
+    for field in ("bindings", "output"):
+        assert field not in api.ExecuteStageRequest.model_fields
+        rejected = call_tool(
+            root, "execute", "execute_stage", {"stage_spec": "stage.yaml", field: {}}
+        )
+        assert rejected.is_error
+    assert len(calls) == 3
 
 
 @pytest.mark.parametrize("operation,attempt_id", (("run", 1), ("retry", 2)))

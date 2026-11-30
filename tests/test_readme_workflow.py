@@ -22,11 +22,16 @@ from viper import _subprocess as subprocess
 from viper import api, execution
 from viper._workers.objects import LiveOutputObjects
 from viper.artifact_values import ArtifactPointer, FileObject, StageArtifactRef
-from viper.authoring import run_artifact
+from viper.authoring import (
+    InputBinding,
+    RunArtifactDraft,
+    freeze_stage_plan,
+    input,
+    run_artifact,
+)
 from viper.catalog import ArtifactQuery, catalog
 from viper.cloud import ViperCloud
 from viper.execution._offload_worker import drain_once
-from viper.execution._restore import resolve_benchmark_reference
 from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import RunExecutionResult
 from viper.inputs import StoredInputRef
@@ -93,7 +98,7 @@ def _independent_stage(
     parent: Path,
     stage_id: str,
     *,
-    bindings: dict[str, ArtifactPointer] | None = None,
+    inputs: tuple[InputBinding, ...] = (),
 ) -> RunExecutionResult:
     """Execute one saved application without changing its parent plan or result."""
     parent_raw = parent.read_bytes()
@@ -101,7 +106,11 @@ def _independent_stage(
     plan_raw = plan_path.read_bytes()
     plan = RunPlan.model_validate(parse_yaml_bytes(plan_raw))
     stage_ref = next(item for item in plan.stages if item.stage_id == stage_id)
-    result = execution.stage(root / stage_ref.spec, bindings=bindings)
+    stage_path = root / stage_ref.spec
+    frozen = freeze_stage_plan(stage_path, inputs=inputs) if inputs else None
+    result = execution.stage(stage_path if frozen is None else frozen.stage_path)
+    if frozen is not None:
+        assert result.record.spec == frozen.reference
     assert result.status == "succeeded"
     assert result.completed_stage_ids == (stage_id,)
     store = ArtifactStore(root)
@@ -121,18 +130,20 @@ def _independent_stage(
     spec = load_stage_document(
         parse_yaml_bytes((root / independent.stages[0].spec).read_bytes())
     )
-    if bindings:
+    if inputs:
         assert isinstance(spec, ComputationApplication)
-        for name, pointer in bindings.items():
-            selected = spec.inputs[name]
+        for binding in inputs:
+            draft = binding.source
+            assert isinstance(draft, RunArtifactDraft)
+            selected = spec.inputs[binding.name]
             assert isinstance(selected, StoredInputRef)
             assert isinstance(selected.pointer, ResolvedArtifactPointerRef)
-            assert (
-                ArtifactPointer.model_validate(
-                    parse_yaml_bytes(store.read(selected.pointer))
-                )
-                == pointer
+            pointer = ArtifactPointer.model_validate(
+                parse_yaml_bytes(store.read(selected.pointer))
             )
+            assert pointer.run == draft.run
+            assert pointer.artifact == draft.artifact
+            assert pointer.benchmark_result == draft.benchmark_result
     return result
 
 
@@ -289,15 +300,10 @@ def test_extended_examples_execute_complete_workflows(
             assert [pair[1] for pair in pairs] == [8.0, 12.0]
             assert [pair[0] for pair in pairs] == pytest.approx([8.0, 12.0], abs=0.001)
             candidate = predictions[0]
-            model = ArtifactPointer(
-                run=execution.resolve_run_reference(root, candidate),
-                artifact=StageArtifactRef(stage_id="train", artifact_name="model"),
-                benchmark_result=resolve_benchmark_reference(
-                    root, candidate.with_name("benchmark.result.yaml")
-                ),
-            )
+            model = run_artifact(candidate)
+            assert model.benchmark_result is not None
             independent = _independent_stage(
-                root, candidate, "eval", bindings={"model": model}
+                root, candidate, "eval", inputs=(input("model", source=model),)
             )
             assert (
                 json.loads(
@@ -340,14 +346,7 @@ def test_extended_examples_execute_complete_workflows(
                 root,
                 models[0],
                 "train",
-                bindings={
-                    "dataset": ArtifactPointer(
-                        run=retrieved.reference,
-                        artifact=StageArtifactRef(
-                            stage_id="download", artifact_name="dataset"
-                        ),
-                    )
-                },
+                inputs=(input("dataset", source=run_artifact(retrieved.path)),),
             )
             assert json.loads(
                 _artifact(root, trained.path, "train", "model").read_text()
@@ -378,14 +377,11 @@ def test_extended_examples_execute_complete_workflows(
                 root,
                 runs[0],
                 "report",
-                bindings={
-                    "dataset": ArtifactPointer(
-                        run=execution.resolve_run_reference(root, runs[0]),
-                        artifact=StageArtifactRef(
-                            stage_id="prepare", artifact_name="dataset"
-                        ),
-                    )
-                },
+                inputs=(
+                    input(
+                        "dataset", source=run_artifact(runs[0], "prepare", "dataset")
+                    ),
+                ),
             )
             assert (
                 _artifact(root, report.path, "report", "report").read_text()
@@ -755,9 +751,9 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
     )
     saved_inputs = {}
     for name in ("test_data", "test_split"):
-        saved_inputs[name] = run_artifact(
-            reference,
-            StageArtifactRef(stage_id="build", artifact_name=name),
+        saved_inputs[name] = RunArtifactDraft(
+            run=reference,
+            artifact=StageArtifactRef(stage_id="build", artifact_name=name),
             path=f"inputs/{name}.json",
             data_role=DataRole.BENCHMARK,
         )

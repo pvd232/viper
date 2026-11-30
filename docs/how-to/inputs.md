@@ -192,31 +192,18 @@ It stores the completed result in `data_run`. Inside that example's `main()`,
 the following calls select those outputs for the evaluation run:
 
 ```python
-from viper.roles import DataRole
-
-from viper.artifact_values import StageArtifactRef
 from viper.authoring import run_artifact
 
-test_data = run_artifact(
-    data_run.reference,
-    StageArtifactRef(stage_id="build", artifact_name="test_data"),
-    path="inputs/test.csv",
-    data_role=DataRole.BENCHMARK,
-)
-test_split = run_artifact(
-    data_run.reference,
-    StageArtifactRef(stage_id="build", artifact_name="test_split"),
-    path="inputs/holdout.json",
-    data_role=DataRole.BENCHMARK,
-)
+test_data = run_artifact(data_run.path, "build", "test_data")
+test_split = run_artifact(data_run.path, "build", "test_split")
 ```
 
-Here `data_run` is the result of an earlier `execution.run()` that produced the
-named artifacts. Each `path` declares a logical input location beneath
-`inputs/`. Freezing saves a pointer to the selected artifact. Before running
-the consumer, VIPER checks the exact producer and the selected artifact's
-identity. The consumer receives a file value or an exact-member bundle mapping
-through `context.inputs`.
+Here `data_run` is the result of an earlier `execution.run()`. VIPER selects
+the exact saved artifact and derives its data role and logical input path.
+Omit both names to select the run's terminal artifact. An optional `path`
+declares a different logical input location beneath `inputs/`. Freezing saves
+the immutable pointer internally. The consumer receives a file value or an
+exact-member bundle mapping through `context.inputs`.
 
 The resolver reuses verified resident bytes or retrieves the required payload.
 Declared-file observation may create an attempt-owned input path under

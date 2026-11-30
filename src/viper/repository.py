@@ -94,9 +94,15 @@ def resolve_root(root: Path | None = None, *, require_git: bool = True) -> Path:
     return resolved
 
 
-def resolve_execution_path(path: Path, root: Path | None = None) -> tuple[Path, Path]:
+def resolve_execution_path(
+    path: Path,
+    root: Path | None = None,
+    *,
+    require_git: bool = True,
+    operation: PathOperation = "read",
+) -> tuple[Path, Path]:
     """Resolve a saved execution record and infer its enclosing workspace."""
-    workspace = resolve_root(path if root is None else root)
+    workspace = resolve_root(path if root is None else root, require_git=require_git)
     selected = path if path.is_absolute() or root is None else workspace / path
     absolute = Path(os.path.abspath(selected))
     if absolute.is_relative_to(workspace):
@@ -109,7 +115,7 @@ def resolve_execution_path(path: Path, root: Path | None = None) -> tuple[Path, 
                 break
         else:
             raise PathError("execution record is outside the workspace")
-    return workspace, resolve_path(workspace, relative.as_posix(), operation="read")
+    return workspace, resolve_path(workspace, relative.as_posix(), operation=operation)
 
 
 def read_source(root: Path | None = None, *, remote: str = "origin") -> GitSource:
@@ -513,7 +519,6 @@ from {package}.stages.eval import eval
 from {package}.stages.train import train, training_loss
 
 from viper import execution
-from viper.artifact_values import StageArtifactRef
 from viper.authoring import (
     experiment,
     input,
@@ -638,15 +643,11 @@ if __name__ == "__main__":
         # The benchmark and eval require the immutable completed data reference.
         test_data = run_artifact(
             data_reference,
-            StageArtifactRef(stage_id="build", artifact_name="test_data"),
-            path="inputs/benchmark_test.csv",
-            data_role=DataRole.BENCHMARK,
+            "build", "test_data", repository_root=root,
         )
         test_split = run_artifact(
             data_reference,
-            StageArtifactRef(stage_id="build", artifact_name="test_split"),
-            path="inputs/benchmark_split.json",
-            data_role=DataRole.BENCHMARK,
+            "build", "test_split", repository_root=root,
         )
         evaluation = stage(
             eval,

@@ -26,7 +26,7 @@ from ..references import (
     ResolvedBenchmarkSpecRef,
     storage_file,
 )
-from ..repository import resolve_path
+from ..repository import resolve_execution_path, resolve_path
 from ..runs import RunAttempt, RunPlan, RunResult
 from ..serialization import parse_yaml_bytes, serialize_document, write_synchronized
 from ..storage import (
@@ -60,14 +60,7 @@ def benchmark(
     """Execute, assemble, verify, and publish one benchmark confirmation."""
     root = repository_root.resolve()
     with workflow(root, session=_session) as publication, ExitStack() as ownership:
-        selected = (
-            resolved_run_path
-            if resolved_run_path.is_absolute()
-            else root / resolved_run_path
-        )
-        candidate_path = resolve_path(
-            root, selected.relative_to(root).as_posix(), operation="write"
-        )
+        _, candidate_path = resolve_execution_path(resolved_run_path, root)
         candidate_raw = candidate_path.read_bytes()
         candidate = RunResult.model_validate(parse_yaml_bytes(candidate_raw))
         run_spec_path = candidate_path.with_name("spec.yaml")

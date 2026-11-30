@@ -13,10 +13,8 @@ import viper._subprocess as subprocess
 
 from .._graph import enroll_run
 from .._schema import SHA256
-from ..artifact_values import ArtifactPointer
 from ..authoring import RunPlanDraft, freeze_run_plan, freeze_stage_plan
 from ..cloud import ViperCloud
-from ..ids import InputName, OutputName
 from ..references import (
     GcsFileRef,
     HuggingFaceFileRef,
@@ -292,24 +290,19 @@ def stage(
     stage_spec_path: Path,
     *,
     repository_root: Path | None = None,
-    bindings: Mapping[InputName, ArtifactPointer] | None = None,
-    output: OutputName | None = None,
     timeout_seconds: float | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> RunExecutionResult:
     """Execute a saved stage as a complete single-stage run.
 
-    If the original plan contains other stages, freeze a new run before
-    execution. Bind each former same-run input to an exact prior-run artifact.
-    Select an output when the stage has no unambiguous default.
+    If the stage belongs to a larger plan, derive a new complete run.
+    Author unresolved inputs and ambiguous outputs before execution.
     """
     root, path = resolve_execution_path(stage_spec_path, repository_root)
     with workflow(root) as publication:
         frozen = freeze_stage_plan(
-            root,
             path,
-            bindings=bindings,
-            output=output,
+            repository_root=root,
             trusted_source_repositories=trusted_source_repositories,
         )
         return _run(

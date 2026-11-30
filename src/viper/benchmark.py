@@ -20,6 +20,7 @@ from .inputs import validate_stored_input_path
 from .metrics import MetricCriterionDraft, MetricDraft, metric_definition
 from .references import (
     ResolvedArtifactPointerRef,
+    ResolvedBenchmarkResultRef,
     ResolvedBenchmarkSpecRef,
     ResolvedFileRef,
     RunResultRef,
@@ -44,6 +45,7 @@ class RunArtifactDraft(BaseModel):
 
     run: RunResultRef
     artifact: StageArtifactRef
+    benchmark_result: ResolvedBenchmarkResultRef | None = None
     path: RelPath
     data_role: DataRole
 

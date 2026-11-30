@@ -413,7 +413,7 @@ def test_artifact_reference_returns_expected_identity_without_restoring_payload(
     policy = VerificationPolicy(trusted_source_repositories=frozenset())
     monkeypatch.setattr(
         materialization,
-        "_artifact_producer",
+        "artifact_producer",
         lambda *args: (fetcher, policy, pointer, producer),
     )
     forbidden = Mock(
@@ -440,7 +440,7 @@ def test_artifact_object_binds_before_opening_selected_payload(
     policy = VerificationPolicy(trusted_source_repositories=frozenset())
     monkeypatch.setattr(
         materialization,
-        "_artifact_producer",
+        "artifact_producer",
         lambda *args: (fetcher, policy, pointer, producer),
     )
     forbidden = Mock(side_effect=AssertionError("binding materialized the payload"))
@@ -536,7 +536,7 @@ def test_cloud_checkpoint_inference_manages_local_lifetime(
     monkeypatch.setattr(ViperCloud, "for_snapshot", lambda *_: cloud)
     monkeypatch.setattr(
         materialization,
-        "_artifact_producer",
+        "artifact_producer",
         lambda *args: (
             fetcher,
             VerificationPolicy(trusted_source_repositories=frozenset()),
@@ -590,7 +590,7 @@ def test_reference_selection_keeps_the_benchmark_estimator_guard(
     fetcher, pointer, producer, _ = _reference_selection(tmp_path, benchmarked=True)
     monkeypatch.setattr(
         materialization,
-        "_artifact_producer",
+        "artifact_producer",
         lambda *args: (
             fetcher,
             VerificationPolicy(trusted_source_repositories=frozenset()),

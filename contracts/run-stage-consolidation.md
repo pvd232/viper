@@ -12,7 +12,7 @@ single-stage run. A selected stage never writes a partial result for its parent.
 | ID | Requirement | Implementation owner | Observing check |
 | --- | --- | --- | --- |
 | RSC-REQ-01 | Resolve a saved plan from its path and retain its frozen identity during execution and retry. | [Workspace](../src/viper/workspace.py), [repository](../src/viper/repository.py) | [Independent runs and retry](../tests/test_run_execution.py) |
-| RSC-REQ-02 | Reuse the existing run if it contains only the selected stage; otherwise freeze a separate complete plan preserving source, environment, configuration, seed, execution policy and selected metrics. Require explicit immutable bindings for former same-run dependencies. | [Authoring](../src/viper/authoring.py), [execution](../src/viper/execution/__init__.py) | [Independent runs and retry](../tests/test_run_execution.py) |
+| RSC-REQ-02 | Reuse the existing run if it contains only the selected stage; otherwise freeze a separate complete plan preserving source, environment, configuration, seed, execution policy and selected metrics. Require immutable prior-run inputs authored before execution. | [Authoring](../src/viper/authoring.py), [execution](../src/viper/execution/__init__.py) | [Independent runs and retry](../tests/test_run_execution.py) |
 | RSC-REQ-03 | Expose the same typed, verified run result through Python, CLI and execute-mode MCP. Confine MCP calls to the server workspace. | [Typed API](../src/viper/api.py), [CLI](../src/viper/cli.py), [MCP](../src/viper/mcp.py) | [Stage API parity](../tests/test_api.py) |
 | RSC-REQ-04 | Permit a diagnostic report as an ordinary terminal result, but never as an input to another stage. Keep benchmark model selection and confirmation requirements. | [Plan verification](../src/viper/_verification/plan.py), [artifact binding](../src/viper/verification.py) | [Diagnostic authoring](../tests/test_diagnostic_stage.py), [plan verification](../tests/test_verification.py) |
 
@@ -44,7 +44,9 @@ single-stage run. A selected stage never writes a partial result for its parent.
 | `run_many` | Schedule complete runs with bounded concurrency | [Batch execution](../tests/test_run_execution.py), [variants example](../tests/test_readme_workflow.py) |
 
 These operations cover initial execution, recovery, confirmation, independent
-stage selection, and batch scheduling. Restoration, publication, inspection,
+stage selection, and batch scheduling. Execution never accepts input or output
+overrides. Authoring resolves prior-run artifact names and records immutable
+selection before a dependent stage is executed. Restoration, publication, inspection,
 and catalog queries remain separate concerns. They do not require another
 execution coordinator.
 

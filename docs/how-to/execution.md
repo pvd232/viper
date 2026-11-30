@@ -59,35 +59,32 @@ The corresponding CLI command is `viper stage STAGE_SPEC`; the MCP tool is
 `execute_stage`, with a `stage_spec` argument.
 
 If the stage already belongs to a one-stage run, VIPER executes that run.
-Otherwise it freezes a new one-stage plan with a new run identity and a
+Otherwise, if its inputs already refer to available external or stored
+inputs, it freezes a new one-stage plan with a new run identity and a
 separate experiment definition. The new plan preserves the selected stage's
 configuration, source, runtime requirements, replicate and metrics. It does
 not change the parent run or publish a partial parent result.
 
-Bind every former same-run dependency explicitly to an immutable artifact
-pointer. For example, after independently executing a preparation stage:
+Author former same-run inputs before execution. For example, after
+independently executing a preparation stage:
 
 ```python
-from viper.artifact_values import ArtifactPointer, StageArtifactRef
+from viper.authoring import freeze_stage_plan, input, run_artifact
 
-result = execution.stage(
+frozen = freeze_stage_plan(
     embed_spec_path,
-    bindings={
-        "features": ArtifactPointer(
-            run=prepared.reference,
-            artifact=StageArtifactRef(
-                stage_id="prepare", artifact_name="features"
-            ),
-        )
-    },
+    inputs=(input("features", source=run_artifact(prepared.path)),),
 )
+result = execution.stage(frozen.stage_path)
 ```
 
-Here `prepared` is the result of the preparation run. The CLI accepts
-the same mapping as JSON via `--bindings`; MCP accepts the mapping directly.
-Use `output` (CLI `--output`) when the stage has no unambiguous default result.
-The returned result has the same record, journal and retry semantics as a
-multi-stage run. Retry a failure using its new run's `spec.yaml`.
+Here `prepared` is the completed preparation run. `run_artifact()` selects
+its frozen terminal artifact, including its role and immutable identity.
+Supply stage and artifact names to select another output. If the stage has
+several outputs without an unambiguous default, select `output` during authoring.
+
+Execution accepts only the saved stage path and runtime options. It never
+replaces frozen inputs. Retry a failure using its new run's `spec.yaml`.
 
 The selected output of an ordinary run is stored in the existing `estimator`
 field. A diagnostic report can be that terminal output but cannot feed another

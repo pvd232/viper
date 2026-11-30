@@ -72,7 +72,7 @@ from .execution.results import (
     RunExecutionResult,
     RunExportResult,
 )
-from .ids import InputName, OutputName, RunId, StageId
+from .ids import RunId, StageId
 from .inspection import (
     InspectionError,
     PlanDiff,
@@ -371,13 +371,6 @@ class ExecuteStageRequest(_OptionalSourceTrust):
 
     stage_spec: Path
     root: Path | None = None
-    bindings: dict[InputName, ArtifactPointer] = Field(
-        default_factory=dict,
-        description="Exact prior-run artifacts for former same-run inputs.",
-    )
-    output: OutputName | None = Field(
-        default=None, description="Default result output when selection is ambiguous."
-    )
     timeout_seconds: float | None = Field(default=None, gt=0)
 
 
@@ -1071,8 +1064,6 @@ def execute_stage(request: ExecuteStageRequest) -> ExecuteStageSuccess:
         result = execute_stage_run(
             path,
             repository_root=root,
-            bindings=request.bindings,
-            output=request.output,
             timeout_seconds=request.timeout_seconds,
             trusted_source_repositories=request.trusted_source_repositories,
         )

@@ -2641,8 +2641,9 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     frozen = _freeze_retry_plan(
         root,
         stored_prior=run_artifact(
-            producer.reference,
-            StageArtifactRef(stage_id="prepare", artifact_name="features"),
+            producer.path,
+            "prepare",
+            "features",
             path="inputs/raw/prior.bin",
             data_role=DataRole.TRAIN,
         ),
@@ -3076,7 +3077,7 @@ def test_stage_runs_are_complete_independent_runs(
     original = parent.files[-1].read_bytes()
     stage_paths = {stage.stage_id: root / stage.spec for stage in parent.run.stages}
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(ValueError, match="bindings must select exactly"):
+    with pytest.raises(ValueError, match="author a standalone plan"):
         execution_module.stage(stage_paths["embed"])
 
     build = execution_module.stage(stage_paths["prepare"])
@@ -3091,17 +3092,17 @@ def test_stage_runs_are_complete_independent_runs(
             fetcher=fetcher,
         )
     assert tuple(verified.resolved_stages) == ("prepare",)
-    pointer = ArtifactPointer(
-        run=build.reference,
-        artifact=StageArtifactRef(stage_id="prepare", artifact_name="features"),
-    )
+    selected = run_artifact(build.path)
+    assert selected.run == build.reference
+    assert selected.artifact.artifact_name == "features"
     frozen = freeze_stage_plan(
-        root, stage_paths["embed"], bindings={"features": pointer}
+        stage_paths["embed"],
+        inputs=(external_input("features", source=selected),),
     )
     assert frozen.run.run_id != parent.run.run_id
     assert frozen.run.source == parent.run.source
     assert len(frozen.run.stages) == 1
-    stage_path = root / frozen.run.stages[0].spec
+    stage_path = frozen.stage_path
     with pytest.raises(RunError) as caught:
         execution_module.stage(stage_path)
     failed = caught.value.result

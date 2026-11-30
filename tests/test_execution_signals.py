@@ -299,15 +299,10 @@ def _freeze_signal_plan(
             ),
         )
 
-    # Path-based execution reads experiment records from the source snapshot.
-    # Compile them once, add them to that snapshot, then freeze the final run.
-    freeze(source_commit)
-    shutil.rmtree(root / RUN_ROOT)
-    _git(root, "add", "experiments/signals/spec.yaml")
-    _git(root, "add", "experiments/signals/variants/baseline/spec.yaml")
-    _git(root, "commit", "--quiet", "--amend", "--no-edit")
-    frozen = freeze(_git(root, "rev-parse", "HEAD"))
-    _git(root, "add", f"experiments/signals/runs/baseline/{RUN_ID}")
+    # The original frozen plan owns its source commit. Committing the saved
+    # specifications permits a fresh Git-only receiver to select the same bytes.
+    frozen = freeze(source_commit)
+    _git(root, "add", "experiments/signals")
     _git(root, "commit", "--quiet", "-m", "plan")
     return frozen.files[-1]
 
@@ -579,7 +574,7 @@ def test_python_adapter_and_cli_share_verification_boundary(
         *signal_http_source,
     )
     cli_root = tmp_path / "cli-project"
-    shutil.copytree(python_root, cli_root)
+    shutil.copytree(python_root, cli_root, ignore=shutil.ignore_patterns(".viper"))
     cli_run_path = cli_root / python_run_path.relative_to(python_root)
     python_environment = os.environ.copy()
     package_root = Path(__file__).resolve().parents[1]

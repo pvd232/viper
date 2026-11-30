@@ -594,6 +594,17 @@ def verify_run_plan_relationships(
     if eval.eval_id != benchmark.eval_id:
         raise VerificationError("eval stage ID does not match the benchmark eval ID")
 
+    verify_benchmark_inputs(eval, benchmark)
+    for metric_id in benchmark.metric_ids:
+        metric = experiment_metrics[metric_id]
+        if not is_recomputed_metric(metric):
+            raise VerificationError(
+                f"benchmark metric {metric_id!r} must select a recomputed eval metric"
+            )
+
+
+def verify_benchmark_inputs(eval: EvalApplication, benchmark: BenchmarkSpec) -> None:
+    """Require the evaluation's exact dataset, split and metric selections."""
     dataset_input = eval.inputs[keys.Eval.TEST]
     if not isinstance(dataset_input, StoredInputRef):
         raise VerificationError("benchmark eval dataset must be stored")
@@ -618,12 +629,6 @@ def verify_run_plan_relationships(
     benchmark_metric_ids = set(benchmark.metric_ids)
     if set(eval.metric_ids) != benchmark_metric_ids:
         raise VerificationError("eval metrics do not match the benchmark specification")
-    for metric_id in benchmark.metric_ids:
-        metric = experiment_metrics[metric_id]
-        if not is_recomputed_metric(metric):
-            raise VerificationError(
-                f"benchmark metric {metric_id!r} must select a recomputed eval metric"
-            )
 
 
 def _benchmark_pointer_matches(

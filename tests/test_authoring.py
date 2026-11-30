@@ -1689,6 +1689,27 @@ def test_replicate_derives_its_name_from_the_validated_seed(seed: int) -> None:
         replicate(seed=-1)
 
 
+def test_standalone_stage_plan_derives_its_experiment(tmp_path: Path) -> None:
+    """Compile an authored stage directly and retain its frozen context."""
+    _, original = _compiled_plan(tmp_path)
+    training = original.experiment.variants["baseline"].stages["train"]
+    draft = plan(
+        stage=training,
+        source=original.source,
+        env=original.env,
+        seed=7,
+        reproducibility=original.reproducibility,
+    )
+    frozen = freeze_run_plan(tmp_path, draft)
+    assert frozen.run.run_id == draft.run_id
+    assert frozen.run.experiment_id != original.experiment.experiment_id
+    assert frozen.run.seed == 7
+    assert frozen.run.estimator.artifact_name == "model"
+    assert len(frozen.run.stages) == 1
+    assert frozen.stage_path == tmp_path / frozen.run.stages[0].spec
+    assert frozen.stage_path.is_file()
+
+
 def test_plan_selects_the_only_variant_and_replicate() -> None:
     """Omitting unambiguous selections preserves the explicitly authored plan."""
     explicit, _ = _immutable_plan()

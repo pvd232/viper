@@ -331,13 +331,6 @@ def build_parser() -> ArgumentParser:
     )
     execute.add_argument("stage_spec", type=Path)
     add_root(execute, infer_from_path=True)
-    execute.add_argument(
-        "--bindings",
-        type=parse_query,
-        default={},
-        help="JSON mapping of input names to exact artifact pointers",
-    )
-    execute.add_argument("--output", help="default result output name")
     execute.add_argument("--timeout-seconds", type=float)
     _add_source_trust(execute)
 

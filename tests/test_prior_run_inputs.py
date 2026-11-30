@@ -9,7 +9,7 @@ from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_clo
 from viper._source import RunFetcher
 from viper._verification.storage import fetch_local_file_bytes
 from viper.artifact_values import ArtifactPointer, StageArtifactRef
-from viper.authoring import RunArtifactDraft, _freeze_input, run_artifact
+from viper.authoring import RunArtifactDraft, _freeze_input
 from viper.inputs import StoredInputRef
 from viper.references import (
     GcsFileRef,
@@ -67,7 +67,7 @@ def test_prior_run_input_rejects_non_input_destination_before_pointer_publicatio
         "experiments/source/runs/base/run/resolved.yaml",
     )
     with pytest.raises(ValueError, match="stored input path must be beneath inputs/"):
-        run_artifact(
+        RunArtifactDraft(
             run=run,
             artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
             path="experiments/consumer/dataset.bin",

@@ -8,7 +8,7 @@ import re
 import secrets
 import string
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
@@ -38,10 +38,10 @@ from ._verification.paths import (
     benchmark_spec_path,
     experiment_spec_path,
     run_root,
-    stage_spec_path,
     variant_spec_path,
 )
 from ._verification.plan import (
+    verify_benchmark_inputs,
     verify_benchmark_spec,
     verify_experiment_and_variant,
     verify_run_plan_relationships,
@@ -157,7 +157,6 @@ from .stages import (
     StageDefinitionError,
     StageFileAccessMode,
     StageImplementationRef,
-    TrainApplication,
     stage_definition,
     validate_download_outputs,
 )
@@ -816,7 +815,10 @@ def _plan_with_run_id(
 
 def plan(
     *,
-    experiment: ExperimentDraft,
+    experiment: ExperimentDraft | None = None,
+    stage: StageDraft | None = None,
+    seed: RNGSeed | None = None,
+    output: OutputName | None = None,
     variant: VariantId | None = None,
     replicate: ReplicateId | None = None,
     benchmark: BenchmarkDraft | None = None,
@@ -832,9 +834,35 @@ def plan(
     Copy and freeze the declarations so later caller edits leave this plan
     unchanged. execution.run() saves and executes the plan. Omit a variant or
     replicate selection when the experiment contains exactly one of that kind.
-    Explicit names must exist in the experiment. Resolve settings once;
+    Explicit names must exist in the experiment. Alternatively, stage creates
+    a single-stage experiment with the selected output and seed (default 0).
+    Resolve settings once;
     later execution consumes the frozen settings as its authority.
     """
+    run_id = _new_run_id()
+    if stage is not None:
+        if (
+            experiment is not None
+            or variant is not None
+            or replicate is not None
+            or benchmark is not None
+        ):
+            raise ValueError(
+                "a standalone stage cannot select an experiment or benchmark"
+            )
+        stage_id = stage.stage_id or stage.spec.kind
+        output = _stage_output(stage.spec.kind, stage.spec.outputs.keys(), output)
+        experiment = ExperimentDraft(
+            experiment_id=f"{stage_id}_{run_id.lower()}",
+            variants={
+                "baseline": VariantDraft(
+                    levels={}, stages={stage_id: stage}, estimator=stage.outputs[output]
+                )
+            },
+            replicates={"r1": ReplicateDraft(seed=0 if seed is None else seed)},
+        )
+    elif experiment is None or seed is not None or output is not None:
+        raise ValueError("select an experiment or a standalone stage")
     if variant is None:
         if len(experiment.variants) != 1:
             raise ValueError(
@@ -854,7 +882,7 @@ def plan(
         experiment=experiment,
         variant=variant,
         replicate=replicate,
-        run_id=_new_run_id(),
+        run_id=run_id,
         benchmark=benchmark,
         source=source,
         env=env,
@@ -878,6 +906,14 @@ class FrozenPlanFiles(BaseModel):
     publication_path: Path | None = Field(
         default=None, description="Durable publication operation for the saved plan."
     )
+
+    @property
+    def stage_path(self) -> Path:
+        """Return the application path of a single-stage frozen plan."""
+        if len(self.run.stages) != 1:
+            raise ValueError("plan contains more than one stage")
+        path = self.run.stages[0].spec
+        return next(file for file in self.files if file.as_posix().endswith("/" + path))
 
 
 class _CompiledPlan(BaseModel):
@@ -1052,40 +1088,27 @@ def _freeze_input(
             or hashlib.sha256(producer_run).hexdigest() != draft.run.sha256
         ):
             raise ValueError("storage_graph_unreachable")
-    stored = _publish_stored_input(
-        root,
-        ArtifactPointer(run=draft.run, artifact=draft.artifact),
-        draft.path,
-        draft.data_role,
-        selected_destination,
+    pointer = ArtifactPointer(
+        run=draft.run,
+        artifact=draft.artifact,
+        benchmark_result=draft.benchmark_result,
     )
-    if cache is not None:
-        cache[id(draft)] = stored
-    return stored
-
-
-def _publish_stored_input(
-    root: Path,
-    pointer: ArtifactPointer,
-    path: RelPath,
-    data_role: DataRole,
-    destination: StorageDestination,
-) -> StoredInputRef:
-    """Publish an exact prior-run pointer and bind its consumer path."""
-    raw = serialize_document(pointer)
     pointer_path = output_pointer_path(
         run_digest=pointer.run.sha256,
         producer_stage_id=pointer.artifact.stage_id,
         output_name=pointer.artifact.artifact_name,
     )
-    published = publish_resolved_files(root, destination, {pointer_path: raw})[
-        pointer_path
-    ]
-    return StoredInputRef(
+    published = publish_resolved_files(
+        root, selected_destination, {pointer_path: serialize_document(pointer)}
+    )[pointer_path]
+    stored = StoredInputRef(
         pointer=ResolvedArtifactPointerRef.model_validate(published.model_dump()),
-        path=path,
-        data_role=data_role,
+        path=draft.path,
+        data_role=draft.data_role,
     )
+    if cache is not None:
+        cache[id(draft)] = stored
+    return stored
 
 
 def _freeze_output(
@@ -1274,20 +1297,49 @@ def _stage_inputs(
 
 
 def run_artifact(
-    run: RunResultRef,
-    artifact: StageArtifactRef,
+    run: Path | str | RunResultRef,
+    stage_id: StageId | None = None,
+    artifact_name: OutputName | None = None,
     *,
-    path: RelPath,
-    data_role: DataRole,
+    repository_root: Path | None = None,
+    path: RelPath | None = None,
+    data_role: DataRole | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> RunArtifactDraft:
-    """Select a completed run's artifact as an input or benchmark target.
+    """Select a saved artifact without loading its payload.
 
-    path declares the logical input location beneath inputs/ for internal
-    materialization. Scientific callables receive file values.
-    data_role must agree with the producer's artifact. Freezing records the
-    selection; execution retrieves and verifies its bytes.
+    Omit the names to select the run's terminal artifact. Use both names for
+    another output. The producer supplies the data role and default input path.
     """
-    return RunArtifactDraft(run=run, artifact=artifact, path=path, data_role=data_role)
+    # The artifact accessor imports the execution package, which imports authoring.
+    from .artifacts import saved_artifact_selection  # noqa: PLC0415
+    from .execution._materialization import artifact_producer  # noqa: PLC0415
+    from .verification import select_artifact_in_run  # noqa: PLC0415
+
+    with saved_artifact_selection(run, stage_id, artifact_name, repository_root) as (
+        root,
+        reference,
+        selection,
+    ):
+        fetcher, policy, pointer, producer = artifact_producer(
+            root, reference, selection, None, trusted_source_repositories
+        )
+        with fetcher:
+            _, _, _, declaration, _ = select_artifact_in_run(
+                pointer,
+                verified_run=producer,
+                policy=policy,
+                fetcher=fetcher,
+                expected_data_role=data_role,
+            )
+            default_path = f"inputs/{pointer.artifact.artifact_name}"
+            return RunArtifactDraft(
+                run=reference,
+                artifact=pointer.artifact,
+                benchmark_result=pointer.benchmark_result,
+                path=path or f"{default_path}/{declaration.relative_path}",
+                data_role=declaration.data_role,
+            )
 
 
 def download(
@@ -1487,16 +1539,13 @@ def _compile_plan(
         f"experiments/{experiment_draft.experiment_id}/runs/"
         f"{draft.variant}/{draft.run_id}"
     )
-    files = {
-        _spec_path(document): serialize_document(document)
-        for document in (experiment_spec, *variants)
-    }
-
-    stage_refs: list[RunStageRef] = []
-    stage_specs: dict[StageId, StageApplicationUnion] = {}
+    documents: list[ExperimentSpec | VariantSpec | BenchmarkSpec] = [
+        experiment_spec,
+        *variants,
+    ]
     input_cache: dict[int, InputRef] = {}
-    for stage_id, stage_draft in variant_draft.stages.items():
-        stage_spec = _freeze_stage(
+    stage_specs = {
+        stage_id: _freeze_stage(
             repository_root,
             run_root,
             stage_id,
@@ -1506,18 +1555,8 @@ def _compile_plan(
             destination=destination,
             trusted_source_repositories=trusted_source_repositories,
         )
-        stage_specs[stage_id] = stage_spec
-        raw = serialize_document(stage_spec)
-        path = f"{run_root}/stages/{stage_id}/spec.yaml"
-        files[path] = raw
-        stage_refs.append(
-            RunStageRef(
-                stage_id=stage_id,
-                spec=path,
-                sha256=hashlib.sha256(raw).hexdigest(),
-                bytes=len(raw),
-            )
-        )
+        for stage_id, stage_draft in variant_draft.stages.items()
+    }
     estimator_stage = next(
         (
             stage_id
@@ -1563,18 +1602,6 @@ def _compile_plan(
         if len(eval_stages) != 1:
             raise ValueError("benchmark plans require exactly one eval stage")
         eval_stage = eval_stages[0]
-        eval_test = eval_stage.inputs.get(keys.Eval.TEST)
-        if not isinstance(eval_test, StoredInputRef) or eval_test.pointer != test:
-            raise ValueError("benchmark test must match the eval test input")
-        if set(eval_stage.split_inputs) != set(resolved_splits):
-            raise ValueError("benchmark splits must match the eval split inputs")
-        for name in resolved_splits:
-            eval_split = eval_stage.inputs.get(name)
-            if (
-                not isinstance(eval_split, StoredInputRef)
-                or eval_split.pointer != resolved_splits[name]
-            ):
-                raise ValueError(f"benchmark split {name!r} must match the eval input")
         benchmark_spec = BenchmarkSpec(
             benchmark_id=benchmark_draft.benchmark_id,
             eval_id=benchmark_draft.eval_id,
@@ -1595,11 +1622,13 @@ def _compile_plan(
                 for criterion in benchmark_draft.criteria
             ),
         )
-        if set(eval_stage.metric_ids) != set(benchmark_spec.metric_ids):
-            raise ValueError("benchmark metrics must match the eval metrics")
-        files[_spec_path(benchmark_spec)] = serialize_document(benchmark_spec)
+        verify_benchmark_inputs(eval_stage, benchmark_spec)
+        documents.append(benchmark_spec)
 
-    run = RunPlan(
+    return _compile_graph(
+        run_root,
+        stage_specs,
+        documents,
         run_id=draft.run_id,
         experiment_id=experiment_draft.experiment_id,
         variant_id=draft.variant,
@@ -1610,15 +1639,39 @@ def _compile_plan(
         env=draft.env,
         reproducibility=draft.reproducibility,
         execution_policy=draft.execution_policy,
-        stages=tuple(stage_refs),
         estimator=StageArtifactRef(
             stage_id=estimator_stage,
             artifact_name=variant_draft.estimator.output_name,
         ),
     )
-    run_path = f"{run_root}/spec.yaml"
-    files[run_path] = serialize_document(run)
-    return _CompiledPlan(run=run, run_path=run_path, files=files)
+
+
+def _compile_graph(
+    root: RelPath,
+    stages: Mapping[StageId, StageApplicationUnion],
+    documents: Sequence[ExperimentSpec | VariantSpec | BenchmarkSpec],
+    **run_fields: Any,
+) -> _CompiledPlan:
+    """Compile the complete graph and pin every serialized stage record."""
+    files = {
+        _spec_path(document): serialize_document(document) for document in documents
+    }
+    refs = []
+    for stage_id, stage in stages.items():
+        path = f"{root}/stages/{stage_id}/spec.yaml"
+        raw = files[path] = serialize_document(stage)
+        refs.append(
+            RunStageRef(
+                stage_id=stage_id,
+                spec=path,
+                sha256=hashlib.sha256(raw).hexdigest(),
+                bytes=len(raw),
+            )
+        )
+    run = RunPlan.model_validate({**run_fields, "stages": tuple(refs)})
+    path = f"{run_root(run)}/spec.yaml"
+    files[path] = serialize_document(run)
+    return _CompiledPlan(run=run, run_path=path, files=files)
 
 
 def freeze_run_plan(
@@ -1676,20 +1729,38 @@ class StageSelectionError(ValueError):
     """Reject an invalid selection of inputs or output for a saved stage."""
 
 
+def _stage_output(
+    kind: str, names: tuple[OutputName, ...], output: OutputName | None
+) -> OutputName:
+    """Select a declared result output without guessing among several outputs."""
+    if output is None:
+        if kind == "train":
+            output = keys.Train.MODEL
+        elif kind == "eval":
+            output = keys.Eval.PREDICTIONS
+        elif len(names) == 1:
+            output = names[0]
+        else:
+            raise StageSelectionError("select a result output during authoring")
+    if output not in names:
+        raise StageSelectionError("selected result output is absent from the stage")
+    return output
+
+
 def freeze_stage_plan(
-    root: Path,
     stage_path: Path,
     *,
-    bindings: Mapping[InputName, ArtifactPointer] | None = None,
+    repository_root: Path | None = None,
+    inputs: tuple[InputBinding, ...] = (),
     output: OutputName | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> FrozenPlanFiles:
     """Freeze a complete single-stage run from a verified saved stage.
 
     A stage in a single-stage run already has its own plan. For a stage in a
-    larger plan, require exact prior-run pointers for every same-run dependency.
+    larger plan, author named prior-run inputs for former same-run dependencies.
     """
-    root, selected = resolve_execution_path(stage_path, root)
+    root, selected = resolve_execution_path(stage_path, repository_root)
     if selected.name != "spec.yaml" or selected.parent.parent.name != "stages":
         raise ValueError("stage specification must use its canonical run path")
     parent_path = resolve_path(
@@ -1718,7 +1789,7 @@ def freeze_stage_plan(
         )
         benchmark = verify_benchmark_spec(parent, plan=reference, fetcher=fetcher)
         verify_run_plan_relationships(parent, experiment, variant, benchmark, stages)
-    supplied = {} if bindings is None else dict(bindings)
+    supplied = _stage_inputs(inputs)
     future = (
         {
             name: value
@@ -1730,7 +1801,7 @@ def freeze_stage_plan(
     )
     if set(supplied) != set(future):
         raise StageSelectionError(
-            "bindings must select exactly the stage's same-run inputs: "
+            "author a standalone plan with prior-run inputs for: "
             + ", ".join(sorted(future))
         )
     if len(parent.stages) == 1:
@@ -1739,19 +1810,9 @@ def freeze_stage_plan(
         return FrozenPlanFiles(
             run=parent, reference=reference, files=(selected, parent_path)
         )
-    if output is None:
-        if parent.estimator.stage_id == stage_id:
-            output = parent.estimator.artifact_name
-        elif isinstance(selected_stage, TrainApplication):
-            output = keys.Train.MODEL
-        elif isinstance(selected_stage, EvalApplication):
-            output = keys.Eval.PREDICTIONS
-        elif len(selected_stage.outputs.keys()) == 1:
-            output = selected_stage.outputs.keys()[0]
-        else:
-            raise StageSelectionError("select a result output for this stage")
-    if output not in selected_stage.outputs.keys():
-        raise StageSelectionError("selected result output is absent from the stage")
+    if output is None and parent.estimator.stage_id == stage_id:
+        output = parent.estimator.artifact_name
+    output = _stage_output(selected_stage.kind, selected_stage.outputs.keys(), output)
 
     # The original experiment's variant set is immutable. A derived variant
     # belongs to a separate experiment, stable for the same parent definitions.
@@ -1791,78 +1852,52 @@ def freeze_stage_plan(
             root, new_run_id, load_storage_settings(root).destination
         )
         stage_payload = selected_stage.model_dump(mode="python")
-        if isinstance(selected_stage, ComputationApplication):
-            inputs = dict(selected_stage.inputs)
-            for name, dependency in future.items():
-                pointer = supplied[name]
-                declaration = stages[dependency.producer_stage_id].outputs[
-                    dependency.name
-                ]
-                enroll_run(
-                    root,
-                    pointer.run,
-                    trusted_source_repositories=trusted_source_repositories,
+        for name, dependency in future.items():
+            draft = supplied[name]
+            if not isinstance(draft, RunArtifactDraft):
+                raise StageSelectionError(
+                    "standalone inputs must select completed runs"
                 )
-                inputs[name] = _publish_stored_input(
-                    root,
-                    pointer,
-                    f"inputs/{name}/{declaration.relative_path}",
-                    declaration.data_role,
-                    destination,
+            declaration = stages[dependency.producer_stage_id].outputs[dependency.name]
+            if draft.data_role != declaration.data_role:
+                raise StageSelectionError(
+                    "input data role differs from the parent stage"
                 )
-            stage_payload["inputs"] = {
-                name: value.model_dump(mode="python") for name, value in inputs.items()
-            }
-        stage_payload["outputs"] = {
-            name: declaration.model_copy(
-                update={
-                    "path": f"{relative_root}/"
-                    + run_output_path(
-                        stage_id=stage_id,
-                        output_name=name,
-                        relative_path=declaration.relative_path,
-                    )
-                }
+            stage_payload["inputs"][name] = _freeze_input(
+                root,
+                {},
+                draft,
+                destination=destination,
+                trusted_source_repositories=trusted_source_repositories,
             ).model_dump(mode="python")
-            for name, declaration in selected_stage.outputs.items()
-        }
+        for name, declaration in selected_stage.outputs.items():
+            stage_payload["outputs"][name]["path"] = (
+                f"{relative_root}/"
+                + run_output_path(
+                    stage_id=stage_id,
+                    output_name=name,
+                    relative_path=declaration.relative_path,
+                )
+            )
         derived_stage = load_stage_document(stage_payload)
-        stage_raw = serialize_document(derived_stage)
-        relative_stage = f"{relative_root}/stages/{stage_id}/spec.yaml"
-        derived_run = RunPlan.model_validate(
-            {
-                **parent.model_dump(mode="python"),
+        compiled = _compile_graph(
+            relative_root,
+            {stage_id: derived_stage},
+            (derived_experiment, derived_variant),
+            **{
+                **parent.model_dump(mode="python", exclude={"stages"}),
                 "run_id": new_run_id,
                 "experiment_id": experiment_id,
                 "benchmark_id": None,
-                "stages": (
-                    RunStageRef(
-                        stage_id=stage_id,
-                        spec=relative_stage,
-                        sha256=hashlib.sha256(stage_raw).hexdigest(),
-                        bytes=len(stage_raw),
-                    ),
-                ),
                 "estimator": StageArtifactRef(stage_id=stage_id, artifact_name=output),
-            }
+            },
         )
         verify_run_plan_relationships(
-            derived_run,
+            compiled.run,
             derived_experiment,
             derived_variant,
             None,
             {stage_id: derived_stage},
-        )
-        run_path = f"{run_root(derived_run)}/spec.yaml"
-        compiled = _CompiledPlan(
-            run=derived_run,
-            run_path=run_path,
-            files={
-                _spec_path(derived_experiment): serialize_document(derived_experiment),
-                _spec_path(derived_variant): serialize_document(derived_variant),
-                stage_spec_path(derived_run, stage_id): stage_raw,
-                run_path: serialize_document(derived_run),
-            },
         )
         return _save_compiled_plan(
             root, compiled, destination, publication.operation_path

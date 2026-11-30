@@ -8,7 +8,6 @@ from examples.workflow_functions import (
     root_mean_squared_error,
 )
 from viper import execution
-from viper.artifact_values import StageArtifactRef
 from viper.authoring import (
     StageDraft,
     experiment,
@@ -118,16 +117,14 @@ def main() -> None:
         )
     )
     test_data = run_artifact(
-        data_run.reference,
-        StageArtifactRef(stage_id="build", artifact_name="test_data"),
-        path="inputs/test.csv",
-        data_role=DataRole.BENCHMARK,
+        data_run.path,
+        "build",
+        "test_data",
     )
     test_split = run_artifact(
-        data_run.reference,
-        StageArtifactRef(stage_id="build", artifact_name="test_split"),
-        path="inputs/holdout.json",
-        data_role=DataRole.BENCHMARK,
+        data_run.path,
+        "build",
+        "test_split",
     )
     evaluation = evaluation_stage(test_data, test_split)
     study = experiment(

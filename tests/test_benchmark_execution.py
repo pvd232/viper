@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 import viper.verification as verification
 from tests.git_repository import run_git
@@ -258,6 +258,22 @@ def test_api_returns_the_verified_benchmark_result(
 
     assert response.result == result
     assert response.result_path == result_path
+
+
+def test_benchmark_alias_reaches_document_validation(tmp_path: Path) -> None:
+    """Resolve a workspace ancestor alias before parsing the candidate."""
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    run_git(root, "init")
+    (root / "resolved.yaml").write_text("{}")
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    with pytest.raises(ViperError) as rejected:
+        execute_benchmark_application(
+            ExecuteBenchmarkRequest(resolved_run=alias / "resolved.yaml")
+        )
+    assert isinstance(rejected.value.__cause__, ValidationError)
 
 
 def test_benchmark_reuses_verified_execution(

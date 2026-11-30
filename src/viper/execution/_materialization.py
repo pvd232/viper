@@ -516,7 +516,7 @@ def capture_external_input(
     )
 
 
-def _artifact_producer(
+def artifact_producer(
     root: Path,
     reference: RunResultRef,
     selection: StageArtifactRef | None,
@@ -575,7 +575,7 @@ def _artifact_members(
         else repository_root.resolve(strict=True)
     )
     with workflow(root):
-        fetcher, policy, pointer, producer = _artifact_producer(
+        fetcher, policy, pointer, producer = artifact_producer(
             root, reference, selection, benchmark_result, trusted_source_repositories
         )
         with fetcher:
@@ -669,7 +669,7 @@ def artifact_path(
     )
     if owner.root != root:
         raise ValueError("artifact path belongs to another workflow root")
-    fetcher, policy, pointer, producer = _artifact_producer(
+    fetcher, policy, pointer, producer = artifact_producer(
         root, reference, selection, benchmark_result, trusted_source_repositories
     )
     store = fetcher.store

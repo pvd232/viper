@@ -82,7 +82,7 @@ notes from the completed result. Run completion invokes capture automatically;
 | --- | --- | --- |
 | `input()` | `ExternalInputDraft` or `InputBinding` | Name a local file with `path=`, or an upstream artifact with `source=`. |
 | `download()` | `StageDraft` | Declare a runner-owned HTTP retrieval stage. |
-| `run_artifact()` | `RunArtifactDraft` | Select an artifact from a verified prior run. |
+| `run_artifact()` | `RunArtifactDraft` | Select a saved run's terminal or named artifact by path. |
 | `stage()` | `StageDraft` | Connect a decorated function to config, inputs, outputs, metrics, an objective, and an optional input-root policy. |
 | `factor()` | `FactorDraft` | Declare the permitted levels of one experimental factor. |
 | `FactorDraft.level()` | `FactorLevel` | Select a permitted level while retaining its factor's name. |
@@ -90,7 +90,8 @@ notes from the completed result. Run completion invokes capture automatically;
 | `variant()` | `VariantDraft` | Declare one reusable stage graph and estimator artifact. |
 | `replicate()` | `ReplicateDraft` | Declare one reproducible seed. |
 | `experiment()` | `ExperimentDraft` | Group factors, variants, and replicates. |
-| `plan()` | `RunPlanDraft` | Select one variant-replicate pair and its source and runtime identity. |
+| `plan()` | `RunPlanDraft` | Select one variant-replicate pair or author a complete single-stage run. |
+| `freeze_stage_plan()` | `FrozenPlanFiles` | Freeze a saved stage with explicit authored inputs and output selection. |
 | `expand()` | `tuple[RunPlanDraft, ...]` | Generate plans for selected variant-replicate pairs. |
 
 These constructors are defined in [`viper.authoring`](../../src/viper/authoring.py).
