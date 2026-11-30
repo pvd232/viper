@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.0b2 — beta
+
+- Infer the starter import package from the workspace directory; make the
+  explicit package override optional.
+
 ## 0.5.0b1 — beta
 
 - Generate a runnable starter workspace with a sample dataset, matching VIPER

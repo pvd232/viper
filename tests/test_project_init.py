@@ -56,6 +56,38 @@ def test_init_rejects_invalid_package_before_writing(
     assert not target.exists()
 
 
+def test_init_infers_package_from_target_name(tmp_path: Path) -> None:
+    """Use the same inferred name across direct and typed initialization."""
+    target = tmp_path / "nested" / "My-Project"
+    result = init_workspace(InitWorkspaceRequest(path=target))
+    assert target / "src/my_project/stages/train.py" in result.files
+    assert "from my_project.declarations import" in (target / "run.py").read_text()
+
+    direct = tmp_path / "another-project"
+    create_workspace(direct)
+    assert (direct / "src/another_project/__init__.py").is_file()
+
+
+def test_init_rejects_invalid_inferred_and_keyword_names(tmp_path: Path) -> None:
+    """Require an explicit valid override for unsupported directory names."""
+    for name, package in (
+        ("123-project", None),
+        ("two words", None),
+        ("class", None),
+        ("project", "class"),
+    ):
+        target = tmp_path / name
+        result = dispatch("init_workspace", {"path": target, "package": package})
+        assert isinstance(result, ViperFailure)
+        assert result.origin == "request"
+        assert result.code == "invalid_request"
+        assert not target.exists()
+
+    target = tmp_path / "123-project"
+    create_workspace(target, "project_123")
+    assert (target / "src/project_123/__init__.py").is_file()
+
+
 def test_init_establishes_discoverable_root(tmp_path: Path) -> None:
     """Guarantee that project root discovery and resolution == project init path ."""
     target = tmp_path / "outside" / "starter"

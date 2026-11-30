@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import keyword
 import re
 import shutil
 import tempfile
@@ -145,8 +146,26 @@ def resolve_path(
 
 def validate_package_name(package: str) -> None:
     """Require one importable lowercase Python package name."""
-    if PACKAGE_PATTERN.fullmatch(package) is None:
-        raise InitError("package must match ^[a-z][a-z0-9_]*$")
+    if PACKAGE_PATTERN.fullmatch(package) is None or keyword.iskeyword(package):
+        raise InitError(
+            "package must be a lowercase Python identifier outside keywords"
+        )
+
+
+def workspace_package_name(path: Path, package: str | None = None) -> str:
+    """Infer the import package from the target directory or use an explicit name."""
+    selected = (
+        path.resolve().name.lower().replace("-", "_") if package is None else package
+    )
+    try:
+        validate_package_name(selected)
+    except InitError as exc:
+        if package is None:
+            raise InitError(
+                f"cannot infer a package from {path.name!r}; supply --package"
+            ) from exc
+        raise
+    return selected
 
 
 def workspace_files(package: str) -> dict[str, str]:
@@ -560,10 +579,10 @@ def {stage}(context) -> None:
     return files
 
 
-def init_workspace(path: Path, package: str = "workspace") -> tuple[Path, ...]:
-    """Write the starter workspace into one absent or empty directory."""
-    validate_package_name(package)
+def init_workspace(path: Path, package: str | None = None) -> tuple[Path, ...]:
+    """Write a starter workspace using its inferred or explicit package name."""
     target = path.resolve()
+    package = workspace_package_name(target, package)
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise InitError("target directory must be absent or empty")
 

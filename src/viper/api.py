@@ -117,6 +117,7 @@ from .repository import (
     read_source,
     resolve_path,
     resolve_root,
+    workspace_package_name,
 )
 from .repository import (
     init_workspace as create_workspace,
@@ -669,10 +670,23 @@ class CapabilitiesSuccess(SuccessModel):
 
 
 class InitWorkspaceRequest(APIModel):
-    """Select an absent or empty workspace root and its import package name."""
+    """Select a workspace root and an optional import package override."""
 
     path: Path
-    package: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    package: str | None = Field(
+        default=None,
+        pattern=r"^[a-z][a-z0-9_]*$",
+        description="Import package; defaults to the normalized directory name.",
+    )
+
+    @model_validator(mode="after")
+    def validate_package(self) -> Self:
+        """Validate the inferred or explicitly selected import name."""
+        try:
+            workspace_package_name(self.path, self.package)
+        except InitError as exc:
+            raise ValueError(str(exc)) from exc
+        return self
 
 
 class InitWorkspaceSuccess(SuccessModel):

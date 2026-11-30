@@ -245,28 +245,33 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(result["next_states"], ["preflighting", "terminal"])
 
     def test_init_command_generates_project(self) -> None:
-        """Generate the starter project through the installed command surface."""
+        """Infer the package from the directory and accept an explicit override."""
         with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "starter"
-            process = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "viper.cli",
-                    "--json",
-                    "init",
-                    str(target),
-                    "--package",
-                    "sample_project",
-                ],
-                check=False,
-                capture_output=True,
-            )
-
-            self.assertEqual(process.returncode, 0)
-            result = json.loads(process.stdout)
-            self.assertEqual(result["operation"], "init_workspace")
-            self.assertTrue((target / "src/sample_project/stages/train.py").is_file())
+            for name, options, expected in (
+                ("My-Project", [], "my_project"),
+                ("other-project", ["--package", "sample_project"], "sample_project"),
+            ):
+                with self.subTest(name=name):
+                    target = Path(directory) / name
+                    process = subprocess.run(
+                        [
+                            sys.executable,
+                            "-m",
+                            "viper.cli",
+                            "--json",
+                            "init",
+                            str(target),
+                            *options,
+                        ],
+                        check=False,
+                        capture_output=True,
+                    )
+                    self.assertEqual(process.returncode, 0, process.stderr)
+                    result = json.loads(process.stdout)
+                    self.assertEqual(result["operation"], "init_workspace")
+                    self.assertTrue(
+                        (target / f"src/{expected}/stages/train.py").is_file()
+                    )
 
     def test_every_command_emits_one_json_document_and_stable_exit_status(
         self,

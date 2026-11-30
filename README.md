@@ -26,7 +26,7 @@ verified run evidence
 ## Install VIPER
 
 The published release is [0.4.0](https://pypi.org/project/viper-provenance/0.4.0/).
-This checkout includes the [0.5.0b1 beta](docs/releases/0.5.0b1.md).
+This checkout includes the [0.5.0b2 beta](docs/releases/0.5.0b2.md).
 Use the beta wheel or editable checkout for the examples in these guides.
 For the stable package and its matching documentation, use the
 [v0.4.0 tag](https://github.com/pvd232/viper/tree/v0.4.0):
@@ -284,13 +284,13 @@ for later access.
 ## Start your own workspace
 
 Create a dedicated environment outside VIPER's Git repository. Install the
-[beta distribution](docs/releases/0.5.0b1.md), then generate a workspace in
+[beta distribution](docs/releases/0.5.0b2.md), then generate a workspace in
 that environment:
 
 ```bash
 python -m venv viper-beta-env
 source viper-beta-env/bin/activate
-python -m pip install https://github.com/pvd232/viper/releases/download/preview-0.5.0b1/viper_provenance-0.5.0b1-py3-none-any.whl
+python -m pip install https://github.com/pvd232/viper/releases/download/preview-0.5.0b2/viper_provenance-0.5.0b2-py3-none-any.whl
 viper init my-workspace --package my_workspace
 cd my-workspace
 python -m pip install -e '.[test]'
@@ -302,6 +302,11 @@ git commit -m "Initialize VIPER workspace"
 python run.py
 python inspect_model.py
 ```
+
+The source checkout supports `viper init my-workspace`, which infers
+`my_workspace` under `src/`. The inferred name uses lowercase letters and
+underscores in place of hyphens. Use `--package` to select another valid
+Python package name. The published 0.5.0b2 beta requires the explicit flag.
 
 Replace the remote URL with your workspace's HTTP(S) repository URL. Paste
 the actual `Run YAML:` path printed by the training driver when the reader

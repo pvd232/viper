@@ -544,7 +544,10 @@ def build_parser() -> ArgumentParser:
         help="create a five-stage starter workspace",
     )
     initialize.add_argument("path", type=Path)
-    initialize.add_argument("--package", required=True)
+    initialize.add_argument(
+        "--package",
+        help="override the Python package inferred from the directory name",
+    )
     return parser
 
 
