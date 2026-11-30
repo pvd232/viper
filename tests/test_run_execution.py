@@ -3605,7 +3605,12 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
         ),
     )
     return SimpleNamespace(
-        root=root, selected=selected, cloud=cloud, hf=hf, hf_location=hf_location
+        root=root,
+        selected=selected,
+        cloud=cloud,
+        hf=hf,
+        hf_location=hf_location,
+        source=frozen.run.source,
     )
 
 
@@ -3748,7 +3753,10 @@ def test_republication_preserves_files_and_follows_new_references(
             ) as journal,
         ):
             copies, (published,), _ = publish_exact_graph(
-                inventory, fetcher=fetcher, journal=journal
+                inventory,
+                fetcher=fetcher,
+                journal=journal,
+                trusted_source_repositories=frozenset({REPOSITORY}),
             )
         assert isinstance(published.stored_at, HuggingFaceFileRef)
         assert published.sha256 == case.selected.sha256
@@ -3776,7 +3784,9 @@ def test_republication_preserves_files_and_follows_new_references(
                 verified = verify_run_result(
                     RunResult.model_validate(parse_yaml_bytes(raw)),
                     policy=VerificationPolicy(
-                        trusted_source_repositories=frozenset({REPOSITORY})
+                        trusted_source_repositories=frozenset(
+                            {f"{case.source.repository}#{case.source.commit}"}
+                        )
                     ),
                     fetcher=fetcher,
                 )
@@ -3834,14 +3844,22 @@ def test_republication_obeys_resource_limits(
         inventory = PromotionInventory(roots=(case.selected,), required_files={})
         if interrupted:
             with pytest.raises(RunPromotionError, match="outcome is unresolved"):
-                publish_exact_graph(inventory, fetcher=fetcher, journal=journal)
+                publish_exact_graph(
+                    inventory,
+                    fetcher=fetcher,
+                    journal=journal,
+                    trusted_source_repositories=frozenset({REPOSITORY}),
+                )
             assert progress.is_file()
             assert any(
                 copy.published is None for copy in journal.progress.copies.values()
             )
         else:
             copies, (published,), _ = publish_exact_graph(
-                inventory, fetcher=fetcher, journal=journal
+                inventory,
+                fetcher=fetcher,
+                journal=journal,
+                trusted_source_repositories=frozenset({REPOSITORY}),
             )
             assert isinstance(published.stored_at, HuggingFaceFileRef)
             assert published.sha256 == case.selected.sha256
@@ -4379,7 +4397,15 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     store = ArtifactStore(fresh)
     assert store.registry.git_file_proof(source_reference.stored_at) is not None
     assert len(provider.upload_calls) == uploads
-    synced = Catalog(fresh).sync(trusted_source_repositories=frozenset({REPOSITORY}))
+    # Membership alone cannot authorize source execution for a named repository.
+    with monkeypatch.context() as context:
+        unavailable = Mock(side_effect=VerificationError("repository unavailable"))
+        context.setattr("viper._source.fetch_git_file_bytes", unavailable)
+        with pytest.raises(VerificationError, match="approve the exact"):
+            Catalog(fresh).sync(trusted_source_repositories=frozenset({REPOSITORY}))
+        unavailable.assert_called()
+    approved = f"{frozen.run.source.repository}#{frozen.run.source.commit}"
+    synced = Catalog(fresh).sync(trusted_source_repositories=frozenset({approved}))
     assert synced.accepted == 1
     assert Catalog(fresh).runs().items[0].run == produced.reference
     observed = call_tool(fresh, "execute", "catalog_sync", {})
@@ -4394,7 +4420,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     artifact = artifact_access.artifact(
         relative,
         repository_root=config_only,
-        trusted_source_repositories=frozenset({REPOSITORY}),
+        trusted_source_repositories=frozenset({approved}),
     )
     assert isinstance(artifact, FileObject)
     with artifact.open() as stream:

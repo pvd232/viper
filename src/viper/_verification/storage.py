@@ -116,6 +116,17 @@ class _FileReader(Protocol):
 
 
 @runtime_checkable
+class _ExecutableSourceReader(Protocol):
+    """Check source authority separately from immutable file membership."""
+
+    def read_executable_source(
+        self, location: GitFileRef, policy: VerificationPolicy
+    ) -> bytes:
+        """Read code only from an approved and authenticated source."""
+        ...
+
+
+@runtime_checkable
 class _FilePathReader(Protocol):
     """Materialize a resolved file through a path-backed verified cache."""
 
@@ -544,7 +555,7 @@ def load_verified_artifact(
     fetcher: StorageFetcher | None = None,
 ) -> ArtifactValidationResult:
     """Materialize verified files and establish the artifact guarantee level."""
-    if not policy.permits_source(run.source.repository):
+    if not policy.permits_source(run.source.repository, commit=run.source.commit):
         raise VerificationError(
             "artifact-loader execution requires an explicitly trusted source repository"
         )
@@ -556,7 +567,12 @@ def load_verified_artifact(
         commit=run.source.commit,
         path=loader_reference.path,
     )
-    loader_raw = retrieve(loader_location)
+    owner = getattr(retrieve, "__self__", retrieve)
+    loader_raw = (
+        owner.read_executable_source(loader_location, policy)
+        if isinstance(owner, _ExecutableSourceReader)
+        else retrieve(loader_location)
+    )
     try:
         verify_artifact_loader_bytes(loader_reference, loader_raw)
     except ArtifactLoaderError as exc:

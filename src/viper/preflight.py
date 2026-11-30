@@ -530,7 +530,9 @@ def preflight_plan(
                     )
                     producer = session.verify_producer(pointer.run)
                     repository = producer.plan.run.source.repository
-                    if not policy.permits_source(repository):
+                    if not policy.permits_source(
+                        repository, commit=producer.plan.run.source.commit
+                    ):
                         raise VerificationError(
                             f"artifact loader requires explicit trust for {repository}"
                         )

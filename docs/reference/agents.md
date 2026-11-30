@@ -155,7 +155,9 @@ configured cloud workspace and resolve its bytes through verified backing
 copies. All local reads stay within the startup workspace.
 Call `verify_run` with that path and the source repository URLs the user has
 approved through `trusted_source_repositories`. Verification can import artifact
-loaders from those repositories. A catalog entry alone supplies neither approval
+loaders from those repositories. For offline source recovered from Git membership
+proofs, independently approve the exact `<repository-url>#<commit>`.
+A catalog entry alone supplies neither approval
 nor proof that its executable source is safe.
 
 To discover model artifacts from the CPU quickstart, call `search_artifacts`:

@@ -28,6 +28,7 @@ from .references import (
     GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
+    GitSource,
     HuggingFaceFileRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
@@ -93,6 +94,7 @@ class RunFetcher:
         if not self.cache_root.is_relative_to(self.repository_root):
             raise ValueError("file cache must be inside the workspace")
         self._external_git_files: dict[GitFileRef, bytes] = {}
+        self._authenticated_sources: set[GitSource] = set()
         self._local_git_roots: set[Path] = set()
         self._git_objects: dict[tuple[Path, str, str], bytes] = {}
         self._external_git_cache_bytes = 0
@@ -250,17 +252,19 @@ class RunFetcher:
         ):
             local_artifact_store(reference.stored_at).record_path(reference, path)
 
-    def _local_git_file(self, location: GitFileRef) -> tuple[Path, bytes]:
+    def _local_git_file(
+        self, location: GitFileRef, *, authenticate: bool = False
+    ) -> tuple[Path, bytes]:
         """Try this checkout and matching original producer checkouts."""
         roots = (
             [self.repository_root]
-            if str(location.repository) == self.source_repository
+            if authenticate or str(location.repository) == self.source_repository
             else []
         )
         roots.extend(sorted(self._local_git_roots - {self.repository_root}))
         for root in roots:
             try:
-                if root != self.repository_root and (
+                if (authenticate or root != self.repository_root) and (
                     read_source(root).repository != location.repository
                 ):
                     continue
@@ -269,12 +273,14 @@ class RunFetcher:
                 continue
         raise VerificationError("local Git evidence could not be read")
 
-    def _actual_git_file(self, location: GitFileRef) -> tuple[Path, bytes]:
+    def _actual_git_file(
+        self, location: GitFileRef, *, authenticate: bool = False
+    ) -> tuple[Path, bytes]:
         """Read Git itself before accepting an unproved file coordinate."""
         try:
-            return self._local_git_file(location)
+            return self._local_git_file(location, authenticate=authenticate)
         except VerificationError:
-            if str(location.repository) == self.source_repository:
+            if not authenticate and str(location.repository) == self.source_repository:
                 raise
         checkout_identity = hashlib.sha256(
             f"{location.repository}\0{location.commit}".encode()
@@ -302,12 +308,18 @@ class RunFetcher:
         verify_git_file_proof(proof, raw)
         return raw, self.store.cache_verified_bytes(reference, raw)
 
-    def _git_file(self, location: GitFileRef) -> tuple[bytes, Path]:
+    def _git_file(
+        self, location: GitFileRef, *, authenticate: bool = False
+    ) -> tuple[bytes, Path]:
         """Resolve only bytes proved to belong to this pinned Git address."""
         try:
             proof = self.store.registry.git_file_proof(location)
-            fetched: tuple[Path, bytes] | None = None
-            if proof is None:
+            fetched = (
+                self._actual_git_file(location, authenticate=True)
+                if authenticate
+                else None
+            )
+            if proof is None and fetched is None:
                 try:
                     fetched = self._local_git_file(location)
                 except VerificationError:
@@ -364,6 +376,27 @@ class RunFetcher:
         self._record_path(reference, path)
         self._verified_paths[reference] = path
         return raw, path
+
+    def read_executable_source(
+        self, location: GitFileRef, policy: VerificationPolicy
+    ) -> bytes:
+        """Authenticate repository origin before executing recovered Git bytes."""
+        if not policy.permits_source(location.repository, commit=location.commit):
+            raise VerificationError("executable source requires explicit approval")
+        source = snapshot_for(location)
+        if policy.permits_commit(location.repository, location.commit):
+            return self(location)
+        if source not in self._authenticated_sources:
+            try:
+                raw, _ = self._git_file(location, authenticate=True)
+            except VerificationError as error:
+                raise VerificationError(
+                    "Git source origin is unavailable; "
+                    "approve the exact repository#commit to execute offline"
+                ) from error
+            self._authenticated_sources.add(source)
+            return raw
+        return self(location)
 
     def _route(
         self, location: StorageModel | StageResultSnapshotRef

@@ -18,6 +18,7 @@ from viper._git_proof import capture_git_file_proof, proof_member_path
 from viper._local_scope import scoped_local_resolution
 from viper._source import RunFetcher, run_git
 from viper.cloud import PublicationTarget, ViperCloud
+from viper.evidence import VerificationError, VerificationPolicy
 from viper.references import (
     GcsStageResultSnapshotRef,
     GitFileRef,
@@ -202,6 +203,29 @@ def test_git_discovery_recovers_payload_when_proof_survives(tmp_path, monkeypatc
         assert fetcher.read(reference) == raw
         assert fetcher.path(reference).read_bytes() == raw
     assert store.registry.git_file_proof(location) == proof
+
+    def deny_repository(*args, **kwargs):
+        """Model a commit that the named Git repository cannot authenticate."""
+        raise VerificationError("Git repository does not supply the commit")
+
+    monkeypatch.setattr("viper._source.fetch_git_file_bytes", deny_repository)
+    repository = str(location.repository)
+    with RunFetcher(root, store, "") as fetcher:
+        assert fetcher.read(reference) == raw
+        with pytest.raises(VerificationError, match="approve the exact"):
+            fetcher.read_executable_source(
+                location, VerificationPolicy(frozenset({repository}))
+            )
+        with pytest.raises(VerificationError, match="explicit approval"):
+            fetcher.read_executable_source(
+                location, VerificationPolicy(frozenset({f"{repository}#{'0' * 40}"}))
+            )
+        assert (
+            fetcher.read_executable_source(
+                location, VerificationPolicy(frozenset({f"{repository}#{commit}"}))
+            )
+            == raw
+        )
 
 
 def test_discovery_rejects_wrong_original_member(tmp_path, monkeypatch):

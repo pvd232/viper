@@ -77,6 +77,15 @@ class _RecordingFetcher:
         self.payloads[key] = (source, raw)
         return raw
 
+    def read_executable_source(
+        self, location: GitFileRef, policy: VerificationPolicy
+    ) -> bytes:
+        """Retain source only after the delegate checks its execution authority."""
+        return self._retain_local(
+            location.model_dump(mode="json"),
+            self.delegate.read_executable_source(location, policy),
+        )
+
     def read(self, reference: ResolvedFileRef) -> bytes:
         """Resolve and retain the exact referenced bytes for portable export."""
         return self._retain_local(

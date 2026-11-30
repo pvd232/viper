@@ -299,7 +299,7 @@ import json
 from viper.artifacts import artifact
 
 run_path = input("Published relative run path: ").strip()
-trusted = frozenset({input("Approved source repository URL: ").strip()})
+trusted = frozenset({input("Approved source repository URL or URL#commit: ").strip()})
 with artifact(run_path, trusted_source_repositories=trusted).open() as stream:
     weight = json.load(stream)["weight"]
     predictions = [weight * x for x in [4.0, 5.0, 6.0]]
@@ -309,11 +309,17 @@ print(predictions)
 A saved immutable run reference works as well. Discovery preserves its original
 workspace, snapshot, and file identity. When several original references share
 a result path, select the exact reference.
-An existing checkout supplies its source repository automatically; in a
-configuration-only workspace, explicitly approve any executable source.
+A Git checkout supplies its actual source repository. Git membership proofs
+verify the commit and file bytes, but cannot authenticate the repository that
+supplied them. Before executing a loader, VIPER checks the approved repository
+through Git. For offline execution, independently approve the exact source
+using `<repository-url>#<commit>` in `trusted_source_repositories`. Approval of
+a repository URL alone does not authorize execution of code recovered from
+cloud proofs when that commit cannot be authenticated. Cloud configuration
+selects storage; it does not grant source-code authority.
 
 To list published runs, call `catalog().sync()` or
-`viper catalog-sync --trust-source <approved-source-url>`. The sync verifies
+`viper catalog-sync --trust-source <approved-source-url-or-pin>`. The sync verifies
 new results and adds them to the local index. Existing catalog queries use
 the local index.
 

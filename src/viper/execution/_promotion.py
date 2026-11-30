@@ -37,7 +37,8 @@ from ..references import (
     resolve_snapshot_file_ref,
     snapshot_for,
 )
-from ..runs import RunPlan, RunResult
+from ..repository import RootError, read_source
+from ..runs import RunResult
 from ..serialization import (
     document_digest,
     parse_yaml_bytes,
@@ -129,18 +130,18 @@ def publish_exact_graph(
         space.configure_cloud(cloud)
 
     trusted = set(trusted_source_repositories)
+    try:
+        repository = str(read_source(root).repository)
+        trusted.add(repository)
+        fetcher.source_repository = repository
+    except RootError:
+        pass
     records = []
     try:
         for reference in inventory.roots:
             record = RunResult.model_validate(
                 parse_yaml_bytes(reader.read_document(reference))
             )
-            run = RunPlan.model_validate(
-                parse_yaml_bytes(reader.read_document(record.spec))
-            )
-            trusted.add(str(run.source.repository))
-            if not fetcher.source_repository:
-                fetcher.source_repository = str(run.source.repository)
             records.append(record)
         order = reader.discover_inventory(inventory)
         policy = VerificationPolicy(trusted_source_repositories=frozenset(trusted))
