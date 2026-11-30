@@ -327,14 +327,15 @@ role compatible with those inputs; benchmark data remains `benchmark`.
 
 Include the [benchmark declaration](metrics-and-benchmarks.md#add-benchmark-criteria)
 in the plan, as the complete example does. For an evaluation-only run, use
-stored inputs with the `eval` role and set both the prediction role and the
-metric dependency's required role to `eval`.
+stored test inputs and matching prediction and metric roles. A one-stage
+evaluation can retain benchmark-role data, but does not confirm a benchmark.
 
 ## Add a diagnostic report
 
 A diagnostic stage observes inputs and produces a report. Omit its objective.
-Its outputs are terminal: downstream stages and the variant's estimator
-must select outputs from other stage kinds.
+Its outputs are terminal: another stage cannot consume them. A diagnostic
+report can be the selected terminal artifact of an ordinary run; a benchmarked
+run must still select its trained model.
 
 ```python
 from viper.roles import DataRole

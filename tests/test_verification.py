@@ -2295,6 +2295,37 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 {"train": train, "evaluate": evaluation},
             )
 
+        with self.assertRaisesRegex(VerificationError, "must use 'test'"):
+            verify_run_plan_relationships(
+                run.model_copy(update={"benchmark_id": None}),
+                experiment,
+                variant,
+                None,
+                {"train": train, "evaluate": evaluation},
+            )
+        standalone_payload = evaluation.model_dump(mode="python")
+        standalone_payload["inputs"]["model"] = StoredInputRef(
+            pointer=artifact_pointer("inputs/models/model.pointer.yaml"),
+            path="inputs/models/model.json",
+            data_role=DataRole.TRAIN,
+        ).model_dump(mode="python")
+        standalone = EvalApplication.model_validate(standalone_payload)
+        independent, _ = run_spec(
+            [("evaluate", standalone)],
+            estimator_stage="evaluate",
+            estimator_artifact="predictions",
+        )
+        independent_variant = variant.model_copy(
+            update={"config_digests": {"evaluate": variant.config_digests["evaluate"]}}
+        )
+        verify_run_plan_relationships(
+            independent,
+            experiment,
+            independent_variant,
+            None,
+            {"evaluate": standalone},
+        )
+
         ordinary_payload = evaluation.model_dump(mode="python")
         ordinary_payload["inputs"]["test"]["data_role"] = "test"
         ordinary_payload["inputs"]["perturbation_split"]["data_role"] = "test"

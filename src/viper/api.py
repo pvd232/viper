@@ -31,6 +31,7 @@ from ._source import RunFetcher, run_git
 from .artifact_values import (
     ArtifactPointer,
 )
+from .authoring import StageSelectionError
 from .benchmark import BenchmarkResult
 from .catalog import (
     ArtifactPage,
@@ -1182,7 +1183,15 @@ def _execution_errors(
                 else path
             ),
         ) from exc
+    except StageSelectionError as exc:
+        raise _application_error(operation, "invalid_request", str(exc)) from exc
     except WorkspaceError as exc:
+        if operation == "execute_stage":
+            raise _application_error(
+                operation,
+                "verification_failed",
+                "frozen stage plan verification failed",
+            ) from exc
         message = "run workspace is active; inspect status"
         if not benchmark:
             message += " before another execution"

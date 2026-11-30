@@ -534,6 +534,12 @@ def verify_run_plan_relationships(
             raise VerificationError(
                 f"eval {eval.eval_id!r} must use 'benchmark' data_role"
             )
+        if (
+            benchmark is None
+            and len(run.stages) != 1
+            and dataset_input.data_role != DataRole.TEST
+        ):
+            raise VerificationError(f"eval {eval.eval_id!r} must use 'test' data_role")
 
     for stage_id, stage in stages.items():
         input_roles = roles_by_stage[stage_id]

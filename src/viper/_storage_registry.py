@@ -35,11 +35,14 @@ from .references import (
     GitFileRef,
     GitSource,
     HuggingFaceFileRef,
+    LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
+    RunPlanRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from .repository import resolve_path
 from .serialization import (
@@ -134,6 +137,12 @@ _PUBLICATION_SCHEMA = (
     """CREATE TABLE IF NOT EXISTS publication_sources (
         key TEXT PRIMARY KEY,
         snapshot_key TEXT NOT NULL REFERENCES snapshots(key)
+    )""",
+    """CREATE TABLE IF NOT EXISTS frozen_plans (
+        path TEXT PRIMARY KEY NOT NULL,
+        snapshot_key TEXT NOT NULL,
+        FOREIGN KEY (snapshot_key, path)
+            REFERENCES snapshot_members(snapshot_key, path)
     )""",
 )
 
@@ -314,35 +323,76 @@ class StorageRegistry:
                 locations={name: tuple(copies) for name, copies in locations.items()},
             )
 
-    def local_inventories(
-        self, member: SnapshotFileRef
-    ) -> tuple[SnapshotInventory, ...]:
-        """Find original local snapshots containing this exact named member."""
+    def register_frozen_plan(self, plan: RunPlanRef) -> None:
+        """Record the original snapshot selected by successful plan freezing."""
+        location = plan.stored_at
+        if not isinstance(location, LocalFileRef):
+            raise StorageRegistryError(
+                "frozen plan must have an original local snapshot"
+            )
+        source = snapshot_for(location)
+        if source.workspace != self.repository_root or source.store != self.store:
+            raise StorageRegistryError("frozen plan belongs to another store")
+        key = document_digest(source)
+        with self._transaction(write=True) as cnx:
+            inventory = self._inventory(cnx, source)
+            if (
+                inventory is None
+                or plan.snapshot_member() not in inventory.source_files
+            ):
+                raise StorageRegistryError("frozen plan is not a registered member")
+            existing = cnx.execute(
+                "SELECT snapshot_key FROM frozen_plans WHERE path = ?",
+                (location.path,),
+            ).fetchone()
+            if existing is not None and existing["snapshot_key"] != key:
+                raise StorageRegistryError("frozen plan identity changed")
+            cnx.execute(
+                "INSERT OR IGNORE INTO frozen_plans VALUES (?, ?)",
+                (location.path, key),
+            )
+
+    def frozen_plan(self, path: RelPath) -> RunPlanRef | None:
+        """Read the explicitly registered original plan, never a backup copy."""
         if not self.path.exists():
-            return ()
+            return None
         with self._transaction() as cnx:
-            rows = cnx.execute(
-                "SELECT s.inventory FROM snapshots AS s JOIN snapshot_members AS m "
-                "ON s.key = m.snapshot_key WHERE m.path = ? AND m.sha256 = ? "
-                "AND m.bytes = ?",
-                (member.path, member.sha256, member.bytes),
-            ).fetchall()
-            inventories = []
-            for row in rows:
-                inventory = SnapshotInventory.model_validate(
-                    parse_yaml_bytes(row["inventory"])
-                )
-                source = inventory.source
-                if (
-                    isinstance(source, LocalStageResultSnapshotRef)
-                    and source.workspace == self.repository_root
-                    and source.store == self.store
-                    and member in inventory.source_files
-                ):
-                    checked = self._inventory(cnx, source)
-                    if checked is not None:
-                        inventories.append(checked)
-        return tuple(inventories)
+            if (
+                cnx.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'frozen_plans'"
+                ).fetchone()
+                is None
+            ):
+                return None
+            row = cnx.execute(
+                "SELECT s.inventory, p.snapshot_key FROM frozen_plans AS p "
+                "JOIN snapshots AS s ON s.key = p.snapshot_key WHERE p.path = ?",
+                (path,),
+            ).fetchone()
+            if row is None:
+                return None
+            inventory = SnapshotInventory.model_validate(
+                parse_yaml_bytes(row["inventory"])
+            )
+            source = inventory.source
+            if (
+                not isinstance(source, LocalStageResultSnapshotRef)
+                or source.workspace != self.repository_root
+                or source.store != self.store
+                or document_digest(source) != row["snapshot_key"]
+            ):
+                raise StorageRegistryError("registered frozen plan snapshot differs")
+            checked = self._inventory(cnx, source)
+            if checked is None:
+                raise StorageRegistryError("registered frozen plan is unavailable")
+            for member in checked.source_files:
+                if member.path == path:
+                    return RunPlanRef.model_validate(
+                        resolve_snapshot_file_ref(source, member).model_dump()
+                    )
+            raise StorageRegistryError(
+                "registered frozen plan is not a snapshot member"
+            )
 
     def _prepare(
         self,

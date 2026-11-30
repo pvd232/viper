@@ -165,8 +165,9 @@ allows an absolute difference of `1e-12`; `exact` requires equality, and
 `relative` applies a positive relative tolerance.
 
 This declaration matches the benchmark-role predictions in the linked evaluation
-example. For standalone evaluation, change the test, split, predictions, and
-dependency roles together to `test`; changing the dependency alone fails validation.
+example. For ordinary held-out evaluation, use the `test` role consistently.
+An independent one-stage evaluation may retain the `benchmark` role of frozen
+inputs, predictions and metric dependencies without claiming confirmation.
 For bit-exact score checks, use `FloatComparator(mode="exact")`. A tolerance is an
 explicit acceptance threshold for approximate parity.
 
@@ -178,8 +179,9 @@ explicit acceptance threshold for approximate parity.
 `test_data`, `test_split`, `evaluation`, and the recomputed `rmse` metric.
 That example uses `data_role=DataRole.BENCHMARK` for the test data, split, predictions,
 and metric dependency.
-Use `test` for held-out evaluation; use `benchmark` consistently
-when the plan includes benchmark criteria.
+Use `test` for held-out evaluation and `benchmark` for benchmark criteria.
+Only a standalone evaluation can use benchmark-role data without a benchmark
+declaration; its result is not a benchmark confirmation.
 
 `at_most(rmse, 0.1)` requires root mean squared error to be at most 0.1:
 

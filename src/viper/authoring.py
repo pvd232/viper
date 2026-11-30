@@ -33,6 +33,7 @@ from ._offload import current_session
 from ._schema import RelPath, RNGSeed
 from ._source import RunFetcher
 from ._source_closure import workspace_dependency_refs
+from ._storage_registry import StorageRegistry
 from ._verification.paths import (
     benchmark_spec_path,
     experiment_spec_path,
@@ -121,7 +122,13 @@ from .references import (
     RunResultRef,
     output_pointer_path,
 )
-from .repository import read_source, require_source_history, resolve_path, resolve_root
+from .repository import (
+    read_source,
+    require_source_history,
+    resolve_execution_path,
+    resolve_path,
+    resolve_root,
+)
 from .reuse import StageReuseMode
 from .roles import DataRole
 from .runs import (
@@ -1655,12 +1662,18 @@ def _save_compiled_plan(
     for path, raw in zip(paths, compiled.files.values(), strict=True):
         _write_exact_file(path, raw)
     published = publish_resolved_files(root, destination, compiled.files)
+    reference = RunPlanRef.model_validate(published[compiled.run_path].model_dump())
+    StorageRegistry(root).register_frozen_plan(reference)
     return FrozenPlanFiles(
         run=compiled.run,
-        reference=RunPlanRef.model_validate(published[compiled.run_path].model_dump()),
+        reference=reference,
         files=paths,
         publication_path=publication_path,
     )
+
+
+class StageSelectionError(ValueError):
+    """Reject an invalid selection of inputs or output for a saved stage."""
 
 
 def freeze_stage_plan(
@@ -1676,14 +1689,14 @@ def freeze_stage_plan(
     A stage in a single-stage run already has its own plan. For a stage in a
     larger plan, require exact prior-run pointers for every same-run dependency.
     """
-    root = resolve_root(root)
-    selected = stage_path if stage_path.is_absolute() else root / stage_path
-    selected = resolve_path(
-        root, selected.relative_to(root).as_posix(), operation="read"
-    )
+    root, selected = resolve_execution_path(stage_path, root)
     if selected.name != "spec.yaml" or selected.parent.parent.name != "stages":
         raise ValueError("stage specification must use its canonical run path")
-    parent_path = selected.parents[2] / "spec.yaml"
+    parent_path = resolve_path(
+        root,
+        (selected.parents[2] / "spec.yaml").relative_to(root).as_posix(),
+        operation="read",
+    )
     parent_raw = parent_path.read_bytes()
     parent = RunPlan.model_validate(parse_yaml_bytes(parent_raw))
     origin = read_source(root)
@@ -1716,13 +1729,13 @@ def freeze_stage_plan(
         else {}
     )
     if set(supplied) != set(future):
-        raise ValueError(
+        raise StageSelectionError(
             "bindings must select exactly the stage's same-run inputs: "
             + ", ".join(sorted(future))
         )
     if len(parent.stages) == 1:
         if output is not None and output != parent.estimator.artifact_name:
-            raise ValueError("selected output differs from the frozen run")
+            raise StageSelectionError("selected output differs from the frozen run")
         return FrozenPlanFiles(
             run=parent, reference=reference, files=(selected, parent_path)
         )
@@ -1736,9 +1749,9 @@ def freeze_stage_plan(
         elif len(selected_stage.outputs.keys()) == 1:
             output = selected_stage.outputs.keys()[0]
         else:
-            raise ValueError("select a result output for this stage")
+            raise StageSelectionError("select a result output for this stage")
     if output not in selected_stage.outputs.keys():
-        raise ValueError("selected result output is absent from the stage")
+        raise StageSelectionError("selected result output is absent from the stage")
 
     # The original experiment's variant set is immutable. A derived variant
     # belongs to a separate experiment, stable for the same parent definitions.

@@ -56,6 +56,7 @@ from viper._cloud import (
     manifest_revision,
     resolve_publication_source,
 )
+from viper._git_proof import capture_git_file_proof, proof_member_path
 from viper._graph import PromotionInventory, RunGraphReader
 from viper._source import RunFetcher
 from viper._verification.storage import read_attempt_reference
@@ -302,7 +303,7 @@ def test_trusted_source_repositories_reach_run_execution(
     repository_root = Path(__file__).parents[1]
 
     execution_module.run(
-        Path("run.spec.yaml"),
+        Path(__file__).resolve(),
         repository_root=repository_root,
         trusted_source_repositories=trusted,
     )
@@ -325,7 +326,7 @@ def test_trusted_source_repositories_reach_retry_execution(
     repository_root = Path(__file__).parents[1]
 
     execution_module.retry(
-        Path("run.spec.yaml"),
+        Path(__file__).resolve(),
         repository_root=repository_root,
         trusted_source_repositories=trusted,
     )
@@ -2963,21 +2964,96 @@ def test_invalid_frozen_admission_never_enrolls(
     assert not tuple((root / ".viper/workspaces" / frozen.run.run_id).glob("attempt-*"))
 
 
-def test_batch_pins_committed_plan_before_head_changes(tmp_path: Path) -> None:
-    """Pin a Git plan at selection and refuse its replacement after a new commit."""
-    root = tmp_path / "project"
-    frozen = _freeze_retry_plan(root)
-    path = frozen.files[-1]
+@pytest.mark.parametrize("registered", (True, False))
+def test_batch_pins_committed_plan_before_head_changes(
+    tmp_path: Path, registered: bool
+) -> None:
+    """Preserve original frozen or Git identity despite proof-backed copies."""
+    producer = tmp_path / "project"
+    frozen = _freeze_retry_plan(producer)
+    root = producer
+    if not registered:
+        root = tmp_path / "clone"
+        run_git(tmp_path, "clone", "--quiet", str(producer), str(root))
+        run_git(root, "remote", "set-url", "origin", REPOSITORY)
+        run_git(root, "config", "user.email", "viper@example.com")
+        run_git(root, "config", "user.name", "VIPER Test")
+    path = root / frozen.files[-1].relative_to(producer)
     pinned, stages = _batch._check_batch_plan(root, path, frozen.run, None)
-    assert isinstance(pinned.stored_at, GitFileRef)
-    assert pinned.stored_at.commit == run_git(root, "rev-parse", "HEAD")
+    if registered:
+        assert pinned == frozen.reference
+    else:
+        assert isinstance(pinned.stored_at, GitFileRef)
+        assert pinned.stored_at.commit == run_git(root, "rev-parse", "HEAD")
     assert set(stages) == {stage.stage_id for stage in frozen.run.stages}
+
+    # Publish a genuine Git proof envelope containing all committed plan files.
+    commit = run_git(root, "rev-parse", "HEAD")
+    files: dict[str, bytes] = {}
+    for original in frozen.files:
+        relative = original.relative_to(producer).as_posix()
+        raw = (root / relative).read_bytes()
+        reference = ResolvedGitFileRef(
+            stored_at=GitFileRef(repository=REPOSITORY, commit=commit, path=relative),
+            sha256=hashlib.sha256(raw).hexdigest(),
+            bytes=len(raw),
+        )
+        proof = capture_git_file_proof(
+            reference,
+            lambda kind, oid: subprocess.check_output(
+                ("git", "-C", str(root), "cat-file", kind, oid)
+            ),
+        )
+        files[relative] = raw
+        files[proof_member_path(reference)] = canonical_json_bytes(proof)
+    ArtifactStore(root).capture(files, path_custody="cache")
+    recovered, _ = _batch._check_batch_plan(root, path, frozen.run, None)
+    assert recovered == pinned
+
     path.write_bytes(path.read_bytes() + b"\n")
     run_git(root, "add", str(path.relative_to(root)))
     run_git(root, "commit", "-m", "replacement plan bytes")
     with pytest.raises(RunAdmissionError) as rejected:
         execute_attempt(root, path, plan=pinned)
     assert rejected.value.reason == "invalid_plan"
+
+
+def test_stage_selection_rejects_invalid_parent_records(tmp_path: Path) -> None:
+    """Keep MCP admission inside the workspace and distinguish selection errors."""
+    root = tmp_path / "project"
+    frozen = _freeze_retry_plan(root)
+    stages = {ref.stage_id: root / ref.spec for ref in frozen.run.stages}
+    prepare, embed = stages["prepare"], stages["embed"]
+
+    def request(path: Path) -> dict:
+        """Submit the same saved-stage request through execute-mode MCP."""
+        result = call_tool(
+            root,
+            "execute",
+            "execute_stage",
+            {"stage_spec": path.relative_to(root).as_posix()},
+        )
+        assert result.is_error
+        return result.structured_content
+
+    failure = request(embed)
+    assert failure["code"] == "invalid_request"
+    assert "features" in failure["message"]
+
+    raw = prepare.read_bytes()
+    prepare.write_bytes(raw + b"\n")
+    assert request(prepare)["code"] == "verification_failed"
+    prepare.write_bytes(raw)
+
+    for linked in (embed, frozen.files[-1]):
+        outside = tmp_path / "outside.yaml"
+        raw = linked.read_bytes()
+        outside.write_bytes(raw)
+        linked.unlink()
+        linked.symlink_to(outside)
+        assert request(prepare)["code"] == "invalid_document"
+        linked.unlink()
+        linked.write_bytes(raw)
 
 
 def test_retry_unstarted_plan_preserves_attempt_history(tmp_path: Path) -> None:

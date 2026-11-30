@@ -9,7 +9,8 @@ import pytest
 
 from tests.conftest import DOMAIN_BY_MODULE, TIER_BY_MODULE
 from tests.sharding import parse_shard, shard_nodeids, verify_manifests
-from viper.repository import PathError, resolve_path
+from viper import _subprocess as subprocess
+from viper.repository import PathError, resolve_execution_path, resolve_path
 
 ROOT = Path(__file__).parents[1]
 
@@ -132,6 +133,32 @@ def test_project_paths_reject_symlinks(tmp_path: Path) -> None:
         resolve_path(root, "inputs/link.csv", operation="read")
     with pytest.raises(PathError, match="escapes"):
         resolve_path(root, "../outside.csv", operation="read")
+
+
+def test_execution_paths_accept_ancestor_aliases_but_reject_internal_links(
+    tmp_path: Path,
+) -> None:
+    """Normalize workspace aliases without following descendant symlinks."""
+    container = tmp_path / "container"
+    container.mkdir()
+    root = container / "project"
+    root.mkdir()
+    subprocess.run(("git", "init", "--quiet", str(root)), check=True)
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    path = root / "spec.yaml"
+    path.write_text("plan")
+    alias = tmp_path / "alias"
+    alias.symlink_to(container, target_is_directory=True)
+    aliased = alias / "project/spec.yaml"
+    for supplied in (None, alias / "project", root):
+        assert resolve_execution_path(aliased, supplied) == (
+            root.resolve(),
+            path.resolve(),
+        )
+    linked = root / "linked.yaml"
+    linked.symlink_to(path)
+    with pytest.raises(PathError, match="symlink"):
+        resolve_execution_path(linked)
 
 
 def test_operations_resolve_project_root_once() -> None:

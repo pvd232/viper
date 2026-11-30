@@ -21,21 +21,24 @@ from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_clo
 from viper import _subprocess as subprocess
 from viper import api, execution
 from viper._workers.objects import LiveOutputObjects
-from viper.artifact_values import FileObject, StageArtifactRef
+from viper.artifact_values import ArtifactPointer, FileObject, StageArtifactRef
 from viper.authoring import run_artifact
 from viper.catalog import ArtifactQuery, catalog
 from viper.cloud import ViperCloud
 from viper.execution._offload_worker import drain_once
+from viper.execution._restore import resolve_benchmark_reference
+from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import RunExecutionResult
+from viper.inputs import StoredInputRef
 from viper.journals import JournalSettings
 from viper.metrics import MeasurementSink, MetricContext, MetricHandle
-from viper.references import LocalFileRef, RunResultRef
+from viper.references import LocalFileRef, ResolvedArtifactPointerRef, RunResultRef
 from viper.repository import RootError, read_source
 from viper.resume import load_resume_state
 from viper.roles import DataRole
-from viper.runs import RunAttempt, RunResult
-from viper.serialization import parse_yaml_bytes
-from viper.stages import StageContext
+from viper.runs import RunAttempt, RunPlan, RunResult
+from viper.serialization import load_stage_document, parse_yaml_bytes
+from viper.stages import ComputationApplication, StageContext
 from viper.storage import ArtifactStore, workflow
 
 pytest_plugins = ("tests.test_http_retrieval",)
@@ -83,6 +86,54 @@ def _lineage(root: Path, run: Path) -> api.LineageSuccess:
             trusted_source_repositories=frozenset({str(read_source(root).repository)}),
         )
     )
+
+
+def _independent_stage(
+    root: Path,
+    parent: Path,
+    stage_id: str,
+    *,
+    bindings: dict[str, ArtifactPointer] | None = None,
+) -> RunExecutionResult:
+    """Execute one saved application without changing its parent plan or result."""
+    parent_raw = parent.read_bytes()
+    plan_path = parent.with_name("spec.yaml")
+    plan_raw = plan_path.read_bytes()
+    plan = RunPlan.model_validate(parse_yaml_bytes(plan_raw))
+    stage_ref = next(item for item in plan.stages if item.stage_id == stage_id)
+    result = execution.stage(root / stage_ref.spec, bindings=bindings)
+    assert result.status == "succeeded"
+    assert result.completed_stage_ids == (stage_id,)
+    store = ArtifactStore(root)
+    independent = RunPlan.model_validate(
+        parse_yaml_bytes(store.read(result.record.spec))
+    )
+    assert independent.run_id != plan.run_id
+    assert independent.experiment_id != plan.experiment_id
+    assert independent.source == plan.source
+    assert independent.env == plan.env
+    assert independent.seed == plan.seed
+    assert independent.execution_policy == plan.execution_policy
+    assert independent.benchmark_id is None
+    assert tuple(item.stage_id for item in independent.stages) == (stage_id,)
+    assert parent.read_bytes() == parent_raw
+    assert plan_path.read_bytes() == plan_raw
+    spec = load_stage_document(
+        parse_yaml_bytes((root / independent.stages[0].spec).read_bytes())
+    )
+    if bindings:
+        assert isinstance(spec, ComputationApplication)
+        for name, pointer in bindings.items():
+            selected = spec.inputs[name]
+            assert isinstance(selected, StoredInputRef)
+            assert isinstance(selected.pointer, ResolvedArtifactPointerRef)
+            assert (
+                ArtifactPointer.model_validate(
+                    parse_yaml_bytes(store.read(selected.pointer))
+                )
+                == pointer
+            )
+    return result
 
 
 @pytest.mark.parametrize(
@@ -237,6 +288,26 @@ def test_extended_examples_execute_complete_workflows(
             )
             assert [pair[1] for pair in pairs] == [8.0, 12.0]
             assert [pair[0] for pair in pairs] == pytest.approx([8.0, 12.0], abs=0.001)
+            candidate = predictions[0]
+            model = ArtifactPointer(
+                run=execution.resolve_run_reference(root, candidate),
+                artifact=StageArtifactRef(stage_id="train", artifact_name="model"),
+                benchmark_result=resolve_benchmark_reference(
+                    root, candidate.with_name("benchmark.result.yaml")
+                ),
+            )
+            independent = _independent_stage(
+                root, candidate, "eval", bindings={"model": model}
+            )
+            assert (
+                json.loads(
+                    _artifact(root, independent.path, "eval", "predictions").read_text()
+                )
+                == pairs
+            )
+            assert not independent.path.with_name("benchmark.result.yaml").exists()
+            with pytest.raises(BenchmarkExecutionError, match="benchmark"):
+                execution.benchmark(independent.path)
         elif example == "recovery.py":
             assert "successful attempt: 2" in completed.stdout
             assert "verified matching run: succeeded" in completed.stdout
@@ -260,6 +331,27 @@ def test_extended_examples_execute_complete_workflows(
             assert json.loads(_artifact(root, models[0], "train", "model").read_text())[
                 "weight"
             ] == pytest.approx(2, abs=1e-5)
+            retrieved = _independent_stage(root, models[0], "download")
+            assert (
+                _artifact(root, retrieved.path, "download", "dataset").read_bytes()
+                == (root / "examples/data/tiny.csv").read_bytes()
+            )
+            trained = _independent_stage(
+                root,
+                models[0],
+                "train",
+                bindings={
+                    "dataset": ArtifactPointer(
+                        run=retrieved.reference,
+                        artifact=StageArtifactRef(
+                            stage_id="download", artifact_name="dataset"
+                        ),
+                    )
+                },
+            )
+            assert json.loads(
+                _artifact(root, trained.path, "train", "model").read_text()
+            )["weight"] == pytest.approx(2, abs=1e-5)
         elif example == "stages.py":
             assert "result: succeeded" in completed.stdout
             runs = list(
@@ -282,6 +374,23 @@ def test_extended_examples_execute_complete_workflows(
             assert json.loads(_artifact(root, runs[0], "train", "model").read_text())[
                 "weight"
             ] == pytest.approx(2, abs=1e-5)
+            report = _independent_stage(
+                root,
+                runs[0],
+                "report",
+                bindings={
+                    "dataset": ArtifactPointer(
+                        run=execution.resolve_run_reference(root, runs[0]),
+                        artifact=StageArtifactRef(
+                            stage_id="prepare", artifact_name="dataset"
+                        ),
+                    )
+                },
+            )
+            assert (
+                _artifact(root, report.path, "report", "report").read_text()
+                == "rows: 3\n"
+            )
         else:
             assert "verified measurements: 20" in completed.stdout
             assert "indexed runs: 2" in completed.stdout

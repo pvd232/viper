@@ -99,11 +99,17 @@ def resolve_execution_path(path: Path, root: Path | None = None) -> tuple[Path, 
     workspace = resolve_root(path if root is None else root)
     selected = path if path.is_absolute() or root is None else workspace / path
     absolute = Path(os.path.abspath(selected))
-    if not absolute.is_relative_to(workspace):
-        raise PathError("execution record is outside the workspace")
-    return workspace, resolve_path(
-        workspace, absolute.relative_to(workspace).as_posix(), operation="read"
-    )
+    if absolute.is_relative_to(workspace):
+        relative = absolute.relative_to(workspace)
+    else:
+        # Normalize aliases above the workspace, not symlinks inside it.
+        for ancestor in reversed(absolute.parents):
+            if ancestor.resolve() == workspace:
+                relative = absolute.relative_to(ancestor)
+                break
+        else:
+            raise PathError("execution record is outside the workspace")
+    return workspace, resolve_path(workspace, relative.as_posix(), operation="read")
 
 
 def read_source(root: Path | None = None, *, remote: str = "origin") -> GitSource:

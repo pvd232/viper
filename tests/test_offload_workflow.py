@@ -136,6 +136,9 @@ def test_child_completion_does_not_close_parent_workflow(
 ) -> None:
     """Keep the outer owner across several native calls."""
     _workspace(tmp_path)
+    run_git(tmp_path, "init", "--quiet")
+    for name in ("first.yaml", "second.yaml"):
+        (tmp_path / name).write_text("plan")
     observed = []
 
     def run(root: Path, path: Path, **kwargs: Any) -> RunExecutionResult:
@@ -145,7 +148,6 @@ def test_child_completion_does_not_close_parent_workflow(
         return _result(root, owner.operation_path)
 
     monkeypatch.setattr(execution, "_run", run)
-    monkeypatch.setattr(execution, "resolve_root", lambda root: root)
     with workflow(tmp_path) as owner:
         first = execution.run(Path("first.yaml"), repository_root=tmp_path)
         second = execution.run(Path("second.yaml"), repository_root=tmp_path)
