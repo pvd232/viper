@@ -290,16 +290,15 @@ def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
     )
     assert run_path.is_file()
     inspected = subprocess.run(
-        (sys.executable, "inspect_model.py"),
+        (sys.executable, "inspect_model.py", str(run_path)),
         cwd=root,
         env=environment,
-        input=str(run_path) + "\n",
         capture_output=True,
         text=True,
         timeout=60,
     )
     assert inspected.returncode == 0, inspected.stdout + inspected.stderr
-    assert repr((root / "inputs/train.csv").read_bytes()) in inspected.stdout
+    assert inspected.stdout == (root / "inputs/train.csv").read_text()
 
 
 def test_generated_project_uses_runner_owned_downloads(

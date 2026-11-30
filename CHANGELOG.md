@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0b4 — beta
+
 - Generate declarative stage, variant, and experiment objects in `run.py` and
   execute the plan only at the script entry point.
 - Read the estimator directly from a saved-run path argument.

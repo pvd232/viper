@@ -26,7 +26,7 @@ verified run evidence
 ## Install VIPER
 
 The published release is [0.4.0](https://pypi.org/project/viper-provenance/0.4.0/).
-This checkout includes the [0.5.0b3 beta](docs/releases/0.5.0b3.md).
+This checkout includes the [0.5.0b4 beta](docs/releases/0.5.0b4.md).
 Use the beta wheel or editable checkout for the examples in these guides.
 For the stable package and its matching documentation, use the
 [v0.4.0 tag](https://github.com/pvd232/viper/tree/v0.4.0):
@@ -284,13 +284,13 @@ for later access.
 ## Start your own workspace
 
 Create a dedicated environment outside VIPER's Git repository. Install the
-[beta distribution](docs/releases/0.5.0b3.md), then generate a workspace in
+[beta distribution](docs/releases/0.5.0b4.md), then generate a workspace in
 that environment:
 
 ```bash
 python -m venv viper-beta-env
 source viper-beta-env/bin/activate
-python -m pip install https://github.com/pvd232/viper/releases/download/preview-0.5.0b3/viper_provenance-0.5.0b3-py3-none-any.whl
+python -m pip install https://github.com/pvd232/viper/releases/download/preview-0.5.0b4/viper_provenance-0.5.0b4-py3-none-any.whl
 mkdir my-workspace
 cd my-workspace
 viper init
