@@ -885,9 +885,7 @@ def test_stage_api_matches_cli_and_mcp(
     assert python_result.model_dump(mode="json") == cli_result
     assert mcp_result.structured_content == cli_result
     assert len(calls) == 3
-    assert all(
-        path == stage and kwargs["repository_root"] == root for path, kwargs in calls
-    )
+    assert all(path == stage and kwargs["root"] == root for path, kwargs in calls)
     assert "execute_stage" not in {tool.name for tool in tool_registry("read")}
     for field in ("bindings", "output"):
         assert field not in api.ExecuteStageRequest.model_fields

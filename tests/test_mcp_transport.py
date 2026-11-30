@@ -412,7 +412,9 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
         dimensions=encoded.encoder.dimensions,
     )
     document = publish_resolved_files(
-        root, LocalStorageDestination(), {"knowledge/semantic-fixture.md": raw}
+        {"knowledge/semantic-fixture.md": raw},
+        root=root,
+        destination=LocalStorageDestination(),
     )["knowledge/semantic-fixture.md"]
     catalog(root=root).refresh()
     created_at = datetime(2026, 1, 1, tzinfo=UTC)
@@ -636,9 +638,9 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
             assert result.structured_content["run_id"] == prepared["run_id"]
             resolved = Path(result.structured_content["resolved_run"])
             model = artifact_path(
-                root,
                 RunResultRef.model_validate(result.structured_content["reference"]),
                 StageArtifactRef(stage_id="train", artifact_name="model"),
+                root=root,
             )
             assert json.loads(model.read_text())["weight"] == pytest.approx(2, abs=1e-5)
             if journal:

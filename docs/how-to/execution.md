@@ -164,7 +164,7 @@ The [variants example](../../examples/variants.py) constructs `root` and
 `drafts` for its four variant-replicate pairs. Replace its batch call and result loop with:
 
 ```python
-batch = execution.run_many(drafts, repository_root=root, max_concurrency=2, stop_on_failure=True)
+batch = execution.run_many(drafts, root=root, max_concurrency=2, stop_on_failure=True)
 for entry in batch.runs:
     if entry.status == "succeeded":
         assert entry.result is not None

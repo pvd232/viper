@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import viper._subprocess as subprocess
 
+from ._offload import current_session
 from ._schema import NonEmptyStr, ProtocolModel
 from ._source import RunFetcher
 from .catalog import Catalog
@@ -270,7 +271,11 @@ def publish_completed_journal(
     passages = parse_journal(raw)
     destination = LocalStorageDestination()
     source_path = f"knowledge/journals/{hashlib.sha256(raw).hexdigest()}.md"
-    source = publish_resolved_files(root, destination, {source_path: raw})[source_path]
+    source = publish_resolved_files(
+        {source_path: raw},
+        root=root,
+        destination=destination if current_session() is None else None,
+    )[source_path]
     store = knowledge(root=root, destination=destination)
     # Bind timestamps to the saved run so retrying unchanged notes does not
     # create different assertion/vector bytes just because the clock advanced.

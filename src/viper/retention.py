@@ -333,7 +333,7 @@ def _ensure_backing(storage: ArtifactStore, reference: ResolvedFileRef) -> None:
 
 
 def evict_cloud_backed_run_files(
-    repository_root: Path,
+    root: Path,
     run: RunExecutionResult | RunResultRef,
 ) -> RunFileEviction:
     """Remove a successful run's eligible managed copies after cloud verification.
@@ -343,7 +343,7 @@ def evict_cloud_backed_run_files(
     deletion. Automatic cleanup instead follows the current storage.offload setting.
     Files outside Viper's ownership and nonempty directories remain untouched.
     """
-    storage = ArtifactStore(repository_root)
+    storage = ArtifactStore(root)
     root = storage.repository_root
     reference = run.reference if isinstance(run, RunExecutionResult) else run
     if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
@@ -451,7 +451,7 @@ def evict_cloud_backed_run_files(
 
 
 def set_artifact_retention(
-    repository_root: Path,
+    root: Path,
     source: StageResultSnapshotRef,
     selection: StageArtifactRef | RelPath,
     preference: RetentionPreference,
@@ -463,7 +463,7 @@ def set_artifact_retention(
     Save keep before resolving files. A failed resolution leaves keep saved
     and raises the error. Inherit and offload wake the existing cleanup worker.
     """
-    storage = ArtifactStore(repository_root, store)
+    storage = ArtifactStore(root, store)
     storage.registry.set_retention(source, selection, preference)
     if preference == "keep":
         for reference in storage.registry.artifact_files(source, selection):

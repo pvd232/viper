@@ -78,7 +78,7 @@ from .references import (
     resolve_snapshot_file_ref,
     snapshot_for,
 )
-from .repository import PathError, resolve_path
+from .repository import PathError, find_root, resolve_path
 from .serialization import document_digest
 
 _CloudSource = ViperCloud | Callable[[], ViperCloud]
@@ -201,12 +201,32 @@ def content_revision(
     return manifest_revision(files)
 
 
+def _storage_root(
+    root: Path | None, *, session: PublicationSession | None = None
+) -> Path:
+    """Select the explicit root, active workspace, or nearest workspace marker."""
+    owner = session or current_session()
+    scope = local_scope_root()
+    selected = (
+        root.resolve(strict=True)
+        if root is not None
+        else owner.root
+        if owner is not None
+        else scope
+        if scope is not None
+        else find_root(Path.cwd())
+    )
+    if scope is not None and selected != scope:
+        raise LocalStoreError("local store belongs to another scoped workspace")
+    return selected
+
+
 class ArtifactStore:
     """Store inventories and resolve files from local or cloud storage."""
 
     def __init__(
         self,
-        repository_root: Path,
+        root: Path | None = None,
         store: RelPath = ".viper/store",
         *,
         cache_root: Path | None = None,
@@ -214,12 +234,10 @@ class ArtifactStore:
         allow_foreign_local: bool = True,
     ) -> None:
         """Choose the store, transfer cache, and original local access policy."""
-        self.repository_root = repository_root.resolve(strict=True)
+        self.repository_root = _storage_root(root)
         self.store = store
         self.targets = targets
         scope = local_scope_root()
-        if scope is not None and self.repository_root != scope:
-            raise LocalStoreError("local store belongs to another scoped workspace")
         self.allow_foreign_local = allow_foreign_local and scope is None
         try:
             self.store_root = resolve_path(
@@ -1145,8 +1163,9 @@ def _parse_storage_destination(value: object) -> StorageDestination:
         raise StorageConfigurationError("storage destination is invalid") from error
 
 
-def load_storage_settings(root: Path) -> StorageSettings:
-    """Read storage settings from viper.toml."""
+def load_storage_settings(root: Path | None = None) -> StorageSettings:
+    """Read storage settings from the selected workspace's viper.toml."""
+    root = _storage_root(root)
     try:
         marker = resolve_path(root, "viper.toml", operation="read")
         document = tomllib.loads(marker.read_text(encoding="utf-8"))
@@ -1166,29 +1185,59 @@ def load_storage_settings(root: Path) -> StorageSettings:
         raise StorageConfigurationError("storage settings are invalid") from error
 
 
+def _check_destination(
+    owner: PublicationSession, destination: StorageDestination
+) -> None:
+    """Reject a destination that changes an active workflow's targets."""
+    if isinstance(destination, LocalStorageDestination):
+        matches = not owner.targets
+    else:
+        matches = bool(owner.targets) and all(
+            target.destination == destination for target in owner.targets
+        )
+    if not matches:
+        raise PublicationError("active workflow changes publication destinations")
+
+
 @contextmanager
 def workflow(
-    repository_root: Path,
+    root: Path | None = None,
     *,
+    destination: StorageDestination | None = None,
     session: PublicationSession | None = None,
     targets: tuple[PublicationTarget, ...] | None = None,
 ) -> Generator[PublicationSession, None, None]:
-    """Keep related work together and queue publication asynchronously."""
-    root = repository_root.resolve(strict=True)
+    """Own publication in the selected workspace using its configured destination.
+
+    Override the destination when opening a workflow. Nested calls inherit the
+    owning workspace and its complete target set.
+    """
     owner = session or current_session()
-    if targets is not None and owner is not None and targets != owner.targets:
-        raise PublicationError("nested workflow changes publication destinations")
-    if targets is None:
-        if owner is not None:
-            targets = owner.targets
-        else:
+    root = _storage_root(root, session=owner)
+    if destination is not None and targets is not None:
+        raise PublicationError("select a destination or explicit targets, not both")
+    if owner is not None:
+        if owner.root != root:
+            raise PublicationError("nested workflow belongs to another workspace")
+        if destination is not None:
+            _check_destination(owner, destination)
+        if targets is not None and targets != owner.targets:
+            raise PublicationError("nested workflow changes publication destinations")
+        targets = owner.targets
+    elif targets is None:
+        targets = ()
+        if not isinstance(destination, LocalStorageDestination):
             settings = load_storage_settings(root)
-            targets = ()
-            if isinstance(settings.destination, ViperCloudDestination):
-                assert settings.repository is not None
+            selected_destination = destination or settings.destination
+            if isinstance(selected_destination, ViperCloudDestination):
+                if settings.repository is None:
+                    raise StorageConfigurationError(
+                        "viper_cloud repository is required"
+                    )
                 targets = (
                     PublicationTarget(
-                        repository=settings.repository, destination=settings.destination
+                        repository=settings.repository,
+                        destination=selected_destination,
                     ),
                 )
     with session_scope(root, targets=targets, session=session) as selected:
@@ -1276,7 +1325,7 @@ def _restore_holds(
 
 
 def import_publication_copies(
-    repository_root: Path,
+    root: Path,
     copies: Sequence[SnapshotCopy | Mapping[str, object]],
     *,
     targets: tuple[PublicationTarget, ...] = (),
@@ -1290,7 +1339,7 @@ def import_publication_copies(
     Optional transfer hooks enforce a dedicated budget. Workflow completion
     remains a separate operation.
     """
-    root = repository_root.resolve(strict=True)
+    root = root.resolve(strict=True)
     normalized = tuple(
         validate_snapshot_copy(SnapshotCopy.model_validate(value)) for value in copies
     )
@@ -1409,8 +1458,9 @@ def read_publication_source(root: Path, source: PublicationSource) -> bytes:
     return resolved if isinstance(resolved, bytes) else resolved.read_bytes()
 
 
-def viper_cloud(root: Path) -> ViperCloud:
+def viper_cloud(root: Path | None = None) -> ViperCloud:
     """Create the cloud service configured for this workspace."""
+    root = _storage_root(root)
     settings = load_storage_settings(root)
     if settings.repository is None:
         raise StorageConfigurationError("viper_cloud repository is required")
@@ -1494,17 +1544,30 @@ def create_snapshot_publisher(
 
 
 def publish_resolved_files(
-    root: Path,
-    destination: StorageDestination,
     files: Mapping[RelPath, PublicationSource],
+    *,
+    root: Path | None = None,
+    destination: StorageDestination | None = None,
 ) -> dict[RelPath, ResolvedFileRef]:
-    """Save raw file references and queue cloud publication inside a workflow."""
+    """Publish files through the active workflow or configured destination.
+
+    Inside a workflow, capture locally and queue its existing targets. Outside
+    one, publish synchronously. Set an override when opening the workflow.
+    """
+    root = _storage_root(root)
     session = current_session()
-    managed = session is not None and session.root == root.resolve(strict=True)
+    if session is not None:
+        if session.root != root:
+            raise PublicationError("publication belongs to another workspace")
+        if destination is not None:
+            _check_destination(session, destination)
+    elif destination is None:
+        destination = load_storage_settings(root).destination
     store = ArtifactStore(root)
-    if isinstance(destination, LocalStorageDestination) or managed:
+    if session is not None or isinstance(destination, LocalStorageDestination):
         snapshot, members = store.capture(files, path_custody="output")
     else:
+        assert isinstance(destination, ViperCloudDestination)
         snapshot, members = viper_cloud(root).publish(destination, files)
         store.registry.register_snapshot(
             SnapshotSources(

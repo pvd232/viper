@@ -69,9 +69,7 @@ def publish_attempt_files(
     journal_path = f"{run_root}/attempts/{attempt_id}/journal.jsonl"
     files[journal_path] = journal.path.read_bytes()
     references = publish_resolved_files(
-        root,
-        destination,
-        files,
+        files, root=root, destination=destination if current_session() is None else None
     )
     journal_file = references[journal_path]
     return (
@@ -109,9 +107,9 @@ def write_attempt_document(
     writer(path, raw)
     relative_path = path.relative_to(root).as_posix()
     reference = publish_resolved_files(
-        root,
-        destination,
         {relative_path: raw},
+        root=root,
+        destination=destination if current_session() is None else None,
     )[relative_path]
     return ResolvedAttemptRef(
         sha256=reference.sha256,
@@ -129,9 +127,9 @@ def publish_invocation_receipt(
     """Publish one stage invocation receipt at its canonical attempt path."""
     raw = serialize_document(receipt)
     reference = publish_resolved_files(
-        root,
-        destination,
         {path: raw},
+        root=root,
+        destination=destination if current_session() is None else None,
     )[path]
     return ResolvedStageInvocationRef(
         sha256=reference.sha256,
@@ -155,9 +153,11 @@ def publish_terminal_result(
     writer = write_synchronized if succeeded else replace_synchronized
     writer(attempt_terminal, raw)
     relative_path = terminal_path.relative_to(root).as_posix()
-    published = publish_resolved_files(root, destination, {relative_path: raw})[
-        relative_path
-    ]
+    published = publish_resolved_files(
+        {relative_path: raw},
+        root=root,
+        destination=destination if current_session() is None else None,
+    )[relative_path]
     reference = RunResultRef(
         sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
     )

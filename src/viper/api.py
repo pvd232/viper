@@ -1122,7 +1122,7 @@ def freeze_stage_plan(request: FreezeStagePlanRequest) -> FreezeStagePlanSuccess
                         item.run_path,
                         item.stage_id,
                         item.artifact_name,
-                        repository_root=root,
+                        root=root,
                         trusted_source_repositories=request.trusted_source_repositories,
                     ),
                 )
@@ -1130,7 +1130,7 @@ def freeze_stage_plan(request: FreezeStagePlanRequest) -> FreezeStagePlanSuccess
             )
             frozen = freeze_saved_stage(
                 path,
-                repository_root=root,
+                root=root,
                 inputs=inputs,
                 output=request.output,
                 trusted_source_repositories=request.trusted_source_repositories,
@@ -1171,7 +1171,7 @@ def execute_stage(request: ExecuteStageRequest) -> ExecuteStageSuccess:
     with _execution_errors("execute_stage", path):
         result = execute_stage_run(
             path,
-            repository_root=root,
+            root=root,
             timeout_seconds=request.timeout_seconds,
             trusted_source_repositories=request.trusted_source_repositories,
         )

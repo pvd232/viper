@@ -21,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from ._offload import current_session
 from ._schema import SHA256, ArtifactName, NonEmptyStr, ProtocolModel
 from .ids import MetricId, StageId
 from .references import (
@@ -1025,9 +1026,9 @@ class KnowledgeStore:
         record_path = f"knowledge/records/{hashlib.sha256(raw).hexdigest()}.yaml"
         with _repository_lock(self.root):
             record = publish_resolved_files(
-                self.root,
-                self.destination,
                 {record_path: raw},
+                root=self.root,
+                destination=self.destination if current_session() is None else None,
             )[record_path]
             manifest = KnowledgeManifest(
                 record=record,
@@ -1039,9 +1040,9 @@ class KnowledgeStore:
                 f"knowledge/manifests/{hashlib.sha256(manifest_raw).hexdigest()}.yaml"
             )
             manifest_ref = publish_resolved_files(
-                self.root,
-                self.destination,
                 {manifest_path: manifest_raw},
+                root=self.root,
+                destination=self.destination if current_session() is None else None,
             )[manifest_path]
             self._replace_head(manifest_ref)
         return KnowledgePublicationResult(record=record, manifest=manifest_ref)

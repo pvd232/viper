@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .._offload import current_session
 from .._source import RunFetcher
 from ..journal import DurableJournal, JournalEntry, parse_journal_bytes
 from ..references import RunPlanRef
@@ -109,9 +110,11 @@ def reconcile_abandoned_attempts(
                     f"orphan successful attempt requires recovery: {path}"
                 )
             relative = path.relative_to(root).as_posix()
-            stored = publish_resolved_files(root, destination, {relative: item.raw})[
-                relative
-            ]
+            stored = publish_resolved_files(
+                {relative: item.raw},
+                root=root,
+                destination=destination if current_session() is None else None,
+            )[relative]
             reference = ResolvedAttemptRef(
                 sha256=stored.sha256, bytes=stored.bytes, stored_at=stored.stored_at
             )

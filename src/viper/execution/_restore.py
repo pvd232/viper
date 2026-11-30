@@ -237,14 +237,14 @@ def _restore_files(
 
 
 def restore(
-    repository_root: Path,
+    root: Path,
     run_reference: RestoreRunReference,
     *,
     artifacts: tuple[ArtifactRestoreSelector, ...] = (),
     output: Path | None = None,
 ) -> RestoreResult:
     """Restore selected verified artifacts from one successful immutable run."""
-    root = repository_root.resolve(strict=True)
+    root = root.resolve(strict=True)
     with local_terminal_fetcher(root) as fetcher:
         if isinstance(run_reference, Path):
             reference, run = read_local_run_terminal(

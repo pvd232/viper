@@ -51,7 +51,7 @@ from .results import (
 
 @overload
 def promote_run_to_cloud(
-    repository_root: Path,
+    root: Path,
     source: Path | RunResultRef,
     destination: ViperCloudDestination,
 ) -> RunResultRef: ...
@@ -59,7 +59,7 @@ def promote_run_to_cloud(
 
 @overload
 def promote_run_to_cloud(
-    repository_root: Path,
+    root: Path,
     source: Path | RunResultRef | tuple[RunResultRef, ...],
     destination: ViperCloudDestination,
     *,
@@ -75,7 +75,7 @@ def promote_run_to_cloud(
 
 
 def promote_run_to_cloud(
-    repository_root: Path,
+    root: Path,
     source: Path | RunResultRef | tuple[RunResultRef, ...],
     destination: ViperCloudDestination,
     *,
@@ -99,7 +99,7 @@ def promote_run_to_cloud(
     under .viper/promotion. Discovery records preserve original dependencies
     at the cloud destination.
     """
-    root = repository_root.resolve(strict=True)
+    root = root.resolve(strict=True)
     if policy is None:
         if (
             isinstance(source, tuple)
@@ -195,7 +195,7 @@ def promote_run_to_cloud(
 
 
 def export_run(
-    repository_root: Path,
+    root: Path,
     resolved_run_path: Path,
     output: Path,
     *,
@@ -203,7 +203,7 @@ def export_run(
 ) -> RunExportResult:
     """Write a complete verified-run evidence graph to a portable directory."""
     return _export_run(
-        repository_root,
+        root,
         resolved_run_path,
         output,
         trusted_source_repositories=trusted_source_repositories,
@@ -215,25 +215,25 @@ def verify_run_bundle(
     *,
     trusted_source_repositories: frozenset[str],
     expected_manifest_sha256: SHA256 | None = None,
-    repository_root: Path | None = None,
+    root: Path | None = None,
 ) -> RunExportResult:
     """Verify a bundle's evidence and executable source from Git."""
     return _verify_run_bundle(
         bundle_path,
         trusted_source_repositories=trusted_source_repositories,
         expected_manifest_sha256=expected_manifest_sha256,
-        repository_root=repository_root,
+        repository_root=root,
     )
 
 
 def enroll(
     reference: RunResultRef,
     *,
-    repository_root: Path | None = None,
+    root: Path | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> EnrolledRun:
     """Enroll a saved run and return its publication operation and source snapshots."""
-    root = resolve_root(repository_root)
+    root = resolve_root(root)
     with workflow(root) as publication:
         sources = enroll_run(
             root, reference, trusted_source_repositories=trusted_source_repositories
@@ -244,7 +244,7 @@ def enroll(
 def run(
     plan: RunPlanDraft | Path,
     *,
-    repository_root: Path | None = None,
+    root: Path | None = None,
     timeout_seconds: float | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> RunExecutionResult:
@@ -259,26 +259,26 @@ def run(
     loaders must run while verifying prior-run inputs.
     """
     if isinstance(plan, Path):
-        repository_root, plan = resolve_execution_path(plan, repository_root)
+        root, plan = resolve_execution_path(plan, root)
     else:
-        repository_root = resolve_root(repository_root)
-    with workflow(repository_root) as publication:
+        root = resolve_root(root)
+    with workflow(root) as publication:
         if isinstance(plan, Path):
             return _run(
-                repository_root,
+                root,
                 plan,
                 _session=publication,
                 timeout_seconds=timeout_seconds,
                 trusted_source_repositories=trusted_source_repositories,
             )
         frozen = freeze_run_plan(
-            repository_root,
+            root,
             plan,
             trusted_source_repositories=trusted_source_repositories,
         )
-        run_path = repository_root.resolve() / frozen.reference.stored_at.path
+        run_path = root.resolve() / frozen.reference.stored_at.path
         return _run(
-            repository_root,
+            root,
             run_path,
             plan=frozen.reference,
             _session=publication,
@@ -290,7 +290,7 @@ def run(
 def stage(
     stage_spec_path: Path,
     *,
-    repository_root: Path | None = None,
+    root: Path | None = None,
     timeout_seconds: float | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> RunExecutionResult:
@@ -299,11 +299,11 @@ def stage(
     If the stage belongs to a larger plan, derive a new complete run.
     Author unresolved inputs and ambiguous outputs before execution.
     """
-    root, path = resolve_execution_path(stage_spec_path, repository_root)
+    root, path = resolve_execution_path(stage_spec_path, root)
     with workflow(root) as publication:
         frozen = freeze_stage_plan(
             path,
-            repository_root=root,
+            root=root,
             trusted_source_repositories=trusted_source_repositories,
         )
         return _run(
@@ -319,7 +319,7 @@ def stage(
 def retry(
     run_spec_path: Path,
     *,
-    repository_root: Path | None = None,
+    root: Path | None = None,
     timeout_seconds: float | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> RunExecutionResult:
@@ -329,7 +329,7 @@ def retry(
     plan. The return value, worker timeout, and explicit source trust follow
     run().
     """
-    root, path = resolve_execution_path(run_spec_path, repository_root)
+    root, path = resolve_execution_path(run_spec_path, root)
     return _retry(
         root,
         path,
@@ -341,7 +341,7 @@ def retry(
 def benchmark(
     resolved_run_path: Path,
     *,
-    repository_root: Path | None = None,
+    root: Path | None = None,
     timeout_seconds: float | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> BenchmarkExecutionResult:
@@ -353,9 +353,7 @@ def benchmark(
     verify its canonical specification. Discover the workspace from the saved
     run path unless a root is supplied.
     """
-    root, path = resolve_execution_path(
-        resolved_run_path, repository_root, operation="write"
-    )
+    root, path = resolve_execution_path(resolved_run_path, root, operation="write")
     return _benchmark(
         root,
         path,
@@ -367,7 +365,7 @@ def benchmark(
 def run_many(
     run_spec_paths: Sequence[Path | RunPlanDraft],
     *,
-    repository_root: Path | None = None,
+    root: Path | None = None,
     max_concurrency: int = 1,
     timeout_seconds: float | None = None,
     stop_on_failure: bool = False,
@@ -384,22 +382,22 @@ def run_many(
     each entry's failure field. Invalid plan files raise before execution.
     """
     paths = [item for item in run_spec_paths if isinstance(item, Path)]
-    root = (
+    workspace = (
         resolve_execution_path(paths[0])[0]
-        if repository_root is None and paths
-        else resolve_root(repository_root)
+        if root is None and paths
+        else resolve_root(root)
     )
     selected: list[Path | RunPlanDraft] = []
     for item in run_spec_paths:
         if isinstance(item, Path):
-            item_root, item_path = resolve_execution_path(item, repository_root)
-            if item_root != root:
+            item_root, item_path = resolve_execution_path(item, root)
+            if item_root != workspace:
                 raise ValueError("batch plans must belong to one workspace")
             selected.append(item_path)
         else:
             selected.append(item)
     return _run_many(
-        root,
+        workspace,
         tuple(selected),
         max_concurrency=max_concurrency,
         timeout_seconds=timeout_seconds,

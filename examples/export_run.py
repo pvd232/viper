@@ -31,7 +31,7 @@ def main() -> None:
         exported.bundle_path,
         trusted_source_repositories=trusted,
         expected_manifest_sha256=exported.manifest_sha256,
-        repository_root=root,
+        root=root,
     )
     print(f"bundle: {checked.bundle_path}")
     print(f"manifest: {checked.manifest_sha256}")

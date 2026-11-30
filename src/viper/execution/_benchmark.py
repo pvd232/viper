@@ -114,7 +114,7 @@ def benchmark(
             candidate_reference,
             trusted_source_repositories=trusted_source_repositories,
         )
-        destination = bind_run_destination(
+        bind_run_destination(
             root,
             plan.run.run_id,
             load_storage_settings(root).destination,
@@ -240,9 +240,7 @@ def benchmark(
             reference = resolve_benchmark_reference(root, result_path, fetcher=fetcher)
         else:
             result_reference = publish_resolved_files(
-                root,
-                destination,
-                {result_relative_path: result_raw},
+                {result_relative_path: result_raw}, root=root
             )[result_relative_path]
             reference = ResolvedBenchmarkResultRef(
                 sha256=result_reference.sha256,

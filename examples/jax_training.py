@@ -297,16 +297,16 @@ def main() -> None:
         for name, loader in (("model", load_model), ("resume_state", load_checkpoint)):
             expected = loader(
                 artifact_access.artifact_path(
-                    root,
                     result.reference,
                     StageArtifactRef(stage_id="whole", artifact_name=name),
+                    root=root,
                 )
             )
             actual = loader(
                 artifact_access.artifact_path(
-                    root,
                     result.reference,
                     StageArtifactRef(stage_id="resumed", artifact_name=name),
+                    root=root,
                 )
             )
             if expected != actual:

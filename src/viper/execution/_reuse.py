@@ -247,9 +247,9 @@ def reuse_stage(
     )
     receipt_path = resolved_stage_path.replace("resolved.yaml", "reuse.yaml")
     published = publish_resolved_files(
-        root,
-        destination,
         {receipt_path: serialize_document(receipt)},
+        root=root,
+        destination=destination if current_session() is None else None,
     )[receipt_path]
     receipt_reference = ResolvedStageReuseRef.model_validate(
         published.model_dump(mode="json")

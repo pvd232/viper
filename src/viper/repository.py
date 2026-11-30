@@ -643,11 +643,11 @@ if __name__ == "__main__":
         # The benchmark and eval require the immutable completed data reference.
         test_data = run_artifact(
             data_reference,
-            "build", "test_data", repository_root=root,
+            "build", "test_data", root=root,
         )
         test_split = run_artifact(
             data_reference,
-            "build", "test_split", repository_root=root,
+            "build", "test_split", root=root,
         )
         evaluation = stage(
             eval,

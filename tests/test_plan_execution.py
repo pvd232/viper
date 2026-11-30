@@ -58,7 +58,7 @@ def test_run_compiles_plan_before_first_attempt(
     monkeypatch.setattr(execution, "freeze_run_plan", freeze)
     monkeypatch.setattr(execution, "_run", run)
 
-    assert execution.run(draft, repository_root=tmp_path) is result
+    assert execution.run(draft, root=tmp_path) is result
     assert calls == ["freeze", "run"]
 
 

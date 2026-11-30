@@ -348,7 +348,7 @@ def test_live_l4_stage_records_requested_backend(
         compute=compute,
     )
 
-    result = execute_run(run_path, repository_root=root)
+    result = execute_run(run_path, root=root)
     store = ArtifactStore(root)
     fetcher = RunFetcher(root, store, REPOSITORY)
     verified = verify_run_result(

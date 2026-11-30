@@ -18,7 +18,7 @@ import viper.execution._batch as batch
 import viper.execution._materialization as materialization
 import viper.execution._metric as metric_execution
 from tests.test_authoring import _compiled_plan
-from tests.test_storage import InMemoryViperCloudProvider
+from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from tests.test_verification_acceptance import build_complete_fixture, fetch_attempt
 from viper._cloud import (
     GcsRepository,
@@ -55,6 +55,7 @@ from viper.metrics import MetricExecutionReceipt, MetricVerificationReceipt
 from viper.outputs import OutputSpec
 from viper.references import (
     FileIdentity,
+    GcsFileRef,
     GitFileRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
@@ -72,9 +73,12 @@ from viper.stages import ComputationApplication, ComputationResult, TrainApplica
 from viper.storage import (
     ArtifactStore,
     LocalSnapshotPublisher,
+    LocalStorageDestination,
     LocalStoreError,
     ViperCloudDestination,
+    load_storage_settings,
     publication_status,
+    publish_resolved_files,
     snapshot_file,
     workflow,
 )
@@ -149,8 +153,8 @@ def test_child_completion_does_not_close_parent_workflow(
 
     monkeypatch.setattr(execution, "_run", run)
     with workflow(tmp_path) as owner:
-        first = execution.run(Path("first.yaml"), repository_root=tmp_path)
-        second = execution.run(Path("second.yaml"), repository_root=tmp_path)
+        first = execution.run(Path("first.yaml"), root=tmp_path)
+        second = execution.run(Path("second.yaml"), root=tmp_path)
         assert first.publication_path == second.publication_path == owner.operation_path
         assert load_operation(owner.operation_path).status == "running"
     assert observed == [owner.operation_path, owner.operation_path]
@@ -421,7 +425,7 @@ def test_artifact_reference_returns_expected_identity_without_restoring_payload(
     )
     monkeypatch.setattr(fetcher, "path", forbidden)
     reference = artifact_access.artifact_reference(
-        tmp_path, pointer.run, pointer.artifact, member="old-filename-hint.bin"
+        pointer.run, pointer.artifact, root=tmp_path, member="old-filename-hint.bin"
     )
     assert reference.sha256 == member.sha256
     assert reference.bytes == member.bytes
@@ -445,9 +449,7 @@ def test_artifact_object_binds_before_opening_selected_payload(
     )
     forbidden = Mock(side_effect=AssertionError("binding materialized the payload"))
     monkeypatch.setattr(fetcher, "path", forbidden)
-    value = artifact_access.artifact(
-        pointer.run, "train", "model", repository_root=tmp_path
-    )
+    value = artifact_access.artifact(pointer.run, "train", "model", root=tmp_path)
     forbidden.assert_not_called()
     assert not (tmp_path / ".viper/store/objects").exists()
     if bundle:
@@ -599,7 +601,7 @@ def test_reference_selection_keeps_the_benchmark_estimator_guard(
         ),
     )
     with pytest.raises(VerificationError, match="requires a benchmark result"):
-        artifact_access.artifact_reference(tmp_path, pointer.run, pointer.artifact)
+        artifact_access.artifact_reference(pointer.run, pointer.artifact, root=tmp_path)
 
 
 def test_artifact_path_requires_a_tracked_workflow(tmp_path: Path) -> None:
@@ -607,7 +609,7 @@ def test_artifact_path_requires_a_tracked_workflow(tmp_path: Path) -> None:
     _workspace(tmp_path)
     _, pointer, _, _ = _reference_selection(tmp_path)
     with pytest.raises(ValueError, match="active storage.workflow"):
-        artifact_access.artifact_path(tmp_path, pointer.run, pointer.artifact)
+        artifact_access.artifact_path(pointer.run, pointer.artifact, root=tmp_path)
 
 
 def test_native_reuse_keeps_the_existing_original_without_another_payload(
@@ -717,6 +719,97 @@ def test_local_producer_keeps_its_original_git_source_available(
         with pytest.raises(VerificationError, match="SHA-256 mismatch"):
             fetcher.read(expected.model_copy(update={"sha256": "0" * 64}))
         forbidden.assert_not_called()
+
+
+def test_storage_defaults_follow_the_owning_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Discover the nearest marker, then retain the selected workspace and targets."""
+    project = tmp_path / "project"
+    other = tmp_path / "other"
+    nested = project / "scripts"
+    nested.mkdir(parents=True)
+    other.mkdir()
+    # Storage-only workspaces need no Git checkout or experiment declaration.
+    (project / "viper.toml").write_text(
+        '[storage]\ndestination = "viper://owner/models"\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\nprefix = "viper"\n'
+    )
+    _workspace(other)
+    provider = InMemoryViperCloudProvider(project)
+    cloud = install_in_memory_cloud(monkeypatch, project, provider)
+    monkeypatch.setattr(
+        ViperCloud, "for_target", classmethod(lambda cls, root, target: cloud)
+    )
+    monkeypatch.chdir(nested)
+    settings = load_storage_settings()
+    assert settings.destination == ViperCloudDestination(
+        owner="owner", workspace="models"
+    )
+    assert ArtifactStore().repository_root == project
+    assert ArtifactStore(root=other).repository_root == other
+    assert load_storage_settings(root=other).destination == LocalStorageDestination()
+
+    # An unowned publication uses the configured destination synchronously.
+    direct = publish_resolved_files({"direct.bin": b"direct"})["direct.bin"]
+    assert isinstance(direct.stored_at, GcsFileRef)
+    assert direct.stored_at.owner == "owner"
+    assert direct.stored_at.workspace == "models"
+    assert ArtifactStore().read(direct) == b"direct"
+
+    with workflow() as publication:
+        assert publication.root == project
+        assert publication.targets[0].destination == settings.destination
+        monkeypatch.chdir(other)
+        assert ArtifactStore().repository_root == project
+        assert load_storage_settings() == settings
+        with workflow() as nested_work:
+            assert nested_work is publication
+            reference = publish_resolved_files({"embedding.bin": b"embedding"})[
+                "embedding.bin"
+            ]
+            assert isinstance(reference.stored_at, LocalFileRef)
+            assert reference.stored_at.workspace == project
+            assert ArtifactStore().read(reference) == b"embedding"
+        assert load_operation(publication.operation_path).jobs
+        with pytest.raises(PublicationError, match="another workspace"):
+            with workflow(root=other):
+                pytest.fail("workflow switched workspace")
+        with pytest.raises(PublicationError, match="another workspace"):
+            publish_resolved_files({"wrong.bin": b"wrong"}, root=other)
+        with pytest.raises(PublicationError, match="changes publication destinations"):
+            publish_resolved_files(
+                {"wrong.bin": b"wrong"}, destination=LocalStorageDestination()
+            )
+
+    drain_once(project)
+    assert publication_status(publication.operation_path).status == "complete"
+    assert any(
+        key[:2] == ("owner", "models") and key[-1] == "embedding.bin"
+        for key in provider.uploads
+    )
+    assert ArtifactStore().repository_root == other
+
+    # Explicit destination overrides are selected once at the workflow boundary.
+    override = ViperCloudDestination(owner="owner", workspace="alternate")
+    with workflow(root=project, destination=override) as selected:
+        assert selected.targets[0].destination == override
+        reference = publish_resolved_files(
+            {"alternative.bin": b"alternative"}, destination=override
+        )["alternative.bin"]
+        assert ArtifactStore().read(reference) == b"alternative"
+    drain_once(project)
+    assert publication_status(selected.operation_path).status == "complete"
+    assert any(
+        key[:2] == ("owner", "alternate") and key[-1] == "alternative.bin"
+        for key in provider.uploads
+    )
+
+    with workflow(root=project, destination=LocalStorageDestination()) as local:
+        reference = publish_resolved_files({"local.bin": b"local"})["local.bin"]
+        assert not local.targets
+        assert not load_operation(local.operation_path).jobs
+        assert ArtifactStore().read(reference) == b"local"
 
 
 def test_nested_workflow_inherits_targets_and_rejects_explicit_changes(

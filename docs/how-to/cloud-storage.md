@@ -260,7 +260,7 @@ change after restoration; serialized references remain unchanged.
 
 For a saved YAML path, the accessor discovers its containing workspace.
 For a reference or catalog row, it discovers the current workspace; pass
-`repository_root=root` to select another workspace. A single file returns a
+`root=root` to select another workspace. A single file returns a
 `FileObject` with its byte count and SHA-256. A bundle returns a read-only
 mapping of relative names to file objects. Opening a file restores missing
 bytes from verified cloud backing and protects the seekable read-only stream.
@@ -345,28 +345,22 @@ import json
 from pathlib import Path
 
 from viper.artifacts import artifact
-from viper.repository import resolve_root
 from viper.storage import (
-    load_storage_settings,
     publication_status,
     publish_resolved_files,
     workflow,
 )
 
-root = resolve_root()
 run_path = Path(input("Run YAML path: ").strip())
-settings = load_storage_settings(root)
-with workflow(root) as storage_work:
+with workflow() as storage_work:
     with artifact(run_path).open() as stream:
         weight = json.load(stream)["weight"]
         predictions = [weight * x for x in [4.0, 5.0, 6.0]]
 
-    path = root / "results/predictions.json"
+    path = storage_work.root / "results/predictions.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(predictions))
     references = publish_resolved_files(
-        root,
-        settings.destination,
         {"results/predictions.json": path},
     )
 
@@ -378,6 +372,13 @@ if status.status != "complete":
 print(references["results/predictions.json"].model_dump_json())
 print(status.status)
 ```
+
+The nearest enclosing `viper.toml` defines the workspace. Use
+`workflow(root=other_workspace)` to select it explicitly. The active workflow
+owns the complete publication target set; `destination=` on a new workflow
+overrides the configured storage destination. Calls without a workflow infer
+the root and publish synchronously. Inside a workflow, omit the destination
+to inherit its targets; a conflicting explicit destination is rejected.
 
 Publication enrolls the completed prediction file as a managed output. Its
 reference survives offload. The outer workflow retains reader protection until
@@ -410,7 +411,7 @@ promoted = execution.promote_run_to_cloud(
     ViperCloudDestination(owner="researcher", workspace="model_runs"),
 )
 print(promoted.model_dump_json())
-with artifact(promoted, repository_root=root).open() as stream:
+with artifact(promoted, root=root).open() as stream:
     print(json.load(stream))
 ```
 

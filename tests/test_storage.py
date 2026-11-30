@@ -1259,9 +1259,9 @@ def test_cloud_publication_is_atomic_and_retryable(
     assert listed[0].bytes == len(b"parameters")
 
     references = publish_resolved_files(
-        tmp_path,
-        destination,
         {"runs/example/journal.jsonl": b'{"state":"terminal"}\n'},
+        root=tmp_path,
+        destination=destination,
     )
     location = references["runs/example/journal.jsonl"].stored_at
     assert isinstance(location, GcsFileRef)
@@ -1630,12 +1630,12 @@ def test_local_publishers_share_destination_neutral_interface(
     assert model_file.sha256 == hashlib.sha256(b"parameters").hexdigest()
 
     references = publish_resolved_files(
-        tmp_path,
-        destination,
         {
             "runs/example/journal.jsonl": b'{"state":"terminal"}\n',
             "artifacts/model.bin": artifact,
         },
+        root=tmp_path,
+        destination=destination,
     )
     assert set(references) == {
         "artifacts/model.bin",

@@ -303,7 +303,7 @@ def test_trusted_source_repositories_reach_run_execution(
 
     execution_module.run(
         Path(__file__).resolve(),
-        repository_root=repository_root,
+        root=repository_root,
         trusted_source_repositories=trusted,
     )
 
@@ -326,7 +326,7 @@ def test_trusted_source_repositories_reach_retry_execution(
 
     execution_module.retry(
         Path(__file__).resolve(),
-        repository_root=repository_root,
+        root=repository_root,
         trusted_source_repositories=trusted,
     )
 
@@ -908,10 +908,10 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     )
 
     with pytest.raises(RunAdmissionError) as admission:
-        execute_run(frozen.files[-1], repository_root=root)
+        execute_run(frozen.files[-1], root=root)
     assert admission.value.reason == "history_exists"
     with pytest.raises(RunError, match="attempt 2 failed"):
-        execute_retry(frozen.files[-1], repository_root=root)
+        execute_retry(frozen.files[-1], root=root)
 
     failed_run = RunResult.model_validate(
         parse_yaml_bytes((root / RUN_ROOT / "resolved.yaml").read_bytes())
@@ -951,7 +951,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
         reject_provisional_result,
     )
     with pytest.raises(RunError, match="attempt 3 failed"):
-        execute_retry(frozen.files[-1], repository_root=root)
+        execute_retry(frozen.files[-1], root=root)
     verification_failed_attempt = RunAttempt.model_validate(
         parse_yaml_bytes((root / RUN_ROOT / "attempts/3/resolved.yaml").read_bytes())
     )
@@ -966,7 +966,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
         "viper.execution._attempt.verify_run_result",
         original_verify_run_result,
     )
-    result = execute_retry(frozen.files[-1], repository_root=root)
+    result = execute_retry(frozen.files[-1], root=root)
 
     assert result.run_id == RUN_ID
     assert "_run_id" not in result.model_dump()
@@ -1326,7 +1326,7 @@ def test_train_stage_captures_local_external_input(
     run_git(root, "add", "experiments/example/runs")
     run_git(root, "commit", "--quiet", "-m", "plan")
 
-    result = execute_run(frozen.files[-1], repository_root=root)
+    result = execute_run(frozen.files[-1], root=root)
 
     assert result.status == result.record.status == "succeeded"
     store = ArtifactStore(root)
@@ -2135,7 +2135,7 @@ def test_cloud_native_run_returns_and_persists_one_terminal_reference(
     frozen = _freeze_retry_plan(root, cloud_native=True)
     run_id = frozen.run.run_id
     (root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
-    result = execute_run(frozen.files[-1], repository_root=root)
+    result = execute_run(frozen.files[-1], root=root)
     assert isinstance(result.reference.stored_at, LocalFileRef)
     original_reference = result.reference
     assert not provider.uploads
@@ -2175,8 +2175,8 @@ def test_cloud_run_exposes_declared_output_paths_to_stage_context(
     (local_root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
     (cloud_root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
 
-    local_result = execute_run(local_frozen.files[-1], repository_root=local_root)
-    cloud_result = execute_run(cloud_frozen.files[-1], repository_root=cloud_root)
+    local_result = execute_run(local_frozen.files[-1], root=local_root)
+    cloud_result = execute_run(cloud_frozen.files[-1], root=cloud_root)
     assert local_result.status == cloud_result.status == "succeeded"
     local_run_id = local_frozen.run.run_id
     cloud_run_id = cloud_frozen.run.run_id
@@ -2220,7 +2220,7 @@ def test_cloud_run_exposes_destination_independent_input_objects(
     run_id = frozen.run.run_id
     (root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
 
-    execute_run(frozen.files[-1], repository_root=root)
+    execute_run(frozen.files[-1], root=root)
 
     assert (root / "encode_features_input_sha256.txt").read_text(
         encoding="utf-8"
@@ -2246,7 +2246,7 @@ def test_cloud_snapshot_uses_declared_paths_after_context_path_parity(
     run_id = frozen.run.run_id
     (root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
 
-    result = execute_run(frozen.files[-1], repository_root=root)
+    result = execute_run(frozen.files[-1], root=root)
     assert not provider.uploads
     _drain_native_publication(
         monkeypatch, root, provider, frozen.publication_path, result.publication_path
@@ -2410,7 +2410,7 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
         with monkeypatch.context() as context:
             context.setattr(_metric, "execute_metric_process", interrupted)
             with pytest.raises(RunError) as caught:
-                execute_run(frozen.files[-1], repository_root=root)
+                execute_run(frozen.files[-1], root=root)
         failed = caught.value.result
         assert failed is not None
         assert failed.latest_attempt.measurement_files
@@ -2421,7 +2421,7 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
             policy=policy,
             fetcher=RunFetcher(root, ArtifactStore(root), REPOSITORY),
         )
-        result = execute_retry(frozen.files[-1], repository_root=root)
+        result = execute_retry(frozen.files[-1], root=root)
         verified = verify_run_result(
             result.record,
             policy=policy,
@@ -2432,7 +2432,7 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
         assert resolved.completion.kind == "executed"
         assert result.latest_attempt.metric_verification_files
     else:
-        execute_run(frozen.files[-1], repository_root=root)
+        execute_run(frozen.files[-1], root=root)
 
     assert (root / "metric_model_artifact_sha256.txt").read_text(
         encoding="utf-8"
@@ -2452,11 +2452,11 @@ def test_cloud_native_retry_replaces_the_verified_terminal_reference(
     install_in_memory_cloud(monkeypatch, root, provider)
     frozen = _freeze_retry_plan(root, cloud_native=True)
     with pytest.raises(RunError, match="attempt 1 failed") as failure:
-        execute_run(frozen.files[-1], repository_root=root)
+        execute_run(frozen.files[-1], root=root)
     failed = failure.value.result
     assert failed is not None
     failed_raw = ArtifactStore(root).read(failed.reference)
-    result = execute_retry(frozen.files[-1], repository_root=root)
+    result = execute_retry(frozen.files[-1], root=root)
     assert result.reference != failed.reference
     assert isinstance(result.reference.stored_at, LocalFileRef)
     assert ArtifactStore(root).read(failed.reference) == failed_raw
@@ -2551,8 +2551,8 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
         root, download_source=http_source if download_rooted else None
     )
     with pytest.raises(RunError, match="attempt 1 failed"):
-        execute_run(frozen.files[-1], repository_root=root)
-    result = execute_retry(frozen.files[-1], repository_root=root)
+        execute_run(frozen.files[-1], root=root)
+    result = execute_retry(frozen.files[-1], root=root)
     calls_before = (
         (root / "build_calls.txt").read_text(encoding="utf-8"),
         (root / "embed_calls.txt").read_text(encoding="utf-8"),
@@ -2635,7 +2635,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
         execute_attempt(
             producer_root, producer_plan.files[-1], plan=producer_plan.reference
         )
-    producer = execute_retry(producer_plan.files[-1], repository_root=producer_root)
+    producer = execute_retry(producer_plan.files[-1], root=producer_root)
     root = tmp_path / "consumer"
     frozen = _freeze_retry_plan(
         root,
@@ -2650,7 +2650,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     run_git(root, "fetch", "--quiet", str(producer_root), "HEAD")
     with pytest.raises(RunError):
         execute_attempt(root, frozen.files[-1], plan=frozen.reference)
-    result = execute_retry(frozen.files[-1], repository_root=root)
+    result = execute_retry(frozen.files[-1], root=root)
     calls_before = (root / "build_calls.txt").read_bytes()
     local = verify_run_result(
         result.record,
@@ -2698,8 +2698,8 @@ def test_explicit_cloud_promotion_rejects_missing_source_bytes(
     root = tmp_path / "project"
     frozen = _freeze_retry_plan(root)
     with pytest.raises(RunError, match="attempt 1 failed"):
-        execute_run(frozen.files[-1], repository_root=root)
-    result = execute_retry(frozen.files[-1], repository_root=root)
+        execute_run(frozen.files[-1], root=root)
+    result = execute_retry(frozen.files[-1], root=root)
     assert isinstance(result.reference.stored_at, LocalFileRef)
     ArtifactStore(root).path(result.reference.stored_at).unlink()
     (root / "viper.toml").write_text(
@@ -3157,7 +3157,7 @@ def test_retry_reuses_completed_stage_from_failed_attempt(tmp_path: Path) -> Non
                 "retry reverified the same source run while reusing a stage"
             ),
         )
-        result = execute_retry(frozen.files[-1], repository_root=root)
+        result = execute_retry(frozen.files[-1], root=root)
     store = ArtifactStore(root)
     verified = verify_run_result(
         result.record,
@@ -3202,7 +3202,7 @@ def test_retry_rejects_tampered_prior_attempt_evidence(tmp_path: Path) -> None:
 
     head = failed.path.read_bytes()
     with pytest.raises(RunAdmissionError) as retried:
-        execute_retry(frozen.files[-1], repository_root=root)
+        execute_retry(frozen.files[-1], root=root)
 
     assert retried.value.reason == "corrupt_history"
     assert retried.value.result is None
@@ -3251,7 +3251,7 @@ def test_retry_reuses_completed_stage_across_repeated_failures(tmp_path: Path) -
     with pytest.raises(RunError):
         execute_attempt(root, frozen.files[-1], plan=frozen.reference)
     with pytest.raises(RunError) as first_retry:
-        execute_retry(frozen.files[-1], repository_root=root)
+        execute_retry(frozen.files[-1], root=root)
     first_retry_result = first_retry.value.result
     assert first_retry_result is not None
 
@@ -3263,7 +3263,7 @@ def test_retry_reuses_completed_stage_across_repeated_failures(tmp_path: Path) -
     )
     assert "prepare" in failed_verified.attempt_reuse[2]
 
-    result = execute_retry(frozen.files[-1], repository_root=root)
+    result = execute_retry(frozen.files[-1], root=root)
     verified = verify_run_result(
         result.record,
         policy=VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY})),
@@ -3296,9 +3296,9 @@ def test_retry_finds_completed_stage_before_empty_failed_retry(
             "viper.execution._attempt.preflight_plan", lambda *a, **k: report
         )
         with pytest.raises(RunError):
-            execute_retry(frozen.files[-1], repository_root=root)
+            execute_retry(frozen.files[-1], root=root)
 
-    result = execute_retry(frozen.files[-1], repository_root=root)
+    result = execute_retry(frozen.files[-1], root=root)
     store = ArtifactStore(root)
     verified = verify_run_result(
         result.record,
@@ -3709,7 +3709,7 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
     frozen = _freeze_retry_plan(root, numeric_model=numeric_model)
     with pytest.raises(RunError):
         execute_attempt(root, frozen.files[-1], plan=frozen.reference)
-    completed = execute_retry(frozen.files[-1], repository_root=root)
+    completed = execute_retry(frozen.files[-1], root=root)
     provider = InMemoryViperCloudProvider(root)
     cloud = ViperCloud(root, GcsRepository(bucket=provider.bucket), provider=provider)
     record = completed.record
@@ -4482,7 +4482,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     frozen = _freeze_retry_plan(original)
     with pytest.raises(RunError):
         execute_attempt(original, frozen.files[-1], plan=frozen.reference)
-    produced = execute_retry(frozen.files[-1], repository_root=original)
+    produced = execute_retry(frozen.files[-1], root=original)
     source_raw = (original / "project/retry_pipeline.py").read_bytes()
     source_reference = ResolvedGitFileRef(
         stored_at=GitFileRef(
@@ -4502,7 +4502,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
         destination=ViperCloudDestination(owner="owner", workspace="models"),
     )
     with workflow(original, targets=(target,)) as owner:
-        execution_module.enroll(produced.reference, repository_root=original)
+        execution_module.enroll(produced.reference, root=original)
     _drain_native_publication(monkeypatch, original, provider, owner.operation_path)
     copies = discovered_copies(provider, target.destination)
     assert copies
@@ -4567,7 +4567,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
         == produced.reference
     )
     for selected in (relative, produced.reference):
-        artifact = artifact_access.artifact(selected, repository_root=fresh)
+        artifact = artifact_access.artifact(selected, root=fresh)
         assert isinstance(artifact, FileObject)
         with artifact.open() as stream:
             assert stream.read() == b"features"
@@ -4597,7 +4597,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     (config_only / "viper.toml").write_bytes((fresh / "viper.toml").read_bytes())
     artifact = artifact_access.artifact(
         relative,
-        repository_root=config_only,
+        root=config_only,
         trusted_source_repositories=frozenset({REPOSITORY}),
     )
     assert isinstance(artifact, FileObject)

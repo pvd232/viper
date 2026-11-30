@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Discover the storage workspace from its marker or active workflow. Use
+  `workflow()`, `ArtifactStore()`, and `publish_resolved_files(files)` with
+  the configured destination. Select overrides when opening a workflow.
+- Standardize the public execution, authoring, storage, artifact and retention
+  workspace argument on `root`. Pass the root to artifact path and reference
+  helpers as an optional keyword.
+
 - Execute a saved stage as a complete independent run through the shared
   execution coordinator. Bind former same-run dependencies to exact prior-run
   artifact pointers; never modify the parent run.

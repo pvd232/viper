@@ -1022,19 +1022,19 @@ def _write_spec(
     return target
 
 
-def write_experiment_spec(repository_root: Path, experiment: ExperimentSpec) -> Path:
+def write_experiment_spec(root: Path, experiment: ExperimentSpec) -> Path:
     """Write one experiment definition at its canonical identity path."""
-    return _write_spec(repository_root, experiment)
+    return _write_spec(root, experiment)
 
 
-def write_variant_spec(repository_root: Path, variant: VariantSpec) -> Path:
+def write_variant_spec(root: Path, variant: VariantSpec) -> Path:
     """Write one variant definition at its canonical experiment path."""
-    return _write_spec(repository_root, variant)
+    return _write_spec(root, variant)
 
 
-def write_benchmark_spec(repository_root: Path, benchmark: BenchmarkSpec) -> Path:
+def write_benchmark_spec(root: Path, benchmark: BenchmarkSpec) -> Path:
     """Write one benchmark definition at its canonical identity path."""
-    return _write_spec(repository_root, benchmark)
+    return _write_spec(root, benchmark)
 
 
 def _freeze_input(
@@ -1104,7 +1104,9 @@ def _freeze_input(
         output_name=pointer.artifact.artifact_name,
     )
     published = publish_resolved_files(
-        root, selected_destination, {pointer_path: serialize_document(pointer)}
+        {pointer_path: serialize_document(pointer)},
+        root=root,
+        destination=selected_destination if current_session() is None else None,
     )[pointer_path]
     stored = StoredInputRef(
         pointer=ResolvedArtifactPointerRef.model_validate(published.model_dump()),
@@ -1306,7 +1308,7 @@ def run_artifact(
     stage_id: StageId | None = None,
     artifact_name: OutputName | None = None,
     *,
-    repository_root: Path | None = None,
+    root: Path | None = None,
     path: RelPath | None = None,
     data_role: DataRole | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
@@ -1316,7 +1318,7 @@ def run_artifact(
     Omit the names to select the run's terminal artifact. Use both names for
     another output. The producer supplies the data role and default input path.
     """
-    with saved_artifact_selection(run, stage_id, artifact_name, repository_root) as (
+    with saved_artifact_selection(run, stage_id, artifact_name, root) as (
         root,
         reference,
         selection,
@@ -1700,21 +1702,20 @@ def freeze_run_plan(
             trusted_source_repositories=trusted_source_repositories,
         )
         return _save_compiled_plan(
-            repository_root, compiled, destination, publication.operation_path
+            repository_root, compiled, publication.operation_path
         )
 
 
 def _save_compiled_plan(
     root: Path,
     compiled: _CompiledPlan,
-    destination: StorageDestination,
     publication_path: Path | None,
 ) -> FrozenPlanFiles:
     """Write and publish the complete frozen graph."""
     paths = tuple(_target_path(root, path) for path in compiled.files)
     for path, raw in zip(paths, compiled.files.values(), strict=True):
         _write_exact_file(path, raw)
-    published = publish_resolved_files(root, destination, compiled.files)
+    published = publish_resolved_files(compiled.files, root=root)
     reference = RunPlanRef.model_validate(published[compiled.run_path].model_dump())
     StorageRegistry(root).register_frozen_plan(reference)
     return FrozenPlanFiles(
@@ -1750,7 +1751,7 @@ def _stage_output(
 def freeze_stage_plan(
     stage_path: Path,
     *,
-    repository_root: Path | None = None,
+    root: Path | None = None,
     inputs: tuple[InputBinding, ...] = (),
     output: OutputName | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
@@ -1760,7 +1761,7 @@ def freeze_stage_plan(
     A stage in a single-stage run already has its own plan. For a stage in a
     larger plan, author named prior-run inputs for former same-run dependencies.
     """
-    root, selected = resolve_execution_path(stage_path, repository_root)
+    root, selected = resolve_execution_path(stage_path, root)
     if selected.name != "spec.yaml" or selected.parent.parent.name != "stages":
         raise ValueError("stage specification must use its canonical run path")
     parent_path = resolve_path(
@@ -1899,9 +1900,7 @@ def freeze_stage_plan(
             None,
             {stage_id: derived_stage},
         )
-        return _save_compiled_plan(
-            root, compiled, destination, publication.operation_path
-        )
+        return _save_compiled_plan(root, compiled, publication.operation_path)
 
 
 def expand(

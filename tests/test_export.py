@@ -198,7 +198,7 @@ def test_export_run_verifies_offline(
         for entry in failed_manifest["entries"]
     )
 
-    succeeded = retry(frozen.files[-1], repository_root=root)
+    succeeded = retry(frozen.files[-1], root=root)
     succeeded_bundle = tmp_path / "succeeded-bundle"
     succeeded_export = export_run(
         root,
@@ -213,13 +213,13 @@ def test_export_run_verifies_offline(
         failed_bundle,
         trusted_source_repositories=trusted_repositories,
         expected_manifest_sha256=failed_export.manifest_sha256,
-        repository_root=checkout,
+        root=checkout,
     )
     verified_succeeded = verify_run_bundle(
         succeeded_bundle,
         trusted_source_repositories=trusted_repositories,
         expected_manifest_sha256=succeeded_export.manifest_sha256,
-        repository_root=checkout,
+        root=checkout,
     )
     assert verified_failed.file_count > 1
     assert verified_succeeded.file_count >= verified_failed.file_count
@@ -296,7 +296,7 @@ def test_export_verifier_consumes_every_manifest_payload(tmp_path: Path) -> None
         verify_run_bundle(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
-            repository_root=root,
+            root=root,
         )
 
     source_path.write_bytes(original_source)
@@ -310,7 +310,7 @@ def test_export_verifier_consumes_every_manifest_payload(tmp_path: Path) -> None
         verify_run_bundle(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
-            repository_root=root,
+            root=root,
         )
 
     manifest_path.write_bytes(original_manifest)
@@ -348,7 +348,7 @@ def test_export_verifier_consumes_every_manifest_payload(tmp_path: Path) -> None
         verify_run_bundle(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
-            repository_root=root,
+            root=root,
         )
 
     foreign_target.unlink()
@@ -384,7 +384,7 @@ def test_export_verifier_consumes_every_manifest_payload(tmp_path: Path) -> None
         verify_run_bundle(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
-            repository_root=root,
+            root=root,
         )
 
 

@@ -85,9 +85,9 @@ def _run(root: Path, *command: str) -> subprocess.CompletedProcess[str]:
 def _artifact(root: Path, run: Path, stage: str, name: str) -> Path:
     """Resolve a declared file while the test holds its native workflow."""
     return artifact_access.artifact_path(
-        root,
         execution.resolve_run_reference(root, run),
         StageArtifactRef(stage_id=stage, artifact_name=name),
+        root=root,
     )
 
 
@@ -486,9 +486,9 @@ def test_extended_examples_execute_complete_workflows(
             assert len(runs) == 2
             store = ArtifactStore(root)
             reference = artifact_access.artifact_reference(
-                root,
                 execution.resolve_run_reference(root, runs[0]),
                 StageArtifactRef(stage_id="train", artifact_name="model"),
+                root=root,
             )
             expected_model = store.read(reference)
             # The snippet exports to this declared path; it is not the managed source.
@@ -718,7 +718,7 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
         .items
     )
     assert len(rows) == 1
-    selected = artifact_access.artifact(rows[0], repository_root=root)
+    selected = artifact_access.artifact(rows[0], root=root)
     assert isinstance(selected, FileObject)
     assert selected.identity == model.identity
     assert selected.read_text() == model.read_text()

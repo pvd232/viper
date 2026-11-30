@@ -20,7 +20,7 @@ def artifact(
     stage_id: StageId | None = None,
     artifact_name: ArtifactName | None = None,
     *,
-    repository_root: Path | None = None,
+    root: Path | None = None,
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ArtifactObject:
@@ -32,7 +32,7 @@ def artifact(
     payloads are restored when a file is opened. A benchmarked estimator requires
     passed benchmark evidence; the accessor can recover its registered canonical result.
     """
-    with saved_artifact_selection(source, stage_id, artifact_name, repository_root) as (
+    with saved_artifact_selection(source, stage_id, artifact_name, root) as (
         root,
         reference,
         selection,
@@ -47,17 +47,17 @@ def artifact(
 
 
 def artifact_reference(
-    repository_root: Path | None,
     reference: RunResultRef,
     selection: StageArtifactRef,
     *,
+    root: Path | None = None,
     member: RelPath | None = None,
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ResolvedFileRef:
     """Select an immutable file reference before accessing its payload."""
     return resolve_reference(
-        repository_root,
+        root,
         reference,
         selection,
         member=member,
@@ -67,17 +67,17 @@ def artifact_reference(
 
 
 def artifact_path(
-    repository_root: Path | None,
     reference: RunResultRef,
     selection: StageArtifactRef,
     *,
+    root: Path | None = None,
     member: RelPath | None = None,
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> Path:
     """Resolve a verified path for a consumer inside a storage workflow."""
     return resolve_path(
-        repository_root,
+        root,
         reference,
         selection,
         member=member,

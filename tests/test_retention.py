@@ -34,9 +34,9 @@ def _cloud_file(
 ):
     """Publish one small protocol record and return its resolved reference."""
     return publish_resolved_files(
-        root,
-        ViperCloudDestination(owner="machina", workspace="retention"),
         {path: raw},
+        root=root,
+        destination=ViperCloudDestination(owner="machina", workspace="retention"),
     )[path]
 
 

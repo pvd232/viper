@@ -448,7 +448,7 @@ def test_raw_publication_registers_canonical_inventory_once(
 
     monkeypatch.setattr(StorageRegistry, "register_snapshot", record)
     references = publish_resolved_files(
-        tmp_path, LocalStorageDestination(), {"z": b"z", "a": b"a"}
+        {"z": b"z", "a": b"a"}, root=tmp_path, destination=LocalStorageDestination()
     )
     assert len(registered) == 1
     inventory = registered[0]
@@ -464,7 +464,7 @@ def test_raw_publication_registers_canonical_inventory_once(
 def test_only_raw_publications_get_standalone_retention_entries(tmp_path: Path) -> None:
     """Raw files receive overrides without creating extra votes for stage members."""
     reference = publish_resolved_files(
-        tmp_path, LocalStorageDestination(), {"ready.json": b"ready"}
+        {"ready.json": b"ready"}, root=tmp_path, destination=LocalStorageDestination()
     )["ready.json"]
     source = _snapshot(reference)
     registry = ArtifactStore(tmp_path).registry
@@ -507,9 +507,9 @@ def test_cloud_publication_outside_workflow_waits_for_completion(
     with ThreadPoolExecutor(max_workers=1) as executor:
         pending = executor.submit(
             publish_resolved_files,
-            tmp_path,
-            ViperCloudDestination(owner="owner", workspace="models"),
             {"ready.json": b"ready"},
+            root=tmp_path,
+            destination=ViperCloudDestination(owner="owner", workspace="models"),
         )
         assert entered.wait(5)
         assert not pending.done()
