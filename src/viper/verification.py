@@ -28,7 +28,7 @@ from ._verification.metrics import (
     eval_metric_receipts,
     verify_recomputed_metrics,
 )
-from ._verification.paths import resolved_stage_spec_path, run_root
+from ._verification.paths import benchmark_spec_path, resolved_stage_spec_path, run_root
 from ._verification.plan import verify_run_plan, verify_run_spec
 from ._verification.storage import (
     RecordResolver,
@@ -1784,7 +1784,7 @@ def verify_benchmark_evidence(
 
     expected_benchmark_location = storage_file(
         resolved_run.spec.stored_at,
-        f"benchmarks/{benchmark.benchmark_id}.spec.yaml",
+        benchmark_spec_path(benchmark.benchmark_id),
     )
     if result.benchmark.stored_at != expected_benchmark_location:
         raise VerificationError(

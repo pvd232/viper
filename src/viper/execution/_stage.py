@@ -19,7 +19,7 @@ import viper._subprocess as subprocess
 
 from .._cloud import source_file
 from .._schema import ArtifactName, RelPath
-from .._verification.paths import run_root
+from .._verification.paths import experiment_spec_path, run_root
 from ..artifact_values import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
@@ -308,7 +308,7 @@ def execute_stage_process(
     root = repository_root.resolve()
     run_spec_path = f"{run_root(run)}/spec.yaml"
     plan_raw = (root / run_spec_path).read_bytes()
-    experiment_raw = (root / f"experiments/{run.experiment_id}/spec.yaml").read_bytes()
+    experiment_raw = (root / experiment_spec_path(run.experiment_id)).read_bytes()
     if (
         byte_identity_mismatch(plan_raw, plan_identity.bytes, plan_identity.sha256)
         or RunPlan.model_validate(parse_yaml_bytes(plan_raw)) != run

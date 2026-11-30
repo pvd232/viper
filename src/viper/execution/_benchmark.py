@@ -13,7 +13,7 @@ from .._offload import PublicationSession
 from .._source import RunFetcher, run_git
 from .._verification.attempt import verify_attempt_stages
 from .._verification.metrics import benchmark_status
-from .._verification.paths import benchmark_mirror_path, run_root
+from .._verification.paths import benchmark_spec_path, run_root
 from .._verification.storage import RecordResolver
 from ..benchmark import (
     BenchmarkResult,
@@ -49,26 +49,9 @@ from .errors import BenchmarkExecutionError
 from .results import BenchmarkExecutionResult
 
 
-def _benchmark_mirror_path(
-    root: Path,
-    benchmark: BenchmarkSpec,
-    candidate_path: Path,
-) -> Path:
-    """Return the benchmark-indexed mirror path for one candidate run."""
-    run_directory = candidate_path.parent.relative_to(root)
-    parts = run_directory.parts
-    if len(parts) != 5 or parts[0] != "experiments" or parts[2] != "runs":
-        raise BenchmarkExecutionError("candidate run path is outside experiments")
-    _, experiment_id, _, variant_id, run_id = parts
-    return root / benchmark_mirror_path(
-        benchmark.benchmark_id, experiment_id, variant_id, run_id
-    )
-
-
 def benchmark(
     repository_root: Path,
     resolved_run_path: Path,
-    benchmark_spec_path: Path,
     *,
     timeout_seconds: float | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
@@ -142,22 +125,8 @@ def benchmark(
                 "candidate run has no benchmark specification"
             )
 
-        expected_benchmark_path = (
-            root / f"benchmarks/{plan.benchmark.benchmark_id}.spec.yaml"
-        )
-        selected_benchmark_path = resolve_path(
-            root,
-            (
-                benchmark_spec_path
-                if benchmark_spec_path.is_absolute()
-                else root / benchmark_spec_path
-            )
-            .relative_to(root)
-            .as_posix(),
-            operation="read",
-        )
-        if selected_benchmark_path != expected_benchmark_path:
-            raise BenchmarkExecutionError("benchmark path differs from the frozen plan")
+        spec_path = benchmark_spec_path(plan.run.benchmark_id)
+        selected_benchmark_path = resolve_path(root, spec_path, operation="read")
         benchmark_raw = selected_benchmark_path.read_bytes()
         benchmark = BenchmarkSpec.model_validate(parse_yaml_bytes(benchmark_raw))
         if benchmark != plan.benchmark:
@@ -166,7 +135,7 @@ def benchmark(
             )
         benchmark_location = storage_file(
             candidate.spec.stored_at,
-            f"benchmarks/{benchmark.benchmark_id}.spec.yaml",
+            spec_path,
         )
         if fetcher(benchmark_location) != benchmark_raw:
             raise BenchmarkExecutionError("benchmark bytes differ from the frozen plan")
@@ -174,21 +143,13 @@ def benchmark(
         result_path = resolve_path(
             root, f"{expected_root}/benchmark.result.yaml", operation="write"
         )
-        mirror_path = resolve_path(
-            root,
-            _benchmark_mirror_path(root, benchmark, candidate_path)
-            .relative_to(root)
-            .as_posix(),
-            operation="write",
-        )
         benchmark_reference = ResolvedBenchmarkSpecRef(
             sha256=hashlib.sha256(benchmark_raw).hexdigest(),
             bytes=len(benchmark_raw),
             stored_at=benchmark_location,
         )
         if result_path.exists():
-            # A canonical result is the recovery authority. Verify both executions
-            # before repairing its mirror or resuming publication.
+            # Verify saved evidence before resuming publication.
             result_raw = result_path.read_bytes()
             result = BenchmarkResult.model_validate(parse_yaml_bytes(result_raw))
             if (
@@ -205,10 +166,6 @@ def benchmark(
                 session=verification,
             )
         else:
-            if mirror_path.exists():
-                raise BenchmarkExecutionError(
-                    "benchmark mirror exists without canonical result"
-                )
             for attempt_dir in attempt_directories(
                 root / expected_root / "attempts", prefix=""
             ).values():
@@ -275,7 +232,6 @@ def benchmark(
             )
         try:
             write_synchronized(result_path, result_raw)
-            write_synchronized(mirror_path, result_raw)
         except FileExistsError as exc:
             raise BenchmarkExecutionError(
                 "benchmark result already exists with different bytes"

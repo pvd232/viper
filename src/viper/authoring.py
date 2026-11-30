@@ -32,6 +32,11 @@ from ._graph import enroll_run
 from ._offload import current_session
 from ._schema import RelPath, RNGSeed
 from ._source_closure import workspace_dependency_refs
+from ._verification.paths import (
+    benchmark_spec_path,
+    experiment_spec_path,
+    variant_spec_path,
+)
 from .artifact_values import ArtifactPointer, StageArtifactRef
 from .benchmark import (
     BenchmarkDraft,
@@ -946,13 +951,10 @@ def _write_exact_file(path: Path, raw: bytes) -> None:
 def _spec_path(document: ExperimentSpec | VariantSpec | BenchmarkSpec) -> RelPath:
     """Name an authored definition at its canonical protocol path."""
     if isinstance(document, ExperimentSpec):
-        return f"experiments/{document.experiment_id}/spec.yaml"
+        return experiment_spec_path(document.experiment_id)
     if isinstance(document, VariantSpec):
-        return (
-            f"experiments/{document.experiment_id}/variants/"
-            f"{document.variant_id}.spec.yaml"
-        )
-    return f"benchmarks/{document.benchmark_id}.spec.yaml"
+        return variant_spec_path(document.experiment_id, document.variant_id)
+    return benchmark_spec_path(document.benchmark_id)
 
 
 def _write_spec(

@@ -28,6 +28,7 @@ from pydantic import (
 
 from ._offload import PublicationError, PublicationRetryError
 from ._source import RunFetcher, run_git
+from ._verification.paths import experiment_spec_path
 from .artifact_values import (
     ArtifactPointer,
     ResolvedArtifact,
@@ -449,10 +450,9 @@ class RetrySuccess(_RunCompletion):
 
 
 class ExecuteBenchmarkRequest(_OptionalSourceTrust):
-    """Select one candidate run and its frozen benchmark specification."""
+    """Select a candidate run for its frozen benchmark."""
 
     resolved_run: Path
-    benchmark_spec: Path
     root: Path
     timeout_seconds: float | None = Field(default=None, gt=0)
 
@@ -1076,9 +1076,7 @@ def execute_stage(request: ExecuteStageRequest) -> ExecuteStageSuccess:
             if not isinstance(stage, ComputationApplication):
                 raise ValueError("runner-owned download stages require execute_attempt")
             experiment_raw = fetcher(
-                storage_file(
-                    plan.stored_at, f"experiments/{run.experiment_id}/spec.yaml"
-                )
+                storage_file(plan.stored_at, experiment_spec_path(run.experiment_id))
             )
             result = execute_stage_process(
                 repository_root,
@@ -1260,9 +1258,8 @@ def execute_benchmark(
 ) -> ExecuteBenchmarkSuccess:
     """Execute and verify one independent benchmark confirmation.
 
-    Independently confirm the frozen candidate plan using resolved_run and
-    benchmark_spec. Inspect result.status, including failed criteria, and preserve
-    result_path.
+    Independently confirm the saved candidate using the benchmark in its frozen
+    plan. Inspect result.status, including failed criteria, and preserve result_path.
     """
     repository_root = _root(request.root, "execute_benchmark")
     try:
@@ -1270,7 +1267,6 @@ def execute_benchmark(
             execution = execute_benchmark_run(
                 repository_root,
                 request.resolved_run,
-                request.benchmark_spec,
                 timeout_seconds=request.timeout_seconds,
                 trusted_source_repositories=request.trusted_source_repositories,
             )

@@ -51,7 +51,13 @@ from ..stages import (
     verify_stage_implementation_bytes,
 )
 from . import storage
-from .paths import run_root, stage_spec_path
+from .paths import (
+    benchmark_spec_path,
+    experiment_spec_path,
+    run_root,
+    stage_spec_path,
+    variant_spec_path,
+)
 
 _DATA_ROLE_RANK: dict[DataRole, int] = {
     DataRole.TRAIN: 0,
@@ -306,10 +312,8 @@ def verify_experiment_and_variant(
     """Load and verify the experiment and variant selected by a run."""
     retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
 
-    experiment_path = f"experiments/{run.experiment_id}/spec.yaml"
-    variant_path = (
-        f"experiments/{run.experiment_id}/variants/{run.variant_id}.spec.yaml"
-    )
+    experiment_path = experiment_spec_path(run.experiment_id)
+    variant_path = variant_spec_path(run.experiment_id, run.variant_id)
     if plan is None:
         experiment_location: StorageModel = GitFileRef(
             repository=run.source.repository,
@@ -425,7 +429,7 @@ def verify_benchmark_spec(
         return None
 
     retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
-    path = f"benchmarks/{run.benchmark_id}.spec.yaml"
+    path = benchmark_spec_path(run.benchmark_id)
     location: StorageModel
     if plan is None:
         location = GitFileRef(

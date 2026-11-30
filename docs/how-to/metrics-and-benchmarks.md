@@ -166,7 +166,7 @@ allows an absolute difference of `1e-12`; `exact` requires equality, and
 
 This declaration matches the benchmark-role predictions in the linked evaluation
 example. For standalone evaluation, change the test, split, predictions, and
-dependency roles together to `eval`; changing the dependency alone fails validation.
+dependency roles together to `test`; changing the dependency alone fails validation.
 For bit-exact score checks, use `FloatComparator(mode="exact")`. A tolerance is an
 explicit acceptance threshold for approximate parity.
 
@@ -178,7 +178,7 @@ explicit acceptance threshold for approximate parity.
 `test_data`, `test_split`, `evaluation`, and the recomputed `rmse` metric.
 That example uses `data_role=DataRole.BENCHMARK` for the test data, split, predictions,
 and metric dependency.
-Use `eval` for a standalone evaluation; use `benchmark` consistently
+Use `test` for held-out evaluation; use `benchmark` consistently
 when the plan includes benchmark criteria.
 
 `at_most(rmse, 0.1)` requires root mean squared error to be at most 0.1:
@@ -204,7 +204,8 @@ Python-level check covers observed file opens; hermetic execution requires
 separate operating-system isolation. Add an evaluation stage when extending the
 CPU training-only quickstart.
 Pass `benchmark=criteria` to `plan()` to include the declaration in the frozen plan.
-`execution.run(draft)` saves the benchmark specification along with the plan.
+`execution.run(draft)` saves the benchmark specification at
+`benchmarks/holdout_v1/spec.yaml` along with the plan.
 In the complete example, `root = resolve_root()` selects the workspace directory
 and `resolved_run = execution.run(draft)` completes training and evaluation.
 Execute the confirmation against that result:
@@ -212,14 +213,33 @@ Execute the confirmation against that result:
 ```python
 from viper import execution
 
-benchmark_spec_path = root / "benchmarks/holdout_v1.spec.yaml"
-confirmation = execution.benchmark(root, resolved_run.path, benchmark_spec_path)
+confirmation = execution.benchmark(resolved_run.path)
 print(confirmation.status)
 print(confirmation.path)
 ```
 
-The benchmark result records the independently resolved inputs, metric values, criteria,
-and final status.
+VIPER finds the benchmark from the frozen plan and verifies the saved
+specification. The result records the independently resolved inputs, metric
+values, criteria, and final status. It lives beside the candidate's
+`resolved.yaml` as `benchmark.result.yaml`.
+
+Use the catalog to compare candidates from different experiments against
+the same benchmark:
+
+```python
+from viper.catalog import BenchmarkQuery, catalog
+
+page = catalog().benchmarks(
+    BenchmarkQuery(benchmark_ids=("holdout_v1",))
+)
+for row in page.items:
+    print(row.run, row.status, row.metrics)
+```
+
+The catalog registers verified benchmark results as confirmation completes.
+Follow `page.next_cursor` to paginate. The
+[workspace layout](../reference/protocol.md#workspace-and-cloud-paths)
+shows where VIPER stores specifications and run evidence.
 
 ## Accumulate a stateful metric
 

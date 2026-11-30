@@ -403,7 +403,7 @@ class RunPlanAuthoringTests(unittest.TestCase):
             )
             self.assertEqual(
                 variant_path.relative_to(root).as_posix(),
-                "experiments/e001_strand/variants/baseline.spec.yaml",
+                "experiments/e001_strand/variants/baseline/spec.yaml",
             )
 
     def test_expand_http_url_freezes_path_and_ordered_query_values(self) -> None:
@@ -924,13 +924,13 @@ def test_plan_compiles_complete_protocol_graph(tmp_path: Path) -> None:
     assert compiled.run.run_id == draft.run_id
     assert compiled.run_path in compiled.files
     assert "experiments/e001_strand/spec.yaml" in compiled.files
-    assert "experiments/e001_strand/variants/baseline.spec.yaml" in compiled.files
+    assert "experiments/e001_strand/variants/baseline/spec.yaml" in compiled.files
     stage_ref = compiled.run.stages[0]
     frozen = TrainApplication.model_validate(
         parse_yaml_bytes(compiled.files[stage_ref.spec])
     )
     variant_raw = parse_yaml_bytes(
-        compiled.files["experiments/e001_strand/variants/baseline.spec.yaml"]
+        compiled.files["experiments/e001_strand/variants/baseline/spec.yaml"]
     )
     assert "stage_configs" not in variant_raw
     assert VariantSpec.model_validate(variant_raw).config_digests == {
@@ -951,7 +951,7 @@ def test_variant_config_identity_is_stable_across_run_plans(tmp_path: Path) -> N
     ).run_id
     assert other_id != draft.run_id
     second = _compile_plan(tmp_path, draft.model_copy(update={"run_id": other_id}))
-    variant_path = "experiments/e001_strand/variants/baseline.spec.yaml"
+    variant_path = "experiments/e001_strand/variants/baseline/spec.yaml"
     assert first.files[variant_path] == second.files[variant_path]
     left, right = first.run.stages[0], second.run.stages[0]
     assert left.spec != right.spec and left.sha256 != right.sha256
@@ -1183,7 +1183,7 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
     compiled = _compile_plan(tmp_path, selected)
 
     assert compiled.run.benchmark_id == "holdout"
-    assert "benchmarks/holdout.spec.yaml" in compiled.files
+    assert "benchmarks/holdout/spec.yaml" in compiled.files
 
 
 def test_experiment_expansion_is_canonical() -> None:

@@ -442,7 +442,6 @@ def build_parser() -> ArgumentParser:
         help="execute and verify one independent benchmark confirmation",
     )
     benchmark_command.add_argument("resolved_run", type=Path)
-    benchmark_command.add_argument("benchmark_spec", type=Path)
     add_root(benchmark_command)
     benchmark_command.add_argument("--timeout-seconds", type=float)
     _add_source_trust(benchmark_command)

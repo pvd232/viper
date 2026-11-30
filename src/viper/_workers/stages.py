@@ -16,7 +16,7 @@ import viper._subprocess as subprocess
 from .._config.validation import config_type_path, instantiate_config
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
-from .._verification.paths import run_root
+from .._verification.paths import experiment_spec_path, run_root
 from ..artifact_values import ArtifactObject
 from ..config import MetricConfig
 from ..execution._stage import StageWorkerContext, StageWorkerResult
@@ -245,9 +245,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("startup.plan: run plan path differs")
         if read_source(root).repository != run.source.repository:
             raise ValueError("startup.plan: workspace origin differs")
-        experiment_raw = (
-            root / f"experiments/{run.experiment_id}/spec.yaml"
-        ).read_bytes()
+        experiment_raw = (root / experiment_spec_path(run.experiment_id)).read_bytes()
         if byte_identity_mismatch(
             experiment_raw,
             worker_context.experiment_identity.bytes,

@@ -156,11 +156,7 @@ def main() -> None:
         benchmark=criteria,
     )
     resolved_run = execution.run(draft)
-    confirmation = execution.benchmark(
-        root,
-        resolved_run.path,
-        root / "benchmarks/holdout_v1.spec.yaml",
-    )
+    confirmation = execution.benchmark(resolved_run.path)
     print(f"data: {data_run.path}")
     print(f"result: {resolved_run.path}")
     print(f"benchmark: {confirmation.status} {confirmation.path}")

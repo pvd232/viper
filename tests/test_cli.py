@@ -213,7 +213,6 @@ class CommandLineTests(unittest.TestCase):
                 "--json",
                 "execute-benchmark",
                 "missing/resolved.yaml",
-                "missing/benchmark.yaml",
             ],
             check=False,
             capture_output=True,
@@ -318,7 +317,6 @@ class CommandLineTests(unittest.TestCase):
             "execute-benchmark": [
                 "execute-benchmark",
                 "missing-run.yaml",
-                "missing-benchmark.yaml",
             ],
             "export-run": [
                 "export-run",
@@ -387,7 +385,7 @@ class CommandLineTests(unittest.TestCase):
         (["run", "spec.yaml"], False),
         (["retry", "spec.yaml"], False),
         (["run-many", "spec.yaml"], False),
-        (["execute-benchmark", "run.yaml", "benchmark.yaml"], False),
+        (["execute-benchmark", "run.yaml"], False),
         (["export-run", "run.yaml", "--output", "bundle"], True),
         (["catalog-refresh", "run.yaml"], True),
         (["knowledge", "journal", "run.yaml"], True),

@@ -240,7 +240,9 @@ release eligible local payloads.
 Declare stages, variants, and experiments directly in `run.py`. Edit
 the training implementation in `src/{package}/stages/train.py`.
 Commit changes before executing a new plan.
-Benchmark specifications belong under `benchmarks/`.
+Declare shared benchmarks in Python. VIPER saves their specifications
+under `benchmarks/<benchmark_id>/spec.yaml`. See the guides in
+`experiments/` and `benchmarks/` for the generated layout.
 """,
         "pyproject.toml": f'''[build-system]
 requires = ["setuptools>=75"]
@@ -351,14 +353,50 @@ def prediction_bytes(context) -> float:
         ),
         "experiments/README.md": """# Experiments
 
-Freeze authored experiment, variant, stage, and run documents here. VIPER
-binds every implementation through its repository-relative path and exact
-source identity.
+Declare the experiment and its variants in Python. VIPER creates this tree
+when it freezes and executes the plan:
+
+    experiments/starter/
+        spec.yaml
+        JOURNAL.md                  # optional research notes
+        variants/baseline/spec.yaml
+        runs/baseline/<run-id>/
+            spec.yaml
+            resolved.yaml
+            benchmark.result.yaml   # after benchmark confirmation
+            stages/train/spec.yaml
+            attempts/1/resolved.yaml
+            attempts/1/measurements/
+
+The experiment defines the scientific comparison. Variants select
+configurations and stages. Each run records one variant and replicate.
+Create JOURNAL.md to record hypotheses and observations. VIPER manages
+the YAML evidence and physical artifact storage. Open a saved run's
+estimator through viper.artifacts.artifact().
 """,
         "benchmarks/README.md": """# Benchmarks
 
-A benchmark governs one eval contract across candidate run plans and
-requires an independently executed confirmation.
+Define a shared evaluation contract in Python using
+viper.benchmark.benchmark(): test inputs, splits, metrics, and criteria.
+Pass that declaration to plan(benchmark=...). VIPER saves its specification:
+
+    benchmarks/holdout_v1/spec.yaml
+
+Each candidate and its independent confirmation belong to the candidate's
+experiment. After confirmation, the run directory contains
+benchmark.result.yaml. Use the saved run path with execution.benchmark()
+to execute the selected benchmark. Query the catalog across experiments:
+
+    from viper.catalog import BenchmarkQuery, catalog
+
+    page = catalog().benchmarks(
+        BenchmarkQuery(benchmark_ids=("holdout_v1",))
+    )
+    for result in page.items:
+        print(result.run, result.status, result.metrics)
+
+Use the same benchmark ID and immutable specification for comparable
+candidates. Follow page.next_cursor to retrieve further results.
 """,
         "run.py": f'''"""Declare and run the starter experiment."""
 

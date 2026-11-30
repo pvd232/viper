@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-import yaml
 from pydantic import TypeAdapter
 
 import viper.verification as verification
@@ -44,7 +43,7 @@ from viper.catalog import (
     _matching_runs,
 )
 from viper.evidence import VerificationError, VerificationPolicy
-from viper.execution._benchmark import _benchmark_mirror_path, benchmark
+from viper.execution._benchmark import benchmark
 from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import BenchmarkExecutionResult, ConfirmationRunResult
 from viper.inputs import StoredInputRef
@@ -63,7 +62,7 @@ from viper.references import (
     StageResultSnapshotRef,
 )
 from viper.runs import ResolvedAttemptRef
-from viper.serialization import parse_yaml_bytes, serialize_document
+from viper.serialization import serialize_document
 from viper.stages import EvalApplication
 from viper.storage import LocalArtifactStore, snapshot_file
 
@@ -131,34 +130,6 @@ def test_benchmark_result_reference_accepts_local_immutable_storage() -> None:
     )
 
     assert reference.stored_at.kind == "local"
-
-
-def test_benchmark_mirror_path_indexes_result_by_benchmark_and_run(
-    tmp_path: Path,
-) -> None:
-    """Mirror benchmark results under the benchmark directory for local discovery."""
-    benchmark = BenchmarkSpec(
-        benchmark_id="sota",
-        eval_id="evaluate",
-        test=_pointer("inputs/datasets/holdout/test.pointer.yaml"),
-        splits={"split": _pointer("inputs/benchmarks/holdout/split.pointer.yaml")},
-        metric_ids=("accuracy",),
-    )
-    candidate_path = (
-        tmp_path
-        / "experiments/k562_cluster64_hopfield_v6/runs"
-        / "cluster64_canonical_sota_v6_dual_space/01M2ZFP03ZKSRJ8T41NHHHGX04"
-        / "resolved.yaml"
-    )
-
-    mirror_path = _benchmark_mirror_path(tmp_path, benchmark, candidate_path)
-
-    assert mirror_path == (
-        tmp_path
-        / "benchmarks/sota/runs/k562_cluster64_hopfield_v6"
-        / "cluster64_canonical_sota_v6_dual_space/01M2ZFP03ZKSRJ8T41NHHHGX04"
-        / "benchmark.result.yaml"
-    )
 
 
 def test_benchmark_records_metrics_before_criteria() -> None:
@@ -274,7 +245,6 @@ def test_api_returns_the_verified_benchmark_result(
     response = execute_benchmark_application(
         ExecuteBenchmarkRequest(
             resolved_run=tmp_path / "resolved.yaml",
-            benchmark_spec=tmp_path / "benchmark.spec.yaml",
             root=tmp_path,
         )
     )
@@ -344,7 +314,7 @@ def test_benchmark_reuses_verified_execution(
     monkeypatch.setitem(
         benchmark.__globals__, "execute_benchmark_confirmation", confirm
     )
-    result = benchmark(tmp_path, candidate_path, benchmark_path)
+    result = benchmark(tmp_path, candidate_path)
     assert result.status == "passed"
     assert result.record.run == fixture.run
     enroll.assert_called_once_with(
@@ -366,20 +336,17 @@ def test_benchmark_reuses_verified_execution(
     assert sum(call.args[0] == candidate for call in run_check.call_args_list) == 2
     assert sum(call.args[0] == confirmation for call in stage_check.call_args_list) == 2
 
-    mirror = _benchmark_mirror_path(
-        tmp_path,
-        BenchmarkSpec.model_validate(yaml.safe_load(benchmark_path.read_bytes())),
-        candidate_path,
-    )
-    mirror.unlink()
-    recovered = benchmark(tmp_path, candidate_path, benchmark_path)
+    assert result.path == candidate_path.with_name("benchmark.result.yaml")
+    assert list((tmp_path / "benchmarks").rglob("*.yaml")) == [benchmark_path]
+    recovered = benchmark(tmp_path, candidate_path)
     assert recovered.record == result.record
-    assert mirror.read_bytes() == result.path.read_bytes()
+    assert recovered.reference == result.reference
     assert confirm.call_count == 1
-    mirror.write_bytes(b"different")
-    with pytest.raises(BenchmarkExecutionError, match="different bytes"):
-        benchmark(tmp_path, candidate_path, benchmark_path)
-    assert mirror.read_bytes() == b"different"
+    benchmark_raw = benchmark_path.read_bytes()
+    benchmark_path.write_bytes(b"benchmark_id: changed\n")
+    with pytest.raises((ValueError, BenchmarkExecutionError)):
+        benchmark(tmp_path, candidate_path)
+    benchmark_path.write_bytes(benchmark_raw)
     assert confirm.call_count == 1
 
     before = run_check.call_count
@@ -390,7 +357,6 @@ def test_benchmark_reuses_verified_execution(
         benchmark(
             tmp_path,
             candidate_path,
-            benchmark_path,
             trusted_source_repositories=frozenset({str(SOURCE_REPOSITORY)}),
         )
     assert run_check.call_count == before
@@ -545,7 +511,7 @@ def test_benchmark_plan_requires_exact_resolved_pointer(name: str) -> None:
 def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Index the original run and canonical benchmark, including its mirror."""
+    """Index the original run and its canonical benchmark result."""
     root = tmp_path.resolve()
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     run_git(root, "init")
@@ -569,17 +535,10 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     reference = ResolvedBenchmarkResultRef(
         stored_at=location.stored_at, sha256=location.sha256, bytes=location.bytes
     )
-    spec = BenchmarkSpec.model_validate(
-        parse_yaml_bytes(store.fetch(fixture.benchmark.stored_at))
-    )
-    mirror = _benchmark_mirror_path(root, spec, terminal)
-    mirror.parent.mkdir(parents=True)
-    mirror.write_bytes(benchmark_raw)
-
     request = CatalogRefreshRequest(
         root=root,
         run_paths=(terminal,),
-        benchmark_paths=(mirror,),
+        benchmark_paths=(benchmark,),
         trusted_source_repositories=POLICY.trusted_source_repositories,
     )
     local = LocalArtifactStore(root)

@@ -14,7 +14,7 @@ from .._schema import RelPath, repo_file_paths_overlap
 from .._source import RunFetcher
 from .._storage_registry import StorageRegistryError
 from .._verification.attempt import verify_stage_application
-from .._verification.paths import benchmark_mirror_path, run_root
+from .._verification.paths import run_root
 from .._verification.storage import read_resolved_file
 from ..artifact_values import artifact_members
 from ..benchmark import BenchmarkResult
@@ -213,7 +213,7 @@ def read_local_run_terminal(
 def read_local_benchmark_terminal(
     root: Path, path: Path, *, fetcher: RunFetcher | None = None
 ) -> tuple[ResolvedBenchmarkResultRef, BenchmarkResult]:
-    """Read a canonical benchmark result or its exact presentation mirror."""
+    """Read a canonical saved benchmark result and its original reference."""
     root = root.resolve(strict=True)
     with _terminal_reader(root, fetcher) as reader:
         selected = _terminal_path(root, path)
@@ -229,23 +229,17 @@ def read_local_benchmark_terminal(
         if result.run.stored_at.path != f"{relative}/resolved.yaml":
             raise RestoreError("benchmark candidate path is not canonical")
         canonical = root / relative / "benchmark.result.yaml"
-        mirror = root / benchmark_mirror_path(
-            str(plan.benchmark_id), plan.experiment_id, plan.variant_id, plan.run_id
-        )
-        if plan.benchmark_id is None or selected not in (canonical, mirror):
+        if plan.benchmark_id is None or selected != canonical:
             raise RestoreError("benchmark result path is not canonical")
-        terminal = _terminal_path(root, canonical)
-        if selected != terminal and terminal.read_bytes() != raw:
-            raise RestoreError("benchmark mirror differs from its canonical result")
         return _terminal_reference(
-            root, terminal, raw, ResolvedBenchmarkResultRef, reader
+            root, selected, raw, ResolvedBenchmarkResultRef, reader
         ), result
 
 
 def resolve_benchmark_reference(
     root: Path, path: Path, *, fetcher: RunFetcher | None = None
 ) -> ResolvedBenchmarkResultRef:
-    """Recover the original reference of a saved benchmark or its exact mirror."""
+    """Recover the original reference of a saved benchmark result."""
     return read_local_benchmark_terminal(root, path, fetcher=fetcher)[0]
 
 

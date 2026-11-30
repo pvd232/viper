@@ -14,8 +14,8 @@ from typing import Literal
 from .._graph import enroll_plan_inputs, register_stage_artifacts
 from .._offload import PublicationSession
 from .._source import RunFetcher, resolve_git_file
+from .._verification.paths import experiment_spec_path, stage_invocation_path
 from .._verification.paths import run_root as canonical_run_root
-from .._verification.paths import stage_invocation_path
 from ..artifact_values import artifact_members
 from ..catalog import Catalog, CatalogRunSource
 from ..evidence import (
@@ -582,9 +582,7 @@ def execute_attempt(
                 raise RunError(f"plan preflight failed: {failed_codes}")
             retry_candidates: dict[StageId, StageReuseCandidate] = {}
             experiment_raw = fetcher(
-                storage_file(
-                    plan_location, f"experiments/{run.experiment_id}/spec.yaml"
-                )
+                storage_file(plan_location, experiment_spec_path(run.experiment_id))
             )
             experiment = ExperimentSpec.model_validate(parse_yaml_bytes(experiment_raw))
             metric_specs = {metric.metric_id: metric for metric in experiment.metrics}

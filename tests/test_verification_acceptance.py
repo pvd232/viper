@@ -823,13 +823,13 @@ def add_plan_records(
     )
     store.put(
         location(
-            f"experiments/{run.experiment_id}/variants/{run.variant_id}.spec.yaml"
+            f"experiments/{run.experiment_id}/variants/{run.variant_id}/spec.yaml"
         ),
         yaml_bytes(variant),
     )
     if benchmark is not None:
         store.put(
-            location(f"benchmarks/{benchmark.benchmark_id}.spec.yaml"),
+            location(f"benchmarks/{benchmark.benchmark_id}/spec.yaml"),
             yaml_bytes(benchmark),
         )
 
@@ -2185,7 +2185,7 @@ def build_benchmark_fixture(
         stored_at=resolved_run_location,
     )
 
-    benchmark_path = "benchmarks/toy_strict.spec.yaml"
+    benchmark_path = "benchmarks/toy_strict/spec.yaml"
     benchmark_location = git_file(MAIN_PLAN_COMMIT, benchmark_path)
     benchmark_raw = store.fetch(benchmark_location)
     benchmark_reference = ResolvedBenchmarkSpecRef(

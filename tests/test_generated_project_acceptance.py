@@ -538,7 +538,7 @@ def test_generated_project_uses_runner_owned_downloads(
             },
         ),
     )
-    benchmark_path = write_benchmark_spec(
+    write_benchmark_spec(
         root,
         BenchmarkSpec(
             benchmark_id="starter",
@@ -555,7 +555,7 @@ def test_generated_project_uses_runner_owned_downloads(
             ),
         ),
     )
-    run_git(root, "add", "experiments/starter", "benchmarks/starter.spec.yaml")
+    run_git(root, "add", "experiments/starter", "benchmarks/starter/spec.yaml")
     run_git(root, "commit", "--quiet", "-m", "define benchmark candidate")
     candidate_source_commit = run_git(root, "rev-parse", "HEAD")
     candidate_root = f"experiments/starter/runs/baseline/{CANDIDATE_RUN_ID}"
@@ -733,7 +733,6 @@ def test_generated_project_uses_runner_owned_downloads(
             "--json",
             "execute-benchmark",
             str(candidate_result_path),
-            str(benchmark_path),
             "--root",
             str(root),
         ),

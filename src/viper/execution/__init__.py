@@ -303,10 +303,9 @@ def retry(
 
 
 def benchmark(
-    repository_root: Path,
     resolved_run_path: Path,
-    benchmark_spec_path: Path,
     *,
+    repository_root: Path | None = None,
     timeout_seconds: float | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> BenchmarkExecutionResult:
@@ -314,12 +313,16 @@ def benchmark(
 
     Return the saved comparison through record, reference, path, and status.
     A failed comparison returns status="failed"; an execution or verification
-    error raises an exception. The benchmark specification must match the plan.
+    error raises an exception. Select the benchmark from the frozen plan and
+    verify its canonical specification. Discover the workspace from the saved
+    run path unless a root is supplied.
     """
+    if repository_root is None:
+        resolved_run_path = resolved_run_path.absolute()
+        repository_root = resolved_run_path.parent
     return _benchmark(
-        repository_root,
+        resolve_root(repository_root),
         resolved_run_path,
-        benchmark_spec_path,
         timeout_seconds=timeout_seconds,
         trusted_source_repositories=trusted_source_repositories,
     )

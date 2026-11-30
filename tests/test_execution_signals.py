@@ -304,7 +304,7 @@ def _freeze_signal_plan(
     freeze(source_commit)
     shutil.rmtree(root / RUN_ROOT)
     _git(root, "add", "experiments/signals/spec.yaml")
-    _git(root, "add", "experiments/signals/variants/baseline.spec.yaml")
+    _git(root, "add", "experiments/signals/variants/baseline/spec.yaml")
     _git(root, "commit", "--quiet", "--amend", "--no-edit")
     frozen = freeze(_git(root, "rev-parse", "HEAD"))
     _git(root, "add", f"experiments/signals/runs/baseline/{RUN_ID}")

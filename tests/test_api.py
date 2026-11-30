@@ -986,7 +986,6 @@ def test_api_failed_run_retains_durable_recovery_handles(
     payload = (
         {
             "resolved_run": tmp_path / "resolved.yaml",
-            "benchmark_spec": tmp_path / "benchmark.yaml",
         }
         if operation == "execute_benchmark"
         else {"run_spec": tmp_path / "spec.yaml"}
@@ -1611,7 +1610,6 @@ def test_application_error_mapping_preserves_each_handler(
         "run_spec": "missing.yaml",
         "stage_id": "train",
         "resolved_run": "missing.yaml",
-        "benchmark_spec": "benchmark.yaml",
         "output": "bundle",
         "left_run_spec": "left.yaml",
         "right_run_spec": "right.yaml",

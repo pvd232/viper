@@ -1,7 +1,7 @@
-"""Construct canonical paths used by verification operations."""
+"""Construct canonical workspace record paths."""
 
-from .._schema import RelPath
-from ..ids import StageId
+from .._schema import BenchmarkId, RelPath
+from ..ids import ExperimentId, StageId, VariantId
 from ..runs import RunPlan
 
 
@@ -10,14 +10,19 @@ def run_root(run: RunPlan) -> RelPath:
     return f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}"
 
 
-def benchmark_mirror_path(
-    benchmark_id: str, experiment_id: str, variant_id: str, run_id: str
-) -> RelPath:
-    """Return the benchmark-indexed presentation path for one run."""
-    return (
-        f"benchmarks/{benchmark_id}/runs/{experiment_id}/{variant_id}/{run_id}"
-        "/benchmark.result.yaml"
-    )
+def experiment_spec_path(experiment_id: ExperimentId) -> RelPath:
+    """Locate one experiment's specification."""
+    return f"experiments/{experiment_id}/spec.yaml"
+
+
+def variant_spec_path(experiment_id: ExperimentId, variant_id: VariantId) -> RelPath:
+    """Locate one experiment variant's specification."""
+    return f"experiments/{experiment_id}/variants/{variant_id}/spec.yaml"
+
+
+def benchmark_spec_path(benchmark_id: BenchmarkId) -> RelPath:
+    """Locate one benchmark's specification."""
+    return f"benchmarks/{benchmark_id}/spec.yaml"
 
 
 def stage_spec_path(run: RunPlan, stage_id: StageId) -> RelPath:

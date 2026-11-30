@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Give experiment, variant, and benchmark specifications one canonical
+  directory-owned `spec.yaml` convention. Benchmark results belong to the
+  candidate run; the catalog supplies cross-experiment discovery.
+- Execute the benchmark selected by a saved run without supplying a separate
+  benchmark specification path.
+
 ## 0.5.0b4 — beta
 
 - Generate declarative stage, variant, and experiment objects in `run.py` and

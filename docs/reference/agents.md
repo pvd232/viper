@@ -236,12 +236,13 @@ its local source files until verification completes.
 
 ### Inspect a benchmark
 
-Use `execute_benchmark` with a saved candidate and its frozen benchmark
-specification. Inspect `result.status` for the scientific outcome, then retain
-`result_path`. Successful verification of a completed comparison indexes its
-result for `search_benchmarks`. Call `verify_benchmark` with the result path and
-approved source URLs. Use the returned benchmark status and metric evidence
-to judge the criteria.
+Use `execute_benchmark` with the candidate's saved `resolved_run` path.
+The executor selects the benchmark from the frozen plan and verifies its
+canonical specification at `benchmarks/<benchmark_id>/spec.yaml`.
+Inspect `result.status` and retain `result_path` beside the candidate's
+terminal record. Use `search_benchmarks` with `query.benchmark_ids` to
+compare verified results across experiments. Call `verify_benchmark` with
+the result path and approved source URLs.
 
 ## Read tool results and errors
 

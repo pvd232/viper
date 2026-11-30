@@ -198,8 +198,8 @@ def test_resolve_run_reference_rejects_unregistered_or_relocated_terminal(
         execution.resolve_run_reference(tmp_path, other)
 
 
-def test_benchmark_mirror_recovers_only_registered_original(tmp_path: Path) -> None:
-    """A matching mirror selects the canonical registered benchmark result."""
+def test_benchmark_requires_canonical_registered_original(tmp_path: Path) -> None:
+    """Require the registered benchmark at its canonical experiment path."""
     benchmark, run, documents = build_benchmark_fixture()
     plan_raw = documents.fetch(run.spec.stored_at)
     plan = RunPlan.model_validate(parse_yaml_bytes(plan_raw))
@@ -218,20 +218,8 @@ def test_benchmark_mirror_recovers_only_registered_original(tmp_path: Path) -> N
     canonical = terminal.with_name("benchmark.result.yaml")
     raw = serialize_document(benchmark)
     canonical.write_bytes(raw)
-    mirror = (
-        tmp_path
-        / "benchmarks"
-        / str(plan.benchmark_id)
-        / "runs"
-        / plan.experiment_id
-        / plan.variant_id
-        / plan.run_id
-        / canonical.name
-    )
-    mirror.parent.mkdir(parents=True)
-    mirror.write_bytes(raw)
     with pytest.raises(RestoreError, match="no exact registered inventory"):
-        read_local_benchmark_terminal(tmp_path, mirror)
+        read_local_benchmark_terminal(tmp_path, canonical)
     (published,) = store.resolved_files(
         {canonical.relative_to(tmp_path).as_posix(): raw}
     )
@@ -239,10 +227,12 @@ def test_benchmark_mirror_recovers_only_registered_original(tmp_path: Path) -> N
         sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
     )
     assert read_local_benchmark_terminal(tmp_path, canonical) == (expected, benchmark)
-    assert read_local_benchmark_terminal(tmp_path, mirror) == (expected, benchmark)
-    canonical.unlink()
-    with pytest.raises(RestoreError):
-        read_local_benchmark_terminal(tmp_path, mirror)
+    other = tmp_path / "benchmarks" / str(plan.benchmark_id) / canonical.name
+    other.parent.mkdir(parents=True)
+    other.write_bytes(raw)
+    store.resolved_files({other.relative_to(tmp_path).as_posix(): raw})
+    with pytest.raises(RestoreError, match="path is not canonical"):
+        read_local_benchmark_terminal(tmp_path, other)
 
 
 def _cloud_terminal(root: Path, terminal: Path) -> RunResultRef:

@@ -112,11 +112,11 @@ new runs after a failure; already-started runs finish. Drafts are saved and vali
 
 The [evaluation example](../../examples/evaluation.py) creates a benchmark
 named `holdout_v1` and includes it in the plan before execution. Executing that
-plan writes the benchmark specification used here:
+plan writes `benchmarks/holdout_v1/spec.yaml`. The confirmation selects the
+benchmark from the saved candidate's frozen plan:
 
 ```python
-benchmark_spec_path = root / "benchmarks/holdout_v1.spec.yaml"
-confirmation = execution.benchmark(root, resolved_run.path, benchmark_spec_path)
+confirmation = execution.benchmark(resolved_run.path)
 print(confirmation.status)
 print(confirmation.path)
 ```

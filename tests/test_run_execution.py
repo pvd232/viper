@@ -687,7 +687,7 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
             b"    live_metric.record(epoch=0, step=1)\n"
         ),
         "experiments/example/spec.yaml": serialize_document(experiment),
-        "experiments/example/variants/baseline.spec.yaml": serialize_document(variant),
+        "experiments/example/variants/baseline/spec.yaml": serialize_document(variant),
     }
     for relative_path, raw in source_files.items():
         path = root / relative_path
@@ -1224,7 +1224,7 @@ def test_train_stage_captures_local_external_input(
         ),
         "inputs/raw/prior.bin": b"prior",
         "experiments/example/spec.yaml": serialize_document(experiment),
-        "experiments/example/variants/baseline.spec.yaml": serialize_document(variant),
+        "experiments/example/variants/baseline/spec.yaml": serialize_document(variant),
     }
     for relative_path, raw in source_files.items():
         path = root / relative_path

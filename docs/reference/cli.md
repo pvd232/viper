@@ -48,6 +48,11 @@ Execution commands `preflight`, `run`, `retry`, `run-many` and
 `execute-benchmark` accept repeated `--trust-source` flags for additional
 approved producer repositories. The current workspace source remains the default.
 
+Run `viper execute-benchmark RESOLVED_RUN` from the workspace to confirm
+the benchmark selected by that saved run's plan. Replace `RESOLVED_RUN`
+with the actual path to its `resolved.yaml`. The result remains in the
+experiment run directory; `search-benchmarks` queries results by benchmark ID.
+
 Use `viper --json status --run-id RUN_ID --root .` to find a run's latest journal.
 For a returned publication path, use `viper --json publication-status PATH --root .`.
 After a failed upload, `viper --json retry-publication PATH --root .` requests

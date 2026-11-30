@@ -127,19 +127,43 @@ logical artifact addresses under the same workspace root:
 <workspace>/
 ├── src/<package>/                 # workspace-owned stage code
 ├── tests/                         # workspace-owned tests
-├── benchmarks/                    # benchmark declarations
+├── benchmarks/<benchmark_id>/
+│   └── spec.yaml                  # shared evaluation contract
 ├── experiments/<experiment_id>/
+│   ├── spec.yaml                  # experiment definition
+│   ├── JOURNAL.md                 # optional researcher-authored journal
+│   ├── variants/<variant_id>/
+│   │   └── spec.yaml
 │   └── runs/<variant_id>/<run_id>/
+│       ├── spec.yaml
 │       ├── resolved.yaml
+│       ├── benchmark.result.yaml  # when confirmation completes
 │       ├── stages/<stage_id>/
+│       │   └── spec.yaml
 │       ├── artifacts/<stage_id>/<output_name>/<relative_path>  # logical address
 │       └── attempts/<attempt_id>/
+│           ├── resolved.yaml
+│           └── measurements/
 └── .viper/
     ├── store/                     # immutable inventories and shared payloads
     ├── workspaces/<run_id>/attempt-<n>/stages/<stage>/<output>/  # physical outputs
     ├── pointers/                  # retained artifact pointers
     └── catalog.sqlite3
 ```
+
+A benchmark specifies the test inputs, splits, metrics, and acceptance
+criteria shared across candidate experiments. It owns a single specification
+at `benchmarks/<benchmark_id>/spec.yaml`. The experiment owns each candidate's
+execution and confirmation evidence. The frozen run plan selects the benchmark
+by ID; the independent confirmation writes one authoritative
+`benchmark.result.yaml` beside the candidate's `resolved.yaml`.
+The catalog indexes verified results by benchmark ID, experiment, and variant.
+Use the catalog to compare candidates under the same evaluation contract.
+
+Author experiments and benchmarks in Python. VIPER writes the specification
+files at these canonical paths when it freezes a plan. Create `JOURNAL.md`
+yourself to retain scientific notes. Physical artifact copies are managed by
+VIPER's storage resolver.
 
 The artifact address in a snapshot reference is logical. Use Viper resolution for
 an actual path; native original outputs live under the attempt-owned directory above,

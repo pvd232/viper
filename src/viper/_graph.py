@@ -14,6 +14,11 @@ from ._git_proof import proof_member_path
 from ._offload import current_session
 from ._schema import ArtifactName, ProtocolModel
 from ._source import RunFetcher
+from ._verification.paths import (
+    benchmark_spec_path,
+    experiment_spec_path,
+    variant_spec_path,
+)
 from .artifact_values import (
     ArtifactPointer,
     ResolvedArtifact,
@@ -297,12 +302,12 @@ class RunGraphReader:
         """Register every typed document selected by one frozen run plan."""
         self.discover_plan_document(
             snapshot,
-            f"experiments/{run.experiment_id}/spec.yaml",
+            experiment_spec_path(run.experiment_id),
             ExperimentSpec.model_validate,
         )
         self.discover_plan_document(
             snapshot,
-            f"experiments/{run.experiment_id}/variants/{run.variant_id}.spec.yaml",
+            variant_spec_path(run.experiment_id, run.variant_id),
             VariantSpec.model_validate,
         )
         for stage in run.stages:
@@ -318,7 +323,7 @@ class RunGraphReader:
         if run.benchmark_id is not None:
             self.discover_plan_document(
                 snapshot,
-                f"benchmarks/{run.benchmark_id}.spec.yaml",
+                benchmark_spec_path(run.benchmark_id),
                 BenchmarkSpec.model_validate,
             )
 
