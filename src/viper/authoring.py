@@ -28,6 +28,7 @@ from pydantic import (
 )
 
 from . import keys
+from ._artifact_selection import artifact_producer, saved_artifact_selection
 from ._graph import enroll_run
 from ._offload import current_session
 from ._schema import RelPath, RNGSeed
@@ -172,6 +173,7 @@ from .storage import (
     publish_resolved_files,
     workflow,
 )
+from .verification import select_artifact_in_run
 from .workspace import checked_plan_reference, checked_plan_stages
 
 HTTP_URL_ADAPTER = TypeAdapter(HttpUrl)
@@ -1074,7 +1076,10 @@ def _freeze_input(
         raise ValueError("storage_graph_unreachable")
     if current_session() is not None:
         enroll_run(
-            root, draft.run, trusted_source_repositories=trusted_source_repositories
+            root,
+            draft.run,
+            benchmark_result=draft.benchmark_result,
+            trusted_source_repositories=trusted_source_repositories,
         )
     elif isinstance(draft.run.stored_at, LocalFileRef):
         try:
@@ -1311,11 +1316,6 @@ def run_artifact(
     Omit the names to select the run's terminal artifact. Use both names for
     another output. The producer supplies the data role and default input path.
     """
-    # The artifact accessor imports the execution package, which imports authoring.
-    from .artifacts import saved_artifact_selection  # noqa: PLC0415
-    from .execution._materialization import artifact_producer  # noqa: PLC0415
-    from .verification import select_artifact_in_run  # noqa: PLC0415
-
     with saved_artifact_selection(run, stage_id, artifact_name, repository_root) as (
         root,
         reference,

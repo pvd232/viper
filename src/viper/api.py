@@ -28,6 +28,7 @@ from pydantic import (
 
 from ._offload import PublicationError, PublicationRetryError
 from ._source import RunFetcher, run_git
+from ._terminal import read_local_benchmark_terminal, read_local_run_terminal
 from .artifact_values import (
     ArtifactPointer,
 )
@@ -56,7 +57,6 @@ from .execution import stage as execute_stage_run
 from .execution._batch import run_many as execute_many
 from .execution._benchmark import benchmark as execute_benchmark_run
 from .execution._export import export_run as execute_run_export
-from .execution._restore import read_local_benchmark_terminal, read_local_run_terminal
 from .execution._restore import restore as restore_run_artifacts
 from .execution._run import run as execute_run
 from .execution._stage import StageExecutionError

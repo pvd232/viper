@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from .._offload import current_session
+from .._terminal import terminal_reference_path
 from ..journal import DurableJournal
 from ..references import (
     GcsFileRef,
@@ -24,11 +25,6 @@ from ..serialization import (
 from ..stages import StageInvocationReceipt
 from ..storage import StorageDestination, publish_resolved_files
 from .errors import RunError
-
-
-def terminal_reference_path(path: Path) -> Path:
-    """Select the sidecar of a canonical run or benchmark result."""
-    return path.with_suffix(".ref.yaml")
 
 
 def persist_terminal_reference(

@@ -61,7 +61,7 @@ from .serialization import (
 )
 from .stages import StageApplication, StageResult
 from .storage import ArtifactStore, snapshot_file
-from .verification import verify_pointer_producer
+from .verification import select_artifact_in_run, verify_pointer_producer
 from .workspace import workspace_policy
 
 _DocumentDecoder = Callable[[object], BaseModel]
@@ -399,6 +399,7 @@ def enroll_run(
     reference: RunResultRef,
     *,
     trusted_source_repositories: frozenset[str] = frozenset(),
+    benchmark_result: ResolvedBenchmarkResultRef | None = None,
 ) -> tuple[StageResultSnapshotRef, ...]:
     """Verify a saved producer and enroll its unchanged dependency graph."""
     session = current_session()
@@ -406,7 +407,7 @@ def enroll_run(
         raise ValueError("run enrollment requires a workflow")
     source = read_source(root)
     policy = workspace_policy(source, trusted_source_repositories)
-    key = (reference, policy)
+    key = (reference, benchmark_result, policy)
     previous = session.enrolled_runs.get(key)
     if previous is not None:
         return previous
@@ -414,14 +415,25 @@ def enroll_run(
     fetcher = RunFetcher(root, store, str(source.repository))
     terminal = RunResult.model_validate(parse_yaml_bytes(fetcher.read(reference)))
     plan = RunPlan.model_validate(parse_yaml_bytes(fetcher.read(terminal.spec)))
-    verify_pointer_producer(
-        ArtifactPointer(run=reference, artifact=plan.estimator),
+    pointer = ArtifactPointer(
+        run=reference, artifact=plan.estimator, benchmark_result=benchmark_result
+    )
+    producer = verify_pointer_producer(
+        pointer,
         policy=policy,
         fetcher=fetcher,
     )
+    if benchmark_result is not None:
+        select_artifact_in_run(
+            pointer, verified_run=producer, policy=policy, fetcher=fetcher
+        )
     reader = RunGraphReader(fetcher=fetcher)
     ordered = reader.discover_inventory(
-        PromotionInventory(roots=(reference,), required_files={})
+        PromotionInventory(
+            roots=(reference,),
+            supporting_roots=() if benchmark_result is None else (benchmark_result,),
+            required_files={},
+        )
     )
     admitted: list[StageResultSnapshotRef] = []
     for snapshot in ordered:
@@ -480,6 +492,8 @@ def enroll_run(
     session.enrolled_runs[key] = sources
     if reference.stored_at.path == f"{run_root(plan)}/resolved.yaml":
         session.record_terminal(reference)
+    if benchmark_result is not None:
+        session.record_terminal(benchmark_result)
     return sources
 
 
@@ -497,7 +511,6 @@ def enroll_plan_inputs(
     if repository != str(run.source.repository):
         raise ValueError("Git origin differs from RunPlan.source.repository")
     fetcher = RunFetcher(root, ArtifactStore(root), repository)
-    enrolled: set[RunResultRef] = set()
     for stage in run.stages:
         spec = stages[stage.stage_id]
         for input_ref in getattr(spec, "inputs", {}).values():
@@ -510,10 +523,9 @@ def enroll_plan_inputs(
                 else fetcher(pointer_ref)
             )
             pointer = ArtifactPointer.model_validate(parse_yaml_bytes(raw))
-            if pointer.run not in enrolled:
-                enroll_run(
-                    root,
-                    pointer.run,
-                    trusted_source_repositories=trusted_source_repositories,
-                )
-                enrolled.add(pointer.run)
+            enroll_run(
+                root,
+                pointer.run,
+                benchmark_result=pointer.benchmark_result,
+                trusted_source_repositories=trusted_source_repositories,
+            )

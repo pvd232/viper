@@ -24,6 +24,7 @@ from viper._cloud import (
 )
 from viper._schema import SHA256, RelPath
 from viper._source import RunFetcher, run_git
+from viper._terminal import read_local_benchmark_terminal
 from viper._verification.storage import (
     read_resolved_file,
     read_snapshot_file,
@@ -38,7 +39,6 @@ from viper.execution._restore import (
     _plan_files,
     _PlannedFile,
     _restore_files,
-    read_local_benchmark_terminal,
 )
 from viper.execution.errors import RestoreError, RunError
 from viper.gcs import GcsProgressEvent

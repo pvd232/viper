@@ -14,6 +14,7 @@ from typing import Literal
 from .._graph import enroll_plan_inputs, register_stage_artifacts
 from .._offload import PublicationSession
 from .._source import RunFetcher, resolve_git_file
+from .._terminal import read_local_run_terminal
 from .._verification.paths import experiment_spec_path, stage_invocation_path
 from .._verification.paths import run_root as canonical_run_root
 from ..artifact_values import artifact_members
@@ -118,7 +119,6 @@ from ._resolution import (
     resolve_runner_env,
     resolve_stage,
 )
-from ._restore import read_local_run_terminal
 from ._reuse import reuse_stage
 from ._stage import (
     StageExecutionError,

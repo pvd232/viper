@@ -202,7 +202,8 @@ Here `data_run` is the result of an earlier `execution.run()`. VIPER selects
 the exact saved artifact and derives its data role and logical input path.
 Omit both names to select the run's terminal artifact. An optional `path`
 declares a different logical input location beneath `inputs/`. Freezing saves
-the immutable pointer internally. The consumer receives a file value or an
+the immutable pointer internally. Publication includes any required benchmark
+confirmation and its evidence. The consumer receives a file value or an
 exact-member bundle mapping through `context.inputs`.
 
 The resolver reuses verified resident bytes or retrieves the required payload.

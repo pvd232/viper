@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+from .._terminal import RestoreError as TerminalRestoreError
 from ..ids import RunId
 from .results import ConfirmationRunResult, RunExecutionResult
 
@@ -60,8 +61,7 @@ class RunExportError(RuntimeError):
     """Report invalid, incomplete, or unsafe run-bundle operations."""
 
 
-class RestoreError(RuntimeError):
-    """Report an invalid restore reference, selection, or destination."""
+RestoreError = TerminalRestoreError
 
 
 __all__ = [

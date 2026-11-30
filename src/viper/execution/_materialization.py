@@ -14,11 +14,11 @@ from functools import partial
 from pathlib import Path
 from typing import BinaryIO
 
+from .._artifact_selection import artifact_producer
 from .._offload import current_session
 from .._schema import RelPath
 from .._source import RunFetcher
-from .._verification.paths import run_root
-from .._verification.storage import RecordResolver, snapshot_artifact_files
+from .._verification.storage import snapshot_artifact_files
 from ..artifact_values import (
     ArtifactObject,
     ArtifactPointer,
@@ -63,7 +63,7 @@ from ..references import (
     resolve_snapshot_file_ref,
     snapshot_for,
 )
-from ..repository import RootError, read_source, resolve_root
+from ..repository import resolve_root
 from ..reuse import (
     ReuseInputIdentity,
     artifact_input_identity,
@@ -78,7 +78,6 @@ from ..stages import (
 )
 from ..storage import ArtifactStore, snapshot_file, workflow
 from ..verification import (
-    VerificationSession,
     bind_producer,
     select_artifact_in_run,
     verify_artifact_in_run,
@@ -93,7 +92,6 @@ from ..workspace import (
     stored_input_path,
 )
 from ._downloads import publish_download_body
-from ._restore import resolve_benchmark_reference
 from .errors import RunError
 
 
@@ -514,48 +512,6 @@ def capture_external_input(
         ),
         target,
     )
-
-
-def artifact_producer(
-    root: Path,
-    reference: RunResultRef,
-    selection: StageArtifactRef | None,
-    benchmark_result: ResolvedBenchmarkResultRef | None,
-    trusted_source_repositories: frozenset[str],
-) -> tuple[RunFetcher, VerificationPolicy, ArtifactPointer, VerifiedProducerRun]:
-    """Verify the shared producer records and preserve the caller's source trust."""
-    try:
-        repository = str(read_source(root).repository)
-    except RootError:
-        repository = ""
-    fetcher = RunFetcher(root, ArtifactStore(root), repository)
-    policy = VerificationPolicy(
-        trusted_source_repositories=(
-            frozenset({repository}) if repository else frozenset()
-        )
-        | trusted_source_repositories
-    )
-    producer = VerificationSession(policy, RecordResolver(fetcher)).verify_producer(
-        reference
-    )
-    run = producer.plan.run
-    selected = run.estimator if selection is None else selection
-    if (
-        benchmark_result is None
-        and run.benchmark_id is not None
-        and selected == run.estimator
-    ):
-        path = root / run_root(run) / "benchmark.result.yaml"
-        if path.exists() or path.is_symlink():
-            benchmark_result = resolve_benchmark_reference(root, path, fetcher=fetcher)
-        else:
-            benchmark_result = fetcher.store.discover_terminal(
-                path.relative_to(root).as_posix(), ResolvedBenchmarkResultRef
-            )
-    pointer = ArtifactPointer(
-        run=reference, artifact=selected, benchmark_result=benchmark_result
-    )
-    return fetcher, policy, pointer, producer
 
 
 def _artifact_members(

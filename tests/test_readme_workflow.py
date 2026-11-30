@@ -20,6 +20,9 @@ from tests._documentation import ROOT, python_blocks
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper import _subprocess as subprocess
 from viper import api, execution
+from viper._cloud import GcsRepository
+from viper._offload import load_operation
+from viper._source import RunFetcher
 from viper._workers.objects import LiveOutputObjects
 from viper.artifact_values import ArtifactPointer, FileObject, StageArtifactRef
 from viper.authoring import (
@@ -29,22 +32,40 @@ from viper.authoring import (
     input,
     run_artifact,
 )
+from viper.benchmark import BenchmarkResult
 from viper.catalog import ArtifactQuery, catalog
-from viper.cloud import ViperCloud
+from viper.cloud import PublicationTarget, ViperCloud
+from viper.evidence import VerificationPolicy
 from viper.execution._offload_worker import drain_once
 from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import RunExecutionResult
 from viper.inputs import StoredInputRef
 from viper.journals import JournalSettings
 from viper.metrics import MeasurementSink, MetricContext, MetricHandle
-from viper.references import LocalFileRef, ResolvedArtifactPointerRef, RunResultRef
+from viper.references import (
+    LocalFileRef,
+    ResolvedArtifactPointerRef,
+    RunResultRef,
+    snapshot_for,
+)
 from viper.repository import RootError, read_source
 from viper.resume import load_resume_state
 from viper.roles import DataRole
 from viper.runs import RunAttempt, RunPlan, RunResult
-from viper.serialization import load_stage_document, parse_yaml_bytes
+from viper.serialization import (
+    document_digest,
+    load_stage_document,
+    parse_yaml_bytes,
+    serialize_document,
+)
 from viper.stages import ComputationApplication, StageContext
-from viper.storage import ArtifactStore, workflow
+from viper.storage import (
+    ArtifactStore,
+    ViperCloudDestination,
+    publication_status,
+    workflow,
+)
+from viper.verification import verify_run_result
 
 pytest_plugins = ("tests.test_http_retrieval",)
 
@@ -165,6 +186,7 @@ def _independent_stage(
 )
 def test_extended_examples_execute_complete_workflows(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     example: str,
     local_http_server: tuple[str, int, list[tuple[str, str | None]]],
 ) -> None:
@@ -236,7 +258,27 @@ def test_extended_examples_execute_complete_workflows(
             timeout=timeout_seconds,
         )
         assert repeated.returncode == 0, repeated.stdout + repeated.stderr
-    with workflow(root):
+    # Exercise a local benchmarked producer consumed by a cloud-bound evaluation.
+    targets = None
+    provider = None
+    independent = None
+    proof_ref = None
+    proof = None
+    if example == "evaluation.py":
+        provider = InMemoryViperCloudProvider(root)
+        cloud = install_in_memory_cloud(monkeypatch, root, provider)
+        target = PublicationTarget(
+            repository=GcsRepository(bucket=provider.bucket, prefix=provider.prefix),
+            destination=ViperCloudDestination(owner="owner", workspace="models"),
+        )
+        targets = (target,)
+        monkeypatch.setattr(
+            ViperCloud, "for_target", classmethod(lambda cls, root, target: cloud)
+        )
+        monkeypatch.setattr(
+            "viper._offload.start_publication_worker", lambda *args: None
+        )
+    with workflow(root, targets=targets) as publication:
         if example == "jax_training.py":
             assert "status: succeeded" in completed.stdout
             assert "next key match after checkpoint resume" in completed.stdout
@@ -301,7 +343,8 @@ def test_extended_examples_execute_complete_workflows(
             assert [pair[0] for pair in pairs] == pytest.approx([8.0, 12.0], abs=0.001)
             candidate = predictions[0]
             model = run_artifact(candidate)
-            assert model.benchmark_result is not None
+            proof_ref = model.benchmark_result
+            assert proof_ref is not None
             independent = _independent_stage(
                 root, candidate, "eval", inputs=(input("model", source=model),)
             )
@@ -312,8 +355,12 @@ def test_extended_examples_execute_complete_workflows(
                 == pairs
             )
             assert not independent.path.with_name("benchmark.result.yaml").exists()
-            with pytest.raises(BenchmarkExecutionError, match="benchmark"):
-                execution.benchmark(independent.path)
+            proof = BenchmarkResult.model_validate(
+                parse_yaml_bytes(ArtifactStore(root).read(proof_ref))
+            )
+            jobs = load_operation(publication.operation_path).jobs
+            for reference in (proof_ref, proof.confirmation):
+                assert document_digest(snapshot_for(reference.stored_at)) in jobs
         elif example == "recovery.py":
             assert "successful attempt: 2" in completed.stdout
             assert "verified matching run: succeeded" in completed.stdout
@@ -460,6 +507,39 @@ def test_extended_examples_execute_complete_workflows(
                 if index == 1:
                     assert "restored" in observed.stdout
                     assert model.read_bytes() == expected_model
+
+    if example == "evaluation.py":
+        assert targets is not None and independent is not None and provider is not None
+        assert proof_ref is not None and proof is not None
+        drain_once(root)
+        status = publication_status(publication.operation_path)
+        assert status.status == "complete", status
+        with pytest.raises(BenchmarkExecutionError, match="benchmark"):
+            execution.benchmark(independent.path)
+        fresh = tmp_path / "fresh"
+        fresh.mkdir()
+        shutil.copytree(root / ".git", fresh / ".git")
+        (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+        root.rename(tmp_path / "offline")
+        cloud = install_in_memory_cloud(monkeypatch, fresh, provider)
+        store = ArtifactStore(fresh, targets=targets, allow_foreign_local=False)
+        relative = independent.reference.stored_at.path
+        with RunFetcher(fresh, store, str(read_source(fresh).repository)) as fetcher:
+            recovered = store.discover_terminal(relative, RunResultRef)
+            assert recovered == independent.reference
+            assert recovered is not None
+            result = RunResult.model_validate(parse_yaml_bytes(store.read(recovered)))
+            verified = verify_run_result(
+                result,
+                policy=VerificationPolicy(
+                    trusted_source_repositories=frozenset(
+                        {str(read_source(fresh).repository)}
+                    )
+                ),
+                fetcher=fetcher,
+            )
+            assert tuple(verified.resolved_stages) == ("eval",)
+            assert store.read(proof_ref) == serialize_document(proof)
 
 
 def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(

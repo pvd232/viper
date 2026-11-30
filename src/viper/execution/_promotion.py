@@ -20,6 +20,7 @@ from .._discovery import register_discovery
 from .._git_proof import proof_member_path
 from .._graph import PromotionInventory, RunGraphReader, SourceSnapshot
 from .._source import RunFetcher
+from .._terminal import resolve_run_reference
 from ..benchmark import BenchmarkResult
 from ..cloud import PublicationTarget, ViperCloud
 from ..evidence import VerificationPolicy
@@ -52,7 +53,6 @@ from ..storage import (
 )
 from ..verification import verify_benchmark_result, verify_run_result
 from ._promotion_journal import PublicationJournal, publish_captured_snapshot
-from ._restore import resolve_run_reference
 from .errors import RunPromotionError
 
 

@@ -11,6 +11,11 @@ from pathlib import Path
 from .._graph import enroll_run
 from .._offload import PublicationSession
 from .._source import RunFetcher, run_git
+from .._terminal import (
+    read_local_run_terminal,
+    resolve_benchmark_reference,
+    terminal_reference_path,
+)
 from .._verification.attempt import verify_attempt_stages
 from .._verification.metrics import benchmark_status
 from .._verification.paths import benchmark_spec_path, run_root
@@ -42,8 +47,7 @@ from ..verification import (
     verify_benchmark_evidence,
 )
 from ..workspace import RunWorkspaceLock, attempt_directories
-from ._publication import persist_terminal_reference, terminal_reference_path
-from ._restore import read_local_run_terminal, resolve_benchmark_reference
+from ._publication import persist_terminal_reference
 from ._run import execute_benchmark_confirmation
 from .errors import BenchmarkExecutionError
 from .results import BenchmarkExecutionResult
@@ -60,7 +64,9 @@ def benchmark(
     """Execute, assemble, verify, and publish one benchmark confirmation."""
     root = repository_root.resolve()
     with workflow(root, session=_session) as publication, ExitStack() as ownership:
-        _, candidate_path = resolve_execution_path(resolved_run_path, root)
+        _, candidate_path = resolve_execution_path(
+            resolved_run_path, root, operation="write"
+        )
         candidate_raw = candidate_path.read_bytes()
         candidate = RunResult.model_validate(parse_yaml_bytes(candidate_raw))
         run_spec_path = candidate_path.with_name("spec.yaml")

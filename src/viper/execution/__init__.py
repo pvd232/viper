@@ -13,6 +13,7 @@ import viper._subprocess as subprocess
 
 from .._graph import enroll_run
 from .._schema import SHA256
+from .._terminal import resolve_run_reference
 from ..authoring import RunPlanDraft, freeze_run_plan, freeze_stage_plan
 from ..cloud import ViperCloud
 from ..references import (
@@ -35,7 +36,7 @@ from ._benchmark import benchmark as _benchmark
 from ._export import export_run as _export_run
 from ._export import verify_run_bundle as _verify_run_bundle
 from ._promotion import promote_run_to_cloud as _promote_run_to_cloud
-from ._restore import resolve_run_reference, restore
+from ._restore import restore
 from ._run import retry as _retry
 from ._run import run as _run
 from .errors import RunPromotionError
@@ -352,7 +353,9 @@ def benchmark(
     verify its canonical specification. Discover the workspace from the saved
     run path unless a root is supplied.
     """
-    root, path = resolve_execution_path(resolved_run_path, repository_root)
+    root, path = resolve_execution_path(
+        resolved_run_path, repository_root, operation="write"
+    )
     return _benchmark(
         root,
         path,

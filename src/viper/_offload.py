@@ -312,7 +312,8 @@ class PublicationSession:
         self._terminals: dict[RelPath, RunResultRef | ResolvedBenchmarkResultRef] = {}
         self._locations: dict[str, Location] = {}
         self.enrolled_runs: dict[
-            tuple[RunResultRef, VerificationPolicy], tuple[StageResultSnapshotRef, ...]
+            tuple[RunResultRef, ResolvedBenchmarkResultRef | None, VerificationPolicy],
+            tuple[StageResultSnapshotRef, ...],
         ] = {}
         try:
             write_synchronized(
