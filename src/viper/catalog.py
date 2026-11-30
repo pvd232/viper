@@ -19,17 +19,22 @@ from typing import Generic, Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
+from ._discovery import terminal_records
 from ._schema import (
     SHA256,
     ArtifactName,
     BenchmarkId,
     GitCommit,
 )
-from ._verification.storage import read_resolved_file
+from ._source import RunFetcher
+from ._verification.paths import run_root
+from ._verification.storage import RecordResolver, read_resolved_file
 from .artifact_values import artifact_members
-from .benchmark import BenchmarkMetricResult
+from .benchmark import BenchmarkMetricResult, BenchmarkResult
 from .evidence import (
     StorageFetcher,
+    VerificationError,
+    VerificationPolicy,
     VerifiedBenchmarkResult,
     VerifiedRunResult,
     catalog_reuse_candidates,
@@ -76,13 +81,14 @@ from .references import (
     StageResultSnapshotRef,
     byte_identity_mismatch,
 )
-from .repository import resolve_path
+from .repository import RootError, read_source, resolve_path
 from .reuse import StageReuseCandidate, StageReuseKey, stage_reuse_key_sha256
 from .roles import DataRole
 from .runs import RunAttempt
 from .serialization import document_digest, parse_yaml_bytes, serialize_document
 from .stages import ComputationApplication, DownloadApplication
-from .storage import local_artifact_store
+from .storage import ArtifactStore, local_artifact_store
+from .verification import VerificationSession
 
 CatalogRunStatus = Literal["succeeded", "failed", "cancelled"]
 
@@ -274,7 +280,7 @@ class BenchmarkPage(CatalogPage[CatalogBenchmark]):
 
 
 class CatalogRefreshResult(BaseModel):
-    """Describe one complete atomic catalog replacement."""
+    """Report the sources accepted or rejected by a catalog update."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -965,6 +971,85 @@ class Catalog:
                 knowledge=knowledge,
                 knowledge_fetcher=knowledge_fetcher,
             )
+
+    def sync(
+        self, *, trusted_source_repositories: frozenset[str] = frozenset()
+    ) -> CatalogRefreshResult:
+        """Verify and index new cloud results, retaining existing catalog rows."""
+        try:
+            repository = str(read_source(self.root).repository)
+        except RootError:
+            repository = ""
+        trusted = trusted_source_repositories | (
+            frozenset({repository}) if repository else frozenset()
+        )
+        store = ArtifactStore(self.root)
+        clients = store.discovery_clients()
+        if not clients:
+            raise ValueError("catalog sync requires a cloud workspace")
+        known: set[str] = set()
+        if self.path.is_file():
+            with closing(connect_catalog_reader(self.path)) as connection:
+                known = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT source_key FROM sources WHERE accepted = 1"
+                    )
+                }
+        accepted = 0
+        with RunFetcher(self.root, store, repository) as fetcher:
+            records = RecordResolver(fetcher)
+            session = VerificationSession(
+                VerificationPolicy(trusted_source_repositories=trusted), records
+            )
+            for reference in terminal_records(clients):
+                key = _reference_key(reference)
+                if key in known:
+                    continue
+                if isinstance(reference, RunResultRef):
+                    verified = session.verify_run_reference(reference)
+                    if (
+                        reference.stored_at.path
+                        != f"{run_root(verified.plan.run)}/resolved.yaml"
+                    ):
+                        raise VerificationError("run result path differs from its plan")
+                    self.register_run(
+                        CatalogRunSource.from_verified(reference, verified)
+                    )
+                else:
+                    result = records.resolve(
+                        reference,
+                        BenchmarkResult.model_validate,
+                        "benchmark result is invalid",
+                    )
+                    benchmark = session.verify_benchmark(result)
+                    relative = run_root(benchmark.run.plan.run)
+                    if (
+                        reference.stored_at.path != f"{relative}/benchmark.result.yaml"
+                        or result.run.stored_at.path != f"{relative}/resolved.yaml"
+                    ):
+                        raise VerificationError(
+                            "benchmark result path differs from its plan"
+                        )
+                    self.register_benchmark(
+                        CatalogBenchmarkSource(reference, benchmark)
+                    )
+                    candidate_key = _reference_key(result.run)
+                    if candidate_key not in known:
+                        accepted += 1
+                        known.add(candidate_key)
+                known.add(key)
+                accepted += 1
+        if not self.path.exists():
+            with _registration(self.path):
+                pass
+        head = self.resource_head()
+        return CatalogRefreshResult(
+            database=self.path,
+            sha256=str(head["sha256"]),
+            accepted=accepted,
+            rejected=0,
+        )
 
     def register_run(self, source: CatalogRunSource) -> None:
         """Atomically index one verified run while retaining all other records.

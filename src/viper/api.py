@@ -191,6 +191,7 @@ OperationName = Literal[
     "get_capabilities",
     "init_workspace",
     "catalog_refresh",
+    "catalog_sync",
     "search_runs",
     "search_artifacts",
     "search_measurements",
@@ -767,6 +768,20 @@ class CatalogRefreshSuccess(SuccessModel):
     """Return the accepted and rejected source counts for one rebuild."""
 
     operation: Literal["catalog_refresh"] = "catalog_refresh"  # pyright: ignore[reportIncompatibleVariableOverride]
+    result: CatalogRefreshResult
+
+
+class CatalogSyncRequest(APIModel):
+    """Discover results in the configured cloud workspace."""
+
+    root: Path
+    trusted_source_repositories: frozenset[str] = frozenset()
+
+
+class CatalogSyncSuccess(SuccessModel):
+    """Return the number of newly indexed results."""
+
+    operation: Literal["catalog_sync"] = "catalog_sync"
     result: CatalogRefreshResult
 
 
@@ -1855,6 +1870,28 @@ def catalog_refresh(
     return CatalogRefreshSuccess(result=result)
 
 
+def catalog_sync(request: CatalogSyncRequest) -> CatalogSyncSuccess:
+    """Verify new cloud results and add them to the local catalog."""
+    try:
+        root = resolve_root(request.root, require_git=False)
+        result = catalog(root=root).sync(
+            trusted_source_repositories=request.trusted_source_repositories
+        )
+    except VerificationError as error:
+        raise _application_error(
+            operation="catalog_sync",
+            code="verification_failed",
+            message="catalog source verification failed",
+        ) from error
+    except (OSError, ValueError, RuntimeError, sqlite3.Error, yaml.YAMLError) as error:
+        raise _application_error(
+            operation="catalog_sync",
+            code="invalid_document",
+            message="catalog sync failed",
+        ) from error
+    return CatalogSyncSuccess(result=result)
+
+
 def search_runs(request: SearchRunsRequest) -> SearchRunsSuccess:
     """Find indexed runs by exact experiment, variant and status.
 
@@ -2108,6 +2145,7 @@ _OPERATION_REGISTRY: dict[OperationName, tuple[Handler, OperationEffect]] = {
     "get_capabilities": (get_capabilities, "observe"),
     "init_workspace": (init_workspace, "excluded"),
     "catalog_refresh": (catalog_refresh, "execute"),
+    "catalog_sync": (catalog_sync, "execute"),
     "search_runs": (search_runs, "observe"),
     "search_artifacts": (search_artifacts, "observe"),
     "search_measurements": (search_measurements, "observe"),
@@ -2439,6 +2477,8 @@ __all__ = [
     "CapabilitiesSuccess",
     "CatalogRefreshRequest",
     "CatalogRefreshSuccess",
+    "CatalogSyncRequest",
+    "CatalogSyncSuccess",
     "CompareRunsRequest",
     "CompareRunsSuccess",
     "ExecuteStageRequest",
@@ -2509,6 +2549,7 @@ __all__ = [
     "ViperError",
     "ViperFailure",
     "catalog_refresh",
+    "catalog_sync",
     "compare_runs",
     "dispatch",
     "env_doctor",

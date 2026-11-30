@@ -192,16 +192,7 @@ def register_discovery(
 
     for reference in terminal_refs:
         path = reference.stored_at.path
-        filename = (
-            "resolved.yaml"
-            if isinstance(reference, RunResultRef)
-            else "benchmark.result.yaml"
-        )
-        if re.fullmatch(
-            rf"experiments/[a-z][a-z0-9_]*/runs/[a-z][a-z0-9_]*/"
-            rf"[0-9A-HJKMNP-TV-Z]{{26}}/{re.escape(filename)}",
-            path,
-        ):
+        if terminal_type(path) is type(reference):
             _write(
                 cloud,
                 destination,
@@ -211,7 +202,41 @@ def register_discovery(
             )
 
 
+def terminal_type(
+    path: RelPath,
+) -> type[RunResultRef] | type[ResolvedBenchmarkResultRef] | None:
+    """Return the reference type for a canonical terminal path."""
+    match = re.fullmatch(
+        r"experiments/[a-z][a-z0-9_]*/runs/[a-z][a-z0-9_]*/"
+        r"[0-9A-HJKMNP-TV-Z]{26}/(resolved\.yaml|benchmark\.result\.yaml)",
+        path,
+    )
+    if match is None:
+        return None
+    return RunResultRef if match[1] == "resolved.yaml" else ResolvedBenchmarkResultRef
+
+
 _Record = TypeVar("_Record", bound=ProtocolModel)
+
+
+def _read_record(
+    target: PublicationTarget,
+    cloud: ViperCloud,
+    directory: RelPath,
+    path: RelPath,
+    model: type[_Record],
+) -> _Record:
+    """Check the record's canonical bytes and content-derived address."""
+    raw = cloud.provider.read_discovery(target.destination, path)
+    if raw is None:
+        raise ViperCloudError("listed discovery record disappeared")
+    record = model.model_validate_json(raw)
+    if (
+        path != f"{directory}/{document_digest(record)}.json"
+        or raw != canonical_json_bytes(record)
+    ):
+        raise ViperCloudError("discovery record differs from its address")
+    return record
 
 
 def read_records(
@@ -219,20 +244,32 @@ def read_records(
     directory: RelPath,
     model: type[_Record],
 ) -> Iterator[_Record]:
-    """Read exact content-addressed records in the selected workspace namespaces."""
+    """Read unique records in one discovery directory."""
     directory = validate_repo_rel_path(directory)
     seen: set[_Record] = set()
     for target, cloud in clients:
         for path in cloud.provider.iter_discovery(target.destination, directory):
-            raw = cloud.provider.read_discovery(target.destination, path)
-            if raw is None:
-                raise ViperCloudError("listed discovery record disappeared")
-            record = model.model_validate_json(raw)
-            if (
-                path != f"{directory}/{document_digest(record)}.json"
-                or raw != canonical_json_bytes(record)
-            ):
-                raise ViperCloudError("discovery record differs from its address")
+            record = _read_record(target, cloud, directory, path, model)
+            if record not in seen:
+                seen.add(record)
+                yield record
+
+
+def terminal_records(
+    clients: Iterable[tuple[PublicationTarget, ViperCloud]],
+) -> Iterator[RunResultRef | ResolvedBenchmarkResultRef]:
+    """Enumerate every original result occurrence in the path index."""
+    seen: set[RunResultRef | ResolvedBenchmarkResultRef] = set()
+    for target, cloud in clients:
+        for path in cloud.provider.iter_discovery(target.destination, "paths"):
+            directory = path.rsplit("/", 1)[0]
+            relative = directory.removeprefix("paths/")
+            model = terminal_type(relative)
+            if model is None:
+                raise ViperCloudError("discovery terminal path is invalid")
+            record = _read_record(target, cloud, directory, path, model)
+            if record.stored_at.path != relative:
+                raise ViperCloudError("discovery terminal has another logical path")
             if record not in seen:
                 seen.add(record)
                 yield record

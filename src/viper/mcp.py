@@ -19,6 +19,7 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, TypeAdapter
 
+from ._cloud import ViperCloudError
 from ._local_scope import scoped_local_resolution
 from ._storage_registry import StorageRegistry, StorageRegistryError
 from .api import (
@@ -39,6 +40,7 @@ from .api import (
 from .catalog import catalog
 from .references import LocalFileRef, LocalStageResultSnapshotRef, snapshot_for
 from .repository import RootError, resolve_path, resolve_root
+from .storage import ArtifactStore
 
 AccessMode = Literal["read", "execute"]
 
@@ -47,8 +49,9 @@ _INSTRUCTIONS = """VIPER inspects and executes reproducible ML experiments.
 Use tools/list to discover permitted operations, get_capabilities for schema
 names, and get_schema for definitions. Read viper://guide for task guidance.
 Requests use the startup workspace; omit root fields. Use symlink-free request
-paths and retain original local-reference coordinates. Imported references
-require their inventory in the startup workspace registry.
+paths and preserve original reference coordinates. Verification and execution
+can discover missing inventories in the configured cloud workspace.
+Catalog queries read the local index.
 Source approval belongs to the user. Verification can load approved artifact
 loaders and retrieve files,
 including in read mode. Loaded code retains the server process's permissions.
@@ -56,7 +59,8 @@ including in read mode. Loaded code retains the server process's permissions.
 Find indexed runs with search_runs, then query search_measurements by run_ids
 and search_artifacts by experiment, stage or output. Results are paginated;
 retain filters and cursor. Restart pagination when the catalog changes. For
-an absent catalog, obtain saved run paths and approval for catalog_refresh.
+an absent catalog, use catalog_sync for cloud results or obtain saved run
+paths and approval for catalog_refresh.
 
 Before executing a committed plan, obtain source and execution approval and
 inspect preflight.ready and its checks. Run and retry wait for terminal
@@ -224,8 +228,8 @@ def _workspace_path(root: Path, path: Path) -> Path:
     return resolve_path(root, relative.as_posix(), operation="write")
 
 
-def _check_references(root: Path, value: object) -> None:
-    """Require local addresses or registered original snapshot coordinates."""
+def _check_references(root: Path, value: object, *, discover: bool) -> None:
+    """Check original references within the startup workspace's storage scope."""
     if isinstance(value, (LocalFileRef, LocalStageResultSnapshotRef)):
         if value.workspace == root:
             _workspace_path(root, root / value.store)
@@ -233,7 +237,9 @@ def _check_references(root: Path, value: object) -> None:
         source = snapshot_for(value) if isinstance(value, LocalFileRef) else value
         try:
             record = StorageRegistry(root).snapshot(source)
-        except StorageRegistryError as exc:
+            if record is None and discover:
+                record = ArtifactStore(root).discover_snapshot(source)
+        except (StorageRegistryError, ViperCloudError, OSError, ValueError) as exc:
             raise ValueError("local reference inventory is unavailable") from exc
         if record is None or (
             isinstance(value, LocalFileRef)
@@ -245,16 +251,16 @@ def _check_references(root: Path, value: object) -> None:
             )
     elif isinstance(value, BaseModel):
         for name in type(value).model_fields:
-            _check_references(root, getattr(value, name))
+            _check_references(root, getattr(value, name), discover=discover)
     elif isinstance(value, Mapping):
         for item in value.values():
-            _check_references(root, item)
+            _check_references(root, item, discover=discover)
     elif isinstance(value, (list, tuple, set, frozenset)):
         for item in value:
-            _check_references(root, item)
+            _check_references(root, item, discover=discover)
 
 
-def _bind_request(root: Path, request: APIModel) -> APIModel:
+def _bind_request(root: Path, request: APIModel, *, discover: bool = False) -> APIModel:
     """Bind genuine request paths and preserve exact immutable references."""
     updates: dict[str, Any] = {}
     for field in type(request).model_fields:
@@ -281,7 +287,7 @@ def _bind_request(root: Path, request: APIModel) -> APIModel:
                 update={"path": _workspace_path(root, value.path)}
             )
         else:
-            _check_references(root, value)
+            _check_references(root, value, discover=discover)
     if resolve_root(root) != root:
         raise RootError("MCP startup root must be the exact workspace Git root")
     return request.model_copy(update=updates)
@@ -305,7 +311,13 @@ def call_tool(
             payload[field] = root
     with scoped_local_resolution(root):
         result = dispatch(
-            operation, payload, bind=lambda request: _bind_request(root, request)
+            operation,
+            payload,
+            bind=lambda request: _bind_request(
+                root,
+                request,
+                discover=OPERATION_EFFECTS[operation] in {"execute", "read_effect"},
+            ),
         )
     if isinstance(result, CapabilitiesSuccess):
         result = result.model_copy(update={"operations": allowed})

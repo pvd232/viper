@@ -357,6 +357,12 @@ def build_parser() -> ArgumentParser:
     add_root(catalog_refresh)
     _add_source_trust(catalog_refresh, required=True)
 
+    catalog_sync = commands.add_parser(
+        "catalog-sync", help="verify and index new cloud results"
+    )
+    add_root(catalog_sync)
+    _add_source_trust(catalog_sync)
+
     for name, help_text in (
         ("search-runs", "query verified runs"),
         ("search-artifacts", "query verified artifacts"),
@@ -634,7 +640,7 @@ def _human_success(result: SuccessModel) -> str:
         runs = getattr(result, "result").runs
         failures = sum(run.status == "failed" for run in runs)
         return f"completed {len(runs)} runs with {failures} failures"
-    if result.operation == "catalog_refresh":
+    if result.operation in {"catalog_refresh", "catalog_sync"}:
         refreshed = getattr(result, "result")
         return f"cataloged {refreshed.accepted} sources; rejected {refreshed.rejected}"
     if result.operation == "knowledge_refresh":

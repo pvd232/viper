@@ -4360,6 +4360,10 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     assert not ArtifactStore(fresh).registry.path.exists()
     uploads = len(provider.upload_calls)
     relative = produced.reference.stored_at.path
+    restored_mcp = call_tool(fresh, "execute", "restore", request)
+    assert not restored_mcp.is_error, restored_mcp.structured_content
+    assert (fresh / "restored-model.bin").read_bytes() == b"features"
+    assert restored_mcp.structured_content["result"]["run"] == original_reference
     assert (
         execution_module.resolve_run_reference(fresh, Path(relative))
         == produced.reference
@@ -4372,10 +4376,12 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     store = ArtifactStore(fresh)
     assert store.registry.git_file_proof(source_reference.stored_at) is not None
     assert len(provider.upload_calls) == uploads
-    restored_mcp = call_tool(fresh, "execute", "restore", request)
-    assert not restored_mcp.is_error, restored_mcp.structured_content
-    assert (fresh / "restored-model.bin").read_bytes() == b"features"
-    assert restored_mcp.structured_content["result"]["run"] == original_reference
+    synced = Catalog(fresh).sync(trusted_source_repositories=frozenset({REPOSITORY}))
+    assert synced.accepted == 1
+    assert Catalog(fresh).runs().items[0].run == produced.reference
+    observed = call_tool(fresh, "execute", "catalog_sync", {})
+    assert not observed.is_error, observed.structured_content
+    assert observed.structured_content["result"]["accepted"] == 0
     assert not (fresh / relative).exists()
     # A second receiving workspace needs only configuration and explicit trust
     # for any source code that verification might execute.

@@ -425,6 +425,7 @@ operations.
 | `get_capabilities` | `CapabilitiesRequest` | `CapabilitiesSuccess` | `capabilities` |
 | `init_workspace` | `InitWorkspaceRequest` | `InitWorkspaceSuccess` | `init` |
 | `catalog_refresh` | `CatalogRefreshRequest` | `CatalogRefreshSuccess` | `catalog-refresh` |
+| `catalog_sync` | `CatalogSyncRequest` | `CatalogSyncSuccess` | `catalog-sync` |
 | `search_runs` | `SearchRunsRequest` | `SearchRunsSuccess` | `search-runs` |
 | `search_artifacts` | `SearchArtifactsRequest` | `SearchArtifactsSuccess` | `search-artifacts` |
 | `search_measurements` | `SearchMeasurementsRequest` | `SearchMeasurementsSuccess` | `search-measurements` |

@@ -11,13 +11,19 @@ from pydantic import TypeAdapter
 
 import viper.verification as verification
 from tests.git_repository import run_git
+from tests.test_storage import InMemoryViperCloudProvider
 from tests.test_verification_acceptance import (
     POLICY,
     SOURCE_REPOSITORY,
     build_benchmark_fixture,
     fetch_attempt,
 )
-from viper._cloud import SnapshotInventory, SnapshotSources
+from viper._cloud import (
+    GcsRepository,
+    SnapshotInventory,
+    SnapshotSources,
+    canonical_json_bytes,
+)
 from viper._source import RunFetcher
 from viper._verification.metrics import benchmark_metric_results, benchmark_status
 from viper._verification.plan import verify_run_plan_relationships
@@ -42,6 +48,7 @@ from viper.catalog import (
     CatalogRunSource,
     _matching_runs,
 )
+from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError, VerificationPolicy
 from viper.execution._benchmark import benchmark
 from viper.execution.errors import BenchmarkExecutionError
@@ -62,9 +69,9 @@ from viper.references import (
     StageResultSnapshotRef,
 )
 from viper.runs import ResolvedAttemptRef
-from viper.serialization import serialize_document
+from viper.serialization import document_digest, serialize_document
 from viper.stages import EvalApplication
-from viper.storage import ArtifactStore, snapshot_file
+from viper.storage import ArtifactStore, ViperCloudDestination, snapshot_file
 
 
 def _file(path: str) -> ResolvedFileRef:
@@ -639,6 +646,50 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     index.register_benchmark(CatalogBenchmarkSource(reference, verified))
     assert index.runs().items[0].run == original
     assert index.benchmarks().items[0].result == reference
+
+    # Exercise the same verified graph through the append-only discovery index.
+    index.refresh()
+    provider = InMemoryViperCloudProvider(root)
+    target = PublicationTarget(
+        repository=GcsRepository(bucket=provider.bucket),
+        destination=ViperCloudDestination(owner="owner", workspace="models"),
+    )
+    cloud = ViperCloud(root, target.repository, provider=provider)
+
+    def publish_terminal(ref):
+        """Add an immutable path entry to the cloud index."""
+        key = f"paths/{ref.stored_at.path}/{document_digest(ref)}.json"
+        provider.write_discovery(target.destination, key, canonical_json_bytes(ref))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            ArtifactStore, "discovery_clients", lambda self: ((target, cloud),)
+        )
+
+        def fresh_reader(*args):
+            """Supply a new reader for each sync."""
+            selected = RunFetcher(root, local, str(SOURCE_REPOSITORY))
+            patch.setattr(selected, "read", reader.read)
+            patch.setattr(selected, "path", materialize)
+            patch.setattr(selected, "list_snapshot_files", store.list_snapshot_files)
+            return selected
+
+        patch.setattr("viper.catalog.RunFetcher", fresh_reader)
+        publish_terminal(reference)
+        synced = index.sync(
+            trusted_source_repositories=POLICY.trusted_source_repositories
+        )
+        assert synced.accepted == 2
+        assert index.benchmarks().items[0].result == reference
+        assert index.runs().items[0].run == original
+        publish_terminal(original)
+        assert (
+            index.sync(
+                trusted_source_repositories=POLICY.trusted_source_repositories
+            ).accepted
+            == 0
+        )
+        assert len(index.runs().items) == 1
 
 
 def test_catalog_refresh_requires_registered_terminal_original(
