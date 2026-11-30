@@ -32,10 +32,11 @@ the stored payload bytes again.
 when a run fails; [retry](retry-restore-compare.md#retry-a-failed-run) uses it to
 start another attempt.
 
-To execute an existing plan by path through Python, CLI, or MCP, commit the
-plan and its companion specifications first. Execution reads those records
-from that commit. A Python draft passed directly to `execution.run()` is
-published by the call; retry follows its saved plan reference.
+To execute an existing plan by path, VIPER uses its registered frozen snapshot
+when available, or its committed Git records. Python and CLI infer the
+workspace from the supplied path. MCP confines execution to the server's
+workspace. A Python draft passed to `execution.run()` is frozen by the call;
+retry uses the same immutable plan reference.
 
 `timeout_seconds` limits each stage or metric worker invocation. A run with
 several stages can take longer than that limit in total. HTTP requests also
@@ -44,6 +45,55 @@ have the timeout declared by their retrieval policy.
 Use `trusted_source_repositories` with preflight, run, retry, batch or benchmark
 when a verified producer comes from another approved source repository.
 VIPER carries that explicit approval through enrollment, preflight and verification.
+
+## Execute one stage independently
+
+Pass the canonical stage specification to the same execution lifecycle:
+
+```python
+result = execution.stage(stage_spec_path)
+print(result.path)
+```
+
+The corresponding CLI command is `viper stage STAGE_SPEC`; the MCP tool is
+`execute_stage`, with a `stage_spec` argument.
+
+If the stage already belongs to a one-stage run, VIPER executes that run.
+Otherwise it freezes a new one-stage plan with a new run identity and a
+separate experiment definition. The new plan preserves the selected stage's
+configuration, source, runtime requirements, replicate and metrics. It does
+not change the parent run or publish a partial parent result.
+
+Bind every former same-run dependency explicitly to an immutable artifact
+pointer. For example, after independently executing a preparation stage:
+
+```python
+from viper.artifact_values import ArtifactPointer, StageArtifactRef
+
+result = execution.stage(
+    embed_spec_path,
+    bindings={
+        "features": ArtifactPointer(
+            run=prepared.reference,
+            artifact=StageArtifactRef(
+                stage_id="prepare", artifact_name="features"
+            ),
+        )
+    },
+)
+```
+
+Here `prepared` is the result of the preparation run. The CLI accepts
+the same mapping as JSON via `--bindings`; MCP accepts the mapping directly.
+Use `output` (CLI `--output`) when the stage has no unambiguous default result.
+The returned result has the same record, journal and retry semantics as a
+multi-stage run. Retry a failure using its new run's `spec.yaml`.
+
+The selected output of an ordinary run is stored in the existing `estimator`
+field. A diagnostic report can be that terminal output but cannot feed another
+stage. Independent evaluation preserves the input data roles; it does not
+attest that a benchmark passed. Formal benchmark confirmation still requires
+the frozen benchmark contract and its model selection.
 
 ## Inspect the returned object
 
@@ -92,7 +142,7 @@ The [variants example](../../examples/variants.py) constructs `root` and
 `drafts` for its four variant-replicate pairs. Replace its batch call and result loop with:
 
 ```python
-batch = execution.run_many(root, drafts, max_concurrency=2, stop_on_failure=True)
+batch = execution.run_many(drafts, repository_root=root, max_concurrency=2, stop_on_failure=True)
 for entry in batch.runs:
     if entry.status == "succeeded":
         assert entry.result is not None

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Execute a saved stage as a complete independent run through the shared
+  execution coordinator. Bind former same-run dependencies to exact prior-run
+  artifact pointers; never modify the parent run.
+- Infer the workspace from saved execution paths. Use path-first Python
+  execution, retry and batch calls, the `viper stage` command, and the
+  corresponding typed stage operation.
+
 ## 0.5.0b5 — beta
 
 - Generate an executable numerical starter with prepared benchmark data,

@@ -837,6 +837,56 @@ def test_mcp_advertises_installed_distribution_version(
     assert server.version == version("viper-provenance")
 
 
+def test_stage_api_matches_cli_and_mcp(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Route a stage path through one typed complete-run execution owner."""
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(root)), check=True)
+    stage = root / "stage.yaml"
+    stage.write_text("frozen stage")
+    reference = RunResultRef(
+        sha256="a" * 64,
+        bytes=1,
+        stored_at=LocalFileRef(workspace=root, commit="b" * 64, path="resolved.yaml"),
+    )
+    result = SimpleNamespace(
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        record=SimpleNamespace(successful_attempt_id=1),
+        path=root / "resolved.yaml",
+        journal_path=root / "journal.jsonl",
+        reference=reference,
+        publication_path=None,
+    )
+    calls = []
+
+    def execute(path: Path, **kwargs: Any) -> Any:
+        """Capture the stage selector and return verified run identity."""
+        calls.append((path, kwargs))
+        return result
+
+    monkeypatch.setattr(api, "execute_stage_run", execute)
+    monkeypatch.chdir(tmp_path)
+    python_result = api.execute_stage(api.ExecuteStageRequest(stage_spec=stage))
+    assert main(["--json", "stage", str(stage)]) == 0
+    cli_result = json.loads(capsys.readouterr().out)
+    mcp_result = call_tool(
+        root, "execute", "execute_stage", {"stage_spec": "stage.yaml"}
+    )
+    assert not mcp_result.is_error
+    assert python_result.model_dump(mode="json") == cli_result
+    assert mcp_result.structured_content == cli_result
+    assert len(calls) == 3
+    assert all(
+        path == stage and kwargs["repository_root"] == root for path, kwargs in calls
+    )
+    assert "execute_stage" not in {tool.name for tool in tool_registry("read")}
+
+
 @pytest.mark.parametrize("operation,attempt_id", (("run", 1), ("retry", 2)))
 @pytest.mark.parametrize("delete_plan", (False, True))
 def test_run_api_uses_verified_execution_identity(
@@ -1487,11 +1537,11 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
         ),
         (
             "execute_stage",
-            "resolve_path",
+            "execute_stage_run",
             StageExecutionError("private"),
             "execution_failed",
-            "stage process failed",
-            {"stage_id": "train"},
+            "single-stage run failed",
+            {},
         ),
         (
             "execute_benchmark",
@@ -1633,6 +1683,7 @@ def test_application_error_mapping_preserves_each_handler(
         "path": "." if operation == "init_workspace" else "missing.yaml",
         "run_spec": "missing.yaml",
         "stage_id": "train",
+        "stage_spec": "missing.yaml",
         "resolved_run": "missing.yaml",
         "output": "bundle",
         "left_run_spec": "left.yaml",

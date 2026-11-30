@@ -60,8 +60,8 @@ def test_diagnostic_spec_has_no_optimization_objective() -> None:
     assert "objective" not in stages.DiagnosticApplication.model_fields
 
 
-def test_diagnostic_output_cannot_be_an_estimator() -> None:
-    """Reject a terminal diagnostic output selected as the run estimator."""
+def test_diagnostic_output_can_be_terminal_result() -> None:
+    """Allow a diagnostic to select the terminal output of an ordinary run."""
 
     class DiagnosticOutputs(outputs.StageOutputs[OutputT], Generic[OutputT]):
         report: OutputT
@@ -86,12 +86,12 @@ def test_diagnostic_output_cannot_be_an_estimator() -> None:
         ),
     )
 
-    with pytest.raises(ValueError, match=r"diagnostic.+terminal.+estimators"):
-        authoring.variant(
-            "invalid",
-            stages={"diagnose": diagnostic_stage},
-            estimator=diagnostic_stage.outputs["report"],
-        )
+    variant = authoring.variant(
+        "diagnostic",
+        stages={"diagnose": diagnostic_stage},
+        estimator=diagnostic_stage.outputs["report"],
+    )
+    assert variant.estimator.output_name == "report"
 
 
 def test_diagnostic_output_cannot_feed_a_later_stage() -> None:

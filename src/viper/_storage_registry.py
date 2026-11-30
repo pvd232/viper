@@ -35,6 +35,7 @@ from .references import (
     GitFileRef,
     GitSource,
     HuggingFaceFileRef,
+    LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
@@ -312,6 +313,36 @@ class StorageRegistry:
                 inventory=inventory,
                 locations={name: tuple(copies) for name, copies in locations.items()},
             )
+
+    def local_inventories(
+        self, member: SnapshotFileRef
+    ) -> tuple[SnapshotInventory, ...]:
+        """Find original local snapshots containing this exact named member."""
+        if not self.path.exists():
+            return ()
+        with self._transaction() as cnx:
+            rows = cnx.execute(
+                "SELECT s.inventory FROM snapshots AS s JOIN snapshot_members AS m "
+                "ON s.key = m.snapshot_key WHERE m.path = ? AND m.sha256 = ? "
+                "AND m.bytes = ?",
+                (member.path, member.sha256, member.bytes),
+            ).fetchall()
+            inventories = []
+            for row in rows:
+                inventory = SnapshotInventory.model_validate(
+                    parse_yaml_bytes(row["inventory"])
+                )
+                source = inventory.source
+                if (
+                    isinstance(source, LocalStageResultSnapshotRef)
+                    and source.workspace == self.repository_root
+                    and source.store == self.store
+                    and member in inventory.source_files
+                ):
+                    checked = self._inventory(cnx, source)
+                    if checked is not None:
+                        inventories.append(checked)
+        return tuple(inventories)
 
     def _prepare(
         self,

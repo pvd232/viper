@@ -1190,6 +1190,8 @@ def bind_producer(
     if name not in spec.outputs.keys() or name not in result.artifacts:
         raise VerificationError("producer selects an undeclared artifact")
     output = spec.outputs[name]
+    if expected_data_role is not None and spec.kind == "diagnostic":
+        raise VerificationError("diagnostic outputs cannot feed another stage")
     if expected_data_role is not None and output.data_role != expected_data_role:
         raise VerificationError(
             f"selected artifact data_role {str(output.data_role)!r} does not "

@@ -12,12 +12,25 @@ from types import TracebackType
 from typing import cast
 
 from ._schema import ArtifactName, RelPath
-from ._verification.paths import run_root
+from ._storage_registry import StorageRegistry
+from ._verification.paths import (
+    benchmark_spec_path,
+    experiment_spec_path,
+    run_root,
+    variant_spec_path,
+)
 from .evidence import StorageFetcher, VerificationPolicy
 from .ids import InputName, RunId, StageId
 from .inputs import ExternalInputRef, FutureInputRef
 from .outputs import OutputSpec
-from .references import GitFileRef, GitSource, RunPlanRef, byte_identity_mismatch
+from .references import (
+    GitFileRef,
+    GitSource,
+    RunPlanRef,
+    SnapshotFileRef,
+    byte_identity_mismatch,
+    resolve_snapshot_file_ref,
+)
 from .repository import resolve_path
 from .runs import RunPlan, RunStageRef
 from .serialization import document_digest, load_stage_document, parse_yaml_bytes
@@ -207,6 +220,33 @@ def workspace_policy(
     )
 
 
+def _registered_plan(
+    root: Path, run: RunPlan, member: SnapshotFileRef
+) -> RunPlanRef | None:
+    """Recover a complete original frozen plan from its registered inventory."""
+    required = {
+        member.path,
+        experiment_spec_path(run.experiment_id),
+        variant_spec_path(run.experiment_id, run.variant_id),
+        *(stage.spec for stage in run.stages),
+    }
+    if run.benchmark_id is not None:
+        required.add(benchmark_spec_path(run.benchmark_id))
+    stages = {
+        SnapshotFileRef(path=stage.spec, sha256=stage.sha256, bytes=stage.bytes)
+        for stage in run.stages
+    }
+    matches = []
+    for inventory in StorageRegistry(root).local_inventories(member):
+        if required <= {file.path for file in inventory.source_files} and stages <= set(
+            inventory.source_files
+        ):
+            matches.append(resolve_snapshot_file_ref(inventory.source, member))
+    if len(matches) > 1:
+        raise WorkspaceError("multiple frozen plan inventories match this path")
+    return RunPlanRef.model_validate(matches[0].model_dump()) if matches else None
+
+
 def checked_plan_reference(
     root: Path,
     path: Path,
@@ -224,13 +264,18 @@ def checked_plan_reference(
     if path.resolve() != root / expected:
         raise WorkspaceError("run path differs from the canonical plan path")
     if plan is None:
-        plan = RunPlanRef(
-            sha256=hashlib.sha256(raw).hexdigest(),
-            bytes=len(raw),
-            stored_at=GitFileRef(
-                repository=source.repository, commit=source.commit, path=expected
-            ),
+        member = SnapshotFileRef(
+            path=expected, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
         )
+        plan = _registered_plan(root, run, member)
+        if plan is None:
+            plan = RunPlanRef(
+                sha256=member.sha256,
+                bytes=member.bytes,
+                stored_at=GitFileRef(
+                    repository=source.repository, commit=source.commit, path=expected
+                ),
+            )
     if plan.stored_at.path != expected or (
         isinstance(plan.stored_at, GitFileRef)
         and plan.stored_at.repository != source.repository

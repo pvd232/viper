@@ -333,6 +333,7 @@ Continue from a saved plan or run result:
 | --- | --- | --- |
 | Author and execute a plan | `viper.authoring.plan()` and `viper.execution.run()` | [Get started](docs/tutorials/getting-started.md) |
 | Connect stage inputs and outputs | `viper.authoring.stage()` | [Compose stages](docs/how-to/stages.md) |
+| Execute one saved stage independently | `viper.execution.stage()` | [Independent stage execution](docs/how-to/execution.md#execute-one-stage-independently) |
 | Execute a batch and handle failures | `viper.execution.run_many()` | [Execution outcomes](docs/how-to/execution.md) |
 | Retry a failed run | `viper.execution.retry()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
 | Confirm a benchmark | `viper.execution.benchmark()` | [Metrics and benchmarks](docs/how-to/metrics-and-benchmarks.md) |

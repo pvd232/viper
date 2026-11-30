@@ -24,7 +24,7 @@ from viper.repository import resolve_root
 
 root = resolve_root()
 plan_path = Path("experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/spec.yaml")
-retried = execution.retry(root, plan_path)
+retried = execution.retry(plan_path)
 print(retried.status)
 ```
 

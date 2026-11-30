@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import overload
 
@@ -13,8 +13,10 @@ import viper._subprocess as subprocess
 
 from .._graph import enroll_run
 from .._schema import SHA256
-from ..authoring import RunPlanDraft, freeze_run_plan
+from ..artifact_values import ArtifactPointer
+from ..authoring import RunPlanDraft, freeze_run_plan, freeze_stage_plan
 from ..cloud import ViperCloud
+from ..ids import InputName, OutputName
 from ..references import (
     GcsFileRef,
     HuggingFaceFileRef,
@@ -23,7 +25,7 @@ from ..references import (
     RunResultRef,
     StageResultRef,
 )
-from ..repository import resolve_root
+from ..repository import resolve_execution_path, resolve_root
 from ..storage import (
     RunPromotionPolicy,
     TransferLimits,
@@ -249,15 +251,18 @@ def run(
 ) -> RunExecutionResult:
     """Execute a Python draft or a saved run specification.
 
-    Discover the workspace from the current directory unless a root is supplied.
-    A draft is frozen before execution; a Path selects an existing RunPlan.
+    Infer the workspace from a saved plan path, or the current directory for
+    a draft. A supplied root interprets relative paths within that workspace.
     Return a verified RunExecutionResult with direct status and path attributes.
     Execution and verification failures raise and leave attempt evidence for
     inspection. timeout_seconds bounds each stage or metric worker invocation.
     trusted_source_repositories approves additional repositories whose artifact
     loaders must run while verifying prior-run inputs.
     """
-    repository_root = resolve_root(repository_root)
+    if isinstance(plan, Path):
+        repository_root, plan = resolve_execution_path(plan, repository_root)
+    else:
+        repository_root = resolve_root(repository_root)
     with workflow(repository_root) as publication:
         if isinstance(plan, Path):
             return _run(
@@ -283,10 +288,44 @@ def run(
         )
 
 
+def stage(
+    stage_spec_path: Path,
+    *,
+    repository_root: Path | None = None,
+    bindings: Mapping[InputName, ArtifactPointer] | None = None,
+    output: OutputName | None = None,
+    timeout_seconds: float | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> RunExecutionResult:
+    """Execute a saved stage as a complete single-stage run.
+
+    If the original plan contains other stages, freeze a new run before
+    execution. Bind each former same-run input to an exact prior-run artifact.
+    Select an output when the stage has no unambiguous default.
+    """
+    root, path = resolve_execution_path(stage_spec_path, repository_root)
+    with workflow(root) as publication:
+        frozen = freeze_stage_plan(
+            root,
+            path,
+            bindings=bindings,
+            output=output,
+            trusted_source_repositories=trusted_source_repositories,
+        )
+        return _run(
+            root,
+            root / frozen.reference.stored_at.path,
+            plan=frozen.reference,
+            _session=publication,
+            timeout_seconds=timeout_seconds,
+            trusted_source_repositories=trusted_source_repositories,
+        )
+
+
 def retry(
-    repository_root: Path,
     run_spec_path: Path,
     *,
+    repository_root: Path | None = None,
     timeout_seconds: float | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> RunExecutionResult:
@@ -296,9 +335,10 @@ def retry(
     plan. The return value, worker timeout, and explicit source trust follow
     run().
     """
+    root, path = resolve_execution_path(run_spec_path, repository_root)
     return _retry(
-        repository_root,
-        run_spec_path,
+        root,
+        path,
         timeout_seconds=timeout_seconds,
         trusted_source_repositories=trusted_source_repositories,
     )
@@ -319,39 +359,52 @@ def benchmark(
     verify its canonical specification. Discover the workspace from the saved
     run path unless a root is supplied.
     """
-    if repository_root is None:
-        resolved_run_path = resolved_run_path.absolute()
-        repository_root = resolved_run_path.parent
+    root, path = resolve_execution_path(resolved_run_path, repository_root)
     return _benchmark(
-        resolve_root(repository_root),
-        resolved_run_path,
+        root,
+        path,
         timeout_seconds=timeout_seconds,
         trusted_source_repositories=trusted_source_repositories,
     )
 
 
 def run_many(
-    repository_root: Path,
-    run_spec_paths: tuple[Path | RunPlanDraft, ...],
+    run_spec_paths: Sequence[Path | RunPlanDraft],
     *,
+    repository_root: Path | None = None,
     max_concurrency: int = 1,
     timeout_seconds: float | None = None,
     stop_on_failure: bool = False,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ExperimentExecutionResult:
-    """Execute drafts or Git-committed plans and return outcomes in input order.
+    """Execute drafts or frozen plans and return outcomes in input order.
 
     Drafts are frozen before scheduling and retain their immutable store
-    references. Paths select plan files committed to the workspace repository.
+    references. Paths select registered frozen plans or committed plan files.
 
     Load all plans before scheduling. max_concurrency limits active runs;
     stop_on_failure leaves unscheduled runs marked as skipped after a failure.
     Already-started runs finish. Expected execution failures are captured in
     each entry's failure field. Invalid plan files raise before execution.
     """
+    paths = [item for item in run_spec_paths if isinstance(item, Path)]
+    root = (
+        resolve_execution_path(paths[0])[0]
+        if repository_root is None and paths
+        else resolve_root(repository_root)
+    )
+    selected: list[Path | RunPlanDraft] = []
+    for item in run_spec_paths:
+        if isinstance(item, Path):
+            item_root, item_path = resolve_execution_path(item, repository_root)
+            if item_root != root:
+                raise ValueError("batch plans must belong to one workspace")
+            selected.append(item_path)
+        else:
+            selected.append(item)
     return _run_many(
-        repository_root,
-        run_spec_paths,
+        root,
+        tuple(selected),
         max_concurrency=max_concurrency,
         timeout_seconds=timeout_seconds,
         stop_on_failure=stop_on_failure,
@@ -369,5 +422,6 @@ __all__ = [
     "restore",
     "run",
     "run_many",
+    "stage",
     "verify_run_bundle",
 ]

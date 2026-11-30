@@ -164,6 +164,7 @@ def test_execution_namespace_owns_only_operations() -> None:
         "restore",
         "run",
         "run_many",
+        "stage",
         "verify_run_bundle",
     )
     assert issubclass(BenchmarkExecutionError, RuntimeError)

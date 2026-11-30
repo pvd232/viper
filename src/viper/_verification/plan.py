@@ -264,6 +264,8 @@ def _stage_input_roles(
                 f"future input {input_name!r} of stage {stage_id!r} must select "
                 "an earlier stage"
             )
+        if isinstance(producer, DiagnosticApplication):
+            raise VerificationError("diagnostic outputs cannot feed another stage")
         declaration = future_output(input_ref, prior_stages)
         if declaration is None:
             raise VerificationError(
@@ -513,8 +515,6 @@ def verify_run_plan_relationships(
         or run.estimator.artifact_name not in estimator_stage.outputs
     ):
         raise VerificationError("run estimator must select a declared stage artifact")
-    if isinstance(estimator_stage, DiagnosticApplication):
-        raise VerificationError("run estimator cannot select a diagnostic stage")
     if benchmark is not None and not isinstance(estimator_stage, TrainApplication):
         raise VerificationError("run estimator must select a training stage")
 
@@ -527,15 +527,12 @@ def verify_run_plan_relationships(
     eval_stages = [
         stage for stage in stages.values() if isinstance(stage, EvalApplication)
     ]
-    expected_eval_role: DataRole = (
-        DataRole.BENCHMARK if benchmark is not None else DataRole.TEST
-    )
     for eval in eval_stages:
         dataset_input = eval.inputs[keys.Eval.TEST]
         assert isinstance(dataset_input, StoredInputRef)
-        if dataset_input.data_role != expected_eval_role:
+        if benchmark is not None and dataset_input.data_role != DataRole.BENCHMARK:
             raise VerificationError(
-                f"eval {eval.eval_id!r} must use {str(expected_eval_role)!r} data_role"
+                f"eval {eval.eval_id!r} must use 'benchmark' data_role"
             )
 
     for stage_id, stage in stages.items():

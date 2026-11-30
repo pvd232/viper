@@ -94,6 +94,18 @@ def resolve_root(root: Path | None = None, *, require_git: bool = True) -> Path:
     return resolved
 
 
+def resolve_execution_path(path: Path, root: Path | None = None) -> tuple[Path, Path]:
+    """Resolve a saved execution record and infer its enclosing workspace."""
+    workspace = resolve_root(path if root is None else root)
+    selected = path if path.is_absolute() or root is None else workspace / path
+    absolute = Path(os.path.abspath(selected))
+    if not absolute.is_relative_to(workspace):
+        raise PathError("execution record is outside the workspace")
+    return workspace, resolve_path(
+        workspace, absolute.relative_to(workspace).as_posix(), operation="read"
+    )
+
+
 def read_source(root: Path | None = None, *, remote: str = "origin") -> GitSource:
     """Read the checked-out commit and HTTP(S) URL of the selected Git remote.
 

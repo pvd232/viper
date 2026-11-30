@@ -31,11 +31,19 @@ from . import keys
 from ._graph import enroll_run
 from ._offload import current_session
 from ._schema import RelPath, RNGSeed
+from ._source import RunFetcher
 from ._source_closure import workspace_dependency_refs
 from ._verification.paths import (
     benchmark_spec_path,
     experiment_spec_path,
+    run_root,
+    stage_spec_path,
     variant_spec_path,
+)
+from ._verification.plan import (
+    verify_benchmark_spec,
+    verify_experiment_and_variant,
+    verify_run_plan_relationships,
 )
 from .artifact_values import ArtifactPointer, StageArtifactRef
 from .benchmark import (
@@ -113,7 +121,7 @@ from .references import (
     RunResultRef,
     output_pointer_path,
 )
-from .repository import require_source_history, resolve_path, resolve_root
+from .repository import read_source, require_source_history, resolve_path, resolve_root
 from .reuse import StageReuseMode
 from .roles import DataRole
 from .runs import (
@@ -129,10 +137,12 @@ from .runtime import (
 )
 from .serialization import (
     load_stage_document,
+    parse_yaml_bytes,
     serialize_document,
     write_synchronized,
 )
 from .stages import (
+    ComputationApplication,
     DownloadApplication,
     EvalApplication,
     StageApplicationUnion,
@@ -140,10 +150,12 @@ from .stages import (
     StageDefinitionError,
     StageFileAccessMode,
     StageImplementationRef,
+    TrainApplication,
     stage_definition,
     validate_download_outputs,
 )
 from .storage import (
+    ArtifactStore,
     LocalStorageDestination,
     LocalStoreError,
     StorageDestination,
@@ -154,6 +166,7 @@ from .storage import (
     publish_resolved_files,
     workflow,
 )
+from .workspace import checked_plan_reference, checked_plan_stages
 
 HTTP_URL_ADAPTER = TypeAdapter(HttpUrl)
 UrlValue = str | int | float | bool
@@ -428,7 +441,7 @@ class FactorDraft(BaseModel):
 
 
 class VariantDraft(BaseModel):
-    """Hold one variant's factor levels, stages, and estimator."""
+    """Hold one variant's factor levels, stages, and selected result output."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
 
@@ -444,8 +457,6 @@ class VariantDraft(BaseModel):
         """Require the estimator to come from this variant's stage graph."""
         if not any(stage is self.estimator.producer for stage in self.stages.values()):
             raise ValueError("estimator producer is absent from the variant")
-        if self.estimator.producer.spec.kind == "diagnostic":
-            raise ValueError("diagnostic outputs are terminal and cannot be estimators")
         return self
 
 
@@ -1034,31 +1045,40 @@ def _freeze_input(
             or hashlib.sha256(producer_run).hexdigest() != draft.run.sha256
         ):
             raise ValueError("storage_graph_unreachable")
-    pointer = ArtifactPointer(run=draft.run, artifact=draft.artifact)
-    raw = serialize_document(pointer)
-    pointer_path = output_pointer_path(
-        run_digest=draft.run.sha256,
-        producer_stage_id=draft.artifact.stage_id,
-        output_name=draft.artifact.artifact_name,
-    )
-    published = publish_resolved_files(
+    stored = _publish_stored_input(
         root,
+        ArtifactPointer(run=draft.run, artifact=draft.artifact),
+        draft.path,
+        draft.data_role,
         selected_destination,
-        {pointer_path: raw},
-    )[pointer_path]
-    reference = ResolvedArtifactPointerRef(
-        sha256=hashlib.sha256(raw).hexdigest(),
-        bytes=len(raw),
-        stored_at=published.stored_at,
-    )
-    stored = StoredInputRef(
-        pointer=reference,
-        path=draft.path,
-        data_role=draft.data_role,
     )
     if cache is not None:
         cache[id(draft)] = stored
     return stored
+
+
+def _publish_stored_input(
+    root: Path,
+    pointer: ArtifactPointer,
+    path: RelPath,
+    data_role: DataRole,
+    destination: StorageDestination,
+) -> StoredInputRef:
+    """Publish an exact prior-run pointer and bind its consumer path."""
+    raw = serialize_document(pointer)
+    pointer_path = output_pointer_path(
+        run_digest=pointer.run.sha256,
+        producer_stage_id=pointer.artifact.stage_id,
+        output_name=pointer.artifact.artifact_name,
+    )
+    published = publish_resolved_files(root, destination, {pointer_path: raw})[
+        pointer_path
+    ]
+    return StoredInputRef(
+        pointer=ResolvedArtifactPointerRef.model_validate(published.model_dump()),
+        path=path,
+        data_role=data_role,
+    )
 
 
 def _freeze_output(
@@ -1619,20 +1639,220 @@ def freeze_run_plan(
             destination=destination,
             trusted_source_repositories=trusted_source_repositories,
         )
-        paths = tuple(_target_path(repository_root, path) for path in compiled.files)
-        for path, raw in zip(paths, compiled.files.values(), strict=True):
-            _write_exact_file(path, raw)
-        published = publish_resolved_files(repository_root, destination, compiled.files)
-        run_reference = published[compiled.run_path]
+        return _save_compiled_plan(
+            repository_root, compiled, destination, publication.operation_path
+        )
+
+
+def _save_compiled_plan(
+    root: Path,
+    compiled: _CompiledPlan,
+    destination: StorageDestination,
+    publication_path: Path | None,
+) -> FrozenPlanFiles:
+    """Write and publish the complete frozen graph."""
+    paths = tuple(_target_path(root, path) for path in compiled.files)
+    for path, raw in zip(paths, compiled.files.values(), strict=True):
+        _write_exact_file(path, raw)
+    published = publish_resolved_files(root, destination, compiled.files)
+    return FrozenPlanFiles(
+        run=compiled.run,
+        reference=RunPlanRef.model_validate(published[compiled.run_path].model_dump()),
+        files=paths,
+        publication_path=publication_path,
+    )
+
+
+def freeze_stage_plan(
+    root: Path,
+    stage_path: Path,
+    *,
+    bindings: Mapping[InputName, ArtifactPointer] | None = None,
+    output: OutputName | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> FrozenPlanFiles:
+    """Freeze a complete single-stage run from a verified saved stage.
+
+    A stage in a single-stage run already has its own plan. For a stage in a
+    larger plan, require exact prior-run pointers for every same-run dependency.
+    """
+    root = resolve_root(root)
+    selected = stage_path if stage_path.is_absolute() else root / stage_path
+    selected = resolve_path(
+        root, selected.relative_to(root).as_posix(), operation="read"
+    )
+    if selected.name != "spec.yaml" or selected.parent.parent.name != "stages":
+        raise ValueError("stage specification must use its canonical run path")
+    parent_path = selected.parents[2] / "spec.yaml"
+    parent_raw = parent_path.read_bytes()
+    parent = RunPlan.model_validate(parse_yaml_bytes(parent_raw))
+    origin = read_source(root)
+    require_source_history(root, parent.source)
+    with RunFetcher(root, ArtifactStore(root), str(origin.repository)) as fetcher:
+        reference = checked_plan_reference(
+            root, parent_path, parent, parent_raw, origin, plan=None, fetcher=fetcher
+        )
+        stages = checked_plan_stages(root, parent, reference, fetcher=fetcher)
+        parent_stage = next(
+            (item for item in parent.stages if root / item.spec == selected), None
+        )
+        if parent_stage is None:
+            raise ValueError("stage specification is absent from its frozen run")
+        stage_id = parent_stage.stage_id
+        selected_stage = stages[stage_id]
+        experiment, variant = verify_experiment_and_variant(
+            parent, plan=reference, fetcher=fetcher
+        )
+        benchmark = verify_benchmark_spec(parent, plan=reference, fetcher=fetcher)
+        verify_run_plan_relationships(parent, experiment, variant, benchmark, stages)
+    supplied = {} if bindings is None else dict(bindings)
+    future = (
+        {
+            name: value
+            for name, value in selected_stage.inputs.items()
+            if isinstance(value, FutureInputRef)
+        }
+        if isinstance(selected_stage, ComputationApplication)
+        else {}
+    )
+    if set(supplied) != set(future):
+        raise ValueError(
+            "bindings must select exactly the stage's same-run inputs: "
+            + ", ".join(sorted(future))
+        )
+    if len(parent.stages) == 1:
+        if output is not None and output != parent.estimator.artifact_name:
+            raise ValueError("selected output differs from the frozen run")
         return FrozenPlanFiles(
-            run=compiled.run,
-            reference=RunPlanRef(
-                sha256=run_reference.sha256,
-                bytes=run_reference.bytes,
-                stored_at=run_reference.stored_at,
-            ),
-            files=paths,
-            publication_path=publication.operation_path,
+            run=parent, reference=reference, files=(selected, parent_path)
+        )
+    if output is None:
+        if parent.estimator.stage_id == stage_id:
+            output = parent.estimator.artifact_name
+        elif isinstance(selected_stage, TrainApplication):
+            output = keys.Train.MODEL
+        elif isinstance(selected_stage, EvalApplication):
+            output = keys.Eval.PREDICTIONS
+        elif len(selected_stage.outputs.keys()) == 1:
+            output = selected_stage.outputs.keys()[0]
+        else:
+            raise ValueError("select a result output for this stage")
+    if output not in selected_stage.outputs.keys():
+        raise ValueError("selected result output is absent from the stage")
+
+    # The original experiment's variant set is immutable. A derived variant
+    # belongs to a separate experiment, stable for the same parent definitions.
+    selected_metrics = tuple(
+        metric
+        for metric in experiment.metrics
+        if metric.metric_id in selected_stage.metric_ids
+    )
+    context = hashlib.sha256(
+        serialize_document(experiment)
+        + serialize_document(variant)
+        + stage_id.encode()
+        + ",".join(selected_stage.metric_ids).encode()
+    ).hexdigest()[:16]
+    experiment_id = f"{parent.experiment_id}_{stage_id}_{context}"
+    derived_experiment = experiment.model_copy(
+        update={
+            "experiment_id": experiment_id,
+            "variant_ids": (variant.variant_id,),
+            "metrics": selected_metrics,
+        }
+    )
+    derived_variant = variant.model_copy(
+        update={
+            "experiment_id": experiment_id,
+            "config_digests": {stage_id: variant.config_digests[stage_id]}
+            if isinstance(selected_stage, ComputationApplication)
+            else {},
+        }
+    )
+    new_run_id = _new_run_id()
+    relative_root = (
+        f"experiments/{experiment_id}/runs/{variant.variant_id}/{new_run_id}"
+    )
+    with workflow(root) as publication:
+        destination = bind_run_destination(
+            root, new_run_id, load_storage_settings(root).destination
+        )
+        stage_payload = selected_stage.model_dump(mode="python")
+        if isinstance(selected_stage, ComputationApplication):
+            inputs = dict(selected_stage.inputs)
+            for name, dependency in future.items():
+                pointer = supplied[name]
+                declaration = stages[dependency.producer_stage_id].outputs[
+                    dependency.name
+                ]
+                enroll_run(
+                    root,
+                    pointer.run,
+                    trusted_source_repositories=trusted_source_repositories,
+                )
+                inputs[name] = _publish_stored_input(
+                    root,
+                    pointer,
+                    f"inputs/{name}/{declaration.relative_path}",
+                    declaration.data_role,
+                    destination,
+                )
+            stage_payload["inputs"] = {
+                name: value.model_dump(mode="python") for name, value in inputs.items()
+            }
+        stage_payload["outputs"] = {
+            name: declaration.model_copy(
+                update={
+                    "path": f"{relative_root}/"
+                    + run_output_path(
+                        stage_id=stage_id,
+                        output_name=name,
+                        relative_path=declaration.relative_path,
+                    )
+                }
+            ).model_dump(mode="python")
+            for name, declaration in selected_stage.outputs.items()
+        }
+        derived_stage = load_stage_document(stage_payload)
+        stage_raw = serialize_document(derived_stage)
+        relative_stage = f"{relative_root}/stages/{stage_id}/spec.yaml"
+        derived_run = RunPlan.model_validate(
+            {
+                **parent.model_dump(mode="python"),
+                "run_id": new_run_id,
+                "experiment_id": experiment_id,
+                "benchmark_id": None,
+                "stages": (
+                    RunStageRef(
+                        stage_id=stage_id,
+                        spec=relative_stage,
+                        sha256=hashlib.sha256(stage_raw).hexdigest(),
+                        bytes=len(stage_raw),
+                    ),
+                ),
+                "estimator": StageArtifactRef(stage_id=stage_id, artifact_name=output),
+            }
+        )
+        verify_run_plan_relationships(
+            derived_run,
+            derived_experiment,
+            derived_variant,
+            None,
+            {stage_id: derived_stage},
+        )
+        run_path = f"{run_root(derived_run)}/spec.yaml"
+        compiled = _CompiledPlan(
+            run=derived_run,
+            run_path=run_path,
+            files={
+                _spec_path(derived_experiment): serialize_document(derived_experiment),
+                _spec_path(derived_variant): serialize_document(derived_variant),
+                stage_spec_path(derived_run, stage_id): stage_raw,
+                run_path: serialize_document(derived_run),
+            },
+        )
+        return _save_compiled_plan(
+            root, compiled, destination, publication.operation_path
         )
 
 

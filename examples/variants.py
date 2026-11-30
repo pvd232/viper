@@ -89,7 +89,7 @@ def main() -> None:
     )
     drafts = expand(study, source=source, env=environment)
     root = resolve_root()
-    batch = execution.run_many(root, drafts, max_concurrency=2)
+    batch = execution.run_many(drafts, repository_root=root, max_concurrency=2)
     for entry in batch.runs:
         if entry.result is not None:
             print(f"{entry.run_id}: {entry.result.status} {entry.result.path}")

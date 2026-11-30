@@ -40,7 +40,7 @@ class StageArtifactRef(ProtocolModel):
 
 
 class ArtifactPointer(ProtocolModel):
-    """Select one artifact accepted as a reusable input."""
+    """Identify one artifact in a completed run and its benchmark evidence."""
 
     schema_version: Literal[2] = 2
     run: RunResultRef
