@@ -14,6 +14,7 @@ from viper._cloud import (
 )
 from viper._discovery import register_copy
 from viper._local_scope import scoped_local_resolution
+from viper._source import RunFetcher
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.references import (
     LocalStageResultSnapshotRef,
@@ -101,6 +102,34 @@ def test_discovery_fetches_only_selected_member(tmp_path, monkeypatch):
         monkeypatch.setattr(provider, "iter_discovery", reject)
         assert ArtifactStore(root, targets=(target,)).read(reference) == b"aaa"
         assert len(provider.fetch_to_path_calls) == 1
+
+
+def test_fetcher_prefers_available_original_to_discovery(tmp_path, monkeypatch):
+    """A permitted original workspace remains readable during a cloud outage."""
+    root, provider, target, copy = _published(tmp_path, monkeypatch)
+    assert isinstance(copy.source, LocalStageResultSnapshotRef)
+    reference = resolve_snapshot_file_ref(copy.source, copy.source_files[0])
+
+    def reject(*args, **kwargs):
+        raise ViperCloudError("discovery unavailable")
+
+    monkeypatch.setattr(provider, "iter_discovery", reject)
+    with RunFetcher(root, ArtifactStore(root, targets=(target,)), "") as fetcher:
+        assert fetcher.read(reference) == b"aaa"
+        assert fetcher(reference.stored_at) == b"aaa"
+        assert fetcher.snapshot_files(copy.source) == copy.source_files
+    assert provider.fetch_to_path_calls == []
+
+
+def test_fetcher_discovers_after_original_payload_eviction(tmp_path, monkeypatch):
+    """Recover from cloud when original inventory survives without its payload."""
+    root, provider, target, copy = _published(tmp_path, monkeypatch)
+    assert isinstance(copy.source, LocalStageResultSnapshotRef)
+    reference = resolve_snapshot_file_ref(copy.source, copy.source_files[0])
+    ArtifactStore(copy.source.workspace).resolve(reference).unlink()
+    with RunFetcher(root, ArtifactStore(root, targets=(target,)), "") as fetcher:
+        assert fetcher.read(reference) == b"aaa"
+    assert len(provider.fetch_to_path_calls) == 1
 
 
 def test_discovery_rejects_wrong_original_member(tmp_path, monkeypatch):

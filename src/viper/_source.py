@@ -13,6 +13,7 @@ from weakref import finalize
 
 import viper._subprocess as subprocess
 
+from ._cloud import SnapshotSources
 from ._git_proof import capture_git_file_proof, verify_git_file_proof
 from ._offload import current_session
 from ._schema import RelPath
@@ -205,13 +206,19 @@ class RunFetcher:
         )
         if self.store.registry.snapshot(source) is not None:
             return self.store
+        if self.store.allow_foreign_local and location.workspace.is_dir():
+            original = local_artifact_store(location)
+            record = original.registry.snapshot(source)
+            if record is not None:
+                self.store.registry.register_snapshot(
+                    SnapshotSources(inventory=record.inventory)
+                )
+                return self.store
         if self.store.discover_snapshot(source) is not None:
             return self.store
-        if not self.store.allow_foreign_local:
-            raise LocalStoreError(
-                "local snapshot inventory is not registered in this workspace"
-            )
-        return local_artifact_store(location=location, targets=self.store.targets)
+        raise LocalStoreError(
+            "local snapshot inventory is not registered in this workspace"
+        )
 
     def _hold(self, reference: ResolvedFileRef) -> None:
         """Protect a file before returning a remembered or newly resolved path."""
