@@ -10,6 +10,7 @@ from tests.sharding import parse_shard, shard_nodeids
 from viper import _offload
 
 TIER_BY_MODULE = {
+    "test_cloud_discovery": "contract",
     "test_git_proof": "contract",
     "test_offload_cleanup": "contract",
     "test_background_publication": "contract",
@@ -86,6 +87,7 @@ TIER_BY_MODULE = {
 }
 
 DOMAIN_BY_MODULE = {
+    "test_cloud_discovery": "domain_storage",
     "test_git_proof": "domain_storage",
     "test_offload_cleanup": "domain_storage",
     "test_background_publication": "domain_storage",

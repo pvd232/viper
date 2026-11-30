@@ -7,7 +7,7 @@ import os
 import shutil
 import tempfile
 import tomllib
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal, Protocol, TypeVar
@@ -317,23 +317,25 @@ class ArtifactStore:
         return registered
 
     def _discovered_remotes(
-        self,
-        reference: ResolvedFileRef,
-    ) -> dict[ResolvedFileRef, SnapshotCopy | None]:
-        """Find candidates by original member identity, without certifying copies."""
+        self, reference: ResolvedFileRef
+    ) -> Iterator[tuple[ResolvedFileRef, SnapshotCopy | None]]:
+        """Find cloud candidates for one original snapshot member."""
         source = snapshot_for(reference.stored_at)
         if isinstance(source, GitSource):
-            return {}
+            return
         record = self.discover_snapshot(source)
         if record is None:
-            return {}
+            return
         member = reference.snapshot_member()
         if member not in record.inventory.source_files:
             raise VerificationError("discovered file differs from original inventory")
-        candidates: dict[ResolvedFileRef, SnapshotCopy | None] = {}
+        seen = set()
         for copy in self._discovered[source]:
             assert copy.published is not None
-            candidates[resolve_snapshot_file_ref(copy.published, member)] = copy
+            remote = resolve_snapshot_file_ref(copy.published, member)
+            if remote not in seen:
+                seen.add(remote)
+                yield remote, copy
         directory = f"snapshots/{document_digest(source)}/files/{member.sha256}"
         for remote in read_records(
             self.discovery_clients(), directory, ResolvedFileRef
@@ -343,20 +345,23 @@ class ArtifactStore:
                 remote.bytes,
             ) != (reference.sha256, reference.bytes):
                 raise VerificationError("discovered file has another byte identity")
-            candidates.setdefault(remote, None)
-        return candidates
+            if remote not in seen:
+                seen.add(remote)
+                yield remote, None
 
-    def _check_discovered_remote(
+    def _check_remote_member(
         self, remote: ResolvedFileRef, copy: SnapshotCopy | None, service: ViperCloud
     ) -> None:
-        """Check the sealed destination inventory before reading selected bytes."""
+        """Check a file's membership in the sealed cloud revision."""
         location = remote.stored_at
         if not isinstance(location, (GcsFileRef, HuggingFaceFileRef)):
             raise VerificationError("discovered file requires a cloud address")
         snapshot = snapshot_for(location)
         if copy is not None:
-            if copy.published != snapshot or not service.manifest_matches(
-                snapshot, copy.expected
+            if (
+                copy.published != snapshot
+                or remote.snapshot_member() not in copy.expected.files
+                or not ViperCloud.manifest_matches(service, snapshot, copy.expected)
             ):
                 raise VerificationError(
                     "discovered copy differs from sealed destination"
@@ -782,7 +787,9 @@ class ArtifactStore:
         cloud: ViperCloud,
         cache: VerifiedObjectCache,
     ) -> Path:
-        """Download, verify and install one file, retaining its exact cloud proof."""
+        """Download one verified file and record its cloud address."""
+        if (reference.sha256, reference.bytes) != (remote.sha256, remote.bytes):
+            raise VerificationError("cloud file differs from the requested identity")
         self.hold(reference)
         temporary = cache.temporary_path(reference)
         try:
@@ -935,26 +942,31 @@ class ArtifactStore:
                     member if bind_original else remote_member,
                 )
             )
-        # Local registered backing is preferred. Discovery supplies candidates on a
-        # cold lookup, never a fully verified snapshot proof.
-        discovered: dict[ResolvedFileRef, SnapshotCopy | None] = {}
-        if not candidates or source in self._discovered:
-            discovered = self._discovered_remotes(reference)
-            if discovered:
-                record = self.registry.snapshot(source)
-                if record is None or member not in record.inventory.source_files:
-                    raise VerificationError(
-                        "discovered inventory omits original member"
-                    )
-                candidates.extend((remote, source, member) for remote in discovered)
-        if original_cloud:
-            candidates.append((reference, source, member))
-        if not candidates:
-            if failure is not None:
-                raise failure
-            raise LocalStoreError("registered local payload is unavailable")
+
+        def downloads() -> Iterator[
+            tuple[
+                ResolvedFileRef,
+                StageResultSnapshotRef | GitSource | None,
+                SnapshotFileRef,
+                bool,
+                SnapshotCopy | None,
+            ]
+        ]:
+            """Try registered proofs before querying discovery."""
+            seen: set[ResolvedFileRef] = set()
+            for remote, binding_source, binding_member in candidates:
+                if remote not in seen:
+                    seen.add(remote)
+                    yield remote, binding_source, binding_member, False, None
+            for remote, copy in self._discovered_remotes(reference):
+                if remote not in seen:
+                    seen.add(remote)
+                    yield remote, source, member, True, copy
+            if original_cloud and reference not in seen:
+                yield reference, source, member, False, None
+
         restore_error: Exception | None = None
-        for download, binding_source, binding_member in candidates:
+        for download, binding_source, binding_member, discovered, copy in downloads():
             try:
                 if (
                     record is None
@@ -969,10 +981,8 @@ class ArtifactStore:
                 service = self._cloud(
                     download.stored_at, cloud if download == reference else None
                 )
-                if download in discovered:
-                    self._check_discovered_remote(
-                        download, discovered[download], service
-                    )
+                if discovered:
+                    self._check_remote_member(download, copy, service)
                 installed = self._download(reference, download, service, cache)
             except (OSError, ViperCloudError, VerificationError) as error:
                 restore_error = error
@@ -988,8 +998,11 @@ class ArtifactStore:
                 )
             self.record_path(reference, installed)
             return (installed.read_bytes(), installed) if as_bytes else installed
-        assert restore_error is not None
-        raise restore_error
+        if restore_error is not None:
+            raise restore_error
+        if failure is not None:
+            raise failure
+        raise LocalStoreError("registered local payload is unavailable")
 
     def cloud_target(
         self,
@@ -1427,12 +1440,9 @@ def import_discovered_files(
                     raise VerificationError("cloud file belongs to another destination")
             if known:
                 continue
-            record = store._snapshot_record(source, cloud=cloud)
+            store._check_remote_member(reference, None, cloud)
+            store._snapshot_record(source, cloud=cloud)
             member = reference.snapshot_member()
-            if member not in record.inventory.source_files:
-                raise VerificationError(
-                    "cloud file differs from its snapshot inventory"
-                )
             installed = store._download(reference, reference, cloud, store._objects)
             store.registry.record_materialization(
                 source, member, installed, custody="cache"
