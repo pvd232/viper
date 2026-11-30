@@ -77,7 +77,6 @@ from viper.authoring import (
     download,
     experiment,
     freeze_run_plan,
-    freeze_stage_plan,
     plan,
     replicate,
     run_artifact,
@@ -3095,22 +3094,37 @@ def test_stage_runs_are_complete_independent_runs(
     selected = run_artifact(build.path)
     assert selected.run == build.reference
     assert selected.artifact.artifact_name == "features"
-    frozen = freeze_stage_plan(
-        stage_paths["embed"],
-        inputs=(external_input("features", source=selected),),
+    authored = call_tool(
+        root,
+        "execute",
+        "freeze_stage_plan",
+        {
+            "stage_spec": stage_paths["embed"].relative_to(root).as_posix(),
+            "inputs": [
+                {
+                    "name": "features",
+                    "run_path": build.path.relative_to(root).as_posix(),
+                }
+            ],
+        },
     )
-    assert frozen.run.run_id != parent.run.run_id
-    assert frozen.run.source == parent.run.source
-    assert len(frozen.run.stages) == 1
-    stage_path = frozen.stage_path
+    assert not authored.is_error, authored.structured_content
+    run_spec = Path(authored.structured_content["run_spec"])
+    stage_path = Path(authored.structured_content["stage_spec"])
+    reference = RunPlanRef.model_validate(authored.structured_content["reference"])
+    derived = RunPlan.model_validate(parse_yaml_bytes(run_spec.read_bytes()))
+    assert derived.run_id != parent.run.run_id
+    assert derived.source == parent.run.source
+    assert len(derived.stages) == 1
+    assert not run_spec.with_name("resolved.yaml").exists()
     with pytest.raises(RunError) as caught:
         execution_module.stage(stage_path)
     failed = caught.value.result
     assert failed is not None
-    assert failed.record.spec == frozen.reference
-    result = execution_module.retry(frozen.files[-1])
+    assert failed.record.spec == reference
+    result = execution_module.retry(run_spec)
     assert result.status == "succeeded"
-    assert result.record.spec == frozen.reference
+    assert result.record.spec == reference
     assert result.record.attempts[:-1] == failed.record.attempts
     with RunFetcher(root, ArtifactStore(root), REPOSITORY) as fetcher:
         verified = verify_run_result(

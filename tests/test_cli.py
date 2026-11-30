@@ -312,6 +312,7 @@ class CommandLineTests(unittest.TestCase):
             "validate-run": ["validate-run", "missing.yaml"],
             "preflight": ["preflight", "missing.yaml"],
             "stage": ["stage", "missing.yaml"],
+            "freeze-stage-plan": ["freeze-stage-plan", "missing.yaml"],
             "run": ["run", "missing.yaml"],
             "retry": ["retry", "missing.yaml"],
             "execute-benchmark": [
@@ -384,6 +385,7 @@ class CommandLineTests(unittest.TestCase):
         (["preflight", "spec.yaml"], False),
         (["run", "spec.yaml"], False),
         (["stage", "spec.yaml"], False),
+        (["freeze-stage-plan", "spec.yaml"], False),
         (["retry", "spec.yaml"], False),
         (["run-many", "spec.yaml"], False),
         (["execute-benchmark", "run.yaml"], False),

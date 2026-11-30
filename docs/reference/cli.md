@@ -18,7 +18,7 @@ viper --json verify-run path/to/resolved.yaml \
 | Goal | Commands |
 | --- | --- |
 | Create and inspect a workspace | `init`, `capabilities`, `schema`, `env doctor` |
-| Validate or execute plans | `validate-stage`, `validate-resolved-stage`, `validate-run`, `preflight`, `stage`, `run`, `run-many`, `retry` |
+| Author, validate or execute plans | `validate-stage`, `validate-resolved-stage`, `validate-run`, `preflight`, `freeze-stage-plan`, `stage`, `run`, `run-many`, `retry` |
 | Verify evidence | `verify-run`, `verify-benchmark`, `verify-pointer`, `execute-benchmark` |
 | Inspect and recover runs | `status`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `export-run`, `publication-status`, `retry-publication` |
 | Build and query the catalog | `catalog-refresh`, `search-runs`, `search-artifacts`, `search-measurements`, `search-benchmarks` |
@@ -44,9 +44,15 @@ the run; repeat the option when more than one repository supplies code. Verifica
 load executable workspace code, including artifact loaders. Select repositories whose
 code you have reviewed.
 
-Execution commands `preflight`, `run`, `stage`, `retry`, `run-many` and
+Plan commands `preflight`, `freeze-stage-plan`, `run`, `stage`, `retry`, `run-many` and
 `execute-benchmark` accept repeated `--trust-source` flags for additional
 approved producer repositories. The current workspace source remains the default.
+
+Use `freeze-stage-plan STAGE_SPEC --input NAME RUN_PATH` to select a
+prior-run artifact during authoring. Repeat the option for multiple inputs.
+Append `STAGE_ID ARTIFACT_NAME` for a named output and use `--output NAME`
+if the new plan needs an explicit result selection. The command returns
+the frozen stage and run paths; it does not execute either.
 
 Run `viper execute-benchmark RESOLVED_RUN` from the workspace to confirm
 the benchmark selected by that saved run's plan. Replace `RESOLVED_RUN`

@@ -30,6 +30,7 @@ from .api import (
     REQUEST_REGISTRY,
     APIModel,
     CapabilitiesSuccess,
+    FreezeStagePlanRequest,
     LocalRunPath,
     OperationName,
     ViperFailure,
@@ -69,7 +70,9 @@ execution. A client timeout leaves the outcome uncertain. Inspect status
 using the known run_id or journal path on a separate connection before another
 execution request. The journal records durable state; process liveness requires
 separate observation. Retry selects the previously attempted immutable plan.
-Changed source or inputs require a new plan. Failure details retain available
+Changed source or inputs require a new plan. Use freeze_stage_plan to author
+a saved stage's prior-run inputs, then execute_stage on the returned stage_spec.
+Failure details retain available
 journal paths and references. Use publication_status with publication_path;
 retry failed uploads through retry_publication in execute mode.
 Inspect each batch outcome and benchmark result.status separately from the API
@@ -291,6 +294,11 @@ def _bind_request(
             )
         else:
             _check_references(root, value, discover=discover)
+    if isinstance(request, FreezeStagePlanRequest):
+        updates["inputs"] = tuple(
+            item.model_copy(update={"run_path": _workspace_path(root, item.run_path)})
+            for item in request.inputs
+        )
     if resolve_root(root, require_git=requires_git_root(operation)) != root:
         raise RootError("MCP startup root must be the exact workspace root")
     return request.model_copy(update=updates)

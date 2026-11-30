@@ -79,6 +79,24 @@ def parse_artifact_selector(value: str) -> tuple[str, str]:
     return stage_id, artifact_name
 
 
+class _StageInputAction(argparse.Action):
+    """Parse a repeated named input selection for stage authoring."""
+
+    def __call__(
+        self,
+        parser: ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        if len(values) not in (2, 4):
+            parser.error("--input requires NAME RUN_PATH [STAGE_ID ARTIFACT_NAME]")
+        selection = dict(
+            zip(("name", "run_path", "stage_id", "artifact_name"), values, strict=False)
+        )
+        setattr(namespace, self.dest, [*getattr(namespace, self.dest), selection])
+
+
 def parse_query(value: str) -> dict[str, Any]:
     """Parse one catalog query object from the command line."""
     try:
@@ -324,6 +342,24 @@ def build_parser() -> ArgumentParser:
     preflight.add_argument("run_spec", type=Path)
     add_root(preflight, infer_from_path=True)
     _add_source_trust(preflight)
+
+    freeze = commands.add_parser(
+        "freeze-stage-plan",
+        help="author a complete single-stage plan without executing it",
+    )
+    freeze.add_argument("stage_spec", type=Path)
+    add_root(freeze, infer_from_path=True)
+    freeze.add_argument(
+        "--input",
+        dest="inputs",
+        nargs="+",
+        action=_StageInputAction,
+        default=[],
+        metavar="VALUE",
+        help="NAME RUN_PATH [STAGE_ID ARTIFACT_NAME]; repeat for each input",
+    )
+    freeze.add_argument("--output", help="select the terminal output during authoring")
+    _add_source_trust(freeze)
 
     execute = commands.add_parser(
         "stage",
@@ -632,6 +668,8 @@ def _human_success(result: SuccessModel) -> str:
             if failures == 0
             else f"preflight found {failures} failures"
         )
+    if result.operation == "freeze_stage_plan":
+        return f"frozen stage: {getattr(result, 'stage_spec')}"
     if result.operation == "execute_stage":
         return f"completed and verified single-stage run {getattr(result, 'run_id')}"
     if result.operation == "run":

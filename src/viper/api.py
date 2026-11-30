@@ -32,7 +32,9 @@ from ._terminal import read_local_benchmark_terminal, read_local_run_terminal
 from .artifact_values import (
     ArtifactPointer,
 )
-from .authoring import StageSelectionError
+from .authoring import StageSelectionError, run_artifact
+from .authoring import freeze_stage_plan as freeze_saved_stage
+from .authoring import input as author_input
 from .benchmark import BenchmarkResult
 from .catalog import (
     ArtifactPage,
@@ -72,7 +74,7 @@ from .execution.results import (
     RunExecutionResult,
     RunExportResult,
 )
-from .ids import RunId, StageId
+from .ids import InputName, OutputName, RunId, StageId
 from .inspection import (
     InspectionError,
     PlanDiff,
@@ -107,6 +109,7 @@ from .knowledge import knowledge as open_knowledge
 from .preflight import PreflightCheck, preflight_plan
 from .references import (
     ResolvedFileRef,
+    RunPlanRef,
     RunResultRef,
 )
 from .repository import (
@@ -146,6 +149,7 @@ from .storage import (
     ArtifactStore,
     LocalStoreError,
     PublicationStatus,
+    workflow,
 )
 from .storage import publication_status as observe_publication
 from .storage import retry_publication as recover_publication
@@ -165,6 +169,7 @@ OperationName = Literal[
     "validate_resolved_stage",
     "validate_run_spec",
     "preflight",
+    "freeze_stage_plan",
     "execute_stage",
     "run",
     "run_many",
@@ -364,6 +369,49 @@ class PreflightSuccess(SuccessModel):
     run_id: RunId | None
     ready: bool
     checks: tuple[PreflightCheck, ...]
+
+
+class StageInputSelection(APIModel):
+    """Name an input and select its artifact from a saved run."""
+
+    name: InputName
+    run_path: Path
+    stage_id: StageId | None = None
+    artifact_name: OutputName | None = None
+
+    @model_validator(mode="after")
+    def validate_selection(self) -> Self:
+        """Require both output names, or neither for the terminal artifact."""
+        if (self.stage_id is None) != (self.artifact_name is None):
+            raise ValueError("stage_id and artifact_name must be supplied together")
+        return self
+
+
+class FreezeStagePlanRequest(_OptionalSourceTrust):
+    """Author a saved stage's standalone plan before execution."""
+
+    stage_spec: Path
+    root: Path | None = None
+    inputs: tuple[StageInputSelection, ...] = ()
+    output: OutputName | None = None
+
+    @model_validator(mode="after")
+    def validate_input_names(self) -> Self:
+        """Reject duplicate named selections before resolving producers."""
+        if len({item.name for item in self.inputs}) != len(self.inputs):
+            raise ValueError("input names must be unique")
+        return self
+
+
+class FreezeStagePlanSuccess(SuccessModel):
+    """Return the frozen paths and immutable plan identity without executing it."""
+
+    operation: Literal["freeze_stage_plan"] = "freeze_stage_plan"
+    run_id: RunId
+    stage_spec: Path
+    run_spec: Path
+    reference: RunPlanRef
+    publication_path: Path | None = None
 
 
 class ExecuteStageRequest(_OptionalSourceTrust):
@@ -1049,6 +1097,66 @@ def preflight(request: PreflightRequest) -> PreflightSuccess:
         run_id=report.run_id,
         ready=report.ready,
         checks=report.checks,
+    )
+
+
+def freeze_stage_plan(request: FreezeStagePlanRequest) -> FreezeStagePlanSuccess:
+    """Freeze a saved stage with prior-run inputs, without executing it.
+
+    Each input selects a saved run's terminal artifact or an exact named output.
+    Execute the returned stage_spec separately. Existing frozen inputs are retained.
+    """
+    operation = "freeze_stage_plan"
+    path = (
+        request.stage_spec
+        if request.root is not None
+        else request.stage_spec.absolute()
+    )
+    root = _root(request.root or path, operation)
+    try:
+        with workflow(root):
+            inputs = tuple(
+                author_input(
+                    item.name,
+                    source=run_artifact(
+                        item.run_path,
+                        item.stage_id,
+                        item.artifact_name,
+                        repository_root=root,
+                        trusted_source_repositories=request.trusted_source_repositories,
+                    ),
+                )
+                for item in request.inputs
+            )
+            frozen = freeze_saved_stage(
+                path,
+                repository_root=root,
+                inputs=inputs,
+                output=request.output,
+                trusted_source_repositories=request.trusted_source_repositories,
+            )
+    except StageSelectionError as exc:
+        raise _application_error(operation, "invalid_request", str(exc)) from exc
+    except (VerificationError, WorkspaceError, RestoreError, LocalStoreError) as exc:
+        raise _application_error(
+            operation, "verification_failed", "stage authoring verification failed"
+        ) from exc
+    except FileExistsError as exc:
+        raise _application_error(
+            operation, "write_conflict", "frozen plan already contains different bytes"
+        ) from exc
+    except PublicationError as exc:
+        raise _application_error(
+            operation, "publication_failed", "stage plan publication failed"
+        ) from exc
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise _document_error(operation, path, exc) from exc
+    return FreezeStagePlanSuccess(
+        run_id=frozen.run.run_id,
+        stage_spec=frozen.stage_path,
+        run_spec=root / frozen.reference.stored_at.path,
+        reference=frozen.reference,
+        publication_path=frozen.publication_path,
     )
 
 
@@ -2110,6 +2218,7 @@ _OPERATION_REGISTRY: dict[OperationName, tuple[Handler, OperationEffect]] = {
     "validate_resolved_stage": (validate_resolved_stage, "excluded"),
     "validate_run_spec": (validate_run_spec, "excluded"),
     "preflight": (preflight, "execute"),
+    "freeze_stage_plan": (freeze_stage_plan, "execute"),
     "execute_stage": (execute_stage, "execute"),
     "run": (run_request, "execute"),
     "run_many": (run_many, "execute"),
@@ -2467,6 +2576,9 @@ __all__ = [
     "CatalogSyncSuccess",
     "CompareRunsRequest",
     "CompareRunsSuccess",
+    "FreezeStagePlanRequest",
+    "FreezeStagePlanSuccess",
+    "StageInputSelection",
     "ExecuteStageRequest",
     "ExecuteStageSuccess",
     "ExecuteBenchmarkRequest",
@@ -2540,6 +2652,7 @@ __all__ = [
     "dispatch",
     "env_doctor",
     "execute_stage",
+    "freeze_stage_plan",
     "execute_benchmark",
     "restore_artifacts",
     "get_capabilities",

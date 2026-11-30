@@ -83,6 +83,31 @@ its frozen terminal artifact, including its role and immutable identity.
 Supply stage and artifact names to select another output. If the stage has
 several outputs without an unambiguous default, select `output` during authoring.
 
+For CLI use, freeze the stage first and execute the returned `stage_spec`:
+
+```bash
+viper --json freeze-stage-plan EMBED_SPEC --input features PREPARED_RESULT
+viper stage FROZEN_STAGE_SPEC
+```
+
+Repeat `--input NAME RUN_PATH` for each former same-run input. Append the
+stage and artifact names to select a nonterminal output, as in
+`--input features PREPARED_RESULT prepare features`.
+
+In execute-mode MCP, call `freeze_stage_plan` with:
+
+```json
+{
+  "stage_spec": "EMBED_SPEC",
+  "inputs": [{"name": "features", "run_path": "PREPARED_RESULT"}]
+}
+```
+
+Replace the placeholders with saved workspace paths. Add `stage_id` and
+`artifact_name` together for a named output. Pass the returned `stage_spec`
+to `execute_stage` in a separate call. The authoring operation only saves
+the plan; it does not allocate an execution attempt.
+
 Execution accepts only the saved stage path and runtime options. It never
 replaces frozen inputs. Retry a failure using its new run's `spec.yaml`.
 

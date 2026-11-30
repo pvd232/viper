@@ -52,6 +52,8 @@ from viper.api import (
     status,
     validate_stage,
 )
+from viper.artifact_values import StageArtifactRef
+from viper.benchmark import RunArtifactDraft
 from viper.catalog import Catalog, CatalogRefreshResult, _reference_key
 from viper.cli import _compare_runs_summary, main
 from viper.evidence import VerificationError
@@ -93,6 +95,7 @@ from viper.references import (
     LocalFileRef,
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
+    RunPlanRef,
     RunResultRef,
 )
 from viper.repository import InitConflict, RootError
@@ -102,6 +105,7 @@ from viper.restoration import (
     RestoredFile,
     RestoreResult,
 )
+from viper.roles import DataRole
 from viper.runs import RunPlan, RunStageRef
 
 
@@ -892,6 +896,168 @@ def test_stage_api_matches_cli_and_mcp(
         )
         assert rejected.is_error
     assert len(calls) == 3
+
+
+def test_stage_authoring_api_cli_mcp_parity(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Select simple paths and names through the shared authoring adapter."""
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(root)), check=True)
+    stage_path = root / "stage.yaml"
+    producer_path = root / "resolved.yaml"
+    for path in (stage_path, producer_path):
+        path.write_text("fixture")
+    producer = RunResultRef(
+        sha256="a" * 64,
+        bytes=7,
+        stored_at=LocalFileRef(workspace=root, commit="b" * 64, path="resolved.yaml"),
+    )
+    plan_ref = RunPlanRef(
+        sha256="c" * 64,
+        bytes=7,
+        stored_at=LocalFileRef(
+            workspace=root, commit="d" * 64, path="frozen/spec.yaml"
+        ),
+    )
+    calls = []
+
+    def select(
+        path: Path, stage_id: str | None, artifact_name: str | None, **kwargs: Any
+    ) -> RunArtifactDraft:
+        """Observe producer selection without loading scientific code."""
+        calls.append((path, stage_id, artifact_name, kwargs))
+        return RunArtifactDraft(
+            run=producer,
+            artifact=StageArtifactRef(
+                stage_id=stage_id or "train", artifact_name=artifact_name or "model"
+            ),
+            path="inputs/model.bin",
+            data_role=DataRole.TRAIN,
+        )
+
+    freezes = []
+
+    def freeze(path: Path, **kwargs: Any) -> Any:
+        """Observe the existing authoring call; do not allocate an attempt."""
+        freezes.append((path, kwargs))
+        return SimpleNamespace(
+            run=SimpleNamespace(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            stage_path=root / "frozen/stages/eval/spec.yaml",
+            reference=plan_ref,
+            publication_path=None,
+        )
+
+    monkeypatch.setattr(api, "run_artifact", select)
+    monkeypatch.setattr(api, "freeze_saved_stage", freeze)
+    monkeypatch.chdir(tmp_path)
+    payload: dict[str, Any] = {
+        "stage_spec": str(stage_path),
+        "output": "predictions",
+        "inputs": [
+            {"name": "model", "run_path": str(producer_path)},
+            {
+                "name": "prior",
+                "run_path": str(producer_path),
+                "stage_id": "train",
+                "artifact_name": "model",
+            },
+        ],
+        "trusted_source_repositories": ["https://example.test/source"],
+    }
+    result = dispatch("freeze_stage_plan", payload)
+    assert isinstance(result, api.FreezeStagePlanSuccess)
+    assert (
+        main(
+            [
+                "--json",
+                "freeze-stage-plan",
+                str(stage_path),
+                "--input",
+                "model",
+                str(producer_path),
+                "--input",
+                "prior",
+                str(producer_path),
+                "train",
+                "model",
+                "--output",
+                "predictions",
+                "--trust-source",
+                "https://example.test/source",
+            ]
+        )
+        == 0
+    )
+    cli_result = json.loads(capsys.readouterr().out)
+    mcp_result = call_tool(
+        root,
+        "execute",
+        "freeze_stage_plan",
+        {
+            **payload,
+            "stage_spec": "stage.yaml",
+            "inputs": [
+                {**item, "run_path": "resolved.yaml"} for item in payload["inputs"]
+            ],
+        },
+    )
+    assert not mcp_result.is_error
+    assert cli_result == json.loads(result_json_bytes(result))
+    assert mcp_result.structured_content == cli_result
+    assert len(freezes) == 3
+    assert all(item == freezes[0] for item in freezes)
+    assert freezes[0][0] == stage_path
+    assert freezes[0][1]["output"] == "predictions"
+    assert [item.name for item in freezes[0][1]["inputs"]] == ["model", "prior"]
+    assert calls[:2] == calls[2:4] == calls[4:]
+    assert calls[0][1:3] == (None, None)
+    assert calls[1][1:3] == ("train", "model")
+    assert calls[0][3]["trusted_source_repositories"] == frozenset(
+        {"https://example.test/source"}
+    )
+
+    assert "freeze_stage_plan" not in {tool.name for tool in tool_registry("read")}
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("fixture")
+    linked = root / "linked.yaml"
+    linked.symlink_to(outside)
+    for invalid in (str(outside), "../outside.yaml", "linked.yaml"):
+        rejected = call_tool(
+            root,
+            "execute",
+            "freeze_stage_plan",
+            {
+                "stage_spec": "stage.yaml",
+                "inputs": [{"name": "model", "run_path": invalid}],
+            },
+        )
+        assert rejected.is_error
+        assert rejected.structured_content["origin"] == "request"
+    for invalid_inputs in (
+        [{"name": "model", "run_path": "resolved.yaml", "stage_id": "train"}],
+        [{"name": "model", "run_path": "resolved.yaml"}] * 2,
+    ):
+        rejected = call_tool(
+            root,
+            "execute",
+            "freeze_stage_plan",
+            {
+                "stage_spec": "stage.yaml",
+                "inputs": invalid_inputs,
+            },
+        )
+        assert rejected.is_error
+        assert rejected.structured_content["origin"] == "request"
+    assert len(freezes) == 3
+    assert (
+        main(["--json", "freeze-stage-plan", str(stage_path), "--input", "model"]) == 1
+    )
+    assert json.loads(capsys.readouterr().out)["origin"] == "cli"
 
 
 @pytest.mark.parametrize("operation,attempt_id", (("run", 1), ("retry", 2)))

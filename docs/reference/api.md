@@ -410,6 +410,7 @@ operations.
 | `validate_resolved_stage` | `ValidateResolvedStageRequest` | `ValidateResolvedStageSuccess` | `validate-resolved-stage` |
 | `validate_run_spec` | `ValidateRunSpecRequest` | `ValidateRunSpecSuccess` | `validate-run` |
 | `preflight` | `PreflightRequest` | `PreflightSuccess` | `preflight` |
+| `freeze_stage_plan` | `FreezeStagePlanRequest` | `FreezeStagePlanSuccess` | `freeze-stage-plan` |
 | `execute_stage` | `ExecuteStageRequest` | `ExecuteStageSuccess` | `stage` |
 | `run` | `RunRequest` | `RunSuccess` | `run` |
 | `run_many` | `RunManyRequest` | `RunManySuccess` | `run-many` |

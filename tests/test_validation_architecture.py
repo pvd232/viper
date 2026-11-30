@@ -167,6 +167,7 @@ def test_operations_resolve_project_root_once() -> None:
     expected_calls = {
         "preflight": 1,
         "execute_stage": 1,
+        "freeze_stage_plan": 1,
         "run_request": 1,
         "retry_request": 1,
         "execute_benchmark": 1,

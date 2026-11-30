@@ -3,7 +3,10 @@
 Connect an MCP client to a VIPER workspace to inspect runs, query measurements,
 and execute approved saved plans. Human authors construct experiments through
 [the Python API](api.md); MCP tools accept JSON requests for saved plans and
-records. The workspace must contain `viper.toml`. Catalog sync and search also
+records. Execute-mode clients can also freeze an independent stage with
+prior-run inputs using `freeze_stage_plan`; execute its returned stage path
+separately. See [independent stage execution](../how-to/execution.md#execute-one-stage-independently).
+The workspace must contain `viper.toml`. Catalog sync and search also
 work without a Git checkout; operations on committed plans require a Git root.
 The [CLI reference](cli.md) provides the same machine-readable results
 for agents with shell access.
