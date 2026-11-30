@@ -52,6 +52,30 @@ raises an error and leaves the existing index intact.
 Refresh and automatic registration share a writer lock; a competing writer
 receives an error and leaves the catalog unchanged.
 
+## Synchronize published results
+
+Configure the receiving workspace with the same cloud repository and destination
+as the producer. See the [cloud guide](cloud-storage.md#restore-on-another-machine).
+In that workspace:
+
+```python
+from viper.catalog import catalog
+
+index = catalog()
+sync = index.sync()
+print(sync.accepted)
+```
+
+The sync verifies new run and benchmark results from the cloud path index.
+It retains existing catalog entries, including local runs and knowledge.
+The same immutable reference is indexed once; subsequent syncs can discover
+results published at any path. In a configuration-only workspace,
+pass `trusted_source_repositories` containing the approved source URLs.
+
+Use `viper catalog-sync` from the command line, or `catalog_sync` in MCP
+execute mode. Queries remain local. Use `catalog_refresh` when you want to
+replace the local catalog with an explicitly selected set of results.
+
 ## Search and paginate
 
 Query objects select records by their fields. Each response contains `items`

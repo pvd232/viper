@@ -434,18 +434,18 @@ class PublicationSession:
     def record_terminal(
         self, reference: RunResultRef | ResolvedBenchmarkResultRef
     ) -> None:
-        """Select the authoritative terminal reference for this workflow."""
+        """Record the final reference for a result path."""
         with self._mutex:
             self.hold(reference)
             self._terminals[reference.stored_at.path] = reference
 
     def note_result(self, succeeded: bool) -> None:
-        """Keep a returned scientific failure from becoming cleanup success."""
+        """Record a failed run even if the workflow returns normally."""
         with self._mutex:
             self._successful = self._successful and succeeded
 
     def refs(self) -> tuple[ResolvedFileRef, ...]:
-        """Include files found by background recovery as well as foreground reads."""
+        """Return all file references recorded by this workflow."""
         with self._mutex:
             refs = {
                 document_digest(ref): ref
@@ -687,7 +687,7 @@ def _verify_copy_targets(
 
 
 def completed_copies(path: Path, operation: Operation) -> tuple[SnapshotCopy, ...]:
-    """Validate all admitted jobs against the durable registry and destinations."""
+    """Check that every queued snapshot has a verified copy at each target."""
     if operation.status == "running":
         raise PublicationError("workflow is still open")
     registry = StorageRegistry(operation.root, operation.store)

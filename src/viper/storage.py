@@ -34,7 +34,7 @@ from ._cloud import (
     source_file,
     validate_snapshot_copy,
 )
-from ._discovery import read_records
+from ._discovery import read_records, terminal_type
 from ._git_proof import GIT_PROOF_PREFIX, GitFileProof, proof_member_path
 from ._local_scope import local_scope_root
 from ._offload import (
@@ -202,7 +202,7 @@ def content_revision(
 
 
 class ArtifactStore:
-    """Save snapshot file lists and find the files in local or cloud storage."""
+    """Store inventories and resolve files from local or cloud storage."""
 
     def __init__(
         self,
@@ -244,7 +244,7 @@ class ArtifactStore:
         self._discovered: dict[StageResultSnapshotRef, tuple[SnapshotCopy, ...]] = {}
 
     def discovery_clients(self) -> tuple[tuple[PublicationTarget, ViperCloud], ...]:
-        """Open only the configured or explicitly selected discovery workspaces."""
+        """Open the configured discovery targets."""
         if self._discovery_clients is None:
             session = current_session()
             targets = self.targets or (() if session is None else session.targets)
@@ -267,7 +267,9 @@ class ArtifactStore:
     def discover_terminal(
         self, path: RelPath, model: type[_Terminal]
     ) -> _Terminal | None:
-        """Select an unambiguous original terminal reference from discovery."""
+        """Find the original reference for a run or benchmark result."""
+        if terminal_type(path) is not model:
+            raise VerificationError("discovery terminal path is invalid")
         refs = tuple(read_records(self.discovery_clients(), f"paths/{path}", model))
         if any(ref.stored_at.path != path for ref in refs):
             raise VerificationError("discovered terminal has another logical path")
@@ -280,7 +282,7 @@ class ArtifactStore:
     def discover_snapshot(
         self, source: StageResultSnapshotRef
     ) -> SnapshotSources | None:
-        """Recover original inventory metadata; keep discovered copies unverified."""
+        """Find and register the original inventory metadata."""
         if source in self._discovered:
             return self.registry.snapshot(source)
         clients = self.discovery_clients()
@@ -319,7 +321,7 @@ class ArtifactStore:
     def _discovered_remotes(
         self, reference: ResolvedFileRef
     ) -> Iterator[tuple[ResolvedFileRef, SnapshotCopy | None]]:
-        """Find cloud candidates for one original snapshot member."""
+        """Find cloud locations for one original file."""
         source = snapshot_for(reference.stored_at)
         if isinstance(source, GitSource):
             return
@@ -370,7 +372,7 @@ class ArtifactStore:
             raise VerificationError("discovered file is outside sealed destination")
 
     def discover_git(self, location: GitFileRef) -> GitFileProof | None:
-        """Recover a pinned Git membership proof and verify its exact source bytes."""
+        """Find a Git proof and verify the source file against it."""
         directory = f"git/{document_digest(location)}"
         for locator in read_records(
             self.discovery_clients(), directory, ResolvedFileRef
@@ -632,7 +634,7 @@ class ArtifactStore:
         *,
         discover: bool = True,
     ) -> SnapshotSources:
-        """Require the original inventory registered at publication or discovery."""
+        """Read the original local snapshot inventory."""
         registered = self.registry.snapshot(source)
         if registered is None and discover:
             registered = self.discover_snapshot(source)
@@ -814,7 +816,7 @@ class ArtifactStore:
         cloud: _CloudSource | None,
         local_only: bool = False,
     ) -> tuple[bytes, Path] | Path:
-        """Check local bytes or restore them from an already verified cloud copy."""
+        """Read a local file or download and verify a cloud copy."""
         self.hold(reference)
         self._check_git_reference(reference)
         location = reference.stored_at
@@ -1010,7 +1012,7 @@ class ArtifactStore:
         *,
         error_type: type[Exception] = StorageConfigurationError,
     ) -> PublicationTarget | None:
-        """Select ordinary read credentials for the requested identity."""
+        """Choose credentials for the cloud reference."""
         session = current_session()
         targets = self.targets or (() if session is None else session.targets)
         repository = ViperCloud._repository_for(location)
@@ -1028,7 +1030,7 @@ class ArtifactStore:
         location: StorageModel | CloudStageResultSnapshotRef,
         cloud: _CloudSource | None = None,
     ) -> ViperCloud:
-        """Create or reuse a cloud service after local lookup fails."""
+        """Get the cloud client for a reference."""
         if cloud is not None:
             return cloud() if callable(cloud) else cloud
         if not isinstance(
@@ -1186,7 +1188,7 @@ def workflow(
 
 
 def _publish_git_sources(root: Path, session: PublicationSession) -> None:
-    """Queue verified source files and Git metadata through the existing publisher."""
+    """Queue Git source files and their membership proofs."""
     if not session.targets:
         return
     store = ArtifactStore(root, session.store, targets=session.targets)
@@ -1387,67 +1389,6 @@ def _import_git_file_proofs(store: ArtifactStore, copy: SnapshotCopy) -> None:
         if not known:
             path = store.resolve(resolve_snapshot_file_ref(copy.published, code))
             store.registry.register_git_file(proof, path.read_bytes())
-
-
-def import_discovered_files(
-    repository_root: Path,
-    references: tuple[ResolvedFileRef, ...],
-    *,
-    targets: tuple[PublicationTarget, ...] = (),
-) -> None:
-    """Verify individually discovered cloud files before registering their backing."""
-    with _restore_holds(repository_root.resolve(strict=True), references):
-        store = ArtifactStore(repository_root)
-        for reference in references:
-            known = reference in store.registry.file_backings(reference)
-            location = reference.stored_at
-            if not isinstance(location, (GcsFileRef, HuggingFaceFileRef)):
-                raise VerificationError("portable file needs an exact cloud address")
-            repository = ViperCloud._repository_for(location)
-            matched = next(
-                (
-                    target
-                    for target in targets
-                    if target.repository == repository
-                    and (
-                        not isinstance(location, GcsFileRef)
-                        or (
-                            target.destination.owner == location.owner
-                            and target.destination.workspace == location.workspace
-                        )
-                    )
-                ),
-                None,
-            )
-            if targets and matched is None:
-                raise StorageConfigurationError(
-                    "publication target does not match cloud file"
-                )
-            if known and (isinstance(location, GcsFileRef) or not targets):
-                continue
-            cloud = (
-                ViperCloud.for_target(store.repository_root, matched)
-                if matched is not None
-                else ViperCloud.for_reference(store.repository_root, location)
-            )
-            source = snapshot_for(location)
-            if matched is not None and isinstance(cloud.provider, HuggingFaceProvider):
-                manifest = cloud.provider.read_manifest(source)
-                if (manifest.owner, manifest.workspace) != (
-                    matched.destination.owner,
-                    matched.destination.workspace,
-                ):
-                    raise VerificationError("cloud file belongs to another destination")
-            if known:
-                continue
-            store._check_remote_member(reference, None, cloud)
-            store._snapshot_record(source, cloud=cloud)
-            member = reference.snapshot_member()
-            installed = store._download(reference, reference, cloud, store._objects)
-            store.registry.record_materialization(
-                source, member, installed, custody="cache"
-            )
-            store.record_path(reference, installed)
 
 
 def read_publication_source(root: Path, source: PublicationSource) -> bytes:

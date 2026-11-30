@@ -1,4 +1,4 @@
-"""Publish immutable storage evidence at deterministic discovery addresses."""
+"""Read and write the cloud discovery index."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def _write(
     *,
     verify_only: bool = False,
 ) -> None:
-    """Create or check the record at its content-derived address."""
+    """Write the record at its digest key, or check an existing record."""
     path = f"{directory}/{document_digest(record)}.json"
     raw = canonical_json_bytes(record)
     if verify_only:
@@ -58,7 +58,7 @@ def register_copy(
     *,
     verify_only: bool = False,
 ) -> None:
-    """Expose a completed copy and its Git membership locators."""
+    """Index a completed snapshot copy and its Git proofs."""
     validate_snapshot_copy(copy)
     if copy.published is None:
         raise ViperCloudError("discovery requires a verified cloud copy")
@@ -93,7 +93,7 @@ def register_discovery(
     verify_only: bool = False,
     copies_registered: bool = False,
 ) -> None:
-    """Expose original inventories and their verified backing before result paths."""
+    """Index dependencies before publishing result paths."""
     registered: set[SnapshotCopy] = set()
     inventories: set[SnapshotInventory] = set()
     covered: dict[tuple[str, int], ResolvedFileRef] = {}
@@ -107,7 +107,7 @@ def register_discovery(
     )
 
     def register(copy: SnapshotCopy, *, already_registered: bool = False) -> None:
-        """Index a copy once and retain its exact member identities."""
+        """Register the copy once and track the files it covers."""
         if copy in registered:
             return
         if not already_registered:
@@ -226,7 +226,7 @@ def _read_record(
     path: RelPath,
     model: type[_Record],
 ) -> _Record:
-    """Check the record's canonical bytes and content-derived address."""
+    """Read a record and verify its digest key and encoding."""
     raw = cloud.provider.read_discovery(target.destination, path)
     if raw is None:
         raise ViperCloudError("listed discovery record disappeared")
@@ -258,7 +258,7 @@ def read_records(
 def terminal_records(
     clients: Iterable[tuple[PublicationTarget, ViperCloud]],
 ) -> Iterator[RunResultRef | ResolvedBenchmarkResultRef]:
-    """Enumerate every original result occurrence in the path index."""
+    """List distinct run and benchmark references in the path index."""
     seen: set[RunResultRef | ResolvedBenchmarkResultRef] = set()
     for target, cloud in clients:
         for path in cloud.provider.iter_discovery(target.destination, "paths"):

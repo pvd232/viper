@@ -236,14 +236,14 @@ class HuggingFaceProvider(ViperCloudProvider):
         return self._head()
 
     def _head(self) -> str:
-        """Read the current immutable commit of an existing repository."""
+        """Return the repository's current commit."""
         head = self.api.repo_info(self.repository, repo_type=self._api_repo_type).sha
         if head is None:
             raise ViperCloudError("destination commit is unavailable")
         return head
 
     def _read_discovery_at(self, key: RelPath, head: str) -> bytes | None:
-        """Check for a record and read it from the same immutable commit."""
+        """Read a discovery record at the specified commit."""
         entries = self.api.get_paths_info(
             self.repository, key, revision=head, repo_type=self._api_repo_type
         )
@@ -263,7 +263,7 @@ class HuggingFaceProvider(ViperCloudProvider):
     def write_discovery(
         self, destination: ViperCloudDestination, path: RelPath, raw: bytes
     ) -> None:
-        """Append one record using optimistic concurrency at the current head."""
+        """Create a record or check the existing bytes."""
         key = f"viper/{discovery_root(destination)}/{validate_repo_rel_path(path)}"
         head = self._head()
         for attempt in range(3):
@@ -295,14 +295,14 @@ class HuggingFaceProvider(ViperCloudProvider):
     def read_discovery(
         self, destination: ViperCloudDestination, path: RelPath
     ) -> bytes | None:
-        """Read a discovery record at the current pinned repository head."""
+        """Read a discovery record at the current commit."""
         key = f"viper/{discovery_root(destination)}/{validate_repo_rel_path(path)}"
         return self._read_discovery_at(key, self._head())
 
     def iter_discovery(
         self, destination: ViperCloudDestination, prefix: RelPath
     ) -> Iterator[RelPath]:
-        """Enumerate discovery files at a single commit through Hub pagination."""
+        """List discovery keys at one commit."""
         root = f"viper/{discovery_root(destination)}/"
         directory = f"{root}{validate_repo_rel_path(prefix)}"
         head = self._head()

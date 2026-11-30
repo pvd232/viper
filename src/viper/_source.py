@@ -286,46 +286,50 @@ class RunFetcher:
         """Resolve only bytes proved to belong to this pinned Git address."""
         try:
             proof = self.store.registry.git_file_proof(location)
+            fetched: tuple[Path, bytes] | None = None
             if proof is None:
-                fetched: tuple[Path, bytes] | None
                 try:
                     fetched = self._local_git_file(location)
                 except VerificationError:
                     proof = self.store.discover_git(location)
-                    fetched = self._actual_git_file(location) if proof is None else None
-                if fetched is not None:
-                    root, raw = fetched
-                    reference = ResolvedGitFileRef(
-                        stored_at=location,
-                        sha256=hashlib.sha256(raw).hexdigest(),
-                        bytes=len(raw),
-                    )
-                    proof = capture_git_file_proof(
-                        reference, lambda kind, oid: self._git_object(root, kind, oid)
-                    )
-                    self.store.registry.register_git_file(proof, raw)
-                    self._hold(reference)
-                    self.store.cache_verified_bytes(reference, raw)
-            assert proof is not None
-            reference = proof.reference
-            self._hold(reference)
-            remembered = self._external_git_files.get(location)
-            cached = self.store.cached_read(reference) if remembered is None else None
-            if remembered is not None:
-                raw = remembered
-                path = self.store.downloads.verified_path(reference)
-                if path is None:
-                    path = self.store.cache_verified_bytes(reference, raw)
-            elif cached is not None:
-                raw, path = cached
+                    if proof is None:
+                        fetched = self._actual_git_file(location)
+            if fetched is not None:
+                root, raw = fetched
+                reference = ResolvedGitFileRef(
+                    stored_at=location,
+                    sha256=hashlib.sha256(raw).hexdigest(),
+                    bytes=len(raw),
+                )
+                proof = capture_git_file_proof(
+                    reference, lambda kind, oid: self._git_object(root, kind, oid)
+                )
+                self.store.registry.register_git_file(proof, raw)
+                self._hold(reference)
+                path = self.store.cache_verified_bytes(reference, raw)
             else:
-                try:
-                    raw, path = self.store.read_resolved(reference)
-                except LocalStoreError:
-                    _, raw = self._actual_git_file(location)
-                    verify_git_file_proof(proof, raw)
-                    path = self.store.cache_verified_bytes(reference, raw)
-            verify_git_file_proof(proof, raw)
+                assert proof is not None
+                reference = proof.reference
+                self._hold(reference)
+                remembered = self._external_git_files.get(location)
+                cached = (
+                    self.store.cached_read(reference) if remembered is None else None
+                )
+                if remembered is not None:
+                    raw = remembered
+                    path = self.store.downloads.verified_path(reference)
+                    if path is None:
+                        path = self.store.cache_verified_bytes(reference, raw)
+                elif cached is not None:
+                    raw, path = cached
+                else:
+                    try:
+                        raw, path = self.store.read_resolved(reference)
+                    except LocalStoreError:
+                        _, raw = self._actual_git_file(location)
+                        verify_git_file_proof(proof, raw)
+                        path = self.store.cache_verified_bytes(reference, raw)
+                verify_git_file_proof(proof, raw)
         except VerificationError:
             raise
         except (OSError, ValueError) as error:

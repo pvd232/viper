@@ -975,7 +975,7 @@ class Catalog:
     def sync(
         self, *, trusted_source_repositories: frozenset[str] = frozenset()
     ) -> CatalogRefreshResult:
-        """Verify and index new cloud results, retaining existing catalog rows."""
+        """Verify new cloud results and add them to the local catalog."""
         try:
             repository = str(read_source(self.root).repository)
         except RootError:

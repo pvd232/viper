@@ -56,7 +56,6 @@ from viper.storage import (
     LocalSnapshotPublisher,
     LocalStorageDestination,
     StorageConfigurationError,
-    import_discovered_files,
     import_publication_copies,
     publication_status,
     publish_resolved_files,
@@ -275,8 +274,8 @@ def test_discovered_file_proofs_do_not_claim_full_copy(
             inventory=SnapshotInventory(source=source, source_files=(member,))
         )
     )
-    import_discovered_files(tmp_path, (remote,))
     store = ArtifactStore(tmp_path)
+    assert store.read(remote) == b"weights"
     assert store.resolve(reference).read_bytes() == b"weights"
     assert store.registry.backings(source) == ()
     assert store.registry.file_backings(reference) == (remote,)
@@ -710,23 +709,6 @@ def test_native_reuse_preserves_original_path_and_existing_custody(
         binding = store.registry.binding(reference, "original.pt")
         assert binding is not None and binding.custody == "output"
         assert not store.downloads.path(reference).exists()
-
-
-def test_reused_file_proof_still_checks_explicit_targets(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An existing proof cannot bypass the caller's requested cloud destination."""
-    _, cloud = _copy(tmp_path, {"weights.pt": b"weights"})
-    _services(monkeypatch, cloud)
-    reference = resolve_snapshot_file_ref(cloud.snapshot, cloud.members[0])
-    import_discovered_files(tmp_path, (reference,))
-    wrong = PublicationTarget(
-        repository=GcsRepository(bucket="other-bucket"),
-        destination=ViperCloudDestination(owner="owner", workspace="models"),
-    )
-    with pytest.raises(StorageConfigurationError, match="does not match"):
-        import_discovered_files(tmp_path, (reference,), targets=(wrong,))
-    assert cloud.downloads == 1
 
 
 @pytest.mark.parametrize("backing_kind", ["snapshot", "file"])

@@ -17,13 +17,9 @@ from huggingface_hub.hf_api import RepoFile, RepoFolder
 from viper import config
 from viper._cloud import (
     SnapshotCopy,
-    SnapshotInventory,
-    SnapshotSources,
     ViperCloudDestination,
     ViperCloudProvider,
 )
-from viper._storage_registry import StorageRegistry
-from viper.cloud import PublicationTarget
 from viper.config import ConfigTypeRef
 from viper.evidence import VerificationPolicy
 from viper.http import (
@@ -41,7 +37,7 @@ from viper.randomness import (
     PCG64InternalState,
     PythonRNGState,
 )
-from viper.references import CallableRef, ResolvedFileRef
+from viper.references import CallableRef
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -57,7 +53,6 @@ from viper.runtime import (
 )
 from viper.serialization import document_digest
 from viper.stages import StageImplementationRef
-from viper.storage import import_discovered_files, import_publication_copies
 
 DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()\n"
 
@@ -485,38 +480,6 @@ def discovered_copies(
         )
         records.append(copy)
     return tuple(records)
-
-
-def import_discovery_records(
-    root: Path,
-    provider: ViperCloudProvider,
-    destination: ViperCloudDestination,
-    *,
-    targets: tuple[PublicationTarget, ...] = (),
-) -> None:
-    """Exercise individual discovery records before automatic resolution lands."""
-    import_publication_copies(
-        root, discovered_copies(provider, destination), targets=targets
-    )
-    files = []
-    registry = StorageRegistry(root)
-    for path in provider.iter_discovery(destination, "snapshots"):
-        raw = provider.read_discovery(destination, path)
-        assert raw is not None
-        if "/inventories/" in path:
-            inventory = SnapshotInventory.model_validate_json(raw)
-            assert (
-                path == f"snapshots/{document_digest(inventory.source)}/inventories/"
-                f"{document_digest(inventory)}.json"
-            )
-            registry.register_snapshot(SnapshotSources(inventory=inventory))
-        elif "/files/" in path:
-            reference = ResolvedFileRef.model_validate_json(raw)
-            assert path.endswith(
-                f"/{reference.sha256}/{document_digest(reference)}.json"
-            )
-            files.append(reference)
-    import_discovered_files(root, tuple(files), targets=targets)
 
 
 RECOVERY_PROGRAM = '''"""Restore a test model from its additional cloud host."""

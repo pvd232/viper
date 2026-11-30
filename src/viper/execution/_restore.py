@@ -158,7 +158,7 @@ def _terminal_bytes(
     model: type[_TerminalReference],
     reader: RunFetcher,
 ) -> tuple[_TerminalReference, bytes]:
-    """Prefer a saved terminal and discover its original reference on absence."""
+    """Read the local result first, or find it in cloud discovery."""
     if terminal.is_file():
         raw = terminal.read_bytes()
         return _terminal_reference(root, terminal, raw, model, reader), raw
@@ -299,7 +299,7 @@ def resolve_run_reference(
     *,
     fetcher: RunFetcher | None = None,
 ) -> RunResultRef:
-    """Resolve a saved path or cloud URI to an immutable terminal-run reference.
+    """Find the immutable run reference for a path or cloud URI.
 
     The returned reference can connect artifacts from an existing run to a new
     run plan through the public restoration boundary.

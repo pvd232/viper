@@ -167,8 +167,9 @@ the worker's verification, retention, and reader checks pass.
 
 ### Discover a model in the catalog
 
-The catalog is a derived index in the training workspace. Use it when the
-run path is unknown. This complete alternative program searches for models
+The catalog is a local index. Use it when the run path is unknown.
+In a different workspace, synchronize published results first with
+`catalog().sync()`. This complete alternative program searches for models
 from the quickstart's declared experiment and output name, prints their run
 IDs, stage IDs, and artifact names, and lets the user choose one.
 
@@ -180,6 +181,7 @@ from viper.catalog import ArtifactQuery, catalog
 from viper.roles import DataRole
 
 index = catalog()
+index.sync()
 query = ArtifactQuery(
     experiment_id="cpu_quickstart",
     artifact_names=("model",),
@@ -287,11 +289,39 @@ Git membership locators in the configured workspace's discovery namespace.
 Canonical run and benchmark paths point to their original immutable references.
 The publication worker registers these records before reporting completion.
 
-The current resolver can import selected complete snapshot proofs with
-`storage.import_publication_copies(root, copies)`. Each supplied copy is
-verified against its cloud revision before registration. The next discovery
-integration adds automatic retrieval of original references and their evidence
-from these records.
+Copy the producer's `viper.toml` cloud settings to the receiving workspace,
+and authenticate to the same repository. A receiving machine can start with only this configuration. Use the
+workspace-relative result path printed by the training driver. For the quickstart:
+
+```python
+import json
+
+from viper.artifacts import artifact
+
+run_path = input("Published relative run path: ").strip()
+trusted = frozenset({input("Approved source repository URL: ").strip()})
+with artifact(run_path, trusted_source_repositories=trusted).open() as stream:
+    weight = json.load(stream)["weight"]
+    predictions = [weight * x for x in [4.0, 5.0, 6.0]]
+print(predictions)
+```
+
+A saved immutable run reference works as well. Discovery preserves its original
+workspace, snapshot, and file identity. When several original references share
+a result path, select the exact reference.
+An existing checkout supplies its source repository automatically; in a
+configuration-only workspace, explicitly approve any executable source.
+
+To list published runs, call `catalog().sync()` or
+`viper catalog-sync --trust-source <approved-source-url>`. The sync verifies
+new results and adds them to the local index. Existing catalog queries use
+the local index.
+
+The resolver checks an original inventory before accessing an individual
+file. It verifies the selected cloud member's size and digest before using
+its bytes. Local eviction requires verified backing and current retention permission.
+The existing `storage.import_publication_copies()` helper verifies and
+imports complete copies when explicitly requested.
 
 Applications requiring an attached GCP identity can pass explicit `PublicationTarget`
 records to the outer `workflow`. `google_project_id` and `gcp_service_account` select

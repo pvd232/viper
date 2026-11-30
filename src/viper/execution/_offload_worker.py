@@ -270,7 +270,7 @@ def _publish_job(path: Path, operation: Operation, key: str) -> None:
 
 
 def _finalize(path: Path, operation: Operation) -> Operation:
-    """Register result paths after required copies and dependencies are available."""
+    """Index completed results after their dependencies are available."""
     if (
         operation.published
         or operation.attempts >= _ATTEMPTS

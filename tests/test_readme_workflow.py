@@ -443,6 +443,31 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
         assert not model_is_local()
         assert result.path.is_file()
 
+    # Run the receiving-machine program with only the cloud settings.
+    relative = result.path.relative_to(root).as_posix()
+    config = (root / "viper.toml").read_text()
+    fresh = root.parent / f"{root.name}-receiver"
+    fresh.mkdir()
+    (fresh / "viper.toml").write_text(config)
+    monkeypatch.chdir(fresh)
+    monkeypatch.setattr(
+        ViperCloud,
+        "for_target",
+        classmethod(
+            lambda cls, root, target: ViperCloud(
+                root, target.repository, provider=provider
+            )
+        ),
+    )
+    answers = iter((relative, "https://github.com/example/viper"))
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    received: dict[str, Any] = {}
+    exec(compile(programs[3], "receive_cloud.py", "exec"), received)
+    assert received["predictions"] == pytest.approx([8.0, 10.0, 12.0], abs=1e-4)
+    assert received["stream"].closed
+    assert not (fresh / relative).exists()
+    assert not (fresh / ".git").exists()
+
 
 @pytest.mark.parametrize(
     "document", (None, "README.md", "docs/tutorials/getting-started.md")

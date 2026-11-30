@@ -44,7 +44,7 @@ class ViperCloudDestination(ProtocolModel):
 
 
 def discovery_root(destination: ViperCloudDestination) -> RelPath:
-    """Locate discovery records in a logical cloud workspace."""
+    """Return the discovery prefix for a destination."""
     return f"{destination.owner}/{destination.workspace}/discovery"
 
 
@@ -301,7 +301,7 @@ class ViperCloudProvider(ABC):
     def write_discovery(
         self, destination: ViperCloudDestination, path: RelPath, raw: bytes
     ) -> None:
-        """Create an immutable discovery record or verify its existing bytes."""
+        """Create a record; require identical bytes if it exists."""
 
     @abstractmethod
     def read_discovery(
@@ -313,7 +313,7 @@ class ViperCloudProvider(ABC):
     def iter_discovery(
         self, destination: ViperCloudDestination, prefix: RelPath
     ) -> Iterator[RelPath]:
-        """Enumerate records beneath one discovery directory."""
+        """List records under the given discovery prefix."""
 
     @abstractmethod
     def publish_revision(

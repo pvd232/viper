@@ -191,7 +191,12 @@ Original inventories and shared-file locators are indexed under the original
 snapshot digest. Git membership locators are indexed under `git/<address-digest>/`.
 Canonical run and benchmark references are indexed under
 `paths/<relative-path>/<reference-digest>.json`.
-Automatic resolution from those records is the next integration.
+A receiving store uses these indexes to recover original inventory and
+location metadata. Each downloaded member must belong to a sealed cloud
+revision and match its recorded byte identity. A discovery record alone is
+insufficient evidence for eviction. Complete-copy verification is a separate
+operation. Catalog synchronization enumerates the same terminal-path index
+and verifies new results before adding them to the local catalog.
 
 ### Disk retention boundary
 

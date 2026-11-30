@@ -106,7 +106,7 @@ class ViperCloud:
 
     @staticmethod
     def _repository_for(reference: CloudReference) -> ViperCloudRepository:
-        """Recover the repository encoded by one self-describing reference."""
+        """Return the repository named in the cloud reference."""
         if isinstance(reference, (GcsFileRef, GcsStageResultSnapshotRef)):
             return GcsRepository(bucket=reference.bucket, prefix=reference.prefix)
         if isinstance(

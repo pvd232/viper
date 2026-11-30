@@ -31,7 +31,7 @@ class InitError(RuntimeError):
 
 
 class InitConflict(InitError):
-    """Report a scaffold path that conflicts with existing project files."""
+    """Report a scaffold path that conflicts with existing files."""
 
 
 class RepositorySettings(ProtocolModel):
@@ -879,7 +879,7 @@ def diagnostic(context: StageContext[DiagnosticConfig]) -> None:
 
 
 def _workspace_additions(target: Path, files: dict[str, str]) -> dict[str, str]:
-    """Preserve existing project metadata and reject scaffold path collisions."""
+    """Preserve workspace metadata and reject scaffold path collisions."""
     preserved = {"pyproject.toml", ".gitignore", "inputs/.gitkeep"}
     guide = "README.md"
     readme = target / "README.md"
@@ -970,7 +970,7 @@ def _install_workspace_files(
 def init_workspace(
     path: Path = Path("."), package: str | None = None
 ) -> tuple[Path, ...]:
-    """Add starter files at the selected root, preserving existing project files."""
+    """Add starter files while preserving the existing workspace."""
     target = path.resolve()
     package = workspace_package_name(target, package)
     if target.exists() and not target.is_dir():

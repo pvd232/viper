@@ -299,13 +299,13 @@ class GcsProvider(ViperCloudProvider):
         workspace: HumanId,
         revision: SHA256,
     ) -> str:
-        """Locate the manifest that seals the revision."""
+        """Return the revision's manifest key."""
         return f"{self._revision_prefix(owner, workspace, revision)}/manifest.json"
 
     def write_discovery(
         self, destination: ViperCloudDestination, path: RelPath, raw: bytes
     ) -> None:
-        """Create a discovery object or verify its existing bytes."""
+        """Create a discovery object; require identical bytes if it exists."""
         path = validate_repo_rel_path(path)
         key = f"{self.prefix}/{discovery_root(destination)}/{path}"
         self._upload_exact(
@@ -328,7 +328,7 @@ class GcsProvider(ViperCloudProvider):
     def iter_discovery(
         self, destination: ViperCloudDestination, prefix: RelPath
     ) -> Iterator[RelPath]:
-        """Enumerate discovery records with bounded provider pages."""
+        """List discovery keys using GCS pagination."""
         root = f"{self.prefix}/{discovery_root(destination)}/"
         directory = f"{root}{validate_repo_rel_path(prefix)}/"
         for blob in self.client.list_blobs(

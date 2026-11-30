@@ -352,10 +352,16 @@ terminal record. The three-argument `execution.promote_run_to_cloud()` copies a
 completed graph while preserving its original documents and outputs. The
 returned cloud run reference has the original byte count and SHA-256. The promotion journal is saved under `.viper/promotion/<operation-digest>/`.
 The destination discovery namespace contains verified copy records and original
-dependency evidence. Import selected complete snapshot copies with
-`storage.import_publication_copies()`; automatic discovery resolution is the
-next integration. Publication independently verifies the graph in a temporary
-workspace; it preserves the source workspace and retention settings.
+dependency evidence. A receiving workspace configured for that destination
+resolves missing original references automatically, including Git membership
+proofs. Publication independently verifies the graph in a temporary workspace;
+it preserves the source workspace and retention settings. To verify and import
+complete copies explicitly, use `storage.import_publication_copies()`.
+
+`artifact()` accepts a discoverable canonical result path or an exact original
+run reference. `catalog().sync()` verifies and indexes newly discovered runs
+and benchmarks, preserving existing entries. The CLI equivalent is
+`catalog-sync`; MCP exposes `catalog_sync` in execute mode.
 New native cloud-managed runs use direct queued publication.
 
 `execution.promote_run_to_cloud()` also accepts `policy=RunPromotionPolicy(...)`
@@ -364,8 +370,7 @@ The policy's `hosts` tuple names the additional repositories. The limits supply
 `staging_bytes`, `cache_bytes`, and `connections`. This form accepts one source
 run or a tuple of source runs and returns a tuple of additional `RunResultRef`
 objects, ordered by host and then by source run, preserving each original byte
-count and SHA-256. Both forms use the same exact snapshot publisher and portable
-receipt. `required_files` names exact files that discovery must reach. `trusted_source_repositories` permits additional
+count and SHA-256. Both forms use the same snapshot publisher and discovery records. `required_files` names exact files that discovery must reach. `trusted_source_repositories` permits additional
 pinned code used by the verifier. A separate process owns its caches, connection
 pool, durable progress, and independent verification using imported copies. Existing publications
 and default settings remain unchanged. See the

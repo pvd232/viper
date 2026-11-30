@@ -126,8 +126,11 @@ When its experiment contains `JOURNAL.md`, default-on capture also indexes the
 original prose and its pinned learned vectors. Use `publish_run_journal` in
 execute mode to capture later edits from the saved run; see
 [journal JSON requests and exact-source behavior](../how-to/journals.md).
-Search tools query that index. To index older or imported runs, rebuild a deleted
-catalog, or recover from a registration warning, the user can follow the
+Search tools query the local index. In execute mode, call `catalog_sync`
+with the user's approved `trusted_source_repositories` to verify and index
+new results in the configured cloud workspace. Existing entries remain.
+To rebuild a deleted catalog from local paths, or recover from a registration
+warning, the user can follow the
 [inspection tutorial](../tutorials/inspect-results.md) or grant execute access
 for `catalog_refresh`. Refresh rebuilds the index from supplied run paths, optional benchmark paths,
 and published knowledge records. Include every run and benchmark that should
@@ -145,10 +148,10 @@ Results are ordered by completion time and run ID, oldest first. Follow every
 page to find the latest matching indexed run. Restart pagination when the
 catalog changes. Read the returned `page.items`. Use each item's `run` reference to identify its saved
 run. Local references contain the record's path under `stored_at.path`. Imported
-local references retain their original workspace and store coordinates. MCP
-requires their original inventory in the startup workspace registry and resolves
-their bytes through verified backing copies in that workspace or its configured
-storage providers.
+local references retain their original workspace and store coordinates. For
+verification and execution, MCP can discover the original inventory in the
+configured cloud workspace and resolve its bytes through verified backing
+copies. All local reads stay within the startup workspace.
 Call `verify_run` with that path and the source repository URLs the user has
 approved through `trusted_source_repositories`. Verification can import artifact
 loaders from those repositories. A catalog entry alone supplies neither approval
