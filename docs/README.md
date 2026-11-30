@@ -50,6 +50,8 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
+[0.5.0b3 beta](releases/0.5.0b3.md) initializes the current directory and preserves existing project files.
+
 [0.5.0b2 beta](releases/0.5.0b2.md) infers the starter import package from the workspace directory.
 
 [0.5.0b1 beta](releases/0.5.0b1.md) adds a runnable starter workspace, managed artifact selection, and canonical data roles.

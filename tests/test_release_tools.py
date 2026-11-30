@@ -21,7 +21,7 @@ def test_release_metadata_matches_the_approved_public_identity() -> None:
     ]
 
     assert project["name"] == "viper-provenance"
-    assert project["version"] == "0.5.0b2"
+    assert project["version"] == "0.5.0b3"
     assert "Development Status :: 4 - Beta" in project["classifiers"]
     assert project["description"] == (
         "Run ML experiments and verify their source, inputs, outputs, and measurements."

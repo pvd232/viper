@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "viper-provenance"
-version = "0.5.0b2"
+version = "0.5.0b3"
 description = "Run ML experiments and verify their source, inputs, outputs, and measurements."
 dynamic = ["readme"]
 requires-python = ">=3.11"

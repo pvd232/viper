@@ -19,13 +19,13 @@ from viper.repository import find_root, resolve_root
 from viper.repository import init_workspace as create_workspace
 
 
-def test_init_rejects_occupied_target_without_mutation(
+def test_init_rejects_conflicting_target_without_mutation(
     tmp_path: Path,
 ) -> None:
-    """Preserve every existing file when the target directory is occupied."""
+    """Preserve an existing runner and reject the entire conflicting scaffold."""
     target = tmp_path / "occupied"
     target.mkdir()
-    existing = target / "keep.txt"
+    existing = target / "run.py"
     existing.write_text("keep", encoding="utf-8")
 
     result = dispatch(
@@ -37,6 +37,48 @@ def test_init_rejects_occupied_target_without_mutation(
     assert result.code == "write_conflict"
     assert existing.read_text(encoding="utf-8") == "keep"
     assert tuple(target.iterdir()) == (existing,)
+
+
+def test_init_in_existing_project_preserves_metadata(tmp_path: Path) -> None:
+    """Add the scaffold in place while retaining unrelated files and metadata."""
+    target = tmp_path / "My-Project"
+    target.mkdir()
+    existing = {
+        "pyproject.toml": (
+            b'[project]\nname = "my-project"\nrequires-python = "==3.14.6"\n'
+        ),
+        "README.md": b"# Existing project\n",
+        ".gitignore": b"private/\n",
+        ".venv/keep.txt": b"environment",
+        ".git/keep.txt": b"repository",
+    }
+    for name, raw in existing.items():
+        path = target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+    result = init_workspace(InitWorkspaceRequest(path=target))
+    assert result.repository_root == target.resolve()
+    assert (target / "src/my_project/declarations.py").is_file()
+    assert (target / "viper.toml").is_file()
+    guide = (target / "VIPER.md").read_text()
+    assert "PYTHONPATH=src python run.py" in guide
+    assert ".viper/*" in guide
+    for name, raw in existing.items():
+        assert (target / name).read_bytes() == raw
+
+
+def test_init_rejects_symlinked_scaffold_directory(tmp_path: Path) -> None:
+    """Refuse to write generated files through an existing directory symlink."""
+    target = tmp_path / "project"
+    outside = tmp_path / "outside"
+    target.mkdir()
+    outside.mkdir()
+    (target / "src").symlink_to(outside, target_is_directory=True)
+    result = dispatch("init_workspace", {"path": target})
+    assert isinstance(result, ViperFailure)
+    assert result.code == "write_conflict"
+    assert tuple(target.iterdir()) == (target / "src",)
+    assert not tuple(outside.iterdir())
 
 
 def test_init_rejects_invalid_package_before_writing(

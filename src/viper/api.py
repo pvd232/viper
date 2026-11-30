@@ -111,6 +111,7 @@ from .references import (
     storage_file,
 )
 from .repository import (
+    InitConflict,
     InitError,
     PathError,
     RootError,
@@ -672,7 +673,7 @@ class CapabilitiesSuccess(SuccessModel):
 class InitWorkspaceRequest(APIModel):
     """Select a workspace root and an optional import package override."""
 
-    path: Path
+    path: Path = Path(".")
     package: str | None = Field(
         default=None,
         pattern=r"^[a-z][a-z0-9_]*$",
@@ -1706,10 +1707,9 @@ def init_workspace(request: InitWorkspaceRequest) -> InitWorkspaceSuccess:
     try:
         files = create_workspace(request.path, request.package)
     except InitError as exc:
-        occupied = request.path.exists() and (
-            not request.path.is_dir() or any(request.path.iterdir())
+        code: ErrorCode = (
+            "write_conflict" if isinstance(exc, InitConflict) else "io_failed"
         )
-        code: ErrorCode = "write_conflict" if occupied else "io_failed"
         raise _application_error(
             operation="init_workspace",
             code=code,

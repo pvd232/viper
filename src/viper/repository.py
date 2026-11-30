@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import keyword
+import os
 import re
 import shutil
 import tempfile
@@ -27,6 +28,10 @@ ROOT_FILES: dict[str, str] = {
 
 class InitError(RuntimeError):
     """Report an invalid target or a failed scaffold write."""
+
+
+class InitConflict(InitError):
+    """Report a scaffold path that conflicts with existing project files."""
 
 
 class RepositorySettings(ProtocolModel):
@@ -206,8 +211,9 @@ generated this workspace. Install the workspace and its test dependencies:
     python -m pip install -e '.[test]'
     python -m pytest -q
 
-Initialize Git, select your repository URL, and commit the generated files.
-Replace the example URL with your own repository:
+For a new Git repository, initialize Git and select your repository URL.
+For an existing repository, retain its configuration. Commit the generated
+files after reviewing the changes. Replace the example URL with your own:
 
     git init
     git remote add origin https://github.com/YOUR_ACCOUNT/YOUR_REPOSITORY.git
@@ -579,25 +585,128 @@ def {stage}(context) -> None:
     return files
 
 
-def init_workspace(path: Path, package: str | None = None) -> tuple[Path, ...]:
-    """Write a starter workspace using its inferred or explicit package name."""
+def _workspace_additions(target: Path, files: dict[str, str]) -> dict[str, str]:
+    """Preserve existing project metadata and reject scaffold path collisions."""
+    preserved = {"pyproject.toml", ".gitignore", "inputs/.gitkeep"}
+    guide = "README.md"
+    readme = target / "README.md"
+    if readme.exists() and (
+        not readme.is_file()
+        or readme.is_symlink()
+        or readme.read_bytes() != files[guide].encode("utf-8")
+    ):
+        guide = "VIPER.md"
+        files[guide] = files.pop("README.md")
+    pyproject = target / "pyproject.toml"
+    if (
+        pyproject.is_file()
+        and not pyproject.is_symlink()
+        and pyproject.read_bytes() != files["pyproject.toml"].encode("utf-8")
+    ):
+        files[guide] = (
+            files[guide]
+            .replace(
+                "python -m pip install -e '.[test]'",
+                "python -m pip install pytest",
+            )
+            .replace("python -m pytest -q", "PYTHONPATH=src python -m pytest -q")
+            .replace("python run.py", "PYTHONPATH=src python run.py")
+        )
+    ignore = target / ".gitignore"
+    if (
+        ignore.is_file()
+        and not ignore.is_symlink()
+        and ignore.read_bytes() != files[".gitignore"].encode("utf-8")
+    ):
+        ignore_note = (
+            "Before committing, add any missing VIPER ignore rules to your "
+            "existing .gitignore:\n\n"
+            + "".join(f"    {line}\n" for line in files[".gitignore"].splitlines())
+            + "\n"
+        )
+        files[guide] = files[guide].replace(
+            "## Set up the workspace\n\n", "## Set up the workspace\n\n" + ignore_note
+        )
+    additions = {}
+    for relative, content in sorted(files.items()):
+        path = target / relative
+        for parent in path.parents:
+            if parent == target:
+                break
+            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+                raise InitConflict(f"scaffold directory conflicts with {parent}")
+        if path.is_symlink():
+            raise InitConflict(f"scaffold path is a symlink: {path}")
+        if path.exists():
+            if path.is_file() and (
+                relative in preserved or path.read_bytes() == content.encode("utf-8")
+            ):
+                continue
+            raise InitConflict(f"scaffold file already exists: {path}")
+        additions[relative] = content
+    return additions
+
+
+def _install_workspace_files(
+    target: Path, staging: Path, files: dict[str, str]
+) -> None:
+    """Install staged files while preserving existing files and directories."""
+    created_files: list[Path] = []
+    created_directories: list[Path] = []
+    try:
+        for relative in files:
+            destination = resolve_path(target, relative, operation="write")
+            missing = []
+            parent = destination.parent
+            while not parent.exists():
+                missing.append(parent)
+                parent = parent.parent
+            for directory in reversed(missing):
+                directory.mkdir()
+                created_directories.append(directory)
+            os.link(staging / relative, destination)
+            created_files.append(destination)
+    except BaseException:
+        for path in reversed(created_files):
+            path.unlink(missing_ok=True)
+        for directory in reversed(created_directories):
+            directory.rmdir()
+        raise
+
+
+def init_workspace(
+    path: Path = Path("."), package: str | None = None
+) -> tuple[Path, ...]:
+    """Add starter files at the selected root, preserving existing project files."""
     target = path.resolve()
     package = workspace_package_name(target, package)
-    if target.exists() and (not target.is_dir() or any(target.iterdir())):
-        raise InitError("target directory must be absent or empty")
+    if target.exists() and not target.is_dir():
+        raise InitConflict("workspace target must be a directory")
 
     files = workspace_files(package)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}-", dir=target.parent))
+    existing = target.is_dir()
+    if existing:
+        files = _workspace_additions(target, files)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(
+        tempfile.mkdtemp(
+            prefix=f".{target.name}-", dir=target if existing else target.parent
+        )
+    )
     try:
         for relative_path, content in files.items():
             destination = staging / relative_path
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text(content, encoding="utf-8")
-        if target.exists():
-            target.rmdir()
-        staging.replace(target)
+        if existing:
+            _install_workspace_files(target, staging, files)
+        else:
+            staging.replace(target)
+    except (FileExistsError, PathError) as exc:
+        raise InitConflict("workspace scaffold conflicts with existing files") from exc
     except Exception as exc:
-        shutil.rmtree(staging, ignore_errors=True)
         raise InitError("workspace scaffold could not be written") from exc
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return tuple(target / relative_path for relative_path in sorted(files))

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.0b3 — beta
+
+- Initialize the current directory by default and preserve existing project
+  files while adding the starter scaffold.
+
 ## 0.5.0b2 — beta
 
 - Infer the starter import package from the workspace directory; make the

@@ -95,7 +95,7 @@ from viper.references import (
     ResolvedFileRef,
     RunResultRef,
 )
-from viper.repository import InitError, RootError
+from viper.repository import InitConflict, RootError
 from viper.restoration import (
     ArtifactRestoreSelector,
     RestoredArtifact,
@@ -1561,7 +1561,7 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
         (
             "init_workspace",
             "create_workspace",
-            InitError("private"),
+            InitConflict("private"),
             "write_conflict",
             "private",
             {"path": "."},

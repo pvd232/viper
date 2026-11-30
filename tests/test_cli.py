@@ -273,6 +273,33 @@ class CommandLineTests(unittest.TestCase):
                         (target / f"src/{expected}/stages/train.py").is_file()
                     )
 
+    def test_init_defaults_to_current_directory(self) -> None:
+        """Initialize both the implicit and explicit current directory in place."""
+        with tempfile.TemporaryDirectory() as directory:
+            for name, options in (
+                ("implicit-project", []),
+                ("explicit-project", ["."]),
+            ):
+                with self.subTest(name=name):
+                    root = Path(directory) / name
+                    root.mkdir()
+                    marker = root / "existing.txt"
+                    marker.write_text("preserve")
+                    completed = subprocess.run(
+                        [sys.executable, "-m", "viper.cli", "--json", "init", *options],
+                        cwd=root,
+                        capture_output=True,
+                        check=False,
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertTrue((root / "viper.toml").is_file())
+                    self.assertTrue(
+                        (
+                            root / "src" / name.replace("-", "_") / "__init__.py"
+                        ).is_file()
+                    )
+                    self.assertEqual(marker.read_text(), "preserve")
+
     def test_every_command_emits_one_json_document_and_stable_exit_status(
         self,
     ) -> None:

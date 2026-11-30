@@ -541,9 +541,15 @@ def build_parser() -> ArgumentParser:
     commands.add_parser("capabilities", help="list installed VIPER capabilities")
     initialize = commands.add_parser(
         "init",
-        help="create a five-stage starter workspace",
+        help="initialize a starter workspace in the selected directory",
     )
-    initialize.add_argument("path", type=Path)
+    initialize.add_argument(
+        "path",
+        nargs="?",
+        type=Path,
+        default=Path("."),
+        help="workspace directory (defaults to the current directory)",
+    )
     initialize.add_argument(
         "--package",
         help="override the Python package inferred from the directory name",

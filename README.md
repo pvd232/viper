@@ -26,7 +26,7 @@ verified run evidence
 ## Install VIPER
 
 The published release is [0.4.0](https://pypi.org/project/viper-provenance/0.4.0/).
-This checkout includes the [0.5.0b2 beta](docs/releases/0.5.0b2.md).
+This checkout includes the [0.5.0b3 beta](docs/releases/0.5.0b3.md).
 Use the beta wheel or editable checkout for the examples in these guides.
 For the stable package and its matching documentation, use the
 [v0.4.0 tag](https://github.com/pvd232/viper/tree/v0.4.0):
@@ -284,15 +284,16 @@ for later access.
 ## Start your own workspace
 
 Create a dedicated environment outside VIPER's Git repository. Install the
-[beta distribution](docs/releases/0.5.0b2.md), then generate a workspace in
+[beta distribution](docs/releases/0.5.0b3.md), then generate a workspace in
 that environment:
 
 ```bash
 python -m venv viper-beta-env
 source viper-beta-env/bin/activate
-python -m pip install https://github.com/pvd232/viper/releases/download/preview-0.5.0b2/viper_provenance-0.5.0b2-py3-none-any.whl
-viper init my-workspace --package my_workspace
+python -m pip install https://github.com/pvd232/viper/releases/download/preview-0.5.0b3/viper_provenance-0.5.0b3-py3-none-any.whl
+mkdir my-workspace
 cd my-workspace
+viper init
 python -m pip install -e '.[test]'
 python -m pytest -q
 git init
@@ -303,10 +304,16 @@ python run.py
 python inspect_model.py
 ```
 
-The source checkout supports `viper init my-workspace`, which infers
-`my_workspace` under `src/`. The inferred name uses lowercase letters and
-underscores in place of hyphens. Use `--package` to select another valid
-Python package name. The published 0.5.0b2 beta requires the explicit flag.
+Run `viper init` or `viper init .` from the intended workspace root.
+An explicit directory, such as `viper init my-workspace`, selects that
+directory instead. VIPER infers `my_workspace` under `src/` and accepts
+`--package` as an explicit override. Existing project metadata, README,
+Git ignore rules, virtual environments, and unrelated files remain intact.
+An existing README receives a separate `VIPER.md` guide. Existing
+`pyproject.toml` and `.gitignore` files remain the user's responsibility;
+the generated guide explains the local Python import path and required
+ignore rules. Conflicting scaffold files cause initialization to stop before
+writing new files.
 
 Replace the remote URL with your workspace's HTTP(S) repository URL. Paste
 the actual `Run YAML:` path printed by the training driver when the reader
