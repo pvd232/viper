@@ -31,7 +31,8 @@ def artifact(
     Accept a catalog artifact, a run reference, or a saved resolved.yaml path.
     The catalog row supplies its own selection. For a run, omit both names to
     select its frozen estimator; supply both to select another output. Missing
-    payloads are restored when a file is opened.
+    payloads are restored when a file is opened. A benchmarked estimator requires
+    passed benchmark evidence; the accessor can recover its registered canonical result.
     """
     selection = None
     if isinstance(source, CatalogArtifact):

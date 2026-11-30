@@ -243,7 +243,8 @@ Import `artifact` from `viper.artifacts`:
 | `artifact(run_ref, stage_id, artifact_name)` | An exact named output in the selected run. |
 
 The run forms select the frozen estimator when both names are omitted. A
-benchmarked estimator requires its passed benchmark-result reference. Open a
+benchmarked estimator requires passed benchmark evidence. The accessor discovers the
+registered canonical result when available; otherwise supply its exact reference. Open a
 file with `.open()`; bundle members use their exact relative names. Immutable
 value types live in `viper.artifact_values`. The advanced `artifact_reference()`
 and `artifact_path()` helpers live in `viper.artifacts`. The path helper requires

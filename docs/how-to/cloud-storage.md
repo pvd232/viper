@@ -212,8 +212,10 @@ print(predictions)
 A catalog artifact supplies its immutable run reference and exact stage and
 output names. The saved YAML form instead selects the frozen plan's estimator.
 For another output, call `artifact(run_path, stage_id, artifact_name)` with
-both declared names. A benchmarked estimator also requires its passed
-benchmark-result reference; see [benchmark confirmation](metrics-and-benchmarks.md).
+both declared names. A benchmarked estimator requires passed benchmark evidence.
+The accessor discovers its registered canonical result when available; supply
+`benchmark_result` explicitly for separately available evidence. See
+[benchmark confirmation](metrics-and-benchmarks.md).
 Use `trusted_source_repositories` for additional approved source repositories.
 
 ### Follow an artifact through the workflow

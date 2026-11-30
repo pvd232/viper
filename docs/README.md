@@ -50,6 +50,8 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
+[0.5.0b5 beta](releases/0.5.0b5.md) runs the complete numerical starter and unifies benchmark and variant specification paths.
+
 [0.5.0b4 beta](releases/0.5.0b4.md) generates module-level experiment declarations and a direct saved-run reader.
 
 [0.5.0b3 beta](releases/0.5.0b3.md) initializes the current directory and preserves existing project files.

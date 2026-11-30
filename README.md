@@ -26,7 +26,7 @@ verified run evidence
 ## Install VIPER
 
 The published release is [0.4.0](https://pypi.org/project/viper-provenance/0.4.0/).
-This checkout includes the [0.5.0b4 beta](docs/releases/0.5.0b4.md).
+This checkout includes the [0.5.0b5 beta](docs/releases/0.5.0b5.md).
 Use the beta wheel or editable checkout for the examples in these guides.
 For the stable package and its matching documentation, use the
 [v0.4.0 tag](https://github.com/pvd232/viper/tree/v0.4.0):
@@ -284,13 +284,13 @@ for later access.
 ## Start your own workspace
 
 Create a dedicated environment outside VIPER's Git repository. Install the
-[beta distribution](docs/releases/0.5.0b4.md), then generate a workspace in
+[beta distribution](docs/releases/0.5.0b5.md), then generate a workspace in
 that environment:
 
 ```bash
 python -m venv viper-beta-env
 source viper-beta-env/bin/activate
-python -m pip install https://github.com/pvd232/viper/releases/download/preview-0.5.0b4/viper_provenance-0.5.0b4-py3-none-any.whl
+python -m pip install https://github.com/pvd232/viper/releases/download/preview-0.5.0b5/viper_provenance-0.5.0b5-py3-none-any.whl
 mkdir my-workspace
 cd my-workspace
 viper init
@@ -317,11 +317,12 @@ writing new files.
 
 Replace the remote URL with your workspace's HTTP(S) repository URL.
 Replace the reader's path argument with the actual `Run YAML:` path
-printed by the training driver. The generated experiment saves the sample CSV as its model
-artifact and captures checkpoint state. The generated `run.py` declares the
-stage, variant, and experiment at module scope. Its entry point creates and
-executes the plan. The scaffold pins the installed VIPER
-version. Replace the stage computations with your model's implementation and
+printed by the training driver. The starter prepares fixed held-out data,
+fits a numerical model, saves its checkpoint and predictions, and independently
+confirms the benchmark. The generated `run.py` declares its stages directly;
+the evaluation and benchmark declarations bind the completed data run.
+The scaffold pins the installed VIPER version. The sample journal's learned
+indexing is disabled for offline execution. Replace the stage computations with your model's implementation and
 commit changes before execution.
 
 ## Continue a workflow

@@ -17,6 +17,7 @@ from typing import BinaryIO
 from .._offload import current_session
 from .._schema import RelPath
 from .._source import RunFetcher
+from .._verification.paths import run_root
 from .._verification.storage import RecordResolver, snapshot_artifact_files
 from ..artifact_values import (
     ArtifactObject,
@@ -92,6 +93,7 @@ from ..workspace import (
     stored_input_path,
 )
 from ._downloads import publish_download_body
+from ._restore import resolve_benchmark_reference
 from .errors import RunError
 
 
@@ -531,10 +533,18 @@ def _artifact_producer(
     producer = VerificationSession(policy, RecordResolver(fetcher)).verify_producer(
         reference
     )
+    run = producer.plan.run
+    selected = run.estimator if selection is None else selection
+    if (
+        benchmark_result is None
+        and run.benchmark_id is not None
+        and selected == run.estimator
+    ):
+        path = root / run_root(run) / "benchmark.result.yaml"
+        if path.is_file():
+            benchmark_result = resolve_benchmark_reference(root, path, fetcher=fetcher)
     pointer = ArtifactPointer(
-        run=reference,
-        artifact=producer.plan.run.estimator if selection is None else selection,
-        benchmark_result=benchmark_result,
+        run=reference, artifact=selected, benchmark_result=benchmark_result
     )
     return fetcher, policy, pointer, producer
 

@@ -483,8 +483,9 @@ def _drain_native_publication(
 
 
 @pytest.fixture
-def http_source() -> Iterator[tuple[str, int]]:
-    """Serve one redirect followed by the exact body selected by the run."""
+def http_source(request: pytest.FixtureRequest) -> Iterator[tuple[str, int]]:
+    """Serve the deterministic bodies selected by each test."""
+    bodies = getattr(request, "param", {"/prior": b"prior"})
 
     class Handler(BaseHTTPRequestHandler):
         """Return the deterministic HTTP exchange used by the acceptance run."""
@@ -496,8 +497,8 @@ def http_source() -> Iterator[tuple[str, int]]:
                 self.send_header("Location", "/prior")
                 self.end_headers()
                 return
-            if self.path == "/prior":
-                body = b"prior"
+            if self.path in bodies:
+                body = bodies[self.path]
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(len(body)))

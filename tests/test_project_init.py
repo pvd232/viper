@@ -171,7 +171,7 @@ def test_init_generates_importable_python_project(
     )
 
     assert result.repository_root == target.resolve()
-    assert len(result.files) == 24
+    assert len(result.files) == 27
     assert target / "inputs" / "train.csv" in result.files
     assert target / "inspect_model.py" in result.files
     assert target / "viper.toml" in result.files
@@ -184,8 +184,9 @@ def test_init_generates_importable_python_project(
     assert "1 passed" in completed.stdout
     assert "experiments/**/artifacts/" in ignore_rules
     assert "freeze-run" not in readme
-    assert "viper.execution.run()" in readme
-    assert "execution.run(draft, repository_root=root)" in runner
+    assert "execution.benchmark()" in readme
+    assert "execution.run(draft)" in runner
+    assert "execution.benchmark(result.path)" in runner
     declarations = {
         node.targets[0].id: node.value.func.id
         for node in ast.parse(runner).body
@@ -195,10 +196,13 @@ def test_init_generates_importable_python_project(
         and isinstance(node.value.func, ast.Name)
     }
     assert declarations == {
+        "holdout": "stage",
+        "data_study": "experiment",
+        "prepared": "stage",
+        "embedded": "stage",
         "loss": "measure",
         "training": "stage",
-        "baseline": "variant",
-        "study": "experiment",
+        "error": "measure",
     }
     assert not any(isinstance(node, ast.FunctionDef) for node in ast.parse(runner).body)
     assert not (target / "src/sample_workspace/declarations.py").exists()
@@ -208,9 +212,13 @@ def test_init_generates_importable_python_project(
     assert "artifact(args.run_path).open()" in reader
     assert 'inspect_model.py "<printed Run YAML path>"' in readme
     metadata = tomllib.loads((target / "pyproject.toml").read_text())
-    assert metadata["project"]["dependencies"] == [
-        f"viper-provenance=={version('viper-provenance')}"
-    ]
+    installed = version("viper-provenance")
+    dependency = metadata["project"]["dependencies"][0]
+    if "b" in installed:
+        assert dependency.endswith(f"viper_provenance-{installed}-py3-none-any.whl")
+        assert f"/preview-{installed}/" in dependency
+    else:
+        assert dependency == f"viper-provenance=={installed}"
     assert ".venv/" in ignore_rules
 
 
@@ -221,6 +229,7 @@ def test_generated_checkpoint_loader_reconstructs_saved_state(tmp_path: Path) ->
     environment = environ.copy()
     environment["PYTHONPATH"] = str(target / "src")
     program = """
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -229,14 +238,14 @@ from sample_workspace.config import TrainConfig
 from sample_workspace.stages.train import train
 from viper.resume import load_resume_state
 
-dataset = Path("inputs/train.csv")
-dataset.write_bytes(b"x,y\\n1,2\\n")
+dataset = Path("features.json")
+dataset.write_text(json.dumps({"features": [[1.0]], "targets": [2.0]}))
 model = Path("model.bin")
 checkpoint = Path("resume_state.pt")
 context = SimpleNamespace(
-    inputs={"dataset": dataset},
+    inputs={"embedding": dataset},
     outputs={"model": model, "resume_state": checkpoint},
-    config=TrainConfig(), numpy_generators={},
+    config=TrainConfig(epochs=1), numpy_generators={},
     metrics={"training_loss": SimpleNamespace(record=lambda *args, **kwargs: None)},
 )
 train(context)
@@ -244,7 +253,7 @@ saved = load_resume_state(checkpoint)
 assert load(checkpoint) == saved
 assert saved.dataloader.state_dict == {"num_yielded": 1}
 assert len(saved.main_process_rng.torch_cpu) > 100
-assert model.read_bytes() == dataset.read_bytes()
+assert json.loads(model.read_text()) == {"weights": [1.0]}
 checkpoint.write_bytes(b"invalid checkpoint")
 try:
     load(checkpoint)

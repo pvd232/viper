@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+
+import pytest
 
 from tests.fixtures import (
     builtin_http,
@@ -278,7 +281,7 @@ def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
         env=environment,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=900,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     run_path = Path(
@@ -298,9 +301,34 @@ def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
         timeout=60,
     )
     assert inspected.returncode == 0, inspected.stdout + inspected.stderr
-    assert inspected.stdout == (root / "inputs/train.csv").read_text()
+    assert json.loads(inspected.stdout)["weights"] == pytest.approx([2.0], abs=1e-5)
+    assert (root / "benchmarks/holdout_v1/spec.yaml").is_file()
+    assert list((root / "benchmarks").rglob("*.yaml")) == [
+        root / "benchmarks/holdout_v1/spec.yaml"
+    ]
+    assert (root / "experiments/starter/variants/baseline/spec.yaml").is_file()
+    assert (root / "experiments/starter/JOURNAL.md").is_file()
+    result = BenchmarkResult.model_validate(
+        parse_yaml_bytes(run_path.with_name("benchmark.result.yaml").read_bytes())
+    )
+    assert result.status == "passed"
+    assert result.metrics[0].candidate_value < 0.01
+    assert result.metrics[0].matched
+    for stage_id in ("build", "embed", "train", "eval", "diagnostic"):
+        assert (run_path.parent / "stages" / stage_id / "spec.yaml").is_file()
+    for attempt in (1, 2):
+        assert (run_path.parent / "attempts" / str(attempt) / "resolved.yaml").is_file()
 
 
+_STARTER_HTTP = {
+    "/training": b"x,y\n1,2\n2,4\n3,6\n",
+    "/seed": b'{"features": [[1.0], [2.0], [3.0]], "targets": [2.0, 4.0, 6.0]}',
+    "/test": b"x,y\n4,8\n5,10\n6,12\n",
+    "/split": b"[0, 2]",
+}
+
+
+@pytest.mark.parametrize("http_source", [_STARTER_HTTP], indirect=True)
 def test_generated_project_uses_runner_owned_downloads(
     tmp_path: Path,
     http_source: tuple[str, int],
@@ -318,7 +346,7 @@ def test_generated_project_uses_runner_owned_downloads(
     run_git(root, "remote", "add", "origin", REPOSITORY)
     host, port = http_source
 
-    train_config = config.TrainConfig.model_validate({"epochs": 1})
+    train_config = config.TrainConfig.model_validate({"epochs": 20})
     training_metric_path = "src/sample_project/stages/train.py"
     training_metric_raw = (root / training_metric_path).read_bytes()
     training_metric = MetricSpec(
@@ -359,11 +387,15 @@ def test_generated_project_uses_runner_owned_downloads(
     acquisition_download = DownloadApplication(
         inputs={
             name: http_request(
-                url=f"http://{host}:{port}/prior",
-                body=b"prior",
+                url=f"http://{host}:{port}{route}",
+                body=_STARTER_HTTP[route],
                 version=f"{name}-v1",
             )
-            for name in ("seed_training", "evaluation_dataset", "test_split")
+            for name, route in (
+                ("seed_training", "/seed"),
+                ("evaluation_dataset", "/test"),
+                ("test_split", "/split"),
+            )
         },
         http=builtin_http(),
         policy=http_policy(hosts=frozenset({host}), ports=frozenset({port})),
@@ -397,7 +429,7 @@ def test_generated_project_uses_runner_owned_downloads(
             direction="min",
         ),
         inputs={
-            "dataset": FutureInputRef(
+            "embedding": FutureInputRef(
                 producer_stage_id="download",
                 name="seed_training",
             )
@@ -493,10 +525,10 @@ def test_generated_project_uses_runner_owned_downloads(
     metric_raw = (root / metric_path).read_bytes()
     metric = MetricSpec(
         config_type=config.type_ref(config.MetricConfig),
-        metric_id="prediction_bytes",
+        metric_id="rmse",
         implementation=CallableRef(
             path=metric_path,
-            symbol="prediction_bytes",
+            symbol="rmse",
             sha256=hashlib.sha256(metric_raw).hexdigest(),
             bytes=len(metric_raw),
         ),
@@ -512,7 +544,7 @@ def test_generated_project_uses_runner_owned_downloads(
         comparator=FloatComparator(),
     )
     build_params = config.BuildConfig.model_validate({"delimiter": ","})
-    embed_params = config.EmbedConfig.model_validate({"dimensions": 2})
+    embed_params = config.EmbedConfig.model_validate({"dimensions": 1})
     evaluate_params = config.EvalConfig.model_validate({"label": "baseline"})
     write_experiment_spec(
         root,
@@ -544,13 +576,13 @@ def test_generated_project_uses_runner_owned_downloads(
             benchmark_id="starter",
             eval_id="starter_eval",
             test=_resolved_pointer_ref(root, evaluation_pointer),
-            splits={"test_split": _resolved_pointer_ref(root, split_pointer)},
-            metric_ids=("prediction_bytes",),
+            splits={"holdout": _resolved_pointer_ref(root, split_pointer)},
+            metric_ids=("rmse",),
             criteria=(
                 MetricCriterion(
-                    metric_id="prediction_bytes",
-                    comparison="ge",
-                    threshold=1.0,
+                    metric_id="rmse",
+                    comparison="le",
+                    threshold=0.01,
                 ),
             ),
         ),
@@ -562,8 +594,8 @@ def test_generated_project_uses_runner_owned_downloads(
     candidate_download = DownloadApplication(
         inputs={
             "dataset": http_request(
-                url=f"http://{host}:{port}/prior",
-                body=b"prior",
+                url=f"http://{host}:{port}/training",
+                body=_STARTER_HTTP["/training"],
                 version="training-v1",
             )
         },
@@ -603,7 +635,7 @@ def test_generated_project_uses_runner_owned_downloads(
         implementation=_stage_implementation(root, "embed"),
         config_type=_config_type(root, "EmbedConfig"),
         inputs={
-            "prior": FutureInputRef(
+            "result": FutureInputRef(
                 producer_stage_id="build",
                 name="result",
             )
@@ -655,12 +687,12 @@ def test_generated_project_uses_runner_owned_downloads(
         implementation=_stage_implementation(root, "eval"),
         config_type=_config_type(root, "EvalConfig"),
         eval_id="starter_eval",
-        metric_ids=("prediction_bytes",),
+        metric_ids=("rmse",),
         objective=MetricObjectiveSpec(
-            metric_id="prediction_bytes",
-            direction="max",
+            metric_id="rmse",
+            direction="min",
         ),
-        split_inputs=("test_split",),
+        split_inputs=("holdout",),
         inputs={
             EvalKeys.MODEL: FutureInputRef(
                 producer_stage_id="train",
@@ -671,7 +703,7 @@ def test_generated_project_uses_runner_owned_downloads(
                 path="inputs/datasets/starter/evaluation.bin",
                 data_role=DataRole.BENCHMARK,
             ),
-            "test_split": StoredInputRef(
+            "holdout": StoredInputRef(
                 pointer=split_pointer,
                 path="inputs/benchmarks/starter/test_split.bin",
                 data_role=DataRole.BENCHMARK,

@@ -176,16 +176,30 @@ def workspace_package_name(path: Path, package: str | None = None) -> str:
 def workspace_files(package: str) -> dict[str, str]:
     """Return the complete starter-workspace file mapping."""
     viper_version = version("viper-provenance")
-    stage_definitions = {
-        "build": ("BuildConfig", "build", "result"),
-        "embed": ("EmbedConfig", "embed", "embedding"),
-        "train": ("TrainConfig", "train", "model"),
-        "eval": ("EvalConfig", "eval", "predictions"),
-        "diagnostic": ("DiagnosticConfig", "diagnostic", "report"),
-    }
+    dependency = f"viper-provenance=={viper_version}"
+    if re.fullmatch(r"\d+\.\d+\.\d+b\d+", viper_version):
+        dependency = (
+            "viper-provenance @ https://github.com/pvd232/viper/releases/download/"
+            f"preview-{viper_version}/viper_provenance-{viper_version}-py3-none-any.whl"
+        )
     files: dict[str, str] = {
         **ROOT_FILES,
+        "viper.toml": ROOT_FILES["viper.toml"] + "\n[journals]\nenabled = false\n",
         "inputs/train.csv": "x,y\n1,2\n2,4\n3,6\n",
+        "inputs/test.csv": "x,y\n4,8\n5,10\n6,12\n",
+        "inputs/holdout.json": "[0, 2]\n",
+        "experiments/starter/JOURNAL.md": """# Starter experiment
+
+## Question and hypothesis
+
+Question: Can a one-dimensional linear model fit y = 2x?
+Hypothesis: The held-out root mean squared error is below 0.01.
+
+## Methods
+
+Fit the training rows with gradient descent and evaluate rows 0 and 2
+from the separate test file. VIPER independently repeats the candidate.
+""",
         ".gitignore": (
             ".viper/*\n"
             "!.viper/pointers/\n"
@@ -198,10 +212,10 @@ def workspace_files(package: str) -> dict[str, str]:
         ),
         "README.md": f"""# {package}
 
-This workspace contains one decorated callable for each VIPER stage kind and
-a complete starter experiment. The training template copies the sample CSV
-into a model artifact and saves a checkpoint. Replace its computation with
-your own training algorithm.
+This workspace fits a small linear model to y = 2x, evaluates separate
+held-out rows, and independently confirms the benchmark. The entire example
+runs locally on the CPU. The stage functions implement the actual numerical
+computation; replace them with your own scientific methods.
 
 ## Set up the workspace
 
@@ -224,13 +238,15 @@ files after reviewing the changes. Replace the example URL with your own:
 
     python run.py
 
-The driver calls `viper.execution.run()` and prints the run's actual
-`resolved.yaml` path. Pass that path as an argument to the reader:
+The driver prepares the fixed test data, builds training features, fits the
+model, evaluates predictions, writes a diagnostic report, and calls
+`execution.benchmark()` for independent confirmation. It prints the actual
+candidate `resolved.yaml` path. Pass that path to the reader:
 
     python inspect_model.py "<printed Run YAML path>"
 
 The reader opens the estimator declared in the frozen plan with
-`artifact(run_path).open()`, prints the starter model's CSV contents,
+`artifact(run_path).open()`, prints the fitted model's JSON parameters,
 and releases the reader scope. Set the cloud destination and
 `storage.offload = true` in `viper.toml` to publish and automatically
 release eligible local payloads.
@@ -239,7 +255,11 @@ release eligible local payloads.
 
 Declare stages, variants, and experiments directly in `run.py`. Edit
 the training implementation in `src/{package}/stages/train.py`.
-Commit changes before executing a new plan.
+Commit changes before executing a new plan. The starter reuses its first
+successful held-out data run so later candidates share the same benchmark.
+Choose new experiment and benchmark IDs when changing their specifications.
+The sample journal is included; its learned indexing is disabled in
+`viper.toml` for offline execution. Enable `journals.enabled` to index notes.
 Declare shared benchmarks in Python. VIPER saves their specifications
 under `benchmarks/<benchmark_id>/spec.yaml`. See the guides in
 `experiments/` and `benchmarks/` for the generated layout.
@@ -252,7 +272,7 @@ build-backend = "setuptools.build_meta"
 name = "{package.replace("_", "-")}"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["viper-provenance=={viper_version}"]
+dependencies = ["{dependency}"]
 
 [project.optional-dependencies]
 test = ["pytest>=9,<10"]
@@ -280,31 +300,31 @@ from viper.config import (
 
 
 class BuildConfig(ViperBuildConfig):
-    """Select the delimiter consumed by the prior builder."""
+    """Select the delimiter in the training CSV."""
 
     delimiter: str = ","
 
 
 class EmbedConfig(ViperEmbedConfig):
-    """Select the dimension of the example embedding."""
+    """Choose the number of polynomial features."""
 
-    dimensions: int = Field(default=2, gt=0)
+    dimensions: int = Field(default=1, gt=0)
 
 
 class TrainConfig(ViperTrainConfig):
-    """Select the number of example training passes."""
+    """Choose the number of gradient descent updates."""
 
-    epochs: int = Field(default=1, gt=0)
+    epochs: int = Field(default=20, gt=0)
 
 
 class EvalConfig(ViperEvalConfig):
-    """Select the label written beside the example predictions."""
+    """Label the held-out prediction records."""
 
     label: str = "baseline"
 
 
 class DiagnosticConfig(ViperDiagnosticConfig):
-    """Configure the example terminal diagnostic report."""
+    """Choose whether the report includes prediction errors."""
 
     include_summary: bool = True
 '''
@@ -317,10 +337,14 @@ class DiagnosticConfig(ViperDiagnosticConfig):
 
 from pathlib import Path
 
+from viper.artifact_values import ArtifactObject, FileObject
 
-def load(path: Path) -> bytes:
-    """Return the complete file contents."""
-    return path.read_bytes()
+
+def load(value: Path | ArtifactObject) -> bytes:
+    """Read the bytes of a single-file artifact."""
+    if isinstance(value, (Path, FileObject)):
+        return value.read_bytes()
+    raise TypeError("expected a single file")
 '''
         ),
         f"src/{package}/artifact_loaders/resume_state.py": (
@@ -339,18 +363,22 @@ def load(path: Path) -> ResumeState:
         f"src/{package}/metrics/__init__.py": (
             '"""Workspace-owned metric implementations."""\n'
         ),
-        f"src/{package}/metrics/eval.py": (
-            '''"""Define one recomputed eval metric."""
+        f"src/{package}/metrics/eval.py": rf'''"""Measure held-out prediction error."""
 
-from viper.metrics import metric
+import json
+
+from {package}.artifact_loaders.bytes_file import load
+
+from viper.config import MetricConfig
+from viper.metrics import MetricContext, metric
 
 
-@metric(metric_id="prediction_bytes", mode="stateless")
-def prediction_bytes(context) -> float:
-    """Return the byte count of the verified prediction artifact."""
-    return float(len(context.artifacts["predictions"].read_bytes()))
-'''
-        ),
+@metric(metric_id="rmse", mode="stateless")
+def rmse(context: MetricContext[MetricConfig]) -> float:
+    """Return root mean squared error for saved prediction-target pairs."""
+    pairs = json.loads(load(context.artifacts["predictions"]))["pairs"]
+    return (sum((pred - target) ** 2 for pred, target in pairs) / len(pairs)) ** 0.5
+''',
         "experiments/README.md": """# Experiments
 
 Declare the experiment and its variants in Python. VIPER creates this tree
@@ -364,13 +392,22 @@ when it freezes and executes the plan:
             spec.yaml
             resolved.yaml
             benchmark.result.yaml   # after benchmark confirmation
-            stages/train/spec.yaml
-            attempts/1/resolved.yaml
-            attempts/1/measurements/
+            stages/
+                build/spec.yaml
+                embed/spec.yaml
+                train/spec.yaml
+                eval/spec.yaml
+                diagnostic/spec.yaml
+            attempts/
+                1/resolved.yaml
+                1/measurements/
+                2/resolved.yaml
+                2/measurements/
 
 The experiment defines the scientific comparison. Variants select
 configurations and stages. Each run records one variant and replicate.
-Create JOURNAL.md to record hypotheses and observations. VIPER manages
+Edit the sample JOURNAL.md to record hypotheses and observations. The
+holdout_data experiment owns the fixed test dataset and split. VIPER manages
 the YAML evidence and physical artifact storage. Open a saved run's
 estimator through viper.artifacts.artifact().
 """,
@@ -398,54 +435,108 @@ to execute the selected benchmark. Query the catalog across experiments:
 Use the same benchmark ID and immutable specification for comparable
 candidates. Follow page.next_cursor to retrieve further results.
 """,
-        "run.py": f'''"""Declare and run the starter experiment."""
+        "run.py": rf'''"""Train and confirm the starter benchmark."""
 
 from {package}.artifact_loaders.bytes_file import load as load_bytes
 from {package}.artifact_loaders.resume_state import load as load_resume_state
-from {package}.config import TrainConfig
+from {package}.config import EmbedConfig, TrainConfig
+from {package}.metrics.eval import rmse
+from {package}.stages.build import build, prepare_holdout
+from {package}.stages.diagnostic import diagnostic
+from {package}.stages.embed import embed
+from {package}.stages.eval import eval
 from {package}.stages.train import train, training_loss
+
 from viper import execution
-from viper.authoring import experiment, input, plan, replicate, stage, variant
-from viper.config import MetricConfig
-from viper.metrics import measure, min
-from viper.outputs import TrainOutputs, output
+from viper.artifact_values import StageArtifactRef
+from viper.authoring import (
+    experiment,
+    input,
+    plan,
+    replicate,
+    run_artifact,
+    stage,
+    variant,
+)
+from viper.benchmark import at_most, benchmark
+from viper.catalog import RunQuery, catalog
+from viper.metrics import FloatComparator, MetricDependency, measure, min
+from viper.outputs import EvalOutputs, StageOutputs, TrainOutputs, output
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
 from viper.roles import DataRole
 from viper.runtime import LocalEnvSpec, observe_python_env
-from viper.storage import publication_status
+from viper.storage import publication_status, workflow
 
-
-loss = measure(training_loss, config=MetricConfig())
+holdout = stage(
+    prepare_holdout,
+    stage_id="build",
+    file_access="declared",
+    inputs=(
+        input("test", path="inputs/test.csv", data_role=DataRole.BENCHMARK),
+        input("split", path="inputs/holdout.json", data_role=DataRole.BENCHMARK),
+    ),
+    outputs=StageOutputs(
+        test_data=output(
+            path="test.csv", loader=load_bytes, data_role=DataRole.BENCHMARK
+        ),
+        test_split=output(
+            path="holdout.json", loader=load_bytes, data_role=DataRole.BENCHMARK
+        ),
+    ),
+)
+data_study = experiment(
+    experiment_id="holdout_data",
+    variants=(
+        variant("baseline", stages=(holdout,), estimator=holdout.outputs["test_data"]),
+    ),
+    replicates=(replicate(seed=7),),
+)
+prepared = stage(
+    build,
+    stage_id="build",
+    file_access="declared",
+    inputs=(input("dataset", path="inputs/train.csv", data_role=DataRole.TRAIN),),
+    outputs=StageOutputs(
+        result=output(path="training.csv", loader=load_bytes, data_role=DataRole.TRAIN)
+    ),
+)
+embedded = stage(
+    embed,
+    stage_id="embed",
+    config=EmbedConfig(dimensions=1),
+    file_access="declared",
+    inputs=(prepared.outputs["result"],),
+    outputs=StageOutputs(
+        embedding=output(
+            path="features.json", loader=load_bytes, data_role=DataRole.TRAIN
+        )
+    ),
+)
+loss = measure(training_loss)
 training = stage(
     train,
     stage_id="train",
-    config=TrainConfig(),
-    inputs=(input("dataset", path="inputs/train.csv", data_role=DataRole.TRAIN),),
+    config=TrainConfig(epochs=20),
+    file_access="declared",
+    inputs=(embedded.outputs["embedding"],),
     outputs=TrainOutputs(
-        model=output(
-            path="model.bin",
-            loader=load_bytes,
-            data_role=DataRole.TRAIN,
-        ),
+        model=output(path="model.json", loader=load_bytes, data_role=DataRole.TRAIN),
         resume_state=output(
-            path="resume_state.pt",
-            loader=load_resume_state,
-            data_role=DataRole.TRAIN,
+            path="resume_state.pt", loader=load_resume_state, data_role=DataRole.TRAIN
         ),
     ),
     metrics=(loss,),
     objective=min(loss),
 )
-baseline = variant(
-    "baseline",
-    stages=(training,),
-    estimator=training.outputs["model"],
-)
-study = experiment(
-    experiment_id="starter",
-    variants=(baseline,),
-    replicates=(replicate(seed=7),),
+error = measure(
+    rmse,
+    dependencies=(
+        MetricDependency(
+            source="artifact", name="predictions", data_role=DataRole.BENCHMARK
+        ),
+    ),
+    comparator=FloatComparator(mode="absolute", tolerance=1e-12),
 )
 
 
@@ -460,17 +551,105 @@ if __name__ == "__main__":
         ),
         python_env=observe_python_env(),
     )
-    draft = plan(experiment=study, source=source, env=environment)
-    result = execution.run(draft, repository_root=root)
-    print("Run ID:", result.run_id)
-    print("Run YAML:", result.path)
-    if result.publication_path is not None:
-        status = publication_status(
-            result.publication_path, wait=True, timeout_seconds=600
+    with workflow(root) as publication:
+        # Reuse the same completed test-data run for every candidate.
+        index = catalog(root=root)
+        saved = (
+            index.runs(
+                RunQuery(experiment_id="holdout_data", statuses=("succeeded",), limit=1)
+            ).items
+            if index.path.is_file()
+            else ()
         )
-        if status.status != "complete":
-            raise RuntimeError(status.error or status.status)
-        print("Publication:", status.status)
+        if saved:
+            data_reference = saved[0].run
+        else:
+            data_run = execution.run(
+                plan(experiment=data_study, source=source, env=environment)
+            )
+            data_reference = data_run.reference
+        print("Test data run:", data_reference.stored_at.path, flush=True)
+
+        # The benchmark and eval require the immutable completed data reference.
+        test_data = run_artifact(
+            data_reference,
+            StageArtifactRef(stage_id="build", artifact_name="test_data"),
+            path="inputs/benchmark_test.csv",
+            data_role=DataRole.BENCHMARK,
+        )
+        test_split = run_artifact(
+            data_reference,
+            StageArtifactRef(stage_id="build", artifact_name="test_split"),
+            path="inputs/benchmark_split.json",
+            data_role=DataRole.BENCHMARK,
+        )
+        evaluation = stage(
+            eval,
+            stage_id="eval",
+            file_access="declared",
+            eval_id="holdout",
+            inputs=(
+                training.outputs["model"],
+                input("test", source=test_data),
+                input("holdout", source=test_split),
+            ),
+            split_inputs=("holdout",),
+            outputs=EvalOutputs(
+                predictions=output(
+                    path="predictions.json",
+                    loader=load_bytes,
+                    data_role=DataRole.BENCHMARK,
+                )
+            ),
+            metrics=(error,),
+            objective=min(error),
+        )
+        report = stage(
+            diagnostic,
+            stage_id="diagnostic",
+            file_access="declared",
+            inputs=(evaluation.outputs["predictions"],),
+            outputs=StageOutputs(
+                report=output(
+                    path="report.json", loader=load_bytes, data_role=DataRole.BENCHMARK
+                )
+            ),
+        )
+        baseline = variant(
+            "baseline",
+            stages=(prepared, embedded, training, evaluation, report),
+            estimator=training.outputs["model"],
+        )
+        study = experiment(
+            experiment_id="starter",
+            variants=(baseline,),
+            replicates=(replicate(seed=7),),
+        )
+        criteria = benchmark(
+            benchmark_id="holdout_v1",
+            eval_id="holdout",
+            test=test_data,
+            splits={{"holdout": test_split}},
+            metrics=(error,),
+            criteria=(at_most(error, 0.01),),
+        )
+        draft = plan(
+            experiment=study, benchmark=criteria, source=source, env=environment
+        )
+        result = execution.run(draft)
+        print("Run ID:", result.run_id, flush=True)
+        print("Run YAML:", result.path, flush=True)
+        confirmation = execution.benchmark(result.path)
+        print("Benchmark:", confirmation.status, confirmation.path, flush=True)
+        if confirmation.status != "passed":
+            raise RuntimeError("starter benchmark failed")
+
+    status = publication_status(
+        publication.operation_path, wait=True, timeout_seconds=600
+    )
+    if status.status != "complete":
+        raise RuntimeError(status.error or status.status)
+    print("Publication:", status.status)
 ''',
         "inspect_model.py": '''"""Read the starter model from its saved run."""
 
@@ -512,82 +691,186 @@ def test_stage_kinds() -> None:
 '''
         ),
     }
-    for stage, (config_class, decorator, artifact) in stage_definitions.items():
-        if stage == "eval":
-            input_read = (
-                "    payload = b''.join(\n"
-                "        context.inputs[name].read_bytes()\n"
-                "        for name in sorted(context.inputs)\n"
-                "    )\n"
-            )
-        elif stage == "train":
-            input_read = (
-                "    source = next(iter(context.inputs.values()))\n"
-                "    payload = b''\n"
-                "    for _ in range(context.config.epochs):\n"
-                "        payload = source.read_bytes()\n"
-            )
-        else:
-            input_read = (
-                "    source = next(iter(context.inputs.values()))\n"
-                "    payload = source.read_bytes()\n"
-            )
-        extra_output = ""
-        metric_import = ""
-        metric_definition = ""
-        if stage == "train":
-            extra_output = (
-                "    save_resume_state(\n"
-                "        context.outputs['resume_state'],\n"
-                "        ResumeState(\n"
-                "            optimizer_state={'state': {}, 'param_groups': []},\n"
-                "            main_process_rng=capture_main_process_rng(\n"
-                "                context.numpy_generators,\n"
-                "                capture_legacy_global=True,\n"
-                "            ),\n"
-                "            dataloader=DataLoaderResumeState(\n"
-                "                configuration=DataLoaderConfiguration(workers=0),\n"
-                "                state_dict={'num_yielded': context.config.epochs},\n"
-                "            ),\n"
-                "        ),\n"
-                "    )\n"
-                "    context.metrics['training_loss'].record([0.0], epoch=0, step=1)\n"
-            )
-            metric_import = (
-                "from viper.metrics import metric\n"
-                "from viper.randomness import capture_main_process_rng\n"
-                "from viper.resume import (\n"
-                "    DataLoaderConfiguration,\n"
-                "    DataLoaderResumeState,\n"
-                "    ResumeState,\n"
-                "    save_resume_state,\n"
-                ")\n"
-            )
-            metric_definition = '''
+    files.update(
+        {
+            f"src/{package}/stages/build.py": rf'''"""Prepare training and test data."""
+
+import csv
+import io
+
+from {package}.artifact_loaders.bytes_file import load
+from {package}.config import BuildConfig
+
+from viper.stages import StageContext, build
+
+
+@build(config=BuildConfig)
+def prepare_holdout(context: StageContext[BuildConfig]) -> None:
+    """Save the test CSV and its fixed row indices."""
+    context.outputs["test_data"].write_bytes(load(context.inputs["test"]))
+    context.outputs["test_split"].write_bytes(load(context.inputs["split"]))
+
+
+@build(config=BuildConfig)
+def build(context: StageContext[BuildConfig]) -> None:
+    """Normalize the training CSV to comma-separated numeric rows."""
+    rows = csv.reader(
+        io.StringIO(load(context.inputs["dataset"]).decode()),
+        delimiter=context.config.delimiter,
+    )
+    header = next(rows)
+    text = ",".join(header) + "\n"
+    text += "".join(f"{{float(x)}},{{float(y)}}\n" for x, y in rows)
+    context.outputs["result"].write_text(text, encoding="utf-8")
+''',
+            f"src/{package}/stages/embed.py": rf'''"""Create polynomial features."""
+
+import csv
+import io
+import json
+
+from {package}.artifact_loaders.bytes_file import load
+from {package}.config import EmbedConfig
+
+from viper.stages import StageContext, embed
+
+
+def features(x: float, dimensions: int) -> list[float]:
+    """Return powers of x used by training and inference."""
+    return [x**degree for degree in range(1, dimensions + 1)]
+
+
+@embed(config=EmbedConfig)
+def embed(context: StageContext[EmbedConfig]) -> None:
+    """Save a feature matrix and its target vector."""
+    rows = csv.DictReader(io.StringIO(load(context.inputs["result"]).decode()))
+    matrix, targets = [], []
+    for row in rows:
+        matrix.append(features(float(row["x"]), context.config.dimensions))
+        targets.append(float(row["y"]))
+    context.outputs["embedding"].write_text(
+        json.dumps({{"features": matrix, "targets": targets}}) + "\n",
+        encoding="utf-8",
+    )
+''',
+            f"src/{package}/stages/train.py": rf'''"""Fit model weights."""
+
+import json
+
+from {package}.artifact_loaders.bytes_file import load
+from {package}.config import TrainConfig
+
+from viper.config import MetricConfig
+from viper.metrics import MetricContext, metric
+from viper.randomness import capture_main_process_rng
+from viper.resume import (
+    DataLoaderConfiguration,
+    DataLoaderResumeState,
+    ResumeState,
+    save_resume_state,
+)
+from viper.stages import StageContext, train
+
 
 @metric(metric_id="training_loss", mode="stateless")
-def training_loss(context, values) -> float:
-    """Return the mean loss recorded by the example training stage."""
-    return float(sum(values) / len(values))
-'''
-        destination_line = f'    destination = context.outputs["{artifact}"]\n'
-        stage_body = f"""{input_read}{destination_line}\
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(payload)
-{extra_output}"""
-        files[
-            f"src/{package}/stages/{stage}.py"
-        ] = f'''"""Execute the example {stage} stage."""
+def training_loss(context: MetricContext[MetricConfig], values: list[float]) -> float:
+    """Return the mean squared training error."""
+    return sum(values) / len(values)
 
-from {package}.config import {config_class}
-{metric_import}\
-from viper.stages import {decorator}
-{metric_definition}
 
-@{decorator}(config={config_class})
-def {stage}(context) -> None:
-    """Write the declared {artifact} output from verified inputs."""
-{stage_body}'''
+@train(config=TrainConfig)
+def train(context: StageContext[TrainConfig]) -> None:
+    """Fit model weights, record loss, and save the training checkpoint."""
+    data = json.loads(load(context.inputs["embedding"]))
+    matrix, targets = data["features"], data["targets"]
+    weights = [0.0] * len(matrix[0])
+    rate = 0.25 * len(matrix) / sum(sum(x * x for x in row) for row in matrix)
+    for epoch in range(1, context.config.epochs + 1):
+        errors = [
+            sum(w * x for w, x in zip(weights, row, strict=True)) - target
+            for row, target in zip(matrix, targets, strict=True)
+        ]
+        context.metrics["training_loss"].record(
+            [e * e for e in errors], epoch=epoch, step=epoch
+        )
+        weights = [
+            w
+            - rate
+            * 2
+            * sum(e * row[j] for e, row in zip(errors, matrix, strict=True))
+            / len(matrix)
+            for j, w in enumerate(weights)
+        ]
+    context.outputs["model"].write_text(
+        json.dumps({{"weights": weights}}) + "\n", encoding="utf-8"
+    )
+    save_resume_state(
+        context.outputs["resume_state"],
+        ResumeState(
+            optimizer_state={{"weights": weights}},
+            main_process_rng=capture_main_process_rng(
+                context.numpy_generators, capture_legacy_global=True
+            ),
+            dataloader=DataLoaderResumeState(
+                configuration=DataLoaderConfiguration(workers=0),
+                state_dict={{"num_yielded": context.config.epochs}},
+            ),
+        ),
+    )
+''',
+            f"src/{package}/stages/eval.py": rf'''"""Evaluate held-out rows."""
+
+import csv
+import io
+import json
+
+from {package}.artifact_loaders.bytes_file import load
+from {package}.config import EvalConfig
+from {package}.stages.embed import features
+
+from viper.stages import StageContext, eval
+
+
+@eval(config=EvalConfig)
+def eval(context: StageContext[EvalConfig]) -> None:
+    """Save held-out predictions paired with their targets."""
+    weights = json.loads(load(context.inputs["model"]))["weights"]
+    rows = list(csv.DictReader(io.StringIO(load(context.inputs["test"]).decode())))
+    indices = json.loads(load(context.inputs["holdout"]))
+    pairs = []
+    for index in indices:
+        row = rows[index]
+        vector = features(float(row["x"]), len(weights))
+        prediction = sum(w * x for w, x in zip(weights, vector, strict=True))
+        pairs.append([prediction, float(row["y"])])
+    context.outputs["predictions"].write_text(
+        json.dumps({{"label": context.config.label, "pairs": pairs}}) + "\n",
+        encoding="utf-8",
+    )
+''',
+            f"src/{package}/stages/diagnostic.py": rf'''"""Summarize errors."""
+
+import json
+
+from {package}.artifact_loaders.bytes_file import load
+from {package}.config import DiagnosticConfig
+
+from viper.stages import StageContext, diagnostic
+
+
+@diagnostic(config=DiagnosticConfig)
+def diagnostic(context: StageContext[DiagnosticConfig]) -> None:
+    """Report prediction count and mean absolute error."""
+    pairs = json.loads(load(context.inputs["predictions"]))["pairs"]
+    report: dict[str, int | float] = {{"count": len(pairs)}}
+    if context.config.include_summary:
+        report["mean_absolute_error"] = sum(
+            abs(pred - target) for pred, target in pairs
+        ) / len(pairs)
+    context.outputs["report"].write_text(json.dumps(report) + "\n", encoding="utf-8")
+''',
+        }
+    )
     files[f"src/{package}/stages/__init__.py"] = (
         '"""Workspace-owned decorated stage callables."""\n'
     )

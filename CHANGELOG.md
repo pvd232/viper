@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.5.0b5 — beta
+
+- Generate an executable numerical starter with prepared benchmark data,
+  training, evaluation, diagnostics, journal notes, and independent confirmation.
+- Discover the registered canonical benchmark result when opening a benchmarked
+  estimator from its saved run.
+
 - Give experiment, variant, and benchmark specifications one canonical
   directory-owned `spec.yaml` convention. Benchmark results belong to the
   candidate run; the catalog supplies cross-experiment discovery.
