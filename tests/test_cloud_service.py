@@ -26,8 +26,11 @@ from viper import execution
 from viper._cloud import (
     GcsRepository,
     HuggingFaceRepository,
+    RevisionManifest,
     ViperCloudDestination,
     ViperCloudError,
+    canonical_json_bytes,
+    manifest_revision,
     source_file,
 )
 from viper._source import RunFetcher
@@ -300,7 +303,22 @@ def test_fresh_workspace_materializes_each_provider_reference(
         "dataset",
         api=cast(Any, _HuggingFaceApi()),
     )
-    monkeypatch.setattr(hf_provider, "_download", lambda location: remote_file)
+    manifest = remote_file.with_name("manifest.json")
+    manifest.write_bytes(
+        canonical_json_bytes(
+            RevisionManifest(
+                owner=destination.owner,
+                workspace=destination.workspace,
+                revision=manifest_revision(gcs_files),
+                files=gcs_files,
+            )
+        )
+    )
+    monkeypatch.setattr(
+        hf_provider,
+        "_download",
+        lambda location: manifest if location.path == "manifest.json" else remote_file,
+    )
     hf_reference = ResolvedFileRef(
         stored_at=HuggingFaceFileRef(
             repository="machina/viper-artifacts",
@@ -544,6 +562,13 @@ def test_native_hub_transport(
         identity = SnapshotFileRef(
             path="file", bytes=7, sha256=hashlib.sha256(b"weights").hexdigest()
         )
+        manifest = RevisionManifest(
+            owner="owner",
+            workspace="models",
+            revision=manifest_revision((identity,)),
+            files=(identity,),
+        )
+        monkeypatch.setattr(provider, "read_manifest", lambda snapshot: manifest)
         target = tmp_path / "restored"
         if status == 200:
             assert (
@@ -583,6 +608,13 @@ def test_streamed_hub_file_checks_size_and_hash(
     identity = SnapshotFileRef(
         path="weights.bin", bytes=7, sha256=hashlib.sha256(b"weights").hexdigest()
     )
+    manifest = RevisionManifest(
+        owner="owner",
+        workspace="models",
+        revision=manifest_revision((identity,)),
+        files=(identity,),
+    )
+    monkeypatch.setattr(provider, "read_manifest", lambda snapshot: manifest)
     target = tmp_path / "restored.bin"
     with client:
         if body == b"weights":
@@ -977,6 +1009,31 @@ def test_hub_discovery_recovers_concurrent_append(
     )
     with pytest.raises(HfHubHTTPError):
         a.read_discovery(destination, first)
+
+
+def test_hub_fetch_rejects_file_inherited_from_another_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An inherited Hub file is not a member of a later disjoint publication."""
+    api = MemoryHub(tmp_path / "cache")
+    provider = HuggingFaceProvider(
+        tmp_path, "owner/copies", "dataset", api=cast(Any, api)
+    )
+    monkeypatch.setattr(provider, "_download", api.download)
+    destination = ViperCloudDestination(owner="owner", workspace="models")
+    earlier, members = provider.publish(destination, {"a.bin": b"weights"})
+    later, _ = provider.publish(destination, {"b.bin": b"other"})
+    assert isinstance(later, HuggingFaceStageResultSnapshotRef)
+    assert "files/a.bin" in api.commits[later.commit]
+    assert provider.fetch(provider.file_ref(earlier, "a.bin")) == b"weights"
+    inherited = provider.file_ref(later, "a.bin")
+    with pytest.raises(ViperCloudError, match="sealed"):
+        provider.fetch(inherited)
+    with pytest.raises(ViperCloudError, match="sealed"):
+        provider.fetch_to_path(inherited, members[0], tmp_path / "restored.bin")
+    with pytest.raises(ViperCloudError, match="sealed"):
+        provider.verify_file(inherited, members[0])
+    assert not (tmp_path / "restored.bin").exists()
 
 
 def test_hub_manifest_does_not_collide_with_payload(

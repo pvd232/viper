@@ -47,6 +47,7 @@ from .references import (
     HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
     SnapshotFileRef,
+    snapshot_for,
 )
 
 _MANIFEST_PATH: RelPath = "manifest.json"
@@ -384,13 +385,32 @@ class HuggingFaceProvider(ViperCloudProvider):
                 "Hugging Face could not retrieve the referenced file"
             ) from error
 
+    def _member(self, location: HuggingFaceFileRef) -> SnapshotFileRef:
+        if (
+            location.repository != self.repository
+            or location.repo_type != self.repo_type
+        ):
+            raise ViperCloudError("Hugging Face file belongs to another repository")
+        manifest = self.read_manifest(snapshot_for(location))
+        for member in manifest.files:
+            if member.path == location.path:
+                return member
+        raise ViperCloudError("Hugging Face sealed revision has no requested file")
+
     def fetch(self, location: CloudFileRef) -> bytes:
-        """Read one small file from the exact Hugging Face commit."""
+        """Read and verify a member of the sealed Hugging Face revision."""
         if not isinstance(location, HuggingFaceFileRef):
             raise TypeError("HuggingFaceProvider requires a HuggingFaceFileRef")
-        return self._download(
+        identity = self._member(location)
+        raw = self._download(
             location.model_copy(update={"path": f"files/{location.path}"})
         ).read_bytes()
+        if (
+            len(raw) != identity.bytes
+            or hashlib.sha256(raw).hexdigest() != identity.sha256
+        ):
+            raise ViperCloudError("Hugging Face file identity changed")
+        return raw
 
     def fetch_to_path(
         self,
@@ -407,8 +427,8 @@ class HuggingFaceProvider(ViperCloudProvider):
             raise ViperCloudError("Hugging Face destination already exists")
         if not isinstance(location, HuggingFaceFileRef):
             raise TypeError("HuggingFaceProvider requires a HuggingFaceFileRef")
-        if identity.path != location.path:
-            raise ViperCloudError("Hugging Face file identity changed")
+        if identity != self._member(location):
+            raise ViperCloudError("Hugging Face file differs from its sealed manifest")
         target.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
             dir=target.parent,
