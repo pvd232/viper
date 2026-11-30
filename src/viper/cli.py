@@ -59,7 +59,7 @@ def _add_source_trust(parser: ArgumentParser, *, required: bool = False) -> None
         action="append",
         default=argparse.SUPPRESS,
         required=required,
-        help="Approved source repository URL or exact URL#commit for offline execution",
+        help="Source repository URL approved to supply executable code",
     )
 
 

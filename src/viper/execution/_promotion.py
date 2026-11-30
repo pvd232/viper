@@ -59,8 +59,11 @@ from .errors import RunPromotionError
 class _ImportedReader:
     """Verify the imported graph using its registered copy evidence."""
 
-    def __init__(self, store: ArtifactStore) -> None:
+    def __init__(
+        self, store: ArtifactStore, source_reader: RunFetcher | None = None
+    ) -> None:
         self.store = store
+        self.source_reader = source_reader
 
     def _reference(self, location: StorageModel) -> ResolvedFileRef:
         """Require an exact imported Git proof or original snapshot member."""
@@ -96,6 +99,17 @@ class _ImportedReader:
     def __call__(self, location: StorageModel) -> bytes:
         """Resolve an original address from imported evidence only."""
         return self.read(self._reference(location))
+
+    def read_executable_source(
+        self, location: GitFileRef, policy: VerificationPolicy
+    ) -> bytes:
+        """Check imported source bytes against the original Git reader."""
+        if self.source_reader is None:
+            raise RunPromotionError("executable source requires a Git reader")
+        raw = self(location)
+        if raw != self.source_reader.read_executable_source(location, policy):
+            raise RunPromotionError("imported source differs from Git")
+        return raw
 
     def list_snapshot_files(self, snapshot: StageResultSnapshotRef) -> tuple[str, ...]:
         """Return the original immutable inventory carried by the publication."""
@@ -271,7 +285,13 @@ def publish_exact_graph(
     }:
         raise RunPromotionError("publication journal contains unexpected copies")
     _verify_imported_graph(
-        verified, refs, inventory, benchmarks, policy=policy, journal=journal
+        verified,
+        refs,
+        inventory,
+        benchmarks,
+        policy=policy,
+        journal=journal,
+        source_reader=fetcher,
     )
     for copy in verified:
         _register_verified_copy(store, copy)
@@ -370,6 +390,7 @@ def _verify_imported_graph(
     *,
     policy: VerificationPolicy,
     journal: PublicationJournal,
+    source_reader: RunFetcher,
 ) -> None:
     """Import verified copies into an isolated store and recheck their science."""
     space = journal.space
@@ -391,7 +412,7 @@ def _verify_imported_graph(
             check_space=None if space is None else space.check,
             prepare_cloud=None if space is None else space.configure_cloud,
         )
-        restored = _ImportedReader(ArtifactStore(verification_root))
+        restored = _ImportedReader(ArtifactStore(verification_root), source_reader)
         for reference in (*inventory.roots, *inventory.supporting_roots):
             if isinstance(reference, RunResultRef):
                 record = RunResult.model_validate(

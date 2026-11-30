@@ -144,6 +144,7 @@ class HuggingFaceProvider(ViperCloudProvider):
         self.wait_for_rate_limit = True
         self.cache_dir: Path | None = None
         self.upload_threads = 5
+        self._manifest_cache: dict[str, RevisionManifest] = {}
 
     @property
     def _api_repo_type(self) -> Literal["dataset", "space"] | None:
@@ -486,10 +487,19 @@ class HuggingFaceProvider(ViperCloudProvider):
             raise TypeError(
                 "HuggingFaceProvider requires a HuggingFaceStageResultSnapshotRef"
             )
-        manifest_ref = self.file_ref(snapshot, _MANIFEST_PATH)
-        return RevisionManifest.model_validate_json(
-            self._download(manifest_ref).read_bytes()
-        )
+        if (
+            snapshot.repository != self.repository
+            or snapshot.repo_type != self.repo_type
+        ):
+            raise ViperCloudError("Hugging Face snapshot belongs to another repository")
+        manifest = self._manifest_cache.get(snapshot.commit)
+        if manifest is None:
+            manifest_ref = self.file_ref(snapshot, _MANIFEST_PATH)
+            manifest = RevisionManifest.model_validate_json(
+                self._download(manifest_ref).read_bytes()
+            )
+            self._manifest_cache[snapshot.commit] = manifest
+        return manifest
 
     def list_files(
         self, snapshot: CloudStageResultSnapshotRef

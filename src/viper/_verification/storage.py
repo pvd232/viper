@@ -555,7 +555,7 @@ def load_verified_artifact(
     fetcher: StorageFetcher | None = None,
 ) -> ArtifactValidationResult:
     """Materialize verified files and establish the artifact guarantee level."""
-    if not policy.permits_source(run.source.repository, commit=run.source.commit):
+    if not policy.permits_source(run.source.repository):
         raise VerificationError(
             "artifact-loader execution requires an explicitly trusted source repository"
         )

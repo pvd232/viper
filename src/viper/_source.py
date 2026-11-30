@@ -13,7 +13,7 @@ from weakref import finalize
 
 import viper._subprocess as subprocess
 
-from ._cloud import SnapshotSources
+from ._cloud import SnapshotSources, ViperCloudError
 from ._git_proof import GitFileProof, capture_git_file_proof, verify_git_file_proof
 from ._offload import current_session
 from ._schema import RelPath
@@ -28,7 +28,6 @@ from .references import (
     GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
-    GitSource,
     HuggingFaceFileRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
@@ -63,6 +62,26 @@ def run_git(repository_root: Path, *arguments: str) -> bytes:
         raise VerificationError("local Git evidence could not be read") from exc
 
 
+def read_local_git_source(root: Path, location: GitFileRef) -> bytes:
+    """Read a pinned source file from the approved checkout's Git history."""
+    source = read_source(root)
+    if source.repository != location.repository:
+        raise VerificationError("Git checkout belongs to another repository")
+    try:
+        run_git(root, "merge-base", "--is-ancestor", location.commit, "HEAD")
+    except VerificationError:
+        if not run_git(
+            root,
+            "for-each-ref",
+            "--contains",
+            location.commit,
+            "--format=%(refname)",
+            "refs/remotes/origin/",
+        ).strip():
+            raise VerificationError("commit is outside the checkout's source history")
+    return run_git(root, "show", f"{location.commit}:{location.path}")
+
+
 class RunFetcher:
     """Read files and remember checks already completed during this execution."""
 
@@ -94,7 +113,7 @@ class RunFetcher:
         if not self.cache_root.is_relative_to(self.repository_root):
             raise ValueError("file cache must be inside the workspace")
         self._external_git_files: dict[GitFileRef, bytes] = {}
-        self._authenticated_sources: set[GitSource] = set()
+        self._authenticated_files: set[GitFileRef] = set()
         self._local_git_roots: set[Path] = set()
         self._git_objects: dict[tuple[Path, str, str], bytes] = {}
         self._external_git_cache_bytes = 0
@@ -264,7 +283,9 @@ class RunFetcher:
         roots.extend(sorted(self._local_git_roots - {self.repository_root}))
         for root in roots:
             try:
-                if (authenticate or root != self.repository_root) and (
+                if authenticate:
+                    return root, read_local_git_source(root, location)
+                if root != self.repository_root and (
                     read_source(root).repository != location.repository
                 ):
                     continue
@@ -357,7 +378,12 @@ class RunFetcher:
                 else:
                     try:
                         raw, path = self.store.read_resolved(reference)
-                    except LocalStoreError:
+                    except (
+                        LocalStoreError,
+                        OSError,
+                        ViperCloudError,
+                        VerificationError,
+                    ):
                         raw, path = self._restore_git_payload(proof)
                 verify_git_file_proof(proof, raw)
         except VerificationError:
@@ -380,21 +406,17 @@ class RunFetcher:
     def read_executable_source(
         self, location: GitFileRef, policy: VerificationPolicy
     ) -> bytes:
-        """Authenticate repository origin before executing recovered Git bytes."""
-        if not policy.permits_source(location.repository, commit=location.commit):
+        """Read executable code from the approved repository's pinned commit."""
+        if not policy.permits_source(location.repository):
             raise VerificationError("executable source requires explicit approval")
-        source = snapshot_for(location)
-        if policy.permits_commit(location.repository, location.commit):
-            return self(location)
-        if source not in self._authenticated_sources:
+        if location not in self._authenticated_files:
             try:
                 raw, _ = self._git_file(location, authenticate=True)
             except VerificationError as error:
                 raise VerificationError(
-                    "Git source origin is unavailable; "
-                    "approve the exact repository#commit to execute offline"
+                    "executable source requires the pinned commit in Git"
                 ) from error
-            self._authenticated_sources.add(source)
+            self._authenticated_files.add(location)
             return raw
         return self(location)
 

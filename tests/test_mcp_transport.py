@@ -165,7 +165,7 @@ def test_mcp_rejects_nested_startup_root(tmp_path: Path) -> None:
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     nested = tmp_path / "nested"
     nested.mkdir()
-    with pytest.raises(RootError, match="exact workspace Git root"):
+    with pytest.raises(RootError, match="exact workspace root"):
         build_server(nested)
     rejected = call_tool(nested, "read", "get_capabilities", {})
     assert rejected.is_error

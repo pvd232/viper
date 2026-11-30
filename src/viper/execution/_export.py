@@ -16,7 +16,8 @@ import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from .._schema import SHA256, RelPath
-from .._source import RunFetcher
+from .._source import RunFetcher, read_local_git_source
+from .._verification.storage import fetch_git_file_bytes
 from .._verified_cache import verify_resolved_file_bytes
 from ..config import Config, ConfigTypeRef
 from ..evidence import VerificationError, VerificationPolicy
@@ -181,8 +182,14 @@ class _RecordingFetcher:
 class _BundleFetcher:
     """Serve evidence exclusively from the exported bundle."""
 
-    def __init__(self, root: Path, manifest: RunBundleManifest) -> None:
+    def __init__(
+        self,
+        root: Path,
+        manifest: RunBundleManifest,
+        repository_root: Path | None = None,
+    ) -> None:
         self.root = root
+        self.repository_root = repository_root or Path.cwd()
         self.entries = {entry.path: entry for entry in manifest.entries}
         self.entries_by_source = {
             _source_key(entry.source): entry.path
@@ -216,6 +223,21 @@ class _BundleFetcher:
     def read(self, reference: ResolvedFileRef) -> bytes:
         """Read and verify one resolved reference from the bundle."""
         return verify_resolved_file_bytes(reference, self(reference.stored_at))
+
+    def read_executable_source(
+        self, location: GitFileRef, policy: VerificationPolicy
+    ) -> bytes:
+        """Compare bundled source with the approved repository's pinned file."""
+        if not policy.permits_source(location.repository):
+            raise VerificationError("executable source requires explicit approval")
+        try:
+            authoritative = read_local_git_source(self.repository_root, location)
+        except (OSError, ValueError):
+            authoritative = fetch_git_file_bytes(location)
+        raw = self(location)
+        if raw != authoritative:
+            raise VerificationError("bundled executable source differs from Git")
+        return raw
 
     def _read_local(self, source: dict[str, Any]) -> bytes:
         """Read one bundled host payload by its stable logical identity."""
@@ -470,8 +492,9 @@ def verify_run_bundle(
     *,
     trusted_source_repositories: frozenset[str],
     expected_manifest_sha256: SHA256 | None = None,
+    repository_root: Path | None = None,
 ) -> RunExportResult:
-    """Verify exact bundle membership and every retained payload offline."""
+    """Verify bundled evidence and check executable source against Git."""
     root = bundle_path.resolve()
     if not root.is_dir() or bundle_path.is_symlink():
         raise RunExportError("bundle path is not a regular directory")
@@ -506,7 +529,7 @@ def verify_run_bundle(
         resolved_run = RunResult.model_validate(
             parse_yaml_bytes((root / manifest.root_run).read_bytes())
         )
-        fetcher = _BundleFetcher(root, manifest)
+        fetcher = _BundleFetcher(root, manifest, repository_root)
         verify_run_result(
             resolved_run,
             policy=VerificationPolicy(

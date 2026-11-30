@@ -50,17 +50,12 @@ class VerificationPolicy:
 
     trusted_source_repositories: frozenset[str]
 
-    def permits_commit(self, repository: object, commit: str) -> bool:
-        """Check explicit approval of one repository and exact commit."""
-        selected = f"{str(repository).rstrip('/')}#{commit}"
-        return selected in self.trusted_source_repositories
-
-    def permits_source(self, repository: object, *, commit: str | None = None) -> bool:
-        """Check repository approval or an explicitly approved source revision."""
+    def permits_source(self, repository: object) -> bool:
+        """Check whether the source repository is approved for execution."""
         normalized = str(repository).rstrip("/")
         return normalized in {
             trusted.rstrip("/") for trusted in self.trusted_source_repositories
-        } or (commit is not None and self.permits_commit(repository, commit))
+        }
 
 
 @dataclass(frozen=True)

@@ -769,6 +769,12 @@ class ArtifactStore:
         """Read cached bytes if their byte count and SHA-256 match the reference."""
         self.hold(reference)
         self._check_git_reference(reference)
+        source = snapshot_for(reference.stored_at)
+        if not isinstance(source, GitSource) and (
+            reference.snapshot_member()
+            not in self._snapshot_record(source).inventory.source_files
+        ):
+            raise VerificationError("resolved file differs from its snapshot inventory")
         raw = self.downloads.read(reference)
         if raw is None:
             return None
@@ -832,6 +838,8 @@ class ArtifactStore:
                 if isinstance(source, LocalStageResultSnapshotRef)
                 else self.registry.snapshot(source)
             )
+            if record is None and not local_only:
+                record = self._snapshot_record(source, cloud=cloud)
         member = reference.snapshot_member()
         failure: VerificationError | None = None
         if record is not None and member not in record.inventory.source_files:
@@ -973,16 +981,6 @@ class ArtifactStore:
         restore_error: Exception | None = None
         for download, binding_source, binding_member, discovered, copy in downloads():
             try:
-                if (
-                    record is None
-                    and binding_source == source
-                    and not isinstance(source, GitSource)
-                ):
-                    record = self._snapshot_record(source, cloud=cloud)
-                    if member not in record.inventory.source_files:
-                        raise VerificationError(
-                            "resolved file differs from its snapshot inventory"
-                        )
                 service = self._cloud(
                     download.stored_at, cloud if download == reference else None
                 )

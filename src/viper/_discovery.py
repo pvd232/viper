@@ -96,7 +96,20 @@ def git_proof_backing(
     registry: StorageRegistry, proof: GitFileProof
 ) -> ResolvedFileRef | None:
     """Find a verified proof and its source file in the same cloud snapshot."""
-    metadata = FileIdentity.from_bytes(canonical_json_bytes(proof))
+    metadata = SnapshotFileRef(
+        path=proof_member_path(proof.reference),
+        **FileIdentity.from_bytes(canonical_json_bytes(proof)).model_dump(),
+    )
+    reference = proof.reference
+    for copy in registry.backings(
+        snapshot_for(reference.stored_at), identity=reference
+    ):
+        if (
+            copy.published is not None
+            and reference.snapshot_member() in copy.source_files
+            and metadata in copy.source_files
+        ):
+            return resolve_snapshot_file_ref(copy.published, metadata)
     sources = {
         snapshot_for(reference.stored_at)
         for reference in registry.file_backings(proof.reference)
@@ -129,7 +142,6 @@ def register_discovery(
     inventories: set[SnapshotInventory] = set()
     covered: dict[tuple[str, int], ResolvedFileRef] = {}
     exact: dict[StageResultSnapshotRef | GitSource, set[SnapshotFileRef]] = {}
-    git = set()
     known_inventories: dict[
         StageResultSnapshotRef | GitSource, SnapshotInventory | None
     ] = {}
@@ -153,8 +165,6 @@ def register_discovery(
                 (member.sha256, member.bytes),
                 resolve_snapshot_file_ref(copy.published, member),
             )
-            if member.path.startswith(GIT_PROOF_PREFIX):
-                git.add(member.path)
 
     for copy in copies:
         register(copy, already_registered=copies_registered)
@@ -162,6 +172,29 @@ def register_discovery(
     for reference in refs:
         source = snapshot_for(reference.stored_at)
         member = reference.snapshot_member()
+        if isinstance(reference.stored_at, GitFileRef):
+            proof = registry.git_file_proof(reference.stored_at)
+            if proof is not None and proof.reference.snapshot_member() == member:
+                locator = git_proof_backing(registry, proof)
+                if locator is not None:
+                    if not any(
+                        copy.published == snapshot_for(locator.stored_at)
+                        and locator.snapshot_member() in copy.source_files
+                        for copy in registered
+                    ):
+                        _write(
+                            cloud,
+                            destination,
+                            f"git/{document_digest(reference.stored_at)}",
+                            locator,
+                            verify_only=verify_only,
+                        )
+                    continue
+            if terminal_refs:
+                raise MissingDiscoveryBacking(
+                    reference, "Git membership proof is unavailable"
+                )
+            continue
         if source in exact:
             if member not in exact[source]:
                 raise ViperCloudError("reference differs from original inventory")
@@ -201,27 +234,6 @@ def register_discovery(
                 files = registry.file_backings(reference)
                 if files:
                     backing = files[0]
-        if isinstance(reference.stored_at, GitFileRef):
-            path = proof_member_path(reference.stored_at)
-            if path in git:
-                continue
-            proof = registry.git_file_proof(reference.stored_at)
-            if proof is not None and proof.reference.snapshot_member() == member:
-                locator = git_proof_backing(registry, proof)
-                if locator is not None:
-                    _write(
-                        cloud,
-                        destination,
-                        f"git/{document_digest(reference.stored_at)}",
-                        locator,
-                        verify_only=verify_only,
-                    )
-                    git.add(path)
-                    continue
-            if terminal_refs:
-                raise MissingDiscoveryBacking(
-                    reference, "Git membership proof is unavailable"
-                )
         if backing is None:
             if terminal_refs and isinstance(reference.stored_at, LocalFileRef):
                 raise MissingDiscoveryBacking(

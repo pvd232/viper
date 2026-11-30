@@ -14,15 +14,29 @@ import pytest
 from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed
 from requests import RequestException
 
-from viper._cloud import ViperCloudError, manifest_revision
+from viper._cloud import (
+    GcsRepository,
+    RevisionManifest,
+    SnapshotCopy,
+    ViperCloudError,
+    manifest_revision,
+)
+from viper._discovery import register_copy
+from viper.cloud import PublicationTarget, ViperCloud
+from viper.evidence import VerificationError
 from viper.gcs import (
     GCS_OPERATION_TIMEOUT_SECONDS,
     GcsProgressEvent,
     GcsProvider,
     probe_gcs_storage,
 )
-from viper.references import GcsFileRef, GcsStageResultSnapshotRef, SnapshotFileRef
-from viper.storage import ViperCloudDestination
+from viper.references import (
+    GcsFileRef,
+    GcsStageResultSnapshotRef,
+    SnapshotFileRef,
+    resolve_snapshot_file_ref,
+)
+from viper.storage import ArtifactStore, ViperCloudDestination
 
 
 class _Blob:
@@ -1111,6 +1125,59 @@ def test_publish_reuse_loads_source_manifest_once_before_parallel_copies(
 
     manifest_key = f"viper/machina/mantra/{source_snapshot.revision}/manifest.json"
     assert fake.value.download_calls.count(manifest_key) == 1
+
+
+def test_missing_gcs_payload_uses_verified_discovery_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recover through a sealed alternate after the original SDK returns 404."""
+    provider, _ = _client(tmp_path)
+    repository = GcsRepository(bucket="mantra-fixture")
+    original_target = ViperCloudDestination(owner="machina", workspace="original")
+    backup_target = ViperCloudDestination(owner="machina", workspace="backup")
+    cloud = ViperCloud(tmp_path, repository, provider=provider)
+    source, members = cloud.publish(original_target, {"weights.bin": b"weights"})
+    backup, _ = cloud.publish(backup_target, {"weights.bin": b"weights"})
+    assert isinstance(source, GcsStageResultSnapshotRef)
+    assert isinstance(backup, GcsStageResultSnapshotRef)
+    copy = SnapshotCopy(
+        source=source,
+        source_files=members,
+        expected=RevisionManifest(
+            owner=backup.owner,
+            workspace=backup.workspace,
+            revision=backup.revision,
+            files=members,
+        ),
+        dependencies_sha256="0" * 64,
+        previous_head=None,
+        published=backup,
+    )
+    register_copy(cloud, original_target, copy)
+    target = PublicationTarget(repository=repository, destination=original_target)
+    monkeypatch.setattr(ViperCloud, "for_target", classmethod(lambda *args: cloud))
+    download = _Blob.download_to_filename
+    missing = provider._file_key(
+        source.owner, source.workspace, source.revision, members[0].path
+    )
+
+    def disappear(self, *args, **kwargs):
+        """Raise the actual SDK exception at the payload transfer boundary."""
+        if self.name == missing:
+            raise NotFound("object missing")
+        return download(self, *args, **kwargs)
+
+    monkeypatch.setattr(_Blob, "download_to_filename", disappear)
+    store = ArtifactStore(tmp_path, targets=(target,))
+    reference = resolve_snapshot_file_ref(source, members[0])
+    assert store.read(reference) == b"weights"
+    assert store.registry.file_backings(reference) == (
+        resolve_snapshot_file_ref(backup, members[0]),
+    )
+    other, _ = cloud.publish(original_target, {"other.bin": b"other"})
+    invented = resolve_snapshot_file_ref(other, members[0])
+    with pytest.raises(VerificationError, match="snapshot inventory"):
+        store.read(invented)
 
 
 def test_discovery_is_immutable_and_workspace_scoped(

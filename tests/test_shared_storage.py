@@ -594,11 +594,19 @@ def test_new_snapshot_uses_registered_equal_content_original_without_downloading
     assert resolved == original
     assert resolved.read_bytes() == b"weights"
     assert published.downloads == 0
-    # Exact resident reads need no remote catalog request or partial registration.
-    assert store.registry.snapshot(published.snapshot) is None
+    # Shared bytes require the exact original membership before reuse.
+    assert store.registry.snapshot(published.snapshot) is not None
     assert (
         store.snapshot_files(published.snapshot, cloud=cast(ViperCloud, published))
         == published.members
     )
     assert store.registry.snapshot(published.snapshot) is not None
     assert not (tmp_path / ".viper/store/objects").exists()
+    invented = reference.model_copy(
+        update={
+            "stored_at": reference.stored_at.model_copy(update={"path": "invented.bin"})
+        }
+    )
+    with pytest.raises(VerificationError, match="snapshot inventory"):
+        store.read(invented, cloud=cast(ViperCloud, published))
+    assert published.downloads == 0

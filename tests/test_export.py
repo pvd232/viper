@@ -9,15 +9,23 @@ from pathlib import Path
 
 import pytest
 
-from tests.git_repository import REPOSITORY
+from tests.git_repository import REPOSITORY, run_git
 from tests.test_run_execution import _freeze_retry_plan
+from tests.test_storage import _git_origin
 from tests.test_verification_acceptance import POLICY, build_complete_fixture
 from viper.artifact_values import ArtifactPointer
 from viper.config import Config, ConfigTypeRef
+from viper.evidence import VerificationError, VerificationPolicy
 from viper.execution import export_run, retry, verify_run_bundle
 from viper.execution._attempt import execute_attempt
-from viper.execution._export import _RecordingFetcher
+from viper.execution._export import (
+    _BundleFetcher,
+    _entry,
+    _RecordingFetcher,
+    _source_key,
+)
 from viper.execution.errors import RunError, RunExportError
+from viper.execution.results import RunBundleManifest
 from viper.http import ExternalExecutableSpec, ResolvedExternalExecutable
 from viper.references import (
     GitFileRef,
@@ -90,11 +98,57 @@ def test_export_traversal_reads_benchmark_pointers_before_root_attempt() -> None
     )
 
 
+def test_bundle_loader_must_match_authoritative_git(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A consistent bundle manifest cannot replace executable source from Git."""
+    checkout = tmp_path / "source"
+    path = "loader.py"
+    original = b"def load(path): return path.read_bytes()\n"
+    commit = _git_origin(
+        checkout, {path: original, "viper.toml": b"[workspace]\nschema_version = 2\n"}
+    )
+    run_git(checkout, "remote", "add", "origin", REPOSITORY)
+    location = GitFileRef(repository=REPOSITORY, commit=commit, path=path)
+    policy = VerificationPolicy(frozenset({REPOSITORY}))
+    bundle = tmp_path / "bundle"
+    source = location.model_dump(mode="json")
+    key = _source_key(source)
+    relative = f"objects/{key[:2]}/{key}"
+    file = bundle / relative
+    file.parent.mkdir(parents=True)
+    root_entry = _entry("root/resolved.yaml", {"kind": "root_run"}, b"run")
+
+    def reader(raw):
+        """Build a valid manifest for the supplied source bytes."""
+        file.write_bytes(raw)
+        manifest = RunBundleManifest(
+            root_run=root_entry.path,
+            entries=(_entry(relative, source, raw), root_entry),
+        )
+        return _BundleFetcher(bundle, manifest, checkout)
+
+    assert reader(original).read_executable_source(location, policy) == original
+    with pytest.raises(VerificationError, match="differs from Git"):
+        reader(b"def load(path): return None\n").read_executable_source(
+            location, policy
+        )
+
+    def absent(*args, **kwargs):
+        """Keep the check entirely offline."""
+        raise VerificationError("Git source unavailable")
+
+    monkeypatch.setattr("viper.execution._export.fetch_git_file_bytes", absent)
+    checkout.rename(tmp_path / "removed")
+    with pytest.raises(VerificationError, match="Git source unavailable"):
+        reader(original).read_executable_source(location, policy)
+
+
 def test_export_run_verifies_offline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify failed and successful bundles after removing their source workspace."""
+    """Verify bundles with Git history after moving the producing workspace."""
     trusted_repositories = frozenset(
         {REPOSITORY, "https://example.test/extra-repository"}
     )
@@ -146,17 +200,20 @@ def test_export_run_verifies_offline(
         succeeded_bundle,
         trusted_source_repositories=trusted_repositories,
     )
-    root.rename(tmp_path / "source-workspace-removed")
+    checkout = tmp_path / "source-workspace-removed"
+    root.rename(checkout)
 
     verified_failed = verify_run_bundle(
         failed_bundle,
         trusted_source_repositories=trusted_repositories,
         expected_manifest_sha256=failed_export.manifest_sha256,
+        repository_root=checkout,
     )
     verified_succeeded = verify_run_bundle(
         succeeded_bundle,
         trusted_source_repositories=trusted_repositories,
         expected_manifest_sha256=succeeded_export.manifest_sha256,
+        repository_root=checkout,
     )
     assert verified_failed.file_count > 1
     assert verified_succeeded.file_count >= verified_failed.file_count
@@ -233,6 +290,7 @@ def test_export_verifier_consumes_every_manifest_payload(tmp_path: Path) -> None
         verify_run_bundle(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
+            repository_root=root,
         )
 
     source_path.write_bytes(original_source)
@@ -246,6 +304,7 @@ def test_export_verifier_consumes_every_manifest_payload(tmp_path: Path) -> None
         verify_run_bundle(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
+            repository_root=root,
         )
 
     manifest_path.write_bytes(original_manifest)
@@ -283,6 +342,7 @@ def test_export_verifier_consumes_every_manifest_payload(tmp_path: Path) -> None
         verify_run_bundle(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
+            repository_root=root,
         )
 
     foreign_target.unlink()
@@ -318,6 +378,7 @@ def test_export_verifier_consumes_every_manifest_payload(tmp_path: Path) -> None
         verify_run_bundle(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
+            repository_root=root,
         )
 
 

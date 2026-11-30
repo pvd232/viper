@@ -643,32 +643,25 @@ def test_import_holds_all_members_through_transfer_and_registration(
     assert cloud.downloads == 2
 
 
-def test_unseen_cloud_reference_reuses_registered_original_without_a_client(
+def test_unseen_cloud_reference_requires_inventory_before_shared_reuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Expected size and hash can find local bytes before unseen cloud metadata."""
+    """Local equal bytes cannot establish an unseen cloud file's membership."""
     original = tmp_path / "original.pt"
     original.write_bytes(b"weights")
     store = ArtifactStore(tmp_path)
     store._publish({"original/weights.pt": original}, path_custody="output")
-    member = snapshot_file("unseen/remote.pt", b"weights")
-    snapshot = GcsStageResultSnapshotRef(
-        bucket="unavailable-cloud",
-        owner="owner",
-        workspace="models",
-        revision=manifest_revision((member,)),
-    )
-    reference = resolve_snapshot_file_ref(snapshot, member)
-
-    def forbidden(*args: object, **kwargs: object) -> ViperCloud:
-        """Reject provider construction for already resident matching bytes."""
-        raise AssertionError("cloud client created for a local file")
-
-    monkeypatch.setattr(ViperCloud, "for_snapshot", classmethod(forbidden))
-    monkeypatch.setattr(ViperCloud, "for_reference", classmethod(forbidden))
+    cloud = MemoryCloud(tmp_path, {"actual.pt": b"weights"})
+    _services(monkeypatch, cloud)
+    member = snapshot_file("invented.pt", b"weights")
+    reference = resolve_snapshot_file_ref(cloud.snapshot, member)
     with RunFetcher(tmp_path, store, "") as fetcher:
-        assert fetcher.path(reference) == original
-    assert store.registry.snapshot(snapshot) is None
+        with pytest.raises(VerificationError, match="snapshot inventory"):
+            fetcher.path(reference)
+        actual = resolve_snapshot_file_ref(cloud.snapshot, cloud.members[0])
+        assert fetcher.path(actual) == original
+    assert store.registry.snapshot(cloud.snapshot) is not None
+    assert cloud.downloads == 0
 
 
 def test_native_reuse_preserves_original_path_and_existing_custody(
@@ -734,6 +727,13 @@ def test_cold_cloud_reference_uses_verified_alternate_before_original_host(
     )
     original = resolve_snapshot_file_ref(original_snapshot, member)
     saved = original.model_dump(mode="json")
+    store.registry.register_snapshot(
+        SnapshotSources(
+            inventory=SnapshotInventory(
+                source=original_snapshot, source_files=(member,)
+            )
+        )
+    )
 
     def unavailable_original() -> ViperCloud:
         """Fail if resolution asks for the unavailable original provider."""
@@ -743,7 +743,7 @@ def test_cold_cloud_reference_uses_verified_alternate_before_original_host(
         store.resolve(original, cloud=unavailable_original).read_bytes() == b"weights"
     )
     assert original.model_dump(mode="json") == saved
-    assert store.registry.snapshot(original_snapshot) is None
+    assert store.registry.snapshot(original_snapshot) is not None
     assert cloud.downloads == 2
 
 

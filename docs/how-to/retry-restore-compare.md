@@ -141,7 +141,9 @@ python -m examples.export_run
 The program trains once, calls `execution.export_run()` with the saved result
 path and explicit source trust, then calls `execution.verify_run_bundle()` with
 the returned `bundle_path` and `manifest_sha256`. Verification uses the exported
-files as its source of evidence. Both operations reuse the saved training outputs. Preserve the manifest digest separately when
+files as its source of evidence and checks executable loaders against their
+original Git commits. Pass `repository_root` for a local source checkout; otherwise
+VIPER uses the current checkout or approved remote. Both operations reuse the saved training outputs. Preserve the manifest digest separately when
 transferring a bundle so the recipient can check the expected identity.
 
 The export result exposes `bundle_path`, `manifest_path`, `manifest_sha256`,

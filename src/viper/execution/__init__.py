@@ -214,12 +214,14 @@ def verify_run_bundle(
     *,
     trusted_source_repositories: frozenset[str],
     expected_manifest_sha256: SHA256 | None = None,
+    repository_root: Path | None = None,
 ) -> RunExportResult:
-    """Verify an exported run bundle using its enclosed files."""
+    """Verify a bundle's evidence and executable source from Git."""
     return _verify_run_bundle(
         bundle_path,
         trusted_source_repositories=trusted_source_repositories,
         expected_manifest_sha256=expected_manifest_sha256,
+        repository_root=repository_root,
     )
 
 

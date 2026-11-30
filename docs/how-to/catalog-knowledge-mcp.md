@@ -62,7 +62,8 @@ In that workspace:
 from viper.catalog import catalog
 
 index = catalog()
-sync = index.sync()
+trusted = frozenset({input("Approved source repository URL: ").strip()})
+sync = index.sync(trusted_source_repositories=trusted)
 print(sync.accepted)
 ```
 
@@ -70,9 +71,10 @@ The sync verifies new run and benchmark results from the cloud path index.
 It retains existing catalog entries, including local runs and knowledge.
 The same immutable reference is indexed once; subsequent syncs can discover
 results published at any path. In a configuration-only workspace,
-pass `trusted_source_repositories` containing the approved source URLs.
+pass `trusted_source_repositories` containing approved source URLs. Full verification
+requires access to the pinned Git commits for executable loaders.
 
-Use `viper catalog-sync` from the command line, or `catalog_sync` in MCP
+Use `viper catalog-sync --trust-source <approved-source-url>` from the command line, or `catalog_sync` in MCP
 execute mode. Queries remain local. Use `catalog_refresh` when you want to
 replace the local catalog with an explicitly selected set of results.
 

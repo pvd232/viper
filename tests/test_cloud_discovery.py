@@ -1,6 +1,7 @@
 """Observe discovery using independent stores and a shared cloud provider."""
 
 import hashlib
+import shutil
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ from viper._cloud import (
     ViperCloudError,
     canonical_json_bytes,
 )
-from viper._discovery import register_copy
+from viper._discovery import register_copy, register_discovery
 from viper._git_proof import capture_git_file_proof, proof_member_path
 from viper._local_scope import scoped_local_resolution
 from viper._source import RunFetcher, run_git
@@ -24,9 +25,11 @@ from viper.references import (
     GitFileRef,
     GitSource,
     LocalStageResultSnapshotRef,
+    ResolvedFileRef,
     ResolvedGitFileRef,
     RunResultRef,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from viper.serialization import document_digest
 from viper.storage import ArtifactStore, ViperCloudDestination
@@ -176,6 +179,22 @@ def test_git_discovery_recovers_payload_when_proof_survives(tmp_path, monkeypatc
     assert store.cached_read(reference) is None
     assert store.registry.file_backings(reference) == ()
     cloud = ViperCloud(root, target.repository, provider=provider)
+    stale, stale_members = cloud.publish(
+        target.destination, {path: raw, "stale.bin": b"old backing"}
+    )
+    old = next(member for member in stale_members if member.path == path)
+    old_reference = resolve_snapshot_file_ref(stale, old)
+    store.resolve(old_reference).unlink()
+    assert store.registry.file_backings(reference)
+    transfer = provider.fetch_to_path
+
+    def unavailable_old(location, identity, destination):
+        """Fail the previously verified backing after its payload disappears."""
+        if location == old_reference.stored_at:
+            raise ViperCloudError("old backing unavailable")
+        return transfer(location, identity, destination)
+
+    monkeypatch.setattr(provider, "fetch_to_path", unavailable_old)
     published, members = cloud.publish(
         target.destination,
         {path: raw, proof_member_path(reference): canonical_json_bytes(proof)},
@@ -205,27 +224,101 @@ def test_git_discovery_recovers_payload_when_proof_survives(tmp_path, monkeypatc
     assert store.registry.git_file_proof(location) == proof
 
     def deny_repository(*args, **kwargs):
-        """Model a commit that the named Git repository cannot authenticate."""
+        """Model unavailable authoritative Git, independent of cloud storage."""
         raise VerificationError("Git repository does not supply the commit")
 
     monkeypatch.setattr("viper._source.fetch_git_file_bytes", deny_repository)
     repository = str(location.repository)
+    policy = VerificationPolicy(frozenset({repository}))
     with RunFetcher(root, store, "") as fetcher:
         assert fetcher.read(reference) == raw
-        with pytest.raises(VerificationError, match="approve the exact"):
-            fetcher.read_executable_source(
-                location, VerificationPolicy(frozenset({repository}))
-            )
-        with pytest.raises(VerificationError, match="explicit approval"):
-            fetcher.read_executable_source(
-                location, VerificationPolicy(frozenset({f"{repository}#{'0' * 40}"}))
-            )
-        assert (
-            fetcher.read_executable_source(
-                location, VerificationPolicy(frozenset({f"{repository}#{commit}"}))
-            )
-            == raw
+        with pytest.raises(VerificationError, match="pinned commit in Git"):
+            fetcher.read_executable_source(location, policy)
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    shutil.copytree(origin / ".git", root / ".git")
+    run_git(root, "remote", "add", "origin", repository)
+    run_git(
+        root,
+        "-c",
+        "user.name=Viper tests",
+        "-c",
+        "user.email=viper@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "later",
+    )
+    assert run_git(root, "rev-parse", "HEAD").decode().strip() != commit
+    foreign = tmp_path / "foreign"
+    unrelated_commit = _git_origin(foreign, {path: b"different source"})
+    run_git(root, "fetch", str(foreign), unrelated_commit)
+    unrelated = location.model_copy(update={"commit": unrelated_commit})
+    # Merely fetching an unrelated Git object does not approve its execution.
+    with RunFetcher(root, store, repository) as fetcher:
+        assert fetcher.read_executable_source(location, policy) == raw
+        with pytest.raises(VerificationError, match="pinned commit in Git"):
+            fetcher.read_executable_source(unrelated, policy)
+
+
+@pytest.mark.parametrize("envelope_first", [False, True])
+def test_git_index_selects_exact_envelope_among_equal_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, envelope_first: bool
+) -> None:
+    """Index a verified Git envelope regardless of equal-content copy order."""
+    root, provider, target, _ = _published(tmp_path, monkeypatch)
+    store = ArtifactStore(root, targets=(target,))
+    raw = b"source code"
+    location = GitFileRef(
+        repository="https://example.com/source.git",
+        commit=_git_origin(tmp_path / "origin", {"loader.py": raw}),
+        path="loader.py",
+    )
+    reference = ResolvedGitFileRef(
+        stored_at=location, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
+    )
+    proof = capture_git_file_proof(
+        reference, lambda kind, oid: run_git(tmp_path / "origin", "cat-file", kind, oid)
+    )
+    store.registry.register_git_file(proof, raw)
+    cloud = ViperCloud(root, target.repository, provider=provider)
+    envelope = {
+        "loader.py": raw,
+        proof_member_path(location): canonical_json_bytes(proof),
+    }
+    ordinary = {"unrelated.bin": raw}
+    published_envelope = None
+    for index, files in enumerate(
+        (envelope, ordinary) if envelope_first else (ordinary, envelope)
+    ):
+        source = store.snapshot(files)
+        published, members = cloud.publish(target.destination, files)
+        assert isinstance(published, GcsStageResultSnapshotRef)
+        copy = SnapshotCopy(
+            source=source,
+            source_files=members,
+            expected=RevisionManifest(
+                owner=published.owner,
+                workspace=published.workspace,
+                revision=published.revision,
+                files=members,
+            ),
+            dependencies_sha256="0" * 64,
+            previous_head=None,
+            published=published,
         )
+        cloud.verify_copy(copy)
+        store.registry.persist_backing(copy, f".viper/store/proofs/{index}.json")
+        if files is envelope:
+            published_envelope = published
+    receiving = ViperCloudDestination(owner="owner", workspace="receiving")
+    register_discovery(cloud, receiving, store.registry, (reference,), (), ())
+    keys = list(provider.iter_discovery(receiving, f"git/{document_digest(location)}"))
+    assert len(keys) == 1
+    encoded = provider.read_discovery(receiving, keys[0])
+    assert encoded is not None
+    locator = ResolvedFileRef.model_validate_json(encoded)
+    assert snapshot_for(locator.stored_at) == published_envelope
+    assert locator.stored_at.path == proof_member_path(location)
 
 
 def test_discovery_rejects_wrong_original_member(tmp_path, monkeypatch):

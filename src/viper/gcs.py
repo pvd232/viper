@@ -990,11 +990,14 @@ class GcsProvider(ViperCloudProvider):
     def _download_python_to_path(self, *, key: str, destination: Path) -> None:
         """Download one small object through the GCS Python client."""
         self._emit_progress("stream_fetch_python_start", key=key)
-        self.bucket.blob(key).download_to_filename(
-            str(destination),
-            checksum="crc32c",
-            timeout=self.operation_timeout,
-        )
+        try:
+            self.bucket.blob(key).download_to_filename(
+                str(destination),
+                checksum="crc32c",
+                timeout=self.operation_timeout,
+            )
+        except (GoogleAPIError, RequestException) as error:
+            raise ViperCloudError("GCS object could not be restored") from error
         self._emit_progress("stream_fetch_python_done", key=key)
 
     def _download_sliced_to_path(

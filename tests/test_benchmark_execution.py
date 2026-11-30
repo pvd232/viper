@@ -587,6 +587,11 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
         path.write_bytes(content)
         return path
 
+    monkeypatch.setattr(
+        RunFetcher,
+        "read_executable_source",
+        lambda self, location, policy: fetch(location),
+    )
     monkeypatch.setattr(reader, "path", materialize)
     monkeypatch.setattr(reader, "list_snapshot_files", store.list_snapshot_files)
     refresh = catalog_refresh(request, fetcher=reader)

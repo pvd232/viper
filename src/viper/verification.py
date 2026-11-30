@@ -298,9 +298,7 @@ def _verify_download_source_closure(
             raise VerificationError(
                 "download source run receipt is outside its canonical path"
             )
-        if not policy.permits_source(
-            selected_run.source.repository, commit=selected_run.source.commit
-        ):
+        if not policy.permits_source(selected_run.source.repository):
             raise VerificationError("download source run repository is not trusted")
         if (
             attempt_reference is not None

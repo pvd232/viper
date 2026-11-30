@@ -52,6 +52,7 @@ from viper._cloud import (
     PublicationSource,
     RevisionManifest,
     SnapshotInventory,
+    canonical_json_bytes,
     manifest_revision,
     resolve_publication_source,
 )
@@ -2601,6 +2602,8 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
     fresh = tmp_path / "restored"
     fresh.mkdir()
     root.rename(offline)
+    shutil.copytree(offline / ".git", fresh / ".git")
+    (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     try:
         import_publication_copies(fresh, copies)
         with RunFetcher(fresh, ArtifactStore(fresh), REPOSITORY) as fetcher:
@@ -3776,6 +3779,8 @@ def test_republication_preserves_files_and_follows_new_references(
         fresh.mkdir()
         offline = case.root.with_name(case.root.name + "-offline")
         case.root.rename(offline)
+        shutil.copytree(offline / ".git", fresh / ".git")
+        (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
         try:
             import_publication_copies(fresh, copies)
             with RunFetcher(fresh, ArtifactStore(fresh), REPOSITORY) as fetcher:
@@ -3784,9 +3789,7 @@ def test_republication_preserves_files_and_follows_new_references(
                 verified = verify_run_result(
                     RunResult.model_validate(parse_yaml_bytes(raw)),
                     policy=VerificationPolicy(
-                        trusted_source_repositories=frozenset(
-                            {f"{case.source.repository}#{case.source.commit}"}
-                        )
+                        trusted_source_repositories=frozenset({REPOSITORY})
                     ),
                     fetcher=fetcher,
                 )
@@ -4015,8 +4018,18 @@ def test_republication_reads_manifest_once(
                 else "changed"
             )
             manifest = manifest.model_copy(update={change: value})
-        read = Mock(return_value=manifest)
-        monkeypatch.setattr(provider, "read_manifest", read)
+        download = api.download
+
+        def read_manifest_file(location):
+            """Return the chosen manifest through the real provider cache."""
+            if location.path != "manifest.json":
+                return download(location)
+            path = tmp_path / "observed-manifest.json"
+            path.write_bytes(canonical_json_bytes(manifest))
+            return path
+
+        read = Mock(side_effect=read_manifest_file)
+        monkeypatch.setattr(provider, "_download", read)
         fresh = tmp_path / "fresh"
         fresh.mkdir()
         for verify, error_type, message in (
@@ -4031,13 +4044,24 @@ def test_republication_reads_manifest_once(
                 "cloud inventory differs",
             ),
         ):
+            provider._manifest_cache.clear()
             read.reset_mock()
             if change == "none":
                 verify()
+                assert (
+                    sum(
+                        call.args[0].path == "manifest.json"
+                        for call in read.call_args_list
+                    )
+                    == 1
+                )
             else:
-                with pytest.raises(error_type, match=message):
-                    verify()
-            assert read.call_count == 1
+                with monkeypatch.context() as context:
+                    mocked = Mock(return_value=manifest)
+                    context.setattr(provider, "read_manifest", mocked)
+                    with pytest.raises(error_type, match=message):
+                        verify()
+                    assert mocked.call_count == 1
 
 
 @pytest.mark.parametrize("failure", ("invalid_request", "missing_source", "signal"))
@@ -4332,6 +4356,8 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     copies = discovered_copies(provider, target.destination)
     assert copies
     original_reference = produced.reference.model_dump(mode="json")
+    history = tmp_path / "source-history"
+    shutil.copytree(original / ".git", history)
     shutil.rmtree(original)
     (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     run_git(fresh, "init", "--quiet")
@@ -4401,11 +4427,12 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     with monkeypatch.context() as context:
         unavailable = Mock(side_effect=VerificationError("repository unavailable"))
         context.setattr("viper._source.fetch_git_file_bytes", unavailable)
-        with pytest.raises(VerificationError, match="approve the exact"):
+        with pytest.raises(VerificationError, match="pinned commit in Git"):
             Catalog(fresh).sync(trusted_source_repositories=frozenset({REPOSITORY}))
         unavailable.assert_called()
-    approved = f"{frozen.run.source.repository}#{frozen.run.source.commit}"
-    synced = Catalog(fresh).sync(trusted_source_repositories=frozenset({approved}))
+    shutil.rmtree(fresh / ".git")
+    shutil.copytree(history, fresh / ".git")
+    synced = Catalog(fresh).sync(trusted_source_repositories=frozenset({REPOSITORY}))
     assert synced.accepted == 1
     assert Catalog(fresh).runs().items[0].run == produced.reference
     observed = call_tool(fresh, "execute", "catalog_sync", {})
@@ -4420,7 +4447,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     artifact = artifact_access.artifact(
         relative,
         repository_root=config_only,
-        trusted_source_repositories=frozenset({approved}),
+        trusted_source_repositories=frozenset({REPOSITORY}),
     )
     assert isinstance(artifact, FileObject)
     with artifact.open() as stream:
