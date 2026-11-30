@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+import tomllib
+from importlib.metadata import version
 from os import environ
 from pathlib import Path
 
@@ -94,7 +96,9 @@ def test_init_generates_importable_python_project(
     )
 
     assert result.repository_root == target.resolve()
-    assert len(result.files) == 23
+    assert len(result.files) == 25
+    assert target / "inputs" / "train.csv" in result.files
+    assert target / "inspect_model.py" in result.files
     assert target / "viper.toml" in result.files
     assert target / "inputs" / ".gitkeep" in result.files
     ignore_rules = (target / ".gitignore").read_text(encoding="utf-8").splitlines()
@@ -107,6 +111,11 @@ def test_init_generates_importable_python_project(
     assert "freeze-run" not in readme
     assert "viper.execution.run()" in readme
     assert "execution.run(draft, repository_root=root)" in runner
+    metadata = tomllib.loads((target / "pyproject.toml").read_text())
+    assert metadata["project"]["dependencies"] == [
+        f"viper-provenance=={version('viper-provenance')}"
+    ]
+    assert ".venv/" in ignore_rules
 
 
 def test_generated_checkpoint_loader_reconstructs_saved_state(tmp_path: Path) -> None:

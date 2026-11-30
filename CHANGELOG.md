@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.0b1 — beta
+
+- Generate a runnable starter workspace with a sample dataset, matching VIPER
+  dependency, training driver, and saved-run artifact reader.
 - Select saved artifacts through `viper.artifacts.artifact()`, including the
   frozen estimator of a saved run and a catalog artifact selection.
 - Declare scientific data roles with `viper.roles.DataRole`: `train`,

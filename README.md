@@ -26,9 +26,10 @@ verified run evidence
 ## Install VIPER
 
 The published release is [0.4.0](https://pypi.org/project/viper-provenance/0.4.0/).
-This checkout includes unreleased API changes. Use the editable checkout below
-for the examples in these guides. For the published package and its matching
-documentation, use the [v0.4.0 tag](https://github.com/pvd232/viper/tree/v0.4.0):
+This checkout includes the [0.5.0b1 beta](docs/releases/0.5.0b1.md).
+Use the beta wheel or editable checkout for the examples in these guides.
+For the stable package and its matching documentation, use the
+[v0.4.0 tag](https://github.com/pvd232/viper/tree/v0.4.0):
 
 ```bash
 python -m pip install 'viper-provenance==0.4.0'
@@ -282,32 +283,32 @@ for later access.
 
 ## Start your own workspace
 
-Generate a separate workspace with example stages and tests. From the installed
-checkout above, keep the new project outside VIPER's Git repository:
+Create a dedicated environment outside VIPER's Git repository. Install the
+[beta distribution](docs/releases/0.5.0b1.md), then generate a workspace in
+that environment:
 
 ```bash
-cd ..
+python -m venv viper-beta-env
+source viper-beta-env/bin/activate
+python -m pip install https://github.com/pvd232/viper/releases/download/preview-0.5.0b1/viper_provenance-0.5.0b1-py3-none-any.whl
 viper init my-workspace --package my_workspace
 cd my-workspace
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install viper-provenance
 python -m pip install -e '.[test]'
 python -m pytest -q
 git init
 git remote add origin https://github.com/YOUR_ACCOUNT/my-workspace.git
 git add .
 git commit -m "Initialize VIPER workspace"
+python run.py
+python inspect_model.py
 ```
 
-Replace the remote URL with your workspace's HTTP(S) repository URL. Install
-`viper-provenance[mcp]` for MCP. The Google Cloud Storage client is a base
-dependency; the `[gcs]` extra remains accepted. The new workspace keeps its own
-environment and source history.
-
-Replace the generated stage templates with your model's implementation and commit
-the changes before authoring a plan. The generated checkpoint loader reconstructs
-the saved optimizer and RNG state. The commit identifies the exact source used by the run.
+Replace the remote URL with your workspace's HTTP(S) repository URL. Paste
+the actual `Run YAML:` path printed by the training driver when the reader
+prompts for it. The generated experiment saves the sample CSV as its model
+artifact and captures checkpoint state. The scaffold pins the installed VIPER
+version. Replace the stage computations with your model's implementation and
+commit changes before execution.
 
 ## Continue a workflow
 

@@ -50,7 +50,7 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
-[Unreleased changes](releases/unreleased.md) introduce the managed artifact accessor and canonical data roles.
+[0.5.0b1 beta](releases/0.5.0b1.md) adds a runnable starter workspace, managed artifact selection, and canonical data roles.
 
 [0.4.0](releases/0.4.0.md) is the published protocol-consolidation release.
 

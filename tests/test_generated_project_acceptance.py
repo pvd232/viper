@@ -260,6 +260,48 @@ def _resolved_pointer_ref(
     )
 
 
+def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
+    """Execute the generated driver and retrieve its estimator from the printed YAML."""
+    root = tmp_path / "starter"
+    init_workspace(root, "sample_project")
+    run_git(root, "init", "--quiet")
+    run_git(root, "config", "user.email", "viper@example.com")
+    run_git(root, "config", "user.name", "VIPER Test")
+    run_git(root, "remote", "add", "origin", REPOSITORY)
+    run_git(root, "add", ".")
+    run_git(root, "commit", "--quiet", "-m", "generated starter")
+
+    environment = _child_environment(root)
+    completed = subprocess.run(
+        (sys.executable, "run.py"),
+        cwd=root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    run_path = Path(
+        next(
+            line.removeprefix("Run YAML: ")
+            for line in completed.stdout.splitlines()
+            if line.startswith("Run YAML: ")
+        )
+    )
+    assert run_path.is_file()
+    inspected = subprocess.run(
+        (sys.executable, "inspect_model.py"),
+        cwd=root,
+        env=environment,
+        input=str(run_path) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert inspected.returncode == 0, inspected.stdout + inspected.stderr
+    assert repr((root / "inputs/train.csv").read_bytes()) in inspected.stdout
+
+
 def test_generated_project_uses_runner_owned_downloads(
     tmp_path: Path,
     http_source: tuple[str, int],

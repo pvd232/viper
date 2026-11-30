@@ -6,6 +6,7 @@ import re
 import shutil
 import tempfile
 import tomllib
+from importlib.metadata import version
 from pathlib import Path
 from typing import Literal
 
@@ -150,6 +151,7 @@ def validate_package_name(package: str) -> None:
 
 def workspace_files(package: str) -> dict[str, str]:
     """Return the complete starter-workspace file mapping."""
+    viper_version = version("viper-provenance")
     stage_definitions = {
         "build": ("BuildConfig", "build", "result"),
         "embed": ("EmbedConfig", "embed", "embedding"),
@@ -159,25 +161,59 @@ def workspace_files(package: str) -> dict[str, str]:
     }
     files: dict[str, str] = {
         **ROOT_FILES,
+        "inputs/train.csv": "x,y\n1,2\n2,4\n3,6\n",
         ".gitignore": (
             ".viper/*\n"
             "!.viper/pointers/\n"
             "!.viper/pointers/**\n"
             "experiments/**/artifacts/\n"
             "__pycache__/\n"
+            ".venv/\n"
+            ".pytest_cache/\n"
             "*.egg-info/\n"
         ),
         "README.md": f"""# {package}
 
-This workspace contains one decorated callable for each VIPER stage kind.
+This workspace contains one decorated callable for each VIPER stage kind and
+a complete starter experiment. The training template copies the sample CSV
+into a model artifact and saves a checkpoint. Replace its computation with
+your own training algorithm.
 
-Run the focused workspace tests:
+## Set up the workspace
 
+Use the environment containing VIPER {viper_version}, the version that
+generated this workspace. Install the workspace and its test dependencies:
+
+    python -m pip install -e '.[test]'
     python -m pytest -q
 
-After replacing the stage templates, commit the workspace and build a plan with
-`viper.authoring.plan()`. Pass that plan directly to `viper.execution.run()`.
+Initialize Git, select your repository URL, and commit the generated files.
+Replace the example URL with your own repository:
 
+    git init
+    git remote add origin https://github.com/YOUR_ACCOUNT/YOUR_REPOSITORY.git
+    git add .
+    git commit -m "Initialize VIPER workspace"
+
+## Run and retrieve an artifact
+
+    python run.py
+
+The driver calls `viper.execution.run()` and prints the run's actual
+`resolved.yaml` path. Copy that path into the retrieval command:
+
+    python inspect_model.py
+
+Paste the printed YAML path at the prompt. The program opens the estimator
+declared in the frozen plan, prints its saved bytes, and releases the reader
+scope. Set the cloud destination and `storage.offload = true` in `viper.toml`
+to publish and automatically release eligible local payloads.
+
+## Customize the experiment
+
+Edit the training declaration in `src/{package}/declarations.py`, its stage
+implementation in `src/{package}/stages/train.py`, or the experiment in
+`run.py`. Commit changes before executing a new plan.
 Benchmark specifications belong under `benchmarks/`.
 """,
         "pyproject.toml": f'''[build-system]
@@ -188,7 +224,7 @@ build-backend = "setuptools.build_meta"
 name = "{package.replace("_", "-")}"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["viper-provenance>=0.1.0"]
+dependencies = ["viper-provenance=={viper_version}"]
 
 [project.optional-dependencies]
 test = ["pytest>=9,<10"]
@@ -298,17 +334,84 @@ source identity.
 A benchmark governs one eval contract across candidate run plans and
 requires an independently executed confirmation.
 """,
-        "run.py": '''"""Run one authored workspace plan."""
+        "run.py": f'''"""Run the generated starter experiment."""
 
 from pathlib import Path
 
+from {package}.declarations import declare_training
 from viper import execution
-from viper.authoring import RunPlanDraft
+from viper.authoring import RunPlanDraft, experiment, plan, replicate, variant
+from viper.references import GitFileRef
+from viper.repository import read_source, resolve_root
+from viper.runtime import LocalEnvSpec, observe_python_env
+from viper.storage import publication_status
 
 
 def execute(root: Path, draft: RunPlanDraft):
     """Compile and execute one authored plan."""
     return execution.run(draft, repository_root=root)
+
+
+def main() -> None:
+    """Train the starter model and print its saved result path."""
+    root = resolve_root()
+    source = read_source(root)
+    training = declare_training()
+    study = experiment(
+        experiment_id="starter",
+        variants=(
+            variant(
+                "baseline",
+                stages=(training,),
+                estimator=training.outputs["model"],
+            ),
+        ),
+        replicates=(replicate(seed=7),),
+    )
+    environment = LocalEnvSpec(
+        lockfile=GitFileRef(
+            repository=source.repository,
+            commit=source.commit,
+            path="pyproject.toml",
+        ),
+        python_env=observe_python_env(),
+    )
+    draft = plan(experiment=study, source=source, env=environment)
+    result = execute(root, draft)
+    print("Run ID:", result.run_id)
+    print("Run YAML:", result.path)
+    if result.publication_path is not None:
+        status = publication_status(
+            result.publication_path, wait=True, timeout_seconds=600
+        )
+        if status.status != "complete":
+            raise RuntimeError(status.error or status.status)
+        print("Publication:", status.status)
+
+
+if __name__ == "__main__":
+    main()
+''',
+        "inspect_model.py": '''"""Read the estimator from a saved run."""
+
+from pathlib import Path
+
+from viper.artifacts import artifact
+from viper.artifact_values import FileObject
+
+
+def main() -> None:
+    """Open the saved estimator through its managed reader scope."""
+    run_path = Path(input("Run YAML path: ").strip())
+    model = artifact(run_path)
+    if not isinstance(model, FileObject):
+        raise TypeError("The starter estimator must be a single file")
+    with model.open() as stream:
+        print(stream.read())
+
+
+if __name__ == "__main__":
+    main()
 ''',
         f"src/{package}/declarations.py": (
             f'''"""Connect workspace stages to typed output declarations."""
@@ -329,6 +432,7 @@ def declare_training():
     loss = measure(training_loss, config=MetricConfig())
     return stage(
         train,
+        stage_id="train",
         config=TrainConfig(),
         inputs=(input("dataset", path="inputs/train.csv", data_role=DataRole.TRAIN),),
         outputs=TrainOutputs(

@@ -11,7 +11,13 @@ from setuptools import setup
 
 _ROOT = Path(__file__).parent
 _PROJECT = tomllib.loads((_ROOT / "pyproject.toml").read_text())["project"]
-_BASE = f"https://github.com/pvd232/viper/blob/v{_PROJECT['version']}/"
+_VERSION = _PROJECT["version"]
+_TAG = (
+    f"preview-{_VERSION}"
+    if re.fullmatch(r"\d+\.\d+\.\d+b\d+", _VERSION)
+    else f"v{_VERSION}"
+)
+_BASE = f"https://github.com/pvd232/viper/blob/{_TAG}/"
 _LINK = re.compile(r"(?P<label>\[[^\]\n]*\])\((?P<target>[^)\s]+)\)")
 
 

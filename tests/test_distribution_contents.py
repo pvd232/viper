@@ -196,7 +196,12 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
         version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
             "version"
         ]
-        base = f"https://github.com/pvd232/viper/blob/v{version}/"
+        tag = (
+            f"preview-{version}"
+            if re.fullmatch(r"\d+\.\d+\.\d+b\d+", version)
+            else f"v{version}"
+        )
+        base = f"https://github.com/pvd232/viper/blob/{tag}/"
         assert (base + "docs/how-to/journals.md").encode() in metadata
         assert (base + "examples/cpu_quickstart.py").encode() in metadata
         assert (
