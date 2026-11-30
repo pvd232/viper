@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from tests.fixtures import MemoryHub, hub_http_error
-from tests.test_storage import InMemoryViperCloudProvider
+from tests.test_storage import InMemoryViperCloudProvider, _git_origin
 from viper import _offload
 from viper import _subprocess as subprocess
 from viper._cloud import (
@@ -30,6 +30,7 @@ from viper._cloud import (
     manifest_revision,
     source_file,
 )
+from viper._git_proof import capture_git_file_proof, proof_member_path
 from viper._offload import (
     PublicationError,
     PublicationJob,
@@ -48,6 +49,7 @@ from viper._offload import (
     session_scope,
     start_publication_worker,
 )
+from viper._source import run_git
 from viper._storage_locks import PayloadLocks
 from viper._storage_registry import StorageRegistry
 from viper.cloud import PublicationTarget, ViperCloud
@@ -60,8 +62,10 @@ from viper.execution._promotion_journal import (
 from viper.execution.errors import RunPromotionError
 from viper.huggingface import HuggingFaceProvider
 from viper.references import (
+    GitFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
+    ResolvedGitFileRef,
     RunResultRef,
     resolve_snapshot_file_ref,
     snapshot_for,
@@ -761,19 +765,48 @@ def test_completed_observations_and_an_active_worker_do_not_spawn_waiters(
 
 
 @pytest.mark.parametrize("producer_succeeds", [True, False])
+@pytest.mark.parametrize("git_source", [False, True])
 def test_delayed_dependency_preserves_finalization_attempts(
     tmp_path: Path,
     target: PublicationTarget,
     monkeypatch: pytest.MonkeyPatch,
     producer_succeeds: bool,
+    git_source: bool,
 ) -> None:
     """Wait for a pending producer without exhausting the consumer's retries."""
     provider = _cloud(tmp_path, target, monkeypatch)
     (tmp_path / "viper.toml").write_text("[storage]\noffload = false\n")
-    source = _snapshot(tmp_path, "weights.bin", b"weights")
-    dependency = resolve_snapshot_file_ref(
-        source.inventory.source, source.inventory.source_files[0]
-    )
+    if git_source:
+        origin = tmp_path / "origin"
+        raw = b"def load(path): return path.read_bytes()\n"
+        location = GitFileRef(
+            repository="https://example.com/source.git",
+            commit=_git_origin(origin, {"loader.py": raw}),
+            path="loader.py",
+        )
+        dependency = ResolvedGitFileRef(
+            stored_at=location,
+            sha256=source_file(origin, location.path, raw).sha256,
+            bytes=len(raw),
+        )
+        proof = capture_git_file_proof(
+            dependency, lambda kind, oid: run_git(origin, "cat-file", kind, oid)
+        )
+        store = ArtifactStore(tmp_path)
+        store.registry.register_git_file(proof, raw)
+        snapshot = store.snapshot(
+            {
+                location.path: raw,
+                proof_member_path(location): canonical_json_bytes(proof),
+            }
+        )
+        source = store.registry.snapshot(snapshot)
+        assert source is not None
+    else:
+        source = _snapshot(tmp_path, "weights.bin", b"weights")
+        dependency = resolve_snapshot_file_ref(
+            source.inventory.source, source.inventory.source_files[0]
+        )
     relative = (
         "experiments/probe/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
     )

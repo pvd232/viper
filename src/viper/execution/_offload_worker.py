@@ -43,7 +43,6 @@ from ..references import (
     GitFileRef,
     ResolvedFileRef,
     resolve_snapshot_file_ref,
-    snapshot_for,
 )
 from ..repository import resolve_path
 from ..retention import cleanup_operation
@@ -280,13 +279,9 @@ def _pending_backing(
     member = reference.snapshot_member()
     for inventory in inventories:
         if isinstance(reference.stored_at, GitFileRef):
-            if (
-                inventory.source == snapshot_for(reference.stored_at)
-                and member in inventory.source_files
-                and any(
-                    file.path == proof_member_path(reference.stored_at)
-                    for file in inventory.source_files
-                )
+            if member in inventory.source_files and any(
+                file.path == proof_member_path(reference.stored_at)
+                for file in inventory.source_files
             ):
                 return True
         elif any(
