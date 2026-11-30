@@ -34,6 +34,15 @@ from .references import (
 from .serialization import document_digest
 
 
+class MissingDiscoveryBacking(ViperCloudError):
+    """Identify a result dependency that has no verified cloud backing yet."""
+
+    def __init__(self, reference: ResolvedFileRef, message: str) -> None:
+        """Keep the missing reference available to the publication worker."""
+        super().__init__(message)
+        self.reference = reference
+
+
 def _write(
     cloud: ViperCloud,
     destination: ViperCloudDestination,
@@ -210,10 +219,14 @@ def register_discovery(
                     git.add(path)
                     continue
             if terminal_refs:
-                raise ViperCloudError("Git membership proof is unavailable")
+                raise MissingDiscoveryBacking(
+                    reference, "Git membership proof is unavailable"
+                )
         if backing is None:
             if terminal_refs and isinstance(reference.stored_at, LocalFileRef):
-                raise ViperCloudError("result dependency has no verified cloud backing")
+                raise MissingDiscoveryBacking(
+                    reference, "result dependency has no verified cloud backing"
+                )
             continue
         key = (source, backing)
         if key not in emitted_files:

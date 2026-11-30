@@ -19,7 +19,8 @@ from .._cloud import (
     SnapshotCopy,
     SnapshotInventory,
 )
-from .._discovery import register_copy, register_discovery
+from .._discovery import MissingDiscoveryBacking, register_copy, register_discovery
+from .._git_proof import proof_member_path
 from .._offload import (
     Location,
     Operation,
@@ -39,7 +40,10 @@ from .._storage_registry import StorageRegistry
 from ..cloud import PublicationTarget, ViperCloud
 from ..huggingface import HuggingFaceProvider
 from ..references import (
+    GitFileRef,
+    ResolvedFileRef,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from ..repository import resolve_path
 from ..retention import cleanup_operation
@@ -269,8 +273,34 @@ def _publish_job(path: Path, operation: Operation, key: str) -> None:
     )
 
 
-def _finalize(path: Path, operation: Operation) -> Operation:
-    """Index completed results after their dependencies are available."""
+def _pending_backing(
+    reference: ResolvedFileRef, inventories: list[SnapshotInventory]
+) -> bool:
+    """Find an unfinished upload that could supply the missing backing."""
+    member = reference.snapshot_member()
+    for inventory in inventories:
+        if isinstance(reference.stored_at, GitFileRef):
+            if (
+                inventory.source == snapshot_for(reference.stored_at)
+                and member in inventory.source_files
+                and any(
+                    file.path == proof_member_path(reference.stored_at)
+                    for file in inventory.source_files
+                )
+            ):
+                return True
+        elif any(
+            (file.sha256, file.bytes) == (member.sha256, member.bytes)
+            for file in inventory.source_files
+        ):
+            return True
+    return False
+
+
+def _finalize(
+    path: Path, operation: Operation, pending: list[SnapshotInventory]
+) -> Operation | None:
+    """Index results or defer while a queued dependency remains pending."""
     if (
         operation.published
         or operation.attempts >= _ATTEMPTS
@@ -294,6 +324,10 @@ def _finalize(path: Path, operation: Operation) -> Operation:
             )
         updates = {"published": True, "error": None}
     except Exception as error:
+        if isinstance(error, MissingDiscoveryBacking) and _pending_backing(
+            error.reference, pending
+        ):
+            return None
         traceback.print_exc()
         failures = operation.attempts + 1
         updates = {
@@ -347,6 +381,7 @@ def drain_once(
         cleanup_seen = set()
     finalize_candidates: list[tuple[Path, Operation]] = []
     cleanup_candidates: list[tuple[Path, Operation]] = []
+    pending: dict[str, list[SnapshotInventory]] = {}
     next_wake: float | None = None
     directory = resolve_path(root, ".viper/publications", operation="write")
     if not directory.exists():
@@ -382,6 +417,8 @@ def drain_once(
                         if job.status == "complete":
                             completed[memo_key] = job
                 jobs.append(job)
+                if job.status == "pending":
+                    pending.setdefault(operation.store, []).append(job.inventory)
             if operation.status != "running" and all(
                 job.status == "complete" for job in jobs
             ):
@@ -398,7 +435,10 @@ def drain_once(
     # Finish ready uploads before checking any result's discovery closure.
     for path, operation in finalize_candidates:
         try:
-            operation = _finalize(path, operation)
+            finalized = _finalize(path, operation, pending.get(operation.store, []))
+            if finalized is None:
+                continue
+            operation = finalized
             if operation.published:
                 cleanup_candidates.append((path, operation))
             elif operation.attempts < _ATTEMPTS:

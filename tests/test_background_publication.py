@@ -760,6 +760,69 @@ def test_completed_observations_and_an_active_worker_do_not_spawn_waiters(
         assert not calls
 
 
+@pytest.mark.parametrize("producer_succeeds", [True, False])
+def test_delayed_dependency_preserves_finalization_attempts(
+    tmp_path: Path,
+    target: PublicationTarget,
+    monkeypatch: pytest.MonkeyPatch,
+    producer_succeeds: bool,
+) -> None:
+    """Wait for a pending producer without exhausting the consumer's retries."""
+    provider = _cloud(tmp_path, target, monkeypatch)
+    (tmp_path / "viper.toml").write_text("[storage]\noffload = false\n")
+    source = _snapshot(tmp_path, "weights.bin", b"weights")
+    dependency = resolve_snapshot_file_ref(
+        source.inventory.source, source.inventory.source_files[0]
+    )
+    relative = (
+        "experiments/probe/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
+    )
+    result = _snapshot(tmp_path, relative, b"terminal")
+    terminal = RunResultRef.model_validate(
+        resolve_snapshot_file_ref(
+            result.inventory.source, result.inventory.source_files[0]
+        ).model_dump()
+    )
+    with session_scope(tmp_path, targets=(target,)) as producer:
+        producer.admit(source.inventory, locations=source.locations)
+    with session_scope(tmp_path, targets=(target,)) as consumer:
+        consumer.admit(result.inventory, locations=result.locations)
+        consumer.hold(dependency)
+        consumer.record_terminal(terminal)
+    job_path = (
+        producer.operation_path.parent
+        / "jobs"
+        / f"{document_digest(source.inventory.source)}.json"
+    )
+    delayed = load_job(job_path).model_copy(update={"ready_at": time.time() + 3600})
+    save_job(job_path, delayed)
+    monkeypatch.setattr(_offload_worker, "_retry_delay", lambda *args: 0)
+    for _ in range(4):
+        assert drain_once(tmp_path) == delayed.ready_at
+        assert load_operation(consumer.operation_path).attempts == 0
+        assert read_publication_status(consumer.operation_path).status == "pending"
+        assert not list(provider.iter_discovery(target.destination, "paths"))
+    if producer_succeeds:
+        save_job(job_path, delayed.model_copy(update={"ready_at": 0.0}))
+        drain_once(tmp_path)
+        assert read_publication_status(consumer.operation_path).status == "complete"
+        key = f"paths/{relative}/{document_digest(terminal)}.json"
+        assert provider.read_discovery(target.destination, key) == canonical_json_bytes(
+            terminal
+        )
+    else:
+        save_job(
+            job_path,
+            delayed.model_copy(
+                update={"status": "failed", "attempts": 3, "error": "producer failed"}
+            ),
+        )
+        for _ in range(3):
+            drain_once(tmp_path)
+        assert read_publication_status(consumer.operation_path).status == "failed"
+        assert not list(provider.iter_discovery(target.destination, "paths"))
+
+
 def test_discovery_retries_preserve_verified_payloads(
     tmp_path: Path, target: PublicationTarget, monkeypatch: pytest.MonkeyPatch
 ) -> None:
