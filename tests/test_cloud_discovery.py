@@ -1,10 +1,11 @@
 """Observe discovery using independent stores and a shared cloud provider."""
 
+import hashlib
 from pathlib import Path
 
 import pytest
 
-from tests.test_storage import InMemoryViperCloudProvider
+from tests.test_storage import InMemoryViperCloudProvider, _git_origin
 from viper._cloud import (
     GcsRepository,
     RevisionManifest,
@@ -13,11 +14,16 @@ from viper._cloud import (
     canonical_json_bytes,
 )
 from viper._discovery import register_copy
+from viper._git_proof import capture_git_file_proof, proof_member_path
 from viper._local_scope import scoped_local_resolution
-from viper._source import RunFetcher
+from viper._source import RunFetcher, run_git
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.references import (
+    GcsStageResultSnapshotRef,
+    GitFileRef,
+    GitSource,
     LocalStageResultSnapshotRef,
+    ResolvedGitFileRef,
     RunResultRef,
     resolve_snapshot_file_ref,
 )
@@ -130,6 +136,72 @@ def test_fetcher_discovers_after_original_payload_eviction(tmp_path, monkeypatch
     with RunFetcher(root, ArtifactStore(root, targets=(target,)), "") as fetcher:
         assert fetcher.read(reference) == b"aaa"
     assert len(provider.fetch_to_path_calls) == 1
+
+
+def test_exact_cloud_address_does_not_require_discovery(tmp_path, monkeypatch):
+    """Read the sealed provider address even when discovery is unavailable."""
+    root, provider, target, copy = _published(tmp_path, monkeypatch)
+    assert copy.published is not None
+    reference = resolve_snapshot_file_ref(copy.published, copy.source_files[0])
+
+    def reject(*args, **kwargs):
+        raise ViperCloudError("discovery unavailable")
+
+    monkeypatch.setattr(provider, "iter_discovery", reject)
+    store = ArtifactStore(root, targets=(target,))
+    assert store.snapshot_files(copy.published) == copy.source_files
+    assert store.read(reference) == b"aaa"
+    assert len(provider.fetch_to_path_calls) == 1
+
+
+def test_git_discovery_recovers_payload_when_proof_survives(tmp_path, monkeypatch):
+    """A saved Git proof with no cached payload still permits discovery."""
+    root, provider, target, _ = _published(tmp_path, monkeypatch)
+    raw = b"source code"
+    path = "src/model.py"
+    origin = tmp_path / "git-origin"
+    commit = _git_origin(origin, {path: raw})
+    location = GitFileRef(
+        repository="https://example.com/source.git", commit=commit, path=path
+    )
+    reference = ResolvedGitFileRef(
+        stored_at=location, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
+    )
+    proof = capture_git_file_proof(
+        reference, lambda kind, oid: run_git(origin, "cat-file", kind, oid)
+    )
+    store = ArtifactStore(root, targets=(target,))
+    store.registry.register_git_file(proof, raw)
+    assert store.cached_read(reference) is None
+    assert store.registry.file_backings(reference) == ()
+    cloud = ViperCloud(root, target.repository, provider=provider)
+    published, members = cloud.publish(
+        target.destination,
+        {path: raw, proof_member_path(reference): canonical_json_bytes(proof)},
+    )
+    assert isinstance(published, GcsStageResultSnapshotRef)
+    copy = SnapshotCopy(
+        source=GitSource(repository=location.repository, commit=commit),
+        source_files=members,
+        expected=RevisionManifest(
+            owner=target.destination.owner,
+            workspace=target.destination.workspace,
+            revision=published.revision,
+            files=members,
+        ),
+        dependencies_sha256="0" * 64,
+        previous_head=None,
+        published=published,
+    )
+    register_copy(cloud, target.destination, copy)
+    monkeypatch.setattr(
+        "viper._source.fetch_git_file_bytes",
+        lambda *args, **kwargs: pytest.fail("Git remote contacted"),
+    )
+    with RunFetcher(root, store, "") as fetcher:
+        assert fetcher.read(reference) == raw
+        assert fetcher.path(reference).read_bytes() == raw
+    assert store.registry.git_file_proof(location) == proof
 
 
 def test_discovery_rejects_wrong_original_member(tmp_path, monkeypatch):

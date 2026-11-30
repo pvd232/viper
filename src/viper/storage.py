@@ -661,14 +661,16 @@ class ArtifactStore:
         registered = None if self.task_owned_cache else self.registry.snapshot(source)
         if registered is not None:
             return registered
-        discovered = self.discover_snapshot(source)
-        if discovered is not None:
+        try:
+            service = self._cloud(source, cloud)
+            files = service.list_files(source)
+        except (OSError, ViperCloudError):
+            discovered = self.discover_snapshot(source)
+            if discovered is None:
+                raise
             return discovered
-        service = self._cloud(source, cloud)
         record = SnapshotSources(
-            inventory=SnapshotInventory(
-                source=source, source_files=service.list_files(source)
-            )
+            inventory=SnapshotInventory(source=source, source_files=files)
         )
         if not self.task_owned_cache:
             return self._register_snapshot(record)
@@ -960,12 +962,13 @@ class ArtifactStore:
                 if remote not in seen:
                     seen.add(remote)
                     yield remote, binding_source, binding_member, False, None
+            if original_cloud and reference not in seen:
+                seen.add(reference)
+                yield reference, source, member, False, None
             for remote, copy in self._discovered_remotes(reference):
                 if remote not in seen:
                     seen.add(remote)
                     yield remote, source, member, True, copy
-            if original_cloud and reference not in seen:
-                yield reference, source, member, False, None
 
         restore_error: Exception | None = None
         for download, binding_source, binding_member, discovered, copy in downloads():

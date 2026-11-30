@@ -14,7 +14,7 @@ from weakref import finalize
 import viper._subprocess as subprocess
 
 from ._cloud import SnapshotSources
-from ._git_proof import capture_git_file_proof, verify_git_file_proof
+from ._git_proof import GitFileProof, capture_git_file_proof, verify_git_file_proof
 from ._offload import current_session
 from ._schema import RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
@@ -289,6 +289,19 @@ class RunFetcher:
             self._git_objects[key] = run_git(root, "cat-file", kind, oid)
         return self._git_objects[key]
 
+    def _restore_git_payload(self, proof: GitFileProof) -> tuple[bytes, Path]:
+        """Recover missing bytes using the original Git membership proof."""
+        reference = proof.reference
+        location = reference.stored_at
+        try:
+            _, raw = self._local_git_file(location)
+        except VerificationError:
+            if self.store.discover_git(location) is not None:
+                return self.store.read_resolved(reference)
+            _, raw = self._actual_git_file(location)
+        verify_git_file_proof(proof, raw)
+        return raw, self.store.cache_verified_bytes(reference, raw)
+
     def _git_file(self, location: GitFileRef) -> tuple[bytes, Path]:
         """Resolve only bytes proved to belong to this pinned Git address."""
         try:
@@ -333,9 +346,7 @@ class RunFetcher:
                     try:
                         raw, path = self.store.read_resolved(reference)
                     except LocalStoreError:
-                        _, raw = self._actual_git_file(location)
-                        verify_git_file_proof(proof, raw)
-                        path = self.store.cache_verified_bytes(reference, raw)
+                        raw, path = self._restore_git_payload(proof)
                 verify_git_file_proof(proof, raw)
         except VerificationError:
             raise
