@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Generate declarative stage, variant, and experiment objects in `run.py` and
+  execute the plan only at the script entry point.
+- Read the estimator directly from a saved-run path argument.
+
 ## 0.5.0b3 — beta
 
 - Initialize the current directory by default and preserve existing project

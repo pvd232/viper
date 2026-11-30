@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import sys
 import tomllib
 from importlib.metadata import version
@@ -58,7 +59,7 @@ def test_init_in_existing_project_preserves_metadata(tmp_path: Path) -> None:
         path.write_bytes(raw)
     result = init_workspace(InitWorkspaceRequest(path=target))
     assert result.repository_root == target.resolve()
-    assert (target / "src/my_project/declarations.py").is_file()
+    assert (target / "src/my_project/stages/train.py").is_file()
     assert (target / "viper.toml").is_file()
     guide = (target / "VIPER.md").read_text()
     assert "PYTHONPATH=src python run.py" in guide
@@ -103,7 +104,7 @@ def test_init_infers_package_from_target_name(tmp_path: Path) -> None:
     target = tmp_path / "nested" / "My-Project"
     result = init_workspace(InitWorkspaceRequest(path=target))
     assert target / "src/my_project/stages/train.py" in result.files
-    assert "from my_project.declarations import" in (target / "run.py").read_text()
+    assert "from my_project.stages.train import" in (target / "run.py").read_text()
 
     direct = tmp_path / "another-project"
     create_workspace(direct)
@@ -170,7 +171,7 @@ def test_init_generates_importable_python_project(
     )
 
     assert result.repository_root == target.resolve()
-    assert len(result.files) == 25
+    assert len(result.files) == 24
     assert target / "inputs" / "train.csv" in result.files
     assert target / "inspect_model.py" in result.files
     assert target / "viper.toml" in result.files
@@ -185,6 +186,27 @@ def test_init_generates_importable_python_project(
     assert "freeze-run" not in readme
     assert "viper.execution.run()" in readme
     assert "execution.run(draft, repository_root=root)" in runner
+    declarations = {
+        node.targets[0].id: node.value.func.id
+        for node in ast.parse(runner).body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+    }
+    assert declarations == {
+        "loss": "measure",
+        "training": "stage",
+        "baseline": "variant",
+        "study": "experiment",
+    }
+    assert not any(isinstance(node, ast.FunctionDef) for node in ast.parse(runner).body)
+    assert not (target / "src/sample_workspace/declarations.py").exists()
+    reader = (target / "inspect_model.py").read_text()
+    reader_nodes = tuple(ast.walk(ast.parse(reader)))
+    assert not any(isinstance(node, ast.FunctionDef) for node in reader_nodes)
+    assert "artifact(args.run_path).open()" in reader
+    assert 'inspect_model.py "<printed Run YAML path>"' in readme
     metadata = tomllib.loads((target / "pyproject.toml").read_text())
     assert metadata["project"]["dependencies"] == [
         f"viper-provenance=={version('viper-provenance')}"

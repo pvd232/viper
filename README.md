@@ -301,7 +301,7 @@ git remote add origin https://github.com/YOUR_ACCOUNT/my-workspace.git
 git add .
 git commit -m "Initialize VIPER workspace"
 python run.py
-python inspect_model.py
+python inspect_model.py "<printed Run YAML path>"
 ```
 
 Run `viper init` or `viper init .` from the intended workspace root.
@@ -315,10 +315,12 @@ the generated guide explains the local Python import path and required
 ignore rules. Conflicting scaffold files cause initialization to stop before
 writing new files.
 
-Replace the remote URL with your workspace's HTTP(S) repository URL. Paste
-the actual `Run YAML:` path printed by the training driver when the reader
-prompts for it. The generated experiment saves the sample CSV as its model
-artifact and captures checkpoint state. The scaffold pins the installed VIPER
+Replace the remote URL with your workspace's HTTP(S) repository URL.
+Replace the reader's path argument with the actual `Run YAML:` path
+printed by the training driver. The generated experiment saves the sample CSV as its model
+artifact and captures checkpoint state. The generated `run.py` declares the
+stage, variant, and experiment at module scope. Its entry point creates and
+executes the plan. The scaffold pins the installed VIPER
 version. Replace the stage computations with your model's implementation and
 commit changes before execution.
 

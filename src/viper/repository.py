@@ -225,20 +225,21 @@ files after reviewing the changes. Replace the example URL with your own:
     python run.py
 
 The driver calls `viper.execution.run()` and prints the run's actual
-`resolved.yaml` path. Copy that path into the retrieval command:
+`resolved.yaml` path. Pass that path as an argument to the reader:
 
-    python inspect_model.py
+    python inspect_model.py "<printed Run YAML path>"
 
-Paste the printed YAML path at the prompt. The program opens the estimator
-declared in the frozen plan, prints its saved bytes, and releases the reader
-scope. Set the cloud destination and `storage.offload = true` in `viper.toml`
-to publish and automatically release eligible local payloads.
+The reader opens the estimator declared in the frozen plan with
+`artifact(run_path).open()`, prints the starter model's CSV contents,
+and releases the reader scope. Set the cloud destination and
+`storage.offload = true` in `viper.toml` to publish and automatically
+release eligible local payloads.
 
 ## Customize the experiment
 
-Edit the training declaration in `src/{package}/declarations.py`, its stage
-implementation in `src/{package}/stages/train.py`, or the experiment in
-`run.py`. Commit changes before executing a new plan.
+Declare stages, variants, and experiments directly in `run.py`. Edit
+the training implementation in `src/{package}/stages/train.py`.
+Commit changes before executing a new plan.
 Benchmark specifications belong under `benchmarks/`.
 """,
         "pyproject.toml": f'''[build-system]
@@ -359,40 +360,60 @@ source identity.
 A benchmark governs one eval contract across candidate run plans and
 requires an independently executed confirmation.
 """,
-        "run.py": f'''"""Run the generated starter experiment."""
+        "run.py": f'''"""Declare and run the starter experiment."""
 
-from pathlib import Path
-
-from {package}.declarations import declare_training
+from {package}.artifact_loaders.bytes_file import load as load_bytes
+from {package}.artifact_loaders.resume_state import load as load_resume_state
+from {package}.config import TrainConfig
+from {package}.stages.train import train, training_loss
 from viper import execution
-from viper.authoring import RunPlanDraft, experiment, plan, replicate, variant
+from viper.authoring import experiment, input, plan, replicate, stage, variant
+from viper.config import MetricConfig
+from viper.metrics import measure, min
+from viper.outputs import TrainOutputs, output
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
+from viper.roles import DataRole
 from viper.runtime import LocalEnvSpec, observe_python_env
 from viper.storage import publication_status
 
 
-def execute(root: Path, draft: RunPlanDraft):
-    """Compile and execute one authored plan."""
-    return execution.run(draft, repository_root=root)
+loss = measure(training_loss, config=MetricConfig())
+training = stage(
+    train,
+    stage_id="train",
+    config=TrainConfig(),
+    inputs=(input("dataset", path="inputs/train.csv", data_role=DataRole.TRAIN),),
+    outputs=TrainOutputs(
+        model=output(
+            path="model.bin",
+            loader=load_bytes,
+            data_role=DataRole.TRAIN,
+        ),
+        resume_state=output(
+            path="resume_state.pt",
+            loader=load_resume_state,
+            data_role=DataRole.TRAIN,
+        ),
+    ),
+    metrics=(loss,),
+    objective=min(loss),
+)
+baseline = variant(
+    "baseline",
+    stages=(training,),
+    estimator=training.outputs["model"],
+)
+study = experiment(
+    experiment_id="starter",
+    variants=(baseline,),
+    replicates=(replicate(seed=7),),
+)
 
 
-def main() -> None:
-    """Train the starter model and print its saved result path."""
+if __name__ == "__main__":
     root = resolve_root()
     source = read_source(root)
-    training = declare_training()
-    study = experiment(
-        experiment_id="starter",
-        variants=(
-            variant(
-                "baseline",
-                stages=(training,),
-                estimator=training.outputs["model"],
-            ),
-        ),
-        replicates=(replicate(seed=7),),
-    )
     environment = LocalEnvSpec(
         lockfile=GitFileRef(
             repository=source.repository,
@@ -402,7 +423,7 @@ def main() -> None:
         python_env=observe_python_env(),
     )
     draft = plan(experiment=study, source=source, env=environment)
-    result = execute(root, draft)
+    result = execution.run(draft, repository_root=root)
     print("Run ID:", result.run_id)
     print("Run YAML:", result.path)
     if result.publication_path is not None:
@@ -412,71 +433,21 @@ def main() -> None:
         if status.status != "complete":
             raise RuntimeError(status.error or status.status)
         print("Publication:", status.status)
-
-
-if __name__ == "__main__":
-    main()
 ''',
-        "inspect_model.py": '''"""Read the estimator from a saved run."""
+        "inspect_model.py": '''"""Read the starter model from its saved run."""
 
-from pathlib import Path
+from argparse import ArgumentParser
 
 from viper.artifacts import artifact
-from viper.artifact_values import FileObject
-
-
-def main() -> None:
-    """Open the saved estimator through its managed reader scope."""
-    run_path = Path(input("Run YAML path: ").strip())
-    model = artifact(run_path)
-    if not isinstance(model, FileObject):
-        raise TypeError("The starter estimator must be a single file")
-    with model.open() as stream:
-        print(stream.read())
-
 
 if __name__ == "__main__":
-    main()
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("run_path", help="Run YAML path printed by run.py")
+    args = parser.parse_args()
+
+    with artifact(args.run_path).open() as stream:
+        print(stream.read().decode("utf-8"), end="")
 ''',
-        f"src/{package}/declarations.py": (
-            f'''"""Connect workspace stages to typed output declarations."""
-
-from {package}.artifact_loaders.bytes_file import load as load_bytes
-from {package}.artifact_loaders.resume_state import load as load_resume_state
-from {package}.config import TrainConfig
-from {package}.stages.train import train, training_loss
-from viper.authoring import input, stage
-from viper.config import MetricConfig
-from viper.metrics import measure, min
-from viper.outputs import TrainOutputs, output
-from viper.roles import DataRole
-
-
-def declare_training():
-    """Declare the example training stage and its required outputs."""
-    loss = measure(training_loss, config=MetricConfig())
-    return stage(
-        train,
-        stage_id="train",
-        config=TrainConfig(),
-        inputs=(input("dataset", path="inputs/train.csv", data_role=DataRole.TRAIN),),
-        outputs=TrainOutputs(
-            model=output(
-                path="model.bin",
-                loader=load_bytes,
-                data_role=DataRole.TRAIN,
-            ),
-            resume_state=output(
-                path="resume_state.pt",
-                loader=load_resume_state,
-                data_role=DataRole.TRAIN,
-            ),
-        ),
-        metrics=(loss,),
-        objective=min(loss),
-    )
-'''
-        ),
         "tests/test_stage_definitions.py": (
             f'''"""Verify generated stages expose their VIPER definitions."""
 
