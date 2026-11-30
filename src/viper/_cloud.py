@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -41,6 +41,11 @@ class ViperCloudDestination(ProtocolModel):
     )
     owner: HumanId = Field(description="Account owning the logical workspace.")
     workspace: HumanId = Field(description="Logical workspace receiving the files.")
+
+
+def discovery_root(destination: ViperCloudDestination) -> RelPath:
+    """Locate discovery records in a logical cloud workspace."""
+    return f"{destination.owner}/{destination.workspace}/discovery"
 
 
 class GcsRepository(ProtocolModel):
@@ -291,6 +296,24 @@ class ViperCloudProvider(ABC):
                 if attempt + 1 == attempts:
                     raise ViperCloudError("cloud publication failed") from error
         raise AssertionError("unreachable cloud publication retry state")
+
+    @abstractmethod
+    def write_discovery(
+        self, destination: ViperCloudDestination, path: RelPath, raw: bytes
+    ) -> None:
+        """Create an immutable discovery record or verify its existing bytes."""
+
+    @abstractmethod
+    def read_discovery(
+        self, destination: ViperCloudDestination, path: RelPath
+    ) -> bytes | None:
+        """Read a discovery record; return None for an absent record."""
+
+    @abstractmethod
+    def iter_discovery(
+        self, destination: ViperCloudDestination, prefix: RelPath
+    ) -> Iterator[RelPath]:
+        """Enumerate records beneath one discovery directory."""
 
     @abstractmethod
     def publish_revision(

@@ -26,6 +26,7 @@ from huggingface_hub import (
     hf_hub_url,
 )
 from huggingface_hub.errors import HfHubHTTPError
+from huggingface_hub.hf_api import RepoFile
 from huggingface_hub.utils import build_hf_headers, hf_raise_for_status
 from requests.adapters import HTTPAdapter
 
@@ -36,9 +37,10 @@ from ._cloud import (
     ViperCloudError,
     ViperCloudProvider,
     canonical_json_bytes,
+    discovery_root,
     resolve_publication_source,
 )
-from ._schema import SHA256, RelPath
+from ._schema import SHA256, RelPath, validate_repo_rel_path
 from .references import (
     CloudFileRef,
     CloudStageResultSnapshotRef,
@@ -47,7 +49,7 @@ from .references import (
     SnapshotFileRef,
 )
 
-_MANIFEST_PATH: RelPath = ".viper/revision-manifest.json"
+_MANIFEST_PATH: RelPath = "manifest.json"
 
 
 def hub_http_module() -> ModuleType:
@@ -173,7 +175,9 @@ class HuggingFaceProvider(ViperCloudProvider):
             else:
                 payload = str(resolved)
             operations.append(
-                CommitOperationAdd(path_in_repo=path, path_or_fileobj=payload)
+                CommitOperationAdd(
+                    path_in_repo=f"files/{path}", path_or_fileobj=payload
+                )
             )
         manifest_stream = BytesIO(canonical_json_bytes(manifest))
         streams.append(manifest_stream)
@@ -229,10 +233,97 @@ class HuggingFaceProvider(ViperCloudProvider):
             repo_type=self._api_repo_type,
             exist_ok=True,
         )
+        return self._head()
+
+    def _head(self) -> str:
+        """Read the current immutable commit of an existing repository."""
         head = self.api.repo_info(self.repository, repo_type=self._api_repo_type).sha
         if head is None:
             raise ViperCloudError("destination commit is unavailable")
         return head
+
+    def _read_discovery_at(self, key: RelPath, head: str) -> bytes | None:
+        """Check for a record and read it from the same immutable commit."""
+        entries = self.api.get_paths_info(
+            self.repository, key, revision=head, repo_type=self._api_repo_type
+        )
+        if not entries:
+            return None
+        if (
+            len(entries) != 1
+            or not isinstance(entries[0], RepoFile)
+            or entries[0].path != key
+        ):
+            raise ViperCloudError("Hugging Face discovery address is not a file")
+        location = HuggingFaceFileRef(
+            repository=self.repository, repo_type=self.repo_type, commit=head, path=key
+        )
+        return self._download(location).read_bytes()
+
+    def write_discovery(
+        self, destination: ViperCloudDestination, path: RelPath, raw: bytes
+    ) -> None:
+        """Append one record using optimistic concurrency at the current head."""
+        key = f"viper/{discovery_root(destination)}/{validate_repo_rel_path(path)}"
+        head = self._head()
+        for attempt in range(3):
+            existing = self._read_discovery_at(key, head)
+            if existing is not None:
+                if existing != raw:
+                    raise ViperCloudError(
+                        "Hugging Face discovery record contains different bytes"
+                    )
+                return
+            try:
+                self.api.create_commit(
+                    repo_id=self.repository,
+                    repo_type=self._api_repo_type,
+                    operations=[
+                        CommitOperationAdd(
+                            path_in_repo=key, path_or_fileobj=BytesIO(raw)
+                        )
+                    ],
+                    commit_message=f"Register VIPER discovery {path}",
+                    parent_commit=head,
+                )
+                return
+            except HfHubHTTPError as error:
+                if error.response.status_code not in {409, 412} or attempt == 2:
+                    raise
+                head = self._head()
+
+    def read_discovery(
+        self, destination: ViperCloudDestination, path: RelPath
+    ) -> bytes | None:
+        """Read a discovery record at the current pinned repository head."""
+        key = f"viper/{discovery_root(destination)}/{validate_repo_rel_path(path)}"
+        return self._read_discovery_at(key, self._head())
+
+    def iter_discovery(
+        self, destination: ViperCloudDestination, prefix: RelPath
+    ) -> Iterator[RelPath]:
+        """Enumerate discovery files at a single commit through Hub pagination."""
+        root = f"viper/{discovery_root(destination)}/"
+        directory = f"{root}{validate_repo_rel_path(prefix)}"
+        head = self._head()
+        entries = self.api.get_paths_info(
+            self.repository, directory, revision=head, repo_type=self._api_repo_type
+        )
+        if not entries:
+            return
+        for entry in self.api.list_repo_tree(
+            self.repository,
+            path_in_repo=directory,
+            recursive=True,
+            revision=head,
+            repo_type=self._api_repo_type,
+        ):
+            if isinstance(entry, RepoFile):
+                if not entry.path.startswith(f"{directory}/"):
+                    raise ViperCloudError(
+                        "Hugging Face discovery listing escaped its prefix"
+                    )
+                yield validate_repo_rel_path(entry.path.removeprefix(root))
 
     def find_publication(
         self, expected: RevisionManifest, previous_head: str
@@ -253,9 +344,7 @@ class HuggingFaceProvider(ViperCloudProvider):
                 repo_type=self.repo_type,
                 commit=commit.commit_id,
             )
-            manifest = RevisionManifest.model_validate_json(
-                self.fetch(self.file_ref(snapshot, _MANIFEST_PATH))
-            )
+            manifest = self.read_manifest(snapshot)
             if manifest == expected:
                 found.append(snapshot)
         if not reached_previous or len(found) > 1:
@@ -299,7 +388,9 @@ class HuggingFaceProvider(ViperCloudProvider):
         """Read one small file from the exact Hugging Face commit."""
         if not isinstance(location, HuggingFaceFileRef):
             raise TypeError("HuggingFaceProvider requires a HuggingFaceFileRef")
-        return self._download(location).read_bytes()
+        return self._download(
+            location.model_copy(update={"path": f"files/{location.path}"})
+        ).read_bytes()
 
     def fetch_to_path(
         self,
@@ -331,7 +422,7 @@ class HuggingFaceProvider(ViperCloudProvider):
                 if self.stream_files:
                     url = hf_hub_url(
                         self.repository,
-                        location.path,
+                        f"files/{location.path}",
                         repo_type=self._api_repo_type,
                         revision=location.commit,
                     )
@@ -347,7 +438,10 @@ class HuggingFaceProvider(ViperCloudProvider):
                             digest_state.update(chunk)
                             target_stream.write(chunk)
                 else:
-                    with self._download(location).open("rb") as source_stream:
+                    payload = location.model_copy(
+                        update={"path": f"files/{location.path}"}
+                    )
+                    with self._download(payload).open("rb") as source_stream:
                         while chunk := source_stream.read(1024 * 1024):
                             size += len(chunk)
                             if size > identity.bytes:
@@ -373,7 +467,9 @@ class HuggingFaceProvider(ViperCloudProvider):
                 "HuggingFaceProvider requires a HuggingFaceStageResultSnapshotRef"
             )
         manifest_ref = self.file_ref(snapshot, _MANIFEST_PATH)
-        return RevisionManifest.model_validate_json(self.fetch(manifest_ref))
+        return RevisionManifest.model_validate_json(
+            self._download(manifest_ref).read_bytes()
+        )
 
     def list_files(
         self, snapshot: CloudStageResultSnapshotRef

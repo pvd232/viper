@@ -12,6 +12,7 @@ import httpx
 import huggingface_hub
 import requests
 from huggingface_hub.errors import HfHubHTTPError
+from huggingface_hub.hf_api import RepoFile, RepoFolder
 
 from viper import config
 from viper.config import ConfigTypeRef
@@ -329,6 +330,9 @@ class MemoryHub:
 
     def create_commit(self, *, operations: list[Any], **kwargs: Any) -> SimpleNamespace:
         """Apply all files together and optionally lose the response."""
+        parent = kwargs.get("parent_commit")
+        if parent is not None and parent != self.head:
+            raise hub_http_error("parent changed", 412)
         files = dict(self.commits[self.head])
         for operation in operations:
             source = operation.path_or_fileobj
@@ -353,6 +357,37 @@ class MemoryHub:
     def repo_info(self, *args: Any, **kwargs: Any) -> SimpleNamespace:
         """Return the current commit and repository privacy."""
         return SimpleNamespace(sha=self.head, private=True)
+
+    def get_paths_info(
+        self, repo_id: str, path: str, *, revision: str, **kwargs: Any
+    ) -> list[RepoFile | RepoFolder]:
+        """Look up a file or directory in the selected immutable commit."""
+        files = self.commits[revision]
+        if path in files:
+            raw = files[path]
+            return [
+                RepoFile(path=path, size=len(raw), oid=hashlib.sha1(raw).hexdigest())
+            ]
+        if any(name.startswith(f"{path}/") for name in files):
+            return [RepoFolder(path=path, oid="0" * 40)]
+        return []
+
+    def list_repo_tree(
+        self,
+        repo_id: str,
+        *,
+        path_in_repo: str,
+        revision: str,
+        recursive: bool,
+        **kwargs: Any,
+    ) -> list[RepoFile]:
+        """Enumerate files at a pinned commit beneath a directory."""
+        assert recursive
+        return [
+            RepoFile(path=path, size=len(raw), oid=hashlib.sha1(raw).hexdigest())
+            for path, raw in sorted(self.commits[revision].items())
+            if path.startswith(f"{path_in_repo}/")
+        ]
 
     def list_repo_commits(self, *args: Any, **kwargs: Any) -> list[SimpleNamespace]:
         """Return newest commits first for interrupted-write recovery."""

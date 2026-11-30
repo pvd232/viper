@@ -2,7 +2,7 @@
 
 import hashlib
 import shutil
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from io import BufferedReader
 from pathlib import Path
 
@@ -18,6 +18,7 @@ from viper._cloud import (
     GcsRepository,
     SnapshotInventory,
     SnapshotSources,
+    ViperCloudError,
     ViperCloudProvider,
     manifest_revision,
 )
@@ -976,8 +977,34 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         self.upload_calls: list[tuple[str, str, str, str]] = []
         self.copy_calls: list[tuple[GcsFileRef, GcsFileRef]] = []
         self.fetch_to_path_calls: list[GcsFileRef] = []
+        self.discovery: dict[tuple[str, str, str], bytes] = {}
         self.rejected_seals = rejected_seals
         self.seal_calls = 0
+
+    def write_discovery(
+        self, destination: ViperCloudDestination, path: RelPath, raw: bytes
+    ) -> None:
+        """Keep immutable discovery records in the simulated repository."""
+        key = (destination.owner, destination.workspace, path)
+        if self.discovery.setdefault(key, raw) != raw:
+            raise ViperCloudError("discovery record contains different bytes")
+
+    def read_discovery(
+        self, destination: ViperCloudDestination, path: RelPath
+    ) -> bytes | None:
+        """Return a discovery record from the simulated repository."""
+        return self.discovery.get((destination.owner, destination.workspace, path))
+
+    def iter_discovery(
+        self, destination: ViperCloudDestination, prefix: RelPath
+    ) -> Iterator[RelPath]:
+        """List simulated records in the selected discovery directory."""
+        for owner, workspace, path in sorted(self.discovery):
+            if (owner, workspace) == (
+                destination.owner,
+                destination.workspace,
+            ) and path.startswith(f"{prefix}/"):
+                yield path
 
     def upload(
         self,

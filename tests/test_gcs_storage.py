@@ -11,7 +11,7 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
-from google.api_core.exceptions import PreconditionFailed
+from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed
 from requests import RequestException
 
 from viper._cloud import ViperCloudError, manifest_revision
@@ -91,6 +91,8 @@ class _Blob:
         assert checksum in {"crc32c", None}
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
         self.bucket.download_calls.append(self.name)
+        if self.name not in self.bucket.objects:
+            raise NotFound("object missing")
         raw = self.bucket.objects[self.name][0]
         if start is None and end is None:
             return raw
@@ -189,6 +191,18 @@ class _Client:
         """Record and return the selected bucket."""
         self.selected_bucket = name
         return self.value
+
+    def list_blobs(
+        self, bucket: str, *, prefix: str, page_size: int, timeout: float
+    ) -> list[_Blob]:
+        """List only objects within the requested provider prefix."""
+        assert bucket == self.selected_bucket
+        assert page_size == 256 and timeout == GCS_OPERATION_TIMEOUT_SECONDS
+        return [
+            self.value.blob(key)
+            for key in sorted(self.value.objects)
+            if key.startswith(prefix)
+        ]
 
 
 class _RangeResponse:
@@ -323,9 +337,9 @@ def test_publishes_and_restores_durable_snapshot(tmp_path: Path) -> None:
     assert receipt.sha256 == receipt.restored_sha256
     assert json.loads(receipt_path.read_text()) == receipt.model_dump(mode="json")
     revision = receipt.artifact_uri.split("@", 1)[1].split("/", 1)[0]
-    file_key = f"viper/machina/mantra/{revision}/.viper/probes/gcs-storage.bin"
+    file_key = f"viper/machina/mantra/{revision}/files/.viper/probes/gcs-storage.bin"
     assert file_key in fake.value.objects
-    assert f"viper/machina/mantra/{revision}.manifest.json" in fake.value.objects
+    assert f"viper/machina/mantra/{revision}/manifest.json" in fake.value.objects
     assert fake.value.objects[file_key][0] == b"VIPER GCS storage probe\n"
     location = GcsFileRef(
         bucket="mantra-fixture",
@@ -375,7 +389,7 @@ def test_streams_file_backed_publication(tmp_path: Path) -> None:
             bytes=source.stat().st_size,
         )
 
-    key = f"viper/machina/mantra/{'b' * 64}/data/large.bin"
+    key = f"viper/machina/mantra/{'b' * 64}/files/data/large.bin"
     assert fake.value.objects[key][0] == b"bounded blocks"
 
 
@@ -386,7 +400,7 @@ def test_idempotent_upload_verifies_existing_payload_by_streaming(
     client, fake = _client(tmp_path)
     raw = b"bounded blocks"
     digest = hashlib.sha256(raw).hexdigest()
-    key = f"viper/machina/mantra/{'b' * 64}/data/large.bin"
+    key = f"viper/machina/mantra/{'b' * 64}/files/data/large.bin"
 
     client.upload(
         owner="machina",
@@ -418,7 +432,7 @@ def test_rejects_existing_upload_with_spoofed_identity_metadata(
     client, fake = _client(tmp_path)
     raw = b"bounded blocks"
     digest = hashlib.sha256(raw).hexdigest()
-    key = f"viper/machina/mantra/{'b' * 64}/data/large.bin"
+    key = f"viper/machina/mantra/{'b' * 64}/files/data/large.bin"
     fake.value.next_generation += 1
     fake.value.objects[key] = (
         b"changed blocks",
@@ -448,7 +462,7 @@ def test_idempotent_upload_emits_reuse_progress(tmp_path: Path) -> None:
     digest = hashlib.sha256(raw).hexdigest()
     path = "data/large.bin"
     revision = "b" * 64
-    key = f"viper/machina/mantra/{revision}/{path}"
+    key = f"viper/machina/mantra/{revision}/files/{path}"
 
     client.upload(
         owner="machina",
@@ -521,7 +535,7 @@ def test_reuses_loaded_manifest_for_repeated_snapshot_reads(tmp_path: Path) -> N
     client.verify_file(second, identities[1])
     assert client.list_files(snapshot) == identities
 
-    manifest_key = f"viper/machina/mantra/{snapshot.revision}.manifest.json"
+    manifest_key = f"viper/machina/mantra/{snapshot.revision}/manifest.json"
     assert fake.value.download_calls.count(manifest_key) == 0
     manifest_events = [event.phase for event in events if event.key == manifest_key]
     assert manifest_events.count("seal_done") == 1
@@ -552,7 +566,7 @@ def test_fetch_streams_payload_through_temporary_file(tmp_path: Path) -> None:
     snapshot, _ = client.publish(destination, {"runs/source/a.bin": b"alpha"})
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
     reference = client.file_ref(snapshot, "runs/source/a.bin")
-    key = f"viper/machina/mantra/{snapshot.revision}/runs/source/a.bin"
+    key = f"viper/machina/mantra/{snapshot.revision}/files/runs/source/a.bin"
     fake.value.download_calls.clear()
     fake.value.file_download_calls.clear()
 
@@ -585,7 +599,7 @@ def test_stream_restore_emits_source_and_destination_progress(
     )
 
     assert restored.read_bytes() == b"bounded"
-    key = f"viper/machina/mantra/{snapshot.revision}/data/large.bin"
+    key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
     assert fake.value.file_download_calls == [key]
     stream_events = [
         event
@@ -623,7 +637,7 @@ def test_large_restore_uses_sliced_ranges_and_verifies_bytes(
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
     reference = client.file_ref(snapshot, "data/large.bin")
     identity = files[0]
-    key = f"viper/machina/mantra/{snapshot.revision}/data/large.bin"
+    key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
 
     restored = client.fetch_to_path(
         reference,
@@ -665,7 +679,7 @@ def test_large_fetch_uses_sliced_ranges_and_verifies_bytes(
     snapshot, _ = client.publish(destination, {"data/large.bin": b"bounded"})
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
     reference = client.file_ref(snapshot, "data/large.bin")
-    key = f"viper/machina/mantra/{snapshot.revision}/data/large.bin"
+    key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
 
     assert client.fetch(reference) == b"bounded"
 
@@ -837,7 +851,7 @@ def test_rejects_changed_or_missing_cloud_object(tmp_path: Path) -> None:
         revision=revision,
         path=path,
     )
-    key = f"viper/machina/mantra/{revision}/{path}"
+    key = f"viper/machina/mantra/{revision}/files/{path}"
     _, metadata, generation = fake.value.objects[key]
     fake.value.objects[key] = (b"changed", metadata, generation + 1)
 
@@ -928,7 +942,7 @@ def test_server_side_copy_preserves_identity_and_requires_a_sealed_source(
     target_path = "runs/target/model.bin"
     target_file = SnapshotFileRef(path=target_path, sha256=digest, bytes=len(raw))
     target_revision_value = manifest_revision((target_file,))
-    target_key = f"viper/machina/mantra/{target_revision_value}/{target_path}"
+    target_key = f"viper/machina/mantra/{target_revision_value}/files/{target_path}"
     client.copy(
         source=source.model_copy(update={"revision": actual_revision}),
         target=GcsFileRef(
@@ -1023,7 +1037,7 @@ def test_rejects_existing_copy_target_with_spoofed_identity_metadata(
     target_path = "runs/target/model.bin"
     target_file = SnapshotFileRef(path=target_path, sha256=digest, bytes=len(raw))
     target_revision_value = manifest_revision((target_file,))
-    target_key = f"viper/machina/mantra/{target_revision_value}/{target_path}"
+    target_key = f"viper/machina/mantra/{target_revision_value}/files/{target_path}"
     fake.value.next_generation += 1
     fake.value.objects[target_key] = (
         b"changed",
@@ -1095,5 +1109,53 @@ def test_publish_reuse_loads_source_manifest_once_before_parallel_copies(
         source_bytes={},
     )
 
-    manifest_key = f"viper/machina/mantra/{source_snapshot.revision}.manifest.json"
+    manifest_key = f"viper/machina/mantra/{source_snapshot.revision}/manifest.json"
     assert fake.value.download_calls.count(manifest_key) == 1
+
+
+def test_discovery_is_immutable_and_workspace_scoped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read independently published metadata without replacing another writer."""
+    first, fake = _client(tmp_path)
+    second = GcsProvider(tmp_path, "mantra-fixture", client=cast(Any, fake))
+    destination = ViperCloudDestination(owner="machina", workspace="mantra")
+    other = ViperCloudDestination(owner="machina", workspace="other")
+    a = "snapshots/source/copies/a.json"
+    b = "snapshots/source/copies/b.json"
+    assert first.read_discovery(destination, a) is None
+    assert list(first.iter_discovery(destination, "snapshots")) == []
+    first.write_discovery(destination, a, b"a")
+    second.write_discovery(destination, b, b"b")
+    second.write_discovery(destination, a, b"a")
+    assert second.read_discovery(destination, a) == b"a"
+    with pytest.raises(ViperCloudError, match="different bytes"):
+        second.write_discovery(destination, a, b"changed")
+    assert first.read_discovery(destination, a) == b"a"
+    assert list(second.iter_discovery(destination, "snapshots/source")) == [a, b]
+    assert second.read_discovery(other, a) is None
+    with pytest.raises(ValueError):
+        first.write_discovery(destination, "../manifest.json", b"escape")
+
+    def denied(*args: Any, **kwargs: Any) -> bytes:
+        """Represent a permission failure instead of an absent object."""
+        raise Forbidden("access denied")
+
+    monkeypatch.setattr(_Blob, "download_as_bytes", denied)
+    with pytest.raises(Forbidden):
+        second.read_discovery(destination, a)
+
+
+def test_revision_manifest_is_separate_from_named_payload(tmp_path: Path) -> None:
+    """Keep manifest.json available as a scientific payload name."""
+    provider, fake = _client(tmp_path)
+    destination = ViperCloudDestination(owner="machina", workspace="mantra")
+    snapshot, files = provider.publish(destination, {"manifest.json": b"payload"})
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    root = f"viper/machina/mantra/{snapshot.revision}"
+    assert set(fake.value.objects) == {
+        f"{root}/manifest.json",
+        f"{root}/files/manifest.json",
+    }
+    assert provider.list_files(snapshot) == files
+    assert provider.fetch(provider.file_ref(snapshot, "manifest.json")) == b"payload"

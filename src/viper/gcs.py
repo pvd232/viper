@@ -6,14 +6,14 @@ import hashlib
 import os
 import sys
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 from threading import Lock
 from typing import Literal
 from urllib.parse import quote
 
-from google.api_core.exceptions import GoogleAPIError, PreconditionFailed
+from google.api_core.exceptions import GoogleAPIError, NotFound, PreconditionFailed
 from google.cloud import storage
 from pydantic import Field, ValidationError, model_validator
 from requests import RequestException
@@ -25,10 +25,11 @@ from ._cloud import (
     ViperCloudError,
     ViperCloudProvider,
     canonical_json_bytes,
+    discovery_root,
     manifest_revision,
     resolve_publication_source,
 )
-from ._schema import SHA256, ProtocolModel, RelPath
+from ._schema import SHA256, ProtocolModel, RelPath, validate_repo_rel_path
 from .ids import HumanId
 from .references import (
     CloudFileRef,
@@ -290,7 +291,7 @@ class GcsProvider(ViperCloudProvider):
         path: RelPath,
     ) -> str:
         """Return the object key for one exact workspace-relative path."""
-        return f"{self._revision_prefix(owner, workspace, revision)}/{path}"
+        return f"{self._revision_prefix(owner, workspace, revision)}/files/{path}"
 
     def _manifest_key(
         self,
@@ -298,8 +299,47 @@ class GcsProvider(ViperCloudProvider):
         workspace: HumanId,
         revision: SHA256,
     ) -> str:
-        """Return the seal object stored beside the revision."""
-        return f"{self._revision_prefix(owner, workspace, revision)}.manifest.json"
+        """Locate the manifest that seals the revision."""
+        return f"{self._revision_prefix(owner, workspace, revision)}/manifest.json"
+
+    def write_discovery(
+        self, destination: ViperCloudDestination, path: RelPath, raw: bytes
+    ) -> None:
+        """Create a discovery object or verify its existing bytes."""
+        path = validate_repo_rel_path(path)
+        key = f"{self.prefix}/{discovery_root(destination)}/{path}"
+        self._upload_exact(
+            key, raw, sha256=hashlib.sha256(raw).hexdigest(), size=len(raw)
+        )
+
+    def read_discovery(
+        self, destination: ViperCloudDestination, path: RelPath
+    ) -> bytes | None:
+        """Read a discovery object; propagate errors other than absence."""
+        path = validate_repo_rel_path(path)
+        key = f"{self.prefix}/{discovery_root(destination)}/{path}"
+        try:
+            return self.bucket.blob(key).download_as_bytes(
+                checksum="crc32c", timeout=self.operation_timeout
+            )
+        except NotFound:
+            return None
+
+    def iter_discovery(
+        self, destination: ViperCloudDestination, prefix: RelPath
+    ) -> Iterator[RelPath]:
+        """Enumerate discovery records with bounded provider pages."""
+        root = f"{self.prefix}/{discovery_root(destination)}/"
+        directory = f"{root}{validate_repo_rel_path(prefix)}/"
+        for blob in self.client.list_blobs(
+            self.bucket_name,
+            prefix=directory,
+            page_size=256,
+            timeout=self.operation_timeout,
+        ):
+            if not blob.name.startswith(directory):
+                raise ViperCloudError("GCS discovery listing escaped its prefix")
+            yield validate_repo_rel_path(blob.name.removeprefix(root))
 
     def _upload_exact(
         self,

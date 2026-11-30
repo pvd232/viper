@@ -453,7 +453,7 @@ def _huggingface_cloud(
     snapshot = HuggingFaceStageResultSnapshotRef(
         repository="owner/checkpoint", commit="a" * 40, repo_type="model"
     )
-    metadata = root / "metadata/revision-manifest.json"
+    metadata = root / "metadata/manifest.json"
     metadata.parent.mkdir()
     metadata.write_bytes(
         canonical_json_bytes(
@@ -471,7 +471,7 @@ def _huggingface_cloud(
 
     def download_metadata(location: HuggingFaceFileRef) -> Path:
         """Allow ordinary manifest retrieval while rejecting a second payload cache."""
-        assert location.path == ".viper/revision-manifest.json"
+        assert location.path == "manifest.json"
         return metadata
 
     requests: list[str] = []

@@ -16,6 +16,7 @@ import httpx
 import huggingface_hub
 import pytest
 import requests
+from huggingface_hub import CommitOperationAdd
 from huggingface_hub.errors import HfHubHTTPError
 from requests.adapters import HTTPAdapter
 
@@ -115,8 +116,8 @@ def test_hugging_face_repository_publishes_one_self_describing_reference(
     assert api.create_repo_calls == 1
     assert api.create_commit_calls == 1
     assert set(api.files) == {
-        ".viper/revision-manifest.json",
-        "runs/example/resolved.yaml",
+        "manifest.json",
+        "files/runs/example/resolved.yaml",
     }
 
 
@@ -173,7 +174,7 @@ def test_hub_commit_waits_after_rate_limit(
     assert snapshot.commit == "a" * 40
     assert calls[0] == calls[1]
     assert waits == [delay]
-    assert api.files["weights.bin"] == b"weights"
+    assert api.files["files/weights.bin"] == b"weights"
 
 
 @pytest.mark.parametrize(
@@ -920,3 +921,76 @@ def test_republication_retains_bounded_destination_cache(
         assert all(
             source_reader.path(ref).is_file() for ref in store.resolved_files(payloads)
         )
+
+
+def test_hub_discovery_recovers_concurrent_append(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pin reads and preserve another publisher's write during a conflict."""
+    api = MemoryHub(tmp_path / "cache")
+    a = HuggingFaceProvider(tmp_path, "owner/copies", "dataset", api=cast(Any, api))
+    b = HuggingFaceProvider(tmp_path, "owner/copies", "dataset", api=cast(Any, api))
+    for provider in (a, b):
+        monkeypatch.setattr(provider, "_download", api.download)
+    destination = ViperCloudDestination(owner="owner", workspace="models")
+    other = ViperCloudDestination(owner="owner", workspace="other")
+    first = "snapshots/source/copies/a.json"
+    second = "snapshots/source/copies/b.json"
+    assert a.read_discovery(destination, first) is None
+    assert list(b.iter_discovery(destination, "snapshots")) == []
+    create = api.create_commit
+    competed = False
+
+    def concurrent(**kwargs: Any) -> Any:
+        """Insert a competing writer before the first conditional commit."""
+        nonlocal competed
+        if not competed:
+            competed = True
+            create(
+                operations=[
+                    CommitOperationAdd(
+                        path_in_repo=f"viper/owner/models/discovery/{second}",
+                        path_or_fileobj=BytesIO(b"second"),
+                    )
+                ],
+                commit_message="Competing publication",
+            )
+        return create(**kwargs)
+
+    monkeypatch.setattr(api, "create_commit", concurrent)
+    a.write_discovery(destination, first, b"first")
+    assert competed
+    head = api.head
+    b.write_discovery(destination, first, b"first")
+    assert api.head == head
+    assert b.read_discovery(destination, first) == b"first"
+    assert a.read_discovery(destination, second) == b"second"
+    assert list(a.iter_discovery(destination, "snapshots")) == [first, second]
+    assert a.read_discovery(other, first) is None
+    with pytest.raises(ViperCloudError, match="different bytes"):
+        b.write_discovery(destination, first, b"changed")
+    assert api.head == head
+    with pytest.raises(ValueError):
+        b.read_discovery(destination, "../manifest.json")
+    monkeypatch.setattr(
+        api, "get_paths_info", Mock(side_effect=hub_http_error("denied", 403))
+    )
+    with pytest.raises(HfHubHTTPError):
+        a.read_discovery(destination, first)
+
+
+def test_hub_manifest_does_not_collide_with_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preserve a payload named manifest.json inside the commit's files directory."""
+    api = MemoryHub(tmp_path / "cache")
+    provider = HuggingFaceProvider(
+        tmp_path, "owner/copies", "dataset", api=cast(Any, api)
+    )
+    monkeypatch.setattr(provider, "_download", api.download)
+    destination = ViperCloudDestination(owner="owner", workspace="models")
+    snapshot, files = provider.publish(destination, {"manifest.json": b"payload"})
+    assert isinstance(snapshot, HuggingFaceStageResultSnapshotRef)
+    assert set(api.commits[snapshot.commit]) == {"manifest.json", "files/manifest.json"}
+    assert provider.list_files(snapshot) == files
+    assert provider.fetch(provider.file_ref(snapshot, "manifest.json")) == b"payload"

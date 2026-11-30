@@ -645,7 +645,7 @@ def test_hub_worker_verification_streams_payloads_without_a_hub_payload_cache(
     drain_once(tmp_path)
     assert read_publication_status(session.operation_path).status == "complete"
     assert not tuple(api.cache.rglob("weights.bin"))
-    assert tuple(api.cache.rglob("revision-manifest.json"))
+    assert tuple(api.cache.rglob("manifest.json"))
 
 
 def test_hub_quota_delay_is_queued_while_another_snapshot_publishes(
@@ -662,7 +662,8 @@ def test_hub_quota_delay_is_queued_while_another_snapshot_publishes(
     def limited(**kwargs: Any) -> Any:
         """Reject one snapshot while allowing other ready uploads."""
         if any(
-            operation.path_in_repo == "bad.bin" for operation in kwargs["operations"]
+            operation.path_in_repo == "files/bad.bin"
+            for operation in kwargs["operations"]
         ):
             raise failure
         return commit(**kwargs)
@@ -848,7 +849,7 @@ def test_remote_hash_mismatch_leaves_captured_intent_unpublished(
     def corrupt_remote(**kwargs: Any) -> Any:
         """Change committed payload bytes while retaining their original manifest."""
         snapshot = publish(**kwargs)
-        api.commits[snapshot.commit]["weights.bin"] = b"WEIGHTS"
+        api.commits[snapshot.commit]["files/weights.bin"] = b"WEIGHTS"
         return snapshot
 
     monkeypatch.setattr(provider, "publish_revision", corrupt_remote)

@@ -173,13 +173,20 @@ returns its actual `output_paths` alongside logical artifact identities.
 The GCS client stores one sealed content revision at:
 
 ```text
-gs://<bucket>/<prefix>/<owner>/<workspace>/<content-revision>/<workspace-relative-path>
-gs://<bucket>/<prefix>/<owner>/<workspace>/<content-revision>.manifest.json
+gs://<bucket>/<prefix>/<owner>/<workspace>/<content-revision>/files/<workspace-relative-path>
+gs://<bucket>/<prefix>/<owner>/<workspace>/<content-revision>/manifest.json
 ```
 
-Everything after `<content-revision>/` preserves the exact workspace-relative path. The
-manifest is the revision's seal: readers list and restore only paths named by that
-manifest, then verify the restored byte count and SHA-256 digest.
+The `files/` directory preserves each workspace-relative payload path.
+The manifest lists the revision members with their byte counts and SHA-256
+digests. Hugging Face stores `manifest.json` and `files/` in an immutable
+repository commit.
+
+The cloud providers also support immutable discovery records under a logical
+workspace's `discovery/` directory. GCS uses conditional object creation.
+Hugging Face uses conditional commits against the current repository head.
+Automatic publication and resolution of scientific discovery records require
+the subsequent discovery integration.
 
 ### Disk retention boundary
 
