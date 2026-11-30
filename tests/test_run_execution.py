@@ -20,6 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock
+from uuid import UUID
 
 import httpx
 import pytest
@@ -2441,6 +2442,8 @@ def test_cloud_native_retry_replaces_the_verified_terminal_reference(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep both immutable terminal versions while retry updates the local head."""
+    sequence = iter(range(1000, 0, -1))
+    monkeypatch.setattr("viper._offload.uuid4", lambda: UUID(int=next(sequence)))
     root = tmp_path / "project"
     root.mkdir()
     provider = InMemoryViperCloudProvider(root)

@@ -34,7 +34,7 @@ from ._cloud import (
     source_file,
     validate_snapshot_copy,
 )
-from ._discovery import read_records, terminal_type
+from ._discovery import git_proof_backing, read_records, terminal_type
 from ._git_proof import GIT_PROOF_PREFIX, GitFileProof, proof_member_path
 from ._local_scope import local_scope_root
 from ._offload import (
@@ -1202,6 +1202,8 @@ def _publish_git_sources(root: Path, session: PublicationSession) -> None:
             reference.sha256,
             reference.bytes,
         ):
+            continue
+        if git_proof_backing(store.registry, proof) is not None:
             continue
         path = store._objects.verified_path(reference)
         if path is None:

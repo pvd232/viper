@@ -345,6 +345,7 @@ def drain_once(
         completed = {}
     if cleanup_seen is None:
         cleanup_seen = set()
+    finalize_candidates: list[tuple[Path, Operation]] = []
     cleanup_candidates: list[tuple[Path, Operation]] = []
     next_wake: float | None = None
     directory = resolve_path(root, ".viper/publications", operation="write")
@@ -384,20 +385,24 @@ def drain_once(
             if operation.status != "running" and all(
                 job.status == "complete" for job in jobs
             ):
-                operation = _finalize(path, operation)
-                if operation.published:
-                    cleanup_candidates.append((path, operation))
+                finalize_candidates.append((path, operation))
             deadlines = [job.ready_at for job in jobs if job.status == "pending"]
             if operation.status == "running":
                 deadlines.append(time.time() + 1)
-            elif (
-                not operation.published
-                and operation.attempts < _ATTEMPTS
-                and all(job.status == "complete" for job in jobs)
-            ):
-                deadlines.append(operation.ready_at)
             if deadlines:
                 due = max(time.time() + 0.1, min(deadlines))
+                next_wake = due if next_wake is None else min(due, next_wake)
+        except Exception:
+            traceback.print_exc()
+    # A result can depend on a snapshot queued by another workflow.
+    # Finish ready uploads before checking any result's discovery closure.
+    for path, operation in finalize_candidates:
+        try:
+            operation = _finalize(path, operation)
+            if operation.published:
+                cleanup_candidates.append((path, operation))
+            elif operation.attempts < _ATTEMPTS:
+                due = max(time.time() + 0.1, operation.ready_at)
                 next_wake = due if next_wake is None else min(due, next_wake)
         except Exception:
             traceback.print_exc()

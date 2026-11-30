@@ -14,11 +14,12 @@ from ._cloud import (
     canonical_json_bytes,
     validate_snapshot_copy,
 )
-from ._git_proof import GIT_PROOF_PREFIX, proof_member_path
+from ._git_proof import GIT_PROOF_PREFIX, GitFileProof, proof_member_path
 from ._schema import ProtocolModel, RelPath, validate_repo_rel_path
 from ._storage_registry import StorageRegistry
 from .cloud import PublicationTarget, ViperCloud
 from .references import (
+    FileIdentity,
     GitFileRef,
     GitSource,
     LocalFileRef,
@@ -80,6 +81,27 @@ def register_copy(
                     resolve_snapshot_file_ref(copy.published, member),
                     verify_only=verify_only,
                 )
+
+
+def git_proof_backing(
+    registry: StorageRegistry, proof: GitFileProof
+) -> ResolvedFileRef | None:
+    """Find a verified proof and its source file in the same cloud snapshot."""
+    metadata = FileIdentity.from_bytes(canonical_json_bytes(proof))
+    sources = {
+        snapshot_for(reference.stored_at)
+        for reference in registry.file_backings(proof.reference)
+        if reference.stored_at.path == proof.reference.stored_at.path
+    }
+    return next(
+        (
+            locator
+            for locator in registry.file_backings(metadata)
+            if locator.stored_at.path == proof_member_path(proof.reference)
+            and snapshot_for(locator.stored_at) in sources
+        ),
+        None,
+    )
 
 
 def register_discovery(
@@ -171,8 +193,22 @@ def register_discovery(
                 if files:
                     backing = files[0]
         if isinstance(reference.stored_at, GitFileRef):
-            if proof_member_path(reference.stored_at) in git:
+            path = proof_member_path(reference.stored_at)
+            if path in git:
                 continue
+            proof = registry.git_file_proof(reference.stored_at)
+            if proof is not None and proof.reference.snapshot_member() == member:
+                locator = git_proof_backing(registry, proof)
+                if locator is not None:
+                    _write(
+                        cloud,
+                        destination,
+                        f"git/{document_digest(reference.stored_at)}",
+                        locator,
+                        verify_only=verify_only,
+                    )
+                    git.add(path)
+                    continue
             if terminal_refs:
                 raise ViperCloudError("Git membership proof is unavailable")
         if backing is None:

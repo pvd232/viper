@@ -450,6 +450,7 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     fresh.mkdir()
     (fresh / "viper.toml").write_text(config)
     monkeypatch.chdir(fresh)
+    shutil.rmtree(root)
     monkeypatch.setattr(
         ViperCloud,
         "for_target",
@@ -467,6 +468,9 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     assert received["stream"].closed
     assert not (fresh / relative).exists()
     assert not (fresh / ".git").exists()
+    uploads = len(provider.upload_calls)
+    drain_once(fresh)
+    assert len(provider.upload_calls) == uploads
 
 
 @pytest.mark.parametrize(
