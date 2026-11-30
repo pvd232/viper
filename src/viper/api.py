@@ -975,10 +975,17 @@ def _document_error(
     )
 
 
+def requires_git_root(operation: OperationName) -> bool:
+    """Allow catalog queries and sync in configuration-only workspaces."""
+    return operation not in {"catalog_sync", "get_schema", "get_capabilities"} and not (
+        operation.startswith("search_")
+    )
+
+
 def _root(root: Path, operation: OperationName) -> Path:
     """Resolve one operation root or raise its stable API failure."""
     try:
-        return resolve_root(root)
+        return resolve_root(root, require_git=requires_git_root(operation))
     except RootError as error:
         raise _application_error(
             operation=operation,
@@ -1873,7 +1880,7 @@ def catalog_refresh(
 def catalog_sync(request: CatalogSyncRequest) -> CatalogSyncSuccess:
     """Verify new cloud results and add them to the local catalog."""
     try:
-        root = resolve_root(request.root, require_git=False)
+        root = _root(request.root, "catalog_sync")
         result = catalog(root=root).sync(
             trusted_source_repositories=request.trusted_source_repositories
         )

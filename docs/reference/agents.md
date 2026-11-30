@@ -3,7 +3,8 @@
 Connect an MCP client to a VIPER workspace to inspect runs, query measurements,
 and execute approved saved plans. Human authors construct experiments through
 [the Python API](api.md); MCP tools accept JSON requests for saved plans and
-records. The workspace must contain `viper.toml` at its Git root.
+records. The workspace must contain `viper.toml`. Catalog sync and search also
+work without a Git checkout; operations on committed plans require a Git root.
 The [CLI reference](cli.md) provides the same machine-readable results
 for agents with shell access.
 

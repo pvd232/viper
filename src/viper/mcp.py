@@ -35,6 +35,7 @@ from .api import (
     ViperFailure,
     dispatch,
     operation_success_model,
+    requires_git_root,
     result_json_bytes,
 )
 from .catalog import catalog
@@ -260,7 +261,9 @@ def _check_references(root: Path, value: object, *, discover: bool) -> None:
             _check_references(root, item, discover=discover)
 
 
-def _bind_request(root: Path, request: APIModel, *, discover: bool = False) -> APIModel:
+def _bind_request(
+    root: Path, request: APIModel, operation: OperationName, *, discover: bool = False
+) -> APIModel:
     """Bind genuine request paths and preserve exact immutable references."""
     updates: dict[str, Any] = {}
     for field in type(request).model_fields:
@@ -288,8 +291,8 @@ def _bind_request(root: Path, request: APIModel, *, discover: bool = False) -> A
             )
         else:
             _check_references(root, value, discover=discover)
-    if resolve_root(root) != root:
-        raise RootError("MCP startup root must be the exact workspace Git root")
+    if resolve_root(root, require_git=requires_git_root(operation)) != root:
+        raise RootError("MCP startup root must be the exact workspace root")
     return request.model_copy(update=updates)
 
 
@@ -316,6 +319,7 @@ def call_tool(
             bind=lambda request: _bind_request(
                 root,
                 request,
+                operation,
                 discover=OPERATION_EFFECTS[operation] in {"execute", "read_effect"},
             ),
         )
@@ -484,9 +488,9 @@ class MCPAdapter:
     def __init__(self, root: Path, access: AccessMode):
         """Keep one startup root for every request."""
         selected = root.resolve()
-        self.root = resolve_root(selected)
+        self.root = resolve_root(selected, require_git=False)
         if self.root != selected:
-            raise RootError("MCP startup root must be the exact workspace Git root")
+            raise RootError("MCP startup root must be the exact workspace root")
         self.access: AccessMode = access
 
     async def list_tools(self, _context: Any, _params: Any) -> types.ListToolsResult:

@@ -338,7 +338,7 @@ def test_knowledge_operations_match_python_cli_and_mcp(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Route one exact knowledge query through every public surface."""
-    monkeypatch.setattr("viper.api.resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr("viper.api.resolve_root", lambda root, **kwargs: root.resolve())
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     ontology = OntologySpec(
@@ -568,7 +568,7 @@ def test_restore_result_matches_python_api_and_cli(
         return expected
 
     monkeypatch.setattr("viper.api.restore_run_artifacts", fake_restore)
-    monkeypatch.setattr("viper.api.resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr("viper.api.resolve_root", lambda root, **kwargs: root.resolve())
     request = RestoreRequest(
         run_reference=LocalRunPath(path=Path("runs/example/resolved.yaml")),
         repository_root=tmp_path,
@@ -689,7 +689,7 @@ def test_run_many_result_matches_python_api_and_cli(
         return expected
 
     monkeypatch.setattr("viper.api.execute_many", fake_run_many)
-    monkeypatch.setattr("viper.api.resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr("viper.api.resolve_root", lambda root, **kwargs: root.resolve())
     request = RunManyRequest(
         run_specs=(run_spec,),
         root=tmp_path,
@@ -759,7 +759,7 @@ def test_catalog_result_matches_python_api_and_cli(
             calls.append(tuple(Path(str(item)) for item in runs))
             return expected
 
-    monkeypatch.setattr("viper.api.resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr("viper.api.resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr("viper.api._local_fetcher", lambda root, fetcher: object())
     monkeypatch.setattr(
         "viper.api._catalog_run_source",
@@ -800,6 +800,30 @@ def test_catalog_result_matches_python_api_and_cli(
     output = capsys.readouterr().out
     assert status_code == 0
     assert json.loads(output) == json.loads(result_json_bytes(search))
+
+
+@pytest.mark.parametrize(
+    "operation",
+    ("search_runs", "search_artifacts", "search_measurements", "search_benchmarks"),
+)
+def test_configuration_only_workspace_queries_match_all_surfaces(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], operation: OperationName
+) -> None:
+    """Query the local catalog without a checkout or any cloud request."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    Catalog(tmp_path).refresh()
+    request = REQUEST_REGISTRY[operation].model_validate({"root": tmp_path})
+    direct = HANDLER_REGISTRY[operation](request)
+    expected = json.loads(result_json_bytes(direct))
+    assert main(["--json", operation.replace("_", "-"), "--root", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+    assert build_server(tmp_path, "read")
+    response = call_tool(tmp_path, "read", operation, {})
+    assert not response.is_error, response.structured_content
+    assert response.structured_content == expected
+    rejected = call_tool(tmp_path, "execute", "run", {"path": "missing.yaml"})
+    assert rejected.is_error
+    assert not (tmp_path / ".git").exists()
 
 
 @pytest.mark.parametrize("access", ("read", "execute"))
@@ -864,7 +888,7 @@ def test_run_api_uses_verified_execution_identity(
             plan.write_text("run_id: 00000000000000000000000000")
         return result
 
-    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(api, "execute_run", execute)
     request = REQUEST_REGISTRY[operation].model_validate(
         {"root": tmp_path, "run_spec": plan, "timeout_seconds": 4.0}
@@ -922,7 +946,7 @@ def test_run_api_preserves_failure_envelopes(
         """Raise the selected execution failure."""
         raise error
 
-    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(api, "execute_run", execute)
     payload = {"root": tmp_path, "run_spec": path}
     request = REQUEST_REGISTRY[operation].model_validate(payload)
@@ -980,7 +1004,7 @@ def test_api_failed_run_retains_durable_recovery_handles(
         """Retain the failed run emitted by the executor."""
         raise RunError("private error", result=result)
 
-    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(api, "execute_run", fail)
     monkeypatch.setattr(api, "execute_benchmark_run", fail)
     payload = (
@@ -1025,7 +1049,7 @@ def test_python_entrypoint_parses_checked_stage_bytes(
             ),
         )
     )
-    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(RunPlan, "model_validate", lambda value: frozen)
     read = Path.read_bytes
 
@@ -1103,7 +1127,7 @@ def test_each_knowledge_query_routes_through_all_surfaces(
         calls.append(value.model_dump(mode="json"))
         return page
 
-    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(
         api,
         "catalog",
@@ -1365,7 +1389,7 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
         calls.append(kwargs)
         return publication
 
-    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(
         api, "open_knowledge", lambda **kwargs: SimpleNamespace(**{method: publish})
     )
@@ -1630,7 +1654,7 @@ def test_application_error_mapping_preserves_each_handler(
         """Raise the selected collaborator error without performing work."""
         raise error
 
-    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(api, "_local_fetcher", lambda *args: None)
     monkeypatch.setattr(api, target, fail)
     with pytest.raises(ViperError) as raised:
@@ -1683,7 +1707,7 @@ def test_catalog_backend_failures_remain_distinct(
     def fail(query: Any) -> Any:
         raise error
 
-    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(
         api,
         "catalog",

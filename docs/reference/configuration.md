@@ -141,8 +141,9 @@ Viper keeps immutable inventories and shared payload storage beneath `.viper/sto
 Completed native outputs can remain at their original managed paths while uploading.
 `offload` controls automatic local retention; it is independent of the publication
 destination. Exact artifact overrides follow the current default or select keep/offload.
-The destination is recorded for each run and remains fixed during retries. A completed
-publication receipt supplies verified cloud locations and preserves original references. The supported destination types and configuration parser are in
+The destination is recorded for each run and remains fixed during retries.
+Completed publication registers verified cloud locations in the discovery index
+and preserves original references. The supported destination types and configuration parser are in
 [`viper.storage`](../../src/viper/storage.py).
 
 ## Inspect a schema
