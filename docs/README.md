@@ -50,6 +50,8 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
+[0.5.0](releases/0.5.0.md) adds cross-workspace discovery, independent stage execution, and simpler storage calls.
+
 [0.5.0b5 beta](releases/0.5.0b5.md) runs the complete numerical starter and unifies benchmark and variant specification paths.
 
 [0.5.0b4 beta](releases/0.5.0b4.md) generates module-level experiment declarations and a direct saved-run reader.
@@ -60,7 +62,7 @@ public interfaces and distinguishes contributor instructions.
 
 [0.5.0b1 beta](releases/0.5.0b1.md) adds a runnable starter workspace, managed artifact selection, and canonical data roles.
 
-[0.4.0](releases/0.4.0.md) is the published protocol-consolidation release.
+[0.4.0](releases/0.4.0.md) consolidates the scientific execution protocol.
 
 [0.3.0](releases/0.3.0.md) adds background publication of original outputs, shared
 local resolution and optional automatic offload with per-artifact preferences.

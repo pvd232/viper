@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0 — 2026-11-30
+
 - Discover the storage workspace from its marker or active workflow. Use
   `workflow()`, `ArtifactStore()`, and `publish_resolved_files(files)` with
   the configured destination. Select overrides when opening a workflow.
@@ -15,6 +17,15 @@
 - Infer the workspace from saved execution paths. Use path-first Python
   execution, retry and batch calls, the `viper stage` command, and the
   corresponding typed stage operation.
+
+- Resolve original immutable artifacts from verified cloud inventories and
+  copies in a fresh workspace. Keep catalog synchronization separate from
+  local queries. Require sealed membership before accepting file bytes.
+- Use Git at the frozen commit as the authority for executable source.
+- Generate a runnable starter with a held-out benchmark, declarative
+  experiments, and direct saved-run artifact access. Use the canonical
+  train, validation, test, and benchmark roles.
+- See the [release and compatibility notes](docs/releases/0.5.0.md).
 
 ## 0.5.0b5 — beta
 

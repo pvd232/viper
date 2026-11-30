@@ -25,14 +25,16 @@ verified run evidence
 
 ## Install VIPER
 
-The published release is [0.4.0](https://pypi.org/project/viper-provenance/0.4.0/).
-This checkout includes the [0.5.0b5 beta](docs/releases/0.5.0b5.md).
-Use the beta wheel or editable checkout for the examples in these guides.
-For the stable package and its matching documentation, use the
-[v0.4.0 tag](https://github.com/pvd232/viper/tree/v0.4.0):
+Install VIPER [0.5.0](docs/releases/0.5.0.md) in your project environment:
 
 ```bash
-python -m pip install 'viper-provenance==0.4.0'
+python -m pip install 'viper-provenance==0.5.0'
+```
+
+With uv, add it to your project:
+
+```bash
+uv add 'viper-provenance==0.5.0'
 ```
 
 ## Run the CPU quickstart
@@ -41,7 +43,7 @@ VIPER requires Python 3.11 or newer. Clone the repository, create an isolated
 environment, and run the CPU example:
 
 ```bash
-git clone --branch refactor/protocol-consolidation https://github.com/pvd232/viper.git
+git clone --branch v0.5.0 https://github.com/pvd232/viper.git
 cd viper
 python -m venv .venv
 source .venv/bin/activate
@@ -283,14 +285,13 @@ for later access.
 
 ## Start your own workspace
 
-Create a dedicated environment outside VIPER's Git repository. Install the
-[beta distribution](docs/releases/0.5.0b5.md), then generate a workspace in
-that environment:
+Create a dedicated environment outside VIPER's Git repository. Install
+[VIPER 0.5.0](docs/releases/0.5.0.md), then generate a workspace:
 
 ```bash
-python -m venv viper-beta-env
-source viper-beta-env/bin/activate
-python -m pip install https://github.com/pvd232/viper/releases/download/preview-0.5.0b5/viper_provenance-0.5.0b5-py3-none-any.whl
+python -m venv viper-env
+source viper-env/bin/activate
+python -m pip install 'viper-provenance==0.5.0'
 mkdir my-workspace
 cd my-workspace
 viper init
