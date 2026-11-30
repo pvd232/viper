@@ -56,6 +56,7 @@ from viper.benchmark import (
 )
 from viper.evidence import (
     VerificationError,
+    VerificationPolicy,
     VerifiedRunResult,
     build_stage_reuse_key,
     verified_input_identity,
@@ -319,6 +320,13 @@ class DocumentStore:
     def fetch(self, location: StorageModel) -> bytes:
         """Retrieve exact bytes from one immutable location."""
         return self.documents[self.key(location)]
+
+    def read_executable_source(
+        self, location: GitFileRef, policy: VerificationPolicy
+    ) -> bytes:
+        """Model a trusted Git reader for synthetic fixture source files."""
+        assert policy.permits_source(location.repository)
+        return self.fetch(location)
 
     def list_snapshot_files(
         self,

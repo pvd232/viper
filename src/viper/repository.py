@@ -17,7 +17,7 @@ from pydantic import Field, ValidationError
 import viper._subprocess as subprocess
 
 from ._schema import ProtocolModel, RelPath
-from .references import GitSource
+from .references import GitFileRef, GitSource
 
 PACKAGE_PATTERN = re.compile(r"[a-z][a-z0-9_]*\Z")
 ROOT_FILES: dict[str, str] = {
@@ -119,6 +119,52 @@ def read_source(root: Path | None = None, *, remote: str = "origin") -> GitSourc
             "cannot read the committed source and selected Git remote"
         ) from exc
     return GitSource.model_validate({"repository": repository, "commit": commit})
+
+
+def require_source_history(root: Path, source: GitSource) -> None:
+    """Require a pinned commit in HEAD ancestry or the origin-tracking history."""
+    origin = read_source(root)
+    if origin.repository != source.repository:
+        raise RootError("Git origin differs from source repository")
+    if origin.commit == source.commit:
+        return
+    command = ("git", "-C", str(root))
+    ancestor = subprocess.run(
+        (*command, "merge-base", "--is-ancestor", source.commit, "HEAD"),
+        check=False,
+        capture_output=True,
+    )
+    if ancestor.returncode == 0:
+        return
+    tracking = subprocess.run(
+        (
+            *command,
+            "for-each-ref",
+            "--contains",
+            source.commit,
+            "--format=%(refname)",
+            "refs/remotes/origin/",
+        ),
+        check=False,
+        capture_output=True,
+    )
+    if tracking.returncode != 0 or not tracking.stdout.strip():
+        raise RootError("commit is outside the checkout's source history")
+
+
+def read_local_git_source(root: Path, location: GitFileRef) -> bytes:
+    """Read a pinned file from the approved checkout's Git history."""
+    require_source_history(
+        root, GitSource(repository=location.repository, commit=location.commit)
+    )
+    try:
+        return subprocess.run(
+            ("git", "-C", str(root), "show", f"{location.commit}:{location.path}"),
+            check=True,
+            capture_output=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise RootError("local Git source file is unavailable") from error
 
 
 def resolve_path(

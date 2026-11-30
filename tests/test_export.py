@@ -51,6 +51,12 @@ def test_export_traversal_reads_benchmark_pointers_before_root_attempt() -> None
             self.paths.append(str(location.path))
             return store.fetch(location)
 
+        def read_executable_source(
+            self, location: GitFileRef, policy: VerificationPolicy
+        ) -> bytes:
+            """Read source through the fixture's simulated Git authority."""
+            return store.read_executable_source(location, policy)
+
         def read_plan_source(self, location: GitFileRef) -> bytes:
             return self(location)
 

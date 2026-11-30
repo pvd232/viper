@@ -19,6 +19,7 @@ from pydantic import HttpUrl, TypeAdapter
 
 from tests.fixtures import (
     DEFAULT_ARTIFACT_LOADER_SOURCE,
+    SyntheticSourceReader,
     artifact_loader_ref,
     config_type_ref,
     config_type_source,
@@ -678,10 +679,27 @@ class FileVerificationTests(unittest.TestCase):
             verified,
             policy=POLICY,
             materialization_path=consumer_path,
-            fetcher=lambda _: loader_raw,
+            fetcher=SyntheticSourceReader(lambda _: loader_raw),
         )
 
         self.assertEqual(validation.guarantee, "artifact.loadability")
+
+        with (
+            unittest.mock.patch(
+                "viper._verification.storage.fetch_git_file_bytes",
+                side_effect=VerificationError("Git unavailable"),
+            ),
+            self.assertRaisesRegex(VerificationError, "Git unavailable"),
+        ):
+            load_verified_artifact(
+                run,
+                declaration,
+                TrainKeys.MODEL,
+                verified,
+                policy=POLICY,
+                materialization_path=consumer_path,
+                fetcher=lambda _: loader_raw,
+            )
 
     def test_artifact_loader_requires_explicit_source_trust(self) -> None:
         """Reject loader execution when the source repository is not trusted."""
@@ -747,7 +765,7 @@ class FileVerificationTests(unittest.TestCase):
                 TrainKeys.MODEL,
                 verified,
                 policy=POLICY,
-                fetcher=lambda _: bytes(tampered),
+                fetcher=SyntheticSourceReader(lambda _: bytes(tampered)),
             )
 
     def test_artifact_loader_failure_rejects_loadability(self) -> None:
@@ -785,7 +803,7 @@ class FileVerificationTests(unittest.TestCase):
                 TrainKeys.MODEL,
                 verified,
                 policy=POLICY,
-                fetcher=lambda _: loader_raw,
+                fetcher=SyntheticSourceReader(lambda _: loader_raw),
             )
 
     def test_resume_state_requires_the_reserved_value_schema(self) -> None:
@@ -826,7 +844,7 @@ class FileVerificationTests(unittest.TestCase):
                 TrainKeys.RESUME_STATE,
                 verified,
                 policy=POLICY,
-                fetcher=lambda _: loader_raw,
+                fetcher=SyntheticSourceReader(lambda _: loader_raw),
             )
 
     def test_resume_state_loader_accepts_numpy_sampling_counters(self) -> None:
@@ -870,7 +888,7 @@ class FileVerificationTests(unittest.TestCase):
             TrainKeys.RESUME_STATE,
             verified,
             policy=POLICY,
-            fetcher=lambda _: loader_raw,
+            fetcher=SyntheticSourceReader(lambda _: loader_raw),
         )
         self.assertEqual(validation.guarantee, "artifact.semantic.resume_state")
 
@@ -919,7 +937,7 @@ class FileVerificationTests(unittest.TestCase):
                 TrainKeys.RESUME_STATE,
                 verified,
                 policy=POLICY,
-                fetcher=lambda _: loader_raw,
+                fetcher=SyntheticSourceReader(lambda _: loader_raw),
             )
 
     def test_resume_state_must_match_run_randomness_controls(self) -> None:
@@ -1029,7 +1047,7 @@ class FileVerificationTests(unittest.TestCase):
                         TrainKeys.RESUME_STATE,
                         verified,
                         policy=POLICY,
-                        fetcher=lambda _: loader_raw,
+                        fetcher=SyntheticSourceReader(lambda _: loader_raw),
                     )
 
     def test_git_retrieval_supports_sha256_repositories(self) -> None:

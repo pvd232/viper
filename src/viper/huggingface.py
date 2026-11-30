@@ -381,7 +381,13 @@ class HuggingFaceProvider(ViperCloudProvider):
                 cache_dir=self.cache_dir,
             )
             return Path(downloaded)
-        except (OSError, ValueError) as error:
+        except (
+            OSError,
+            ValueError,
+            HfHubHTTPError,
+            httpx.HTTPError,
+            hub_http_module().HTTPError,
+        ) as error:
             raise ViperCloudError(
                 "Hugging Face could not retrieve the referenced file"
             ) from error
@@ -477,6 +483,13 @@ class HuggingFaceProvider(ViperCloudProvider):
             if temporary.stat().st_size != identity.bytes or digest != identity.sha256:
                 raise ViperCloudError("Hugging Face file identity changed")
             os.replace(temporary, target)
+        except (
+            HfHubHTTPError,
+            httpx.HTTPError,
+            hub_http_module().HTTPError,
+            requests.RequestException,
+        ) as error:
+            raise ViperCloudError("Hugging Face restore failed") from error
         finally:
             temporary.unlink(missing_ok=True)
         return target

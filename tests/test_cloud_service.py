@@ -27,15 +27,17 @@ from viper._cloud import (
     GcsRepository,
     HuggingFaceRepository,
     RevisionManifest,
+    SnapshotCopy,
     ViperCloudDestination,
     ViperCloudError,
     canonical_json_bytes,
     manifest_revision,
     source_file,
 )
+from viper._discovery import register_copy
 from viper._source import RunFetcher
 from viper.authoring import freeze_run_plan
-from viper.cloud import ViperCloud
+from viper.cloud import PublicationTarget, ViperCloud
 from viper.execution._promotion_journal import PublicationJournal
 from viper.execution._promotion_transfer import (
     TransferSpace,
@@ -576,9 +578,11 @@ def test_native_hub_transport(
                 == b"weights"
             )
         else:
-            with pytest.raises(HfHubHTTPError) as failure:
+            with pytest.raises(ViperCloudError) as failure:
                 provider.fetch_to_path(location, identity, target)
-            assert failure.value.response.status_code == status
+            cause = failure.value.__cause__
+            assert isinstance(cause, HfHubHTTPError)
+            assert cause.response.status_code == status
             assert not target.exists()
             assert not list(tmp_path.glob(".restored.*"))
 
@@ -1009,6 +1013,56 @@ def test_hub_discovery_recovers_concurrent_append(
     )
     with pytest.raises(HfHubHTTPError):
         a.read_discovery(destination, first)
+
+
+def test_hub_connection_failure_uses_sealed_alternate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recover an exact reference after a native HTTPX connection error."""
+    api = MemoryHub(tmp_path / "cache")
+    provider = HuggingFaceProvider(
+        tmp_path, "owner/copies", "dataset", api=cast(Any, api)
+    )
+    monkeypatch.setattr(provider, "_download", api.download)
+    repository = HuggingFaceRepository(repository="owner/copies", repo_type="dataset")
+    cloud = ViperCloud(tmp_path, repository, provider=provider)
+    primary = ViperCloudDestination(owner="owner", workspace="primary")
+    backup = ViperCloudDestination(owner="owner", workspace="backup")
+    original, members = cloud.publish(primary, {"weights.bin": b"weights"})
+    copied, _ = cloud.publish(backup, {"weights.bin": b"weights"})
+    assert isinstance(original, HuggingFaceStageResultSnapshotRef)
+    assert isinstance(copied, HuggingFaceStageResultSnapshotRef)
+    copy = SnapshotCopy(
+        source=original,
+        source_files=members,
+        expected=RevisionManifest(
+            owner=backup.owner,
+            workspace=backup.workspace,
+            revision=manifest_revision(members),
+            files=members,
+        ),
+        dependencies_sha256="0" * 64,
+        previous_head=None,
+        published=copied,
+    )
+    register_copy(cloud, primary, copy)
+    target = PublicationTarget(repository=repository, destination=primary)
+    monkeypatch.setattr(ViperCloud, "for_target", classmethod(lambda *args: cloud))
+    provider.stream_files = True
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Fail only the original payload transfer."""
+        requests.append(request.url.path)
+        if f"/resolve/{original.commit}/files/weights.bin" in request.url.path:
+            raise httpx.ConnectError("primary unavailable", request=request)
+        return api.response(request)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
+        store = ArtifactStore(tmp_path, targets=(target,))
+        assert store.read(resolve_snapshot_file_ref(original, members[0])) == b"weights"
+    assert len(requests) == 2
 
 
 def test_hub_fetch_rejects_file_inherited_from_another_revision(

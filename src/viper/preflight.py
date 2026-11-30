@@ -42,7 +42,7 @@ from .references import (
     ResolvedArtifactPointerRef,
     RunPlanRef,
 )
-from .repository import read_source
+from .repository import read_source, require_source_history
 from .runs import RunPlan
 from .runtime import (
     GCEEnvSpec,
@@ -189,6 +189,7 @@ def preflight_plan(
     plan_is_frozen = False
     if origin is not None and fetch is not None and source_repository_matches:
         try:
+            require_source_history(root, run.source)
             plan = checked_plan_reference(
                 root, run_spec_path, run, run_raw, origin, plan=plan, fetcher=fetch
             )
@@ -200,7 +201,8 @@ def preflight_plan(
             "plan.git_identity",
             run_spec_path.as_posix(),
             plan_is_frozen,
-            "run specification bytes differ from the immutable plan",
+            "run specification bytes differ from the immutable plan or its commit "
+            "is outside the checkout's source history",
         )
     )
     checks.append(

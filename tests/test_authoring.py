@@ -73,7 +73,13 @@ from viper.metrics import (
 )
 from viper.outputs import EvalOutputs, OutputDraft, StageOutputs, output
 from viper.preflight import preflight_plan
-from viper.references import CallableRef, GitSource, LocalFileRef, RunResultRef
+from viper.references import (
+    CallableRef,
+    GitSource,
+    LocalFileRef,
+    RunPlanRef,
+    RunResultRef,
+)
 from viper.resume import DataLoaderConfiguration
 from viper.roles import DataRole
 from viper.runs import RunPlan
@@ -1004,6 +1010,44 @@ def test_freeze_publishes_one_immutable_plan(tmp_path: Path) -> None:
 
     assert run_raw == (tmp_path / frozen.reference.stored_at.path).read_bytes()
     assert frozen.reference.sha256 == hashlib.sha256(run_raw).hexdigest()
+
+
+def test_freeze_rejects_commit_outside_checkout_history(tmp_path: Path) -> None:
+    """A Git object alone is not authority for freezing an executable plan."""
+    _, draft = _compiled_plan(tmp_path)
+    pinned = draft.source.commit
+    tree = _git(tmp_path, "write-tree")
+    unrelated = _git(tmp_path, "commit-tree", tree, "-m", "unrelated")
+    bad = draft.model_copy(
+        update={"source": draft.source.model_copy(update={"commit": unrelated})}
+    )
+    with pytest.raises(ValueError, match="outside the checkout's source history"):
+        freeze_run_plan(tmp_path, bad)
+    _git(tmp_path, "commit", "--allow-empty", "-m", "next")
+    assert _git(tmp_path, "rev-parse", "HEAD") != pinned
+    frozen = freeze_run_plan(tmp_path, draft)
+    assert frozen.run.source.commit == pinned
+
+    # Independently exercise admission of a correctly content-addressed bad plan.
+    run_path = tmp_path / frozen.reference.stored_at.path
+    invalid = frozen.run.model_copy(update={"source": bad.source})
+    payload = serialize_document(invalid)
+    run_path.write_bytes(payload)
+    (reference,) = ArtifactStore(tmp_path).resolved_files(
+        {run_path.relative_to(tmp_path).as_posix(): payload}
+    )
+    report = preflight_plan(
+        tmp_path, run_path, plan=RunPlanRef.model_validate(reference.model_dump())
+    )
+    assert not report.ready
+    assert any(
+        check.code == "plan.git_identity" and check.status == "failure"
+        for check in report.checks
+    )
+    assert not any(
+        check.code == "stage.callable" and check.status == "pass"
+        for check in report.checks
+    )
 
 
 def test_preflight_reads_the_published_plan(

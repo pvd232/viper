@@ -93,7 +93,10 @@ def register_copy(
 
 
 def git_proof_backing(
-    registry: StorageRegistry, proof: GitFileProof
+    registry: StorageRegistry,
+    proof: GitFileProof,
+    *,
+    preferred: Iterable[SnapshotCopy] = (),
 ) -> ResolvedFileRef | None:
     """Find a verified proof and its source file in the same cloud snapshot."""
     metadata = SnapshotFileRef(
@@ -101,15 +104,17 @@ def git_proof_backing(
         **FileIdentity.from_bytes(canonical_json_bytes(proof)).model_dump(),
     )
     reference = proof.reference
-    for copy in registry.backings(
-        snapshot_for(reference.stored_at), identity=reference
+    for copies in (
+        preferred,
+        registry.backings(snapshot_for(reference.stored_at), identity=reference),
     ):
-        if (
-            copy.published is not None
-            and reference.snapshot_member() in copy.source_files
-            and metadata in copy.source_files
-        ):
-            return resolve_snapshot_file_ref(copy.published, metadata)
+        for copy in copies:
+            if (
+                copy.published is not None
+                and reference.snapshot_member() in copy.source_files
+                and metadata in copy.source_files
+            ):
+                return resolve_snapshot_file_ref(copy.published, metadata)
     sources = {
         snapshot_for(reference.stored_at)
         for reference in registry.file_backings(proof.reference)
@@ -175,7 +180,7 @@ def register_discovery(
         if isinstance(reference.stored_at, GitFileRef):
             proof = registry.git_file_proof(reference.stored_at)
             if proof is not None and proof.reference.snapshot_member() == member:
-                locator = git_proof_backing(registry, proof)
+                locator = git_proof_backing(registry, proof, preferred=registered)
                 if locator is not None:
                     if not any(
                         copy.published == snapshot_for(locator.stored_at)

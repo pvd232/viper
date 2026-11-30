@@ -54,6 +54,7 @@ from ..references import (
     resolve_snapshot_file_ref,
     snapshot_for,
 )
+from ..repository import read_local_git_source
 from ..roles import DataRole
 from ..runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes
@@ -568,11 +569,13 @@ def load_verified_artifact(
         path=loader_reference.path,
     )
     owner = getattr(retrieve, "__self__", retrieve)
-    loader_raw = (
-        owner.read_executable_source(loader_location, policy)
-        if isinstance(owner, _ExecutableSourceReader)
-        else retrieve(loader_location)
-    )
+    if isinstance(owner, _ExecutableSourceReader):
+        loader_raw = owner.read_executable_source(loader_location, policy)
+    else:
+        try:
+            loader_raw = read_local_git_source(Path.cwd(), loader_location)
+        except (OSError, ValueError):
+            loader_raw = fetch_git_file_bytes(loader_location)
     try:
         verify_artifact_loader_bytes(loader_reference, loader_raw)
     except ArtifactLoaderError as exc:

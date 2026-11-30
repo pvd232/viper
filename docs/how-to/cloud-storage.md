@@ -311,7 +311,9 @@ workspace, snapshot, and file identity. When several original references share
 a result path, select the exact reference.
 Git owns executable source. The run plan pins a repository and commit when it
 is frozen. VIPER reads executable source from that commit in the approved local
-Git history or retrieves it from the approved Git remote. Cloud membership proofs
+Git history or retrieves it from the approved Git remote. Freezing and local
+admission reject commits outside HEAD ancestry and origin-tracking history.
+Cloud membership proofs
 establish file identity for evidence recovery; they cannot authorize execution.
 Artifact retrieval and local catalog queries require no checkout. Full verification
 that executes loaders requires Git access to their pinned commit.

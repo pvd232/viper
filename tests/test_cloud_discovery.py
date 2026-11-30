@@ -321,6 +321,102 @@ def test_git_index_selects_exact_envelope_among_equal_bytes(
     assert locator.stored_at.path == proof_member_path(location)
 
 
+@pytest.mark.parametrize("outage", ["manifest", "payload"])
+def test_git_discovery_prefers_complete_backup_and_skips_stale_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outage: str
+) -> None:
+    """Restore an exact Git proof even when the first indexed replica fails."""
+    root, provider, target, _ = _published(tmp_path, monkeypatch)
+    store = ArtifactStore(root, targets=(target,))
+    origin = tmp_path / "origin"
+    raw = b"source code"
+    location = GitFileRef(
+        repository="https://example.com/source.git",
+        commit=_git_origin(origin, {"loader.py": raw}),
+        path="loader.py",
+    )
+    reference = ResolvedGitFileRef(
+        stored_at=location, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
+    )
+    proof = capture_git_file_proof(
+        reference, lambda kind, oid: run_git(origin, "cat-file", kind, oid)
+    )
+    store.registry.register_git_file(proof, raw)
+    cloud = ViperCloud(root, target.repository, provider=provider)
+    files = {"loader.py": raw, proof_member_path(location): canonical_json_bytes(proof)}
+    source = store.snapshot(files)
+    copies = []
+    for workspace in ("primary", "backup"):
+        destination = ViperCloudDestination(owner="owner", workspace=workspace)
+        published, members = cloud.publish(destination, files)
+        assert isinstance(published, GcsStageResultSnapshotRef)
+        copy = SnapshotCopy(
+            source=source,
+            source_files=members,
+            expected=RevisionManifest(
+                owner=published.owner,
+                workspace=published.workspace,
+                revision=published.revision,
+                files=members,
+            ),
+            dependencies_sha256="0" * 64,
+            previous_head=None,
+            published=published,
+        )
+        cloud.verify_copy(copy)
+        copies.append(copy)
+    metadata = next(
+        member for member in members if member.path == proof_member_path(location)
+    )
+
+    def locator_key(copy: SnapshotCopy) -> str:
+        """Order the locators as the discovery provider does."""
+        assert copy.published is not None
+        return document_digest(resolve_snapshot_file_ref(copy.published, metadata))
+
+    copies.sort(key=locator_key)
+    stale, healthy = copies
+    for index, copy in enumerate(copies):
+        store.registry.persist_backing(copy, f".viper/store/proofs/{index}.json")
+    receiving = target.destination
+    register_copy(cloud, receiving, healthy)
+    register_discovery(
+        cloud,
+        receiving,
+        store.registry,
+        (reference,),
+        (healthy,),
+        (),
+        copies_registered=True,
+    )
+    prefix = f"git/{document_digest(location)}"
+    assert len(list(provider.iter_discovery(receiving, prefix))) == 1
+    # An old immutable locator may still be present after earlier publication.
+    register_copy(cloud, receiving, stale)
+    assert len(list(provider.iter_discovery(receiving, prefix))) == 2
+    list_files = provider.list_files
+    transfer = provider.fetch_to_path
+
+    def failing_list(snapshot):
+        """Simulate the original revision becoming unavailable."""
+        if outage == "manifest" and snapshot == stale.published:
+            raise ViperCloudError("stale envelope unavailable")
+        return list_files(snapshot)
+
+    def failing_transfer(location, identity, destination):
+        """Simulate disappearance of the first replica's payload."""
+        if outage == "payload" and snapshot_for(location) == stale.published:
+            raise ViperCloudError("stale envelope unavailable")
+        return transfer(location, identity, destination)
+
+    monkeypatch.setattr(provider, "list_files", failing_list)
+    monkeypatch.setattr(provider, "fetch_to_path", failing_transfer)
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    assert ArtifactStore(fresh, targets=(target,)).discover_git(location) == proof
+    assert ArtifactStore(fresh, targets=(target,)).read(reference) == raw
+
+
 def test_discovery_rejects_wrong_original_member(tmp_path, monkeypatch):
     """Equal bytes cannot establish membership at an invented original path."""
     root, provider, target, copy = _published(tmp_path, monkeypatch)

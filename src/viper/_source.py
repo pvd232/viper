@@ -39,7 +39,7 @@ from .references import (
     StorageModel,
     snapshot_for,
 )
-from .repository import read_source
+from .repository import read_local_git_source, read_source
 from .serialization import document_digest
 from .storage import (
     ArtifactStore,
@@ -60,26 +60,6 @@ def run_git(repository_root: Path, *arguments: str) -> bytes:
         ).stdout
     except (FileNotFoundError, subprocess.CalledProcessError) as exc:
         raise VerificationError("local Git evidence could not be read") from exc
-
-
-def read_local_git_source(root: Path, location: GitFileRef) -> bytes:
-    """Read a pinned source file from the approved checkout's Git history."""
-    source = read_source(root)
-    if source.repository != location.repository:
-        raise VerificationError("Git checkout belongs to another repository")
-    try:
-        run_git(root, "merge-base", "--is-ancestor", location.commit, "HEAD")
-    except VerificationError:
-        if not run_git(
-            root,
-            "for-each-ref",
-            "--contains",
-            location.commit,
-            "--format=%(refname)",
-            "refs/remotes/origin/",
-        ).strip():
-            raise VerificationError("commit is outside the checkout's source history")
-    return run_git(root, "show", f"{location.commit}:{location.path}")
 
 
 class RunFetcher:
@@ -323,8 +303,11 @@ class RunFetcher:
         try:
             _, raw = self._local_git_file(location)
         except VerificationError:
-            if self.store.discover_git(location) is not None:
-                return self.store.read_resolved(reference)
+            try:
+                if self.store.discover_git(location) is not None:
+                    return self.store.read_resolved(reference)
+            except (OSError, ViperCloudError):
+                pass
             _, raw = self._actual_git_file(location)
         verify_git_file_proof(proof, raw)
         return raw, self.store.cache_verified_bytes(reference, raw)
@@ -344,7 +327,10 @@ class RunFetcher:
                 try:
                     fetched = self._local_git_file(location)
                 except VerificationError:
-                    proof = self.store.discover_git(location)
+                    try:
+                        proof = self.store.discover_git(location)
+                    except (OSError, ViperCloudError):
+                        proof = None
                     if proof is None:
                         fetched = self._actual_git_file(location)
             if fetched is not None:

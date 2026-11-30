@@ -113,7 +113,7 @@ from .references import (
     RunResultRef,
     output_pointer_path,
 )
-from .repository import read_source, resolve_path, resolve_root
+from .repository import require_source_history, resolve_path, resolve_root
 from .reuse import StageReuseMode
 from .roles import DataRole
 from .runs import (
@@ -1434,8 +1434,7 @@ def _compile_plan(
 ) -> _CompiledPlan:
     """Compile one immutable draft into a complete in-memory protocol graph."""
     repository_root = resolve_root(root)
-    if read_source(repository_root).repository != draft.source.repository:
-        raise ValueError("Git origin differs from draft source repository")
+    require_source_history(repository_root, draft.source)
     experiment_draft = draft.experiment
     variant_draft = experiment_draft.variants[draft.variant]
     replicate_draft = experiment_draft.replicates[draft.replicate]

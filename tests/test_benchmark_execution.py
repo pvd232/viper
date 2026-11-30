@@ -295,6 +295,9 @@ def test_benchmark_reuses_verified_execution(
         fetch, "list_snapshot_files", store.list_snapshot_files, raising=False
     )
     monkeypatch.setattr(
+        fetch, "read_executable_source", store.read_executable_source, raising=False
+    )
+    monkeypatch.setattr(
         fetch,
         "read",
         lambda reference: verify_resolved_file_bytes(

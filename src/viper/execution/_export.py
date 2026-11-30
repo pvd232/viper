@@ -16,7 +16,7 @@ import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from .._schema import SHA256, RelPath
-from .._source import RunFetcher, read_local_git_source
+from .._source import RunFetcher
 from .._verification.storage import fetch_git_file_bytes
 from .._verified_cache import verify_resolved_file_bytes
 from ..config import Config, ConfigTypeRef
@@ -34,6 +34,7 @@ from ..references import (
     StorageRef,
     snapshot_location,
 )
+from ..repository import read_local_git_source
 from ..runs import RunPlan, RunResult
 from ..serialization import parse_yaml_bytes
 from ..storage import ArtifactStore

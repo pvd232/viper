@@ -374,6 +374,7 @@ class ArtifactStore:
     def discover_git(self, location: GitFileRef) -> GitFileProof | None:
         """Find a Git proof and verify the source file against it."""
         directory = f"git/{document_digest(location)}"
+        failure: Exception | None = None
         for locator in read_records(
             self.discovery_clients(), directory, ResolvedFileRef
         ):
@@ -382,24 +383,32 @@ class ArtifactStore:
                 address, (GcsFileRef, HuggingFaceFileRef)
             ) or address.path != proof_member_path(location):
                 raise VerificationError("discovered Git proof has another address")
-            cloud = self._cloud(address)
             snapshot = snapshot_for(address)
-            members = cloud.list_files(snapshot)
-            if locator.snapshot_member() not in members:
-                raise VerificationError("Git proof is outside sealed destination")
-            proof = GitFileProof.model_validate_json(self.read(locator, cloud=cloud))
-            if proof.reference.stored_at != location:
-                raise VerificationError(
-                    "discovered Git proof identifies another source"
+            try:
+                cloud = self._cloud(address)
+                members = cloud.list_files(snapshot)
+                if locator.snapshot_member() not in members:
+                    raise VerificationError("Git proof is outside sealed destination")
+                proof = GitFileProof.model_validate_json(
+                    self.read(locator, cloud=cloud)
                 )
-            member = proof.reference.snapshot_member()
-            if member not in members:
-                raise VerificationError("Git source is outside its proof snapshot")
-            remote = resolve_snapshot_file_ref(snapshot, member)
-            raw = self.read(remote, cloud=cloud)
+                if proof.reference.stored_at != location:
+                    raise VerificationError(
+                        "discovered Git proof identifies another source"
+                    )
+                member = proof.reference.snapshot_member()
+                if member not in members:
+                    raise VerificationError("Git source is outside its proof snapshot")
+                remote = resolve_snapshot_file_ref(snapshot, member)
+                raw = self.read(remote, cloud=cloud)
+            except (OSError, ViperCloudError) as error:
+                failure = error
+                continue
             self.registry.register_git_file(proof, raw)
             self.cache_verified_bytes(proof.reference, raw)
             return proof
+        if failure is not None:
+            raise failure
         return None
 
     def publish(self, files: Mapping[RelPath, bytes]) -> str:

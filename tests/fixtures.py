@@ -1,6 +1,7 @@
 """Shared protocol objects used by independent test modules."""
 
 import hashlib
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler
 from io import BytesIO
 from pathlib import Path
@@ -37,7 +38,7 @@ from viper.randomness import (
     PCG64InternalState,
     PythonRNGState,
 )
-from viper.references import CallableRef
+from viper.references import CallableRef, GitFileRef, StorageModel
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -55,6 +56,25 @@ from viper.serialization import document_digest
 from viper.stages import StageImplementationRef
 
 DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()\n"
+
+
+class SyntheticSourceReader:
+    """Supply test bytes in place of a real authenticated Git reader."""
+
+    def __init__(self, read: Callable[[StorageModel], bytes]) -> None:
+        """Bind the synthetic source fixture."""
+        self.read_source = read
+
+    def __call__(self, location: StorageModel) -> bytes:
+        """Read fixture evidence."""
+        return self.read_source(location)
+
+    def read_executable_source(
+        self, location: GitFileRef, policy: VerificationPolicy
+    ) -> bytes:
+        """Read from the simulated approved Git source."""
+        assert policy.permits_source(location.repository)
+        return self.read_source(location)
 
 
 def hub_http_error(
