@@ -1,6 +1,5 @@
 """Tests for VIPER's typed Python API."""
 
-import hashlib
 import json
 import sqlite3
 from contextlib import closing
@@ -106,7 +105,6 @@ from viper.restoration import (
     RestoreResult,
 )
 from viper.roles import DataRole
-from viper.runs import RunPlan, RunStageRef
 
 
 def test_mcp_tool_schemas_match_typed_operations() -> None:
@@ -1249,44 +1247,6 @@ def test_api_failed_run_retains_durable_recovery_handles(
     observed = dispatch("status", {"path": failed.details["journal"]})
     assert isinstance(observed, api.StatusSuccess)
     assert observed.state == "allocated"
-
-
-def test_python_entrypoint_parses_checked_stage_bytes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Reject a verified download application even if its local file disappears."""
-    plan = tmp_path / "spec.yaml"
-    plan.write_text("{}")
-    stage = tmp_path / "stage.yaml"
-    raw = (Path(__file__).parent / "data/download_stage.yaml").read_bytes()
-    stage.write_bytes(raw)
-    frozen = RunPlan.model_construct(
-        stages=(
-            RunStageRef(
-                stage_id="download",
-                spec=stage.name,
-                sha256=hashlib.sha256(raw).hexdigest(),
-                bytes=len(raw),
-            ),
-        )
-    )
-    monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
-    monkeypatch.setattr(RunPlan, "model_validate", lambda value: frozen)
-    read = Path.read_bytes
-
-    def remove_after_read(path: Path) -> bytes:
-        """Delete the selected stage immediately after the first successful read."""
-        value = read(path)
-        if path == stage:
-            path.unlink()
-        return value
-
-    monkeypatch.setattr(Path, "read_bytes", remove_after_read)
-    with pytest.raises(api.PythonRunError, match="selected stage is not parameterized"):
-        api.run(
-            lambda context: None,
-            argv=["--run", str(plan), "--stage", "download", "--root", str(tmp_path)],
-        )
 
 
 @pytest.mark.parametrize(

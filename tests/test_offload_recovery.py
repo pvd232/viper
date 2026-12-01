@@ -54,7 +54,6 @@ from viper.retention import set_artifact_retention
 from viper.storage import (
     ArtifactStore,
     LocalStorageDestination,
-    SnapshotPublisher,
     StorageConfigurationError,
     import_publication_copies,
     publication_status,
@@ -473,12 +472,9 @@ def test_only_raw_publications_get_standalone_retention_entries(tmp_path: Path) 
 
     original = tmp_path / "weights.pt"
     original.write_bytes(b"weights")
-    snapshot, _ = SnapshotPublisher(
-        ArtifactStore(tmp_path), LocalStorageDestination()
-    ).publish(
-        resolved_stage_path="stage.yaml",
-        resolved_stage=b"stage",
-        files={"model/weights.pt": original},
+    snapshot, _ = ArtifactStore(tmp_path).capture(
+        {"stage.yaml": b"stage", "model/weights.pt": original},
+        path_custody="output",
     )
     with pytest.raises(StorageRegistryError, match="not registered"):
         registry.retention(snapshot, "model/weights.pt")
@@ -686,14 +682,9 @@ def test_native_reuse_preserves_original_path_and_existing_custody(
             raise AssertionError("native reuse loaded the payload into bytes")
 
         monkeypatch.setattr("viper.storage.read_publication_source", forbidden)
-        snapshot = SnapshotPublisher(
-            ArtifactStore(tmp_path), LocalStorageDestination()
-        ).publish_reuse(
-            resolved_stage_path="reused-stage.yaml",
-            resolved_stage=b"stage",
-            source_snapshot=source,
-            files={"consumer/weights.pt": members[0]},
-            source_bytes={"consumer/weights.pt": original},
+        snapshot, _ = store.capture(
+            {"reused-stage.yaml": b"stage", "consumer/weights.pt": original},
+            path_custody="cache",
         )
         member = next(
             value

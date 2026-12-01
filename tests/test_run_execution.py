@@ -61,9 +61,8 @@ from viper._graph import PromotionInventory, RunGraphReader
 from viper._source import RunFetcher
 from viper._verification.storage import read_attempt_reference
 from viper._workers.objects import reference_object
-from viper.api import CompareRunsRequest, RunSuccess
+from viper.api import CompareRunsRequest
 from viper.api import compare_runs as compare_runs_application
-from viper.api import run as run_stage
 from viper.artifact_values import (
     ArtifactPointer,
     FileObject,
@@ -202,7 +201,6 @@ from viper.stages import (
     StageImplementationRef,
     StageInvocationReceipt,
     TrainApplication,
-    load_stage_callable,
 )
 from viper.storage import (
     ArtifactStore,
@@ -816,48 +814,6 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     )
     run_git(root, "add", "experiments/example/runs")
     run_git(root, "commit", "--quiet", "-m", "plan")
-
-    requests = []
-
-    def fake_run_request(request):
-        requests.append(request)
-        return RunSuccess(
-            run_id=RUN_ID,
-            attempt_id=1,
-            resolved_attempt=root / RUN_ROOT / "attempts/1/resolved.yaml",
-            resolved_run=root / RUN_ROOT / "resolved.yaml",
-            journal=root / ".viper" / "attempt.jsonl",
-            reference=RunResultRef.model_construct(
-                sha256="a" * 64,
-                bytes=1,
-                stored_at=LocalFileRef.model_construct(
-                    workspace=root,
-                    store=".viper/store",
-                    commit="b" * 64,
-                    path=f"{RUN_ROOT}/resolved.yaml",
-                ),
-            ),
-        )
-
-    monkeypatch.setattr("viper.api.run_request", fake_run_request)
-    train_callable = load_stage_callable(
-        root / train.implementation.path,
-        train.implementation,
-        import_root=root,
-    )
-    run_stage(
-        train_callable,
-        argv=(
-            "--run",
-            str(frozen.files[-1]),
-            "--stage",
-            "train",
-            "--root",
-            str(root),
-        ),
-    )
-    assert len(requests) == 1
-    assert requests[0].run_spec == frozen.files[-1].resolve()
 
     orphan = AttemptWorkspace.create(
         root / ".viper" / "workspaces",

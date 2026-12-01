@@ -26,7 +26,6 @@ from ._cloud import (
     ViperCloudProvider,
     canonical_json_bytes,
     discovery_root,
-    manifest_revision,
     resolve_publication_source,
 )
 from ._schema import SHA256, ProtocolModel, RelPath, validate_repo_rel_path
@@ -719,77 +718,6 @@ class GcsProvider(ViperCloudProvider):
             revision=snapshot.revision,
             path=path,
         )
-
-    def publish_reuse(
-        self,
-        *,
-        destination: ViperCloudDestination,
-        resolved_stage_path: RelPath,
-        resolved_stage: bytes,
-        source_snapshot: CloudStageResultSnapshotRef,
-        files: Mapping[RelPath, SnapshotFileRef],
-        source_bytes: Mapping[RelPath, bytes],
-    ) -> GcsStageResultSnapshotRef:
-        """Copy sealed GCS payloads server-side and upload only the new stage record."""
-        del source_bytes
-        if not isinstance(source_snapshot, GcsStageResultSnapshotRef):
-            raise TypeError("GcsProvider requires a GcsStageResultSnapshotRef")
-        self._load_manifest(
-            source_snapshot.owner,
-            source_snapshot.workspace,
-            source_snapshot.revision,
-        )
-        stage_file = SnapshotFileRef(
-            path=resolved_stage_path,
-            sha256=hashlib.sha256(resolved_stage).hexdigest(),
-            bytes=len(resolved_stage),
-        )
-        target_files = tuple(
-            [stage_file]
-            + [
-                SnapshotFileRef(
-                    path=target_path,
-                    sha256=source_file.sha256,
-                    bytes=source_file.bytes,
-                )
-                for target_path, source_file in sorted(files.items())
-            ]
-        )
-        revision = manifest_revision(target_files)
-        self.upload(
-            owner=destination.owner,
-            workspace=destination.workspace,
-            revision=revision,
-            path=resolved_stage_path,
-            source=resolved_stage,
-            sha256=stage_file.sha256,
-            bytes=stage_file.bytes,
-        )
-        target_snapshot = GcsStageResultSnapshotRef(
-            bucket=self.bucket_name,
-            prefix=self.prefix,
-            owner=destination.owner,
-            workspace=destination.workspace,
-            revision=revision,
-        )
-        copy_operations: list[Callable[[], None]] = []
-        for target_path, source_file in sorted(files.items()):
-            copy_operations.append(
-                lambda target_path=target_path, source_file=source_file: self.copy(
-                    source=self.file_ref(source_snapshot, source_file.path),
-                    target=self.file_ref(target_snapshot, target_path),
-                    sha256=source_file.sha256,
-                    bytes=source_file.bytes,
-                )
-            )
-        self._run_parallel(copy_operations)
-        self.seal(
-            owner=destination.owner,
-            workspace=destination.workspace,
-            revision=revision,
-            files=target_files,
-        )
-        return target_snapshot
 
     def fetch(self, location: CloudFileRef) -> bytes:
         """Restore one sealed GCS file and verify its exact byte identity."""

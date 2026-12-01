@@ -20,7 +20,6 @@ from viper._cloud import (
     SnapshotSources,
     ViperCloudError,
     ViperCloudProvider,
-    manifest_revision,
 )
 from viper._schema import SHA256, RelPath
 from viper._source import RunFetcher, run_git
@@ -66,7 +65,6 @@ from viper.storage import (
     LocalStorageDestination,
     LocalStoreError,
     PublicationSource,
-    SnapshotPublisher,
     StorageConfigurationError,
     StorageSettings,
     ViperCloudDestination,
@@ -1135,67 +1133,6 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
             path=path,
         )
 
-    def publish_reuse(
-        self,
-        *,
-        destination: ViperCloudDestination,
-        resolved_stage_path: RelPath,
-        resolved_stage: bytes,
-        source_snapshot: CloudStageResultSnapshotRef,
-        files: Mapping[RelPath, SnapshotFileRef],
-        source_bytes: Mapping[RelPath, bytes],
-    ) -> GcsStageResultSnapshotRef:
-        """Model the GCS provider's server-side reuse optimization."""
-        del source_bytes
-        assert isinstance(source_snapshot, GcsStageResultSnapshotRef)
-        stage_file = SnapshotFileRef(
-            path=resolved_stage_path,
-            sha256=hashlib.sha256(resolved_stage).hexdigest(),
-            bytes=len(resolved_stage),
-        )
-        target_files = (
-            stage_file,
-            *(
-                SnapshotFileRef(
-                    path=target_path,
-                    sha256=source_file.sha256,
-                    bytes=source_file.bytes,
-                )
-                for target_path, source_file in sorted(files.items())
-            ),
-        )
-        revision = manifest_revision(target_files)
-        self.upload(
-            owner=destination.owner,
-            workspace=destination.workspace,
-            revision=revision,
-            path=resolved_stage_path,
-            source=resolved_stage,
-            sha256=stage_file.sha256,
-            bytes=stage_file.bytes,
-        )
-        target_snapshot = GcsStageResultSnapshotRef(
-            bucket=self.bucket,
-            prefix=self.prefix,
-            owner=destination.owner,
-            workspace=destination.workspace,
-            revision=revision,
-        )
-        for target_path, source_file in files.items():
-            self.copy(
-                source=self.file_ref(source_snapshot, source_file.path),
-                target=self.file_ref(target_snapshot, target_path),
-                sha256=source_file.sha256,
-                bytes=source_file.bytes,
-            )
-        self.seal(
-            owner=destination.owner,
-            workspace=destination.workspace,
-            revision=revision,
-            files=target_files,
-        )
-        return target_snapshot
-
 
 def install_in_memory_cloud(
     monkeypatch: pytest.MonkeyPatch,
@@ -1233,14 +1170,16 @@ def test_cloud_publication_is_atomic_and_retryable(
     client = InMemoryViperCloudProvider(tmp_path, rejected_seals=1)
     install_in_memory_cloud(monkeypatch, tmp_path, client)
 
-    publisher = SnapshotPublisher(
-        ArtifactStore(tmp_path),
+    snapshot, published_files = ViperCloud(
+        tmp_path,
+        GcsRepository(bucket=client.bucket, prefix=client.prefix),
+        provider=client,
+    ).publish(
         destination,
-    )
-    snapshot, published_files = publisher.publish(
-        resolved_stage_path="runs/example/stages/train/resolved.yaml",
-        resolved_stage=b"stage_id: train\n",
-        files={"artifacts/model.bin": artifact},
+        {
+            "runs/example/stages/train/resolved.yaml": b"stage_id: train\n",
+            "artifacts/model.bin": artifact,
+        },
     )
 
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
@@ -1603,11 +1542,12 @@ def test_local_publishers_share_destination_neutral_interface(
     artifact.write_bytes(b"parameters")
     destination = LocalStorageDestination()
 
-    publisher = SnapshotPublisher(ArtifactStore(tmp_path), destination)
-    snapshot, published_files = publisher.publish(
-        resolved_stage_path="runs/example/stages/train/resolved.yaml",
-        resolved_stage=b"stage_id: train\n",
-        files={"artifacts/model.bin": artifact},
+    snapshot, published_files = ArtifactStore(tmp_path).capture(
+        {
+            "runs/example/stages/train/resolved.yaml": b"stage_id: train\n",
+            "artifacts/model.bin": artifact,
+        },
+        path_custody="output",
     )
     assert isinstance(snapshot, LocalStageResultSnapshotRef)
     store = ArtifactStore(tmp_path)
@@ -1834,91 +1774,3 @@ def test_multi_artifact_restore_rejects_overlapping_declared_paths(
             selectors=(first, second),
             output=Path("replay"),
         )
-
-
-def test_local_snapshot_reuse_remaps_source_files(tmp_path: Path) -> None:
-    """Publish verified local bytes under the target run's artifact paths."""
-    source_artifact = tmp_path / "source" / "model.bin"
-    source_artifact.parent.mkdir()
-    source_artifact.write_bytes(b"parameters")
-    publisher = SnapshotPublisher(ArtifactStore(tmp_path), LocalStorageDestination())
-    source_snapshot, _ = publisher.publish(
-        resolved_stage_path="runs/source/stages/train/resolved.yaml",
-        resolved_stage=b"stage_id: train\n",
-        files={"runs/source/artifacts/model.bin": source_artifact},
-    )
-    source_file = SnapshotFileRef(
-        path="runs/source/artifacts/model.bin",
-        sha256=hashlib.sha256(b"parameters").hexdigest(),
-        bytes=len(b"parameters"),
-    )
-
-    target_snapshot = publisher.publish_reuse(
-        resolved_stage_path="runs/target/stages/train/resolved.yaml",
-        resolved_stage=b"stage_id: train\ncompletion: reused\n",
-        source_snapshot=source_snapshot,
-        files={"runs/target/artifacts/model.bin": source_file},
-        source_bytes={"runs/target/artifacts/model.bin": b"parameters"},
-    )
-
-    assert isinstance(target_snapshot, LocalStageResultSnapshotRef)
-    store = ArtifactStore(tmp_path)
-    assert store.list_snapshot_files(target_snapshot) == (
-        "runs/target/artifacts/model.bin",
-        "runs/target/stages/train/resolved.yaml",
-    )
-    assert (
-        store.read(
-            LocalFileRef(
-                workspace=store.repository_root,
-                commit=target_snapshot.commit,
-                path="runs/target/artifacts/model.bin",
-            )
-        )
-        == b"parameters"
-    )
-
-
-def test_cloud_snapshot_reuse_copies_existing_payload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Copy a sealed cloud payload and upload only the target stage document."""
-    artifact = tmp_path / "source" / "model.bin"
-    artifact.parent.mkdir()
-    artifact.write_bytes(b"parameters")
-    destination = ViperCloudDestination(owner="machina", workspace="weekend_models")
-    client = InMemoryViperCloudProvider(tmp_path)
-    install_in_memory_cloud(monkeypatch, tmp_path, client)
-    publisher = SnapshotPublisher(ArtifactStore(tmp_path), destination)
-    source_snapshot, _ = publisher.publish(
-        resolved_stage_path="runs/source/stages/train/resolved.yaml",
-        resolved_stage=b"stage_id: train\n",
-        files={"runs/source/artifacts/model.bin": artifact},
-    )
-    assert isinstance(source_snapshot, GcsStageResultSnapshotRef)
-    source_files = client.list_files(source_snapshot)
-    source_file = next(
-        file for file in source_files if file.path.endswith("artifacts/model.bin")
-    )
-    source_uploads = len(client.upload_calls)
-
-    publisher.publish_reuse(
-        resolved_stage_path="runs/target/stages/train/resolved.yaml",
-        resolved_stage=b"stage_id: train\ncompletion: reused\n",
-        source_snapshot=source_snapshot,
-        files={"runs/target/artifacts/model.bin": source_file},
-        source_bytes={"runs/target/artifacts/model.bin": b"parameters"},
-    )
-
-    assert len(client.upload_calls) == source_uploads + 1
-    assert len(client.copy_calls) == 1
-    source, target = client.copy_calls[0]
-    assert source.path == "runs/source/artifacts/model.bin"
-    assert target.path == "runs/target/artifacts/model.bin"
-    assert (
-        client.uploads[(target.owner, target.workspace, target.revision, target.path)]
-        is client.uploads[
-            (source.owner, source.workspace, source.revision, source.path)
-        ]
-    )
-    assert client.fetch(target) == b"parameters"

@@ -234,10 +234,7 @@ verifies and materializes its supplied copies into the current store. Individual
 verified file proofs certify the selected files; a bundle requires full membership
 verification.
 
-The legacy `retention.evict_cloud_backed_run_files()` API applies the same deletion
-decision to older cloud-terminal runs. Native stable-local references use their
-finalized publication operation. Explicit promotion remains available for older local
-runs and keeps its existing synchronous cloud-reference guarantees.
+Explicit promotion remains available for saved runs and keeps its synchronous cloud-reference guarantees.
 
 ## Attempt and terminal states
 

@@ -53,7 +53,6 @@ from ..stages import (
 )
 from ..storage import (
     ArtifactStore,
-    SnapshotPublisher,
     StorageDestination,
 )
 from ..verification import (
@@ -141,7 +140,7 @@ def reuse_stage(
     resolved_stage_path: str,
     fetcher: StorageFetcher,
     policy: VerificationPolicy,
-    publisher: SnapshotPublisher,
+    store: ArtifactStore,
     destination: StorageDestination,
     metrics: dict[MetricId, MetricSpec],
     lockfile: ResolvedGitFileRef,
@@ -266,12 +265,14 @@ def reuse_stage(
         download_source_closure=download_source_closure,
     )
     verify_stage_application(resolved, stage, application)
-    snapshot = publisher.publish_reuse(
-        resolved_stage_path=resolved_stage_path,
-        resolved_stage=serialize_document(resolved),
-        source_snapshot=candidate.source_stage.snapshot,
-        files=publication_files,
-        source_bytes=source_bytes,
+    if resolved_stage_path in publication_files:
+        raise ValueError("reused file replaces resolved stage")
+    for target, member in publication_files.items():
+        if source_file(root, member.path, source_bytes[target]) != member:
+            raise ValueError("reused snapshot file identity changed")
+    snapshot, _ = store.capture(
+        {resolved_stage_path: serialize_document(resolved), **source_bytes},
+        path_custody="cache",
     )
     return ReuseStageResult(
         resolved=resolved,

@@ -171,7 +171,6 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
             b"import sys\n"
             b"import time\n\n"
             b"from viper import config\n"
-            b"from viper.api import run\n"
             b"from viper.metrics import metric\n"
             b"from viper.stages import train\n\n"
             b"def load_bytes(path):\n"
@@ -182,10 +181,7 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
             b"def signal_objective(_context, value):\n"
             b"    return value\n\n"
             b"@train(config=config.TrainConfig)\n"
-            b"def train(context):\n"
-            + train_operation
-            + b"\nif __name__ == '__main__':\n"
-            b"    run(train)\n"
+            b"def train(context):\n" + train_operation
         ),
     }
     for relative_path, raw in source_files.items():
@@ -587,12 +583,10 @@ def test_python_adapter_and_cli_share_verification_boundary(
     python_process = subprocess.run(
         (
             sys.executable,
-            str(python_root / "jobs/train.py"),
-            "--run",
+            "-c",
+            "from pathlib import Path; import sys; from viper.execution import run; "
+            "run(Path(sys.argv[1]), root=Path(sys.argv[2]))",
             str(python_run_path),
-            "--stage",
-            "train",
-            "--root",
             str(python_root),
         ),
         cwd=package_root,

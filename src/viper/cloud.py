@@ -170,27 +170,6 @@ class ViperCloud:
             for identity in files
         }
 
-    def publish_reuse(
-        self,
-        *,
-        destination: ViperCloudDestination,
-        resolved_stage_path: RelPath,
-        resolved_stage: bytes,
-        source_snapshot: CloudStageResultSnapshotRef,
-        files: Mapping[RelPath, SnapshotFileRef],
-        source_bytes: Mapping[RelPath, bytes],
-    ) -> CloudStageResultSnapshotRef:
-        """Publish remapped files through the provider's optimized path."""
-        service = self._service_for(source_snapshot)
-        return service.provider.publish_reuse(
-            destination=destination,
-            resolved_stage_path=resolved_stage_path,
-            resolved_stage=resolved_stage,
-            source_snapshot=source_snapshot,
-            files=files,
-            source_bytes=source_bytes,
-        )
-
     def fetch(self, location: CloudFileRef) -> bytes:
         """Return verified bytes from the provider named by the reference."""
         service = self._service_for(location)

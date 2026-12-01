@@ -363,32 +363,6 @@ class ViperCloudProvider(ABC):
         ):
             raise ViperCloudError("cloud file identity changed")
 
-    def publish_reuse(
-        self,
-        *,
-        destination: ViperCloudDestination,
-        resolved_stage_path: RelPath,
-        resolved_stage: bytes,
-        source_snapshot: CloudStageResultSnapshotRef,
-        files: Mapping[RelPath, SnapshotFileRef],
-        source_bytes: Mapping[RelPath, bytes],
-    ) -> CloudStageResultSnapshotRef:
-        """Publish remapped verified files, with providers free to avoid downloads."""
-        del source_snapshot
-        sources: dict[RelPath, PublicationSource] = {
-            resolved_stage_path: resolved_stage
-        }
-        for target_path, source_file_ref in files.items():
-            raw = source_bytes[target_path]
-            if (
-                len(raw) != source_file_ref.bytes
-                or hashlib.sha256(raw).hexdigest() != source_file_ref.sha256
-            ):
-                raise ViperCloudError("reused snapshot file identity changed")
-            sources[target_path] = raw
-        snapshot, _ = self.publish(destination, sources)
-        return snapshot
-
 
 __all__ = [
     "GcsRepository",

@@ -390,8 +390,6 @@ restores it, compares the digest, and writes a local receipt. See
 [Workspace and cloud paths](protocol.md#workspace-and-cloud-paths) for the object-key
 contract. Native cleanup is queued after successful whole-workflow completion and
 verified publication. The worker rechecks current retention, readers and exact ownership.
-`retention.evict_cloud_backed_run_files()` remains the explicit compatibility API for
-older cloud-terminal runs. It uses the same live deletion predicate.
 
 The [cloud guide](../how-to/cloud-storage.md) shows provider setup, ordinary
 publication, promotion, restoration, and explicitly requested local eviction.

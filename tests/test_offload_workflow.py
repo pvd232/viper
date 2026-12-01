@@ -74,7 +74,6 @@ from viper.storage import (
     ArtifactStore,
     LocalStorageDestination,
     LocalStoreError,
-    SnapshotPublisher,
     ViperCloudDestination,
     load_storage_settings,
     publication_status,
@@ -619,30 +618,27 @@ def test_native_reuse_keeps_the_existing_original_without_another_payload(
     original = tmp_path / "checkpoint.pt"
     raw = b"checkpoint" * 104_858
     original.write_bytes(raw)
-    publisher = SnapshotPublisher(ArtifactStore(tmp_path), LocalStorageDestination())
+    store = ArtifactStore(tmp_path)
     with workflow(tmp_path):
-        source, members = publisher.store._publish(
+        source, members = store._publish(
             {"old/model.pt": original}, path_custody="output"
         )
-        write = type(publisher.store._objects).write
+        write = type(store._objects).write
 
         def store_metadata(cache, reference: ResolvedFileRef, content: bytes) -> None:
             assert content != raw, "reuse wrote another checkpoint payload"
             write(cache, reference, content)
 
-        monkeypatch.setattr(type(publisher.store._objects), "write", store_metadata)
-        reused = publisher.publish_reuse(
-            resolved_stage_path="new/resolved.yaml",
-            resolved_stage=b"stage metadata",
-            source_snapshot=source,
-            files={"new/model.pt": members[0]},
-            source_bytes={"new/model.pt": original},
+        monkeypatch.setattr(type(store._objects), "write", store_metadata)
+        reused, _ = store.capture(
+            {"new/resolved.yaml": b"stage metadata", "new/model.pt": original},
+            path_custody="cache",
         )
-        record = publisher.store.registry.snapshot(reused)
+        record = store.registry.snapshot(reused)
         assert record is not None
         assert record.locations["new/model.pt"][0].path == "checkpoint.pt"
         assert (
-            publisher.store.resolve(
+            store.resolve(
                 LocalFileRef(**reused.model_dump(exclude={"kind"}), path="new/model.pt")
             )
             == original

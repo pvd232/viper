@@ -311,10 +311,6 @@ tests = [
   "tests/test_prior_run_inputs.py::test_local_pointer_accepts_a_run_from_another_workspace",
 ]
 
-[[declarations]]
-id = "src/viper/storage.py:SnapshotPublisher.__init__"
-fallback_domain = "domain_storage"
-tests = ["tests/test_storage.py::test_store_uses_selected_project_root"]
 
 [[declarations]]
 id = "src/viper/storage.py:ArtifactStore.resolved_files"
@@ -324,7 +320,7 @@ tests = ["tests/test_storage.py::test_storage_resolved_files_share_one_revision"
 [[declarations]]
 id = "src/viper/storage.py:ArtifactStore.snapshot"
 fallback_domain = "domain_storage"
-tests = ["tests/test_storage.py::test_local_snapshot_reuse_remaps_source_files"]
+tests = ["tests/test_storage.py::test_storage_resolved_files_share_one_revision"]
 
 [[declarations]]
 id = "src/viper/_source.py:RunFetcher.__call__"

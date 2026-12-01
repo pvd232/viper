@@ -82,7 +82,6 @@ from ..stages import (
 )
 from ..storage import (
     ArtifactStore,
-    SnapshotPublisher,
     StorageDestination,
     bind_run_destination,
     load_storage_settings,
@@ -386,7 +385,6 @@ def execute_attempt(
         destination = bind_run_destination(
             root, run.run_id, load_storage_settings(root).destination
         )
-        snapshot_publisher = SnapshotPublisher(store, destination)
         run_root = canonical_run_root(run)
         owns_signals = current_thread() is main_thread()
         previous_sigint = signal.getsignal(signal.SIGINT)
@@ -731,7 +729,7 @@ def execute_attempt(
                             resolved_stage_path=resolved_path,
                             fetcher=fetcher,
                             policy=policy,
-                            publisher=snapshot_publisher,
+                            store=store,
                             destination=destination,
                             metrics=metric_specs,
                             lockfile=resolved_lockfile,
@@ -877,10 +875,9 @@ def execute_attempt(
                     recorded_at=datetime.now(UTC),
                     details={"stage_id": stage_reference.stage_id},
                 )
-                snapshot, published_files = snapshot_publisher.publish(
-                    resolved_stage_path=resolved_path,
-                    resolved_stage=resolved_raw,
-                    files=snapshot_paths,
+                snapshot, published_files = store.capture(
+                    {resolved_path: resolved_raw, **snapshot_paths},
+                    path_custody="output",
                 )
                 register_stage_artifacts(
                     store,

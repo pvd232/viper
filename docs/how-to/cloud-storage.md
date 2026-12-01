@@ -433,19 +433,6 @@ locates an exact cloud copy of the original run record, retaining its SHA-256
 and size. Promotion preserves the existing evidence and publishes individual discovery
 records for the original inventory and pinned Git membership.
 
-## Explicit cleanup of older cloud-backed runs
-
-`retention.evict_cloud_backed_run_files()` accepts a run with an exact cloud
-terminal reference. Native cloud-managed runs use the automatic policy above.
-It uses the same current policy, reader and exact-file deletion checks as automatic
-cleanup. An explicit keep still vetoes removal. Inherited preferences honor this
-explicit cleanup request even if the automatic global default is keep.
-
-Native runs retain their original local references and use their finalized publication
-operation for automatic cleanup. A promoted reference identifies a separate copy
-of the original local terminal record. Explicit promotion remains useful for migrating existing
-local runs; new cloud-managed runs use direct queued publication.
-
 ## Plan an additional cloud publication
 
 `RunPromotionPolicy` in `viper.storage` names the target repositories in its

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import inspect
 import json
 import sqlite3
-from argparse import ArgumentParser
 from base64 import b64encode
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import Enum
@@ -140,10 +138,7 @@ from .serialization import (
     parse_yaml_bytes,
 )
 from .stages import (
-    ComputationApplication,
     StageApplicationUnion,
-    stage_definition,
-    verify_stage_implementation_bytes,
 )
 from .storage import (
     ArtifactStore,
@@ -161,7 +156,6 @@ from .verification import (
 from .workspace import (
     WorkspaceError,
     attempt_directories,
-    checked_stage_document,
 )
 
 OperationName = Literal[
@@ -2456,116 +2450,6 @@ def result_json_bytes(result: APIModel) -> bytes:
     return f"{rendered}\n".encode()
 
 
-class PythonRunError(RuntimeError):
-    """Report a mismatch between a launched callable and its frozen stage."""
-
-
-def _stage_parser() -> ArgumentParser:
-    """Build the argument parser used by a workspace stage entrypoint."""
-    parser = ArgumentParser(add_help=True)
-    parser.add_argument("--run", required=True, dest="run_spec", type=Path)
-    parser.add_argument("--stage", required=True)
-    parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument("--timeout-seconds", type=float)
-    parser.add_argument("--trust-source", action="append", default=[])
-    return parser
-
-
-def run(
-    stage_callable: Callable[[Any], None],
-    *,
-    argv: Sequence[str] | None = None,
-) -> RunSuccess:
-    """Bind one launched callable to a frozen stage and execute its complete run."""
-    arguments = _stage_parser().parse_args(None if argv is None else list(argv))
-    repository_root = resolve_root(arguments.root)
-    run_spec_path = arguments.run_spec
-
-    if not run_spec_path.is_absolute():
-        run_spec_path = repository_root / run_spec_path
-
-    run_spec_path = run_spec_path.resolve()
-    if not run_spec_path.is_relative_to(repository_root):
-        raise PythonRunError("run specification is outside the workspace root")
-
-    run_spec = RunPlan.model_validate(parse_yaml_bytes(run_spec_path.read_bytes()))
-    selected = next(
-        (stage for stage in run_spec.stages if stage.stage_id == arguments.stage),
-        None,
-    )
-
-    if selected is None:
-        raise PythonRunError("selected stage ID is absent from the run plan")
-
-    stage_path = (repository_root / selected.spec).resolve()
-    try:
-        stage = checked_stage_document(selected, stage_path.read_bytes())
-    except WorkspaceError as exc:
-        raise PythonRunError(
-            "selected stage specification differs from RunStageRef"
-        ) from exc
-    if not isinstance(stage, ComputationApplication):
-        raise PythonRunError("selected stage is not parameterized")
-
-    source_file = getattr(stage_callable, "__viper_source_path__", None)
-    if source_file is None:
-        source_file = inspect.getsourcefile(stage_callable)
-
-    if source_file is None:
-        raise PythonRunError("launched stage callable has no source file")
-
-    source_path = Path(source_file).resolve()
-    if not source_path.is_relative_to(repository_root):
-        raise PythonRunError("launched stage callable is outside the workspace root")
-
-    relative_source = source_path.relative_to(repository_root).as_posix()
-    if relative_source != stage.implementation.path:
-        raise PythonRunError("launched stage callable path differs from the plan")
-
-    if stage_callable.__name__ != stage.implementation.symbol:
-        raise PythonRunError("launched stage callable symbol differs from the plan")
-
-    verify_stage_implementation_bytes(stage.implementation, source_path.read_bytes())
-    definition = stage_definition(stage_callable)
-    if definition.kind != stage.kind:
-        raise PythonRunError("launched stage decorator kind differs from the plan")
-
-    if definition.config_type.__name__ != stage.config_type.symbol:
-        raise PythonRunError("launched config class differs from the plan")
-
-    return run_request(
-        RunRequest(
-            run_spec=run_spec_path,
-            root=repository_root,
-            timeout_seconds=arguments.timeout_seconds,
-            trusted_source_repositories=frozenset(arguments.trust_source),
-        )
-    )
-
-
-def retry(
-    run_spec: Path,
-    *,
-    root: Path,
-    timeout_seconds: float | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-) -> RetrySuccess:
-    """Append one attempt to a failed frozen run."""
-    repository_root = resolve_root(root)
-    selected = run_spec if run_spec.is_absolute() else repository_root / run_spec
-    selected = selected.resolve()
-    if not selected.is_relative_to(repository_root):
-        raise PythonRunError("run specification is outside the workspace root")
-    return retry_request(
-        RetryRequest(
-            run_spec=selected,
-            root=repository_root,
-            timeout_seconds=timeout_seconds,
-            trusted_source_repositories=trusted_source_repositories,
-        )
-    )
-
-
 __all__ = [
     "APIModel",
     "CapabilitiesRequest",
@@ -2598,7 +2482,6 @@ __all__ = [
     "KnowledgeSearchRequest",
     "KnowledgeSearchSuccess",
     "OperationName",
-    "PythonRunError",
     "PlanDiffRequest",
     "PlanDiffSuccess",
     "PreflightRequest",
@@ -2675,8 +2558,6 @@ __all__ = [
     "publish_retrieval_judgment",
     "publish_vector",
     "result_json_bytes",
-    "retry",
-    "run",
     "run_many",
     "search_artifacts",
     "search_assertions",

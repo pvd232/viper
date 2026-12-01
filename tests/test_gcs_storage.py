@@ -1085,48 +1085,6 @@ def test_rejects_existing_copy_target_with_spoofed_identity_metadata(
     assert fake.value.stream_download_calls == [target_key]
 
 
-def test_publish_reuse_loads_source_manifest_once_before_parallel_copies(
-    tmp_path: Path,
-) -> None:
-    """Preload one source manifest before publishing several reused files."""
-    source_client, fake = _client(tmp_path)
-    destination = ViperCloudDestination(owner="machina", workspace="mantra")
-    source_snapshot, source_files = source_client.publish(
-        destination,
-        {
-            "runs/source/a.bin": b"alpha",
-            "runs/source/b.bin": b"beta",
-            "runs/source/c.bin": b"gamma",
-        },
-    )
-    assert isinstance(source_snapshot, GcsStageResultSnapshotRef)
-    client = GcsProvider(
-        tmp_path,
-        "mantra-fixture",
-        prefix="viper",
-        client=cast(Any, fake),
-        max_workers=4,
-    )
-    file_map = {
-        "runs/target/a.bin": source_files[0],
-        "runs/target/b.bin": source_files[1],
-        "runs/target/c.bin": source_files[2],
-    }
-    fake.value.download_calls.clear()
-
-    client.publish_reuse(
-        destination=destination,
-        resolved_stage_path="runs/target/stage.json",
-        resolved_stage=b'{"stage": true}\n',
-        source_snapshot=source_snapshot,
-        files=file_map,
-        source_bytes={},
-    )
-
-    manifest_key = f"viper/machina/mantra/{source_snapshot.revision}/manifest.json"
-    assert fake.value.download_calls.count(manifest_key) == 1
-
-
 def test_missing_gcs_payload_uses_verified_discovery_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
