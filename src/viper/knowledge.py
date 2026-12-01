@@ -785,6 +785,8 @@ class PrimitiveQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    kind: Literal["primitives"] = "primitives"
+
     ontology_id: OntologyId | None = None
     ontology_versions: tuple[OntologyVersion, ...] = ()
     dimensions: tuple[NonEmptyStr, ...] = ()
@@ -798,6 +800,8 @@ class AssignmentQuery(BaseModel):
     """Filter primitive assignments by exact provenance fields."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["assignments"] = "assignments"
 
     run: RunResultRef | None = None
     stage_ids: tuple[StageId, ...] = ()
@@ -814,6 +818,8 @@ class ModulationQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    kind: Literal["modulations"] = "modulations"
+
     baseline_runs: tuple[RunResultRef, ...] = ()
     candidate_runs: tuple[RunResultRef, ...] = ()
     dimensions: tuple[NonEmptyStr, ...] = ()
@@ -827,6 +833,8 @@ class EffectQuery(BaseModel):
     """Filter paired effect estimates by exact metric and context fields."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["effects"] = "effects"
 
     metric_ids: tuple[MetricId, ...] = ()
     directions: tuple[Literal["min", "max"], ...] = ()
@@ -843,6 +851,8 @@ class ImpactQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    kind: Literal["impacts"] = "impacts"
+
     metric_ids: tuple[MetricId, ...] = ()
     impacts: tuple[Literal["negative", "none", "low", "medium", "high"], ...] = ()
     policy_ids: tuple[NonEmptyStr, ...] = ()
@@ -856,6 +866,8 @@ class DiagnosticQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    kind: Literal["diagnostics"] = "diagnostics"
+
     runs: tuple[RunResultRef, ...] = ()
     stage_ids: tuple[StageId, ...] = ()
     metric_ids: tuple[MetricId, ...] = ()
@@ -867,6 +879,8 @@ class AssertionQuery(BaseModel):
     """Filter journal assertions by review and evidence fields."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["assertions"] = "assertions"
 
     kinds: tuple[
         Literal["observation", "hypothesis", "decision", "exclusion", "note"], ...
@@ -883,6 +897,8 @@ class RetrievalJudgmentQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    kind: Literal["retrieval_judgments"] = "retrieval_judgments"
+
     view_ids: tuple[VectorViewId, ...] = ()
     aspects: tuple[RetrievalAspect, ...] = ()
     minimum_relevance: int | None = Field(default=None, ge=0, le=3)
@@ -895,6 +911,8 @@ class SimilarityQuery(BaseModel):
     """Rank vectors inside one exact view after exact filters."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["similar"] = "similar"
 
     view_id: VectorViewId
     view_version: NonEmptyStr
@@ -910,6 +928,20 @@ class SimilarityQuery(BaseModel):
         if not all(math.isfinite(value) for value in self.values):
             raise ValueError("similarity values must be finite")
         return self
+
+
+KnowledgeQuery = Annotated[
+    PrimitiveQuery
+    | AssignmentQuery
+    | ModulationQuery
+    | EffectQuery
+    | ImpactQuery
+    | DiagnosticQuery
+    | AssertionQuery
+    | RetrievalJudgmentQuery
+    | SimilarityQuery,
+    Field(discriminator="kind"),
+]
 
 
 class CatalogPrimitive(BaseModel):
@@ -1014,13 +1046,82 @@ class KnowledgeStore:
         """Atomically replace the local discovery pointer."""
         replace_synchronized(self.head, reference.model_dump_json().encode())
 
-    def _publish(
+    def publish(
         self,
-        kind: KnowledgeRecordKind,
         value: KnowledgeRecord,
-        published_at: AwareDatetime,
+        *,
+        published_at: AwareDatetime | None = None,
     ) -> KnowledgePublicationResult:
-        """Publish one record, append its manifest, and advance the head."""
+        """Validate and publish a record under its concrete type."""
+        kind = next(
+            kind
+            for kind, types in KNOWLEDGE_RECORD_TYPES.items()
+            if isinstance(value, types)
+        )
+        if isinstance(value, ImpactPolicy):
+            if published_at is None:
+                raise ValueError("impact policy publication requires published_at")
+            published_at = TypeAdapter(AwareDatetime).validate_python(published_at)
+        elif published_at is not None:
+            raise ValueError(
+                "published_at is only accepted for impact policy publication"
+            )
+        elif isinstance(value, (ReviewedPrimitiveAssignment, RetrievalJudgment)):
+            published_at = value.reviewed_at
+        elif isinstance(
+            value, (DeclaredPrimitiveAssignment, InferredPrimitiveAssignment)
+        ):
+            published_at = value.assigned_at
+        elif isinstance(value, ImpactAssessment):
+            published_at = value.assessed_at
+        else:
+            published_at = value.created_at
+
+        if isinstance(value, JournalAssertion):
+            if value.source is not None:
+                reference = value.source.document
+                if not isinstance(reference.stored_at, LocalFileRef):
+                    raise ValueError("journal source verification requires local files")
+                raw = local_artifact_store(reference.stored_at).read(
+                    reference.stored_at
+                )
+                if (
+                    len(raw) != reference.bytes
+                    or hashlib.sha256(raw).hexdigest() != reference.sha256
+                ):
+                    raise ValueError("journal source document identity differs")
+                passage = raw[value.source.byte_start : value.source.byte_end]
+                if passage != value.text.encode("utf-8"):
+                    raise ValueError(
+                        "journal source passage differs from assertion text"
+                    )
+        elif isinstance(value, KnowledgeVector):
+            source = self._record(value.source).value
+            expected = (
+                DiagnosticSignature
+                if isinstance(value.view, DiagnosticVectorView)
+                else JournalAssertion
+            )
+            if not isinstance(source, expected):
+                raise ValueError("knowledge vector source differs from its view")
+            if value.encoding is not None and isinstance(source, JournalAssertion):
+                if (
+                    source.source is None
+                    or value.encoding.text_sha256 != source.source.text_sha256
+                ):
+                    raise ValueError(
+                        "journal vector text identity differs from its source"
+                    )
+        elif isinstance(value, RetrievalJudgment):
+            query = self._record(value.query_vector).value
+            candidate = self._record(value.candidate_vector).value
+            if not isinstance(query, KnowledgeVector) or not isinstance(
+                candidate, KnowledgeVector
+            ):
+                raise ValueError("retrieval judgment requires vector records")
+            if query.view != candidate.view:
+                raise ValueError("retrieval judgment vector views differ")
+
         envelope = KnowledgeRecordEnvelope(record_kind=kind, value=value)
         raw = serialize_document(envelope)
         record_path = f"knowledge/records/{hashlib.sha256(raw).hexdigest()}.yaml"
@@ -1044,95 +1145,6 @@ class KnowledgeStore:
             )[manifest_path]
             self._replace_head(manifest_ref)
         return KnowledgePublicationResult(record=record, manifest=manifest_ref)
-
-    def publish_ontology(self, value: OntologySpec) -> KnowledgePublicationResult:
-        """Publish one ontology version."""
-        return self._publish("ontology", value, value.created_at)
-
-    def publish_assignment(
-        self, value: PrimitiveAssignment
-    ) -> KnowledgePublicationResult:
-        """Publish one declared, inferred, or reviewed assignment."""
-        timestamp = (
-            value.reviewed_at
-            if isinstance(value, ReviewedPrimitiveAssignment)
-            else value.assigned_at
-        )
-        return self._publish("assignment", value, timestamp)
-
-    def publish_modulation(self, value: Modulation) -> KnowledgePublicationResult:
-        """Publish one controlled run comparison."""
-        return self._publish("modulation", value, value.created_at)
-
-    def publish_effect(self, value: EffectEstimate) -> KnowledgePublicationResult:
-        """Publish one paired effect estimate."""
-        return self._publish("effect", value, value.created_at)
-
-    def publish_impact_policy(
-        self, value: ImpactPolicy, *, published_at: AwareDatetime
-    ) -> KnowledgePublicationResult:
-        """Publish one qualitative impact policy."""
-        return self._publish("impact_policy", value, published_at)
-
-    def publish_impact(self, value: ImpactAssessment) -> KnowledgePublicationResult:
-        """Publish one policy-backed impact assessment."""
-        return self._publish("impact", value, value.assessed_at)
-
-    def publish_signature(
-        self, value: DiagnosticSignature
-    ) -> KnowledgePublicationResult:
-        """Publish one deterministic diagnostic signature."""
-        return self._publish("diagnostic", value, value.created_at)
-
-    def publish_assertion(self, value: JournalAssertion) -> KnowledgePublicationResult:
-        """Publish one evidence-backed journal assertion."""
-        if value.source is not None:
-            reference = value.source.document
-            if not isinstance(reference.stored_at, LocalFileRef):
-                raise ValueError("journal source verification requires local files")
-            raw = local_artifact_store(reference.stored_at).read(reference.stored_at)
-            if (
-                len(raw) != reference.bytes
-                or hashlib.sha256(raw).hexdigest() != reference.sha256
-            ):
-                raise ValueError("journal source document identity differs")
-            passage = raw[value.source.byte_start : value.source.byte_end]
-            if passage != value.text.encode("utf-8"):
-                raise ValueError("journal source passage differs from assertion text")
-        return self._publish("assertion", value, value.created_at)
-
-    def publish_vector(self, value: KnowledgeVector) -> KnowledgePublicationResult:
-        """Publish a vector linked to its unchanged source record."""
-        source = self._record(value.source).value
-        expected = (
-            DiagnosticSignature
-            if isinstance(value.view, DiagnosticVectorView)
-            else JournalAssertion
-        )
-        if not isinstance(source, expected):
-            raise ValueError("knowledge vector source differs from its view")
-        if value.encoding is not None and isinstance(source, JournalAssertion):
-            if (
-                source.source is None
-                or value.encoding.text_sha256 != source.source.text_sha256
-            ):
-                raise ValueError("journal vector text identity differs from its source")
-        return self._publish("vector", value, value.created_at)
-
-    def publish_retrieval_judgment(
-        self,
-        value: RetrievalJudgment,
-    ) -> KnowledgePublicationResult:
-        """Publish one reviewed retrieval judgment."""
-        query = self._record(value.query_vector).value
-        candidate = self._record(value.candidate_vector).value
-        if not isinstance(query, KnowledgeVector) or not isinstance(
-            candidate, KnowledgeVector
-        ):
-            raise ValueError("retrieval judgment requires vector records")
-        if query.view != candidate.view:
-            raise ValueError("retrieval judgment vector views differ")
-        return self._publish("retrieval_judgment", value, value.reviewed_at)
 
 
 def knowledge(
@@ -1178,6 +1190,7 @@ __all__ = [
     "JournalVectorView",
     "KnowledgeManifest",
     "KnowledgePage",
+    "KnowledgeQuery",
     "KnowledgePublicationResult",
     "KnowledgeRecord",
     "KnowledgeRecordEnvelope",

@@ -230,7 +230,7 @@ for match in matches.items:
     print("passage:", match.source.record.value.text)
 ```
 
-`search_similar` through MCP accepts the same query fields, with `values` set to
+`search_knowledge` through MCP accepts the same query fields with `kind="similar"`, with `values` set to
 the encoded question vector. The tool ranks already-published vectors; callers
 encode their question first. Matching requires the same encoder/runtime version. Proposed notes stay proposed when retrieved.
 Similarity is a ranking signal. Inspect the returned passage and its saved

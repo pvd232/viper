@@ -17,8 +17,6 @@ from viper import _subprocess as subprocess
 from viper import api
 from viper.api import (
     HANDLER_REGISTRY,
-    KNOWLEDGE_PUBLICATION_MODELS,
-    KNOWLEDGE_QUERY_REGISTRY,
     REQUEST_REGISTRY,
     CapabilitiesRequest,
     CatalogRefreshRequest,
@@ -42,11 +40,11 @@ from viper.api import (
     get_capabilities,
     get_schema,
     knowledge_refresh,
-    publish_ontology,
+    publish_knowledge,
     restore_artifacts,
     result_json_bytes,
     run_many,
-    search_primitives,
+    search_knowledge,
     search_runs,
     status,
     validate_stage,
@@ -146,32 +144,6 @@ def test_mcp_tool_schemas_match_typed_operations() -> None:
                     },
                 },
             ]
-        if operation in KNOWLEDGE_QUERY_REGISTRY:
-            query = KNOWLEDGE_QUERY_REGISTRY[operation].model_json_schema()
-            schema.setdefault("$defs", {}).update(query.pop("$defs", {}))
-            schema["properties"]["query"] = query
-            if query.get("required"):
-                schema.setdefault("required", []).append("query")
-        if operation in KNOWLEDGE_PUBLICATION_MODELS:
-            record = schema["$defs"]["KnowledgeRecordEnvelope"]["properties"]
-            record["record_kind"] = {
-                "type": "string",
-                "const": operation.removeprefix("publish_"),
-            }
-            record["value"] = {
-                "anyOf": [
-                    {"$ref": f"#/$defs/{model.__name__}"}
-                    for model in KNOWLEDGE_PUBLICATION_MODELS[operation]
-                ]
-            }
-            if operation == "publish_impact_policy":
-                schema.setdefault("required", []).append("published_at")
-                schema["properties"]["published_at"] = {
-                    "type": "string",
-                    "format": "date-time",
-                }
-            else:
-                schema["properties"]["published_at"] = {"type": "null", "default": None}
         assert tool.input_schema == schema
         output = TypeAdapter(cast(Any, success | ViperFailure)).json_schema()
         output["type"] = "object"
@@ -319,19 +291,31 @@ def test_mcp_resources_are_stateless_inside_startup_root(
     assert "escapes the MCP startup root" in rejected.structured_content["message"]
 
 
-@pytest.mark.parametrize("operation", tuple(KNOWLEDGE_QUERY_REGISTRY))
-def test_knowledge_query_schemas_are_discoverable_and_enforced(
-    tmp_path: Path, operation: OperationName
-) -> None:
-    """Expose each query's fields and reject invalid fields as request errors."""
-    model = KNOWLEDGE_QUERY_REGISTRY[operation]
-    schema = get_schema(SchemaRequest(name=model.__name__))
-    assert schema.json_schema == model.model_json_schema()
-    tool = next(item for item in tool_registry() if item.name == operation)
-    assert tool.input_schema["properties"]["query"]["properties"]
-    failed = call_tool(tmp_path, "read", operation, {"query": {"unexpected": 1}})
-    assert failed.is_error
-    assert failed.structured_content["code"] == "invalid_request"
+def test_knowledge_query_schemas_are_discoverable_and_enforced(tmp_path: Path) -> None:
+    """Expose all query kinds through one discriminated schema."""
+    tool = next(item for item in tool_registry() if item.name == "search_knowledge")
+    schema = tool.input_schema["properties"]["query"]
+    assert set(schema["discriminator"]["mapping"]) == {
+        "impacts",
+        "similar",
+        "effects",
+        "modulations",
+        "retrieval_judgments",
+        "diagnostics",
+        "assertions",
+        "assignments",
+        "primitives",
+    }
+    for kind, model in schema["discriminator"]["mapping"].items():
+        assert get_schema(SchemaRequest(name=model.split("/")[-1])).json_schema
+        failed = call_tool(
+            tmp_path,
+            "read",
+            "search_knowledge",
+            {"query": {"kind": kind, "unexpected": 1}},
+        )
+        assert failed.is_error
+        assert failed.structured_content["code"] == "invalid_request"
 
 
 def test_knowledge_operations_match_python_cli_and_mcp(
@@ -359,17 +343,17 @@ def test_knowledge_operations_match_python_cli_and_mcp(
     wrong_kind = call_tool(
         tmp_path,
         "execute",
-        "publish_assertion",
+        "publish_knowledge",
         {
-            "record": KnowledgeRecordEnvelope(
-                record_kind="ontology",
-                value=ontology,
-            ).model_dump(mode="json")
+            "record": {
+                "record_kind": "assertion",
+                "value": ontology.model_dump(mode="json"),
+            }
         },
     )
     assert wrong_kind.is_error
     assert wrong_kind.structured_content["code"] == "invalid_request"
-    published = publish_ontology(
+    published = publish_knowledge(
         PublishKnowledgeRequest(
             root=tmp_path,
             record=KnowledgeRecordEnvelope(
@@ -379,10 +363,8 @@ def test_knowledge_operations_match_python_cli_and_mcp(
         )
     )
     knowledge_refresh(KnowledgeRefreshRequest(root=tmp_path))
-    query = {"primitive_ids": ["gated-recurrence"]}
-    python_result = search_primitives(
-        KnowledgeSearchRequest(root=tmp_path, query=query)
-    )
+    query = {"kind": "primitives", "primitive_ids": ["gated-recurrence"]}
+    python_result = search_knowledge(KnowledgeSearchRequest(root=tmp_path, query=query))
 
     assert (
         main(
@@ -390,7 +372,6 @@ def test_knowledge_operations_match_python_cli_and_mcp(
                 "--json",
                 "knowledge",
                 "search",
-                "search_primitives",
                 "--root",
                 str(tmp_path),
                 "--query",
@@ -403,7 +384,7 @@ def test_knowledge_operations_match_python_cli_and_mcp(
     mcp_result = call_tool(
         tmp_path,
         "read",
-        "search_primitives",
+        "search_knowledge",
         {"query": query},
     )
 
@@ -412,11 +393,11 @@ def test_knowledge_operations_match_python_cli_and_mcp(
     assert mcp_result.structured_content["page"] == cli_result["page"]
     read_tools = {tool.name for tool in tool_registry("read")}
     execute_tools = {tool.name for tool in tool_registry("execute")}
-    assert "search_primitives" in read_tools
+    assert "search_knowledge" in read_tools
     assert "analyze_impact" not in read_tools | execute_tools
     assert "explain_impact" not in read_tools | execute_tools
-    assert "publish_ontology" not in read_tools
-    assert "publish_ontology" in execute_tools
+    assert "publish_knowledge" not in read_tools
+    assert "publish_knowledge" in execute_tools
 
 
 def test_api_schema_and_capability_discovery() -> None:
@@ -1295,11 +1276,12 @@ def test_each_knowledge_query_routes_through_all_surfaces(
     """Route every independently specified method and typed query."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
-    query = (
+    query: dict[str, Any] = (
         {"view_id": "view", "view_version": "1", "values": [1.0]}
         if (operation == "search_similar")
         else {"limit": 3}
     )
+    query["kind"] = method
     calls = []
 
     def search(value: Any) -> Any:
@@ -1315,7 +1297,8 @@ def test_each_knowledge_query_routes_through_all_surfaces(
         lambda **kwargs: SimpleNamespace(knowledge=SimpleNamespace(**{method: search})),
     )
     request = KnowledgeSearchRequest(root=tmp_path, query=query)
-    direct = HANDLER_REGISTRY[operation](request)
+    operation = "search_knowledge"
+    direct = search_knowledge(request)
     expected = json.loads(result_json_bytes(direct))
     assert expected["operation"] == operation
     assert expected["page"] == page.model_dump(mode="json")
@@ -1326,7 +1309,6 @@ def test_each_knowledge_query_routes_through_all_surfaces(
                 "--json",
                 "knowledge",
                 "search",
-                operation,
                 "--root",
                 str(tmp_path),
                 "--query",
@@ -1342,12 +1324,10 @@ def test_each_knowledge_query_routes_through_all_surfaces(
     assert isinstance(mcp_result.content[0], types.TextContent)
     assert mcp_result.content[0].text.encode() == result_json_bytes(direct)
     assert len(calls) == 4 and all(value == calls[0] for value in calls)
-    invalid = KnowledgeSearchRequest(root=tmp_path, query={"unknown": True})
+    invalid = {"root": tmp_path, "query": {**query, "unknown": True}}
     with pytest.raises(ValidationError):
-        HANDLER_REGISTRY[operation](invalid)
-    assert isinstance(
-        dispatch(operation, invalid.model_dump(mode="json")), ViperFailure
-    )
+        KnowledgeSearchRequest.model_validate(invalid)
+    assert isinstance(dispatch(operation, invalid), ViperFailure)
     assert len(calls) == 4
 
 
@@ -1514,21 +1494,20 @@ def _knowledge_records(root: Path) -> dict[str, dict[str, Any]]:
 
 
 @pytest.mark.parametrize(
-    "operation,method,record_key",
+    "operation,record_key",
     (
-        ("publish_ontology", "publish_ontology", "ontology"),
-        ("publish_assignment", "publish_assignment", "declared"),
-        ("publish_assignment", "publish_assignment", "inferred"),
-        ("publish_assignment", "publish_assignment", "reviewed"),
-        ("publish_modulation", "publish_modulation", "modulation"),
-        ("publish_effect", "publish_effect", "effect"),
-        ("publish_impact_policy", "publish_impact_policy", "impact_policy"),
-        ("publish_impact", "publish_impact", "impact"),
-        ("publish_diagnostic", "publish_signature", "diagnostic"),
-        ("publish_assertion", "publish_assertion", "assertion"),
-        ("publish_vector", "publish_vector", "vector"),
+        ("publish_ontology", "ontology"),
+        ("publish_assignment", "declared"),
+        ("publish_assignment", "inferred"),
+        ("publish_assignment", "reviewed"),
+        ("publish_modulation", "modulation"),
+        ("publish_effect", "effect"),
+        ("publish_impact_policy", "impact_policy"),
+        ("publish_impact", "impact"),
+        ("publish_diagnostic", "diagnostic"),
+        ("publish_assertion", "assertion"),
+        ("publish_vector", "vector"),
         (
-            "publish_retrieval_judgment",
             "publish_retrieval_judgment",
             "retrieval_judgment",
         ),
@@ -1539,10 +1518,9 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     operation: OperationName,
-    method: str,
     record_key: str,
 ) -> None:
-    """Use the correct store method for every record, including assignment variants."""
+    """Publish every record type, including assignment variants."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     records = _knowledge_records(tmp_path)
@@ -1572,18 +1550,17 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
 
     monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(
-        api, "open_knowledge", lambda **kwargs: SimpleNamespace(**{method: publish})
+        api, "open_knowledge", lambda **kwargs: SimpleNamespace(publish=publish)
     )
-    direct = HANDLER_REGISTRY[operation](request)
+    direct = publish_knowledge(request)
     expected = json.loads(result_json_bytes(direct))
-    assert expected["operation"] == operation
+    assert expected["operation"] == "publish_knowledge"
     assert expected["publication"] == publication.model_dump(mode="json")
-    assert dispatch(operation, {"root": tmp_path, **payload}) == direct
+    assert dispatch("publish_knowledge", {"root": tmp_path, **payload}) == direct
     argv = [
         "--json",
         "knowledge",
         "publish",
-        operation,
         json.dumps(record),
         "--root",
         str(tmp_path),
@@ -1592,7 +1569,7 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
         argv.extend(("--published-at", timestamp))
     assert main(argv) == 0
     assert json.loads(capsys.readouterr().out) == expected
-    mcp_result = call_tool(tmp_path, "execute", operation, payload)
+    mcp_result = call_tool(tmp_path, "execute", "publish_knowledge", payload)
     assert not mcp_result.is_error, mcp_result.structured_content
     assert mcp_result.structured_content == expected
     assert isinstance(mcp_result.content[0], types.TextContent)
@@ -1602,49 +1579,41 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
         == [
             {"published_at": datetime(2026, 1, 1, tzinfo=UTC)}
             if operation == "publish_impact_policy"
-            else {}
+            else {"published_at": None}
         ]
         * 4
     )
     with pytest.raises(ValueError, match="unavailable in read mode"):
-        call_tool(tmp_path, "read", operation, payload)
+        call_tool(tmp_path, "read", "publish_knowledge", payload)
+    # Reject mismatched envelopes and timestamps before opening a store.
     wrong_record = {
         "record_kind": "vector" if record_key == "ontology" else "ontology",
-        "value": records["vector" if record_key == "ontology" else "ontology"],
+        "value": record["value"],
     }
-    wrong = PublishKnowledgeRequest.model_validate(
-        {"root": tmp_path, "record": wrong_record}
-    )
-    # Neither typed calls nor raw dispatch may open a store for invalid requests.
     monkeypatch.setattr(
         api, "open_knowledge", lambda **kwargs: pytest.fail("opened store")
     )
-    with pytest.raises(ValueError, match="knowledge record kind differs"):
-        HANDLER_REGISTRY[operation](wrong)
-    rejected = dispatch(operation, wrong.model_dump(mode="json"))
+    invalid = {"root": tmp_path, "record": wrong_record}
+    with pytest.raises(ValidationError):
+        PublishKnowledgeRequest.model_validate(invalid)
+    rejected = dispatch("publish_knowledge", invalid)
     assert isinstance(rejected, ViperFailure)
     assert rejected.origin == "request" and rejected.code == "invalid_request"
-    if operation == "publish_impact_policy":
-        missing = request.model_copy(update={"published_at": None})
-        with pytest.raises(ValueError, match="publication requires published_at"):
-            HANDLER_REGISTRY[operation](missing)
-        rejected = dispatch(operation, missing.model_dump(mode="json"))
-        assert isinstance(rejected, ViperFailure)
-        assert rejected.origin == "request" and rejected.code == "invalid_request"
-    else:
-        irrelevant = request.model_copy(
-            update={"published_at": datetime(2026, 1, 1, tzinfo=UTC)}
-        )
-        with pytest.raises(ValueError, match="only accepted"):
-            HANDLER_REGISTRY[operation](irrelevant)
-        rejected = dispatch(operation, irrelevant.model_dump(mode="json"))
-        assert isinstance(rejected, ViperFailure)
-        assert rejected.origin == "request" and rejected.code == "invalid_request"
-        rejected_mcp = call_tool(
-            tmp_path, "execute", operation, {**payload, "published_at": timestamp}
-        )
-        assert rejected_mcp.is_error
-        assert rejected_mcp.structured_content["origin"] == "request"
+    bad_timestamp = None if operation == "publish_impact_policy" else timestamp
+    invalid = {"root": tmp_path, **payload, "published_at": bad_timestamp}
+    with pytest.raises(ValidationError):
+        PublishKnowledgeRequest.model_validate(invalid)
+    rejected = dispatch("publish_knowledge", invalid)
+    assert isinstance(rejected, ViperFailure)
+    assert rejected.origin == "request" and rejected.code == "invalid_request"
+    rejected_mcp = call_tool(
+        tmp_path,
+        "execute",
+        "publish_knowledge",
+        {**payload, "published_at": bad_timestamp},
+    )
+    assert rejected_mcp.is_error
+    assert rejected_mcp.structured_content["origin"] == "request"
 
 
 @pytest.mark.parametrize(
@@ -1895,7 +1864,10 @@ def test_catalog_backend_failures_remain_distinct(
         "catalog",
         lambda **kwargs: SimpleNamespace(knowledge=SimpleNamespace(primitives=fail)),
     )
-    result = dispatch("search_primitives", {"root": tmp_path, "query": {"limit": 1}})
+    result = dispatch(
+        "search_knowledge",
+        {"root": tmp_path, "query": {"kind": "primitives", "limit": 1}},
+    )
     assert isinstance(result, ViperFailure)
     assert result.code == code
     assert result.origin == origin

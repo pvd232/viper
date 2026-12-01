@@ -4140,7 +4140,7 @@ def test_knowledge_records_preserve_immutable_evidence(tmp_path: Path) -> None:
         ),
         created_at=created,
     )
-    first = store.publish_ontology(ontology)
+    first = store.publish(ontology)
     run = RunResultRef(
         sha256="a" * 64,
         bytes=10,
@@ -4160,7 +4160,7 @@ def test_knowledge_records_preserve_immutable_evidence(tmp_path: Path) -> None:
         assigned_by="researcher",
         assigned_at=datetime(2026, 1, 2, tzinfo=UTC),
     )
-    second = store.publish_assignment(assignment)
+    second = store.publish(assignment)
 
     local = ArtifactStore(tmp_path)
     first_record = KnowledgeRecordEnvelope.model_validate(

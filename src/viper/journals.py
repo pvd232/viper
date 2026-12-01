@@ -331,9 +331,7 @@ def publish_completed_journal(
             ),
         )
         declarations.append(assertion)
-    assertions = tuple(
-        store.publish_assertion(assertion).record for assertion in declarations
-    )
+    assertions = tuple(store.publish(assertion).record for assertion in declarations)
     # Make original prose searchable even if downloading or encoding fails.
     Catalog(root).refresh_knowledge()
     if not passages:
@@ -349,7 +347,7 @@ def publish_completed_journal(
         dimensions=encoded.encoder.dimensions,
     )
     vectors = tuple(
-        store.publish_vector(
+        store.publish(
             KnowledgeVector(
                 view=view,
                 source=assertion,

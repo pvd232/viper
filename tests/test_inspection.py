@@ -902,7 +902,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
         ),
         created_at=created,
     )
-    store.publish_ontology(ontology)
+    store.publish(ontology)
     run = RunResultRef(
         sha256="a" * 64,
         bytes=10,
@@ -922,7 +922,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
         assigned_by="researcher",
         assigned_at=created,
     )
-    store.publish_assignment(assignment)
+    store.publish(assignment)
     first_components = (
         DiagnosticComponent(
             metric_id="loss",
@@ -953,7 +953,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             value=2.0,
         ),
     )
-    first_signature = store.publish_signature(
+    first_signature = store.publish(
         DiagnosticSignature(
             run=run,
             stage_id="train",
@@ -962,7 +962,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             created_at=created,
         )
     )
-    second_signature = store.publish_signature(
+    second_signature = store.publish(
         DiagnosticSignature(
             run=run,
             stage_id="eval",
@@ -977,7 +977,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
         metric_ids=("loss",),
         dimensions=1,
     )
-    first = store.publish_vector(
+    first = store.publish(
         KnowledgeVector(
             view=view,
             source=first_signature.record,
@@ -985,7 +985,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             created_at=created,
         )
     )
-    second = store.publish_vector(
+    second = store.publish(
         KnowledgeVector(
             view=view,
             source=second_signature.record,
@@ -993,7 +993,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             created_at=created,
         )
     )
-    store.publish_retrieval_judgment(
+    store.publish(
         RetrievalJudgment(
             query_vector=first.record,
             candidate_vector=second.record,

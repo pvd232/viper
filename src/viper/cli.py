@@ -13,8 +13,6 @@ from typing import Any, Literal, NoReturn
 import viper._subprocess as subprocess
 
 from .api import (
-    KNOWLEDGE_PUBLICATION_MODELS,
-    KNOWLEDGE_QUERY_REGISTRY,
     OPERATIONS,
     APIModel,
     OperationName,
@@ -452,20 +450,12 @@ def build_parser() -> ArgumentParser:
         help="run one exact knowledge query",
     )
     add_root(knowledge_search)
-    knowledge_search.add_argument(
-        "kind",
-        choices=sorted(KNOWLEDGE_QUERY_REGISTRY),
-    )
-    knowledge_search.add_argument("--query", type=parse_query, default={})
+    knowledge_search.add_argument("--query", type=parse_query, required=True)
     knowledge_publish = knowledge_commands.add_parser(
         "publish",
         help="publish one typed knowledge record",
     )
     add_root(knowledge_publish)
-    knowledge_publish.add_argument(
-        "kind",
-        choices=sorted(KNOWLEDGE_PUBLICATION_MODELS),
-    )
     knowledge_publish.add_argument("record", type=parse_query)
     knowledge_publish.add_argument("--published-at")
 
@@ -634,7 +624,7 @@ def _operation_and_payload(
         elif knowledge_command == "journal":
             command = "publish-run-journal"
         else:
-            command = values.pop("kind").replace("_", "-")
+            command = f"{knowledge_command}-knowledge"
     operation = CLI_OPERATION_REGISTRY[command]
     if operation == "restore":
         reference = values.pop("run_reference")

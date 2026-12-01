@@ -70,12 +70,12 @@ Knowledge operations use nested commands:
 
 ```bash
 viper knowledge refresh --root .
-viper --json knowledge search search_assertions --root . --query '{"limit":20}'
+viper --json knowledge search --root . --query '{"kind":"assertions","limit":20}'
 viper knowledge publish --help
 ```
 
 The final argument to `knowledge search` selects the typed API operation. For example,
-use `knowledge search search_assertions` to select the `search_assertions` operation.
+use `knowledge search --query JSON` with a typed query kind.
 See [catalog and knowledge](../how-to/catalog-knowledge-mcp.md) for indexing and
 publication.
 

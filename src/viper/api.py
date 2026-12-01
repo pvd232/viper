@@ -87,7 +87,6 @@ from .journal import AttemptState
 from .journals import JournalPublicationResult
 from .journals import publish_run_journal as publish_saved_journal
 from .knowledge import (
-    KNOWLEDGE_RECORD_TYPES,
     AssertionQuery,
     AssignmentQuery,
     DiagnosticQuery,
@@ -95,6 +94,7 @@ from .knowledge import (
     ImpactQuery,
     KnowledgePage,
     KnowledgePublicationResult,
+    KnowledgeQuery,
     KnowledgeRecordEnvelope,
     ModulationQuery,
     PrimitivePage,
@@ -192,25 +192,8 @@ OperationName = Literal[
     "search_benchmarks",
     "knowledge_refresh",
     "publish_run_journal",
-    "search_primitives",
-    "search_assignments",
-    "search_modulations",
-    "search_effects",
-    "search_impacts",
-    "search_diagnostics",
-    "search_assertions",
-    "search_retrieval_judgments",
-    "search_similar",
-    "publish_ontology",
-    "publish_assignment",
-    "publish_modulation",
-    "publish_effect",
-    "publish_impact_policy",
-    "publish_impact",
-    "publish_diagnostic",
-    "publish_assertion",
-    "publish_vector",
-    "publish_retrieval_judgment",
+    "search_knowledge",
+    "publish_knowledge",
 ]
 FailureOrigin = Literal["request", "application", "cli", "internal"]
 ErrorCode = Literal[
@@ -908,12 +891,13 @@ class KnowledgeSearchRequest(APIModel):
     """Select one workspace and one exact knowledge query payload."""
 
     root: Path
-    query: dict[str, Any] = Field(default_factory=dict)
+    query: KnowledgeQuery
 
 
 class KnowledgeSearchSuccess(SuccessModel):
     """Return one typed exact or similarity-search result."""
 
+    operation: Literal["search_knowledge"] = "search_knowledge"
     page: PrimitivePage | KnowledgePage | SimilarityPage
 
 
@@ -924,32 +908,24 @@ class PublishKnowledgeRequest(APIModel):
     record: KnowledgeRecordEnvelope
     published_at: datetime | None = None
 
+    @model_validator(mode="after")
+    def validate_timestamp(self) -> Self:
+        """Require a timestamp only for impact policy publication."""
+        if self.record.record_kind == "impact_policy":
+            if self.published_at is None:
+                raise ValueError("impact policy publication requires published_at")
+        elif self.published_at is not None:
+            raise ValueError(
+                "published_at is only accepted for impact policy publication"
+            )
+        return self
+
 
 class PublishKnowledgeSuccess(SuccessModel):
     """Return immutable record and manifest references."""
 
+    operation: Literal["publish_knowledge"] = "publish_knowledge"
     publication: KnowledgePublicationResult
-
-
-KNOWLEDGE_PUBLICATION_MODELS = {
-    f"publish_{kind}": models for kind, models in KNOWLEDGE_RECORD_TYPES.items()
-}
-
-
-_KNOWLEDGE_QUERY_ROUTES: dict[OperationName, tuple[type[BaseModel], str]] = {
-    "search_primitives": (PrimitiveQuery, "primitives"),
-    "search_assignments": (AssignmentQuery, "assignments"),
-    "search_modulations": (ModulationQuery, "modulations"),
-    "search_effects": (EffectQuery, "effects"),
-    "search_impacts": (ImpactQuery, "impacts"),
-    "search_diagnostics": (DiagnosticQuery, "diagnostics"),
-    "search_assertions": (AssertionQuery, "assertions"),
-    "search_retrieval_judgments": (RetrievalJudgmentQuery, "retrieval_judgments"),
-    "search_similar": (SimilarityQuery, "similar"),
-}
-KNOWLEDGE_QUERY_REGISTRY = {
-    operation: model for operation, (model, _) in _KNOWLEDGE_QUERY_ROUTES.items()
-}
 
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
@@ -2046,163 +2022,21 @@ def publish_run_journal(request: PublishRunJournalRequest) -> PublishRunJournalS
     return PublishRunJournalSuccess(result=result)
 
 
-def _search_knowledge(
-    operation: OperationName, request: KnowledgeSearchRequest
-) -> KnowledgeSearchSuccess:
-    """Validate and invoke the catalog method for one fixed knowledge query."""
-    query = KNOWLEDGE_QUERY_REGISTRY[operation].model_validate(request.query)
-    return _query_knowledge(operation, request, query)
+def search_knowledge(request: KnowledgeSearchRequest) -> KnowledgeSearchSuccess:
+    """Query the catalog with one typed knowledge filter."""
+    root = _root(request.root, "search_knowledge")
+    page = getattr(catalog(root=root).knowledge, request.query.kind)(request.query)
+    return KnowledgeSearchSuccess(page=page)
 
 
-def _query_knowledge(
-    operation: OperationName, request: KnowledgeSearchRequest, query: BaseModel
-) -> KnowledgeSearchSuccess:
-    """Execute the already validated operation-specific query."""
-    repository_root = _root(request.root, operation)
-    _, method = _KNOWLEDGE_QUERY_ROUTES[operation]
-    page = getattr(catalog(root=repository_root).knowledge, method)(query)
-    return KnowledgeSearchSuccess(operation=operation, page=page)
-
-
-def search_primitives(request: KnowledgeSearchRequest) -> KnowledgeSearchSuccess:
-    """Return ontology primitives matching one exact query."""
-    return _search_knowledge("search_primitives", request)
-
-
-def search_assignments(request: KnowledgeSearchRequest) -> KnowledgeSearchSuccess:
-    """Return primitive assignments matching one exact query."""
-    return _search_knowledge("search_assignments", request)
-
-
-def search_modulations(request: KnowledgeSearchRequest) -> KnowledgeSearchSuccess:
-    """Return controlled modulations matching one exact query."""
-    return _search_knowledge("search_modulations", request)
-
-
-def search_effects(request: KnowledgeSearchRequest) -> KnowledgeSearchSuccess:
-    """Return effect estimates matching one exact query."""
-    return _search_knowledge("search_effects", request)
-
-
-def search_impacts(request: KnowledgeSearchRequest) -> KnowledgeSearchSuccess:
-    """Return impact assessments matching one exact query."""
-    return _search_knowledge("search_impacts", request)
-
-
-def search_diagnostics(request: KnowledgeSearchRequest) -> KnowledgeSearchSuccess:
-    """Return diagnostic signatures matching one exact query."""
-    return _search_knowledge("search_diagnostics", request)
-
-
-def search_assertions(request: KnowledgeSearchRequest) -> KnowledgeSearchSuccess:
-    """Return journal assertions matching one exact query."""
-    return _search_knowledge("search_assertions", request)
-
-
-def search_retrieval_judgments(
-    request: KnowledgeSearchRequest,
-) -> KnowledgeSearchSuccess:
-    """Return retrieval judgments matching one exact query."""
-    return _search_knowledge("search_retrieval_judgments", request)
-
-
-def search_similar(request: KnowledgeSearchRequest) -> KnowledgeSearchSuccess:
-    """Rank vectors inside one exact view."""
-    return _search_knowledge("search_similar", request)
-
-
-def _knowledge_publication_error(
-    operation: OperationName, request: PublishKnowledgeRequest
-) -> str | None:
-    """Check the record kind and required timestamp before invoking its store."""
-    if not isinstance(request.record.value, KNOWLEDGE_PUBLICATION_MODELS[operation]):
-        return "knowledge record kind differs from the operation"
-    if operation == "publish_impact_policy":
-        if request.published_at is None:
-            return "impact policy publication requires published_at"
-    elif request.published_at is not None:
-        return "published_at is only accepted for impact policy publication"
-    return None
-
-
-def _publish_knowledge(
-    operation: OperationName,
-    request: PublishKnowledgeRequest,
-) -> PublishKnowledgeSuccess:
-    """Route one typed envelope through its matching store method."""
-    error = _knowledge_publication_error(operation, request)
-    if error is not None:
-        raise ValueError(error)
-    return _publish_validated_knowledge(operation, request)
-
-
-def _publish_validated_knowledge(
-    operation: OperationName, request: PublishKnowledgeRequest
-) -> PublishKnowledgeSuccess:
-    """Publish the already validated operation-specific record."""
-    repository_root = _root(request.root, operation)
-    method = "publish_signature" if operation == "publish_diagnostic" else operation
-    publish = getattr(open_knowledge(root=repository_root), method)
-    value = request.record.value
-    if operation == "publish_impact_policy":
-        result = publish(value, published_at=request.published_at)
-    else:
-        result = publish(value)
-    return PublishKnowledgeSuccess(operation=operation, publication=result)
-
-
-def publish_ontology(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
-    """Publish one ontology record."""
-    return _publish_knowledge("publish_ontology", request)
-
-
-def publish_assignment(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
-    """Publish one primitive assignment record."""
-    return _publish_knowledge("publish_assignment", request)
-
-
-def publish_modulation(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
-    """Publish one controlled modulation record."""
-    return _publish_knowledge("publish_modulation", request)
-
-
-def publish_effect(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
-    """Publish one effect estimate record."""
-    return _publish_knowledge("publish_effect", request)
-
-
-def publish_impact_policy(
-    request: PublishKnowledgeRequest,
-) -> PublishKnowledgeSuccess:
-    """Publish one impact policy record."""
-    return _publish_knowledge("publish_impact_policy", request)
-
-
-def publish_impact(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
-    """Publish one impact assessment record."""
-    return _publish_knowledge("publish_impact", request)
-
-
-def publish_diagnostic(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
-    """Publish one diagnostic signature record."""
-    return _publish_knowledge("publish_diagnostic", request)
-
-
-def publish_assertion(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
-    """Publish one journal assertion record."""
-    return _publish_knowledge("publish_assertion", request)
-
-
-def publish_vector(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
-    """Publish one knowledge vector record."""
-    return _publish_knowledge("publish_vector", request)
-
-
-def publish_retrieval_judgment(
-    request: PublishKnowledgeRequest,
-) -> PublishKnowledgeSuccess:
-    """Publish one reviewed retrieval judgment record."""
-    return _publish_knowledge("publish_retrieval_judgment", request)
+def publish_knowledge(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
+    """Publish one immutable typed knowledge record."""
+    root = _root(request.root, "publish_knowledge")
+    return PublishKnowledgeSuccess(
+        publication=open_knowledge(root=root).publish(
+            request.record.value, published_at=request.published_at
+        )
+    )
 
 
 OperationEffect = Literal["excluded", "observe", "read_effect", "execute"]
@@ -2241,25 +2075,8 @@ _OPERATION_REGISTRY: dict[OperationName, tuple[Handler, OperationEffect]] = {
     "search_benchmarks": (search_benchmarks, "observe"),
     "knowledge_refresh": (knowledge_refresh, "execute"),
     "publish_run_journal": (publish_run_journal, "execute"),
-    "search_primitives": (search_primitives, "observe"),
-    "search_assignments": (search_assignments, "observe"),
-    "search_modulations": (search_modulations, "observe"),
-    "search_effects": (search_effects, "observe"),
-    "search_impacts": (search_impacts, "observe"),
-    "search_diagnostics": (search_diagnostics, "observe"),
-    "search_assertions": (search_assertions, "observe"),
-    "search_retrieval_judgments": (search_retrieval_judgments, "observe"),
-    "search_similar": (search_similar, "observe"),
-    "publish_ontology": (publish_ontology, "execute"),
-    "publish_assignment": (publish_assignment, "execute"),
-    "publish_modulation": (publish_modulation, "execute"),
-    "publish_effect": (publish_effect, "execute"),
-    "publish_impact_policy": (publish_impact_policy, "execute"),
-    "publish_impact": (publish_impact, "execute"),
-    "publish_diagnostic": (publish_diagnostic, "execute"),
-    "publish_assertion": (publish_assertion, "execute"),
-    "publish_vector": (publish_vector, "execute"),
-    "publish_retrieval_judgment": (publish_retrieval_judgment, "execute"),
+    "search_knowledge": (search_knowledge, "observe"),
+    "publish_knowledge": (publish_knowledge, "execute"),
 }
 OPERATIONS = tuple(_OPERATION_REGISTRY)
 HANDLER_REGISTRY = {
@@ -2306,7 +2123,20 @@ SCHEMA_REGISTRY.update(
         "RunResult": RunResult,
         "StageApplicationUnion": StageApplicationUnion,
         "ViperFailure": ViperFailure,
-        **{model.__name__: model for model in KNOWLEDGE_QUERY_REGISTRY.values()},
+        **{
+            model.__name__: model
+            for model in (
+                PrimitiveQuery,
+                AssignmentQuery,
+                ModulationQuery,
+                EffectQuery,
+                ImpactQuery,
+                DiagnosticQuery,
+                AssertionQuery,
+                RetrievalJudgmentQuery,
+                SimilarityQuery,
+            )
+        },
     }
 )
 
@@ -2340,15 +2170,6 @@ def dispatch(
     request_type = REQUEST_REGISTRY[operation]
     try:
         request = request_type.model_validate(payload)
-        query = (
-            KNOWLEDGE_QUERY_REGISTRY[operation].model_validate(request.query)
-            if isinstance(request, KnowledgeSearchRequest)
-            else None
-        )
-        if isinstance(request, PublishKnowledgeRequest):
-            error = _knowledge_publication_error(operation, request)
-            if error is not None:
-                raise ValueError(error)
         if bind is not None:
             request = bind(request)
     except ValueError as exc:
@@ -2356,11 +2177,6 @@ def dispatch(
     except OSError:
         return request_failure(operation, ValueError("request path is unavailable"))
     try:
-        if isinstance(request, KnowledgeSearchRequest):
-            assert query is not None
-            return _query_knowledge(operation, request, query)
-        if isinstance(request, PublishKnowledgeRequest):
-            return _publish_validated_knowledge(operation, request)
         return HANDLER_REGISTRY[operation](request)
     except ViperError as exc:
         return exc.failure
@@ -2545,33 +2361,17 @@ __all__ = [
     "PublishRunJournalRequest",
     "PublishRunJournalSuccess",
     "publish_run_journal",
+    "search_knowledge",
+    "publish_knowledge",
     "lineage",
     "plan_diff",
     "preflight",
-    "publish_assertion",
-    "publish_assignment",
-    "publish_diagnostic",
-    "publish_effect",
-    "publish_impact",
-    "publish_modulation",
-    "publish_ontology",
-    "publish_retrieval_judgment",
-    "publish_vector",
     "result_json_bytes",
     "run_many",
     "search_artifacts",
-    "search_assertions",
-    "search_assignments",
     "search_benchmarks",
-    "search_diagnostics",
-    "search_effects",
-    "search_impacts",
     "search_measurements",
-    "search_modulations",
-    "search_primitives",
-    "search_retrieval_judgments",
     "search_runs",
-    "search_similar",
     "status",
     "publication_status",
     "retry_publication",

@@ -113,7 +113,7 @@ from datetime import UTC, datetime
 from viper.knowledge import AssertionQuery, JournalAssertion, JournalEvidence, knowledge
 
 store = knowledge(root=root)
-publication = store.publish_assertion(
+publication = store.publish(
     JournalAssertion(
         assertion_id="fitted_slope",
         kind="observation",
@@ -145,19 +145,21 @@ referenced run supplies the experimental evidence supporting it.
 
 Use the record that matches the claim you are storing. The models and their
 validators are defined in [`viper.knowledge`](../../src/viper/knowledge.py).
+Publish any of these records with `store.publish(value)`; impact policies also require
+`published_at`.
 
-| Claim or definition | Model | Publication method |
-| --- | --- | --- |
-| A vocabulary of terms and parent relationships | `OntologySpec` | `publish_ontology()` |
-| A term assigned to an experimental object | `DeclaredPrimitiveAssignment`, `InferredPrimitiveAssignment`, or `ReviewedPrimitiveAssignment` | `publish_assignment()` |
-| A controlled change between runs | `Modulation` | `publish_modulation()` |
-| An estimated improvement across matched pairs | `EffectEstimate` | `publish_effect()` |
-| Rules for interpreting practical importance | `ImpactPolicy` | `publish_impact_policy()` |
-| An assessment under those rules | `ImpactAssessment` | `publish_impact()` |
-| A structured diagnostic observation | `DiagnosticSignature` | `publish_signature()` |
-| An observation, hypothesis, decision, or exclusion | `JournalAssertion` | `publish_assertion()` |
-| A vector for finding related records | `KnowledgeVector` | `publish_vector()` |
-| A review of a retrieval result | `RetrievalJudgment` | `publish_retrieval_judgment()` |
+| Claim or definition | Model |
+| --- | --- |
+| A vocabulary of terms and parent relationships | `OntologySpec` |
+| A term assigned to an experimental object | `DeclaredPrimitiveAssignment`, `InferredPrimitiveAssignment`, or `ReviewedPrimitiveAssignment` |
+| A controlled change between runs | `Modulation` |
+| An estimated improvement across matched pairs | `EffectEstimate` |
+| Rules for interpreting practical importance | `ImpactPolicy` |
+| An assessment under those rules | `ImpactAssessment` |
+| A structured diagnostic observation | `DiagnosticSignature` |
+| An observation, hypothesis, decision, or exclusion | `JournalAssertion` |
+| A vector for finding related records | `KnowledgeVector` |
+| A review of a retrieval result | `RetrievalJudgment` |
 
 For similarity search, publish vectors under a `DiagnosticVectorView` or
 `JournalVectorView`, then query that exact view and version with `SimilarityQuery`.
@@ -177,10 +179,10 @@ publication of historical or edited notes from saved runs.
 Start the server with execute access as shown in the
 [agent reference](../reference/agents.md#connect-a-client). Call `knowledge_refresh`
 with `{}` to project the local knowledge head while preserving indexed runs and
-reuse candidates. Then call `search_assertions` with:
+reuse candidates. Then call `search_knowledge` with:
 
 ```json
-{"query": {"kinds": ["observation"], "statuses": ["proposed"], "limit": 20}}
+{"query": {"kind": "assertions", "kinds": ["observation"], "statuses": ["proposed"], "limit": 20}}
 ```
 
 Each item returns `reference` and `record`; `record.value` contains the assertion
@@ -188,14 +190,14 @@ and its evidence. For another page, copy `page.next_cursor` into `query.cursor`
 and retain the filters. Select assertions by kind, status, evidence kind, or
 primitive IDs, then inspect the assertion IDs returned in the matching rows.
 
-After the knowledge-search example, call `search_diagnostics` with:
+After the knowledge-search example, call `search_knowledge` with:
 
 ```json
-{"query": {"metric_ids": ["mean_squared_error", "slope_error"], "limit": 20}}
+{"query": {"kind": "diagnostics", "metric_ids": ["mean_squared_error", "slope_error"], "limit": 20}}
 ```
 
 Copy the two actual `record.value.components[].value` values in their recorded
-order into `search_similar`'s `query.values`, with `view_id="training_errors"`
+order into `search_knowledge`'s `query.values`, with `kind="similar"`, with `view_id="training_errors"`
 and `view_version="1"`. `get_schema` with `{"name":"SimilarityQuery"}` returns
 the exact fields. The same operations are available through CLI and Python;
 MCP requests omit root fields because the server owns the workspace.

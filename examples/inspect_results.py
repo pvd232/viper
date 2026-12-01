@@ -98,7 +98,7 @@ def main() -> None:
     print(f"selected run measurements: {len(selected.items)}")
 
     store = knowledge(root=root)
-    publication = store.publish_assertion(
+    publication = store.publish(
         JournalAssertion(
             assertion_id="fitted_slope",
             kind="observation",

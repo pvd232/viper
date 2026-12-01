@@ -445,25 +445,8 @@ operations.
 | `search_benchmarks` | `SearchBenchmarksRequest` | `SearchBenchmarksSuccess` | `search-benchmarks` |
 | `knowledge_refresh` | `KnowledgeRefreshRequest` | `KnowledgeRefreshSuccess` | `knowledge refresh` |
 | `publish_run_journal` | `PublishRunJournalRequest` | `PublishRunJournalSuccess` | `knowledge journal` |
-| `search_primitives` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search search_primitives` |
-| `search_assignments` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search search_assignments` |
-| `search_modulations` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search search_modulations` |
-| `search_effects` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search search_effects` |
-| `search_impacts` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search search_impacts` |
-| `search_diagnostics` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search search_diagnostics` |
-| `search_assertions` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search search_assertions` |
-| `search_retrieval_judgments` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search search_retrieval_judgments` |
-| `search_similar` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search search_similar` |
-| `publish_ontology` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish publish_ontology` |
-| `publish_assignment` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish publish_assignment` |
-| `publish_modulation` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish publish_modulation` |
-| `publish_effect` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish publish_effect` |
-| `publish_impact_policy` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish publish_impact_policy` |
-| `publish_impact` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish publish_impact` |
-| `publish_diagnostic` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish publish_diagnostic` |
-| `publish_assertion` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish publish_assertion` |
-| `publish_vector` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish publish_vector` |
-| `publish_retrieval_judgment` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish publish_retrieval_judgment` |
+| `search_knowledge` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search` |
+| `publish_knowledge` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish` |
 
 Python callers may invoke an operation directly or send untyped input through
 `dispatch()`:

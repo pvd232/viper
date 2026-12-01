@@ -183,7 +183,7 @@ def main() -> None:
     ordered = tuple(components)
     now = datetime.now(UTC)
     store = knowledge(root=root)
-    signature = store.publish_signature(
+    signature = store.publish(
         DiagnosticSignature(
             run=result.reference,
             stage_id="train",
@@ -199,12 +199,12 @@ def main() -> None:
         dimensions=len(ordered),
     )
     values = tuple(part.value for part in ordered)
-    store.publish_vector(
+    store.publish(
         KnowledgeVector(
             view=view, source=signature.record, values=values, created_at=now
         )
     )
-    store.publish_assertion(
+    store.publish(
         JournalAssertion(
             assertion_id=f"slope_{draft.run_id}",
             kind="observation",

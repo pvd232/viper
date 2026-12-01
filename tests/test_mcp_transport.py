@@ -443,7 +443,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                     ),
                 )
                 published = await client.call_tool(
-                    "publish_assertion",
+                    "publish_knowledge",
                     {
                         "record": {
                             "record_kind": "assertion",
@@ -464,7 +464,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                     created_at=created_at,
                 )
                 saved = await client.call_tool(
-                    "publish_vector",
+                    "publish_knowledge",
                     {
                         "record": {
                             "record_kind": "vector",
@@ -482,7 +482,9 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                     "assertion_statuses": ["proposed"],
                     "limit": 3,
                 }
-                result = await client.call_tool("search_similar", {"query": query})
+                result = await client.call_tool(
+                    "search_knowledge", {"query": {"kind": "similar", **query}}
+                )
                 assert not result.is_error, result.structured_content
                 assert result.structured_content is not None
                 matches = result.structured_content["page"]["items"]
@@ -512,14 +514,16 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 assert retained.encoding == encoded.encodings[index]
                 assert retained.view == view
                 query["assertion_statuses"] = ["reviewed"]
-                filtered = await client.call_tool("search_similar", {"query": query})
+                filtered = await client.call_tool(
+                    "search_knowledge", {"query": {"kind": "similar", **query}}
+                )
                 assert not filtered.is_error, filtered.structured_content
                 assert filtered.structured_content is not None
                 assert filtered.structured_content["page"]["items"] == []
                 query["assertion_statuses"] = ["proposed"]
                 query["view_version"] = "different-encoder-runtime"
                 incompatible = await client.call_tool(
-                    "search_similar", {"query": query}
+                    "search_knowledge", {"query": {"kind": "similar", **query}}
                 )
                 assert not incompatible.is_error, incompatible.structured_content
                 assert incompatible.structured_content is not None
@@ -646,7 +650,8 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 passages = parse_journal(journal_raw)
                 expected = encode_journal(tuple(passage.text for passage in passages))
                 assertions = await client.call_tool(
-                    "search_assertions", {"query": {"kinds": ["observation"]}}
+                    "search_knowledge",
+                    {"query": {"kind": "assertions", "kinds": ["observation"]}},
                 )
                 assert not assertions.is_error, assertions.structured_content
                 assert assertions.structured_content is not None
@@ -669,9 +674,10 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     evidence.kind == "measurement" for evidence in assertion.evidence
                 )
                 found = await client.call_tool(
-                    "search_similar",
+                    "search_knowledge",
                     {
                         "query": {
+                            "kind": "similar",
                             "view_id": "journal-qwen3-0.6b",
                             "view_version": expected.encodings[0].encoder_sha256,
                             "values": expected.values[0],
@@ -707,7 +713,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 forged = vector.model_dump(mode="json")
                 forged["encoding"]["text_sha256"] = "0" * 64
                 rejected = await client.call_tool(
-                    "publish_vector",
+                    "publish_knowledge",
                     {"record": {"record_kind": "vector", "value": forged}},
                 )
                 assert rejected.is_error
@@ -738,7 +744,9 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     "publish_run_journal", publication_arguments
                 )
                 assert invalid.is_error
-                still_original = await client.call_tool("search_assertions", {})
+                still_original = await client.call_tool(
+                    "search_knowledge", {"query": {"kind": "assertions"}}
+                )
                 assert still_original.structured_content is not None
                 assert len(still_original.structured_content["page"]["items"]) == 1
 
@@ -768,7 +776,9 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 )
                 assert revision["source"] != publication["source"]
                 assert revision["vectors"] != publication["vectors"]
-                all_notes = await client.call_tool("search_assertions", {})
+                all_notes = await client.call_tool(
+                    "search_knowledge", {"query": {"kind": "assertions"}}
+                )
                 assert all_notes.structured_content is not None
                 assert {
                     item["record"]["value"]["text"]
@@ -818,7 +828,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     created_at=datetime(2026, 1, 1, tzinfo=UTC),
                 )
                 published = await client.call_tool(
-                    "publish_ontology",
+                    "publish_knowledge",
                     {
                         "record": KnowledgeRecordEnvelope(
                             record_kind="ontology", value=ontology
@@ -841,7 +851,13 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                             for table in execution_tables
                         } == before_rows
                     found = await client.call_tool(
-                        "search_primitives", {"query": {"primitive_ids": ["hopfield"]}}
+                        "search_knowledge",
+                        {
+                            "query": {
+                                "kind": "primitives",
+                                "primitive_ids": ["hopfield"],
+                            }
+                        },
                     )
                     assert not found.is_error
                     assert len(found.structured_content["page"]["items"]) == 1

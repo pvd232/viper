@@ -219,6 +219,6 @@ def test_publication_rejects_assertion_not_matching_retained_span(
         ),
     )
     with pytest.raises(ValueError, match="source passage differs"):
-        knowledge(
-            root=tmp_path, destination=LocalStorageDestination()
-        ).publish_assertion(assertion)
+        knowledge(root=tmp_path, destination=LocalStorageDestination()).publish(
+            assertion
+        )

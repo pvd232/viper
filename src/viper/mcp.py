@@ -24,8 +24,6 @@ from ._local_scope import scoped_local_resolution
 from ._storage_registry import StorageRegistry, StorageRegistryError
 from .api import (
     HANDLER_REGISTRY,
-    KNOWLEDGE_PUBLICATION_MODELS,
-    KNOWLEDGE_QUERY_REGISTRY,
     OPERATION_EFFECTS,
     REQUEST_REGISTRY,
     APIModel,
@@ -151,32 +149,6 @@ def tool_registry(access: AccessMode = "read") -> tuple[types.Tool, ...]:
                 }
                 for field, other in (("path", "run_id"), ("run_id", "path"))
             ]
-        if operation in KNOWLEDGE_QUERY_REGISTRY:
-            query_schema = KNOWLEDGE_QUERY_REGISTRY[operation].model_json_schema()
-            schema.setdefault("$defs", {}).update(query_schema.pop("$defs", {}))
-            schema["properties"]["query"] = query_schema
-            if query_schema.get("required"):
-                schema.setdefault("required", []).append("query")
-        if operation in KNOWLEDGE_PUBLICATION_MODELS:
-            record = schema["$defs"]["KnowledgeRecordEnvelope"]["properties"]
-            record["record_kind"] = {
-                "type": "string",
-                "const": operation.removeprefix("publish_"),
-            }
-            record["value"] = {
-                "anyOf": [
-                    {"$ref": f"#/$defs/{model.__name__}"}
-                    for model in KNOWLEDGE_PUBLICATION_MODELS[operation]
-                ]
-            }
-            if operation == "publish_impact_policy":
-                schema.setdefault("required", []).append("published_at")
-                schema["properties"]["published_at"] = {
-                    "type": "string",
-                    "format": "date-time",
-                }
-            else:
-                schema["properties"]["published_at"] = {"type": "null", "default": None}
         result_schema = TypeAdapter(cast(Any, success | ViperFailure)).json_schema()
         result_schema["type"] = "object"
         description = inspect.getdoc(HANDLER_REGISTRY[operation]) or operation
@@ -187,11 +159,6 @@ def tool_registry(access: AccessMode = "read") -> tuple[types.Tool, ...]:
         elif operation == "catalog_refresh":
             description += (
                 " Include all runs and benchmarks that should remain indexed."
-            )
-        elif operation == "search_similar":
-            description = (
-                "Rank a nonzero encoded vector in its exact view ID and version. "
-                "Returns the requested top matches."
             )
         elif operation.startswith("search_"):
             description += (

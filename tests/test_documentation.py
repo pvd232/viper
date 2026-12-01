@@ -143,7 +143,7 @@ def test_current_documented_cli_invocations_match_the_parser() -> None:
 
 
 @pytest.mark.parametrize(
-    ("operation", "block"), (("search_assertions", 0), ("search_diagnostics", 1))
+    ("operation", "block"), (("search_knowledge", 0), ("search_knowledge", 1))
 )
 def test_documented_mcp_knowledge_queries_match_live_requests(
     operation: OperationName, block: int
@@ -203,15 +203,10 @@ def test_api_operation_table_matches_python_and_cli_surfaces() -> None:
             expected[operation] = "knowledge refresh"
         elif operation == "publish_run_journal":
             expected[operation] = "knowledge journal"
-        elif operation.startswith("publish_"):
-            expected[operation] = f"knowledge publish {operation}"
-        elif expected[operation].startswith("search-") and operation not in {
-            "search_runs",
-            "search_artifacts",
-            "search_measurements",
-            "search_benchmarks",
-        }:
-            expected[operation] = f"knowledge search {operation}"
+        elif operation == "publish_knowledge":
+            expected[operation] = "knowledge publish"
+        elif operation == "search_knowledge":
+            expected[operation] = "knowledge search"
     assert tuple(documented) == OPERATIONS
     assert documented == expected
 
