@@ -50,9 +50,9 @@ from viper.repository import RootError
 from viper.reuse import StageReuseCandidate
 from viper.serialization import document_digest, parse_yaml_bytes
 from viper.storage import (
+    ArtifactStore,
     LocalStorageDestination,
     local_artifact_store,
-    publish_resolved_files,
     workflow,
 )
 
@@ -411,10 +411,8 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
         embedder=encoded.encoder,
         dimensions=encoded.encoder.dimensions,
     )
-    document = publish_resolved_files(
-        {"knowledge/semantic-fixture.md": raw},
-        root=root,
-        destination=LocalStorageDestination(),
+    document = ArtifactStore(root).write(
+        {"knowledge/semantic-fixture.md": raw}, destination=LocalStorageDestination()
     )["knowledge/semantic-fixture.md"]
     catalog(root=root).refresh()
     created_at = datetime(2026, 1, 1, tzinfo=UTC)
@@ -504,7 +502,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                     matches[0]["vector"]["stored_at"]
                 )
                 retained = KnowledgeRecordEnvelope.model_validate(
-                    parse_yaml_bytes(local_artifact_store(location).fetch(location))
+                    parse_yaml_bytes(local_artifact_store(location).read(location))
                 ).value
                 assert isinstance(retained, KnowledgeVector)
                 assert retained.values == encoded.values[index]
@@ -662,7 +660,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 assert assertion.source is not None
                 document = assertion.source.document
                 assert isinstance(document.stored_at, LocalFileRef)
-                retained = local_artifact_store(document.stored_at).fetch(
+                retained = local_artifact_store(document.stored_at).read(
                     document.stored_at
                 )
                 assert retained == journal_raw
@@ -686,7 +684,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 assert len(matches) == 1
                 reference = matches[0]["vector"]
                 location = LocalFileRef.model_validate(reference["stored_at"])
-                vector_raw = local_artifact_store(location).fetch(location)
+                vector_raw = local_artifact_store(location).read(location)
                 vector = KnowledgeRecordEnvelope.model_validate(
                     parse_yaml_bytes(vector_raw)
                 ).value

@@ -32,7 +32,6 @@ from viper.serialization import document_digest
 from viper.storage import (
     ArtifactStore,
     LocalStorageDestination,
-    publish_resolved_files,
 )
 
 
@@ -199,10 +198,8 @@ def test_publication_rejects_assertion_not_matching_retained_span(
 ) -> None:
     """Reject a forged offset even when the assertion's own digest is correct."""
     raw = b"First passage.\nSecond passage.\n"
-    source = publish_resolved_files(
-        {"knowledge/journal.md": raw},
-        root=tmp_path,
-        destination=LocalStorageDestination(),
+    source = ArtifactStore(tmp_path).write(
+        {"knowledge/journal.md": raw}, destination=LocalStorageDestination()
     )["knowledge/journal.md"]
     run_ref = ArtifactStore(tmp_path).resolved_files({"run.yaml": b"run"})[0]
     assertion = JournalAssertion(

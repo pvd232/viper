@@ -912,7 +912,7 @@ from viper.evidence import VerificationPolicy
 root = Path(sys.argv[1])
 result = RunResult.model_validate(parse_yaml_bytes(Path(sys.argv[2]).read_bytes()))
 store = ArtifactStore(root)
-run = RunPlan.model_validate(parse_yaml_bytes(store.fetch(result.spec.stored_at)))
+run = RunPlan.model_validate(parse_yaml_bytes(store.read(result.spec.stored_at)))
 fetcher = RunFetcher(root, store, str(run.source.repository))
 policy = VerificationPolicy(
     trusted_source_repositories=frozenset({str(run.source.repository)})

@@ -5,8 +5,10 @@
 ## 0.5.0 — 2026-11-30
 
 - Discover the storage workspace from its marker or active workflow. Use
-  `workflow()`, `ArtifactStore()`, and `publish_resolved_files(files)` with
+  `workflow()` and `ArtifactStore().write(files)` with
   the configured destination. Select overrides when opening a workflow.
+- Read standalone publications by their exact logical key or saved reference
+  document; preserve ambiguity checks and immutable verification.
 - Standardize the public execution, authoring, storage, artifact and retention
   workspace argument on `root`. Pass the root to artifact path and reference
   helpers as an optional keyword.

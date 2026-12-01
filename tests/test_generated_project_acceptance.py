@@ -212,7 +212,7 @@ def _freeze(
     )
     run_path = f"{run_root}/spec.yaml"
     files[run_path] = serialize_document(run)
-    ArtifactStore(root).publish(files)
+    ArtifactStore(root).snapshot(files).commit
     for relative_path, raw in files.items():
         target = root / relative_path
         target.parent.mkdir(parents=True, exist_ok=True)

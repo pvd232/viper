@@ -4164,10 +4164,10 @@ def test_knowledge_records_preserve_immutable_evidence(tmp_path: Path) -> None:
 
     local = ArtifactStore(tmp_path)
     first_record = KnowledgeRecordEnvelope.model_validate(
-        parse_yaml_bytes(local.fetch(first.record.stored_at))
+        parse_yaml_bytes(local.read(first.record.stored_at))
     )
     second_manifest = KnowledgeManifest.model_validate(
-        parse_yaml_bytes(local.fetch(second.manifest.stored_at))
+        parse_yaml_bytes(local.read(second.manifest.stored_at))
     )
     assert first_record.record_kind == "ontology"
     assert first_record.value == ontology

@@ -434,7 +434,7 @@ def freeze_protocol_plan(
     run_raw = serialize_document(run)
     files[run_path] = run_raw
     store = ArtifactStore(root)
-    commit = store.publish(files)
+    commit = store.snapshot(files).commit
     paths = tuple(root / path for path in files)
     for path, raw in zip(paths, files.values(), strict=True):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1380,7 +1380,7 @@ def test_train_stage_captures_local_external_input(
         row.value for row in verified.measurements if row.metric_id == "parameter_bytes"
     ) == float(len(b"parameters") + len(b"prior"))
     assert (
-        store.fetch(
+        store.read(
             LocalFileRef(
                 workspace=root,
                 store=train_stage_ref.snapshot.store,
@@ -1397,7 +1397,7 @@ def test_train_stage_captures_local_external_input(
         / ".viper"
     ).exists()
     invocation = StageInvocationReceipt.model_validate(
-        parse_yaml_bytes(store.fetch(verified.attempts[-1].invocations[-1].stored_at))
+        parse_yaml_bytes(store.read(verified.attempts[-1].invocations[-1].stored_at))
     )
     assert invocation.file_access is not None
     assert invocation.file_access.reads == (expected_runtime_path,)
@@ -2528,7 +2528,7 @@ def test_graph_companion_requires_membership_and_checked_bytes(
                 )
         else:
             member = store.snapshot_files(snapshot)[0]
-            path = store.path(resolve_snapshot_file_ref(snapshot, member).stored_at)
+            path = store.resolve(resolve_snapshot_file_ref(snapshot, member).stored_at)
             path.write_bytes(b"CORRUPT!")
             with pytest.raises(
                 RunPromotionError, match="source run graph is unavailable"
@@ -2701,7 +2701,7 @@ def test_explicit_cloud_promotion_rejects_missing_source_bytes(
         execute_run(frozen.files[-1], root=root)
     result = execute_retry(frozen.files[-1], root=root)
     assert isinstance(result.reference.stored_at, LocalFileRef)
-    ArtifactStore(root).path(result.reference.stored_at).unlink()
+    ArtifactStore(root).resolve(result.reference.stored_at).unlink()
     (root / "viper.toml").write_text(
         "[workspace]\nschema_version = 2\n"
         '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n',
@@ -2769,7 +2769,7 @@ def test_cloud_promotion_stages_verified_neighboring_store(
             ArtifactStore(root),
             SnapshotInventory(source=snapshot, source_files=members),
             {
-                member.path: store.path(
+                member.path: store.resolve(
                     resolve_snapshot_file_ref(snapshot, member).stored_at
                 )
             },
@@ -2798,7 +2798,7 @@ def test_cloud_promotion_stages_verified_neighboring_store(
             ArtifactStore(root),
             SnapshotInventory(source=snapshot, source_files=members),
             {
-                member.path: store.path(
+                member.path: store.resolve(
                     resolve_snapshot_file_ref(snapshot, member).stored_at
                 )
             },
@@ -2870,7 +2870,7 @@ def test_post_stage_metric_failure_preserves_successful_process_logs(
         for item in result.latest_attempt.log_files
         if item.stored_at.path.endswith("prepare.stdout.log")
     )
-    assert store.fetch(stdout.stored_at) == b"prepare completed work\n"
+    assert store.read(stdout.stored_at) == b"prepare completed work\n"
     assert any(
         item.stored_at.path.endswith("prepare.stderr.log")
         for item in result.latest_attempt.log_files
@@ -3228,7 +3228,7 @@ def test_retry_setup_failure_releases_run_lock(tmp_path: Path) -> None:
     assert failed is not None
     stored_at = failed.record.attempts[-1].stored_at
     assert isinstance(stored_at, LocalFileRef)
-    stored_attempt = ArtifactStore(root).path(stored_at)
+    stored_attempt = ArtifactStore(root).resolve(stored_at)
     stored_attempt.write_bytes(stored_attempt.read_bytes() + b"\n")
 
     for _ in range(2):
@@ -4222,7 +4222,7 @@ def test_copy_worker_preserves_failure_diagnostics(
     """Retain validation fields, chained storage errors, and silent worker exits."""
     store = ArtifactStore(tmp_path)
     (reference,) = store.resolved_files({"run.yaml": b"status: succeeded\n"})
-    source_path = store.path(reference.stored_at)
+    source_path = store.resolve(reference.stored_at)
     source_path.unlink()
     roots = (RunResultRef(**reference.model_dump()),)
     if failure == "invalid_request":
@@ -4309,7 +4309,7 @@ def test_copy_worker_resumes_and_restores_a_model(
     monkeypatch.setattr(TransferSpace, "configure_network", lambda self: None)
     client = httpx.Client(transport=httpx.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
-    original_raw = ArtifactStore(case.root).fetch(case.selected.stored_at)
+    original_raw = ArtifactStore(case.root).read(case.selected.stored_at)
     (another,) = ArtifactStore(case.root).resolved_files(
         {"selected/another.yaml": original_raw}
     )
@@ -4362,7 +4362,7 @@ def test_copy_worker_resumes_and_restores_a_model(
         mode="json"
     )
     assert publication["peak_staging_bytes"] <= request.limits.staging_bytes
-    assert ArtifactStore(case.root).fetch(case.selected.stored_at) == original_raw
+    assert ArtifactStore(case.root).read(case.selected.stored_at) == original_raw
     progress = case.root / ".viper/promotion" / result["operation_sha256"]
     journals = tuple(progress.glob("*/progress.json"))
     assert journals

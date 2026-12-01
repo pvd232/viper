@@ -533,7 +533,7 @@ def test_signal_closes_attempt_with_active_stage_evidence(
     assert tuple(stage.stage_id for stage in attempt.resolved_stages) == ("download",)
     assert len(attempt.invocations) == 1
     interrupted_receipt = StageInvocationReceipt.model_validate(
-        parse_yaml_bytes(store.fetch(attempt.invocations[-1].stored_at))
+        parse_yaml_bytes(store.read(attempt.invocations[-1].stored_at))
     )
     assert interrupted_receipt.context.stage_id == "train"
     assert interrupted_receipt.outcome == expected_status
@@ -545,7 +545,7 @@ def test_signal_closes_attempt_with_active_stage_evidence(
         for reference in attempt.log_files
         if reference.stored_at.path.endswith("train.stdout.log")
     )
-    assert store.fetch(stdout_ref.stored_at) == b"blocking train started\n"
+    assert store.read(stdout_ref.stored_at) == b"blocking train started\n"
     journal_entry = DurableJournal(journal_path).latest()
     assert journal_entry is not None
     assert journal_entry.state == "terminal"
@@ -653,7 +653,7 @@ def test_python_adapter_and_cli_share_verification_boundary(
     assert isinstance(resolved_train, ComputationResult)
     original_reference = attempt.invocations[-1]
     original_receipt = StageInvocationReceipt.model_validate(
-        parse_yaml_bytes(ArtifactStore(python_root).fetch(original_reference.stored_at))
+        parse_yaml_bytes(ArtifactStore(python_root).read(original_reference.stored_at))
     )
     fetcher = RunFetcher(
         python_root,

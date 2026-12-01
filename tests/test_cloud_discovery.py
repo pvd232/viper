@@ -20,6 +20,7 @@ from viper._local_scope import scoped_local_resolution
 from viper._source import RunFetcher, run_git
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError, VerificationPolicy
+from viper.execution._offload_worker import drain_once
 from viper.references import (
     GcsStageResultSnapshotRef,
     GitFileRef,
@@ -32,7 +33,13 @@ from viper.references import (
     snapshot_for,
 )
 from viper.serialization import document_digest
-from viper.storage import ArtifactStore, ViperCloudDestination
+from viper.storage import (
+    ArtifactStore,
+    LocalStoreError,
+    ViperCloudDestination,
+    publication_status,
+    workflow,
+)
 
 
 def _published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -87,6 +94,36 @@ def _published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         ),
     )
     return consumer, provider, target, copy
+
+
+def test_read_exact_publication_key_and_saved_reference(tmp_path, monkeypatch):
+    """Resolve an older publication by its complete key or a pinned reference."""
+    root, provider, target, copy = _published(tmp_path, monkeypatch)
+    assert isinstance(copy.source, LocalStageResultSnapshotRef)
+    shutil.rmtree(copy.source.workspace)
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    monkeypatch.setattr("viper._offload.start_publication_worker", lambda *args: None)
+    with scoped_local_resolution(root):
+        store = ArtifactStore(root, targets=(target,))
+        ref = resolve_snapshot_file_ref(copy.source, copy.source_files[0])
+        assert store.reference("model/a.bin") == ref
+        assert provider.fetch_to_path_calls == []
+        with pytest.raises(LocalStoreError, match="not found"):
+            store.read("a.bin")
+        assert store.read("model/a.bin") == b"aaa"
+        assert len(provider.fetch_to_path_calls) == 1
+        # A different file published under the same path must not silently win.
+        alternate = ArtifactStore(root)
+        with workflow(root, targets=(target,)) as publication:
+            other = alternate.write({"model/a.bin": b"new"})["model/a.bin"]
+        drain_once(root)
+        assert publication_status(publication.operation_path).status == "complete"
+        with pytest.raises(LocalStoreError, match="ambiguous"):
+            store.read("model/a.bin")
+        (root / "a.ref.json").write_text(ref.model_dump_json())
+        assert store.reference("a.ref.json") == ref
+        assert store.read("a.ref.json") == b"aaa"
+        assert store.read(other) == b"new"
 
 
 def test_discovery_fetches_only_selected_member(tmp_path, monkeypatch):

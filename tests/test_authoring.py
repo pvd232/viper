@@ -1006,7 +1006,7 @@ def test_freeze_publishes_one_immutable_plan(tmp_path: Path) -> None:
     _, draft = _compiled_plan(tmp_path)
 
     frozen = freeze_run_plan(tmp_path, draft)
-    run_raw = ArtifactStore(tmp_path).fetch(frozen.reference.stored_at)
+    run_raw = ArtifactStore(tmp_path).read(frozen.reference.stored_at)
 
     assert run_raw == (tmp_path / frozen.reference.stored_at.path).read_bytes()
     assert frozen.reference.sha256 == hashlib.sha256(run_raw).hexdigest()

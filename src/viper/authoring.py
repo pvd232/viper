@@ -170,7 +170,6 @@ from .storage import (
     bind_run_destination,
     load_storage_settings,
     local_artifact_store,
-    publish_resolved_files,
     workflow,
 )
 from .verification import select_artifact_in_run
@@ -1083,7 +1082,7 @@ def _freeze_input(
         )
     elif isinstance(draft.run.stored_at, LocalFileRef):
         try:
-            producer_run = local_artifact_store(draft.run.stored_at).fetch(
+            producer_run = local_artifact_store(draft.run.stored_at).read(
                 draft.run.stored_at
             )
         except (OSError, LocalStoreError) as error:
@@ -1103,9 +1102,8 @@ def _freeze_input(
         producer_stage_id=pointer.artifact.stage_id,
         output_name=pointer.artifact.artifact_name,
     )
-    published = publish_resolved_files(
+    published = ArtifactStore(root).write(
         {pointer_path: serialize_document(pointer)},
-        root=root,
         destination=selected_destination if current_session() is None else None,
     )[pointer_path]
     stored = StoredInputRef(
@@ -1715,7 +1713,7 @@ def _save_compiled_plan(
     paths = tuple(_target_path(root, path) for path in compiled.files)
     for path, raw in zip(paths, compiled.files.values(), strict=True):
         _write_exact_file(path, raw)
-    published = publish_resolved_files(compiled.files, root=root)
+    published = ArtifactStore(root).write(compiled.files)
     reference = RunPlanRef.model_validate(published[compiled.run_path].model_dump())
     StorageRegistry(root).register_frozen_plan(reference)
     return FrozenPlanFiles(

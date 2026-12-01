@@ -52,9 +52,9 @@ from ..stages import (
     ComputationResult,
 )
 from ..storage import (
+    ArtifactStore,
     SnapshotPublisher,
     StorageDestination,
-    publish_resolved_files,
 )
 from ..verification import (
     executed_reuse_metric_evidence,
@@ -246,9 +246,8 @@ def reuse_stage(
         completed_at=completed_at,
     )
     receipt_path = resolved_stage_path.replace("resolved.yaml", "reuse.yaml")
-    published = publish_resolved_files(
+    published = ArtifactStore(root).write(
         {receipt_path: serialize_document(receipt)},
-        root=root,
         destination=destination if current_session() is None else None,
     )[receipt_path]
     receipt_reference = ResolvedStageReuseRef.model_validate(

@@ -75,7 +75,6 @@ from viper.storage import (
     bind_run_destination,
     create_snapshot_publisher,
     load_storage_settings,
-    publish_resolved_files,
 )
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -767,7 +766,7 @@ def test_local_publication_reuses_hashes_and_preserves_revision(
         assert reference.stored_at.commit == (
             "6b3583517f00a98549be453449c91a372b034a870bd1616958e6a0fdc2e0b298"
         )
-        assert store.fetch(reference.stored_at) == payloads[reference.stored_at.path]
+        assert store.read(reference.stored_at) == payloads[reference.stored_at.path]
 
 
 def test_run_fetcher_repairs_corrupt_verified_cache_entry(
@@ -908,10 +907,10 @@ def test_local_references_survive_an_identical_store_rebuild(tmp_path: Path) -> 
     assert rebuilt.list_snapshot_files(snapshot) == ("model.bin",)
     assert {
         path for path in (rebuilt.store_root / "objects").rglob("*") if path.is_file()
-    } == {rebuilt.path(reference.stored_at)}
+    } == {rebuilt.resolve(reference.stored_at)}
     assert RunFetcher(tmp_path, rebuilt, "").read(reference) == b"model bytes"
 
-    rebuilt.path(reference.stored_at).write_bytes(b"wrong bytes")
+    rebuilt.resolve(reference.stored_at).write_bytes(b"wrong bytes")
     with pytest.raises(VerificationError, match="SHA-256 mismatch"):
         RunFetcher(tmp_path, rebuilt, "").read(reference)
 
@@ -929,7 +928,7 @@ def test_local_store_rejects_a_reference_owned_by_another_workspace(
     reference = producer.resolved_files({"artifact.bin": b"payload"})[0]
 
     with pytest.raises(LocalStoreError, match="different store"):
-        consumer.fetch(reference.stored_at)
+        consumer.read(reference.stored_at)
 
 
 def test_storage_publishes_and_retrieves_one_content_revision(
@@ -942,12 +941,12 @@ def test_storage_publishes_and_retrieves_one_content_revision(
         "experiments/example/logs/1.train.stdout.log": b"complete\n",
     }
 
-    first_commit = store.publish(files)
-    second_commit = store.publish(files)
+    first_commit = store.snapshot(files).commit
+    second_commit = store.snapshot(files).commit
 
     assert first_commit == second_commit
     assert (
-        store.fetch(
+        store.read(
             LocalFileRef(
                 workspace=store.repository_root,
                 commit=first_commit,
@@ -1258,9 +1257,8 @@ def test_cloud_publication_is_atomic_and_retryable(
     assert listed[0].sha256 == hashlib.sha256(b"parameters").hexdigest()
     assert listed[0].bytes == len(b"parameters")
 
-    references = publish_resolved_files(
+    references = ArtifactStore(tmp_path).write(
         {"runs/example/journal.jsonl": b'{"state":"terminal"}\n'},
-        root=tmp_path,
         destination=destination,
     )
     location = references["runs/example/journal.jsonl"].stored_at
@@ -1503,7 +1501,7 @@ def test_storage_resolved_files_share_one_revision(tmp_path: Path) -> None:
     assert len(local_locations) == len(locations)
     commits = {location.commit for location in local_locations}
     assert len(commits) == 1
-    assert all(store.fetch(reference.stored_at) for reference in references)
+    assert all(store.read(reference.stored_at) for reference in references)
 
 
 def test_store_uses_selected_project_root(tmp_path: Path) -> None:
@@ -1517,7 +1515,7 @@ def test_store_uses_selected_project_root(tmp_path: Path) -> None:
     reference = store.resolved_files({"artifacts/model.bin": source.read_bytes()})[0]
     source.write_bytes(b"changed")
     assert store.store_root == root / ".viper" / "store"
-    assert store.fetch(reference.stored_at) == b"original"
+    assert store.read(reference.stored_at) == b"original"
     with pytest.raises(LocalStoreError):
         ArtifactStore(root, "../escape")
 
@@ -1629,19 +1627,18 @@ def test_local_publishers_share_destination_neutral_interface(
     )
     assert model_file.sha256 == hashlib.sha256(b"parameters").hexdigest()
 
-    references = publish_resolved_files(
+    references = ArtifactStore(tmp_path).write(
         {
             "runs/example/journal.jsonl": b'{"state":"terminal"}\n',
             "artifacts/model.bin": artifact,
         },
-        root=tmp_path,
         destination=destination,
     )
     assert set(references) == {
         "artifacts/model.bin",
         "runs/example/journal.jsonl",
     }
-    assert store.fetch(references["artifacts/model.bin"].stored_at) == b"parameters"
+    assert store.read(references["artifacts/model.bin"].stored_at) == b"parameters"
 
 
 def test_bind_run_destination_is_idempotent_and_rejects_change(
@@ -1874,7 +1871,7 @@ def test_local_snapshot_reuse_remaps_source_files(tmp_path: Path) -> None:
         "runs/target/stages/train/resolved.yaml",
     )
     assert (
-        store.fetch(
+        store.read(
             LocalFileRef(
                 workspace=store.repository_root,
                 commit=target_snapshot.commit,

@@ -46,7 +46,7 @@ def test_prior_run_input_publishes_verified_pointer(tmp_path) -> None:
     assert isinstance(frozen, StoredInputRef)
     assert frozen.materialization == "attempt_workspace"
     assert isinstance(frozen.pointer, ResolvedArtifactPointerRef)
-    raw = ArtifactStore(tmp_path).fetch(frozen.pointer.stored_at)
+    raw = ArtifactStore(tmp_path).read(frozen.pointer.stored_at)
     assert len(raw) == frozen.pointer.bytes
     assert hashlib.sha256(raw).hexdigest() == frozen.pointer.sha256
     assert ArtifactPointer.model_validate(parse_yaml_bytes(raw)) == ArtifactPointer(
@@ -182,7 +182,7 @@ def test_local_pointer_accepts_a_run_from_another_workspace(
         == b"resolved run"
     )
     assert stored.pointer.stored_at.workspace == consumer
-    pointer_raw = ArtifactStore(consumer).fetch(stored.pointer.stored_at)
+    pointer_raw = ArtifactStore(consumer).read(stored.pointer.stored_at)
     assert ArtifactPointer.model_validate(parse_yaml_bytes(pointer_raw)).run == run
     monkeypatch.chdir(consumer)
     assert fetch_local_file_bytes(run.stored_at) == b"resolved run"

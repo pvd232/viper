@@ -323,6 +323,39 @@ class StorageRegistry:
                 locations={name: tuple(copies) for name, copies in locations.items()},
             )
 
+    def references_at(self, path: RelPath) -> set[ResolvedFileRef]:
+        """Find explicitly registered file publications at one exact key."""
+        if not self.path.exists():
+            return set()
+        with self._transaction() as cnx:
+            if not cnx.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'artifact_versions'"
+            ).fetchone():
+                return set()
+            rows = cnx.execute(
+                "SELECT s.inventory FROM snapshots s JOIN snapshot_members m "
+                "ON s.key = m.snapshot_key WHERE m.path = ?",
+                (path,),
+            ).fetchall()
+            refs = set()
+            for row in rows:
+                inventory = SnapshotInventory.model_validate_json(row["inventory"])
+                source = inventory.source
+                if isinstance(source, GitSource):
+                    continue
+                if (
+                    cnx.execute(
+                        "SELECT 1 FROM artifact_versions WHERE key = ?",
+                        (_artifact_key(source, path),),
+                    ).fetchone()
+                    is None
+                ):
+                    continue
+                for member in inventory.source_files:
+                    if member.path == path:
+                        refs.add(resolve_snapshot_file_ref(source, member))
+            return refs
+
     def register_frozen_plan(self, plan: RunPlanRef) -> None:
         """Record the original snapshot selected by successful plan freezing."""
         location = plan.stored_at

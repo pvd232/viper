@@ -34,7 +34,13 @@ from ._cloud import (
     source_file,
     validate_snapshot_copy,
 )
-from ._discovery import git_proof_backing, read_records, terminal_type
+from ._discovery import (
+    file_records,
+    git_proof_backing,
+    read_records,
+    register_discovery,
+    terminal_type,
+)
 from ._git_proof import GIT_PROOF_PREFIX, GitFileProof, proof_member_path
 from ._local_scope import local_scope_root
 from ._offload import (
@@ -49,7 +55,7 @@ from ._offload import (
 from ._offload import (
     retry_publication as _retry_publication,
 )
-from ._schema import ProtocolModel, RelPath
+from ._schema import ProtocolModel, RelPath, validate_repo_rel_path
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
 from ._verified_cache import VerifiedObjectCache
@@ -429,10 +435,48 @@ class ArtifactStore:
             raise failure
         return None
 
-    def publish(self, files: Mapping[RelPath, bytes]) -> str:
-        """Save the files and return their snapshot ID."""
-        snapshot, _ = self._publish(files)
-        return snapshot.commit
+    def write(
+        self,
+        files: Mapping[RelPath, PublicationSource],
+        *,
+        destination: StorageDestination | None = None,
+    ) -> dict[RelPath, ResolvedFileRef]:
+        """Publish files under their exact logical keys and return their references."""
+        root = self.repository_root
+        session = current_session()
+        if session is not None:
+            if session.root != root or session.store != self.store:
+                raise PublicationError("publication belongs to another workspace")
+            if destination is not None:
+                _check_destination(session, destination)
+        elif destination is None:
+            destination = load_storage_settings(root).destination
+        cloud = None
+        if session is not None or isinstance(destination, LocalStorageDestination):
+            snapshot, members = self.capture(files, path_custody="output")
+        else:
+            assert isinstance(destination, ViperCloudDestination)
+            cloud = viper_cloud(root)
+            snapshot, members = cloud.publish(destination, files)
+            self._register_snapshot(
+                SnapshotSources(
+                    inventory=SnapshotInventory(source=snapshot, source_files=members)
+                )
+            )
+        refs = {
+            member.path: resolve_snapshot_file_ref(snapshot, member)
+            for member in members
+        }
+        for member in members:
+            self.registry.register_artifact(
+                snapshot,
+                member.path,
+                ResolvedSingleFileArtifact(relative_path=member.path, file=member),
+            )
+        if cloud is not None:
+            assert isinstance(destination, ViperCloudDestination)
+            register_discovery(cloud, destination, self.registry, refs.values(), (), ())
+        return refs
 
     def _publish(
         self,
@@ -723,10 +767,38 @@ class ArtifactStore:
             member.path for member in self.snapshot_files(snapshot, cloud=cloud)
         )
 
-    def _reference(
-        self, location: StorageModel, *, cloud: _CloudSource | None = None
+    def reference(
+        self,
+        location: ResolvedFileRef | StorageModel | str | Path,
+        *,
+        cloud: _CloudSource | None = None,
     ) -> ResolvedFileRef:
-        """Look up the file's recorded size and SHA-256 hash."""
+        """Select an exact reference, saved reference document, or publication key."""
+        if isinstance(location, ResolvedFileRef):
+            return location
+        if isinstance(location, (str, Path)):
+            path = Path(location)
+            if path.is_absolute():
+                path = path.relative_to(self.repository_root)
+            key = validate_repo_rel_path(
+                location
+                if isinstance(location, str) and not Path(location).is_absolute()
+                else path.as_posix()
+            )
+            if key.endswith((".ref.json", ".json.resolved")):
+                document = resolve_path(self.repository_root, key, operation="read")
+                return ResolvedFileRef.model_validate_json(document.read_bytes())
+            refs = self.registry.references_at(key)
+            refs.update(file_records(self.discovery_clients(), key))
+            if not refs:
+                raise LocalStoreError(f"publication not found: {key}")
+            if len(refs) != 1:
+                matches = "\n".join(sorted(ref.model_dump_json() for ref in refs))
+                raise LocalStoreError(
+                    f"ambiguous publication path: {key}; "
+                    f"select an exact reference:\n{matches}"
+                )
+            return refs.pop()
         if isinstance(location, GitFileRef):
             raise TypeError("Git source retrieval remains with its Git reader")
         source = snapshot_for(location)
@@ -737,41 +809,38 @@ class ArtifactStore:
                 return reference
         raise LocalStoreError("immutable file is outside the snapshot inventory")
 
-    def reference(
-        self, location: StorageModel, *, cloud: _CloudSource | None = None
-    ) -> ResolvedFileRef:
-        """Read a file's expected identity from its complete snapshot inventory."""
-        return self._reference(location, cloud=cloud)
-
-    def fetch(
-        self, location: StorageModel, *, cloud: _CloudSource | None = None
-    ) -> bytes:
-        """Read and check the file at the recorded address."""
-        return self.read(self._reference(location, cloud=cloud), cloud=cloud)
-
-    def path(self, location: StorageModel) -> Path:
-        """Find the file's current local path and check its bytes."""
-        return self.resolve(self._reference(location))
-
     def resolve(
-        self, reference: ResolvedFileRef, *, cloud: _CloudSource | None = None
+        self,
+        reference: ResolvedFileRef | StorageModel | str | Path,
+        *,
+        cloud: _CloudSource | None = None,
     ) -> Path:
-        """Find and check a registered original or stored copy of the file."""
-        resolved = self._resolve(reference, as_bytes=False, cloud=cloud)
+        """Find and verify the selected file's local path."""
+        resolved = self._resolve(
+            self.reference(reference, cloud=cloud), as_bytes=False, cloud=cloud
+        )
         assert isinstance(resolved, Path)
         return resolved
 
     def read(
-        self, reference: ResolvedFileRef, *, cloud: _CloudSource | None = None
+        self,
+        reference: ResolvedFileRef | StorageModel | str | Path,
+        *,
+        cloud: _CloudSource | None = None,
     ) -> bytes:
-        """Read the file once and check its byte count and SHA-256."""
+        """Read the selected file and verify its byte count and SHA-256."""
         return self.read_resolved(reference, cloud=cloud)[0]
 
     def read_resolved(
-        self, reference: ResolvedFileRef, *, cloud: _CloudSource | None = None
+        self,
+        reference: ResolvedFileRef | StorageModel | str | Path,
+        *,
+        cloud: _CloudSource | None = None,
     ) -> tuple[bytes, Path]:
-        """Read and check the file, returning its bytes and local path."""
-        resolved = self._resolve(reference, as_bytes=True, cloud=cloud)
+        """Read verified bytes and their local path."""
+        resolved = self._resolve(
+            self.reference(reference, cloud=cloud), as_bytes=True, cloud=cloud
+        )
         assert isinstance(resolved, tuple)
         return resolved
 
@@ -1541,49 +1610,6 @@ def create_snapshot_publisher(
     ):
         return LocalSnapshotPublisher(root)
     return ViperCloudSnapshotPublisher(root, destination)
-
-
-def publish_resolved_files(
-    files: Mapping[RelPath, PublicationSource],
-    *,
-    root: Path | None = None,
-    destination: StorageDestination | None = None,
-) -> dict[RelPath, ResolvedFileRef]:
-    """Publish files through the active workflow or configured destination.
-
-    Inside a workflow, capture locally and queue its existing targets. Outside
-    one, publish synchronously. Set an override when opening the workflow.
-    """
-    root = _storage_root(root)
-    session = current_session()
-    if session is not None:
-        if session.root != root:
-            raise PublicationError("publication belongs to another workspace")
-        if destination is not None:
-            _check_destination(session, destination)
-    elif destination is None:
-        destination = load_storage_settings(root).destination
-    store = ArtifactStore(root)
-    if session is not None or isinstance(destination, LocalStorageDestination):
-        snapshot, members = store.capture(files, path_custody="output")
-    else:
-        assert isinstance(destination, ViperCloudDestination)
-        snapshot, members = viper_cloud(root).publish(destination, files)
-        store.registry.register_snapshot(
-            SnapshotSources(
-                inventory=SnapshotInventory(source=snapshot, source_files=members)
-            )
-        )
-    references = {
-        member.path: resolve_snapshot_file_ref(snapshot, member) for member in members
-    }
-    for member in members:
-        store.registry.register_artifact(
-            snapshot,
-            member.path,
-            ResolvedSingleFileArtifact(relative_path=member.path, file=member),
-        )
-    return references
 
 
 def bind_run_destination(

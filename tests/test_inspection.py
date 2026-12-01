@@ -1005,7 +1005,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     )
 
     catalog = Catalog(tmp_path)
-    scoped_fetch = Mock(wraps=ArtifactStore(tmp_path).fetch)
+    scoped_fetch = Mock(wraps=ArtifactStore(tmp_path).read)
     catalog.refresh(knowledge_fetcher=scoped_fetch)
     assert scoped_fetch.call_count > 2
     before = catalog.path.read_bytes()

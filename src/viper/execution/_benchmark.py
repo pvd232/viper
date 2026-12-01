@@ -38,7 +38,6 @@ from ..storage import (
     ArtifactStore,
     bind_run_destination,
     load_storage_settings,
-    publish_resolved_files,
     workflow,
 )
 from ..verification import (
@@ -239,8 +238,8 @@ def benchmark(
         if terminal_reference_path(result_path).exists():
             reference = resolve_benchmark_reference(root, result_path, fetcher=fetcher)
         else:
-            result_reference = publish_resolved_files(
-                {result_relative_path: result_raw}, root=root
+            result_reference = ArtifactStore(root).write(
+                {result_relative_path: result_raw}
             )[result_relative_path]
             reference = ResolvedBenchmarkResultRef(
                 sha256=result_reference.sha256,

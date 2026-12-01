@@ -20,9 +20,9 @@ from viper.retention import RunFileEvictionError, evict_cloud_backed_run_files
 from viper.runs import AttemptJournalRef, ResolvedAttemptRef, RunAttempt, RunResult
 from viper.serialization import serialize_document
 from viper.storage import (
+    ArtifactStore,
     ViperCloudDestination,
     ViperCloudSnapshotPublisher,
-    publish_resolved_files,
 )
 
 
@@ -33,9 +33,8 @@ def _cloud_file(
     raw: bytes,
 ):
     """Publish one small protocol record and return its resolved reference."""
-    return publish_resolved_files(
+    return ArtifactStore(root).write(
         {path: raw},
-        root=root,
         destination=ViperCloudDestination(owner="machina", workspace="retention"),
     )[path]
 

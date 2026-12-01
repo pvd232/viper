@@ -13,7 +13,7 @@ from ..journal import DurableJournal, JournalEntry, parse_journal_bytes
 from ..references import RunPlanRef
 from ..runs import AttemptFailure, AttemptPurpose, ResolvedAttemptRef, RunAttempt
 from ..serialization import parse_yaml_bytes
-from ..storage import StorageDestination, publish_resolved_files
+from ..storage import ArtifactStore, StorageDestination
 from ..workspace import WorkspaceError
 from ._publication import publish_attempt_files, write_attempt_document
 
@@ -110,9 +110,8 @@ def reconcile_abandoned_attempts(
                     f"orphan successful attempt requires recovery: {path}"
                 )
             relative = path.relative_to(root).as_posix()
-            stored = publish_resolved_files(
+            stored = ArtifactStore(root).write(
                 {relative: item.raw},
-                root=root,
                 destination=destination if current_session() is None else None,
             )[relative]
             reference = ResolvedAttemptRef(

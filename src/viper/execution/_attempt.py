@@ -893,7 +893,7 @@ def execute_attempt(
                 for path, source_path in snapshot_paths.items():
                     reference = resolve_snapshot_file_ref(snapshot, published[path])
                     if isinstance(reference.stored_at, LocalFileRef):
-                        source_path = local_artifact_store(reference.stored_at).path(
+                        source_path = local_artifact_store(reference.stored_at).resolve(
                             reference.stored_at
                         )
                     fetcher.remember_path(reference, source_path)

@@ -23,6 +23,7 @@ from .references import (
     GitFileRef,
     GitSource,
     LocalFileRef,
+    LocalStageResultSnapshotRef,
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     RunResultRef,
@@ -339,3 +340,35 @@ def terminal_records(
             if record not in seen:
                 seen.add(record)
                 yield record
+
+
+def file_records(
+    clients: Iterable[tuple[PublicationTarget, ViperCloud]], key: RelPath
+) -> Iterator[ResolvedFileRef]:
+    """Select exact members of published snapshots without downloading payloads."""
+    for target, cloud in clients:
+        for path in cloud.provider.iter_discovery(target.destination, "snapshots"):
+            parts = path.split("/")
+            if len(parts) != 4 or parts[2] not in ("copies", "inventories"):
+                continue
+            directory = path.rsplit("/", 1)[0]
+            if parts[2] == "copies":
+                copy = validate_snapshot_copy(
+                    _read_record(target, cloud, directory, path, SnapshotCopy)
+                )
+                if copy.published is None:
+                    raise ViperCloudError("discovery requires a verified cloud copy")
+                source, members = copy.source, copy.source_files
+            else:
+                inventory = _read_record(
+                    target, cloud, directory, path, SnapshotInventory
+                )
+                source, members = inventory.source, inventory.source_files
+                if isinstance(source, (LocalStageResultSnapshotRef, GitSource)):
+                    continue
+            if parts[1] != document_digest(source):
+                raise ViperCloudError("discovered inventory differs from its address")
+            if not isinstance(source, GitSource):
+                for member in members:
+                    if member.path == key:
+                        yield resolve_snapshot_file_ref(source, member)

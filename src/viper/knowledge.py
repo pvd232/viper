@@ -37,10 +37,10 @@ from .serialization import (
     serialize_document,
 )
 from .storage import (
+    ArtifactStore,
     StorageDestination,
     load_storage_settings,
     local_artifact_store,
-    publish_resolved_files,
 )
 
 PrimitiveId = Annotated[str, StringConstraints(min_length=1)]
@@ -1003,7 +1003,7 @@ class KnowledgeStore:
         """Load and verify one locally published knowledge record."""
         if not isinstance(reference.stored_at, LocalFileRef):
             raise ValueError("knowledge verification currently requires local files")
-        raw = local_artifact_store(reference.stored_at).fetch(reference.stored_at)
+        raw = local_artifact_store(reference.stored_at).read(reference.stored_at)
         if len(raw) != reference.bytes:
             raise ValueError("knowledge record byte count differs")
         if hashlib.sha256(raw).hexdigest() != reference.sha256:
@@ -1025,9 +1025,8 @@ class KnowledgeStore:
         raw = serialize_document(envelope)
         record_path = f"knowledge/records/{hashlib.sha256(raw).hexdigest()}.yaml"
         with _repository_lock(self.root):
-            record = publish_resolved_files(
+            record = ArtifactStore(self.root).write(
                 {record_path: raw},
-                root=self.root,
                 destination=self.destination if current_session() is None else None,
             )[record_path]
             manifest = KnowledgeManifest(
@@ -1039,9 +1038,8 @@ class KnowledgeStore:
             manifest_path = (
                 f"knowledge/manifests/{hashlib.sha256(manifest_raw).hexdigest()}.yaml"
             )
-            manifest_ref = publish_resolved_files(
+            manifest_ref = ArtifactStore(self.root).write(
                 {manifest_path: manifest_raw},
-                root=self.root,
                 destination=self.destination if current_session() is None else None,
             )[manifest_path]
             self._replace_head(manifest_ref)
@@ -1092,7 +1090,7 @@ class KnowledgeStore:
             reference = value.source.document
             if not isinstance(reference.stored_at, LocalFileRef):
                 raise ValueError("journal source verification requires local files")
-            raw = local_artifact_store(reference.stored_at).fetch(reference.stored_at)
+            raw = local_artifact_store(reference.stored_at).read(reference.stored_at)
             if (
                 len(raw) != reference.bytes
                 or hashlib.sha256(raw).hexdigest() != reference.sha256

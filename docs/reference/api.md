@@ -365,6 +365,14 @@ and benchmarks, preserving existing entries. The CLI equivalent is
 `catalog-sync`; MCP exposes `catalog_sync` in execute mode.
 New native cloud-managed runs use direct queued publication.
 
+For standalone files, `ArtifactStore().write(files)` publishes the mapping's
+exact logical keys and returns immutable references. Use `read(reference)`,
+`read("inputs/file.ref.json")`, or `read("datasets/file.bin")` to retrieve bytes.
+`reference()` accepts the same selectors without retrieving the payload.
+Logical keys are exact workspace-scoped matches; multiple distinct original
+references require explicit selection. `resolve()` returns a verified local path.
+
+
 `execution.promote_run_to_cloud()` also accepts `policy=RunPromotionPolicy(...)`
 and `limits=TransferLimits(...)`. Both types are defined in `viper.storage`.
 The policy's `hosts` tuple names the additional repositories. The limits supply

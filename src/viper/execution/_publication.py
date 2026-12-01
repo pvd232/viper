@@ -23,7 +23,7 @@ from ..serialization import (
     write_synchronized,
 )
 from ..stages import StageInvocationReceipt
-from ..storage import StorageDestination, publish_resolved_files
+from ..storage import ArtifactStore, StorageDestination
 from .errors import RunError
 
 
@@ -68,8 +68,8 @@ def publish_attempt_files(
         files[path.relative_to(root).as_posix()] = path.read_bytes()
     journal_path = f"{run_root}/attempts/{attempt_id}/journal.jsonl"
     files[journal_path] = journal.path.read_bytes()
-    references = publish_resolved_files(
-        files, root=root, destination=destination if current_session() is None else None
+    references = ArtifactStore(root).write(
+        files, destination=destination if current_session() is None else None
     )
     journal_file = references[journal_path]
     return (
@@ -106,9 +106,8 @@ def write_attempt_document(
     writer = replace_synchronized if replace_existing else write_synchronized
     writer(path, raw)
     relative_path = path.relative_to(root).as_posix()
-    reference = publish_resolved_files(
+    reference = ArtifactStore(root).write(
         {relative_path: raw},
-        root=root,
         destination=destination if current_session() is None else None,
     )[relative_path]
     return ResolvedAttemptRef(
@@ -126,10 +125,8 @@ def publish_invocation_receipt(
 ) -> ResolvedStageInvocationRef:
     """Publish one stage invocation receipt at its canonical attempt path."""
     raw = serialize_document(receipt)
-    reference = publish_resolved_files(
-        {path: raw},
-        root=root,
-        destination=destination if current_session() is None else None,
+    reference = ArtifactStore(root).write(
+        {path: raw}, destination=destination if current_session() is None else None
     )[path]
     return ResolvedStageInvocationRef(
         sha256=reference.sha256,
@@ -153,9 +150,8 @@ def publish_terminal_result(
     writer = write_synchronized if succeeded else replace_synchronized
     writer(attempt_terminal, raw)
     relative_path = terminal_path.relative_to(root).as_posix()
-    published = publish_resolved_files(
+    published = ArtifactStore(root).write(
         {relative_path: raw},
-        root=root,
         destination=destination if current_session() is None else None,
     )[relative_path]
     reference = RunResultRef(

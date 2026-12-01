@@ -247,7 +247,7 @@ def fetch_git_file_bytes(
 def fetch_local_file_bytes(location: LocalFileRef) -> bytes:
     """Read one file from a repository-local immutable store revision."""
     try:
-        return local_artifact_store(location).fetch(location)
+        return local_artifact_store(location).read(location)
     except (OSError, LocalStoreError) as error:
         raise VerificationError(
             "local immutable file could not be retrieved"

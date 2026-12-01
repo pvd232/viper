@@ -347,7 +347,7 @@ from pathlib import Path
 from viper.artifacts import artifact
 from viper.storage import (
     publication_status,
-    publish_resolved_files,
+    ArtifactStore,
     workflow,
 )
 
@@ -360,7 +360,7 @@ with workflow() as storage_work:
     path = storage_work.root / "results/predictions.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(predictions))
-    references = publish_resolved_files(
+    references = ArtifactStore().write(
         {"results/predictions.json": path},
     )
 
@@ -386,6 +386,19 @@ it closes, and upload failure preserves the local source. Keep the disk
 available until publication completes. A queued upload requires a surviving
 source or verified backing. Use `retry_publication()` with the existing operation
 path after resolving a publication failure.
+
+Read a standalone publication by its exact key in the configured workspace:
+
+```python
+from viper.storage import ArtifactStore
+
+data = ArtifactStore().read("results/predictions.json")
+```
+
+A saved reference document (such as `inputs/embeddings.ref.json`) or an
+explicit immutable reference pins a particular version. If the logical key
+matches several original references, select an exact one instead. Discovery
+reads snapshot metadata, not unrelated file payloads.
 
 ## Promote a saved local run
 

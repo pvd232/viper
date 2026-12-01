@@ -304,7 +304,7 @@ def test_benchmark_reuses_verified_execution(
     def fetch(location):
         """Read newly published local records and immutable fixture records."""
         if isinstance(location, LocalFileRef):
-            return ArtifactStore(tmp_path).fetch(location)
+            return ArtifactStore(tmp_path).read(location)
         return store.fetch(location)
 
     monkeypatch.setattr(
@@ -586,7 +586,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     def fetch(location):
         """Read local registered bytes or the fixture's immutable remote bytes."""
         if isinstance(location, LocalFileRef):
-            return local.fetch(location)
+            return local.read(location)
         return store.fetch(location)
 
     monkeypatch.setattr(RunFetcher, "__call__", lambda self, location: fetch(location))

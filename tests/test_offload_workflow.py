@@ -78,7 +78,6 @@ from viper.storage import (
     ViperCloudDestination,
     load_storage_settings,
     publication_status,
-    publish_resolved_files,
     snapshot_file,
     workflow,
 )
@@ -643,7 +642,7 @@ def test_native_reuse_keeps_the_existing_original_without_another_payload(
         assert record is not None
         assert record.locations["new/model.pt"][0].path == "checkpoint.pt"
         assert (
-            publisher.store.path(
+            publisher.store.resolve(
                 LocalFileRef(**reused.model_dump(exclude={"kind"}), path="new/model.pt")
             )
             == original
@@ -751,7 +750,7 @@ def test_storage_defaults_follow_the_owning_workspace(
     assert load_storage_settings(root=other).destination == LocalStorageDestination()
 
     # An unowned publication uses the configured destination synchronously.
-    direct = publish_resolved_files({"direct.bin": b"direct"})["direct.bin"]
+    direct = ArtifactStore().write({"direct.bin": b"direct"})["direct.bin"]
     assert isinstance(direct.stored_at, GcsFileRef)
     assert direct.stored_at.owner == "owner"
     assert direct.stored_at.workspace == "models"
@@ -765,7 +764,7 @@ def test_storage_defaults_follow_the_owning_workspace(
         assert load_storage_settings() == settings
         with workflow() as nested_work:
             assert nested_work is publication
-            reference = publish_resolved_files({"embedding.bin": b"embedding"})[
+            reference = ArtifactStore().write({"embedding.bin": b"embedding"})[
                 "embedding.bin"
             ]
             assert isinstance(reference.stored_at, LocalFileRef)
@@ -776,9 +775,9 @@ def test_storage_defaults_follow_the_owning_workspace(
             with workflow(root=other):
                 pytest.fail("workflow switched workspace")
         with pytest.raises(PublicationError, match="another workspace"):
-            publish_resolved_files({"wrong.bin": b"wrong"}, root=other)
+            ArtifactStore(other).write({"wrong.bin": b"wrong"})
         with pytest.raises(PublicationError, match="changes publication destinations"):
-            publish_resolved_files(
+            ArtifactStore().write(
                 {"wrong.bin": b"wrong"}, destination=LocalStorageDestination()
             )
 
@@ -789,12 +788,18 @@ def test_storage_defaults_follow_the_owning_workspace(
         for key in provider.uploads
     )
     assert ArtifactStore().repository_root == other
+    (other / "viper.toml").write_bytes((project / "viper.toml").read_bytes())
+    consumer = ArtifactStore()
+    assert consumer.reference("direct.bin") == direct
+    assert consumer.read("direct.bin") == b"direct"
+    assert consumer.reference("embedding.bin") == reference
+    assert consumer.read("embedding.bin") == b"embedding"
 
     # Explicit destination overrides are selected once at the workflow boundary.
     override = ViperCloudDestination(owner="owner", workspace="alternate")
     with workflow(root=project, destination=override) as selected:
         assert selected.targets[0].destination == override
-        reference = publish_resolved_files(
+        reference = ArtifactStore().write(
             {"alternative.bin": b"alternative"}, destination=override
         )["alternative.bin"]
         assert ArtifactStore().read(reference) == b"alternative"
@@ -806,7 +811,7 @@ def test_storage_defaults_follow_the_owning_workspace(
     )
 
     with workflow(root=project, destination=LocalStorageDestination()) as local:
-        reference = publish_resolved_files({"local.bin": b"local"})["local.bin"]
+        reference = ArtifactStore().write({"local.bin": b"local"})["local.bin"]
         assert not local.targets
         assert not load_operation(local.operation_path).jobs
         assert ArtifactStore().read(reference) == b"local"

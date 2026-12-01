@@ -58,7 +58,6 @@ from viper.storage import (
     StorageConfigurationError,
     import_publication_copies,
     publication_status,
-    publish_resolved_files,
     snapshot_file,
     workflow,
 )
@@ -447,8 +446,8 @@ def test_raw_publication_registers_canonical_inventory_once(
         return original(registry, sources)
 
     monkeypatch.setattr(StorageRegistry, "register_snapshot", record)
-    references = publish_resolved_files(
-        {"z": b"z", "a": b"a"}, root=tmp_path, destination=LocalStorageDestination()
+    references = ArtifactStore(tmp_path).write(
+        {"z": b"z", "a": b"a"}, destination=LocalStorageDestination()
     )
     assert len(registered) == 1
     inventory = registered[0]
@@ -463,8 +462,8 @@ def test_raw_publication_registers_canonical_inventory_once(
 
 def test_only_raw_publications_get_standalone_retention_entries(tmp_path: Path) -> None:
     """Raw files receive overrides without creating extra votes for stage members."""
-    reference = publish_resolved_files(
-        {"ready.json": b"ready"}, root=tmp_path, destination=LocalStorageDestination()
+    reference = ArtifactStore(tmp_path).write(
+        {"ready.json": b"ready"}, destination=LocalStorageDestination()
     )["ready.json"]
     source = _snapshot(reference)
     registry = ArtifactStore(tmp_path).registry
@@ -488,6 +487,7 @@ def test_cloud_publication_outside_workflow_waits_for_completion(
 ) -> None:
     """Legacy cloud-returning calls do not return while publication is blocked."""
     _, cloud = _copy(tmp_path, {"ready.json": b"ready"})
+    cloud.provider = Mock()
     entered = Event()
     release = Event()
     complete = cloud.publish
@@ -506,9 +506,8 @@ def test_cloud_publication_outside_workflow_waits_for_completion(
     )
     with ThreadPoolExecutor(max_workers=1) as executor:
         pending = executor.submit(
-            publish_resolved_files,
+            ArtifactStore(tmp_path).write,
             {"ready.json": b"ready"},
-            root=tmp_path,
             destination=ViperCloudDestination(owner="owner", workspace="models"),
         )
         assert entered.wait(5)
