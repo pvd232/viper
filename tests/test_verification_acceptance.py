@@ -87,13 +87,10 @@ from viper.inputs import (
 from viper.keys import Eval as EvalKeys
 from viper.keys import Train as TrainKeys
 from viper.knowledge import (
-    DeclaredPrimitiveAssignment,
+    JournalAssertion,
+    JournalEvidence,
     KnowledgeManifest,
     KnowledgeRecordEnvelope,
-    OntologySpec,
-    PrimitiveRef,
-    PrimitiveSpec,
-    RunKnowledgeTarget,
     knowledge,
 )
 from viper.metrics import (
@@ -4127,21 +4124,7 @@ def test_knowledge_records_preserve_immutable_evidence(tmp_path: Path) -> None:
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     store = knowledge(root=tmp_path)
     created = datetime(2026, 1, 1, tzinfo=UTC)
-    ontology = OntologySpec(
-        ontology_id="viper-core",
-        version="1",
-        primitives=(
-            PrimitiveSpec(
-                primitive_id="gated-recurrence",
-                dimension="model-family",
-                label="Gated recurrence",
-                definition="A recurrent state transition with learned gates.",
-            ),
-        ),
-        created_at=created,
-    )
-    first = store.publish(ontology)
-    run = RunResultRef(
+    run = ResolvedFileRef(
         sha256="a" * 64,
         bytes=10,
         stored_at=LocalFileRef(
@@ -4150,17 +4133,19 @@ def test_knowledge_records_preserve_immutable_evidence(tmp_path: Path) -> None:
             path="runs/final.yaml",
         ),
     )
-    assignment = DeclaredPrimitiveAssignment(
-        target=RunKnowledgeTarget(run=run),
-        primitive=PrimitiveRef(
-            ontology_id=ontology.ontology_id,
-            ontology_version=ontology.version,
-            primitive_id=ontology.primitives[0].primitive_id,
-        ),
-        assigned_by="researcher",
-        assigned_at=datetime(2026, 1, 2, tzinfo=UTC),
+    assertion = JournalAssertion(
+        assertion_id="first",
+        kind="note",
+        text="First note",
+        evidence=(JournalEvidence(kind="run", reference=run),),
+        status="proposed",
+        authored_by="researcher",
+        created_at=created,
     )
-    second = store.publish(assignment)
+    first = store.publish(assertion)
+    second = store.publish(
+        assertion.model_copy(update={"assertion_id": "second", "text": "Second note"})
+    )
 
     local = ArtifactStore(tmp_path)
     first_record = KnowledgeRecordEnvelope.model_validate(
@@ -4169,15 +4154,15 @@ def test_knowledge_records_preserve_immutable_evidence(tmp_path: Path) -> None:
     second_manifest = KnowledgeManifest.model_validate(
         parse_yaml_bytes(local.read(second.manifest.stored_at))
     )
-    assert first_record.record_kind == "ontology"
-    assert first_record.value == ontology
+    assert first_record.record_kind == "assertion"
+    assert first_record.value == assertion
     assert second_manifest.record == second.record
     assert second_manifest.previous == first.manifest
     stored_head = ResolvedFileRef.model_validate_json(store.head.read_bytes())
     assert stored_head == second.manifest
 
     with pytest.raises(ValueError, match="kind differs"):
-        KnowledgeRecordEnvelope(record_kind="impact", value=ontology)
+        KnowledgeRecordEnvelope(record_kind="diagnostic", value=assertion)
 
 
 def _policy_stage_reading_changed(store: DocumentStore, result: RunResult) -> RunResult:

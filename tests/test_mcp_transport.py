@@ -34,8 +34,6 @@ from viper.knowledge import (
     JournalVectorView,
     KnowledgeRecordEnvelope,
     KnowledgeVector,
-    OntologySpec,
-    PrimitiveSpec,
 )
 from viper.mcp import (
     MCPAdapter,
@@ -796,7 +794,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                         for (name,) in connection.execute(
                             "SELECT name FROM sqlite_master WHERE type = 'table'"
                         )
-                        if name not in {"knowledge_records", "knowledge_primitives"}
+                        if name != "knowledge_records"
                     )
                     before_rows = {
                         table: connection.execute(f"SELECT * FROM {table}").fetchall()
@@ -814,24 +812,22 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 assert index.runs() == before_runs
                 for candidate in candidates:
                     assert index.reuse_candidate(candidate.key) == candidate
-                ontology = OntologySpec(
-                    ontology_id="regression",
-                    version="1",
-                    primitives=(
-                        PrimitiveSpec(
-                            primitive_id="hopfield",
-                            dimension="model-family",
-                            label="Hopfield",
-                            definition="Associative retrieval model.",
-                        ),
+                note = JournalAssertion(
+                    assertion_id="regression-note",
+                    kind="note",
+                    text="Associative retrieval model.",
+                    evidence=(
+                        JournalEvidence(kind="run", reference=before_runs.items[0].run),
                     ),
+                    status="proposed",
+                    authored_by="researcher",
                     created_at=datetime(2026, 1, 1, tzinfo=UTC),
                 )
                 published = await client.call_tool(
                     "publish_knowledge",
                     {
                         "record": KnowledgeRecordEnvelope(
-                            record_kind="ontology", value=ontology
+                            record_kind="assertion", value=note
                         ).model_dump(mode="json")
                     },
                 )
@@ -854,8 +850,8 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                         "search_knowledge",
                         {
                             "query": {
-                                "kind": "primitives",
-                                "primitive_ids": ["hopfield"],
+                                "kind": "assertions",
+                                "kinds": ["note"],
                             }
                         },
                     )

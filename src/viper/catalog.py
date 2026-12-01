@@ -42,32 +42,15 @@ from .evidence import (
 from .ids import ExperimentId, MetricId, ReplicateId, RunId, StageId, VariantId
 from .inspection import RunLineage, lineage
 from .knowledge import (
-    ASSIGNMENT_TYPES,
     AssertionQuery,
-    AssignmentQuery,
     CatalogKnowledgeRecord,
-    CatalogPrimitive,
     DiagnosticQuery,
     DiagnosticSignature,
-    EffectEstimate,
-    EffectQuery,
-    ImpactAssessment,
-    ImpactPolicy,
-    ImpactQuery,
     JournalAssertion,
     KnowledgeManifest,
     KnowledgePage,
     KnowledgeRecordEnvelope,
     KnowledgeVector,
-    Modulation,
-    ModulationQuery,
-    OntologySpec,
-    PrimitivePage,
-    PrimitiveQuery,
-    PrimitiveRef,
-    RetrievalJudgment,
-    RetrievalJudgmentQuery,
-    ReviewedPrimitiveAssignment,
     SimilarityMatch,
     SimilarityPage,
     SimilarityQuery,
@@ -364,12 +347,6 @@ CREATE TABLE knowledge_records (
     reference_json TEXT NOT NULL,
     record_kind TEXT NOT NULL,
     payload_json TEXT NOT NULL
-);
-CREATE TABLE knowledge_primitives (
-    ontology_key TEXT NOT NULL,
-    primitive_id TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    PRIMARY KEY (ontology_key, primitive_id)
 );
 """
 
@@ -1117,7 +1094,6 @@ class Catalog:
                     with closing(connect_catalog_reader(self.path)) as previous:
                         previous.backup(connection)
                     connection.execute("DELETE FROM knowledge_records")
-                    connection.execute("DELETE FROM knowledge_primitives")
                 else:
                     connection.executescript(_SCHEMA)
                 for source in runs:
@@ -1152,23 +1128,6 @@ class Catalog:
                         ),
                     ).rowcount
                     accepted += inserted
-                    if isinstance(item.record.value, OntologySpec):
-                        ontology = item.record.value
-                        for primitive in ontology.primitives:
-                            row = CatalogPrimitive(
-                                ontology=item.reference,
-                                primitive=PrimitiveRef(
-                                    ontology_id=ontology.ontology_id,
-                                    ontology_version=ontology.version,
-                                    primitive_id=primitive.primitive_id,
-                                ),
-                                dimension=primitive.dimension,
-                                label=primitive.label,
-                            )
-                            connection.execute(
-                                "INSERT INTO knowledge_primitives VALUES (?, ?, ?)",
-                                (key, str(primitive.primitive_id), _json(row)),
-                            )
                 connection.commit()
             finally:
                 connection.close()
@@ -1454,38 +1413,6 @@ class KnowledgeCatalog:
         return {_reference_key(item.reference): item for item in self._records()}
 
     @staticmethod
-    def _value(
-        index: dict[str, CatalogKnowledgeRecord],
-        reference: ResolvedFileRef,
-    ) -> BaseModel:
-        """Resolve one required knowledge reference from the current index."""
-        item = index.get(_reference_key(reference))
-        if item is None:
-            raise ValueError("knowledge reference is absent from the catalog")
-        return item.record.value
-
-    @classmethod
-    def _modulation_primitives(
-        cls,
-        index: dict[str, CatalogKnowledgeRecord],
-        modulation: Modulation,
-    ) -> set[str]:
-        """Resolve primitive IDs named by one modulation's assignments."""
-        identifiers: set[str] = set()
-        for change in modulation.changes:
-            for reference in (
-                change.baseline_assignment,
-                change.candidate_assignment,
-            ):
-                if reference is None:
-                    continue
-                assignment = cls._value(index, reference)
-                if not isinstance(assignment, ASSIGNMENT_TYPES):
-                    raise ValueError("modulation reference is not an assignment")
-                identifiers.add(str(assignment.primitive.primitive_id))
-        return identifiers
-
-    @staticmethod
     def _page(
         query: BaseModel,
         values: tuple[CatalogKnowledgeRecord, ...],
@@ -1493,196 +1420,6 @@ class KnowledgeCatalog:
         """Return one cursor-bound page from stable records."""
         items, cursor = _page_values(query, values)
         return KnowledgePage(items=items, next_cursor=cursor)
-
-    def primitives(self, query: PrimitiveQuery = PrimitiveQuery()) -> PrimitivePage:
-        """Return ontology primitives matching every exact filter."""
-        with closing(connect_catalog_reader(self.path)) as connection:
-            rows = connection.execute(
-                "SELECT payload_json FROM knowledge_primitives"
-            ).fetchall()
-        primitives = tuple(CatalogPrimitive.model_validate_json(row[0]) for row in rows)
-        values = tuple(
-            sorted(
-                (
-                    item
-                    for item in primitives
-                    if (
-                        query.ontology_id is None
-                        or item.primitive.ontology_id == query.ontology_id
-                    )
-                ),
-                key=lambda item: (
-                    str(item.primitive.ontology_id),
-                    str(item.primitive.ontology_version),
-                    str(item.primitive.primitive_id),
-                    _reference_key(item.ontology),
-                ),
-            )
-        )
-        values = tuple(
-            item
-            for item in values
-            if (
-                not query.ontology_versions
-                or item.primitive.ontology_version in query.ontology_versions
-            )
-            and (not query.dimensions or item.dimension in query.dimensions)
-            and (
-                not query.primitive_ids
-                or item.primitive.primitive_id in query.primitive_ids
-            )
-            and (not query.labels or item.label in query.labels)
-        )
-        items, cursor = _page_values(query, values)
-        return PrimitivePage(items=items, next_cursor=cursor)
-
-    def assignments(self, query: AssignmentQuery = AssignmentQuery()) -> KnowledgePage:
-        """Return primitive assignments matching exact provenance fields."""
-        values = tuple(
-            item
-            for item in self._records()
-            if isinstance(item.record.value, ASSIGNMENT_TYPES)
-            and (not query.origins or item.record.value.origin in query.origins)
-            and (
-                not query.primitive_ids
-                or item.record.value.primitive.primitive_id in query.primitive_ids
-            )
-            and (query.run is None or item.record.value.target.run == query.run)
-            and (
-                not query.stage_ids
-                or getattr(item.record.value.target, "stage_id", None)
-                in query.stage_ids
-            )
-            and (
-                not query.decisions
-                or (
-                    isinstance(item.record.value, ReviewedPrimitiveAssignment)
-                    and item.record.value.decision in query.decisions
-                )
-            )
-        )
-        return self._page(query, values)
-
-    def modulations(self, query: ModulationQuery = ModulationQuery()) -> KnowledgePage:
-        """Return controlled comparisons matching exact run and context fields."""
-        index = self._index()
-        values = tuple(
-            item
-            for item in index.values()
-            if isinstance(item.record.value, Modulation)
-            and (
-                not query.baseline_runs
-                or item.record.value.baseline_run in query.baseline_runs
-            )
-            and (
-                not query.candidate_runs
-                or item.record.value.candidate_run in query.candidate_runs
-            )
-            and (
-                not query.dimensions
-                or set(query.dimensions)
-                <= {change.dimension for change in item.record.value.changes}
-            )
-            and (
-                query.context_sha256 is None
-                or document_digest(item.record.value.context) == query.context_sha256
-            )
-            and (
-                not query.primitive_ids
-                or set(query.primitive_ids)
-                <= self._modulation_primitives(index, item.record.value)
-            )
-        )
-        return self._page(query, values)
-
-    def effects(self, query: EffectQuery = EffectQuery()) -> KnowledgePage:
-        """Return paired effects matching exact metric and value filters."""
-        index = self._index()
-
-        def effect_contexts(effect: EffectEstimate) -> set[str]:
-            """Resolve context digests from every paired modulation."""
-            contexts: set[str] = set()
-            for pair in effect.pairs:
-                modulation = self._value(index, pair.modulation)
-                if not isinstance(modulation, Modulation):
-                    raise ValueError("effect pair does not reference a modulation")
-                contexts.add(document_digest(modulation.context))
-            return contexts
-
-        def effect_primitives(effect: EffectEstimate) -> set[str]:
-            """Resolve primitive IDs from every paired modulation."""
-            identifiers: set[str] = set()
-            for pair in effect.pairs:
-                modulation = self._value(index, pair.modulation)
-                if not isinstance(modulation, Modulation):
-                    raise ValueError("effect pair does not reference a modulation")
-                identifiers.update(self._modulation_primitives(index, modulation))
-            return identifiers
-
-        values = tuple(
-            item
-            for item in index.values()
-            if isinstance(item.record.value, EffectEstimate)
-            and (
-                not query.metric_ids or item.record.value.metric_id in query.metric_ids
-            )
-            and (
-                not query.directions or item.record.value.direction in query.directions
-            )
-            and (
-                query.minimum_improvement is None
-                or item.record.value.mean_improvement >= query.minimum_improvement
-            )
-            and (
-                query.maximum_improvement is None
-                or item.record.value.mean_improvement <= query.maximum_improvement
-            )
-            and (
-                query.context_sha256 is None
-                or effect_contexts(item.record.value) == {query.context_sha256}
-            )
-            and (
-                not query.primitive_ids
-                or set(query.primitive_ids) <= effect_primitives(item.record.value)
-            )
-        )
-        return self._page(query, values)
-
-    def impacts(self, query: ImpactQuery = ImpactQuery()) -> KnowledgePage:
-        """Return impact assessments matching exact qualitative labels."""
-        index = self._index()
-
-        def related(
-            assessment: ImpactAssessment,
-        ) -> tuple[EffectEstimate, ImpactPolicy]:
-            """Resolve the effect and policy used by one assessment."""
-            effect = self._value(index, assessment.effect)
-            policy = self._value(index, assessment.policy)
-            if not isinstance(effect, EffectEstimate) or not isinstance(
-                policy, ImpactPolicy
-            ):
-                raise ValueError("impact references the wrong knowledge records")
-            return effect, policy
-
-        values = tuple(
-            item
-            for item in index.values()
-            if isinstance(item.record.value, ImpactAssessment)
-            and (not query.impacts or item.record.value.impact in query.impacts)
-            and (
-                not query.metric_ids
-                or related(item.record.value)[0].metric_id in query.metric_ids
-            )
-            and (
-                not query.policy_ids
-                or related(item.record.value)[1].policy_id in query.policy_ids
-            )
-            and (
-                query.context_sha256 is None
-                or related(item.record.value)[1].context_sha256 == query.context_sha256
-            )
-        )
-        return self._page(query, values)
 
     def diagnostics(self, query: DiagnosticQuery = DiagnosticQuery()) -> KnowledgePage:
         """Return diagnostic signatures matching exact run and metric fields."""
@@ -1702,25 +1439,9 @@ class KnowledgeCatalog:
 
     def assertions(self, query: AssertionQuery = AssertionQuery()) -> KnowledgePage:
         """Return journal assertions matching exact review and evidence fields."""
-        index = self._index()
-
-        def primitives(assertion: JournalAssertion) -> set[str]:
-            """Resolve primitive IDs from cited assignment evidence."""
-            identifiers: set[str] = set()
-            for evidence in assertion.evidence:
-                if evidence.kind != "assignment":
-                    continue
-                assignment = self._value(index, evidence.reference)
-                if isinstance(
-                    assignment,
-                    ASSIGNMENT_TYPES,
-                ):
-                    identifiers.add(str(assignment.primitive.primitive_id))
-            return identifiers
-
         values = tuple(
             item
-            for item in index.values()
+            for item in self._records()
             if isinstance(item.record.value, JournalAssertion)
             and (not query.kinds or item.record.value.kind in query.kinds)
             and (not query.statuses or item.record.value.status in query.statuses)
@@ -1729,43 +1450,8 @@ class KnowledgeCatalog:
                 or set(query.evidence_kinds)
                 <= {evidence.kind for evidence in item.record.value.evidence}
             )
-            and (
-                not query.primitive_ids
-                or set(query.primitive_ids) <= primitives(item.record.value)
-            )
         )
         return self._page(query, values)
-
-    def retrieval_judgments(
-        self,
-        query: RetrievalJudgmentQuery = RetrievalJudgmentQuery(),
-    ) -> KnowledgePage:
-        """Return reviewed vector judgments matching exact review fields."""
-        index = self._index()
-        values: list[CatalogKnowledgeRecord] = []
-        for item in index.values():
-            judgment = item.record.value
-            if not isinstance(judgment, RetrievalJudgment):
-                continue
-            vector = index.get(_reference_key(judgment.query_vector))
-            if vector is None or not isinstance(vector.record.value, KnowledgeVector):
-                continue
-            if (
-                query.view_ids
-                and vector.record.value.view.view_id not in query.view_ids
-            ):
-                continue
-            if query.aspects and not set(query.aspects) <= set(judgment.aspects):
-                continue
-            if (
-                query.minimum_relevance is not None
-                and judgment.relevance < query.minimum_relevance
-            ):
-                continue
-            if query.reviewers and judgment.reviewed_by not in query.reviewers:
-                continue
-            values.append(item)
-        return self._page(query, tuple(values))
 
     def similar(self, query: SimilarityQuery) -> SimilarityPage:
         """Rank vectors by exact cosine distance inside one declared view."""
@@ -1789,14 +1475,6 @@ class KnowledgeCatalog:
             if source is None:
                 raise ValueError("knowledge vector source is absent from the catalog")
             source_value = source.record.value
-            if query.primitive_ids and not (
-                isinstance(
-                    source_value,
-                    ASSIGNMENT_TYPES,
-                )
-                and source_value.primitive.primitive_id in query.primitive_ids
-            ):
-                continue
             if query.metric_ids and not (
                 isinstance(source_value, DiagnosticSignature)
                 and set(query.metric_ids)

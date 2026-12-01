@@ -88,18 +88,11 @@ from .journals import JournalPublicationResult
 from .journals import publish_run_journal as publish_saved_journal
 from .knowledge import (
     AssertionQuery,
-    AssignmentQuery,
     DiagnosticQuery,
-    EffectQuery,
-    ImpactQuery,
     KnowledgePage,
     KnowledgePublicationResult,
     KnowledgeQuery,
     KnowledgeRecordEnvelope,
-    ModulationQuery,
-    PrimitivePage,
-    PrimitiveQuery,
-    RetrievalJudgmentQuery,
     SimilarityPage,
     SimilarityQuery,
 )
@@ -898,7 +891,7 @@ class KnowledgeSearchSuccess(SuccessModel):
     """Return one typed exact or similarity-search result."""
 
     operation: Literal["search_knowledge"] = "search_knowledge"
-    page: PrimitivePage | KnowledgePage | SimilarityPage
+    page: KnowledgePage | SimilarityPage
 
 
 class PublishKnowledgeRequest(APIModel):
@@ -906,19 +899,6 @@ class PublishKnowledgeRequest(APIModel):
 
     root: Path
     record: KnowledgeRecordEnvelope
-    published_at: datetime | None = None
-
-    @model_validator(mode="after")
-    def validate_timestamp(self) -> Self:
-        """Require a timestamp only for impact policy publication."""
-        if self.record.record_kind == "impact_policy":
-            if self.published_at is None:
-                raise ValueError("impact policy publication requires published_at")
-        elif self.published_at is not None:
-            raise ValueError(
-                "published_at is only accepted for impact policy publication"
-            )
-        return self
 
 
 class PublishKnowledgeSuccess(SuccessModel):
@@ -2033,9 +2013,7 @@ def publish_knowledge(request: PublishKnowledgeRequest) -> PublishKnowledgeSucce
     """Publish one immutable typed knowledge record."""
     root = _root(request.root, "publish_knowledge")
     return PublishKnowledgeSuccess(
-        publication=open_knowledge(root=root).publish(
-            request.record.value, published_at=request.published_at
-        )
+        publication=open_knowledge(root=root).publish(request.record.value)
     )
 
 
@@ -2126,14 +2104,8 @@ SCHEMA_REGISTRY.update(
         **{
             model.__name__: model
             for model in (
-                PrimitiveQuery,
-                AssignmentQuery,
-                ModulationQuery,
-                EffectQuery,
-                ImpactQuery,
                 DiagnosticQuery,
                 AssertionQuery,
-                RetrievalJudgmentQuery,
                 SimilarityQuery,
             )
         },

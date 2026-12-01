@@ -457,7 +457,6 @@ def build_parser() -> ArgumentParser:
     )
     add_root(knowledge_publish)
     knowledge_publish.add_argument("record", type=parse_query)
-    knowledge_publish.add_argument("--published-at")
 
     mcp = commands.add_parser(
         "mcp",

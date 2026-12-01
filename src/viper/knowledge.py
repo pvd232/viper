@@ -22,7 +22,7 @@ from pydantic import (
 )
 
 from ._offload import current_session
-from ._schema import SHA256, ArtifactName, NonEmptyStr, ProtocolModel
+from ._schema import SHA256, NonEmptyStr, ProtocolModel
 from .ids import MetricId, StageId
 from .references import (
     LocalFileRef,
@@ -43,324 +43,8 @@ from .storage import (
     local_artifact_store,
 )
 
-PrimitiveId = Annotated[str, StringConstraints(min_length=1)]
-OntologyId = Annotated[str, StringConstraints(min_length=1)]
-OntologyVersion = Annotated[str, StringConstraints(min_length=1)]
 AssertionId = Annotated[str, StringConstraints(min_length=1)]
 VectorViewId = Annotated[str, StringConstraints(min_length=1)]
-
-
-class PrimitiveRef(ProtocolModel):
-    """Select one term from an exact ontology version."""
-
-    ontology_id: OntologyId
-    ontology_version: OntologyVersion
-    primitive_id: PrimitiveId
-
-
-class RunKnowledgeTarget(ProtocolModel):
-    """Identify one immutable run."""
-
-    kind: Literal["run"] = "run"
-    run: RunResultRef
-
-
-class StageKnowledgeTarget(ProtocolModel):
-    """Identify one stage inside an immutable run."""
-
-    kind: Literal["stage"] = "stage"
-    run: RunResultRef
-    stage_id: StageId
-
-
-class ArtifactKnowledgeTarget(ProtocolModel):
-    """Identify one artifact inside an immutable run."""
-
-    kind: Literal["artifact"] = "artifact"
-    run: RunResultRef
-    stage_id: StageId
-    artifact_name: ArtifactName
-    sha256: SHA256
-
-
-class MeasurementKnowledgeTarget(ProtocolModel):
-    """Identify one immutable measurement."""
-
-    kind: Literal["measurement"] = "measurement"
-    run: RunResultRef
-    stage_id: StageId
-    metric_id: MetricId
-    measurement: ResolvedFileRef
-
-
-KnowledgeTarget = Annotated[
-    RunKnowledgeTarget
-    | StageKnowledgeTarget
-    | ArtifactKnowledgeTarget
-    | MeasurementKnowledgeTarget,
-    Field(discriminator="kind"),
-]
-
-
-class PrimitiveSpec(ProtocolModel):
-    """Define one term and its place in the ontology graph."""
-
-    primitive_id: PrimitiveId
-    dimension: NonEmptyStr
-    label: NonEmptyStr
-    definition: NonEmptyStr
-    parents: tuple[PrimitiveId, ...] = ()
-    examples: tuple[NonEmptyStr, ...] = ()
-
-    @model_validator(mode="after")
-    def validate_order(self) -> Self:
-        """Require stable order and unique parents and examples."""
-        if self.parents != tuple(sorted(set(self.parents))):
-            raise ValueError("primitive parents must be unique and sorted")
-        if self.examples != tuple(sorted(set(self.examples))):
-            raise ValueError("primitive examples must be unique and sorted")
-        return self
-
-
-class OntologySpec(ProtocolModel):
-    """Publish one complete acyclic ontology version."""
-
-    schema_version: Literal[1] = 1
-    ontology_id: OntologyId
-    version: OntologyVersion
-    primitives: tuple[PrimitiveSpec, ...] = Field(min_length=1)
-    created_at: AwareDatetime
-
-    @model_validator(mode="after")
-    def validate_graph(self) -> Self:
-        """Require one sorted definition per term and an acyclic parent graph."""
-        identifiers = tuple(item.primitive_id for item in self.primitives)
-        if identifiers != tuple(sorted(set(identifiers))):
-            raise ValueError("ontology primitives must be unique and sorted")
-        known = set(identifiers)
-        if any(
-            parent not in known for item in self.primitives for parent in item.parents
-        ):
-            raise ValueError("ontology parent is undefined")
-        parents = {item.primitive_id: item.parents for item in self.primitives}
-
-        def visit(node: PrimitiveId, path: frozenset[PrimitiveId]) -> None:
-            if node in path:
-                raise ValueError("ontology parents contain a cycle")
-            for parent in parents[node]:
-                visit(parent, path | {node})
-
-        for identifier in identifiers:
-            visit(identifier, frozenset())
-        return self
-
-
-class DeclaredPrimitiveAssignment(ProtocolModel):
-    """Record a primitive assigned by an identified author."""
-
-    origin: Literal["declared"] = "declared"
-    target: KnowledgeTarget
-    primitive: PrimitiveRef
-    assigned_by: NonEmptyStr
-    assigned_at: AwareDatetime
-
-
-class InferredPrimitiveAssignment(ProtocolModel):
-    """Record a primitive assigned by an immutable classifier."""
-
-    origin: Literal["inferred"] = "inferred"
-    target: KnowledgeTarget
-    primitive: PrimitiveRef
-    classifier: ResolvedArtifactPointerRef
-    confidence: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
-    assigned_at: AwareDatetime
-
-
-class ReviewedPrimitiveAssignment(ProtocolModel):
-    """Record a human decision about an earlier assignment."""
-
-    origin: Literal["reviewed"] = "reviewed"
-    source_assignment: ResolvedFileRef
-    target: KnowledgeTarget
-    primitive: PrimitiveRef
-    decision: Literal["accepted", "corrected"]
-    reviewed_by: NonEmptyStr
-    reviewed_at: AwareDatetime
-
-
-PrimitiveAssignment = Annotated[
-    DeclaredPrimitiveAssignment
-    | InferredPrimitiveAssignment
-    | ReviewedPrimitiveAssignment,
-    Field(discriminator="origin"),
-]
-
-
-class PrimitiveChange(ProtocolModel):
-    """Identify the assignment transition in one ontology dimension."""
-
-    dimension: NonEmptyStr
-    baseline_assignment: ResolvedFileRef | None = None
-    candidate_assignment: ResolvedFileRef | None = None
-
-    @model_validator(mode="after")
-    def validate_transition(self) -> Self:
-        """Require an actual assignment addition, removal, or replacement."""
-        if self.baseline_assignment is None and self.candidate_assignment is None:
-            raise ValueError("primitive change requires an assignment")
-        if self.baseline_assignment == self.candidate_assignment:
-            raise ValueError("primitive change assignments must differ")
-        return self
-
-
-ComparisonField = Literal[
-    "inputs",
-    "split",
-    "eval_spec",
-    "env",
-    "reproducibility",
-    "compute",
-]
-
-
-class RunComparisonIdentity(ProtocolModel):
-    """Store the exact fields that can be held constant between runs."""
-
-    input_sha256: tuple[SHA256, ...] = Field(min_length=1)
-    split_sha256: SHA256
-    eval_spec_sha256: SHA256
-    env_sha256: SHA256
-    reproducibility_sha256: SHA256
-    compute_sha256: SHA256
-
-
-class ComparisonContext(ProtocolModel):
-    """Declare which run identities a modulation holds constant."""
-
-    baseline: RunComparisonIdentity
-    candidate: RunComparisonIdentity
-    matched: tuple[ComparisonField, ...] = Field(min_length=1)
-
-    @model_validator(mode="after")
-    def validate_matches(self) -> Self:
-        """Require every declared control to have the same exact value."""
-        if self.matched != tuple(sorted(set(self.matched))):
-            raise ValueError("matched fields must be unique and sorted")
-        field_names = {
-            "inputs": "input_sha256",
-            "split": "split_sha256",
-            "eval_spec": "eval_spec_sha256",
-            "env": "env_sha256",
-            "reproducibility": "reproducibility_sha256",
-            "compute": "compute_sha256",
-        }
-        for field in self.matched:
-            name = field_names[field]
-            if getattr(self.baseline, name) != getattr(self.candidate, name):
-                raise ValueError(f"matched comparison field differs: {field}")
-        return self
-
-
-class Modulation(ProtocolModel):
-    """Compare two runs and enumerate their scientific changes."""
-
-    schema_version: Literal[1] = 1
-    baseline_run: RunResultRef
-    candidate_run: RunResultRef
-    changes: tuple[PrimitiveChange, ...] = Field(min_length=1)
-    context: ComparisonContext
-    created_at: AwareDatetime
-
-    @model_validator(mode="after")
-    def validate_changes(self) -> Self:
-        """Require one change per dimension in stable order."""
-        dimensions = tuple(item.dimension for item in self.changes)
-        if dimensions != tuple(sorted(set(dimensions))):
-            raise ValueError("modulation changes must be unique and sorted")
-        if self.baseline_run == self.candidate_run:
-            raise ValueError("modulation runs must differ")
-        return self
-
-
-class PairedEffect(ProtocolModel):
-    """Store one oriented measurement difference for a run pair."""
-
-    modulation: ResolvedFileRef
-    baseline_measurement: ResolvedFileRef
-    candidate_measurement: ResolvedFileRef
-    baseline_value: float = Field(allow_inf_nan=False)
-    candidate_value: float = Field(allow_inf_nan=False)
-    improvement: float = Field(allow_inf_nan=False)
-
-
-class EffectEstimate(ProtocolModel):
-    """Store a descriptive estimate across matched run pairs."""
-
-    schema_version: Literal[1] = 1
-    metric_id: MetricId
-    direction: Literal["min", "max"]
-    pairs: tuple[PairedEffect, ...] = Field(min_length=1)
-    mean_improvement: float = Field(allow_inf_nan=False)
-    standard_error: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
-    confidence: float = Field(default=0.95, gt=0.0, lt=1.0)
-    interval_low: float | None = Field(default=None, allow_inf_nan=False)
-    interval_high: float | None = Field(default=None, allow_inf_nan=False)
-    created_at: AwareDatetime
-
-    @model_validator(mode="after")
-    def validate_summary(self) -> Self:
-        """Require stored improvements and their mean to match the pair values."""
-        sign = 1.0 if self.direction == "max" else -1.0
-        expected = tuple(
-            sign * (pair.candidate_value - pair.baseline_value) for pair in self.pairs
-        )
-        if any(
-            abs(pair.improvement - value) > 1e-12
-            for pair, value in zip(self.pairs, expected)
-        ):
-            raise ValueError("paired improvement does not match its measurements")
-        if abs(self.mean_improvement - sum(expected) / len(expected)) > 1e-12:
-            raise ValueError("mean improvement does not match its pairs")
-        interval = (self.interval_low, self.interval_high)
-        if len(self.pairs) == 1 and (
-            self.standard_error is not None or interval != (None, None)
-        ):
-            raise ValueError("one pair cannot report an interval")
-        if len(self.pairs) > 1 and (self.standard_error is None or None in interval):
-            raise ValueError("several pairs require an interval")
-        return self
-
-
-class ImpactPolicy(ProtocolModel):
-    """Define reproducible thresholds for one qualitative impact label."""
-
-    schema_version: Literal[1] = 1
-    policy_id: NonEmptyStr
-    version: NonEmptyStr
-    metric_id: MetricId
-    context_sha256: SHA256
-    minimum_pairs: int = Field(ge=2)
-    maximum_interval_width: float = Field(gt=0.0, allow_inf_nan=False)
-    low_threshold: float = Field(gt=0.0, allow_inf_nan=False)
-    medium_threshold: float = Field(gt=0.0, allow_inf_nan=False)
-    high_threshold: float = Field(gt=0.0, allow_inf_nan=False)
-
-    @model_validator(mode="after")
-    def validate_thresholds(self) -> Self:
-        """Require increasing low, medium, and high thresholds."""
-        if not self.low_threshold < self.medium_threshold < self.high_threshold:
-            raise ValueError("impact thresholds must increase")
-        return self
-
-
-class ImpactAssessment(ProtocolModel):
-    """Apply one immutable policy to one immutable effect estimate."""
-
-    schema_version: Literal[1] = 1
-    effect: ResolvedFileRef
-    policy: ResolvedFileRef
-    impact: Literal["negative", "none", "low", "medium", "high"]
-    assessed_at: AwareDatetime
 
 
 class DiagnosticComponent(ProtocolModel):
@@ -406,12 +90,7 @@ JournalEvidenceKind = Literal[
     "artifact",
     "measurement",
     "benchmark",
-    "assignment",
-    "modulation",
-    "effect",
-    "impact",
     "diagnostic",
-    "retrieval_judgment",
 ]
 
 
@@ -493,9 +172,12 @@ class JournalAssertion(ProtocolModel):
         if self.status != "proposed" and not reviewed:
             raise ValueError("terminal journal assertion requires a reviewer")
         if self.kind == "exclusion" and not any(
-            item.kind in {"effect", "impact"} for item in self.evidence
+            item.kind in {"measurement", "benchmark", "diagnostic"}
+            for item in self.evidence
         ):
-            raise ValueError("exclusion requires effect or impact evidence")
+            raise ValueError(
+                "exclusion requires measurement, benchmark, or diagnostic evidence"
+            )
         return self
 
 
@@ -676,74 +358,12 @@ class KnowledgeVector(ProtocolModel):
         return self
 
 
-RetrievalAspect = Literal["primitive", "diagnostic", "journal", "outcome"]
-
-
-class RetrievalJudgment(ProtocolModel):
-    """Store one reviewed relevance judgment between two vectors."""
-
-    schema_version: Literal[1] = 1
-    query_vector: ResolvedFileRef
-    candidate_vector: ResolvedFileRef
-    aspects: tuple[RetrievalAspect, ...] = Field(min_length=1)
-    relevance: int = Field(ge=0, le=3)
-    reviewed_by: NonEmptyStr
-    reviewed_at: AwareDatetime
-
-    @model_validator(mode="after")
-    def validate_judgment(self) -> Self:
-        """Reject self-comparisons and unstable aspect order."""
-        if self.query_vector == self.candidate_vector:
-            raise ValueError("retrieval judgment vectors must differ")
-        if self.aspects != tuple(sorted(set(self.aspects))):
-            raise ValueError("retrieval aspects must be unique and sorted")
-        return self
-
-
-KnowledgeRecordKind = Literal[
-    "ontology",
-    "assignment",
-    "modulation",
-    "effect",
-    "impact_policy",
-    "impact",
-    "diagnostic",
-    "assertion",
-    "vector",
-    "retrieval_judgment",
-]
-KnowledgeRecord = (
-    OntologySpec
-    | DeclaredPrimitiveAssignment
-    | InferredPrimitiveAssignment
-    | ReviewedPrimitiveAssignment
-    | Modulation
-    | EffectEstimate
-    | ImpactPolicy
-    | ImpactAssessment
-    | DiagnosticSignature
-    | JournalAssertion
-    | KnowledgeVector
-    | RetrievalJudgment
-)
-
-ASSIGNMENT_TYPES = (
-    DeclaredPrimitiveAssignment,
-    InferredPrimitiveAssignment,
-    ReviewedPrimitiveAssignment,
-)
-
-KNOWLEDGE_RECORD_TYPES: dict[KnowledgeRecordKind, tuple[type[ProtocolModel], ...]] = {
-    "ontology": (OntologySpec,),
-    "assignment": ASSIGNMENT_TYPES,
-    "modulation": (Modulation,),
-    "effect": (EffectEstimate,),
-    "impact_policy": (ImpactPolicy,),
-    "impact": (ImpactAssessment,),
-    "diagnostic": (DiagnosticSignature,),
-    "assertion": (JournalAssertion,),
-    "vector": (KnowledgeVector,),
-    "retrieval_judgment": (RetrievalJudgment,),
+KnowledgeRecordKind = Literal["diagnostic", "assertion", "vector"]
+KnowledgeRecord = DiagnosticSignature | JournalAssertion | KnowledgeVector
+KNOWLEDGE_RECORD_TYPES: dict[KnowledgeRecordKind, type[ProtocolModel]] = {
+    "diagnostic": DiagnosticSignature,
+    "assertion": JournalAssertion,
+    "vector": KnowledgeVector,
 }
 
 
@@ -780,87 +400,6 @@ class KnowledgePublicationResult(BaseModel):
     manifest: ResolvedFileRef
 
 
-class PrimitiveQuery(BaseModel):
-    """Filter ontology primitives by exact fields."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["primitives"] = "primitives"
-
-    ontology_id: OntologyId | None = None
-    ontology_versions: tuple[OntologyVersion, ...] = ()
-    dimensions: tuple[NonEmptyStr, ...] = ()
-    primitive_ids: tuple[PrimitiveId, ...] = ()
-    labels: tuple[NonEmptyStr, ...] = ()
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
-
-
-class AssignmentQuery(BaseModel):
-    """Filter primitive assignments by exact provenance fields."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["assignments"] = "assignments"
-
-    run: RunResultRef | None = None
-    stage_ids: tuple[StageId, ...] = ()
-    origins: tuple[Literal["declared", "inferred", "reviewed"], ...] = ()
-    primitive_ids: tuple[PrimitiveId, ...] = ()
-    decisions: tuple[Literal["accepted", "corrected"], ...] = ()
-    effective_only: bool = False
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
-
-
-class ModulationQuery(BaseModel):
-    """Filter controlled run comparisons by exact identities."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["modulations"] = "modulations"
-
-    baseline_runs: tuple[RunResultRef, ...] = ()
-    candidate_runs: tuple[RunResultRef, ...] = ()
-    dimensions: tuple[NonEmptyStr, ...] = ()
-    primitive_ids: tuple[PrimitiveId, ...] = ()
-    context_sha256: SHA256 | None = None
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
-
-
-class EffectQuery(BaseModel):
-    """Filter paired effect estimates by exact metric and context fields."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["effects"] = "effects"
-
-    metric_ids: tuple[MetricId, ...] = ()
-    directions: tuple[Literal["min", "max"], ...] = ()
-    primitive_ids: tuple[PrimitiveId, ...] = ()
-    context_sha256: SHA256 | None = None
-    minimum_improvement: float | None = Field(default=None, allow_inf_nan=False)
-    maximum_improvement: float | None = Field(default=None, allow_inf_nan=False)
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
-
-
-class ImpactQuery(BaseModel):
-    """Filter qualitative impact assessments by exact fields."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["impacts"] = "impacts"
-
-    metric_ids: tuple[MetricId, ...] = ()
-    impacts: tuple[Literal["negative", "none", "low", "medium", "high"], ...] = ()
-    policy_ids: tuple[NonEmptyStr, ...] = ()
-    context_sha256: SHA256 | None = None
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
-
-
 class DiagnosticQuery(BaseModel):
     """Filter diagnostic signatures by run, stage, or metric."""
 
@@ -887,22 +426,6 @@ class AssertionQuery(BaseModel):
     ] = ()
     statuses: tuple[Literal["proposed", "reviewed", "rejected"], ...] = ()
     evidence_kinds: tuple[JournalEvidenceKind, ...] = ()
-    primitive_ids: tuple[PrimitiveId, ...] = ()
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
-
-
-class RetrievalJudgmentQuery(BaseModel):
-    """Filter reviewed retrieval judgments by exact review fields."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["retrieval_judgments"] = "retrieval_judgments"
-
-    view_ids: tuple[VectorViewId, ...] = ()
-    aspects: tuple[RetrievalAspect, ...] = ()
-    minimum_relevance: int | None = Field(default=None, ge=0, le=3)
-    reviewers: tuple[NonEmptyStr, ...] = ()
     limit: int = Field(default=50, ge=1, le=500)
     cursor: str | None = None
 
@@ -917,7 +440,6 @@ class SimilarityQuery(BaseModel):
     view_id: VectorViewId
     view_version: NonEmptyStr
     values: tuple[float, ...] = Field(min_length=1)
-    primitive_ids: tuple[PrimitiveId, ...] = ()
     metric_ids: tuple[MetricId, ...] = ()
     assertion_statuses: tuple[Literal["proposed", "reviewed", "rejected"], ...] = ()
     limit: int = Field(default=20, ge=1, le=500)
@@ -931,28 +453,9 @@ class SimilarityQuery(BaseModel):
 
 
 KnowledgeQuery = Annotated[
-    PrimitiveQuery
-    | AssignmentQuery
-    | ModulationQuery
-    | EffectQuery
-    | ImpactQuery
-    | DiagnosticQuery
-    | AssertionQuery
-    | RetrievalJudgmentQuery
-    | SimilarityQuery,
+    DiagnosticQuery | AssertionQuery | SimilarityQuery,
     Field(discriminator="kind"),
 ]
-
-
-class CatalogPrimitive(BaseModel):
-    """Return one primitive with its immutable ontology reference."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    ontology: ResolvedFileRef
-    primitive: PrimitiveRef
-    dimension: NonEmptyStr
-    label: NonEmptyStr
 
 
 class CatalogKnowledgeRecord(BaseModel):
@@ -972,15 +475,6 @@ class SimilarityMatch(BaseModel):
     source: CatalogKnowledgeRecord
     vector: ResolvedFileRef
     distance: float = Field(ge=0.0, allow_inf_nan=False)
-
-
-class PrimitivePage(BaseModel):
-    """Return one deterministic page of ontology primitives."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    items: tuple[CatalogPrimitive, ...]
-    next_cursor: str | None = None
 
 
 class KnowledgePage(BaseModel):
@@ -1049,8 +543,6 @@ class KnowledgeStore:
     def publish(
         self,
         value: KnowledgeRecord,
-        *,
-        published_at: AwareDatetime | None = None,
     ) -> KnowledgePublicationResult:
         """Validate and publish a record under its concrete type."""
         kind = next(
@@ -1058,25 +550,6 @@ class KnowledgeStore:
             for kind, types in KNOWLEDGE_RECORD_TYPES.items()
             if isinstance(value, types)
         )
-        if isinstance(value, ImpactPolicy):
-            if published_at is None:
-                raise ValueError("impact policy publication requires published_at")
-            published_at = TypeAdapter(AwareDatetime).validate_python(published_at)
-        elif published_at is not None:
-            raise ValueError(
-                "published_at is only accepted for impact policy publication"
-            )
-        elif isinstance(value, (ReviewedPrimitiveAssignment, RetrievalJudgment)):
-            published_at = value.reviewed_at
-        elif isinstance(
-            value, (DeclaredPrimitiveAssignment, InferredPrimitiveAssignment)
-        ):
-            published_at = value.assigned_at
-        elif isinstance(value, ImpactAssessment):
-            published_at = value.assessed_at
-        else:
-            published_at = value.created_at
-
         if isinstance(value, JournalAssertion):
             if value.source is not None:
                 reference = value.source.document
@@ -1112,16 +585,6 @@ class KnowledgeStore:
                     raise ValueError(
                         "journal vector text identity differs from its source"
                     )
-        elif isinstance(value, RetrievalJudgment):
-            query = self._record(value.query_vector).value
-            candidate = self._record(value.candidate_vector).value
-            if not isinstance(query, KnowledgeVector) or not isinstance(
-                candidate, KnowledgeVector
-            ):
-                raise ValueError("retrieval judgment requires vector records")
-            if query.view != candidate.view:
-                raise ValueError("retrieval judgment vector views differ")
-
         envelope = KnowledgeRecordEnvelope(record_kind=kind, value=value)
         raw = serialize_document(envelope)
         record_path = f"knowledge/records/{hashlib.sha256(raw).hexdigest()}.yaml"
@@ -1133,7 +596,7 @@ class KnowledgeStore:
             manifest = KnowledgeManifest(
                 record=record,
                 previous=self._previous(),
-                published_at=published_at,
+                published_at=value.created_at,
             )
             manifest_raw = serialize_document(manifest)
             manifest_path = (
@@ -1161,25 +624,13 @@ def knowledge(
 
 
 __all__ = [
-    "ArtifactKnowledgeTarget",
     "AssertionQuery",
     "AssertionId",
-    "AssignmentQuery",
     "CatalogKnowledgeRecord",
-    "CatalogPrimitive",
-    "ComparisonContext",
-    "ComparisonField",
-    "DeclaredPrimitiveAssignment",
     "DiagnosticComponent",
     "DiagnosticQuery",
     "DiagnosticSignature",
     "DiagnosticVectorView",
-    "EffectQuery",
-    "EffectEstimate",
-    "ImpactAssessment",
-    "ImpactQuery",
-    "ImpactPolicy",
-    "InferredPrimitiveAssignment",
     "JournalAssertion",
     "JournalSource",
     "JournalEncoderFile",
@@ -1196,32 +647,10 @@ __all__ = [
     "KnowledgeRecordEnvelope",
     "KnowledgeRecordKind",
     "KnowledgeStore",
-    "KnowledgeTarget",
     "KnowledgeVector",
-    "MeasurementKnowledgeTarget",
-    "Modulation",
-    "ModulationQuery",
-    "OntologyId",
-    "OntologySpec",
-    "OntologyVersion",
-    "PairedEffect",
-    "PrimitiveAssignment",
-    "PrimitiveChange",
-    "PrimitiveId",
-    "PrimitivePage",
-    "PrimitiveQuery",
-    "PrimitiveRef",
-    "PrimitiveSpec",
-    "RetrievalAspect",
-    "RetrievalJudgment",
-    "RetrievalJudgmentQuery",
-    "ReviewedPrimitiveAssignment",
-    "RunComparisonIdentity",
-    "RunKnowledgeTarget",
     "SimilarityMatch",
     "SimilarityPage",
     "SimilarityQuery",
-    "StageKnowledgeTarget",
     "VectorViewId",
     "VectorViewSpec",
     "diagnostic_component_sha256",

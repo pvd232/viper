@@ -61,8 +61,7 @@ and retrieval. Validate the coordinate definition and distance separately for
 a scientific retrieval task.
 
 For a real retrieval task, choose coordinates and scaling deliberately, retain
-their definition in the view version, and validate retrieval with reviewed
-`RetrievalJudgment` records. Zero-norm vectors are rejected during similarity
+their definition in the view version, and validate retrieval against independently reviewed relevance judgments. Zero-norm vectors are rejected during similarity
 search. Exact query filters run before ranking.
 
 The [catalog guide](../how-to/catalog-knowledge-mcp.md) explains pagination,

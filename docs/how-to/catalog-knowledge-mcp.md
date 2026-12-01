@@ -145,21 +145,13 @@ referenced run supplies the experimental evidence supporting it.
 
 Use the record that matches the claim you are storing. The models and their
 validators are defined in [`viper.knowledge`](../../src/viper/knowledge.py).
-Publish any of these records with `store.publish(value)`; impact policies also require
-`published_at`.
+Publish any of these records with `store.publish(value)`.
 
 | Claim or definition | Model |
 | --- | --- |
-| A vocabulary of terms and parent relationships | `OntologySpec` |
-| A term assigned to an experimental object | `DeclaredPrimitiveAssignment`, `InferredPrimitiveAssignment`, or `ReviewedPrimitiveAssignment` |
-| A controlled change between runs | `Modulation` |
-| An estimated improvement across matched pairs | `EffectEstimate` |
-| Rules for interpreting practical importance | `ImpactPolicy` |
-| An assessment under those rules | `ImpactAssessment` |
 | A structured diagnostic observation | `DiagnosticSignature` |
 | An observation, hypothesis, decision, or exclusion | `JournalAssertion` |
 | A vector for finding related records | `KnowledgeVector` |
-| A review of a retrieval result | `RetrievalJudgment` |
 
 For similarity search, publish vectors under a `DiagnosticVectorView` or
 `JournalVectorView`, then query that exact view and version with `SimilarityQuery`.
@@ -187,8 +179,7 @@ reuse candidates. Then call `search_knowledge` with:
 
 Each item returns `reference` and `record`; `record.value` contains the assertion
 and its evidence. For another page, copy `page.next_cursor` into `query.cursor`
-and retain the filters. Select assertions by kind, status, evidence kind, or
-primitive IDs, then inspect the assertion IDs returned in the matching rows.
+and retain the filters. Select assertions by kind, status or evidence kind, then inspect their returned IDs.
 
 After the knowledge-search example, call `search_knowledge` with:
 

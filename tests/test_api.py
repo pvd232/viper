@@ -70,12 +70,10 @@ from viper.inspection import RunChange
 from viper.journal import DurableJournal
 from viper.knowledge import (
     DiagnosticComponent,
+    JournalAssertion,
     KnowledgePage,
     KnowledgePublicationResult,
     KnowledgeRecordEnvelope,
-    OntologySpec,
-    PrimitivePage,
-    PrimitiveSpec,
     SimilarityPage,
     diagnostic_component_sha256,
 )
@@ -296,15 +294,9 @@ def test_knowledge_query_schemas_are_discoverable_and_enforced(tmp_path: Path) -
     tool = next(item for item in tool_registry() if item.name == "search_knowledge")
     schema = tool.input_schema["properties"]["query"]
     assert set(schema["discriminator"]["mapping"]) == {
-        "impacts",
-        "similar",
-        "effects",
-        "modulations",
-        "retrieval_judgments",
         "diagnostics",
         "assertions",
-        "assignments",
-        "primitives",
+        "similar",
     }
     for kind, model in schema["discriminator"]["mapping"].items():
         assert get_schema(SchemaRequest(name=model.split("/")[-1])).json_schema
@@ -327,18 +319,8 @@ def test_knowledge_operations_match_python_cli_and_mcp(
     monkeypatch.setattr("viper.api.resolve_root", lambda root, **kwargs: root.resolve())
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
-    ontology = OntologySpec(
-        ontology_id="viper-core",
-        version="1",
-        primitives=(
-            PrimitiveSpec(
-                primitive_id="gated-recurrence",
-                dimension="model-family",
-                label="Gated recurrence",
-                definition="A recurrent state transition with learned gates.",
-            ),
-        ),
-        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+    assertion = JournalAssertion.model_validate(
+        _knowledge_records(tmp_path)["assertion"]
     )
     wrong_kind = call_tool(
         tmp_path,
@@ -346,8 +328,8 @@ def test_knowledge_operations_match_python_cli_and_mcp(
         "publish_knowledge",
         {
             "record": {
-                "record_kind": "assertion",
-                "value": ontology.model_dump(mode="json"),
+                "record_kind": "diagnostic",
+                "value": assertion.model_dump(mode="json"),
             }
         },
     )
@@ -357,13 +339,13 @@ def test_knowledge_operations_match_python_cli_and_mcp(
         PublishKnowledgeRequest(
             root=tmp_path,
             record=KnowledgeRecordEnvelope(
-                record_kind="ontology",
-                value=ontology,
+                record_kind="assertion",
+                value=assertion,
             ),
         )
     )
     knowledge_refresh(KnowledgeRefreshRequest(root=tmp_path))
-    query = {"kind": "primitives", "primitive_ids": ["gated-recurrence"]}
+    query = {"kind": "assertions", "kinds": ["note"]}
     python_result = search_knowledge(KnowledgeSearchRequest(root=tmp_path, query=query))
 
     assert (
@@ -1233,21 +1215,6 @@ def test_api_failed_run_retains_durable_recovery_handles(
 @pytest.mark.parametrize(
     "operation,method,model,page",
     (
-        ("search_primitives", "primitives", "PrimitiveQuery", PrimitivePage(items=())),
-        (
-            "search_assignments",
-            "assignments",
-            "AssignmentQuery",
-            KnowledgePage(items=()),
-        ),
-        (
-            "search_modulations",
-            "modulations",
-            "ModulationQuery",
-            KnowledgePage(items=()),
-        ),
-        ("search_effects", "effects", "EffectQuery", KnowledgePage(items=())),
-        ("search_impacts", "impacts", "ImpactQuery", KnowledgePage(items=())),
         (
             "search_diagnostics",
             "diagnostics",
@@ -1255,12 +1222,6 @@ def test_api_failed_run_retains_durable_recovery_handles(
             KnowledgePage(items=()),
         ),
         ("search_assertions", "assertions", "AssertionQuery", KnowledgePage(items=())),
-        (
-            "search_retrieval_judgments",
-            "retrieval_judgments",
-            "RetrievalJudgmentQuery",
-            KnowledgePage(items=()),
-        ),
         ("search_similar", "similar", "SimilarityQuery", SimilarityPage(items=())),
     ),
 )
@@ -1271,7 +1232,7 @@ def test_each_knowledge_query_routes_through_all_surfaces(
     operation: OperationName,
     method: str,
     model: str,
-    page: PrimitivePage | KnowledgePage | SimilarityPage,
+    page: KnowledgePage | SimilarityPage,
 ) -> None:
     """Route every independently specified method and typed query."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
@@ -1349,109 +1310,9 @@ def _knowledge_records(root: Path) -> dict[str, dict[str, Any]]:
         }
 
     first = ref("a", "first.yaml")
-    second = ref("b", "second.yaml")
     run = {"kind": "resolved_run", **first}
-    other_run = {"kind": "resolved_run", **second}
-    target = {"kind": "run", "run": run}
-    primitive = {
-        "ontology_id": "ontology",
-        "ontology_version": "1",
-        "primitive_id": "term",
-    }
-    comparison = {
-        "input_sha256": ["a" * 64],
-        "split_sha256": "a" * 64,
-        "eval_spec_sha256": "a" * 64,
-        "env_sha256": "a" * 64,
-        "reproducibility_sha256": "a" * 64,
-        "compute_sha256": "a" * 64,
-    }
     component = {"metric_id": "loss", "measurement": first, "value": 1.0}
     return {
-        "ontology": {
-            "ontology_id": "ontology",
-            "version": "1",
-            "created_at": created,
-            "primitives": [
-                {
-                    "primitive_id": "term",
-                    "dimension": "model",
-                    "label": "Term",
-                    "definition": "A term",
-                }
-            ],
-        },
-        "declared": {
-            "origin": "declared",
-            "target": target,
-            "primitive": primitive,
-            "assigned_by": "author",
-            "assigned_at": created,
-        },
-        "inferred": {
-            "origin": "inferred",
-            "target": target,
-            "primitive": primitive,
-            "classifier": {
-                "kind": "artifact_pointer",
-                **ref("c", f".viper/pointers/{'d' * 64}/train/model.pointer.yaml"),
-            },
-            "confidence": 0.5,
-            "assigned_at": created,
-        },
-        "reviewed": {
-            "origin": "reviewed",
-            "target": target,
-            "primitive": primitive,
-            "source_assignment": first,
-            "decision": "accepted",
-            "reviewed_by": "author",
-            "reviewed_at": created,
-        },
-        "modulation": {
-            "baseline_run": run,
-            "candidate_run": other_run,
-            "created_at": created,
-            "changes": [{"dimension": "model", "candidate_assignment": second}],
-            "context": {
-                "baseline": comparison,
-                "candidate": comparison,
-                "matched": ["inputs"],
-            },
-        },
-        "effect": {
-            "metric_id": "loss",
-            "direction": "min",
-            "mean_improvement": 1.0,
-            "created_at": created,
-            "pairs": [
-                {
-                    "modulation": first,
-                    "baseline_measurement": first,
-                    "candidate_measurement": second,
-                    "baseline_value": 2.0,
-                    "candidate_value": 1.0,
-                    "improvement": 1.0,
-                }
-            ],
-        },
-        "impact_policy": {
-            "policy_id": "policy",
-            "version": "1",
-            "metric_id": "loss",
-            "context_sha256": "a" * 64,
-            "minimum_pairs": 2,
-            "maximum_interval_width": 1.0,
-            "low_threshold": 0.1,
-            "medium_threshold": 0.2,
-            "high_threshold": 0.3,
-        },
-        "impact": {
-            "effect": first,
-            "policy": second,
-            "impact": "low",
-            "assessed_at": created,
-        },
         "diagnostic": {
             "run": run,
             "stage_id": "train",
@@ -1482,56 +1343,25 @@ def _knowledge_records(root: Path) -> dict[str, dict[str, Any]]:
             "values": [1.0],
             "created_at": created,
         },
-        "retrieval_judgment": {
-            "query_vector": first,
-            "candidate_vector": second,
-            "aspects": ["diagnostic"],
-            "relevance": 1,
-            "reviewed_by": "author",
-            "reviewed_at": created,
-        },
     }
 
 
-@pytest.mark.parametrize(
-    "operation,record_key",
-    (
-        ("publish_ontology", "ontology"),
-        ("publish_assignment", "declared"),
-        ("publish_assignment", "inferred"),
-        ("publish_assignment", "reviewed"),
-        ("publish_modulation", "modulation"),
-        ("publish_effect", "effect"),
-        ("publish_impact_policy", "impact_policy"),
-        ("publish_impact", "impact"),
-        ("publish_diagnostic", "diagnostic"),
-        ("publish_assertion", "assertion"),
-        ("publish_vector", "vector"),
-        (
-            "publish_retrieval_judgment",
-            "retrieval_judgment",
-        ),
-    ),
-)
+@pytest.mark.parametrize("record_key", ("diagnostic", "assertion", "vector"))
 def test_each_knowledge_publication_routes_through_all_surfaces(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    operation: OperationName,
     record_key: str,
 ) -> None:
-    """Publish every record type, including assignment variants."""
+    """Publish every retained record type through each interface."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     records = _knowledge_records(tmp_path)
     record = {
-        "record_kind": operation.removeprefix("publish_"),
+        "record_kind": record_key,
         "value": records[record_key],
     }
-    timestamp = "2026-01-01T00:00:00Z"
     payload: dict[str, Any] = {"record": record}
-    if operation == "publish_impact_policy":
-        payload["published_at"] = timestamp
     request = PublishKnowledgeRequest.model_validate({"root": tmp_path, **payload})
     reference = ResolvedFileRef(
         sha256="a" * 64,
@@ -1565,8 +1395,6 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
         "--root",
         str(tmp_path),
     ]
-    if operation == "publish_impact_policy":
-        argv.extend(("--published-at", timestamp))
     assert main(argv) == 0
     assert json.loads(capsys.readouterr().out) == expected
     mcp_result = call_tool(tmp_path, "execute", "publish_knowledge", payload)
@@ -1574,20 +1402,12 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
     assert mcp_result.structured_content == expected
     assert isinstance(mcp_result.content[0], types.TextContent)
     assert mcp_result.content[0].text.encode() == result_json_bytes(direct)
-    assert (
-        calls
-        == [
-            {"published_at": datetime(2026, 1, 1, tzinfo=UTC)}
-            if operation == "publish_impact_policy"
-            else {"published_at": None}
-        ]
-        * 4
-    )
+    assert calls == [{}] * 4
     with pytest.raises(ValueError, match="unavailable in read mode"):
         call_tool(tmp_path, "read", "publish_knowledge", payload)
     # Reject mismatched envelopes and timestamps before opening a store.
     wrong_record = {
-        "record_kind": "vector" if record_key == "ontology" else "ontology",
+        "record_kind": "vector" if record_key != "vector" else "diagnostic",
         "value": record["value"],
     }
     monkeypatch.setattr(
@@ -1599,18 +1419,8 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
     rejected = dispatch("publish_knowledge", invalid)
     assert isinstance(rejected, ViperFailure)
     assert rejected.origin == "request" and rejected.code == "invalid_request"
-    bad_timestamp = None if operation == "publish_impact_policy" else timestamp
-    invalid = {"root": tmp_path, **payload, "published_at": bad_timestamp}
-    with pytest.raises(ValidationError):
-        PublishKnowledgeRequest.model_validate(invalid)
-    rejected = dispatch("publish_knowledge", invalid)
-    assert isinstance(rejected, ViperFailure)
-    assert rejected.origin == "request" and rejected.code == "invalid_request"
     rejected_mcp = call_tool(
-        tmp_path,
-        "execute",
-        "publish_knowledge",
-        {**payload, "published_at": bad_timestamp},
+        tmp_path, "execute", "publish_knowledge", {"record": wrong_record}
     )
     assert rejected_mcp.is_error
     assert rejected_mcp.structured_content["origin"] == "request"
@@ -1862,11 +1672,11 @@ def test_catalog_backend_failures_remain_distinct(
     monkeypatch.setattr(
         api,
         "catalog",
-        lambda **kwargs: SimpleNamespace(knowledge=SimpleNamespace(primitives=fail)),
+        lambda **kwargs: SimpleNamespace(knowledge=SimpleNamespace(assertions=fail)),
     )
     result = dispatch(
         "search_knowledge",
-        {"root": tmp_path, "query": {"kind": "primitives", "limit": 1}},
+        {"root": tmp_path, "query": {"kind": "assertions", "limit": 1}},
     )
     assert isinstance(result, ViperFailure)
     assert result.code == code

@@ -31,19 +31,11 @@ from viper.inspection import (
 )
 from viper.journal import DurableJournal
 from viper.knowledge import (
-    AssignmentQuery,
-    DeclaredPrimitiveAssignment,
     DiagnosticComponent,
+    DiagnosticQuery,
     DiagnosticSignature,
     DiagnosticVectorView,
     KnowledgeVector,
-    OntologySpec,
-    PrimitiveQuery,
-    PrimitiveRef,
-    PrimitiveSpec,
-    RetrievalJudgment,
-    RetrievalJudgmentQuery,
-    RunKnowledgeTarget,
     SimilarityQuery,
     diagnostic_component_sha256,
     knowledge,
@@ -612,7 +604,7 @@ def test_catalog_cursor_rejects_invalid_offsets_and_query_identity(
         with pytest.raises(ValueError, match="offset is invalid"):
             index.runs(RunQuery(cursor=cursor))
     cursor = base64.urlsafe_b64encode(
-        json.dumps({"query": _query_digest(PrimitiveQuery()), "offset": 1}).encode()
+        json.dumps({"query": _query_digest(DiagnosticQuery()), "offset": 1}).encode()
     ).decode()
     with pytest.raises(ValueError, match="another query"):
         index.runs(RunQuery(cursor=cursor))
@@ -889,20 +881,6 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     store = knowledge(root=tmp_path)
     created = datetime(2026, 1, 1, tzinfo=UTC)
-    ontology = OntologySpec(
-        ontology_id="viper-core",
-        version="1",
-        primitives=(
-            PrimitiveSpec(
-                primitive_id="gated-recurrence",
-                dimension="model-family",
-                label="Gated recurrence",
-                definition="A recurrent state transition with learned gates.",
-            ),
-        ),
-        created_at=created,
-    )
-    store.publish(ontology)
     run = RunResultRef(
         sha256="a" * 64,
         bytes=10,
@@ -912,17 +890,6 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             path="runs/final.yaml",
         ),
     )
-    assignment = DeclaredPrimitiveAssignment(
-        target=RunKnowledgeTarget(run=run),
-        primitive=PrimitiveRef(
-            ontology_id=ontology.ontology_id,
-            ontology_version=ontology.version,
-            primitive_id=ontology.primitives[0].primitive_id,
-        ),
-        assigned_by="researcher",
-        assigned_at=created,
-    )
-    store.publish(assignment)
     first_components = (
         DiagnosticComponent(
             metric_id="loss",
@@ -985,7 +952,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             created_at=created,
         )
     )
-    second = store.publish(
+    store.publish(
         KnowledgeVector(
             view=view,
             source=second_signature.record,
@@ -993,17 +960,6 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             created_at=created,
         )
     )
-    store.publish(
-        RetrievalJudgment(
-            query_vector=first.record,
-            candidate_vector=second.record,
-            aspects=("diagnostic",),
-            relevance=2,
-            reviewed_by="reviewer",
-            reviewed_at=created,
-        )
-    )
-
     catalog = Catalog(tmp_path)
     scoped_fetch = Mock(wraps=ArtifactStore(tmp_path).read)
     catalog.refresh(knowledge_fetcher=scoped_fetch)
@@ -1016,17 +972,6 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     records = catalog.knowledge
     reads = Mock(wraps=records._records)
     monkeypatch.setattr(records, "_records", reads)
-    primitive_page = records.primitives(
-        PrimitiveQuery(primitive_ids=("gated-recurrence",))
-    )
-    assert tuple(item.label for item in primitive_page.items) == ("Gated recurrence",)
-    assert (
-        records.assignments(AssignmentQuery(origins=("declared",)))
-        .items[0]
-        .record.value
-        == assignment
-    )
-
     reads.reset_mock()
     similar = records.similar(
         SimilarityQuery(
@@ -1037,15 +982,6 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     )
     assert similar.items[0].vector == first.record
     assert similar.items[0].distance == 0.0
-    reads.assert_called_once_with()
-    reads.reset_mock()
-    judgments = records.retrieval_judgments(
-        RetrievalJudgmentQuery(
-            view_ids=(view.view_id,),
-            minimum_relevance=2,
-        )
-    )
-    assert len(judgments.items) == 1
     reads.assert_called_once_with()
     assert (
         records.similar(

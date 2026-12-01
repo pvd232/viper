@@ -35,14 +35,8 @@ from viper.inputs import (
 from viper.keys import Eval as EvalKeys
 from viper.keys import Train as TrainKeys
 from viper.knowledge import (
-    DeclaredPrimitiveAssignment,
     DiagnosticVectorView,
     KnowledgeVector,
-    OntologySpec,
-    PrimitiveRef,
-    PrimitiveSpec,
-    RetrievalJudgment,
-    RunKnowledgeTarget,
 )
 from viper.metrics import FloatComparator, MetricDependency, MetricSpec
 from viper.references import (
@@ -54,7 +48,6 @@ from viper.references import (
     ResolvedArtifactPointerRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    RunResultRef,
     SnapshotFileRef,
 )
 from viper.reuse import (
@@ -217,67 +210,8 @@ def test_local_file_reference_requires_workspace() -> None:
         LocalFileRef.model_validate(payload)
 
 
-def test_knowledge_ontology_preserves_assignment_provenance() -> None:
-    """Keep each assignment bound to one ontology version and immutable run."""
-    ontology = OntologySpec(
-        ontology_id="viper-core",
-        version="1",
-        primitives=(
-            PrimitiveSpec(
-                primitive_id="gated-recurrence",
-                dimension="model-family",
-                label="Gated recurrence",
-                definition="A recurrent state transition with learned gates.",
-            ),
-        ),
-        created_at=datetime(2026, 1, 1, tzinfo=UTC),
-    )
-    run = RunResultRef(
-        sha256=SHA_A,
-        bytes=10,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit=SHA_B,
-            path="runs/final.yaml",
-        ),
-    )
-    assignment = DeclaredPrimitiveAssignment(
-        target=RunKnowledgeTarget(run=run),
-        primitive=PrimitiveRef(
-            ontology_id=ontology.ontology_id,
-            ontology_version=ontology.version,
-            primitive_id=ontology.primitives[0].primitive_id,
-        ),
-        assigned_by="researcher",
-        assigned_at=datetime(2026, 1, 2, tzinfo=UTC),
-    )
-
-    restored = DeclaredPrimitiveAssignment.model_validate_json(
-        assignment.model_dump_json()
-    )
-    assert restored == assignment
-    assert restored.target.run == run
-    assert restored.primitive.ontology_version == ontology.version
-
-    with pytest.raises(ValueError, match="parent is undefined"):
-        OntologySpec(
-            ontology_id="viper-core",
-            version="broken",
-            primitives=(
-                PrimitiveSpec(
-                    primitive_id="child",
-                    dimension="model-family",
-                    label="Child",
-                    definition="Broken parent reference.",
-                    parents=("missing",),
-                ),
-            ),
-            created_at=datetime(2026, 1, 1, tzinfo=UTC),
-        )
-
-
 def test_knowledge_vectors_preserve_view_identity() -> None:
-    """Round-trip one fixed-width vector and reviewed relevance judgment."""
+    """Round-trip one fixed-width vector."""
     created = datetime(2026, 1, 1, tzinfo=UTC)
     view = DiagnosticVectorView(
         view_id="diagnostic-v1",
@@ -300,35 +234,7 @@ def test_knowledge_vectors_preserve_view_identity() -> None:
         values=(0.5,),
         created_at=created,
     )
-    first = ResolvedFileRef(
-        sha256="c" * 64,
-        bytes=10,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="d" * 64,
-            path="knowledge/vector-1.yaml",
-        ),
-    )
-    second = ResolvedFileRef(
-        sha256="e" * 64,
-        bytes=10,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="f" * 64,
-            path="knowledge/vector-2.yaml",
-        ),
-    )
-    judgment = RetrievalJudgment(
-        query_vector=first,
-        candidate_vector=second,
-        aspects=("diagnostic",),
-        relevance=3,
-        reviewed_by="reviewer",
-        reviewed_at=created,
-    )
-
     assert KnowledgeVector.model_validate_json(vector.model_dump_json()) == vector
-    assert RetrievalJudgment.model_validate_json(judgment.model_dump_json()) == judgment
 
     with pytest.raises(ValueError, match="width differs"):
         KnowledgeVector(
