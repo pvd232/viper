@@ -12,9 +12,8 @@ from viper._cloud import (
     SnapshotCopy,
     SnapshotInventory,
     manifest_revision,
+    validate_snapshot_copy,
 )
-from viper.execution._promotion_journal import validate_exact_snapshot_copy
-from viper.execution.errors import RunPromotionError
 from viper.references import LocalStageResultSnapshotRef, SnapshotFileRef
 from viper.storage import snapshot_file
 
@@ -57,7 +56,7 @@ def test_offload_binding_preserves_original_snapshot_identity(
     copy = _copy(tmp_path, members, members)
     source_before = copy.source.model_dump(mode="json")
 
-    assert validate_exact_snapshot_copy(copy) is copy
+    assert validate_snapshot_copy(copy) is copy
     assert copy.source.model_dump(mode="json") == source_before
     assert copy.source_files == copy.expected.files
 
@@ -76,8 +75,8 @@ def test_offload_binding_rejects_changed_payload(
     source = changed if change_source else original
     copy = _copy(tmp_path, source, changed, commit=manifest_revision(original))
 
-    with pytest.raises(RunPromotionError, match="inventory"):
-        validate_exact_snapshot_copy(copy)
+    with pytest.raises(ValueError):
+        validate_snapshot_copy(copy)
 
 
 @pytest.mark.parametrize("change", ["missing", "extra", "duplicate"])
@@ -106,5 +105,5 @@ def test_offload_binding_rejects_changed_snapshot_membership(
 
     copy = _copy(tmp_path, source, destination, commit=manifest_revision(original))
 
-    with pytest.raises(RunPromotionError, match="inventory"):
-        validate_exact_snapshot_copy(copy)
+    with pytest.raises(ValueError):
+        validate_snapshot_copy(copy)

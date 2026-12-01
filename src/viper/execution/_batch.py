@@ -18,7 +18,7 @@ from ..serialization import parse_yaml_bytes
 from ..stages import StageApplicationUnion
 from ..storage import ArtifactStore, LocalStoreError, workflow
 from ..workspace import WorkspaceError, checked_plan_reference, checked_plan_stages
-from ._run import run as execute_run
+from ._attempt import execute_attempt as execute_run
 from ._stage import StageExecutionError
 from .errors import RunAdmissionError, RunError
 from .results import (

@@ -10,7 +10,6 @@ import pytest
 import yaml
 from pydantic import Field
 
-import viper._verification.metrics as metric_verification
 import viper.artifact_values as artifacts
 import viper.execution._metric as metric_execution
 import viper.metrics as metrics
@@ -337,46 +336,6 @@ def test_metric_dependencies_reuse_snapshot_references() -> None:
         commit="b" * 64,
         path=file.path,
     )
-
-
-def test_metric_dependency_rejects_republished_payload() -> None:
-    """Treat equal bytes at another immutable revision as a different reference."""
-    expected = references.ResolvedFileRef(
-        sha256="a" * 64,
-        bytes=4,
-        stored_at=references.LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
-            path="predictions.bin",
-        ),
-    )
-    republished = expected.model_copy(
-        update={
-            "stored_at": references.LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="c" * 64,
-                path="predictions.bin",
-            )
-        }
-    )
-
-    dependency = metrics.MetricDependency(
-        source="artifact",
-        name="predictions",
-        data_role=DataRole.TEST,
-    )
-    with pytest.raises(VerificationError, match="dependency references differ"):
-        metric_verification.verify_metric_dependency_references(
-            metrics.ResolvedMetricDependency(
-                dependency=dependency,
-                files=(republished,),
-            ),
-            metrics.ResolvedMetricDependency(
-                dependency=dependency,
-                files=(expected,),
-            ),
-            "accuracy",
-        )
 
 
 def test_metric_dependency_hashing_streams_files(

@@ -95,7 +95,7 @@ def test_worker_environment_preserves_pythonpath(
         ("duplicate_named", "generator receipt multiplicities differ"),
         ("legacy", "generator receipt multiplicities differ"),
         ("cuda", "generator receipt multiplicities differ"),
-        ("provisioning", "provisioning source differs"),
+        ("provisioning", r"gce\.provisioning"),
     ],
 )
 def test_metric_runtime_rejects_stage_grade_tampering(

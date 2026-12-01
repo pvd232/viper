@@ -636,6 +636,35 @@ class ExecutionContext(ProtocolModel):
     numerical_runtime: NumericalRuntimeContext
 
 
+def validate_execution_backend(
+    compute: ComputeSpec, backend: ComputeBackendContext
+) -> None:
+    """Match the observed backend kind, CUDA count and model to the request."""
+    if compute.kind != backend.kind:
+        raise ValueError("startup.backend: observed another backend kind")
+    if compute.kind == "cuda" and backend.kind == "cuda":
+        if len(backend.gpu_devices) != compute.count:
+            raise ValueError("startup.backend: observed another CUDA device count")
+        if any(device.model != compute.model for device in backend.gpu_devices):
+            raise ValueError("startup.backend: observed another CUDA model")
+
+
+def validate_execution_environment(
+    env: EnvSpec | ResolvedEnv, context: ExecutionContext
+) -> None:
+    """Match observed host and backend facts to a requested or resolved env."""
+    host = context.host
+    if env.kind != host.provider:
+        raise ValueError("env.host: observed another host kind")
+    if isinstance(env, (GCEEnvSpec, ResolvedGCEEnv)):
+        if not isinstance(host, GCEHostContext):
+            raise ValueError("gce.host: omitted its GCE host evidence")
+        for field in ("provisioning", "machine_type"):
+            if getattr(env, field) != getattr(host, field):
+                raise ValueError(f"gce.{field}: observed another {field}")
+    validate_execution_backend(env.compute, context.backend)
+
+
 _GCE_METADATA_ROOT = "http://metadata.google.internal/computeMetadata/v1"
 MetadataGetter = Callable[[str], str]
 ProvisioningIdGetter = Callable[[str, str, str], str]

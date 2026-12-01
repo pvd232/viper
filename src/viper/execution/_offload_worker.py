@@ -46,7 +46,7 @@ from ..repository import resolve_path
 from ..retention import cleanup_operation
 from ..serialization import document_digest
 from ..storage import ArtifactStore
-from ._promotion_journal import PublicationJournal, publish_captured_snapshot
+from ._promotion_journal import PublicationJournal
 
 _ATTEMPTS = 3
 
@@ -201,7 +201,7 @@ def _publish_snapshot(
             cloud,
             target.destination,
         ) as journal:
-            copy = publish_captured_snapshot(journal, inventory, sources)
+            copy = journal.publish(inventory, sources)
     registry.persist_backing(copy, proof_path.relative_to(operation.root).as_posix())
     return copy
 

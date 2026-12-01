@@ -4,17 +4,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from base64 import b64encode
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import UTC, datetime
-from enum import Enum
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, TypeVar, get_type_hints
 
 import yaml
 from pydantic import (
-    AnyUrl,
     BaseModel,
     ConfigDict,
     Field,
@@ -54,11 +51,11 @@ from .evidence import (
     VerificationPolicy,
 )
 from .execution import stage as execute_stage_run
+from .execution._attempt import execute_attempt as execute_run
 from .execution._batch import run_many as execute_many
 from .execution._benchmark import benchmark as execute_benchmark_run
 from .execution._export import export_run as execute_run_export
 from .execution._restore import restore as restore_run_artifacts
-from .execution._run import run as execute_run
 from .execution._stage import StageExecutionError
 from .execution.errors import (
     BenchmarkExecutionError,
@@ -2075,47 +2072,9 @@ def dispatch(
 
 
 def result_json_bytes(result: APIModel) -> bytes:
-    """Encode one API result as deterministic UTF-8 JSON."""
-
-    def normalize(value: Any) -> Any:
-        """Convert public values into one canonical JSON-compatible form."""
-        if isinstance(value, BaseModel):
-            return normalize(value.model_dump(mode="python"))
-        if isinstance(value, Path):
-            return value.as_posix()
-        if isinstance(value, AnyUrl):
-            return str(value)
-        if isinstance(value, datetime):
-            if value.tzinfo is None:
-                raise ValueError("public datetimes must include a timezone")
-            return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
-        if isinstance(value, bytes):
-            return b64encode(value).decode("ascii")
-        if isinstance(value, Enum):
-            return normalize(value.value)
-        if isinstance(value, Mapping):
-            return {
-                str(key): normalize(value[key])
-                for key in sorted(value, key=lambda item: str(item))
-            }
-        if isinstance(value, (set, frozenset)):
-            normalized = [normalize(item) for item in value]
-            return sorted(
-                normalized,
-                key=lambda item: json.dumps(
-                    item,
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ),
-            )
-        if isinstance(value, (list, tuple)):
-            return [normalize(item) for item in value]
-        return value
-
-    value = normalize(result)
+    """Encode one API result using its model's JSON rules and stable object keys."""
     rendered = json.dumps(
-        value,
+        result.model_dump(mode="json"),
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),

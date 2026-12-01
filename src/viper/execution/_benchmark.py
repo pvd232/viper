@@ -46,8 +46,8 @@ from ..verification import (
     verify_benchmark_evidence,
 )
 from ..workspace import RunWorkspaceLock, attempt_directories
+from ._attempt import execute_attempt
 from ._publication import persist_terminal_reference
-from ._run import execute_benchmark_confirmation
 from .errors import BenchmarkExecutionError
 from .results import BenchmarkExecutionResult
 
@@ -179,10 +179,11 @@ def benchmark(
                         raise BenchmarkExecutionError(
                             "saved confirmation requires exact result recovery"
                         )
-            confirmation_result = execute_benchmark_confirmation(
+            confirmation_result = execute_attempt(
                 root,
                 run_spec_path,
                 plan=candidate.spec,
+                purpose="benchmark_confirmation",
                 _session=publication,
                 _held_lock=lock,
                 timeout_seconds=timeout_seconds,

@@ -12,7 +12,6 @@ from typing import cast
 import yaml
 
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
-from .._schema import repo_file_paths_overlap
 from ..artifact_values import ResolvedSingleFileArtifact, artifact_members
 from ..evidence import (
     StorageFetcher,
@@ -58,11 +57,8 @@ from ..runs import RunAttempt, RunPlan
 from ..runtime import (
     EnvSpec,
     ExecutionContext,
-    GCEEnvSpec,
-    GCEHostContext,
-    LocalHostContext,
     ResolvedEnv,
-    ResolvedGCEEnv,
+    validate_execution_environment,
 )
 from ..serialization import (
     load_stage_result_document,
@@ -93,7 +89,7 @@ from .paths import (
     run_root,
     stage_invocation_path,
 )
-from .runtime import verify_process_startup, verify_startup_backend
+from .runtime import verify_process_startup
 
 
 def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -112,53 +108,20 @@ def _verify_effective_env(
     resolved: ResolvedEnv,
     context: ExecutionContext,
 ) -> None:
-    """Join the frozen env to its resolved and observed evidence."""
-    if resolved.kind != requested.kind:
-        raise VerificationError(
-            f"env.kind: stage {stage_id!r} realized another host kind"
-        )
-    if resolved.compute != requested.compute:
-        raise VerificationError(
-            f"env.compute: stage {stage_id!r} realized another compute request"
-        )
-    if resolved.lockfile.stored_at != requested.lockfile:
-        raise VerificationError(
-            f"env.lockfile: stage {stage_id!r} resolved another lockfile"
-        )
-    if resolved.python_env != requested.python_env:
-        raise VerificationError(
-            f"env.python: stage {stage_id!r} observed another Python env"
-        )
-    if context.host.provider != requested.kind:
-        raise VerificationError(
-            f"env.host: stage {stage_id!r} ran on another host kind"
-        )
-    if isinstance(requested, GCEEnvSpec):
-        if not isinstance(resolved, ResolvedGCEEnv):
-            raise VerificationError(f"gce.env: stage {stage_id!r} omitted its GCE env")
-        if not isinstance(context.host, GCEHostContext):
+    """Join every frozen env field to its resolved and observed evidence."""
+    realized = resolved.model_dump()
+    realized["lockfile"] = resolved.lockfile.stored_at.model_dump()
+    for field, value in requested.model_dump().items():
+        if realized.get(field) != value:
+            scope = "gce" if field in {"provisioning", "machine_type"} else "env"
+            label = "python" if field == "python_env" else field
             raise VerificationError(
-                f"gce.host: stage {stage_id!r} omitted its GCE host evidence"
+                f"{scope}.{label}: stage {stage_id!r} realized another {label}"
             )
-        if (
-            resolved.provisioning != requested.provisioning
-            or context.host.provisioning != requested.provisioning
-        ):
-            raise VerificationError(
-                f"gce.provisioning: stage {stage_id!r} used another provisioning source"
-            )
-        if (
-            resolved.machine_type != requested.machine_type
-            or context.host.machine_type != requested.machine_type
-        ):
-            raise VerificationError(
-                f"gce.machine_type: stage {stage_id!r} used another machine type"
-            )
-    elif not isinstance(context.host, LocalHostContext):
-        raise VerificationError(
-            f"env.host: stage {stage_id!r} omitted its local host evidence"
-        )
-    verify_startup_backend(stage_id, requested.compute, context.backend)
+    try:
+        validate_execution_environment(requested, context)
+    except ValueError as exc:
+        raise VerificationError(f"stage {stage_id!r} {exc}") from exc
 
 
 def _executed_completion(
@@ -680,16 +643,6 @@ def verify_attempt_stages(
 
         stage_spec = stage_specs[stage_reference.stage_id]
 
-        for artifact_name, artifact_spec in stage_spec.outputs.items():
-            if repo_file_paths_overlap(
-                stage_reference.resolved_spec.path,
-                artifact_spec.path,
-            ):
-                raise VerificationError(
-                    f"stage {stage_reference.stage_id!r} resolved spec collides "
-                    f"with artifact {artifact_name!r}"
-                )
-
         verify_stage_application(
             resolved_spec,
             stage_spec,
@@ -945,7 +898,6 @@ def attempt_snapshot_footprint(
 def verify_attempt_files(
     attempt: RunAttempt,
     run: RunPlan,
-    experiment: ExperimentSpec,
     stage_specs: Mapping[StageId, StageApplication],
     *,
     resolved_stages: Mapping[StageId, StageResult],
@@ -975,7 +927,6 @@ def verify_attempt_files(
         planned_stage_ids
     ):
         permitted_log_stage_ids.add(planned_stage_ids[len(completed_stage_ids)])
-    permitted_metrics = {metric.metric_id for metric in experiment.metrics}
     measurements: list[Measurement] = []
     root = run_root(run)
     for reference in attempt.measurement_files:
@@ -1020,15 +971,7 @@ def verify_attempt_files(
                 raise VerificationError(
                     "measurement stage is absent from its containing attempt"
                 )
-            if measurement.metric_id not in permitted_metrics:
-                raise VerificationError(
-                    "measurement metric is absent from the experiment"
-                )
-            stage_spec = stage_specs.get(measurement.stage_id)
-            if stage_spec is None:
-                raise VerificationError(
-                    "measurement stage has no loaded stage specification"
-                )
+            stage_spec = stage_specs[measurement.stage_id]
             if measurement.metric_id not in stage_spec.metric_ids:
                 raise VerificationError(
                     "measurement metric is absent from its stage spec"

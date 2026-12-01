@@ -105,7 +105,6 @@ from viper.execution._offload_worker import drain_once
 from viper.execution._promotion import _copy_snapshot, publish_exact_graph
 from viper.execution._promotion_journal import (
     PublicationJournal,
-    publish_captured_snapshot,
 )
 from viper.execution._promotion_transfer import (
     TransferSpace,
@@ -3441,7 +3440,7 @@ def test_republication_rejects_changed_snapshot(
         root / "progress.json", "a" * 64, cloud, destination
     ) as journal:
         if change == "valid":
-            copy = publish_captured_snapshot(journal, inventory, changed)
+            copy = journal.publish(inventory, changed)
             fresh = root / "fresh"
             fresh.mkdir()
             import_publication_copies(fresh, (copy,))
@@ -3452,14 +3451,12 @@ def test_republication_rejects_changed_snapshot(
                 )
         else:
             with pytest.raises(RunPromotionError, match="inventory differs"):
-                publish_captured_snapshot(journal, inventory, changed)
+                journal.publish(inventory, changed)
             assert not provider.upload_calls
             assert not journal.progress.copies
             # Even a real, sealed remote snapshot cannot establish a forged binding.
             published, files = cloud.publish(destination, changed)
-            original_copy = publish_captured_snapshot(
-                journal, inventory, dict(originals)
-            )
+            original_copy = journal.publish(inventory, dict(originals))
             forged = original_copy.model_copy(
                 update={
                     "published": published,
@@ -3510,8 +3507,11 @@ def test_republication_rejects_changed_manifest_identity(
             ViperCloudDestination(owner="owner", workspace="models"),
         ) as journal,
     ):
-        published, _ = journal.publish(source, files, {"file.bin": b"x"}, "b" * 64)
-        copy = next(iter(journal.progress.copies.values()))
+        copy = journal.publish(
+            SnapshotInventory(source=source, source_files=files), {"file.bin": b"x"}
+        )
+        published = copy.published
+        assert published is not None
         manifest = copy.expected
         if change != "none":
             value = (

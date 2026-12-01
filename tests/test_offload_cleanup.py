@@ -35,7 +35,6 @@ from viper.artifact_values import ResolvedSingleFileArtifact, StageArtifactRef
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.execution._promotion_journal import (
     PublicationJournal,
-    publish_captured_snapshot,
 )
 from viper.references import (
     GcsStageResultSnapshotRef,
@@ -176,7 +175,7 @@ class _CleanupCase:
             cloud,
             target.destination,
         ) as journal:
-            copy = publish_captured_snapshot(journal, inventory, sources)
+            copy = journal.publish(inventory, sources)
         proof = directory / "copy.json"
         proof.write_bytes(canonical_json_bytes(copy))
         self.storage.registry.register_backing(

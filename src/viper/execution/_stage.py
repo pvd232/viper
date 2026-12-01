@@ -19,7 +19,7 @@ import viper._subprocess as subprocess
 
 from .._cloud import source_file
 from .._schema import ArtifactName, RelPath
-from .._verification.paths import experiment_spec_path, run_root
+from .._verification.paths import run_root
 from ..artifact_values import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
@@ -33,7 +33,6 @@ from ..references import (
     FileIdentity,
     ResolvedFileRef,
     SnapshotFileRef,
-    mismatch,
 )
 from ..repository import PathError, resolve_path
 from ..reuse import ReuseInputIdentity
@@ -47,14 +46,12 @@ from ..runtime import (
     PythonEnvSpec,
     child_process_environment,
 )
-from ..serialization import parse_yaml_bytes, semantic_document_digest
+from ..serialization import semantic_document_digest
 from ..stages import (
     ComputationApplication,
     StageContextBinding,
-    StageDefinitionError,
     StageImplementationRef,
     StageInvocationReceipt,
-    verify_stage_implementation_bytes,
 )
 from ..workspace import WorkspaceError, attempt_output_paths, planned_stage_context
 
@@ -156,15 +153,6 @@ def _stop_process_group(
         except ProcessLookupError:
             pass
         return process.communicate()
-
-
-def _workspace_path(repository_root: Path, relative_path: str) -> Path:
-    """Resolve a protocol path confined to the workspace."""
-    root = repository_root.resolve()
-    path = root / relative_path
-    if not path.resolve().is_relative_to(root):
-        raise StageExecutionError("stage path escapes the repository root")
-    return path
 
 
 def _snapshot_file(
@@ -307,50 +295,23 @@ def execute_stage_process(
     """Invoke one frozen callable and hash every declared output file."""
     root = repository_root.resolve()
     run_spec_path = f"{run_root(run)}/spec.yaml"
-    plan_raw = (root / run_spec_path).read_bytes()
-    experiment_raw = (root / experiment_spec_path(run.experiment_id)).read_bytes()
-    if (
-        mismatch(plan_raw, plan_identity.bytes, plan_identity.sha256)
-        or RunPlan.model_validate(parse_yaml_bytes(plan_raw)) != run
-        or mismatch(
-            experiment_raw, experiment_identity.bytes, experiment_identity.sha256
-        )
-    ):
-        raise StageExecutionError("workspace plan or experiment bytes differ")
     try:
-        planned_stage, binding = planned_stage_context(
+        _, binding = planned_stage_context(
             root, run, stage_reference.stage_id, attempt_id
         )
     except (WorkspaceError, OSError, ValueError) as exc:
-        raise StageExecutionError(str(exc)) from exc
-    if stage_reference not in run.stages or stage_spec != planned_stage:
-        raise StageExecutionError("selected stage differs from the frozen plan")
-
-    implementation_path = _workspace_path(root, stage_spec.implementation.path)
-    try:
-        verify_stage_implementation_bytes(
-            stage_spec.implementation, implementation_path.read_bytes()
-        )
-    except (OSError, StageDefinitionError) as exc:
         raise StageExecutionError(str(exc)) from exc
 
     supplied_inputs = {} if input_paths is None else input_paths
     physical_inputs: dict[str, str] = {}
     for name, path in supplied_inputs.items():
         resolved_path = path.resolve()
-        if not resolved_path.is_relative_to(root):
-            raise StageExecutionError("stage input path escapes the repository root")
         physical_inputs[name] = resolved_path.relative_to(root).as_posix()
     lazy_inputs = {
         name: references
         for name, references in (producer_inputs or {}).items()
         if name not in supplied_inputs
     }
-    input_names = set(supplied_inputs) | set(lazy_inputs)
-    if input_names != {item.input_name for item in input_identities}:
-        raise StageExecutionError("stage input identities do not match supplied inputs")
-    if set(binding.inputs) != input_names:
-        raise StageExecutionError("stage input paths do not match stage inputs")
     attempt_root = (
         root / ".viper/workspaces" / str(run.run_id) / f"attempt-{attempt_id}"
     )

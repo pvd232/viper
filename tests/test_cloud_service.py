@@ -26,6 +26,7 @@ from viper._cloud import (
     HuggingFaceRepository,
     RevisionManifest,
     SnapshotCopy,
+    SnapshotInventory,
     ViperCloudDestination,
     ViperCloudError,
     canonical_json_bytes,
@@ -353,19 +354,24 @@ def test_republication_recovers_commit_after_lost_response(
     with PublicationJournal(path, "a" * 64, cloud, destination) as journal:
         if lost_response:
             with pytest.raises(RunPromotionError, match="outcome is unresolved"):
-                journal.publish(source, files, {"weights.bin": b"weights"}, "b" * 64)
+                journal.publish(
+                    SnapshotInventory(source=source, source_files=files),
+                    {"weights.bin": b"weights"},
+                )
         else:
-            journal.publish(source, files, {"weights.bin": b"weights"}, "b" * 64)
+            journal.publish(
+                SnapshotInventory(source=source, source_files=files),
+                {"weights.bin": b"weights"},
+            )
     committed, count = api.head, len(api.commits)
     with PublicationJournal(path, "a" * 64, cloud, destination) as journal:
-        published, observed = journal.publish(
-            source, files, {"weights.bin": b"weights"}, "b" * 64
+        copy = journal.publish(
+            SnapshotInventory(source=source, source_files=files),
+            {"weights.bin": b"weights"},
         )
-        assert isinstance(published, HuggingFaceStageResultSnapshotRef)
-        assert published.commit == committed
-        assert observed == files
-        with pytest.raises(RunPromotionError, match="publication journal differs"):
-            journal.publish(source, files, {"weights.bin": b"weights"}, "c" * 64)
+        assert isinstance(copy.published, HuggingFaceStageResultSnapshotRef)
+        assert copy.published.commit == committed
+        assert copy.expected.files == files
         with pytest.raises(RunPromotionError, match="publication journal is locked"):
             with PublicationJournal(path, "a" * 64, cloud, destination):
                 pytest.fail("a second writer acquired the lock")
@@ -375,11 +381,11 @@ def test_republication_recovers_commit_after_lost_response(
             pytest.fail("a different request opened the saved progress")
 
 
-@pytest.mark.parametrize("change", ("none", "bytes", "size", "outside", "empty"))
+@pytest.mark.parametrize("change", ("none", "bytes", "size", "outside"))
 def test_republication_rejects_changed_upload_sources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    """Reject changed bytes, escaping paths, and empty copies before acceptance."""
+    """Reject changed bytes and escaping source paths before acceptance."""
     api = MemoryHub(tmp_path / "hub")
     provider = HuggingFaceProvider(
         tmp_path, "owner/copies", "dataset", api=cast(Any, api)
@@ -411,24 +417,27 @@ def test_republication_rejects_changed_upload_sources(
         if change == "outside":
             with pytest.raises(ViperCloudError, match="source is invalid"):
                 journal.publish(
-                    source, files, {"weights.bin": tmp_path.parent / "x"}, "b" * 64
+                    SnapshotInventory(source=source, source_files=files),
+                    {"weights.bin": tmp_path.parent / "x"},
                 )
-            assert not journal.progress.copies
-        elif change == "empty":
-            with pytest.raises(RunPromotionError, match="at least one file"):
-                journal.publish(source, (), {}, "b" * 64)
             assert not journal.progress.copies
         elif change in {"bytes", "size"}:
             with pytest.raises(ViperCloudError, match="file identity changed"):
-                journal.publish(source, files, {"weights.bin": payload}, "b" * 64)
+                journal.publish(
+                    SnapshotInventory(source=source, source_files=files),
+                    {"weights.bin": payload},
+                )
             assert all(
                 copy.published is None for copy in journal.progress.copies.values()
             )
         else:
-            _, files = journal.publish(
-                source, files, {"weights.bin": payload}, "b" * 64
+            copy = journal.publish(
+                SnapshotInventory(source=source, source_files=files),
+                {"weights.bin": payload},
             )
-            assert files[0].sha256 == hashlib.sha256(b"weights").hexdigest()
+            assert (
+                copy.expected.files[0].sha256 == hashlib.sha256(b"weights").hexdigest()
+            )
 
 
 def test_republication_keeps_an_uncertain_write_pending(
@@ -473,7 +482,10 @@ def test_republication_keeps_an_uncertain_write_pending(
             with pytest.raises(
                 (RunPromotionError, ViperCloudError), match="outcome is unresolved"
             ):
-                journal.publish(source, files, {"file.bin": b"x"}, "b" * 64)
+                journal.publish(
+                    SnapshotInventory(source=source, source_files=files),
+                    {"file.bin": b"x"},
+                )
     assert len(attempts) == 1
 
 
@@ -918,8 +930,11 @@ def test_republication_retains_bounded_destination_cache(
         ) as journal,
     ):
         members = tuple(snapshot_file(path, raw) for path, raw in payloads.items())
-        copied, _ = journal.publish(source, members, dict(payloads), "b" * 64)
-        refs = [resolve_snapshot_file_ref(copied, member) for member in members]
+        copy = journal.publish(
+            SnapshotInventory(source=source, source_files=members), dict(payloads)
+        )
+        assert copy.published is not None
+        refs = [resolve_snapshot_file_ref(copy.published, member) for member in members]
         calls.clear()
         for reference in (*refs, refs[0]):
             if reference not in reader._verified_paths:

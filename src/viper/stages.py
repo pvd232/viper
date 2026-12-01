@@ -20,7 +20,7 @@ from ._schema import (
     ProtocolModel,
     PythonPath,
     RelPath,
-    repo_file_paths_overlap,
+    validate_disjoint_paths,
 )
 from .artifact_values import (
     ArtifactObject,
@@ -60,9 +60,8 @@ from .roles import DataRole
 from .runtime import (
     EnvSpec,
     ExecutionContext,
-    GCEHostContext,
     ResolvedEnv,
-    ResolvedGCEEnv,
+    validate_execution_environment,
 )
 
 ConfigT = TypeVar("ConfigT", bound=Config)
@@ -185,7 +184,6 @@ class StageApplication(ProtocolModel):
         if len(set(self.metric_ids)) != len(self.metric_ids):
             raise ValueError("stage metric IDs must be unique")
 
-        output_roots: dict[RelPath, OutputName] = {}
         for name, output in self.outputs.items():
             parts = output.path.split("/")
             if (
@@ -200,14 +198,9 @@ class StageApplication(ProtocolModel):
                     f"output {name!r} path must use its stage and output identity"
                 )
 
-            for previous_path, previous_name in output_roots.items():
-                if repo_file_paths_overlap(output.path, previous_path):
-                    raise ValueError(
-                        f"output roots for {previous_name!r} and {name!r} "
-                        f"overlap: {previous_path} and {output.path}"
-                    )
-            output_roots[output.path] = name
-
+        validate_disjoint_paths(
+            {f"output {name!r}": output.path for name, output in self.outputs.items()}
+        )
         return self
 
 
@@ -271,47 +264,24 @@ class ComputationApplication(StageApplication):
     )
 
     @model_validator(mode="after")
-    def validate_implementation_path(self) -> ComputationApplication:
-        """Keep the workspace callable outside every declared artifact root."""
-        for name, artifact in self.outputs.items():
-            if repo_file_paths_overlap(artifact.path, self.implementation.path):
-                raise ValueError(
-                    f"artifact {name!r} path collides with the stage implementation"
-                )
-        return self
-
-    @model_validator(mode="after")
     def validate_local_path_collisions(self) -> ComputationApplication:
         """Keep stored inputs, scripts, and artifact paths disjoint."""
         if self.input_roots == "download" and not self.inputs:
             raise ValueError("download input roots require at least one input")
-        stored_inputs = {
-            name: ref for name, ref in self.inputs.items() if ref.kind == "stored"
-        }
-
-        materialization_paths: dict[RelPath, InputName] = {}
-
-        for name, ref in stored_inputs.items():
-            for previous_path, previous_name in materialization_paths.items():
-                if repo_file_paths_overlap(ref.path, previous_path):
-                    raise ValueError(
-                        f"input materialization paths for {previous_name!r} and "
-                        f"{name!r} collide: {previous_path} and {ref.path}"
-                    )
-
-            materialization_paths[ref.path] = name
-
-            if repo_file_paths_overlap(ref.path, self.implementation.path):
-                raise ValueError(
-                    f"input {name!r} path collides with the stage implementation"
-                )
-
-            for output_name, output in self.outputs.items():
-                if repo_file_paths_overlap(output.path, ref.path):
-                    raise ValueError(
-                        f"output {output_name!r} path collides with input {name!r}"
-                    )
-
+        validate_disjoint_paths(
+            {
+                "stage implementation": self.implementation.path,
+                **{
+                    f"output {name!r}": output.path
+                    for name, output in self.outputs.items()
+                },
+                **{
+                    f"input {name!r}": ref.path
+                    for name, ref in self.inputs.items()
+                    if ref.kind == "stored"
+                },
+            }
+        )
         return self
 
 
@@ -500,38 +470,7 @@ class DownloadResult(StageResult):
     @model_validator(mode="after")
     def validate_execution_environment(self) -> DownloadResult:
         """Require the resolved environment and observed host to agree."""
-        host = self.execution_context.host
-        if self.env.kind != host.provider:
-            raise ValueError("resolved env kind must match the observed host")
-        if isinstance(self.env, ResolvedGCEEnv) and isinstance(
-            host,
-            GCEHostContext,
-        ):
-            if self.env.provisioning != host.provisioning:
-                raise ValueError(
-                    "resolved GCE provisioning source must match the observed host"
-                )
-            if self.env.machine_type != host.machine_type:
-                raise ValueError(
-                    "resolved machine type must match the observed host machine type"
-                )
-
-        compute = self.env.compute
-        backend = self.execution_context.backend
-
-        if compute.kind != backend.kind:
-            raise ValueError("resolved compute kind must match the observed backend")
-
-        if compute.kind == "cuda" and backend.kind == "cuda":
-            if len(backend.gpu_devices) != compute.count:
-                raise ValueError(
-                    "observed CUDA device count must match the resolved compute"
-                )
-            if any(device.model != compute.model for device in backend.gpu_devices):
-                raise ValueError(
-                    "observed CUDA device models must match the resolved compute"
-                )
-
+        validate_execution_environment(self.env, self.execution_context)
         return self
 
     @model_validator(mode="after")

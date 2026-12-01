@@ -108,7 +108,7 @@ could reuse a stage. The implemented increment above removes that operator step
 for newly completed runs. [Stored-input materialization](../docs/how-to/inputs.md#use-artifacts-from-another-run)
 continues to verify a pointer and retrieve the artifact before invoking the consumer.
 
-The implementation follows that contract. `execute_attempt()` calls `reuse_stage()` with `catalog=Catalog(root)`, and `reuse_stage()` calls `catalog.reuse_candidate(key)` when no explicit retry candidate is supplied. `resolve_inputs()` verifies a stored pointer with `verify_pointer_producer()`, selects the artifact with `verify_artifact_in_run()`, and writes the verified artifact bytes through `_materialize_verified_artifact()` before the stage worker starts.
+The implementation follows that contract. `execute_attempt()` calls `reuse_stage()` with `catalog=Catalog(root)`, and `reuse_stage()` calls `catalog.reuse_candidate(key)` when no explicit retry candidate is supplied. `resolve_inputs()` verifies a stored pointer with `verify_pointer_producer()`, selects the artifact with `verify_producer_artifact()`, and writes the verified artifact bytes through `_materialize_verified_artifact()` before the stage worker starts.
 
 The missing connector is therefore exact and local: `resolve_inputs()` already reads and verifies the producer run behind each stored pointer, but `execute_attempt()` does not use that producer run as a stage-reuse candidate source. A second missing connector remains separate: every stored input materializes bytes because the stage contract has no declared way to consume immutable artifact references directly.
 
@@ -126,7 +126,7 @@ The missing connector is therefore exact and local: `resolve_inputs()` already r
 
 1. `resolve_inputs()` reads each stored pointer from `StoredInputRef.pointer`.
 2. `verify_pointer_producer()` verifies the producer run structure named by `ArtifactPointer.run`.
-3. `verify_artifact_in_run()` verifies the selected artifact and its declared data role.
+3. `verify_producer_artifact()` verifies the selected artifact and its declared data role.
 4. `SRPF-PB-01` returns the producer `ResolvedRunRef` beside the materialized input path and the `ReuseInputIdentity`.
 5. `execute_attempt()` builds the current stage's `StageReuseKey`.
 6. `execute_attempt()` verifies each stored-input producer run through `verify_run_result()` and builds `catalog_reuse_candidates()` from that run.

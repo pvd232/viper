@@ -30,6 +30,7 @@ from ..storage import (
     ViperCloudDestination,
     workflow,
 )
+from ._attempt import execute_attempt as _run
 from ._batch import run_many as _run_many
 from ._benchmark import benchmark as _benchmark
 from ._export import export_run as export_run
@@ -37,7 +38,6 @@ from ._export import verify_run_bundle as verify_run_bundle
 from ._promotion import CopyRequest
 from ._promotion import promote_run_to_cloud as _promote_run_to_cloud
 from ._restore import restore
-from ._run import run as _run
 from .errors import RunPromotionError
 from .results import (
     BenchmarkExecutionResult,

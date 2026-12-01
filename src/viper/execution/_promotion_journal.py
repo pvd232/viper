@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
-import os
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from types import TracebackType
 from typing import Literal, Self
@@ -21,33 +20,20 @@ from .._cloud import (
     canonical_json_bytes,
     manifest_revision,
     source_file,
-    validate_snapshot_copy,
 )
 from .._schema import SHA256, ProtocolModel
+from .._storage_locks import file_lock
 from ..cloud import ViperCloud
 from ..huggingface import HuggingFaceProvider
 from ..references import (
     CloudStageResultSnapshotRef,
     GcsStageResultSnapshotRef,
-    GitSource,
-    SnapshotFileRef,
-    StageResultSnapshotRef,
     resolve_snapshot_file_ref,
 )
-from ..serialization import document_digest, parse_yaml_bytes, replace_synchronized
+from ..serialization import document_digest, replace_synchronized
 from ..storage import ViperCloudDestination
 from ._promotion_transfer import TransferSpace
 from .errors import RunPromotionError
-
-
-def validate_exact_snapshot_copy(copy: SnapshotCopy) -> SnapshotCopy:
-    """Require a destination to preserve a validated original inventory."""
-    try:
-        return validate_snapshot_copy(copy)
-    except ValueError as error:
-        raise RunPromotionError(
-            "cloud copy inventory differs from the original snapshot"
-        ) from error
 
 
 class _Progress(ProtocolModel):
@@ -78,42 +64,34 @@ class PublicationJournal:
         self.cloud = cloud
         self.destination = destination
         self.progress = _Progress(operation_sha256=operation_sha256)
-        self._lock: int | None = None
+        self._lock: ExitStack | None = None
         self.space: TransferSpace | None = None
 
     def __enter__(self) -> Self:
         """Lock the progress file and check the request it describes."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = os.open(
-            self.path.with_suffix(".lock"),
-            os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
-            0o600,
-        )
-        try:
-            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            os.close(self._lock)
-            self._lock = None
-            raise RunPromotionError("publication journal is locked") from error
-        try:
-            if self.path.is_symlink():
-                raise ValueError("progress file is a symlink")
-            if self.path.exists():
-                saved = _Progress.model_validate(
-                    parse_yaml_bytes(self.path.read_bytes())
-                )
-                if saved.operation_sha256 != self.progress.operation_sha256:
-                    raise ValueError("publication request changed")
-                if any(
-                    key != document_digest(copy.source)
-                    for key, copy in saved.copies.items()
-                ):
-                    raise ValueError("source key changed")
-                self.progress = saved
-            return self
-        except Exception as error:
-            self.__exit__(None, None, None)
-            raise RunPromotionError("publication journal differs") from error
+        with ExitStack() as ownership:
+            if not ownership.enter_context(
+                file_lock(self.path.with_suffix(".lock"), blocking=False)
+            ):
+                raise RunPromotionError("publication journal is locked")
+            try:
+                if self.path.is_symlink():
+                    raise ValueError("progress file is a symlink")
+                if self.path.exists():
+                    saved = _Progress.model_validate_json(self.path.read_bytes())
+                    if saved.operation_sha256 != self.progress.operation_sha256:
+                        raise ValueError("publication request changed")
+                    if any(
+                        key != document_digest(copy.source)
+                        for key, copy in saved.copies.items()
+                    ):
+                        raise ValueError("source key changed")
+                    self.progress = saved
+            except (OSError, ValueError) as error:
+                raise RunPromotionError("publication journal differs") from error
+            self._lock = ownership.pop_all()
+        return self
 
     def __exit__(
         self,
@@ -123,7 +101,7 @@ class PublicationJournal:
     ) -> None:
         """Release the writer lock and keep the saved progress."""
         if self._lock is not None:
-            os.close(self._lock)
+            self._lock.close()
             self._lock = None
 
     def _save(self) -> None:
@@ -134,31 +112,13 @@ class PublicationJournal:
 
     def publish(
         self,
-        source: StageResultSnapshotRef | GitSource,
-        source_files: tuple[SnapshotFileRef, ...],
+        inventory: SnapshotInventory,
         sources: dict[str, PublicationSource],
-        dependencies_sha256: SHA256,
-    ) -> tuple[CloudStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
-        """Fully recheck a copy, including original sources and remote bytes."""
-        copy = self.copy(source, source_files, sources, dependencies_sha256)
-        assert copy.published is not None
-        return copy.published, copy.expected.files
-
-    def copy(
-        self,
-        source: StageResultSnapshotRef | GitSource,
-        source_files: tuple[SnapshotFileRef, ...],
-        sources: dict[str, PublicationSource],
-        dependencies_sha256: SHA256,
-        *,
-        resume: bool = False,
     ) -> SnapshotCopy:
-        """Publish once; native completed resumes recheck only destination metadata."""
+        """Publish exact inventory bytes and resume previously verified copies."""
         if self._lock is None:
             raise RunPromotionError("publication journal is not locked")
-        if not source_files:
-            raise RunPromotionError("cloud revision requires at least one file")
-        original_files = tuple(sorted(source_files, key=lambda file: file.path))
+        source, original_files = inventory.source, inventory.source_files
         expected = RevisionManifest(
             owner=self.destination.owner,
             workspace=self.destination.workspace,
@@ -169,30 +129,24 @@ class PublicationJournal:
             source=source,
             source_files=original_files,
             expected=expected,
-            dependencies_sha256=dependencies_sha256,
+            dependencies_sha256=hashlib.sha256(b"[]").hexdigest(),
             previous_head=None,
         )
-        validate_exact_snapshot_copy(candidate)
 
         key = document_digest(source)
         saved = self.progress.copies.get(key)
         published: CloudStageResultSnapshotRef | None = None
 
         if saved is not None:
-            validate_exact_snapshot_copy(saved)
             if (
-                saved.source != source
-                or saved.source_files != original_files
-                or saved.expected != expected
-                or saved.dependencies_sha256 != dependencies_sha256
+                saved.model_copy(update={"published": None, "previous_head": None})
+                != candidate
             ):
                 raise RunPromotionError("publication journal differs")
-            if resume and saved.published is not None:
+            if saved.published is not None:
                 self.verify_destination(saved.published, expected)
                 return saved
 
-        if not sources:
-            raise RunPromotionError("cloud revision requires at least one file")
         files = tuple(
             source_file(self.cloud.root, name, data)
             for name, data in sorted(sources.items())
@@ -237,7 +191,7 @@ class PublicationJournal:
         self._verify(published, expected)
         self.progress.copies[key] = saved.model_copy(update={"published": published})
         self._save()
-        return validate_exact_snapshot_copy(self.progress.copies[key])
+        return self.progress.copies[key]
 
     def verify_destination(
         self,
@@ -280,21 +234,3 @@ class PublicationJournal:
                 if self.space is not None:
                     self.space.check()
                 target.unlink()
-
-
-def publish_captured_snapshot(
-    journal: PublicationJournal,
-    inventory: SnapshotInventory,
-    sources: dict[str, PublicationSource],
-) -> SnapshotCopy:
-    """Upload the original files, or reuse a previously verified upload.
-
-    This call waits for upload and verification.
-    """
-    return journal.copy(
-        inventory.source,
-        inventory.source_files,
-        sources,
-        hashlib.sha256(b"[]").hexdigest(),
-        resume=True,
-    )

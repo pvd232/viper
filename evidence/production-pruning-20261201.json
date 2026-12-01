@@ -1,0 +1,420 @@
+{
+  "schema_version": 1,
+  "task": "Consolidate another 1,000 net production Python lines while retaining useful library features",
+  "baseline_head": "7c22ca57730ccb42c44bb533d403977486700be7",
+  "branch": "refactor/lean-public-api",
+  "counts": {
+    "baseline_counts": {
+      "f161464c949e4e7a787a6ea4bba5fe6768219b59": {
+        "production": 42230,
+        "tests": 45919
+      },
+      "7c22ca57730ccb42c44bb533d403977486700be7": {
+        "production": 38161,
+        "tests": 38759
+      }
+    },
+    "current": {
+      "production": 37145,
+      "tests": 38324
+    },
+    "diff": {
+      "production": {
+        "added": 491,
+        "removed": 1507,
+        "files": [
+          {
+            "path": "src/viper/_offload.py",
+            "added": 6,
+            "removed": 6
+          },
+          {
+            "path": "src/viper/_schema.py",
+            "added": 11,
+            "removed": 0
+          },
+          {
+            "path": "src/viper/_verification/attempt.py",
+            "added": 15,
+            "removed": 72
+          },
+          {
+            "path": "src/viper/_verification/metrics.py",
+            "added": 9,
+            "removed": 39
+          },
+          {
+            "path": "src/viper/_verification/plan.py",
+            "added": 24,
+            "removed": 31
+          },
+          {
+            "path": "src/viper/_verification/runtime.py",
+            "added": 11,
+            "removed": 65
+          },
+          {
+            "path": "src/viper/_workers/stages.py",
+            "added": 1,
+            "removed": 0
+          },
+          {
+            "path": "src/viper/api.py",
+            "added": 4,
+            "removed": 45
+          },
+          {
+            "path": "src/viper/artifacts.py",
+            "added": 2,
+            "removed": 2
+          },
+          {
+            "path": "src/viper/authoring.py",
+            "added": 40,
+            "removed": 85
+          },
+          {
+            "path": "src/viper/execution/__init__.py",
+            "added": 1,
+            "removed": 1
+          },
+          {
+            "path": "src/viper/execution/_attempt.py",
+            "added": 33,
+            "removed": 2
+          },
+          {
+            "path": "src/viper/execution/_batch.py",
+            "added": 1,
+            "removed": 1
+          },
+          {
+            "path": "src/viper/execution/_benchmark.py",
+            "added": 3,
+            "removed": 2
+          },
+          {
+            "path": "src/viper/execution/_materialization.py",
+            "added": 11,
+            "removed": 38
+          },
+          {
+            "path": "src/viper/execution/_offload_worker.py",
+            "added": 2,
+            "removed": 2
+          },
+          {
+            "path": "src/viper/execution/_promotion.py",
+            "added": 3,
+            "removed": 3
+          },
+          {
+            "path": "src/viper/execution/_promotion_journal.py",
+            "added": 35,
+            "removed": 99
+          },
+          {
+            "path": "src/viper/execution/_resolution.py",
+            "added": 3,
+            "removed": 21
+          },
+          {
+            "path": "src/viper/execution/_run.py",
+            "added": 0,
+            "removed": 61
+          },
+          {
+            "path": "src/viper/execution/_stage.py",
+            "added": 3,
+            "removed": 42
+          },
+          {
+            "path": "src/viper/gcs.py",
+            "added": 34,
+            "removed": 165
+          },
+          {
+            "path": "src/viper/preflight.py",
+            "added": 155,
+            "removed": 505
+          },
+          {
+            "path": "src/viper/runtime.py",
+            "added": 29,
+            "removed": 0
+          },
+          {
+            "path": "src/viper/stages.py",
+            "added": 20,
+            "removed": 81
+          },
+          {
+            "path": "src/viper/storage.py",
+            "added": 6,
+            "removed": 34
+          },
+          {
+            "path": "src/viper/verification.py",
+            "added": 29,
+            "removed": 105
+          }
+        ]
+      },
+      "tests": {
+        "added": 156,
+        "removed": 591,
+        "files": [
+          {
+            "path": "tests/test_authoring.py",
+            "added": 3,
+            "removed": 3
+          },
+          {
+            "path": "tests/test_background_publication.py",
+            "added": 2,
+            "removed": 5
+          },
+          {
+            "path": "tests/test_benchmark_execution.py",
+            "added": 2,
+            "removed": 4
+          },
+          {
+            "path": "tests/test_cloud_service.py",
+            "added": 38,
+            "removed": 23
+          },
+          {
+            "path": "tests/test_gcs_storage.py",
+            "added": 53,
+            "removed": 309
+          },
+          {
+            "path": "tests/test_metric_provenance.py",
+            "added": 0,
+            "removed": 41
+          },
+          {
+            "path": "tests/test_offload.py",
+            "added": 6,
+            "removed": 7
+          },
+          {
+            "path": "tests/test_offload_cleanup.py",
+            "added": 1,
+            "removed": 2
+          },
+          {
+            "path": "tests/test_offload_workflow.py",
+            "added": 1,
+            "removed": 1
+          },
+          {
+            "path": "tests/test_pb10_runtime_regressions.py",
+            "added": 1,
+            "removed": 1
+          },
+          {
+            "path": "tests/test_preflight.py",
+            "added": 29,
+            "removed": 154
+          },
+          {
+            "path": "tests/test_process_startup.py",
+            "added": 6,
+            "removed": 6
+          },
+          {
+            "path": "tests/test_run_execution.py",
+            "added": 8,
+            "removed": 8
+          },
+          {
+            "path": "tests/test_verification.py",
+            "added": 6,
+            "removed": 27
+          }
+        ]
+      }
+    }
+  },
+  "measurement": "Physical Python lines including blank lines/comments under src/viper and tests; additions and moved code count toward net changes; documentation and historical mirrors excluded",
+  "validation": {
+    "status": "passed",
+    "host": "Columbia-VM",
+    "logical_cpus": 4,
+    "memory_gib": 16,
+    "concurrency": 4,
+    "native_shards": 8,
+    "selection": "unit or contract or (integration and not live_cuda)",
+    "selected_cases": 1196,
+    "job_id": "c484ea8e14dd42c6895d79abef01f3cc",
+    "candidate_patch_sha256": "88087687d56010a164e453ef588920ac158d7e386a3048dd7ce94504b3d1fe53",
+    "candidate_archive_sha256": "7c0fdb894a6e3add45998163e8859a1b61638ddd7b9764c98dbad29c05ee14e3",
+    "candidate_verified_files": 189,
+    "gate_directory": "/home/pvd2112_columbia_edu/columbia-worktrees/viper-prune-validation-20261201-7792659/prod-prune-results",
+    "full_gate": {
+      "baseline_head": "7c22ca57730ccb42c44bb533d403977486700be7",
+      "patch_sha256": "88087687d56010a164e453ef588920ac158d7e386a3048dd7ce94504b3d1fe53",
+      "production_lines": 37145,
+      "test_lines": 38328,
+      "current_selected": 1196,
+      "executed_selected": 1196,
+      "concurrency": 4,
+      "native_shards": 8,
+      "launch_order": [
+        1,
+        5,
+        2,
+        8,
+        6,
+        3,
+        4,
+        7
+      ],
+      "seconds": 1483.253,
+      "coverage_returncode": 0,
+      "shards": [
+        {
+          "shard": 1,
+          "returncode": 0,
+          "seconds": 1139.197
+        },
+        {
+          "shard": 2,
+          "returncode": 1,
+          "seconds": 740.226
+        },
+        {
+          "shard": 3,
+          "returncode": 1,
+          "seconds": 530.442
+        },
+        {
+          "shard": 4,
+          "returncode": 0,
+          "seconds": 499.866
+        },
+        {
+          "shard": 5,
+          "returncode": 1,
+          "seconds": 809.544
+        },
+        {
+          "shard": 6,
+          "returncode": 0,
+          "seconds": 631.175
+        },
+        {
+          "shard": 7,
+          "returncode": 0,
+          "seconds": 343.96
+        },
+        {
+          "shard": 8,
+          "returncode": 0,
+          "seconds": 703.349
+        }
+      ]
+    },
+    "reconciliation": {
+      "baseline_head": "7c22ca57730ccb42c44bb533d403977486700be7",
+      "original_candidate_patch_sha256": "88087687d56010a164e453ef588920ac158d7e386a3048dd7ce94504b3d1fe53",
+      "full_gate_counts": {
+        "passed": 1189,
+        "skipped": 4,
+        "failed": 3
+      },
+      "full_gate_seconds": 1483.253,
+      "original_failures": [
+        "tests/test_pb10_runtime_regressions.py::test_metric_runtime_rejects_stage_grade_tampering[provisioning-provisioning source differs-production]",
+        "tests/test_pb10_runtime_regressions.py::test_metric_runtime_rejects_stage_grade_tampering[provisioning-provisioning source differs-recomputation]",
+        "tests/test_verification.py::RunPlanRelationshipTests::test_variant_configs_match_the_loaded_training_stage"
+      ],
+      "correction": "Two retired diagnostic expectations; provisioning and config tampering remain rejected.",
+      "focused_nodeids": [
+        "tests/test_pb10_runtime_regressions.py::test_metric_runtime_rejects_stage_grade_tampering[provisioning-gce\\\\.provisioning-production]",
+        "tests/test_pb10_runtime_regressions.py::test_metric_runtime_rejects_stage_grade_tampering[provisioning-gce\\\\.provisioning-recomputation]",
+        "tests/test_verification.py::RunPlanRelationshipTests::test_variant_configs_match_the_loaded_training_stage"
+      ],
+      "focused_seconds": 31.388,
+      "current_cases": 1196,
+      "current_counts": {
+        "passed": 1192,
+        "skipped": 4
+      },
+      "all_production_bytes_match_full_gate": true,
+      "test_changes_since_full_gate": [
+        "tests/test_pb10_runtime_regressions.py",
+        "tests/test_verification.py",
+        "tests/declaration_observers.toml"
+      ]
+    },
+    "resources": {
+      "mean_cpu_cores": 3.6587241628977094,
+      "peak_cpu_cores": 3.9990002499375157,
+      "minimum_available_memory_gib": 4.0235137939453125
+    },
+    "receipt_hashes": {
+      "prod-prune-results/static.log": "604fe63916875299186a18924ce62e841a1860507458687b212eba51a7fa9a96",
+      "prod-prune-results/coverage.log": "477f7f4769c8e4dc1390586ffcef0434d8a9c2c7fd13cb2e935698b9d15ea9a3",
+      "prod-prune-results/summary.json": "d643da30ef05fe4871a4383a778b55d0b0a322725b5e50cdb31bd4b6b0b0a8d2",
+      "prod-prune-results/resources.jsonl": "87e3573fd5bb53ae0a456fa620bf77a53fbfbf3d2cc962e71063b60dae5db382",
+      "prod-prune-followup/static.log": "afa20b27dacc9bf0aba3c1d265964c21e04ab42f6e39e2dd4769718ceded003a",
+      "prod-prune-followup/coverage.log": "cfb4c0c4426d478f94857c9d918bf87b8b604957f86ebc62f32571e8e036d5e4",
+      "prod-prune-followup/reconciled.json": "81689bad6e989e8d4203e6dc7aa16dfda6764529321993873defe3827b6cd98d",
+      "prod-prune-results/shard-1/results.xml": "533ef7284978e6bcd70a08f55522187ab1ce519e33e88845c6174c536bbdc8d1",
+      "prod-prune-results/shard-2/results.xml": "b879a0ad6f8e1a97be3c38ca269196fefe10c4e75dbe35e3f885bf273730e49f",
+      "prod-prune-results/shard-3/results.xml": "f1f0e5558beb7b1c44061ed75a94700da3d8b6f7f7da92107801ce394dfa26cb",
+      "prod-prune-results/shard-4/results.xml": "98555d6c19a5c209c0790dd4c374900653e8e7e440b0e8f5934b90c6e44ea620",
+      "prod-prune-results/shard-5/results.xml": "ce8128fce264e819d25cbbccb50e09e6cb441a2d26a8492554d2bdaca9826c20",
+      "prod-prune-results/shard-6/results.xml": "6585b9355bdd924580130ec90320cadecfa4e4315df809ac7f8212328f96b95a",
+      "prod-prune-results/shard-7/results.xml": "2c894ac9911257900ac9b85f49c4b9cae505244927c01c9b041aad06a85e15a0",
+      "prod-prune-results/shard-8/results.xml": "9128e0af0eebbabc4f2dcfc64161590e9382220047da8cdc56722d45885e92b9",
+      "prod-prune-followup/shard-1/results.xml": "36f80308cf2087318dc6923911bb01d32dcda0f9bd8b94555af4a8b6c2b78857",
+      "prod-prune-followup/shard-2/results.xml": "935ef0ef6dcb187ca2c3419718431cc4fb85105810206263ec99316c328624e4",
+      "prod-prune-followup/shard-3/results.xml": "13bfe831a2b70c2b2dc4d07e6041b4f9d6e0ca029ca07b4e99614c359b58c6f5",
+      "prod-prune-followup/documentation.xml": "4d1c2ebd98116be40ae142a2ecd1be7c492c652a4c3ad318eb39eeb5eff18eca"
+    },
+    "skipped_cases": [
+      "tests/test_autocast_weight_updates.py::test_worker_autocast_allows_multiple_backward_steps[False-cuda]",
+      "tests/test_autocast_weight_updates.py::test_worker_autocast_allows_multiple_backward_steps[True-cuda]",
+      "tests/test_autocast_weight_updates.py::test_worker_autocast_refreshes_updated_weights[False-cuda]",
+      "tests/test_autocast_weight_updates.py::test_worker_autocast_refreshes_updated_weights[True-cuda]"
+    ],
+    "followup_job_id": "79ec19264756d549511ef1f4770cd147",
+    "final_source_test_fingerprints_sha256": "2bba7e8b452abc2af09c80436cf2427c1546fe7a8d056ae36f045397e310e253",
+    "final_source_test_diff_sha256": "55746ce347b9a5fd179d1a86018829cf1a77191b8bd07fe9084ea88464ca2080",
+    "final_documentation_gate": {
+      "passed": 20,
+      "failed": 0,
+      "skipped": 0,
+      "seconds": 0.74,
+      "receipt": "prod-prune-followup/documentation.xml"
+    }
+  },
+  "review": {
+    "preflight": "Shared immutable plan verification gates workspace imports; independent host/CUDA/credentials/config checks retained",
+    "execution": "Stage child owns final plan/experiment/callable/input admission; parent retains context construction and process control",
+    "publication": "Validated inventory, persisted upload intent, uncertain-write recovery, first-publication byte verification, and metadata-checked completed resumes retained",
+    "verification": "Removed downstream checks follow from plan relationships, successful attempt completeness, exact output names and input occurrence binding",
+    "gcs": "One complete publication path retains source SHA/size checks, create-only collision verification, final manifest publication, and verified retrieval"
+  },
+  "interface_changes": [
+    "Retired orphaned GcsProvider.copy/upload/seal and copy-only progress fields/phases; native publication uses publish_revision",
+    "Preflight groups first structural failure under plan.records and keeps independent host probes",
+    "Model JSON handles arbitrary-detail datetimes, sets and URL-safe base64; declared request/result fields unchanged",
+    "Authored output paths use shared resolver and reject symlinks",
+    "Private publication progress uses its canonical JSON writer format and one resumable inventory path"
+  ],
+  "retained_jep_consumers": [
+    "scripts/full_data_prompt_20261107/collect_epochs.py: ViperCloud.verify_copy",
+    "csts_pilot/full_data_prompt_uploads.py: resolved_files/verify_file",
+    "jep_pilot/viper_adapter.py: publication_copies/import_publication_copies"
+  ],
+  "unexecuted_gates": [
+    "live CUDA",
+    "live remote provider integration",
+    "release packaging"
+  ]
+}

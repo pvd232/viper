@@ -46,14 +46,16 @@ from ._local_scope import local_scope_root
 from ._offload import (
     PublicationError,
     PublicationSession,
-    PublicationStatus,
+    PublicationStatus,  # noqa: F401 - public storage result type
     current_session,
-    read_publication_copies,
-    read_publication_status,
+    retry_publication,  # noqa: F401
     session_scope,
 )
 from ._offload import (
-    retry_publication as _retry_publication,
+    read_publication_copies as publication_copies,  # noqa: F401
+)
+from ._offload import (
+    read_publication_status as publication_status,  # noqa: F401
 )
 from ._schema import ProtocolModel, RelPath, validate_repo_rel_path
 from ._storage_locks import PayloadLocks, WorkflowReaders
@@ -1270,36 +1272,6 @@ def _publish_git_sources(root: Path, session: PublicationSession) -> None:
         files[proof_member_path(proof.reference)] = canonical_json_bytes(proof)
     for files in groups.values():
         store._publish(files, path_custody="cache")
-
-
-def publication_status(
-    operation_path: Path,
-    *,
-    wait: bool = False,
-    timeout_seconds: float | None = None,
-) -> PublicationStatus:
-    """Read background publication status, optionally waiting for it to finish."""
-    return read_publication_status(
-        operation_path, wait=wait, timeout_seconds=timeout_seconds
-    )
-
-
-def retry_publication(operation_path: Path) -> PublicationStatus:
-    """Retry failed uploads and return the locked transition observation."""
-    return _retry_publication(operation_path)
-
-
-def publication_copies(
-    operation_path: Path,
-    source: StageResultSnapshotRef,
-    *,
-    wait: bool = False,
-    timeout_seconds: float | None = None,
-) -> tuple[SnapshotCopy, ...]:
-    """Observe verified copies of one snapshot while the workflow is still open."""
-    return read_publication_copies(
-        operation_path, source, wait=wait, timeout_seconds=timeout_seconds
-    )
 
 
 @contextmanager

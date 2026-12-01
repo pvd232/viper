@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import current_thread, main_thread
-from typing import Literal
+from typing import Literal, overload
 
 from .._graph import enroll_plan_inputs, register_stage_artifacts
 from .._offload import PublicationSession
@@ -338,6 +338,36 @@ def _allocate_attempt(
         workspace=workspace,
         journal=journal,
     )
+
+
+@overload
+def execute_attempt(
+    repository_root: Path,
+    run_spec_path: Path,
+    *,
+    plan: RunPlanRef | None = None,
+    timeout_seconds: float | None = None,
+    retry: bool = False,
+    purpose: Literal["run"] = "run",
+    trusted_source_repositories: frozenset[str] = frozenset(),
+    _session: PublicationSession | None = None,
+    _held_lock: RunWorkspaceLock | None = None,
+) -> RunExecutionResult: ...
+
+
+@overload
+def execute_attempt(
+    repository_root: Path,
+    run_spec_path: Path,
+    *,
+    plan: RunPlanRef | None = None,
+    timeout_seconds: float | None = None,
+    retry: bool = False,
+    purpose: Literal["benchmark_confirmation"],
+    trusted_source_repositories: frozenset[str] = frozenset(),
+    _session: PublicationSession | None = None,
+    _held_lock: RunWorkspaceLock | None = None,
+) -> ConfirmationRunResult: ...
 
 
 def execute_attempt(
@@ -816,7 +846,8 @@ def execute_attempt(
                         env=resolve_env(
                             fetcher,
                             effective_environment,
-                            process,
+                            process.python_env,
+                            process.execution_context,
                         ),
                         process=process,
                         invocation=invocation_ref,

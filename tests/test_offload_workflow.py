@@ -878,4 +878,4 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
         store.resolved_files({"unrelated/source.py": other})
     with RunFetcher(tmp_path, store, str(changed_run.source.repository)) as fetcher:
         with pytest.raises(VerificationError, match="source verification"):
-            verify_run_plan(terminal, fetcher=fetcher)
+            verify_run_plan(terminal.spec, fetcher=fetcher)

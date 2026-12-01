@@ -36,31 +36,14 @@ from .errors import RunError
 def resolve_env(
     fetcher: RunFetcher,
     env: EnvSpec,
-    process: StageProcessResult,
-) -> ResolvedLocalEnv | ResolvedGCEEnv:
-    """Resolve one requested env from child-observed runtime evidence."""
-    return _resolved_env(
-        fetcher,
-        env,
-        process.python_env,
-        process.execution_context,
-        host_error="GCE execution omitted its observed GCE host",
-    )
-
-
-def _resolved_env(
-    fetcher: RunFetcher,
-    env: EnvSpec,
     python_env: PythonEnvSpec,
     execution_context: ExecutionContext,
-    *,
-    host_error: str,
 ) -> ResolvedLocalEnv | ResolvedGCEEnv:
-    """Derive one already observed runtime with its exact lockfile."""
+    """Resolve observed runtime evidence with the requested exact lockfile."""
     if isinstance(env, GCEEnvSpec):
         host = execution_context.host
         if not isinstance(host, GCEHostContext):
-            raise RunError(host_error)
+            raise RunError("GCE execution omitted its observed GCE host")
         return ResolvedGCEEnv(
             provisioning=host.provisioning,
             machine_type=host.machine_type,
@@ -84,12 +67,11 @@ def resolve_runner_env(
     if python_env != env.python_env:
         raise RunError("runner Python env differs from the stage request")
     execution_context = observe_execution(env)
-    resolved = _resolved_env(
+    resolved = resolve_env(
         fetcher,
         env,
         python_env,
         execution_context,
-        host_error="GCE download omitted its observed GCE host",
     )
     return resolved, execution_context
 

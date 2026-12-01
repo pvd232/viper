@@ -19,7 +19,7 @@ from ..evidence import (
     VerifiedInput,
     VerifiedRunPlan,
 )
-from ..ids import InputName, MetricId, StageId
+from ..ids import InputName, StageId
 from ..metrics import (
     FloatComparator,
     Measurement,
@@ -34,14 +34,11 @@ from ..metrics import (
 from ..references import GcsFileRef, HuggingFaceFileRef, LocalFileRef, ResolvedFileRef
 from ..reuse import ReusedStageCompletion, StageReuseReceipt
 from ..runs import RunAttempt, RunPlan
-from ..runtime import (
-    GCEEnvSpec,
-    GCEHostContext,
-)
+from ..runtime import validate_execution_environment
 from ..stages import StageApplication, StageResult
 from . import storage
 from .paths import run_root
-from .runtime import verify_process_startup, verify_startup_backend
+from .runtime import verify_process_startup
 
 
 def resolve_metric_dependencies(
@@ -101,30 +98,13 @@ def _verify_metric_worker_runtime(
         receipt.startup,
         metric=True,
     )
-    context = receipt.execution_context
     effective_environment = stage.env or run.env
     if receipt.python_env != effective_environment.python_env:
         raise VerificationError("metric worker Python env differs")
-    if context.host.provider != effective_environment.kind:
-        raise VerificationError("metric worker host provider differs")
-    if isinstance(effective_environment, GCEEnvSpec):
-        if not isinstance(context.host, GCEHostContext):
-            raise VerificationError("metric worker omitted its GCE host context")
-        if context.host.machine_type != effective_environment.machine_type:
-            raise VerificationError("metric worker machine type differs")
-        if context.host.provisioning != effective_environment.provisioning:
-            raise VerificationError("metric worker provisioning source differs")
-    verify_startup_backend(receipt.stage_id, compute, context.backend, metric=True)
-
-
-def verify_metric_dependency_references(
-    received: ResolvedMetricDependency,
-    expected: ResolvedMetricDependency,
-    metric_id: MetricId,
-) -> None:
-    """Require one metric dependency to retain its exact storage references."""
-    if received.files != expected.files:
-        raise VerificationError(f"metric {metric_id!r} dependency references differ")
+    try:
+        validate_execution_environment(effective_environment, receipt.execution_context)
+    except ValueError as exc:
+        raise VerificationError(f"metric worker {exc}") from exc
 
 
 def verify_recomputed_metrics(
@@ -278,20 +258,10 @@ def verify_recomputed_metrics(
                 return selected.references
 
             expected_dependencies = resolve_metric_dependencies(metric, select)
-            if tuple(
-                value.dependency for value in receipt.production.dependencies
-            ) != tuple(value.dependency for value in expected_dependencies):
+            if receipt.production.dependencies != expected_dependencies:
                 raise VerificationError(
-                    f"metric {metric_id!r} dependency declarations differ"
+                    f"metric {metric_id!r} dependency references differ"
                 )
-            for received, expected in zip(
-                receipt.production.dependencies,
-                expected_dependencies,
-                strict=True,
-            ):
-                # The original dependencies have already been verified in this
-                # audit; physical backing copies do not change their references.
-                verify_metric_dependency_references(received, expected, metric_id)
             for worker in (receipt.production, receipt.recomputation):
                 _verify_metric_worker_runtime(plan.run, stage, worker)
             if not (

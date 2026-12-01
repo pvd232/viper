@@ -12,7 +12,7 @@ import pytest
 
 import viper.runtime as runtime
 from viper import _subprocess
-from viper._verification.runtime import verify_process_startup, verify_startup_backend
+from viper._verification.runtime import verify_process_startup
 from viper.evidence import VerificationError
 from viper.preflight import _git_bytes
 from viper.resume import DataLoaderConfiguration
@@ -29,6 +29,7 @@ from viper.runtime import (
     TorchPrecisionSpec,
     apply_reproducibility,
     process_environment,
+    validate_execution_backend,
 )
 
 
@@ -274,9 +275,8 @@ def _cuda_backend(*models: str) -> CUDABackendContext:
 
 def test_startup_backend_accepts_matching_cpu_and_cuda_evidence() -> None:
     """Accept the backend kind, device count, and model fixed by each request."""
-    verify_startup_backend("train", CPUComputeSpec(), CPUBackendContext())
-    verify_startup_backend(
-        "train",
+    validate_execution_backend(CPUComputeSpec(), CPUBackendContext())
+    validate_execution_backend(
         CUDAComputeSpec(model="NVIDIA L4", count=1),
         _cuda_backend("NVIDIA L4"),
     )
@@ -309,8 +309,8 @@ def test_startup_backend_rejects_changed_observed_evidence(
     message: str,
 ) -> None:
     """Reject each observed backend fact that differs from the frozen request."""
-    with pytest.raises(VerificationError, match=message):
-        verify_startup_backend("train", compute, backend)
+    with pytest.raises(ValueError, match=message):
+        validate_execution_backend(compute, backend)
 
 
 def test_named_jax_startup_receipts_and_verification(tmp_path: Path) -> None:

@@ -682,37 +682,6 @@ def experiment(
 RunIdMap = dict[VariantId, dict[ReplicateId, RunId]]
 
 
-def _plan_with_run_id(
-    *,
-    experiment: ExperimentDraft,
-    variant: VariantId,
-    replicate: ReplicateId,
-    run_id: RunId,
-    benchmark: BenchmarkDraft | None,
-    source: GitSource,
-    env: EnvSpec,
-    reproducibility: ReproducibilitySpec,
-    execution_policy: ExecutionPolicyRef,
-) -> RunPlanDraft:
-    """Create one plan with an already assigned run ID."""
-    if variant not in experiment.variants:
-        raise ValueError("variant is absent from the experiment")
-    if replicate not in experiment.replicates:
-        raise ValueError("replicate is absent from the experiment")
-    draft = RunPlanDraft(
-        run_id=run_id,
-        experiment=experiment,
-        variant=variant,
-        replicate=replicate,
-        benchmark=benchmark,
-        source=source,
-        env=env,
-        reproducibility=reproducibility,
-        execution_policy=execution_policy,
-    )
-    return deepcopy(draft)
-
-
 def plan(
     *,
     experiment: ExperimentDraft | None = None,
@@ -779,16 +748,22 @@ def plan(
     execution_policy, settings = resolve_execution_policy(
         reproducibility, parallelism=parallelism
     )
-    return _plan_with_run_id(
-        experiment=experiment,
-        variant=variant,
-        replicate=replicate,
-        run_id=run_id,
-        benchmark=benchmark,
-        source=source,
-        env=env,
-        reproducibility=settings,
-        execution_policy=execution_policy,
+    if variant not in experiment.variants:
+        raise ValueError("variant is absent from the experiment")
+    if replicate not in experiment.replicates:
+        raise ValueError("replicate is absent from the experiment")
+    return deepcopy(
+        RunPlanDraft(
+            experiment=experiment,
+            variant=variant,
+            replicate=replicate,
+            run_id=run_id,
+            benchmark=benchmark,
+            source=source,
+            env=env,
+            reproducibility=settings,
+            execution_policy=execution_policy,
+        )
     )
 
 
@@ -825,23 +800,6 @@ class _CompiledPlan(BaseModel):
     run: RunPlan
     run_path: RelPath
     files: dict[RelPath, bytes]
-
-
-def _target_path(repository_root: Path, relative_path: str) -> Path:
-    """Resolve one protocol path while keeping it beneath the repository root."""
-    root = repository_root.resolve()
-    target = (root / relative_path).resolve()
-    if not target.is_relative_to(root):
-        raise ValueError("protocol output path escapes the repository root")
-    return target
-
-
-def _write_exact_file(path: Path, raw: bytes) -> None:
-    """Write exact bytes atomically and preserve an identical existing file."""
-    try:
-        write_synchronized(path, raw)
-    except FileExistsError as exc:
-        raise FileExistsError(f"refusing to replace a different file: {path}") from exc
 
 
 def _spec_path(document: ExperimentSpec | VariantSpec | BenchmarkSpec) -> RelPath:
@@ -952,20 +910,6 @@ def _freeze_output(
     )
 
 
-def _freeze_declared_outputs(
-    root: Path,
-    run_root: str,
-    stage_id: StageId,
-    declared: StageOutputs[OutputDraft],
-) -> StageOutputs[OutputSpec]:
-    """Freeze output values while retaining their declared output class."""
-    values = {
-        name: _freeze_output(root, run_root, stage_id, name, output)
-        for name, output in declared.items()
-    }
-    return specialize_outputs(declared, OutputSpec, values)
-
-
 def _freeze_stage(
     root: Path,
     run_root: str,
@@ -978,7 +922,14 @@ def _freeze_stage(
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> StageApplicationUnion:
     """Freeze one Python stage draft into its protocol declaration."""
-    outputs = _freeze_declared_outputs(root, run_root, stage_id, draft.outputs)
+    outputs = specialize_outputs(
+        draft.outputs,
+        OutputSpec,
+        {
+            name: _freeze_output(root, run_root, stage_id, name, output)
+            for name, output in draft.outputs.items()
+        },
+    )
     if isinstance(draft, DownloadSpecDraft):
         return DownloadApplication(
             outputs=outputs,
@@ -1520,9 +1471,11 @@ def _save_compiled_plan(
     publication_path: Path | None,
 ) -> FrozenPlanFiles:
     """Write and publish the complete frozen graph."""
-    paths = tuple(_target_path(root, path) for path in compiled.files)
+    paths = tuple(
+        resolve_path(root, path, operation="write") for path in compiled.files
+    )
     for path, raw in zip(paths, compiled.files.values(), strict=True):
-        _write_exact_file(path, raw)
+        write_synchronized(path, raw)
     published = ArtifactStore(root).write(compiled.files)
     reference = RunPlanRef.model_validate(published[compiled.run_path].model_dump())
     StorageRegistry(root).register_frozen_plan(reference)
@@ -1783,16 +1736,18 @@ def expand(
         reproducibility, parallelism=parallelism
     )
     return tuple(
-        _plan_with_run_id(
-            experiment=experiment,
-            variant=variant_id,
-            replicate=replicate_id,
-            run_id=run_ids[variant_id][replicate_id],
-            benchmark=benchmark,
-            source=source,
-            env=env,
-            reproducibility=settings,
-            execution_policy=execution_policy,
+        deepcopy(
+            RunPlanDraft(
+                experiment=experiment,
+                variant=variant_id,
+                replicate=replicate_id,
+                run_id=run_ids[variant_id][replicate_id],
+                benchmark=benchmark,
+                source=source,
+                env=env,
+                reproducibility=settings,
+                execution_policy=execution_policy,
+            )
         )
         for variant_id in selected_variants
         for replicate_id in selected_replicates

@@ -57,7 +57,6 @@ from viper.execution import _offload_worker
 from viper.execution._offload_worker import drain_once
 from viper.execution._promotion_journal import (
     PublicationJournal,
-    publish_captured_snapshot,
 )
 from viper.execution.errors import RunPromotionError
 from viper.huggingface import HuggingFaceProvider
@@ -968,7 +967,7 @@ def test_captured_sources_are_checked_before_intent_or_provider_io(
         journal_path, "a" * 64, cloud, target.destination
     ) as journal:
         with pytest.raises(RunPromotionError, match="inventory"):
-            publish_captured_snapshot(journal, inventory, dict(sources))
+            journal.publish(inventory, dict(sources))
         assert journal.progress.copies == {}
         assert not journal_path.exists()
     assert not provider.upload_calls
@@ -999,9 +998,7 @@ def test_remote_hash_mismatch_leaves_captured_intent_unpublished(
     key = document_digest(record.inventory.source)
     with PublicationJournal(path, "b" * 64, cloud, target.destination) as journal:
         with pytest.raises(ViperCloudError, match="identity changed"):
-            publish_captured_snapshot(
-                journal, record.inventory, {"weights.bin": tmp_path / "weights.bin"}
-            )
+            journal.publish(record.inventory, {"weights.bin": tmp_path / "weights.bin"})
         assert journal.progress.copies[key].published is None
     assert api.head != "0" * 40
     with PublicationJournal(path, "b" * 64, cloud, target.destination) as saved:

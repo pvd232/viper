@@ -6,10 +6,7 @@ from .._schema import RNGSeed
 from ..evidence import VerificationError
 from ..ids import StageId
 from ..runtime import (
-    ComputeBackendContext,
     ComputeSpec,
-    CPUBackendContext,
-    CUDABackendContext,
     ProcessStartupReceipt,
     ReproducibilitySpec,
     RuntimeControlsReceipt,
@@ -20,70 +17,19 @@ from ..runtime import (
 def verify_runtime_controls(
     observed: RuntimeControlsReceipt, reproducibility: ReproducibilitySpec, backend: str
 ) -> None:
-    """Reject the first observed control that differs from the plan."""
-    if observed.backend != backend:
-        raise ValueError("startup.controls: backend differs from the plan")
-
-    # Compare the worker readings with the saved run, including relaxed values.
-    expected: dict[str, object] = {
-        "deterministic_algorithms": (
-            reproducibility.determinism.deterministic_algorithms
-        ),
-        "deterministic_warn_only": reproducibility.determinism.deterministic_warn_only,
-        "float32_matmul_precision": reproducibility.precision.float32_matmul_precision,
-        "torch_intraop_threads": reproducibility.parallelism.torch_intraop_threads,
-        "torch_interop_threads": reproducibility.parallelism.torch_interop_threads,
-        "autocast_enabled": reproducibility.precision.autocast_enabled,
-        "autocast_dtype": (
-            reproducibility.precision.autocast_dtype
-            if reproducibility.precision.autocast_enabled
-            else None
-        ),
+    """Compare independent worker readings with the saved numerical controls."""
+    expected = {
+        "backend": backend,
+        **reproducibility.determinism.model_dump(),
+        **reproducibility.precision.model_dump(),
+        **reproducibility.parallelism.model_dump(),
     }
-
-    # cuDNN controls GPU operations. Include these expected values only for
-    # CUDA verification; this dictionary update leaves PyTorch state unchanged.
-    if backend == "cuda":
-        expected.update(
-            cudnn_deterministic=reproducibility.determinism.cudnn_deterministic,
-            cudnn_benchmark=reproducibility.determinism.cudnn_benchmark,
-            cudnn_allow_tf32=reproducibility.precision.cudnn_allow_tf32,
-        )
-    readings = observed.model_dump()
-    for field, value in expected.items():
-        if readings[field] != value:
+    for field, value in observed.model_dump().items():
+        # cuDNN settings affect CUDA workers; CPU readings remain informational.
+        if backend != "cuda" and field.startswith("cudnn_"):
+            continue
+        if value != expected[field]:
             raise ValueError(f"startup.controls: {field} differs from the plan")
-
-
-def verify_startup_backend(
-    stage_id: StageId,
-    compute: ComputeSpec,
-    backend: ComputeBackendContext,
-    *,
-    metric: bool = False,
-) -> None:
-    """Apply the named startup.backend rule to observed stage evidence."""
-    subject = "metric worker" if metric else f"stage {stage_id!r}"
-    if compute.kind != backend.kind:
-        raise VerificationError(
-            f"startup.backend: {subject} observed another backend kind"
-        )
-    if compute.kind == "cpu":
-        if not isinstance(backend, CPUBackendContext):
-            raise VerificationError(
-                f"startup.backend: {subject} omitted its CPU context"
-            )
-        return
-    if not isinstance(backend, CUDABackendContext):
-        raise VerificationError(f"startup.backend: {subject} omitted its CUDA context")
-    if len(backend.gpu_devices) != compute.count:
-        raise VerificationError(
-            f"startup.backend: {subject} observed another CUDA device count"
-        )
-    if any(device.model != compute.model for device in backend.gpu_devices):
-        raise VerificationError(
-            f"startup.backend: {subject} observed another CUDA model"
-        )
 
 
 def verify_process_startup(

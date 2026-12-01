@@ -11,7 +11,7 @@ import yaml
 
 from .. import keys
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
-from .._schema import RelPath, repo_file_paths_overlap
+from .._schema import RelPath, validate_disjoint_paths
 from ..artifact_loaders import ArtifactLoaderError, verify_artifact_loader_bytes
 from ..benchmark import BenchmarkSpec
 from ..config import Config, ConfigTypeRef
@@ -36,7 +36,7 @@ from ..references import (
     storage_file,
 )
 from ..roles import DataRole
-from ..runs import RunPlan, RunResult
+from ..runs import RunPlan
 from ..serialization import load_stage_document, parse_yaml_bytes
 from ..stages import (
     BuildApplication,
@@ -276,26 +276,26 @@ def _stage_input_roles(
 
 
 def verify_run_spec(
-    resolved_run: RunResult,
+    reference: RunPlanRef,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,
 ) -> RunPlan:
-    """Retrieve and verify the RunPlan governing a resolved run."""
+    """Retrieve and verify the RunPlan selected by an immutable reference."""
     file_run = (records or storage.RecordResolver(fetcher)).resolve(
-        resolved_run.spec,
+        reference,
         RunPlan.model_validate,
         "resolved run spec is not a valid RunPlan",
     )
 
     expected_path = f"{run_root(file_run)}/spec.yaml"
-    if resolved_run.spec.stored_at.path != expected_path:
+    if reference.stored_at.path != expected_path:
         raise VerificationError(
             "resolved run spec reference is outside the canonical run path"
         )
     if (
-        isinstance(resolved_run.spec.stored_at, GitFileRef)
-        and resolved_run.spec.stored_at.repository != file_run.source.repository
+        isinstance(reference.stored_at, GitFileRef)
+        and reference.stored_at.repository != file_run.source.repository
     ):
         raise VerificationError(
             "resolved run spec and source snapshot must use one Git repository"
@@ -471,13 +471,10 @@ def verify_run_plan_relationships(
             ),
         )
     }
-    if set(variant.config_digests) != set(configs):
+    if variant.config_digests != configs:
         raise VerificationError(
             "variant config digests must match all computation stages"
         )
-    for stage_id, digest in configs.items():
-        if variant.config_digests[stage_id] != digest:
-            raise VerificationError(f"variant config does not match stage {stage_id!r}")
 
     estimator_stage = stages.get(run.estimator.stage_id)
     if (
@@ -705,13 +702,13 @@ def verify_stage_plan(
 
         if isinstance(spec, ComputationApplication):
             materialized_paths = {
-                spec.implementation.path: "implementation",
+                "implementation": spec.implementation.path,
                 **{
-                    artifact.path: f"artifact {name!r}"
+                    f"artifact {name!r}": artifact.path
                     for name, artifact in spec.outputs.items()
                 },
                 **{
-                    value.path: f"stored input {name!r}"
+                    f"stored input {name!r}": value.path
                     for name, value in spec.inputs.items()
                     if isinstance(value, StoredInputRef)
                 },
@@ -730,17 +727,13 @@ def verify_stage_plan(
                         f"future input {input_name!r} of stage {stage.stage_id!r} "
                         f"selects undeclared artifact {input_ref.name!r}"
                     )
-                for path, label in materialized_paths.items():
-                    if repo_file_paths_overlap(producer_artifact.path, path):
-                        raise VerificationError(
-                            f"future input paths of stage {stage.stage_id!r} collide: "
-                            f"{input_name!r} and {label}"
-                        )
-                materialized_paths[producer_artifact.path] = (
-                    f"future input {input_name!r}"
+                materialized_paths[f"future input {input_name!r}"] = (
+                    producer_artifact.path
                 )
-
-            _verify_stage_data_roles(stage.stage_id, spec, loaded_stages)
+            try:
+                validate_disjoint_paths(materialized_paths)
+            except ValueError as exc:
+                raise VerificationError(f"stage {stage.stage_id!r} {exc}") from exc
 
         loaded_stages[stage.stage_id] = spec
 
@@ -748,25 +741,25 @@ def verify_stage_plan(
 
 
 def verify_run_plan(
-    resolved_run: RunResult,
+    reference: RunPlanRef,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,
 ) -> VerifiedRunPlan:
     """Retrieve and verify every record constituting a frozen run plan."""
     records = records or storage.RecordResolver(fetcher)
-    run = verify_run_spec(resolved_run, fetcher=fetcher, records=records)
+    run = verify_run_spec(reference, fetcher=fetcher, records=records)
     experiment, variant = verify_experiment_and_variant(
         run,
-        plan=resolved_run.spec,
+        plan=reference,
         fetcher=fetcher,
     )
     benchmark = verify_benchmark_spec(
         run,
-        plan=resolved_run.spec,
+        plan=reference,
         fetcher=fetcher,
     )
-    stages = verify_stage_plan(run, resolved_run.spec, fetcher=fetcher, records=records)
+    stages = verify_stage_plan(run, reference, fetcher=fetcher, records=records)
     plan_reader = getattr(fetcher, "read_plan_source", None)
     if plan_reader is not None:
         plan_reader(run.env.lockfile)
@@ -783,7 +776,7 @@ def verify_run_plan(
     verify_config_type_references(run, stages, fetcher=fetcher)
     return VerifiedRunPlan(
         run=run,
-        reference=resolved_run.spec,
+        reference=reference,
         experiment=experiment,
         variant=variant,
         benchmark=benchmark,

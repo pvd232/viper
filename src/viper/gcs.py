@@ -53,9 +53,6 @@ GcsProgressPhase = Literal[
     "upload_start",
     "upload_done",
     "upload_reuse",
-    "copy_start",
-    "copy_done",
-    "copy_reuse",
     "seal_start",
     "seal_done",
     "fetch_start",
@@ -90,10 +87,6 @@ class GcsProgressEvent(ProtocolModel):
         default=None,
         description="Repository-relative artifact path when known.",
     )
-    source_key: str | None = Field(
-        default=None,
-        description="Source GCS object key for server-side copies.",
-    )
     bytes: int | None = Field(default=None, description="Expected object byte count.")
     file_count: int | None = Field(
         default=None,
@@ -117,8 +110,6 @@ def format_gcs_progress_event(event: GcsProgressEvent) -> str:
         details.append(f"bytes={event.bytes}")
     if event.file_count is not None:
         details.append(f"files={event.file_count}")
-    if event.source_key is not None:
-        details.append(f"source={event.source_key}")
     return "viper gcs " + " ".join(details)
 
 
@@ -202,7 +193,6 @@ class GcsProvider(ViperCloudProvider):
         workspace: HumanId | None = None,
         revision: SHA256 | None = None,
         path: RelPath | None = None,
-        source_key: str | None = None,
         bytes: int | None = None,
         file_count: int | None = None,
     ) -> None:
@@ -218,7 +208,6 @@ class GcsProvider(ViperCloudProvider):
                 workspace=workspace,
                 revision=revision,
                 path=path,
-                source_key=source_key,
                 bytes=bytes,
                 file_count=file_count,
             )
@@ -432,152 +421,6 @@ class GcsProvider(ViperCloudProvider):
         emit("manifest_load_done", bytes=len(raw))
         return manifest
 
-    def upload(
-        self,
-        *,
-        owner: HumanId,
-        workspace: HumanId,
-        revision: SHA256,
-        path: RelPath,
-        source: PublicationSource,
-        sha256: SHA256,
-        bytes: int,
-    ) -> None:
-        """Upload one immutable file while leaving its revision unsealed."""
-        key = self._file_key(owner, workspace, revision, path)
-        self._upload_exact(
-            key,
-            source,
-            sha256=sha256,
-            size=bytes,
-            owner=owner,
-            workspace=workspace,
-            revision=revision,
-            path=path,
-        )
-
-    def copy(
-        self,
-        *,
-        source: GcsFileRef,
-        target: GcsFileRef,
-        sha256: SHA256,
-        bytes: int,
-    ) -> None:
-        """Copy a sealed source object through the provider's server-side operation."""
-        source_files = {
-            file.path: file
-            for file in self._load_manifest(
-                source.owner,
-                source.workspace,
-                source.revision,
-            ).files
-        }
-        if source_files.get(source.path) != SnapshotFileRef(
-            path=source.path,
-            sha256=sha256,
-            bytes=bytes,
-        ):
-            raise ViperCloudError("GCS copy source identity changed")
-        source_blob = self.bucket.blob(
-            self._file_key(
-                source.owner,
-                source.workspace,
-                source.revision,
-                source.path,
-            )
-        )
-        source_blob.reload(timeout=self.operation_timeout)
-        if source_blob.generation is None:
-            raise ViperCloudError("GCS copy source has no generation")
-        target_key = self._file_key(
-            target.owner,
-            target.workspace,
-            target.revision,
-            target.path,
-        )
-        emit = partial(
-            self._emit_progress,
-            key=target_key,
-            owner=target.owner,
-            workspace=target.workspace,
-            revision=target.revision,
-            path=target.path,
-            source_key=source_blob.name,
-            bytes=bytes,
-        )
-        emit("copy_start")
-        try:
-            self.bucket.copy_blob(
-                source_blob,
-                self.bucket,
-                new_name=target_key,
-                if_generation_match=0,
-                if_source_generation_match=source_blob.generation,
-                timeout=self.operation_timeout,
-            )
-            emit("copy_done")
-        except PreconditionFailed:
-            if not self._matches(
-                target_key,
-                sha256=sha256,
-                size=bytes,
-            ):
-                raise ViperCloudError(
-                    "GCS copy target already contains different bytes"
-                ) from None
-            emit("copy_reuse")
-
-    def seal(
-        self,
-        *,
-        owner: HumanId,
-        workspace: HumanId,
-        revision: SHA256,
-        files: tuple[SnapshotFileRef, ...],
-    ) -> None:
-        """Publish an immutable manifest after every declared object is present."""
-        manifest = RevisionManifest(
-            owner=owner,
-            workspace=workspace,
-            revision=revision,
-            files=tuple(sorted(files, key=lambda file: file.path)),
-        )
-        manifest_key = self._manifest_key(owner, workspace, revision)
-        emit = partial(
-            self._emit_progress,
-            key=manifest_key,
-            owner=owner,
-            workspace=workspace,
-            revision=revision,
-            file_count=len(manifest.files),
-        )
-        emit("seal_start")
-        for file in manifest.files:
-            blob = self.bucket.blob(
-                self._file_key(owner, workspace, revision, file.path)
-            )
-            blob.reload(timeout=self.operation_timeout)
-            metadata = blob.metadata or {}
-            if metadata.get("sha256") != file.sha256 or metadata.get("bytes") != str(
-                file.bytes
-            ):
-                raise ViperCloudError(
-                    f"GCS file identity is missing or changed: {file.path}"
-                )
-        raw = canonical_json_bytes(manifest)
-        self._upload_exact(
-            manifest_key,
-            raw,
-            sha256=hashlib.sha256(raw).hexdigest(),
-            size=len(raw),
-            owner=owner,
-            workspace=workspace,
-            revision=revision,
-        )
-        self._manifest_cache[(owner, workspace, revision)] = manifest
-        emit("seal_done", bytes=len(raw))
-
     def publish_revision(
         self,
         *,
@@ -586,29 +429,55 @@ class GcsProvider(ViperCloudProvider):
         sources: Mapping[RelPath, PublicationSource],
         files: tuple[SnapshotFileRef, ...],
     ) -> GcsStageResultSnapshotRef:
-        """Upload all revision members and expose them through one manifest."""
-        identities = {file.path: file for file in files}
-        upload_operations: list[Callable[[], None]] = []
-        for path, source in sorted(sources.items()):
-            identity = identities[path]
-            upload_operations.append(
-                lambda path=path, source=source, identity=identity: self.upload(
-                    owner=destination.owner,
-                    workspace=destination.workspace,
-                    revision=revision,
-                    path=path,
-                    source=source,
-                    sha256=identity.sha256,
-                    bytes=identity.bytes,
-                )
-            )
-        self._run_parallel(upload_operations)
-        self.seal(
+        """Upload each immutable member before publishing its complete manifest."""
+        manifest = RevisionManifest(
             owner=destination.owner,
             workspace=destination.workspace,
             revision=revision,
-            files=files,
+            files=tuple(sorted(files, key=lambda file: file.path)),
         )
+        self._run_parallel(
+            [
+                partial(
+                    self._upload_exact,
+                    self._file_key(
+                        destination.owner, destination.workspace, revision, file.path
+                    ),
+                    sources[file.path],
+                    sha256=file.sha256,
+                    size=file.bytes,
+                    owner=destination.owner,
+                    workspace=destination.workspace,
+                    revision=revision,
+                    path=file.path,
+                )
+                for file in manifest.files
+            ]
+        )
+        key = self._manifest_key(destination.owner, destination.workspace, revision)
+        emit = partial(
+            self._emit_progress,
+            key=key,
+            owner=destination.owner,
+            workspace=destination.workspace,
+            revision=revision,
+            file_count=len(manifest.files),
+        )
+        emit("seal_start")
+        raw = canonical_json_bytes(manifest)
+        self._upload_exact(
+            key,
+            raw,
+            sha256=hashlib.sha256(raw).hexdigest(),
+            size=len(raw),
+            owner=destination.owner,
+            workspace=destination.workspace,
+            revision=revision,
+        )
+        self._manifest_cache[(destination.owner, destination.workspace, revision)] = (
+            manifest
+        )
+        emit("seal_done", bytes=len(raw))
         return GcsStageResultSnapshotRef(
             bucket=self.bucket_name,
             prefix=self.prefix,

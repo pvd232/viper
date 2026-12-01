@@ -592,13 +592,13 @@ def _wake_if_idle(operation: Operation) -> None:
 
 
 def read_publication_status(
-    path: Path,
+    operation_path: Path,
     *,
     wait: bool = False,
     timeout_seconds: float | None = None,
 ) -> PublicationStatus:
     """Return publication status; waiting is always an explicit caller choice."""
-    path = path.absolute()
+    path = operation_path.absolute()
     deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
     next_probe = 0.0
     while True:
@@ -617,14 +617,14 @@ def read_publication_status(
 
 
 def read_publication_copies(
-    path: Path,
+    operation_path: Path,
     source: StageResultSnapshotRef | GitSource,
     *,
     wait: bool = False,
     timeout_seconds: float | None = None,
 ) -> tuple[SnapshotCopy, ...]:
     """Observe verified copies of one snapshot, including during an open workflow."""
-    path = path.absolute()
+    path = operation_path.absolute()
     key = document_digest(source)
     deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
     operation = load_operation(path)
@@ -700,9 +700,9 @@ def completed_copies(path: Path, operation: Operation) -> tuple[SnapshotCopy, ..
     return tuple(copies)
 
 
-def retry_publication(path: Path) -> PublicationStatus:
+def retry_publication(operation_path: Path) -> PublicationStatus:
     """Reset only eligible failed work under the operation lock, then wake."""
-    path = path.absolute()
+    path = operation_path.absolute()
     # Validate the durable record before creating its lock.
     load_operation(path)
     with operation_lock(path):

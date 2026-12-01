@@ -35,11 +35,7 @@ from ..evidence import (
     VerifiedSnapshotFile,
 )
 from ..http import (
-    HttpRequestSpec,
-    HttpResult,
     HttpRetrievalError,
-    HttpRetrievalPolicy,
-    ResolvedHttpImplementation,
     ResolvedHttpRetrieval,
     invoke_http,
     resolve_http,
@@ -193,31 +189,6 @@ def materialize_verified_artifact(
             session.hold(reference, store=store.store)
             session.record_path(reference, path, store=store.store)
     return root / target_path
-
-
-def _http_helper(
-    root: Path,
-    implementation: ResolvedHttpImplementation,
-    request: HttpRequestSpec,
-    retrieval_workspace: Path,
-    policy: HttpRetrievalPolicy,
-    destination: Path,
-    input_name: str,
-) -> HttpResult:
-    """Run one download-stage HTTP request through the selected implementation."""
-    try:
-        result = invoke_http(
-            root,
-            implementation,
-            request,
-            policy,
-            retrieval_workspace,
-            destination,
-        )
-    except (HttpRetrievalError, OSError) as exc:
-        raise RunError(f"HTTP input {input_name!r} failed retrieval") from exc
-
-    return result
 
 
 def _bound_members(
@@ -409,15 +380,17 @@ def retrieve_download_inputs(
         retrieval_workspace.mkdir(parents=True, exist_ok=True)
         destination = retrieval_workspace / "body"
         started_at = datetime.now(UTC)
-        result = _http_helper(
-            root=root,
-            implementation=implementation,
-            request=request,
-            retrieval_workspace=retrieval_workspace,
-            policy=stage.policy,
-            destination=destination,
-            input_name=input_name,
-        )
+        try:
+            result = invoke_http(
+                root,
+                implementation,
+                request,
+                stage.policy,
+                retrieval_workspace,
+                destination,
+            )
+        except (HttpRetrievalError, OSError) as exc:
+            raise RunError(f"HTTP input {input_name!r} failed retrieval") from exc
         completed_at = datetime.now(UTC)
         declaration = stage.outputs[input_name]
         if declaration.kind != "file":

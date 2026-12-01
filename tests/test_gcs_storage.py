@@ -153,13 +153,12 @@ class _Blob:
 
 
 class _Bucket:
-    """Hold immutable objects and model one server-side copy."""
+    """Hold immutable objects and record streaming downloads."""
 
     def __init__(self) -> None:
         """Start with no cloud objects."""
         self.objects: dict[str, tuple[bytes, dict[str, str], int]] = {}
         self.next_generation = 0
-        self.copy_calls: list[tuple[str, str]] = []
         self.download_calls: list[str] = []
         self.file_download_calls: list[str] = []
         self.stream_download_calls: list[str] = []
@@ -167,29 +166,6 @@ class _Bucket:
     def blob(self, name: str) -> _Blob:
         """Return a handle for one object name."""
         return _Blob(self, name)
-
-    def copy_blob(
-        self,
-        source: _Blob,
-        destination_bucket: _Bucket,
-        *,
-        new_name: str,
-        if_generation_match: int,
-        if_source_generation_match: int | None,
-        timeout: float,
-    ) -> _Blob:
-        """Copy the selected source generation into one absent destination."""
-        assert destination_bucket is self
-        assert if_generation_match == 0
-        assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
-        if new_name in self.objects:
-            raise PreconditionFailed("object exists")
-        raw, metadata, generation = self.objects[source.name]
-        assert generation == if_source_generation_match
-        self.next_generation += 1
-        self.objects[new_name] = (raw, dict(metadata), self.next_generation)
-        self.copy_calls.append((source.name, new_name))
-        return self.blob(new_name)
 
 
 class _Client:
@@ -303,133 +279,93 @@ def test_publishes_and_restores_durable_snapshot(tmp_path: Path) -> None:
 
 
 def test_streams_file_backed_publication(tmp_path: Path) -> None:
-    """Upload a root-confined path without calling its ``read_bytes`` method."""
+    """Upload a confined path through publication while keeping reads bounded."""
     client, fake = _client(tmp_path)
     source = tmp_path / "large.bin"
     source.write_bytes(b"bounded blocks")
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    destination = ViperCloudDestination(owner="machina", workspace="mantra")
 
     with patch.object(
-        Path,
-        "read_bytes",
-        side_effect=AssertionError("loaded whole file"),
+        Path, "read_bytes", side_effect=AssertionError("loaded whole file")
     ):
-        client.upload(
-            owner="machina",
-            workspace="mantra",
-            revision="b" * 64,
-            path="data/large.bin",
-            source=source,
-            sha256=digest,
-            bytes=source.stat().st_size,
-        )
+        snapshot, _ = client.publish(destination, {"data/large.bin": source})
 
-    key = f"viper/machina/mantra/{'b' * 64}/files/data/large.bin"
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
     assert fake.value.objects[key][0] == b"bounded blocks"
 
 
 def test_idempotent_upload_verifies_existing_payload_by_streaming(
     tmp_path: Path,
 ) -> None:
-    """Accept an existing upload only after streaming its immutable bytes."""
-    client, fake = _client(tmp_path)
+    """Verify reused publication bytes and emit progress for their exact identity."""
+    client, fake, events = _client_with_progress(tmp_path)
+    destination = ViperCloudDestination(owner="machina", workspace="mantra")
     raw = b"bounded blocks"
-    digest = hashlib.sha256(raw).hexdigest()
-    key = f"viper/machina/mantra/{'b' * 64}/files/data/large.bin"
+    path = "data/large.bin"
+    snapshot, files = client.publish(destination, {path: raw})
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    prefix = f"viper/machina/mantra/{snapshot.revision}"
+    key = f"{prefix}/files/{path}"
+    events.clear()
 
-    client.upload(
-        owner="machina",
-        workspace="mantra",
-        revision="b" * 64,
-        path="data/large.bin",
-        source=raw,
-        sha256=digest,
-        bytes=len(raw),
-    )
-    client.upload(
-        owner="machina",
-        workspace="mantra",
-        revision="b" * 64,
-        path="data/large.bin",
-        source=raw,
-        sha256=digest,
-        bytes=len(raw),
+    assert (
+        client.publish_revision(
+            destination=destination,
+            revision=snapshot.revision,
+            sources={path: raw},
+            files=files,
+        )
+        == snapshot
     )
 
     assert key not in fake.value.download_calls
-    assert fake.value.stream_download_calls == [key]
+    assert fake.value.stream_download_calls == [key, f"{prefix}/manifest.json"]
+    assert (
+        GcsProgressEvent(
+            phase="upload_reuse",
+            bucket="mantra-fixture",
+            key=key,
+            owner=destination.owner,
+            workspace=destination.workspace,
+            revision=snapshot.revision,
+            path=path,
+            bytes=len(raw),
+        )
+        in events
+    )
 
 
 def test_rejects_existing_upload_with_spoofed_identity_metadata(
     tmp_path: Path,
 ) -> None:
-    """Reject an upload collision when metadata matches but bytes differ."""
+    """Reject conflicting bytes before sealing the attempted publication."""
     client, fake = _client(tmp_path)
     raw = b"bounded blocks"
-    digest = hashlib.sha256(raw).hexdigest()
-    key = f"viper/machina/mantra/{'b' * 64}/files/data/large.bin"
+    identity = SnapshotFileRef(
+        path="data/large.bin", sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
+    )
+    revision = manifest_revision((identity,))
+    prefix = f"viper/machina/mantra/{revision}"
+    key = f"{prefix}/files/{identity.path}"
     fake.value.next_generation += 1
     fake.value.objects[key] = (
         b"changed blocks",
-        {"sha256": digest, "bytes": str(len(raw))},
+        {"sha256": identity.sha256, "bytes": str(identity.bytes)},
         fake.value.next_generation,
     )
 
     with pytest.raises(ViperCloudError, match="different bytes"):
-        client.upload(
-            owner="machina",
-            workspace="mantra",
-            revision="b" * 64,
-            path="data/large.bin",
-            source=raw,
-            sha256=digest,
-            bytes=len(raw),
+        client.publish_revision(
+            destination=ViperCloudDestination(owner="machina", workspace="mantra"),
+            revision=revision,
+            sources={identity.path: raw},
+            files=(identity,),
         )
 
+    assert f"{prefix}/manifest.json" not in fake.value.objects
     assert key not in fake.value.download_calls
     assert fake.value.stream_download_calls == [key]
-
-
-def test_idempotent_upload_emits_reuse_progress(tmp_path: Path) -> None:
-    """Report metadata-backed upload reuse with the exact object path."""
-    client, fake, events = _client_with_progress(tmp_path)
-    raw = b"bounded blocks"
-    digest = hashlib.sha256(raw).hexdigest()
-    path = "data/large.bin"
-    revision = "b" * 64
-    key = f"viper/machina/mantra/{revision}/files/{path}"
-
-    client.upload(
-        owner="machina",
-        workspace="mantra",
-        revision=revision,
-        path=path,
-        source=raw,
-        sha256=digest,
-        bytes=len(raw),
-    )
-    client.upload(
-        owner="machina",
-        workspace="mantra",
-        revision=revision,
-        path=path,
-        source=raw,
-        sha256=digest,
-        bytes=len(raw),
-    )
-
-    assert key not in fake.value.download_calls
-    assert fake.value.stream_download_calls == [key]
-    assert events[-1] == GcsProgressEvent(
-        phase="upload_reuse",
-        bucket="mantra-fixture",
-        key=key,
-        owner="machina",
-        workspace="mantra",
-        revision=revision,
-        path=path,
-        bytes=len(raw),
-    )
 
 
 def test_streams_sealed_file_restore(tmp_path: Path) -> None:
@@ -585,198 +521,6 @@ def test_rejects_changed_or_missing_cloud_object(tmp_path: Path) -> None:
                 path="missing.bin",
             )
         )
-
-
-def test_server_side_copy_preserves_identity_and_requires_a_sealed_source(
-    tmp_path: Path,
-) -> None:
-    """Copy a sealed file without downloading it and expose it only after sealing."""
-    client, fake, events = _client_with_progress(tmp_path)
-    raw = b"parameters"
-    digest = hashlib.sha256(raw).hexdigest()
-    source = GcsFileRef(
-        bucket="mantra-fixture",
-        prefix="viper",
-        owner="machina",
-        workspace="mantra",
-        revision="a" * 64,
-        path="runs/source/model.bin",
-    )
-    client.upload(
-        owner=source.owner,
-        workspace=source.workspace,
-        revision=source.revision,
-        path=source.path,
-        source=raw,
-        sha256=digest,
-        bytes=len(raw),
-    )
-    with pytest.raises(ViperCloudError, match="not sealed"):
-        client.copy(
-            source=source,
-            target=GcsFileRef(
-                bucket="mantra-fixture",
-                prefix="viper",
-                owner="machina",
-                workspace="mantra",
-                revision="b" * 64,
-                path="runs/target/model.bin",
-            ),
-            sha256=digest,
-            bytes=len(raw),
-        )
-
-    source_file = SnapshotFileRef(
-        path=source.path,
-        sha256=digest,
-        bytes=len(raw),
-    )
-    actual_revision = manifest_revision((source_file,))
-    client.upload(
-        owner=source.owner,
-        workspace=source.workspace,
-        revision=actual_revision,
-        path=source.path,
-        source=raw,
-        sha256=digest,
-        bytes=len(raw),
-    )
-    client.seal(
-        owner=source.owner,
-        workspace=source.workspace,
-        revision=actual_revision,
-        files=(source_file,),
-    )
-    target_path = "runs/target/model.bin"
-    target_file = SnapshotFileRef(path=target_path, sha256=digest, bytes=len(raw))
-    target_revision_value = manifest_revision((target_file,))
-    target_key = f"viper/machina/mantra/{target_revision_value}/files/{target_path}"
-    client.copy(
-        source=source.model_copy(update={"revision": actual_revision}),
-        target=GcsFileRef(
-            bucket="mantra-fixture",
-            prefix="viper",
-            owner="machina",
-            workspace="mantra",
-            revision=target_revision_value,
-            path=target_path,
-        ),
-        sha256=digest,
-        bytes=len(raw),
-    )
-    fake.value.download_calls.clear()
-    fake.value.stream_download_calls.clear()
-    client.copy(
-        source=source.model_copy(update={"revision": actual_revision}),
-        target=GcsFileRef(
-            bucket="mantra-fixture",
-            prefix="viper",
-            owner="machina",
-            workspace="mantra",
-            revision=target_revision_value,
-            path=target_path,
-        ),
-        sha256=digest,
-        bytes=len(raw),
-    )
-    client.seal(
-        owner="machina",
-        workspace="mantra",
-        revision=target_revision_value,
-        files=(target_file,),
-    )
-
-    assert fake.value.copy_calls
-    assert target_key not in fake.value.download_calls
-    assert fake.value.stream_download_calls == [target_key]
-    copy_events = [
-        event
-        for event in events
-        if event.key == target_key and event.phase.startswith("copy")
-    ]
-    assert [event.phase for event in copy_events] == [
-        "copy_start",
-        "copy_done",
-        "copy_start",
-        "copy_reuse",
-    ]
-    assert {event.path for event in copy_events} == {target_path}
-    assert {event.bytes for event in copy_events} == {len(raw)}
-    assert (
-        client.fetch(
-            GcsFileRef(
-                bucket="mantra-fixture",
-                prefix="viper",
-                owner="machina",
-                workspace="mantra",
-                revision=target_revision_value,
-                path=target_path,
-            )
-        )
-        == raw
-    )
-
-
-def test_rejects_existing_copy_target_with_spoofed_identity_metadata(
-    tmp_path: Path,
-) -> None:
-    """Reject a copy collision when target metadata matches but bytes differ."""
-    client, fake = _client(tmp_path)
-    raw = b"parameters"
-    digest = hashlib.sha256(raw).hexdigest()
-    source_path = "runs/source/model.bin"
-    source_file = SnapshotFileRef(path=source_path, sha256=digest, bytes=len(raw))
-    actual_revision = manifest_revision((source_file,))
-    client.upload(
-        owner="machina",
-        workspace="mantra",
-        revision=actual_revision,
-        path=source_path,
-        source=raw,
-        sha256=digest,
-        bytes=len(raw),
-    )
-    client.seal(
-        owner="machina",
-        workspace="mantra",
-        revision=actual_revision,
-        files=(source_file,),
-    )
-    target_path = "runs/target/model.bin"
-    target_file = SnapshotFileRef(path=target_path, sha256=digest, bytes=len(raw))
-    target_revision_value = manifest_revision((target_file,))
-    target_key = f"viper/machina/mantra/{target_revision_value}/files/{target_path}"
-    fake.value.next_generation += 1
-    fake.value.objects[target_key] = (
-        b"changed",
-        {"sha256": digest, "bytes": str(len(raw))},
-        fake.value.next_generation,
-    )
-
-    with pytest.raises(ViperCloudError, match="different bytes"):
-        client.copy(
-            source=GcsFileRef(
-                bucket="mantra-fixture",
-                prefix="viper",
-                owner="machina",
-                workspace="mantra",
-                revision=actual_revision,
-                path=source_path,
-            ),
-            target=GcsFileRef(
-                bucket="mantra-fixture",
-                prefix="viper",
-                owner="machina",
-                workspace="mantra",
-                revision=target_revision_value,
-                path=target_path,
-            ),
-            sha256=digest,
-            bytes=len(raw),
-        )
-
-    assert target_key not in fake.value.download_calls
-    assert fake.value.stream_download_calls == [target_key]
 
 
 def test_missing_gcs_payload_uses_verified_discovery_copy(

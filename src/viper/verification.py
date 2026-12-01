@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from typing import Generic, Literal, Protocol, TypeVar, runtime_checkable
@@ -87,6 +87,7 @@ from .references import (
     FileIdentity,
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
+    RunPlanRef,
     RunResultRef,
     SnapshotFileRef,
     StageResultRef,
@@ -263,7 +264,9 @@ def verify_download_source_closure(
             RunResult.model_validate,
             "download source run receipt is invalid",
         )
-        selected_run = verify_run_spec(run_result, fetcher=fetcher, records=records)
+        selected_run = verify_run_spec(
+            run_result.spec, fetcher=fetcher, records=records
+        )
         if run_result_ref.stored_at.path != f"{run_root(selected_run)}/resolved.yaml":
             raise VerificationError(
                 "download source run receipt is outside its canonical path"
@@ -501,7 +504,7 @@ def verify_download_source_closure(
             relation: Literal["future", "selects"] = "future"
         else:
             pointer = _read_stored_pointer(
-                name, declared, binding, fetcher=fetcher, records=records
+                name, binding, fetcher=fetcher, records=records
             )
             assert binding.pointer is not None
             pointer_node = reference_node("pointer", binding.pointer.sha256)
@@ -910,7 +913,7 @@ def verify_promoted_artifact(
     """Follow a promoted artifact pointer through its completed producer run."""
     session = VerificationSession(policy, RecordResolver(fetcher))
     verified_run = session.verify_run_reference(pointer.run)
-    return verify_artifact_in_run(
+    _, artifact = verify_producer_artifact(
         pointer,
         verified_run=verified_run,
         policy=policy,
@@ -919,6 +922,7 @@ def verify_promoted_artifact(
         fetcher=fetcher,
         session=session,
     )
+    return artifact
 
 
 @runtime_checkable
@@ -1009,6 +1013,10 @@ class VerificationSession:
             cycle_key=reference.sha256,
         )
 
+    def verify_plan(self, reference: RunPlanRef) -> VerifiedRunPlan:
+        """Verify the source-bound plan before or after its execution."""
+        return verify_run_plan(reference, fetcher=self.fetcher, records=self.records)
+
     def verify_run(self, run_result: RunResult) -> VerifiedRunResult:
         """Verify a complete run, including the scientific evidence."""
         return _verify_run_result(run_result, session=self)
@@ -1060,7 +1068,7 @@ def _verify_pointer_producer_structure(
         RunResult.model_validate,
         "artifact pointer run is not a valid RunResult document",
     )
-    plan = verify_run_plan(resolved_run, fetcher=fetcher, records=records)
+    plan = session.verify_plan(resolved_run.spec)
     attempts = verify_run_attempt_references(
         resolved_run,
         plan.run,
@@ -1085,19 +1093,11 @@ def _verify_pointer_producer_structure(
         _verify_producer_inputs(
             stages,
             plan.stages,
-            run=plan.run,
             attempt=attempt,
             session=session,
             verify_payloads=False,
         )
         resolved_stages.update(stages)
-
-    if resolved_run.status == "succeeded":
-        estimator_stage = resolved_stages.get(plan.run.estimator.stage_id)
-        if estimator_stage is None:
-            raise VerificationError("successful run has no estimator-producing stage")
-        if plan.run.estimator.artifact_name not in estimator_stage.artifacts:
-            raise VerificationError("successful run has no selected estimator artifact")
 
     return VerifiedProducerRun(
         result=resolved_run,
@@ -1122,7 +1122,7 @@ def _verify_benchmark_plan_pointers(
             ArtifactPointer.model_validate,
             "benchmark input pointer is not a valid ArtifactPointer document",
         )
-        verify_artifact_in_run(
+        verify_producer_artifact(
             pointer,
             verified_run=session.verify_producer(pointer.run),
             policy=policy,
@@ -1271,29 +1271,6 @@ def select_artifact_in_run(
     return selected
 
 
-def verify_artifact_in_run(
-    pointer: ArtifactPointer,
-    *,
-    verified_run: VerifiedRunResult | VerifiedProducerRun,
-    policy: VerificationPolicy,
-    expected_data_role: DataRole | None,
-    materialization_path: RelPath | None,
-    fetcher: StorageFetcher | None,
-    session: VerificationSession | None = None,
-) -> VerifiedArtifact:
-    """Verify one pointer selection against its already verified producer run."""
-    _, artifact = verify_producer_artifact(
-        pointer,
-        verified_run=verified_run,
-        policy=policy,
-        expected_data_role=expected_data_role,
-        materialization_path=materialization_path,
-        fetcher=fetcher,
-        session=session,
-    )
-    return artifact
-
-
 def verify_producer_artifact(
     pointer: ArtifactPointer,
     *,
@@ -1397,14 +1374,12 @@ def verify_stored_input_selections(
 
 def _read_stored_pointer(
     name: InputName,
-    declared: StoredInputRef,
     binding: ResolvedProducerInputRef,
     *,
     fetcher: StorageFetcher | None,
     records: RecordResolver | None = None,
 ) -> ArtifactPointer:
-    """Read the exact pointer authorized by the frozen application."""
-    verify_input_application(name, declared, binding)
+    """Read the exact pointer already bound to its frozen application."""
     assert binding.pointer is not None
     return (records or RecordResolver(fetcher)).resolve(
         binding.pointer,
@@ -1413,36 +1388,15 @@ def _read_stored_pointer(
     )
 
 
-def _dependencies(
-    stage: ComputationApplication,
-    result: ComputationResult,
-) -> Iterator[
-    tuple[InputName, FutureInputRef | StoredInputRef, ResolvedProducerInputRef]
-]:
-    """Enumerate realized producer edges, excluding captured local inputs."""
-    for name, declared in stage.inputs.items():
-        if isinstance(declared, ExternalInputRef):
-            continue
-        binding = result.inputs.get(name)
-        if not isinstance(binding, ResolvedProducerInputRef):
-            raise VerificationError(
-                f"input {name!r} has no resolved producer reference"
-            )
-        verify_input_application(name, declared, binding)
-        yield name, declared, binding
-
-
 def _verify_producer_inputs(
     resolved_stages: Mapping[StageId, StageResult],
     stage_specs: Mapping[StageId, StageApplication],
     *,
-    run: RunPlan,
     attempt: RunAttempt,
     session: VerificationSession,
     verify_payloads: bool = True,
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
-    """Verify declared producer edges; retrieve payloads only at the full boundary."""
-    positions = {ref.stage_id: i for i, ref in enumerate(run.stages)}
+    """Follow verified stage bindings; retrieve payloads at the full boundary."""
     completed = {ref.stage_id: ref for ref in attempt.resolved_stages}
     verified_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
     fetcher = session.fetcher
@@ -1453,21 +1407,15 @@ def _verify_producer_inputs(
         assert isinstance(stage, ComputationApplication)
         inputs: dict[InputName, VerifiedInput] = {}
         pointers: dict[InputName, ArtifactPointer] = {}
-        for name, declared, binding in _dependencies(stage, result):
+        for name, declared in stage.inputs.items():
+            if isinstance(declared, ExternalInputRef):
+                continue
+            binding = result.inputs[name]
+            assert isinstance(binding, ResolvedProducerInputRef)
             if isinstance(declared, FutureInputRef):
                 producer_id = declared.producer_stage_id
-                if (
-                    producer_id not in positions
-                    or stage_id not in positions
-                    or positions[producer_id] >= positions[stage_id]
-                ):
-                    raise VerificationError(
-                        f"future input {name!r} must name an earlier stage"
-                    )
-                reference = completed.get(producer_id)
-                producer = resolved_stages.get(producer_id)
-                if reference is None or producer is None:
-                    raise VerificationError("future input producer is unavailable")
+                reference = completed[producer_id]
+                producer = resolved_stages[producer_id]
                 output, artifact = bind_producer(
                     reference,
                     stage_specs[producer_id],
@@ -1483,7 +1431,7 @@ def _verify_producer_inputs(
                 path = output.path
             else:
                 pointer = _read_stored_pointer(
-                    name, declared, binding, fetcher=fetcher, records=session.records
+                    name, binding, fetcher=fetcher, records=session.records
                 )
                 pointers[name] = pointer
                 source = session.verify_producer(pointer.run)
@@ -1780,29 +1728,14 @@ def verify_benchmark_evidence(
         (receipt.artifact.stage_id, receipt.artifact.artifact_name): receipt
         for receipt in result.artifacts
     }
-    if set(received_artifacts) != set(expected_artifacts):
+    if received_artifacts != expected_artifacts:
         raise VerificationError(
-            "benchmark.artifacts: result must compare model and predictions"
+            "benchmark.artifacts: artifact comparison receipt differs"
         )
-    for artifact_key, expected in expected_artifacts.items():
-        if received_artifacts[artifact_key] != expected:
-            raise VerificationError(
-                "benchmark.artifacts: artifact comparison receipt differs"
-            )
 
     received_metrics = {receipt.metric_id: receipt for receipt in result.metrics}
-    if set(received_metrics) != set(benchmark.metric_ids):
-        raise VerificationError(
-            "benchmark.metrics: result metric IDs differ from the benchmark"
-        )
-    for expected in expected_metrics:
-        received = received_metrics[expected.metric_id]
-        if received.criterion != expected.criterion:
-            raise VerificationError(
-                "benchmark.metrics: metric criterion result differs"
-            )
-        if received != expected:
-            raise VerificationError("benchmark.metrics: metric result differs")
+    if received_metrics != {receipt.metric_id: receipt for receipt in expected_metrics}:
+        raise VerificationError("benchmark.metrics: metric result differs")
     expected_status = benchmark_status(benchmark, result.artifacts, expected_metrics)
     if result.status != expected_status:
         raise VerificationError(
@@ -1856,7 +1789,6 @@ def _verify_attempt_evidence(
     producer_inputs = _verify_producer_inputs(
         verified_stages,
         plan.stages,
-        run=plan.run,
         attempt=attempt,
         session=session,
     )
@@ -1913,7 +1845,6 @@ def _verify_attempt_evidence(
     attempt_measurements = verify_attempt_files(
         attempt,
         plan.run,
-        plan.experiment,
         plan.stages,
         resolved_stages=verified_stages,
         fetcher=fetcher,
@@ -1945,7 +1876,7 @@ def _verify_run_result(
 ) -> VerifiedRunResult:
     """Verify one run while retaining the reuse chain already visited."""
     fetcher, records = session.fetcher, session.records
-    plan = verify_run_plan(run_result, fetcher=fetcher, records=records)
+    plan = session.verify_plan(run_result.spec)
     _verify_benchmark_plan_pointers(plan, session)
     attempts = verify_run_attempt_references(
         run_result,
@@ -1976,13 +1907,6 @@ def _verify_run_result(
         if attempt.attempt_id == run_result.successful_attempt_id:
             successful_stages = verified_stages
             successful_inputs = current_inputs
-
-    if run_result.status == "succeeded":
-        estimator_stage = successful_stages.get(plan.run.estimator.stage_id)
-        if estimator_stage is None:
-            raise VerificationError("successful run has no estimator-producing stage")
-        if plan.run.estimator.artifact_name not in estimator_stage.artifacts:
-            raise VerificationError("successful run has no selected estimator artifact")
 
     attempt_reuse = _verify_reused_stages(
         plan=plan,

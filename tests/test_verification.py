@@ -1074,7 +1074,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         record = RunResult.model_construct(spec=run_reference)
 
         self.assertEqual(
-            verify_run_spec(record, fetcher=lambda _: raw),
+            verify_run_spec(record.spec, fetcher=lambda _: raw),
             run,
         )
 
@@ -1090,7 +1090,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             }
         )
         with self.assertRaisesRegex(VerificationError, "not a valid RunPlan"):
-            verify_run_spec(duplicate_record, fetcher=lambda _: duplicate_raw)
+            verify_run_spec(duplicate_record.spec, fetcher=lambda _: duplicate_raw)
 
     def test_resolved_run_spec_uses_the_source_repository(self) -> None:
         """Verify that resolved run spec uses the source repository."""
@@ -1109,7 +1109,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(VerificationError, "one Git repository"):
-            verify_run_spec(record, fetcher=lambda _: raw)
+            verify_run_spec(record.spec, fetcher=lambda _: raw)
 
     def test_stage_plan_loads_named_future_artifact(self) -> None:
         """Verify that stage plan loads named future artifact."""
@@ -1188,7 +1188,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
         )
 
-        with self.assertRaisesRegex(VerificationError, "future input paths"):
+        with self.assertRaisesRegex(VerificationError, "paths collide"):
             verify_stage_plan(
                 run,
                 run_reference,
@@ -1416,13 +1416,6 @@ class RunAndStageVerificationTests(unittest.TestCase):
             ),
             failure=None,
         )
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(metric_spec("training_loss", "training"),),
-        )
         documents = {
             f"{RUN_ROOT}/attempts/1/measurements/"
             "train.training_loss.jsonl": measurement_raw,
@@ -1432,7 +1425,6 @@ class RunAndStageVerificationTests(unittest.TestCase):
         measurements = verify_attempt_files(
             attempt,
             run,
-            experiment,
             {"train": spec},
             resolved_stages={},
             fetcher=lambda location: documents[location.path],
@@ -1458,7 +1450,6 @@ class RunAndStageVerificationTests(unittest.TestCase):
             verify_attempt_files(
                 split_snapshot,
                 run,
-                experiment,
                 {"train": spec},
                 resolved_stages={},
                 fetcher=lambda location: documents[location.path],
@@ -1498,18 +1489,10 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 occurred_at=datetime(2026, 8, 21, 12, 30, tzinfo=UTC),
             ),
         )
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(metric_spec("training_loss", "training"),),
-        )
 
         measurements = verify_attempt_files(
             attempt,
             run,
-            experiment,
             {"train": spec},
             resolved_stages={},
             fetcher=lambda _: log_raw,
@@ -1867,11 +1850,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 mismatched_variant = variant.model_copy(
                     update={"config_digests": changed}
                 )
-                message = (
-                    "config does not match"
-                    if set(changed) == {"train"}
-                    else "config digests must match"
-                )
+                message = "config digests must match"
                 with self.assertRaisesRegex(VerificationError, message):
                     verify_run_plan_relationships(
                         run, experiment, mismatched_variant, None, {"train": train}
@@ -2406,7 +2385,6 @@ class FutureInputVerificationTests(unittest.TestCase):
         failed_verified = _verify_producer_inputs(
             {"build": resolved_build, "train": resolved_train},
             {"build": build, "train": train},
-            run=run,
             attempt=failed_attempt,
             session=VerificationSession(
                 POLICY,
@@ -2534,6 +2512,7 @@ def test_pointer_producer_structure_skips_unselected_payloads(
         )
     )
     resolved_run = SimpleNamespace(
+        spec=object(),
         status="succeeded",
         successful_attempt_id=1,
     )

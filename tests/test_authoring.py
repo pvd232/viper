@@ -461,13 +461,13 @@ def test_authoring_exact_install_resists_competing_writer(
 
     monkeypatch.setattr(os, "link", competing_link)
     if competing == b"same":
-        authoring._write_exact_file(target, b"same")
+        authoring.write_synchronized(target, b"same")
     else:
         with pytest.raises(FileExistsError, match="refusing to replace"):
-            authoring._write_exact_file(target, b"same")
+            authoring.write_synchronized(target, b"same")
     assert target.read_bytes() == competing
     assert tuple(tmp_path.iterdir()) == (target,)
-    authoring._write_exact_file(target, competing)
+    authoring.write_synchronized(target, competing)
     assert target.read_bytes() == competing
 
 

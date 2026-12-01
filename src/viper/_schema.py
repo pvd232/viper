@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from itertools import combinations
 from pathlib import Path
 from typing import Annotated
 
@@ -43,6 +45,15 @@ def validate_absolute_path(value: Path) -> Path:
 def repo_file_paths_overlap(left: str, right: str) -> bool:
     """Return whether either file path equals or sits below the other."""
     return left == right or left.startswith(f"{right}/") or right.startswith(f"{left}/")
+
+
+def validate_disjoint_paths(paths: Mapping[str, str]) -> None:
+    """Require separately named materializations to occupy disjoint paths."""
+    for (left_name, left), (right_name, right) in combinations(paths.items(), 2):
+        if repo_file_paths_overlap(left, right):
+            raise ValueError(
+                f"paths collide: {left_name} ({left}) and {right_name} ({right})"
+            )
 
 
 RelPath = Annotated[str, AfterValidator(validate_repo_rel_path)]

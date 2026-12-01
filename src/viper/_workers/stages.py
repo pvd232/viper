@@ -288,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         lazy = worker_context.producer_inputs
         if (
             len(identities) != len(worker_context.input_identities)
+            or set(identities) != set(binding.inputs)
             or set(identities) != set(input_paths) | set(lazy)
             or set(input_paths) & set(lazy)
         ):

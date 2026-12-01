@@ -156,6 +156,54 @@ candidate. Release packaging and live-CUDA gates were not run in this test-only
 change. The [validation receipt](../../evidence/test-pruning-20261201.json)
 records counts, source/test digest and individual shard-result hashes.
 
+## Current production reduction — 2026-12-01
+
+Baseline `7c22ca5` contains 38,161 production Python lines. This pass reduces
+that to 37,145: **1,016 net lines removed (2.66%)**. The diff removes 1,507
+lines and adds 491. Test Python separately falls from 38,759 to 38,324
+(**435 net lines removed**). Counts include blank lines, comments, additions
+and moved code. Documentation and historical mirrors are separate.
+
+| Implementation ownership | Net production lines removed |
+| --- | ---: |
+| Shared immutable-plan preflight | 350 |
+| Runtime, path and scientific verification | 245 |
+| GCS publication and storage observers | 159 |
+| Execution coordination and publication journal | 176 |
+| API serialization and authoring adapters | 86 |
+| Total | 1,016 |
+
+Preflight shares the existing plan verifier. Runtime and metric consistency
+checks have shared owners; downstream verification consumes already established
+plan/attempt relationships. Direct attempt execution replaces the forwarding
+module. Stage workers own launch-time byte and input-binding checks. The
+publication journal has one inventory-based resumable path and shares file
+locking. GCS complete publication owns upload and manifest assembly; the
+orphaned low-level copy/upload/seal routes are retired. The older JEP callers
+of cloud verification, immutable-file discovery and publication observers remain.
+
+Scientific journaling, knowledge capture/search, independent benchmark
+confirmation, provenance, recovery, portable export and verified artifact access
+remain. Independent reviews traced removed checks to their retained upstream
+owners, including full versus structural proof and exact producer occurrence.
+The [unreleased notes](../../docs/releases/unreleased.md) record diagnostic,
+JSON-format, path-resolution and private progress-file changes.
+
+Columbia validation covers all 1,196 current CPU-eligible cases with fresh
+results: **1,192 passed and four CUDA-dependent cases skipped**. Eight native
+shards ran with four concurrent workers in 1,483.253 seconds, averaging 3.66
+CPU cores. Ruff, formatting, Pyrefly and exact shard coverage passed.
+
+The initial run recorded 1,189 passes, four skips and three failures caused by
+two retired diagnostic expectations. All three observers passed after those
+expectations were updated; the configuration observer retains all four of its
+tampering subtests. Every production byte matches the full run. A retired GCS
+observer binding and two current contract references were also refreshed.
+The [validation receipt](../../evidence/production-pruning-20261201.json) retains
+the original outcomes, focused replacements, candidate hashes and result hashes.
+Release packaging, live CUDA and live remote-provider gates remain outside this
+maintenance pass.
+
 ## Deferred — knowledge adoption (2026-12-01)
 
 Secondary priority; not a prerequisite for the current reduction of duplicate

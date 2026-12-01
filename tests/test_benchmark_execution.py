@@ -303,9 +303,7 @@ def test_benchmark_reuses_verified_execution(
             journal_path=tmp_path / "journal.jsonl",
         )
     )
-    monkeypatch.setitem(
-        benchmark.__globals__, "execute_benchmark_confirmation", confirm
-    )
+    monkeypatch.setitem(benchmark.__globals__, "execute_attempt", confirm)
     result = benchmark(tmp_path, candidate_path)
     assert result.status == "passed"
     assert result.record.run == fixture.run
@@ -426,7 +424,7 @@ def test_benchmark_rejects_changed_metric_criterion() -> None:
     changed = metric.model_copy(
         update={"criterion": metric.criterion.model_copy(update={"passed": False})}
     )
-    with pytest.raises(VerificationError, match="metric criterion result differs"):
+    with pytest.raises(VerificationError, match="metric result differs"):
         verification.verify_benchmark_result(
             result.model_copy(update={"metrics": (changed,)}),
             policy=POLICY,

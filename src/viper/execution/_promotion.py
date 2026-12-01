@@ -55,7 +55,7 @@ from ..storage import (
     snapshot_file,
 )
 from ..verification import VerificationSession
-from ._promotion_journal import PublicationJournal, publish_captured_snapshot
+from ._promotion_journal import PublicationJournal
 from .errors import RunPromotionError
 
 
@@ -298,7 +298,7 @@ def _copy_snapshot(
     if verify_only and (saved is None or saved.published is None):
         raise RunPromotionError("publication is incomplete")
     if saved is not None and saved.published is not None:
-        return publish_captured_snapshot(journal, inventory, {})
+        return journal.publish(inventory, {})
     staging_root = (
         space.root / "staging" if space is not None else journal.path.parent / "staging"
     )
@@ -319,7 +319,7 @@ def _copy_snapshot(
             confined[path] = staged
             if space is not None:
                 space.check()
-        return publish_captured_snapshot(journal, inventory, confined)
+        return journal.publish(inventory, confined)
 
 
 def _register_verified_copy(store: ArtifactStore, copy: SnapshotCopy) -> None:

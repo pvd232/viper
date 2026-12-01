@@ -17,7 +17,7 @@ from .execution._materialization import (
 from .ids import StageId
 from .references import ResolvedBenchmarkResultRef, ResolvedFileRef, RunResultRef
 from .serialization import document_digest
-from .verification import verify_artifact_in_run
+from .verification import verify_producer_artifact
 
 
 def artifact(
@@ -101,7 +101,7 @@ def artifact_path(
         root, reference, selection, benchmark_result, trusted_source_repositories
     )
     store = fetcher.store
-    verified = verify_artifact_in_run(
+    _, verified = verify_producer_artifact(
         pointer,
         verified_run=producer,
         policy=policy,
