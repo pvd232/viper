@@ -2,7 +2,6 @@
 
 import json
 import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -51,7 +50,7 @@ from viper.api import (
 )
 from viper.artifact_values import StageArtifactRef
 from viper.benchmark import RunArtifactDraft
-from viper.catalog import Catalog, CatalogRefreshResult, _reference_key
+from viper.catalog import Catalog, CatalogRefreshResult
 from viper.cli import _compare_runs_summary, main
 from viper.evidence import VerificationError
 from viper.execution._stage import StageExecutionError
@@ -80,15 +79,10 @@ from viper.knowledge import (
 from viper.mcp import (
     build_server,
     call_tool,
-    prompt_registry,
-    read_resource,
-    resource_registry,
-    resource_templates,
     tool_registry,
 )
 from viper.references import (
     LocalFileRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     RunPlanRef,
     RunResultRef,
@@ -241,48 +235,9 @@ def test_compare_runs_summary_filters_noise_and_preserves_artifact_changes() -> 
     assert [stage["stage_id"] for stage in summary["stages"]] == ["build", "train"]
 
 
-@pytest.mark.parametrize("kind", ("run", "benchmark"))
-def test_mcp_resources_are_stateless_inside_startup_root(
-    tmp_path: Path, kind: str
-) -> None:
-    """Resolve typed catalog references and exclude unproduced source kinds."""
-    index = Catalog(tmp_path)
-    index.refresh()
-    model = RunResultRef if kind == "run" else ResolvedBenchmarkResultRef
-    reference = model(
-        sha256="b" * 64,
-        bytes=1,
-        stored_at=LocalFileRef(
-            workspace=tmp_path, commit="a" * 64, path="runs/final.yaml"
-        ),
-    )
-    key = _reference_key(reference)
-    with closing(sqlite3.connect(index.path)) as connection, connection:
-        connection.execute(
-            "INSERT INTO sources VALUES (?, ?, 1, NULL)",
-            (key, reference.model_dump_json()),
-        )
-        if kind == "run":
-            connection.execute("INSERT INTO runs VALUES (?, ?, ?)", (key, "{}", "{}"))
-        else:
-            connection.execute("INSERT INTO benchmarks VALUES (?, ?)", (key, "{}"))
-        connection.execute(
-            "INSERT INTO sources VALUES (?, ?, 1, NULL)", ("0" * 64, "{}")
-        )
-    first = resource_registry(tmp_path)
-    assert first == resource_registry(tmp_path)
-    assert {str(resource.uri) for resource in first} == {
-        "viper://catalog/head",
-        "viper://guide",
-        f"viper://{kind}/{key}",
-    }
-    loaded = read_resource(tmp_path, f"viper://{kind}/{key}")
-    assert isinstance(loaded.contents[0], types.TextResourceContents)
-    assert model.model_validate_json(loaded.contents[0].text) == reference
-    with pytest.raises(ValueError, match="unknown VIPER resource"):
-        read_resource(tmp_path, f"viper://evidence/{'0' * 64}")
-    assert resource_templates() == resource_templates()
-    assert prompt_registry() == prompt_registry()
+def test_mcp_request_stays_inside_startup_root(tmp_path: Path) -> None:
+    """Keep typed tools confined to the startup workspace."""
+    Catalog(tmp_path).refresh()
     rejected = call_tool(tmp_path, "read", "status", {"path": "../outside"})
     assert rejected.is_error
     assert rejected.structured_content["code"] == "invalid_request"
@@ -1103,13 +1058,13 @@ def test_run_api_uses_verified_execution_identity(
         (StageExecutionError("private"), "execution_failed", "failed"),
         (VerificationError("private"), "verification_failed", "verification failed"),
         (FileNotFoundError("private"), "not_found", "document path does not exist"),
-        (OSError("private"), "io_failed", "document could not be read"),
-        (PermissionError("private"), "io_failed", "document could not be read"),
-        (TimeoutError("private"), "io_failed", "document could not be read"),
+        (OSError("private"), "io_failed", "input/output operation failed"),
+        (PermissionError("private"), "io_failed", "input/output operation failed"),
+        (TimeoutError("private"), "io_failed", "input/output operation failed"),
         (
             ValueError("private"),
             "invalid_document",
-            "document failed schema validation",
+            "document failed validation",
         ),
     ),
 )
@@ -1132,13 +1087,13 @@ def test_run_api_preserves_failure_envelopes(
     monkeypatch.setattr(api, "execute_run", execute)
     payload = {"root": tmp_path, "run_spec": path}
     request = REQUEST_REGISTRY[operation].model_validate(payload)
-    is_document = suffix.startswith("document")
+    translated = code not in {"execution_failed", "cancelled"}
     expected = ViperFailure(
         operation=operation,
         origin="application",
         code=code,
-        message=suffix if is_document else f"{operation} {suffix}",
-        details={"path": path.as_posix()} if is_document else {},
+        message=suffix if translated else f"{operation} {suffix}",
+        details={"path": path.as_posix()} if translated else {},
     )
     with pytest.raises(ViperError) as raised:
         HANDLER_REGISTRY[operation](request)
@@ -1442,7 +1397,7 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "resolve_root",
             RootError("invalid"),
             "invalid_document",
-            "workspace root is invalid",
+            "document failed validation",
             {"root": "."},
         ),
         (
@@ -1458,8 +1413,8 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "execute_benchmark_run",
             BenchmarkExecutionError("private"),
             "verification_failed",
-            "benchmark execution failed",
-            {},
+            "verification failed",
+            {"path": "missing.yaml"},
         ),
         (
             "execute_benchmark",
@@ -1474,15 +1429,15 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "execute_benchmark_run",
             VerificationError("private"),
             "verification_failed",
-            "benchmark verification failed",
-            {},
+            "verification failed",
+            {"path": "missing.yaml"},
         ),
         (
             "plan_diff",
             "compare_frozen_plans",
             ValueError("private"),
             "invalid_document",
-            "frozen plans could not be compared",
+            "document failed validation",
             {"left_run_spec": "left.yaml", "right_run_spec": "right.yaml"},
         ),
         (
@@ -1490,31 +1445,31 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "execute_run_export",
             RunExportError("private"),
             "verification_failed",
-            "run export failed",
-            {},
+            "verification failed",
+            {"path": "missing.yaml"},
         ),
         (
             "verify_run",
             "_load_model",
             VerificationError("private"),
             "verification_failed",
-            "run verification failed",
-            {},
+            "verification failed",
+            {"path": "missing.yaml"},
         ),
         (
             "lineage",
             "_load_model",
             VerificationError("private"),
             "verification_failed",
-            "run verification failed before lineage construction",
-            {},
+            "verification failed",
+            {"path": "missing.yaml"},
         ),
         (
             "compare_runs",
             "_load_model",
             VerificationError("private"),
             "verification_failed",
-            "run verification failed before comparison",
+            "verification failed",
             {"left_path": "left.yaml", "right_path": "right.yaml"},
         ),
         (
@@ -1522,7 +1477,7 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "_load_model",
             ValueError("private"),
             "invalid_document",
-            "terminal runs could not be loaded",
+            "document failed validation",
             {"left_path": "left.yaml", "right_path": "right.yaml"},
         ),
         (
@@ -1530,23 +1485,23 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "_load_model",
             VerificationError("private"),
             "verification_failed",
-            "benchmark verification failed",
-            {},
+            "verification failed",
+            {"path": "missing.yaml"},
         ),
         (
             "verify_pointer",
             "_load_model",
             VerificationError("private"),
             "verification_failed",
-            "artifact verification failed",
-            {},
+            "verification failed",
+            {"path": "missing.yaml"},
         ),
         (
             "init_workspace",
             "create_workspace",
             InitConflict("private"),
             "write_conflict",
-            "private",
+            "destination contains conflicting state",
             {"path": "."},
         ),
         (
@@ -1554,15 +1509,15 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "restore_run_artifacts",
             RestoreError("private"),
             "verification_failed",
-            "artifact restore failed",
-            {},
+            "verification failed",
+            {"path": "missing.yaml"},
         ),
         (
             "catalog_refresh",
             "_catalog_run_source",
             VerificationError("private"),
             "verification_failed",
-            "catalog source verification failed",
+            "verification failed",
             {},
         ),
         (
@@ -1570,8 +1525,56 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "_catalog_run_source",
             sqlite3.Error("private"),
             "invalid_document",
-            "catalog refresh failed",
+            "document failed validation",
             {},
+        ),
+        (
+            "export_run",
+            "execute_run_export",
+            FileNotFoundError("private"),
+            "not_found",
+            "document path does not exist",
+            {"path": "missing.yaml"},
+        ),
+        (
+            "export_run",
+            "execute_run_export",
+            OSError("private"),
+            "io_failed",
+            "input/output operation failed",
+            {"path": "missing.yaml"},
+        ),
+        (
+            "catalog_refresh",
+            "_catalog_run_source",
+            OSError("private"),
+            "io_failed",
+            "input/output operation failed",
+            {},
+        ),
+        (
+            "publication_status",
+            "observe_publication",
+            api.PublicationError("private"),
+            "publication_failed",
+            "publication failed",
+            {"operation_path": "operation.json"},
+        ),
+        (
+            "publication_status",
+            "observe_publication",
+            OSError("private"),
+            "io_failed",
+            "input/output operation failed",
+            {"operation_path": "operation.json"},
+        ),
+        (
+            "retry_publication",
+            "recover_publication",
+            api.PublicationRetryError("private"),
+            "invalid_request",
+            "request cannot be applied",
+            {"operation_path": "operation.json"},
         ),
     ),
 )
@@ -1584,7 +1587,7 @@ def test_application_error_mapping_preserves_each_handler(
     message: str,
     details: dict[str, Any],
 ) -> None:
-    """Retain each handler's existing application failure and exception chaining."""
+    """Classify expected failures consistently, retaining paths and exception causes."""
     fields: dict[str, Any] = {
         "root": ".",
         "repository_root": ".",
@@ -1601,6 +1604,7 @@ def test_application_error_mapping_preserves_each_handler(
         "left_path": "left.yaml",
         "right_path": "right.yaml",
         "package": "workspace",
+        "operation_path": "operation.json",
         "run_reference": {"kind": "local_path", "path": "missing.yaml"},
         "run_paths": ["missing.yaml"],
         "trusted_source_repositories": ["https://example.test/workspace"],
@@ -1617,6 +1621,7 @@ def test_application_error_mapping_preserves_each_handler(
 
     monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(api, "_local_fetcher", lambda *args: None)
+    monkeypatch.setattr(api, "_publication_path", lambda *args: Path("operation.json"))
     monkeypatch.setattr(api, target, fail)
     with pytest.raises(ViperError) as raised:
         HANDLER_REGISTRY[operation](request)
@@ -1681,4 +1686,26 @@ def test_catalog_backend_failures_remain_distinct(
     assert isinstance(result, ViperFailure)
     assert result.code == code
     assert result.origin == origin
+    assert "private" not in result_json_bytes(result).decode()
+
+
+def test_unknown_operation_failure_retains_cause_for_python_callers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep unexpected failures visible locally and redact them at dispatch."""
+    error = RuntimeError("private implementation failure")
+
+    def fail(path: Path) -> Any:
+        """Simulate an unexpected loader defect."""
+        raise error
+
+    monkeypatch.setattr(api, "load_stage_spec", fail)
+    request = ValidateStageRequest(path="stage.yaml")
+    with pytest.raises(RuntimeError) as raised:
+        validate_stage(request)
+    assert raised.value is error
+    result = dispatch("validate_stage", request.model_dump())
+    assert isinstance(result, ViperFailure)
+    assert result.origin == "internal"
+    assert result.code == "internal_error"
     assert "private" not in result_json_bytes(result).decode()

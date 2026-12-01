@@ -107,7 +107,6 @@ from .repository import (
     InitConflict,
     InitError,
     PathError,
-    RootError,
     resolve_path,
     resolve_root,
     workspace_package_name,
@@ -935,27 +934,64 @@ def _application_error(
     )
 
 
-def _document_error(
-    operation: OperationName,
-    path: Path,
-    exc: Exception,
-) -> ViperError:
-    """Translate a local document failure into the stable API model."""
-    if isinstance(exc, FileNotFoundError):
-        code: ErrorCode = "not_found"
-        message = "document path does not exist"
-    elif isinstance(exc, OSError):
-        code = "io_failed"
-        message = "document could not be read"
-    else:
-        code = "invalid_document"
-        message = "document failed schema validation"
-    return _application_error(
-        operation=operation,
-        code=code,
-        message=message,
-        details={"path": path.as_posix()},
-    )
+_ERROR_CATEGORIES: tuple[tuple[tuple[type[Exception], ...], ErrorCode, str], ...] = (
+    (
+        (StageSelectionError, PublicationRetryError),
+        "invalid_request",
+        "request cannot be applied",
+    ),
+    (
+        (FileExistsError, InitConflict),
+        "write_conflict",
+        "destination contains conflicting state",
+    ),
+    (
+        (
+            VerificationError,
+            RunError,
+            RunExportError,
+            RestoreError,
+            BenchmarkExecutionError,
+        ),
+        "verification_failed",
+        "verification failed",
+    ),
+    ((PublicationError,), "publication_failed", "publication failed"),
+    ((FileNotFoundError,), "not_found", "document path does not exist"),
+    ((OSError, InitError), "io_failed", "input/output operation failed"),
+    (
+        (
+            ValueError,
+            yaml.YAMLError,
+            sqlite3.Error,
+            InspectionError,
+            WorkspaceError,
+            LocalStoreError,
+        ),
+        "invalid_document",
+        "document failed validation",
+    ),
+)
+
+
+@contextmanager
+def _errors(operation: OperationName, **details: Any) -> Iterator[None]:
+    """Translate expected boundary failures once, without exposing exception text."""
+    try:
+        yield
+    except Exception as error:
+        for exceptions, code, message in _ERROR_CATEGORIES:
+            if isinstance(error, exceptions):
+                raise _application_error(
+                    operation,
+                    code,
+                    message,
+                    details={
+                        key: value.as_posix() if isinstance(value, Path) else value
+                        for key, value in details.items()
+                    },
+                ) from error
+        raise
 
 
 def requires_git_root(operation: OperationName) -> bool:
@@ -966,18 +1002,9 @@ def requires_git_root(operation: OperationName) -> bool:
 
 
 def _root(root: Path, operation: OperationName) -> Path:
-    """Resolve one operation root or raise its stable API failure."""
-    try:
+    """Resolve one operation root or raise its typed API failure."""
+    with _errors(operation, root=root):
         return resolve_root(root, require_git=requires_git_root(operation))
-    except RootError as error:
-        raise _application_error(
-            operation=operation,
-            code="invalid_document",
-            message="workspace root is invalid",
-            details={
-                "root": root.as_posix(),
-            },
-        ) from error
 
 
 def _local_fetcher(
@@ -998,10 +1025,8 @@ def _local_fetcher(
 
 def validate_stage(request: ValidateStageRequest) -> ValidateStageSuccess:
     """Validate one authored stage document."""
-    try:
+    with _errors("validate_stage", path=request.path):
         stage = load_stage_spec(request.path)
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise _document_error("validate_stage", request.path, exc) from exc
     return ValidateStageSuccess(path=request.path, stage_kind=stage.kind)
 
 
@@ -1009,19 +1034,15 @@ def validate_resolved_stage(
     request: ValidateResolvedStageRequest,
 ) -> ValidateResolvedStageSuccess:
     """Validate a stage result record at the schema boundary."""
-    try:
+    with _errors("validate_resolved_stage", path=request.path):
         stage = load_resolved_stage(request.path)
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise _document_error("validate_resolved_stage", request.path, exc) from exc
     return ValidateResolvedStageSuccess(path=request.path, stage_kind=stage.kind)
 
 
 def validate_run_spec(request: ValidateRunSpecRequest) -> ValidateRunSpecSuccess:
     """Validate one RunPlan document and return its ordered stage identities."""
-    try:
+    with _errors("validate_run_spec", path=request.path):
         run = _load_model(request.path, RunPlan)
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise _document_error("validate_run_spec", request.path, exc) from exc
     assert isinstance(run, RunPlan)
     return ValidateRunSpecSuccess(
         path=request.path,
@@ -1063,7 +1084,7 @@ def freeze_stage_plan(request: FreezeStagePlanRequest) -> FreezeStagePlanSuccess
         else request.stage_spec.absolute()
     )
     root = _root(request.root or path, operation)
-    try:
+    with _errors(operation, path=path):
         with workflow(root):
             inputs = tuple(
                 author_input(
@@ -1085,22 +1106,6 @@ def freeze_stage_plan(request: FreezeStagePlanRequest) -> FreezeStagePlanSuccess
                 output=request.output,
                 trusted_source_repositories=request.trusted_source_repositories,
             )
-    except StageSelectionError as exc:
-        raise _application_error(operation, "invalid_request", str(exc)) from exc
-    except (VerificationError, WorkspaceError, RestoreError, LocalStoreError) as exc:
-        raise _application_error(
-            operation, "verification_failed", "stage authoring verification failed"
-        ) from exc
-    except FileExistsError as exc:
-        raise _application_error(
-            operation, "write_conflict", "frozen plan already contains different bytes"
-        ) from exc
-    except PublicationError as exc:
-        raise _application_error(
-            operation, "publication_failed", "stage plan publication failed"
-        ) from exc
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise _document_error(operation, path, exc) from exc
     return FreezeStagePlanSuccess(
         run_id=frozen.run.run_id,
         stage_spec=frozen.stage_path,
@@ -1215,47 +1220,39 @@ def _execution_errors(
         if operation == "execute_stage"
         else operation
     )
-    try:
-        yield
-    except RunAdmissionError as exc:
-        raise _admission_failure(operation, exc, path) from exc
-    except RunError as exc:
-        raise _run_failure(
-            operation,
-            exc,
-            f"{label} failed",
-            None
-            if benchmark
-            else (
-                exc.result.path.with_name("spec.yaml")
-                if operation == "execute_stage" and exc.result is not None
-                else path
-            ),
-        ) from exc
-    except StageSelectionError as exc:
-        raise _application_error(operation, "invalid_request", str(exc)) from exc
-    except WorkspaceError as exc:
-        if operation == "execute_stage":
-            raise _application_error(
+    with _errors(operation, path=path):
+        try:
+            yield
+        except RunAdmissionError as exc:
+            raise _admission_failure(operation, exc, path) from exc
+        except RunError as exc:
+            raise _run_failure(
                 operation,
-                "verification_failed",
-                "frozen stage plan verification failed",
+                exc,
+                f"{label} failed",
+                None
+                if benchmark
+                else (
+                    exc.result.path.with_name("spec.yaml")
+                    if operation == "execute_stage" and exc.result is not None
+                    else path
+                ),
             ) from exc
-        message = "run workspace is active; inspect status"
-        if not benchmark:
-            message += " before another execution"
-        raise _application_error(operation, "write_conflict", message) from exc
-    except StageExecutionError as exc:
-        raise _application_error(
-            operation, "execution_failed", f"{label} failed"
-        ) from exc
-    except VerificationError as exc:
-        label = "benchmark" if benchmark else label
-        raise _application_error(
-            operation, "verification_failed", f"{label} verification failed"
-        ) from exc
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise _document_error(operation, path, exc) from exc
+        except WorkspaceError as exc:
+            if operation == "execute_stage":
+                raise _application_error(
+                    operation,
+                    "verification_failed",
+                    "frozen stage plan verification failed",
+                ) from exc
+            message = "run workspace is active; inspect status"
+            if not benchmark:
+                message += " before another execution"
+            raise _application_error(operation, "write_conflict", message) from exc
+        except StageExecutionError as exc:
+            raise _application_error(
+                operation, "execution_failed", f"{label} failed"
+            ) from exc
 
 
 def _execute_run_request(
@@ -1317,22 +1314,15 @@ def execute_benchmark(
     repository_root = _root(
         request.root or request.resolved_run.absolute(), "execute_benchmark"
     )
-    try:
-        with _execution_errors("execute_benchmark", request.resolved_run):
-            execution = execute_benchmark_run(
-                repository_root,
-                request.resolved_run
-                if request.root is not None
-                else request.resolved_run.absolute(),
-                timeout_seconds=request.timeout_seconds,
-                trusted_source_repositories=request.trusted_source_repositories,
-            )
-    except BenchmarkExecutionError as exc:
-        raise _application_error(
-            operation="execute_benchmark",
-            code="verification_failed",
-            message="benchmark execution failed",
-        ) from exc
+    with _execution_errors("execute_benchmark", request.resolved_run):
+        execution = execute_benchmark_run(
+            repository_root,
+            request.resolved_run
+            if request.root is not None
+            else request.resolved_run.absolute(),
+            timeout_seconds=request.timeout_seconds,
+            trusted_source_repositories=request.trusted_source_repositories,
+        )
     return ExecuteBenchmarkSuccess(
         result=execution.record,
         result_path=execution.path,
@@ -1344,23 +1334,17 @@ def plan_diff(request: PlanDiffRequest) -> PlanDiffSuccess:
     """Compare two frozen plans, including their referenced stage specs."""
     left_root = _root(request.left_root, "plan_diff")
     right_root = _root(request.right_root, "plan_diff")
-    try:
+    with _errors(
+        "plan_diff",
+        left_run_spec=request.left_run_spec,
+        right_run_spec=request.right_run_spec,
+    ):
         result = compare_frozen_plans(
             left_root,
             request.left_run_spec,
             right_root,
             request.right_run_spec,
         )
-    except (InspectionError, OSError, ValueError, yaml.YAMLError) as exc:
-        raise _application_error(
-            operation="plan_diff",
-            code="invalid_document",
-            message="frozen plans could not be compared",
-            details={
-                "left_run_spec": request.left_run_spec.as_posix(),
-                "right_run_spec": request.right_run_spec.as_posix(),
-            },
-        ) from exc
     return PlanDiffSuccess.model_validate(result, from_attributes=True)
 
 
@@ -1414,10 +1398,8 @@ def status(request: StatusRequest) -> StatusSuccess:
                 details={"run_id": request.run_id},
             ) from exc
     assert path is not None
-    try:
+    with _errors("status", path=path):
         result = inspect_attempt_status(path)
-    except (OSError, ValueError) as exc:
-        raise _document_error("status", path, exc) from exc
     return StatusSuccess(
         path=result.journal,
         entry_count=result.entry_count,
@@ -1467,14 +1449,8 @@ def publication_status(request: PublicationRequest) -> PublicationStatusSuccess:
     status. Scientific execution and upload completion are separate.
     """
     path = _publication_path(request, "publication_status")
-    try:
+    with _errors("publication_status", operation_path=path):
         result = observe_publication(path, wait=False)
-    except (OSError, ValueError, PublicationError) as exc:
-        raise _application_error(
-            "publication_status",
-            "publication_failed",
-            "publication status could not be read",
-        ) from exc
     # Provider errors may contain endpoint or credential material. The original
     # record remains available to the workspace owner for investigation.
     result = _public_publication_status(result)
@@ -1488,18 +1464,8 @@ def retry_publication(request: PublicationRequest) -> RetryPublicationSuccess:
     experiment remains saved.
     """
     path = _publication_path(request, "retry_publication")
-    try:
+    with _errors("retry_publication", operation_path=path):
         result = recover_publication(path)
-    except PublicationRetryError as exc:
-        raise _application_error(
-            "retry_publication",
-            "invalid_request",
-            "retry requires failed publication work",
-        ) from exc
-    except (OSError, ValueError, PublicationError) as exc:
-        raise _application_error(
-            "retry_publication", "publication_failed", "publication retry failed"
-        ) from exc
     result = _public_publication_status(result)
     return RetryPublicationSuccess(result=result)
 
@@ -1512,19 +1478,13 @@ def export_run(request: ExportRunRequest) -> ExportRunSuccess:
         if request.resolved_run.is_absolute()
         else repository_root / request.resolved_run
     )
-    try:
+    with _errors("export_run", path=request.resolved_run):
         result = execute_run_export(
             repository_root,
             selected,
             request.output,
             trusted_source_repositories=request.trusted_source_repositories,
         )
-    except (OSError, RunError, RunExportError, VerificationError, ValueError) as exc:
-        raise _application_error(
-            operation="export_run",
-            code="verification_failed",
-            message="run export failed",
-        ) from exc
     return ExportRunSuccess(result=result)
 
 
@@ -1542,24 +1502,17 @@ def _verify_document(
     operation: OperationName,
     model: type[_ModelT],
     verify: Callable[..., _VerifiedT],
-    failure_message: str,
     fetcher: StorageFetcher | None,
 ) -> tuple[_ModelT, _VerifiedT]:
     """Load and independently verify one saved protocol document."""
     fetcher = _local_fetcher(repository_root, fetcher)
-    try:
+    with _errors(operation, path=request.path):
         document = _load_model(request.path, model)
         verified = verify(
             document,
             policy=_policy(request.trusted_source_repositories),
             fetcher=fetcher,
         )
-    except VerificationError as exc:
-        raise _application_error(
-            operation, "verification_failed", failure_message
-        ) from exc
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise _document_error(operation, request.path, exc) from exc
     return document, verified
 
 
@@ -1579,7 +1532,6 @@ def verify_run(
         "verify_run",
         RunResult,
         verify_run_result,
-        "run verification failed",
         fetcher,
     )
     return VerifyRunSuccess(
@@ -1604,7 +1556,6 @@ def lineage(
         "lineage",
         RunResult,
         verify_run_result,
-        "run verification failed before lineage construction",
         fetcher,
     )
     result = build_lineage(verified)
@@ -1632,7 +1583,7 @@ def compare_runs(
         "left_path": request.left_path.as_posix(),
         "right_path": request.right_path.as_posix(),
     }
-    try:
+    with _errors("compare_runs", **paths):
         left_resolved = _load_model(request.left_path, RunResult)
         right_resolved = _load_model(request.right_path, RunResult)
         policy = _policy(request.trusted_source_repositories)
@@ -1646,20 +1597,6 @@ def compare_runs(
             policy=policy,
             fetcher=right_fetcher,
         )
-    except VerificationError as exc:
-        raise _application_error(
-            operation="compare_runs",
-            code="verification_failed",
-            message="run verification failed before comparison",
-            details=paths,
-        ) from exc
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise _application_error(
-            operation="compare_runs",
-            code="invalid_document",
-            message="terminal runs could not be loaded",
-            details=paths,
-        ) from exc
     result = compare_verified_runs(left, right)
     return CompareRunsSuccess.model_validate(result, from_attributes=True)
 
@@ -1680,7 +1617,6 @@ def verify_benchmark(
         "verify_benchmark",
         BenchmarkResult,
         verify_benchmark_result,
-        "benchmark verification failed",
         fetcher,
     )
     benchmark = verified.run.plan.benchmark
@@ -1706,7 +1642,6 @@ def verify_pointer(
         "verify_pointer",
         ArtifactPointer,
         verify_promoted_artifact,
-        "artifact verification failed",
         fetcher,
     )
     return VerifyPointerSuccess(file_count=len(artifact.files))
@@ -1757,18 +1692,8 @@ def get_capabilities(request: CapabilitiesRequest) -> CapabilitiesSuccess:
 
 def init_workspace(request: InitWorkspaceRequest) -> InitWorkspaceSuccess:
     """Generate one runnable five-stage starter workspace."""
-    try:
+    with _errors("init_workspace", path=request.path):
         files = create_workspace(request.path, request.package)
-    except InitError as exc:
-        code: ErrorCode = (
-            "write_conflict" if isinstance(exc, InitConflict) else "io_failed"
-        )
-        raise _application_error(
-            operation="init_workspace",
-            code=code,
-            message=str(exc),
-            details={"path": request.path.as_posix()},
-        ) from exc
     return InitWorkspaceSuccess(
         repository_root=request.path.resolve(),
         files=files,
@@ -1792,22 +1717,16 @@ def restore_artifacts(request: RestoreRequest) -> RestoreSuccess:
         run_reference = selected.uri
     else:
         run_reference = selected
-    try:
+    with _errors(
+        "restore",
+        path=selected.path if isinstance(selected, LocalRunPath) else repository_root,
+    ):
         result = restore_run_artifacts(
             repository_root,
             run_reference,
             artifacts=request.artifacts,
             output=request.output,
         )
-    except RestoreError as exc:
-        raise _application_error(
-            operation="restore",
-            code="verification_failed",
-            message="artifact restore failed",
-        ) from exc
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        path = selected.path if isinstance(selected, LocalRunPath) else repository_root
-        raise _document_error("restore", path, exc) from exc
     return RestoreSuccess(result=result)
 
 
@@ -1818,7 +1737,7 @@ def run_many(request: RunManyRequest) -> RunManySuccess:
     stop_on_failure affects unscheduled work.
     """
     repository_root = _root(request.root or request.run_specs[0].absolute(), "run_many")
-    try:
+    with _errors("run_many", path=request.run_specs[0]):
         result = execute_many(
             repository_root,
             request.run_specs
@@ -1829,9 +1748,6 @@ def run_many(request: RunManyRequest) -> RunManySuccess:
             stop_on_failure=request.stop_on_failure,
             trusted_source_repositories=request.trusted_source_repositories,
         )
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        path = request.run_specs[0]
-        raise _document_error("run_many", path, exc) from exc
     return RunManySuccess(result=result)
 
 
@@ -1862,7 +1778,7 @@ def catalog_refresh(
     repository_root = _root(request.root, "catalog_refresh")
     knowledge_fetcher = fetcher
     fetcher = _local_fetcher(repository_root, fetcher)
-    try:
+    with _errors("catalog_refresh"):
         sources = tuple(
             _catalog_run_source(
                 repository_root,
@@ -1892,47 +1808,16 @@ def catalog_refresh(
             benchmarks=tuple(benchmarks),
             knowledge_fetcher=knowledge_fetcher,
         )
-    except VerificationError as error:
-        raise _application_error(
-            operation="catalog_refresh",
-            code="verification_failed",
-            message="catalog source verification failed",
-        ) from error
-    except (
-        OSError,
-        ValueError,
-        yaml.YAMLError,
-        sqlite3.Error,
-        RestoreError,
-        LocalStoreError,
-    ) as error:
-        raise _application_error(
-            operation="catalog_refresh",
-            code="invalid_document",
-            message="catalog refresh failed",
-        ) from error
     return CatalogRefreshSuccess(result=result)
 
 
 def catalog_sync(request: CatalogSyncRequest) -> CatalogSyncSuccess:
     """Verify new cloud results and add them to the local catalog."""
-    try:
+    with _errors("catalog_sync"):
         root = _root(request.root, "catalog_sync")
         result = catalog(root=root).sync(
             trusted_source_repositories=request.trusted_source_repositories
         )
-    except VerificationError as error:
-        raise _application_error(
-            operation="catalog_sync",
-            code="verification_failed",
-            message="catalog source verification failed",
-        ) from error
-    except (OSError, ValueError, RuntimeError, sqlite3.Error, yaml.YAMLError) as error:
-        raise _application_error(
-            operation="catalog_sync",
-            code="invalid_document",
-            message="catalog sync failed",
-        ) from error
     return CatalogSyncSuccess(result=result)
 
 
@@ -2238,119 +2123,27 @@ def result_json_bytes(result: APIModel) -> bytes:
     return f"{rendered}\n".encode()
 
 
-__all__ = [
-    "APIModel",
-    "CapabilitiesRequest",
-    "CapabilitiesSuccess",
-    "CatalogRefreshRequest",
-    "CatalogRefreshSuccess",
-    "CatalogSyncRequest",
-    "CatalogSyncSuccess",
-    "CompareRunsRequest",
-    "CompareRunsSuccess",
-    "FreezeStagePlanRequest",
-    "FreezeStagePlanSuccess",
-    "StageInputSelection",
-    "ExecuteStageRequest",
-    "ExecuteStageSuccess",
-    "ExecuteBenchmarkRequest",
-    "ExecuteBenchmarkSuccess",
-    "EnvDoctorRequest",
-    "EnvDoctorSuccess",
-    "ExportRunRequest",
-    "ExportRunSuccess",
-    "ErrorCode",
-    "FailureOrigin",
-    "InitWorkspaceRequest",
-    "InitWorkspaceSuccess",
-    "LineageRequest",
-    "LineageSuccess",
-    "KnowledgeRefreshRequest",
-    "KnowledgeRefreshSuccess",
-    "KnowledgeSearchRequest",
-    "KnowledgeSearchSuccess",
-    "OperationName",
-    "PlanDiffRequest",
-    "PlanDiffSuccess",
-    "PreflightRequest",
-    "PreflightSuccess",
-    "PublishKnowledgeRequest",
-    "PublishKnowledgeSuccess",
-    "RunRequest",
-    "RunSuccess",
-    "RunManyRequest",
-    "RunManySuccess",
-    "RetryRequest",
-    "RetrySuccess",
-    "RestoreRequest",
-    "RestoreRequestReference",
-    "RestoreSuccess",
-    "LocalRunPath",
-    "ViperCloudRunReference",
-    "SchemaRequest",
-    "SchemaSuccess",
-    "SearchArtifactsRequest",
-    "SearchArtifactsSuccess",
-    "SearchBenchmarksRequest",
-    "SearchBenchmarksSuccess",
-    "SearchMeasurementsRequest",
-    "SearchMeasurementsSuccess",
-    "SearchRunsRequest",
-    "SearchRunsSuccess",
-    "StatusRequest",
-    "StatusSuccess",
-    "PublicationRequest",
-    "PublicationStatusSuccess",
-    "RetryPublicationSuccess",
-    "SuccessModel",
-    "ValidateResolvedStageRequest",
-    "ValidateResolvedStageSuccess",
-    "ValidateRunSpecRequest",
-    "ValidateRunSpecSuccess",
-    "ValidateStageRequest",
-    "ValidateStageSuccess",
-    "VerifyBenchmarkRequest",
-    "VerifyBenchmarkSuccess",
-    "VerifyPointerRequest",
-    "VerifyPointerSuccess",
-    "VerifyRunRequest",
-    "VerifyRunSuccess",
-    "ViperError",
-    "ViperFailure",
-    "catalog_refresh",
-    "catalog_sync",
-    "compare_runs",
-    "dispatch",
-    "env_doctor",
-    "execute_stage",
-    "freeze_stage_plan",
-    "execute_benchmark",
-    "restore_artifacts",
-    "get_capabilities",
-    "init_workspace",
-    "get_schema",
-    "knowledge_refresh",
-    "PublishRunJournalRequest",
-    "PublishRunJournalSuccess",
-    "publish_run_journal",
-    "search_knowledge",
-    "publish_knowledge",
-    "lineage",
-    "plan_diff",
-    "preflight",
-    "result_json_bytes",
-    "run_many",
-    "search_artifacts",
-    "search_benchmarks",
-    "search_measurements",
-    "search_runs",
-    "status",
-    "publication_status",
-    "retry_publication",
-    "validate_resolved_stage",
-    "validate_run_spec",
-    "validate_stage",
-    "verify_benchmark",
-    "verify_pointer",
-    "verify_run",
-]
+__all__ = sorted(
+    {
+        "APIModel",
+        "SuccessModel",
+        "ViperFailure",
+        "ViperError",
+        "ErrorCode",
+        "FailureOrigin",
+        "OperationName",
+        "StageInputSelection",
+        "LocalRunPath",
+        "ViperCloudRunReference",
+        "RestoreRequestReference",
+        "dispatch",
+        "result_json_bytes",
+        *(model.__name__ for model in REQUEST_REGISTRY.values()),
+        *(operation_success_model(operation).__name__ for operation in OPERATIONS),
+        *(
+            handler.__name__
+            for handler in HANDLER_REGISTRY.values()
+            if handler not in (run_request, retry_request, export_run)
+        ),
+    }
+)

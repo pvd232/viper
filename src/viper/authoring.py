@@ -8,10 +8,11 @@ import re
 import secrets
 import time
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
-from typing import Annotated, Any, Literal, Never, TypeVar, overload
+from typing import Annotated, Any, Literal, TypeVar, overload
 
 from pydantic import (
     BaseModel,
@@ -61,6 +62,7 @@ from .config import (
     stage_config_type,
     type_ref,
 )
+from .evidence import VerificationError
 from .experiments import (
     ExperimentSpec,
     FactorSpec,
@@ -495,7 +497,7 @@ class ExperimentDraft(BaseModel):
 
 
 class RunPlanDraft(BaseModel):
-    """Select one immutable experiment variant and replicate for execution."""
+    """Select an isolated experiment variant and replicate for execution."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
 
@@ -513,46 +515,6 @@ class RunPlanDraft(BaseModel):
     )
 
 
-class _FrozenDict(dict[Any, Any]):
-    """Keep mapping behavior while rejecting every mutation."""
-
-    def __copy__(self) -> dict[Any, Any]:
-        """Allow Pydantic to copy extra storage before freezing it again."""
-        return dict(self)
-
-    def _reject(self, *args: object, **kwargs: object) -> Never:
-        raise TypeError("frozen plan values cannot be changed")
-
-    __delitem__ = _reject
-    __ior__ = _reject
-    __setitem__ = _reject
-    clear = _reject
-    pop = _reject
-    popitem = _reject
-    setdefault = _reject  # pyright: ignore[reportAssignmentType]
-    update = _reject  # pyright: ignore[reportAssignmentType]
-
-
-class _FrozenList(list[Any]):
-    """Keep sequence behavior while rejecting every mutation."""
-
-    def _reject(self, *args: object, **kwargs: object) -> Never:
-        raise TypeError("frozen plan values cannot be changed")
-
-    __delitem__ = _reject
-    __iadd__ = _reject
-    __imul__ = _reject
-    __setitem__ = _reject
-    append = _reject
-    clear = _reject
-    extend = _reject
-    insert = _reject
-    pop = _reject
-    remove = _reject
-    reverse = _reject
-    sort = _reject  # pyright: ignore[reportAssignmentType]
-
-
 _ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
@@ -565,63 +527,6 @@ def _new_run_id() -> RunId:
         _ULID_ALPHABET[(value >> shift) & 31] for shift in range(125, -1, -5)
     )
     return TypeAdapter(RunId).validate_python(encoded)
-
-
-def _deep_freeze(
-    value: Any,
-    memo: dict[int, Any] | None = None,
-    active: set[int] | None = None,
-) -> Any:
-    """Replace nested mutable values while preserving shared references."""
-    frozen = {} if memo is None else memo
-    visiting = set() if active is None else active
-    identity = id(value)
-    if identity in frozen:
-        return frozen[identity]
-    if identity in visiting:
-        raise TypeError("recursive plan values are not supported")
-    if isinstance(value, (str, bytes, int, float, bool, type(None))):
-        return value
-
-    visiting.add(identity)
-    try:
-        if isinstance(value, StageDraftOutputRef):
-            result = StageDraftOutputRef(
-                producer=_deep_freeze(value.producer, frozen, visiting),
-                output_name=value.output_name,
-            )
-        elif isinstance(value, BaseModel):
-            updates = {
-                name: _deep_freeze(field, frozen, visiting)
-                for name, field in value.__dict__.items()
-            }
-            result = value.model_copy(update=updates)
-            # Pydantic stores allowed extras separately from declared fields.
-            object.__setattr__(
-                result,
-                "__pydantic_extra__",
-                _deep_freeze(value.model_extra, frozen, visiting),
-            )
-        elif isinstance(value, dict):
-            result = _FrozenDict(
-                (
-                    _deep_freeze(key, frozen, visiting),
-                    _deep_freeze(item, frozen, visiting),
-                )
-                for key, item in value.items()
-            )
-        elif isinstance(value, list):
-            result = _FrozenList(_deep_freeze(item, frozen, visiting) for item in value)
-        elif isinstance(value, tuple):
-            result = tuple(_deep_freeze(item, frozen, visiting) for item in value)
-        elif isinstance(value, (set, frozenset)):
-            result = frozenset(_deep_freeze(item, frozen, visiting) for item in value)
-        else:
-            result = value
-    finally:
-        visiting.remove(identity)
-    frozen[identity] = result
-    return result
 
 
 def factor(
@@ -805,7 +710,7 @@ def _plan_with_run_id(
         reproducibility=reproducibility,
         execution_policy=execution_policy,
     )
-    return _deep_freeze(draft)
+    return deepcopy(draft)
 
 
 def plan(
@@ -826,9 +731,10 @@ def plan(
 ) -> RunPlanDraft:
     """Select a variant and replicate and assign a new run ID.
 
-    Copy and freeze the declarations so later caller edits leave this plan
-    unchanged. execution.run() saves and executes the plan. Omit a variant or
-    replicate selection when the experiment contains exactly one of that kind.
+    Copy the declarations so later edits to the originals leave this draft
+    unchanged. Nested draft values remain editable until the plan is saved.
+    execution.run() saves and executes the plan. Omit a variant or replicate
+    selection when the experiment contains exactly one of that kind.
     Explicit names must exist in the experiment. Alternatively, stage creates
     a single-stage experiment with the selected output and seed (default 0).
     Resolve settings once;
@@ -993,16 +899,9 @@ def _freeze_input(
         )
     elif isinstance(draft.run.stored_at, LocalFileRef):
         try:
-            producer_run = local_artifact_store(draft.run.stored_at).read(
-                draft.run.stored_at
-            )
-        except (OSError, LocalStoreError) as error:
+            local_artifact_store(draft.run.stored_at).read(draft.run)
+        except (OSError, LocalStoreError, VerificationError) as error:
             raise ValueError("storage_graph_unreachable") from error
-        if (
-            len(producer_run) != draft.run.bytes
-            or hashlib.sha256(producer_run).hexdigest() != draft.run.sha256
-        ):
-            raise ValueError("storage_graph_unreachable")
     pointer = ArtifactPointer(
         run=draft.run,
         artifact=draft.artifact,
@@ -1422,7 +1321,7 @@ def _compile_plan(
     destination: StorageDestination | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> _CompiledPlan:
-    """Compile one immutable draft into a complete in-memory protocol graph."""
+    """Compile one draft into a complete in-memory protocol graph."""
     repository_root = resolve_root(root)
     require_source_history(repository_root, draft.source)
     experiment_draft = draft.experiment
@@ -1832,7 +1731,7 @@ def expand(
     assigns each selected pair its caller-supplied ID.
     Omitted filters select all declared names. The returned tuple is
     ordered by variant, then replicate, regardless of filter order. Each plan
-    is copied and frozen as in plan(); file writes occur during freezing.
+    is copied as in plan(); file writes occur during freezing.
     Resolve policy and resource defaults once for the entire selected set.
     """
     if variants is not None and len(variants) != len(set(variants)):

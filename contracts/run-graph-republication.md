@@ -1,5 +1,33 @@
 # Run Graph Republication
 
+## Current amendment — 2026-12-01
+
+The [typed requirements](run-graph-republication.toml) now describe exact
+publication of immutable snapshots. Protocol documents and scientific payloads
+retain their original bytes and references. Ordinary source verification,
+complete snapshot inventories, destination byte verification, and registered
+source-to-copy bindings establish the published graph. These operations share
+the existing verification and storage primitives.
+
+The active requirements no longer require rewriting protocol references,
+topological ordering of snapshot copies, a second semantic graph comparison, or
+a cold import during every publication. Document-cycle checks, scientific
+verification, source authority, interrupted-publication recovery, transfer
+budgets, and separate fresh-workspace recovery acceptance remain. Sources use
+explicit provider addresses; the retired provider-neutral address is rejected.
+The observer references now name the retained exact-copy, discovery, recovery,
+manifest, and bounded-cache tests.
+
+This amendment changes the current requirements and their observers. It does
+not recertify the current worktree or assign new completion status to a
+PairBlock. Current reduction work and validation are tracked in the
+[protocol consolidation queue](../plans/protocol-consolidation/QUEUE.md).
+
+All status statements, PR observations, compiler output, and acceptance receipts
+below are historical records for the revisions they identify. Their complete
+labels are not acceptance evidence for this amendment or the current worktree.
+The historical content is retained unchanged.
+
 ## 1. Status
 
 **Contract status:** PB-01–PB-14 validation complete. VIPER contributions are

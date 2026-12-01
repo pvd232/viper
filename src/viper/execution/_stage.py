@@ -33,7 +33,7 @@ from ..references import (
     FileIdentity,
     ResolvedFileRef,
     SnapshotFileRef,
-    byte_identity_mismatch,
+    mismatch,
 )
 from ..repository import PathError, resolve_path
 from ..reuse import ReuseInputIdentity
@@ -310,9 +310,9 @@ def execute_stage_process(
     plan_raw = (root / run_spec_path).read_bytes()
     experiment_raw = (root / experiment_spec_path(run.experiment_id)).read_bytes()
     if (
-        byte_identity_mismatch(plan_raw, plan_identity.bytes, plan_identity.sha256)
+        mismatch(plan_raw, plan_identity.bytes, plan_identity.sha256)
         or RunPlan.model_validate(parse_yaml_bytes(plan_raw)) != run
-        or byte_identity_mismatch(
+        or mismatch(
             experiment_raw, experiment_identity.bytes, experiment_identity.sha256
         )
     ):

@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 from ._cloud import (
+    GcsRepository,
     LocalSource,
     PublicationSource,
     SnapshotCopy,
@@ -59,7 +60,7 @@ from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
 from ._verified_cache import VerifiedObjectCache
 from .artifact_values import ResolvedSingleFileArtifact
-from .cloud import CloudReference, PublicationTarget, ViperCloud
+from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationError
 from .gcs import GcsProgressSink, stderr_gcs_progress
 from .huggingface import HuggingFaceProvider
@@ -84,7 +85,7 @@ from .references import (
     snapshot_for,
 )
 from .repository import PathError, find_root, resolve_path
-from .serialization import document_digest, write_synchronized
+from .serialization import document_digest, synchronize_directory, write_synchronized
 
 _CloudSource = ViperCloud | Callable[[], ViperCloud]
 _Terminal = TypeVar("_Terminal", RunResultRef, ResolvedBenchmarkResultRef)
@@ -235,6 +236,9 @@ class ArtifactStore:
         if not download_root.is_relative_to(self.repository_root):
             raise LocalStoreError("file cache must be inside the workspace")
         self.downloads = VerifiedObjectCache(download_root)
+        self._clients: dict[
+            tuple[Path, ViperCloudRepository, PublicationTarget | None], ViperCloud
+        ] = {}
         self._discovery_clients: (
             tuple[tuple[PublicationTarget, ViperCloud], ...] | None
         ) = None
@@ -255,10 +259,15 @@ class ArtifactStore:
                             destination=settings.destination,
                         ),
                     )
-            self._discovery_clients = tuple(
-                (target, ViperCloud.for_target(self.repository_root, target))
-                for target in targets
-            )
+            clients = []
+            for target in targets:
+                key = (self.repository_root, target.repository, target)
+                if key not in self._clients:
+                    self._clients[key] = ViperCloud.for_target(
+                        self.repository_root, target
+                    )
+                clients.append((target, self._clients[key]))
+            self._discovery_clients = tuple(clients)
         return self._discovery_clients
 
     def discover_terminal(
@@ -499,7 +508,7 @@ class ArtifactStore:
                     reference, path.relative_to(self.repository_root).as_posix()
                 )
                 custody = path_custody if previous is None else previous.custody
-            self._synchronize_parent(path)
+            synchronize_directory(path.parent)
             locations[member.path] = (self._observe(path, custody=custody),)
         inventory = SnapshotInventory(source=snapshot, source_files=identities)
         self.registry.register_snapshot(
@@ -543,15 +552,6 @@ class ArtifactStore:
                 reference, path, repository_root=self.repository_root, store=self.store
             )
 
-    @staticmethod
-    def _synchronize_parent(path: Path) -> None:
-        """Save the directory entry before admitting durable publication work."""
-        descriptor = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-
     def adopt_verified_reference(
         self, reference: ResolvedFileRef, source_path: Path
     ) -> Path:
@@ -561,27 +561,23 @@ class ArtifactStore:
         if isinstance(location, GitFileRef):
             raise TypeError("Git source retrieval remains with its Git reader")
         source = snapshot_for(location)
-        record = self.registry.snapshot(source)
-        if record is None:
-            if isinstance(source, LocalStageResultSnapshotRef):
-                if not self.allow_foreign_local:
-                    raise LocalStoreError(
-                        "local snapshot inventory is not registered in this workspace"
-                    )
-                original = local_artifact_store(source)
-                original.hold(reference)
-                record = original._local_snapshot(source)
-            else:
-                record = self._snapshot_record(source)
-            self.registry.register_snapshot(SnapshotSources(inventory=record.inventory))
-        member = reference.snapshot_member()
-        if member not in record.inventory.source_files:
-            raise VerificationError("adopted file differs from its snapshot inventory")
         candidate = (
             source_path
             if source_path.is_absolute()
             else self.repository_root / source_path
         )
+        if (
+            self.allow_foreign_local
+            and isinstance(source, LocalStageResultSnapshotRef)
+            and (source.workspace != self.repository_root or source.store != self.store)
+            and candidate.is_relative_to(source.workspace)
+            and source.workspace.is_dir()
+        ):
+            local_artifact_store(source).hold(reference)
+        record = self._snapshot_record(source)
+        member = reference.snapshot_member()
+        if member not in record.inventory.source_files:
+            raise VerificationError("adopted file differs from its snapshot inventory")
         if not self.allow_foreign_local:
             try:
                 original_path = resolve_path(
@@ -636,7 +632,7 @@ class ArtifactStore:
                                 source, member, original_path, custody=alias.custody
                             )
                             break
-        self._synchronize_parent(installed)
+        synchronize_directory(installed.parent)
         self.registry.record_materialization(source, member, installed, custody="cache")
         self.record_path(reference, installed)
         return installed
@@ -680,13 +676,24 @@ class ArtifactStore:
     ) -> SnapshotSources:
         """Read the original local snapshot inventory."""
         registered = self.registry.snapshot(source)
+        foreign = source.workspace != self.repository_root or source.store != self.store
         if registered is None and discover:
-            registered = self.discover_snapshot(source)
+            if foreign and self.allow_foreign_local and source.workspace.is_dir():
+                original = local_artifact_store(source, targets=self.targets)
+                record = original.registry.snapshot(source)
+                if record is not None:
+                    registered = self._register_snapshot(
+                        SnapshotSources(inventory=record.inventory)
+                    )
+            if registered is None:
+                registered = self.discover_snapshot(source)
         if registered is not None:
             return registered
-        if source.workspace != self.repository_root or source.store != self.store:
+        if foreign and not self.allow_foreign_local:
             raise LocalStoreError("local snapshot belongs to a different store")
-        raise LocalStoreError("local snapshot inventory is not registered")
+        raise LocalStoreError(
+            "local snapshot inventory is not registered in this workspace"
+        )
 
     def _register_snapshot(self, record: SnapshotSources) -> SnapshotSources:
         """Save the snapshot's file list and look up its known local copies."""
@@ -834,23 +841,6 @@ class ArtifactStore:
                 "Git source identity differs from its commit and path"
             )
 
-    def cached_read(self, reference: ResolvedFileRef) -> tuple[bytes, Path] | None:
-        """Read cached bytes if their byte count and SHA-256 match the reference."""
-        self.hold(reference)
-        self._check_git_reference(reference)
-        source = snapshot_for(reference.stored_at)
-        if not isinstance(source, GitSource) and (
-            reference.snapshot_member()
-            not in self._snapshot_record(source).inventory.source_files
-        ):
-            raise VerificationError("resolved file differs from its snapshot inventory")
-        raw = self.downloads.read(reference)
-        if raw is None:
-            return None
-        path = self.downloads.path(reference)
-        self.record_path(reference, path)
-        return raw, path
-
     def cache_verified_bytes(self, reference: ResolvedFileRef, raw: bytes) -> Path:
         """Store bytes that the caller has already checked against the reference."""
         self.hold(reference)
@@ -878,7 +868,7 @@ class ArtifactStore:
             installed = cache.adopt_verified_path(reference, restored)
         finally:
             temporary.unlink(missing_ok=True)
-        self._synchronize_parent(installed)
+        synchronize_directory(installed.parent)
         if not self.task_owned_cache and isinstance(
             remote.stored_at, (GcsFileRef, HuggingFaceFileRef)
         ):
@@ -1076,20 +1066,19 @@ class ArtifactStore:
             raise failure
         raise LocalStoreError("registered local payload is unavailable")
 
-    def cloud_target(
+    def _target(
         self,
-        location: CloudReference,
+        repository: ViperCloudRepository,
         *,
         error_type: type[Exception] = StorageConfigurationError,
     ) -> PublicationTarget | None:
         """Choose credentials for the cloud reference."""
         session = current_session()
         targets = self.targets or (() if session is None else session.targets)
-        repository = ViperCloud._repository_for(location)
         for target in targets:
             if target.repository == repository:
                 return target
-        if isinstance(location, (GcsFileRef, GcsStageResultSnapshotRef)) and any(
+        if isinstance(repository, GcsRepository) and any(
             target.gcp_service_account is not None for target in targets
         ):
             raise error_type("cloud source has no matching attached target")
@@ -1099,8 +1088,11 @@ class ArtifactStore:
         self,
         location: StorageModel | CloudStageResultSnapshotRef,
         cloud: _CloudSource | None = None,
+        *,
+        root: Path | None = None,
+        error_type: type[Exception] = StorageConfigurationError,
     ) -> ViperCloud:
-        """Get the cloud client for a reference."""
+        """Reuse a cloud client for the exact repository and credentials."""
         if cloud is not None:
             return cloud() if callable(cloud) else cloud
         if not isinstance(
@@ -1113,21 +1105,26 @@ class ArtifactStore:
             ),
         ):
             raise TypeError("reference is not cloud-backed")
-        target = self.cloud_target(location)
-        for selected, service in self._discovery_clients or ():
-            if selected.repository == ViperCloud._repository_for(location) and (
-                target is None or selected == target
-            ):
-                return service
-        if target is not None:
-            return ViperCloud.for_target(self.repository_root, target)
-        if isinstance(
-            location, (GcsStageResultSnapshotRef, HuggingFaceStageResultSnapshotRef)
-        ):
-            return ViperCloud.for_snapshot(self.repository_root, location)
-        if isinstance(location, (GcsFileRef, HuggingFaceFileRef)):
-            return ViperCloud.for_reference(self.repository_root, location)
-        raise TypeError("reference is not cloud-backed")
+        root = self.repository_root if root is None else root
+        repository = ViperCloud._repository_for(location)
+        target = self._target(repository, error_type=error_type)
+        if target is None and root == self.repository_root:
+            target = next(
+                (
+                    selected
+                    for selected, _ in self._discovery_clients or ()
+                    if selected.repository == repository
+                ),
+                None,
+            )
+        key = (root, repository, target)
+        if key not in self._clients:
+            if target is not None:
+                service = ViperCloud.for_target(root, target)
+            else:
+                service = ViperCloud.for_reference(root, location)
+            self._clients[key] = service
+        return self._clients[key]
 
 
 def local_artifact_store(

@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
-import os
 import stat
 import time
 import traceback
@@ -35,7 +33,7 @@ from .._offload import (
     save_operation,
     source_pin,
 )
-from .._storage_locks import PayloadLocks, WorkflowReaders
+from .._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from .._storage_registry import StorageRegistry
 from ..cloud import PublicationTarget, ViperCloud
 from ..huggingface import HuggingFaceProvider
@@ -55,19 +53,9 @@ _ATTEMPTS = 3
 
 def _owner_alive(path: Path) -> bool:
     """Use the operating system's workflow lock to establish live ownership."""
-    descriptor = os.open(
-        publication_member_path(path, "owner.lock", write=True),
-        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
-        0o600,
-    )
-    try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        return False
-    finally:
-        os.close(descriptor)
+    owner = publication_member_path(path, "owner.lock", write=True)
+    with file_lock(owner, blocking=False) as acquired:
+        return not acquired
 
 
 def _recover(path: Path) -> Operation:
@@ -455,13 +443,8 @@ def drain(root: Path) -> None:
     """Give one supervised drainer ownership; queued contenders close exit races."""
     directory = resolve_path(root, ".viper/publications", operation="write")
     directory.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(
-        resolve_path(root, ".viper/publications/.worker.lock", operation="write"),
-        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
-        0o600,
-    )
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+    lock = resolve_path(root, ".viper/publications/.worker.lock", operation="write")
+    with file_lock(lock):
         completed: dict[tuple[str, str], PublicationJob] = {}
         cleanup_seen: set[tuple[str, int, int]] = set()
         while (
@@ -470,8 +453,6 @@ def drain(root: Path) -> None:
             )
         ) is not None:
             time.sleep(min(max(next_wake - time.time(), 0.1), 1.0))
-    finally:
-        os.close(descriptor)
 
 
 def main() -> None:

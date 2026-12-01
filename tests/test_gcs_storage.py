@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
-import time
 from pathlib import Path
 from threading import Lock
 from typing import Any, cast
@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 import pytest
 from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed
-from requests import RequestException
+from google.cloud import storage
+from google_crc32c import value as crc32c
 
 from viper._cloud import (
     GcsRepository,
@@ -217,90 +218,41 @@ class _Client:
         ]
 
 
-class _RangeResponse:
-    """Model one successful authorized range response."""
+def _range_blob(
+    client: GcsProvider,
+    fake: _Client,
+    key: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[int, int]]:
+    """Expose a real SDK blob whose transport reads fixture bytes."""
+    raw, _, generation = fake.value.objects[key]
+    blob = (
+        storage.Client.create_anonymous_client()
+        .bucket("fixture")
+        .blob(key, generation=generation)
+    )
+    blob._properties.update(
+        size=str(len(raw)),
+        crc32c=base64.b64encode(crc32c(raw).to_bytes(4, "big")).decode(),
+    )
+    ranges: list[tuple[int, int]] = []
+    lock = Lock()
 
-    def __init__(self, raw: bytes) -> None:
-        """Store the bytes returned by iter_content."""
-        self.status_code = 206
-        self.raw = raw
+    def download(stream: Any, *, start: int, end: int, **kwargs: Any) -> None:
+        """Serve a range only when the SDK pins the correct generation."""
+        assert kwargs["if_generation_match"] == generation
+        assert kwargs["timeout"] == (GCS_OPERATION_TIMEOUT_SECONDS, 7)
+        with lock:
+            ranges.append((start, end))
+        stream.write(raw[start : end + 1])
 
-    def iter_content(self, *, chunk_size: int) -> list[bytes]:
-        """Return the response bytes as one chunk."""
-        assert chunk_size == 1024 * 1024
-        return [self.raw]
-
-    def close(self) -> None:
-        """Release the response stream."""
-
-
-class _FlakyRangeSession:
-    """Fail the first range request and succeed on retry."""
-
-    def __init__(self, raw: bytes) -> None:
-        """Record the payload returned after one transient failure."""
-        self.raw = raw
-        self.calls = 0
-        self.timeouts: list[object] = []
-
-    def request(
-        self,
-        method: str,
-        url: str,
-        *,
-        headers: dict[str, str],
-        stream: bool,
-        timeout: object,
-    ) -> _RangeResponse:
-        """Model the authorized requests session used by the range downloader."""
-        assert method == "GET"
-        assert "alt=media" in url
-        assert headers == {"Range": f"bytes=0-{len(self.raw) - 1}"}
-        assert stream is True
-        self.calls += 1
-        self.timeouts.append(timeout)
-        if self.calls == 1:
-            raise RequestException("transient range stall")
-        return _RangeResponse(self.raw)
-
-
-class _ConcurrentRangeSession:
-    """Record the maximum number of simultaneous range requests."""
-
-    def __init__(self, raw: bytes) -> None:
-        """Store the payload and initialize the concurrency counters."""
-        self.raw = raw
-        self.active = 0
-        self.max_active = 0
-        self.lock = Lock()
-
-    def request(
-        self,
-        method: str,
-        url: str,
-        *,
-        headers: dict[str, str],
-        stream: bool,
-        timeout: object,
-    ) -> _RangeResponse:
-        """Return one requested byte range while counting active requests."""
-        assert method == "GET"
-        assert "alt=media" in url
-        assert headers["Range"].startswith("bytes=")
-        assert stream is True
-        del timeout
-        with self.lock:
-            self.active += 1
-            self.max_active = max(self.max_active, self.active)
-        try:
-            time.sleep(0.01)
-            start_text, stop_text = headers["Range"].removeprefix("bytes=").split("-")
-            start = int(start_text)
-            stop = int(stop_text) + 1
-            return _RangeResponse(self.raw[start:stop])
-        finally:
-            with self.lock:
-                self.active -= 1
+    monkeypatch.setattr(blob, "reload", lambda **kwargs: None)
+    monkeypatch.setattr(blob, "_prep_and_do_download", download)
+    original = fake.value.blob
+    monkeypatch.setattr(
+        client.bucket, "blob", lambda name: blob if name == key else original(name)
+    )
+    return ranges
 
 
 def _client(root: Path) -> tuple[GcsProvider, _Client]:
@@ -533,37 +485,6 @@ def test_reuses_loaded_manifest_for_repeated_snapshot_reads(tmp_path: Path) -> N
     assert {event.bytes for event in fetch_events} == {len(b"alpha")}
 
 
-def test_fetch_streams_payload_through_temporary_file(tmp_path: Path) -> None:
-    """Restore byte-returning payloads through bounded authorized range reads."""
-    fake = _Client()
-    fake._http = _FlakyRangeSession(b"alpha")  # type: ignore[attr-defined]
-    client = GcsProvider(
-        tmp_path,
-        "mantra-fixture",
-        prefix="viper",
-        client=cast(Any, fake),
-        sliced_fetch_min_bytes=1,
-        range_fetch_read_timeout=7,
-    )
-    destination = ViperCloudDestination(owner="machina", workspace="mantra")
-    snapshot, _ = client.publish(destination, {"runs/source/a.bin": b"alpha"})
-    assert isinstance(snapshot, GcsStageResultSnapshotRef)
-    reference = client.file_ref(snapshot, "runs/source/a.bin")
-    key = f"viper/machina/mantra/{snapshot.revision}/files/runs/source/a.bin"
-    fake.value.download_calls.clear()
-    fake.value.file_download_calls.clear()
-
-    assert client.fetch(reference) == b"alpha"
-
-    assert key not in fake.value.download_calls
-    assert key not in fake.value.file_download_calls
-    assert fake._http.calls == 2  # type: ignore[attr-defined]
-    assert fake._http.timeouts == [  # type: ignore[attr-defined]
-        (GCS_OPERATION_TIMEOUT_SECONDS, 7),
-        (GCS_OPERATION_TIMEOUT_SECONDS, 7),
-    ]
-
-
 def test_stream_restore_emits_source_and_destination_progress(
     tmp_path: Path,
 ) -> None:
@@ -598,189 +519,40 @@ def test_stream_restore_emits_source_and_destination_progress(
     assert {event.bytes for event in stream_events} == {len(b"bounded")}
 
 
+@pytest.mark.parametrize("as_bytes", (False, True))
 def test_large_restore_uses_sliced_ranges_and_verifies_bytes(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_bytes: bool
 ) -> None:
-    """Restore large GCS objects through byte ranges and verify the result."""
+    """Exercise the real SDK range partitioner and verify the assembled file."""
     fake = _Client()
-    fake._http = _ConcurrentRangeSession(b"bounded")  # type: ignore[attr-defined]
     events: list[GcsProgressEvent] = []
     client = GcsProvider(
         tmp_path,
         "mantra-fixture",
-        prefix="viper",
         client=cast(Any, fake),
         sliced_fetch_min_bytes=1,
         sliced_fetch_chunk_bytes=3,
         sliced_fetch_max_workers=2,
-        progress=events.append,
-    )
-    destination = ViperCloudDestination(owner="machina", workspace="mantra")
-    snapshot, files = client.publish(destination, {"data/large.bin": b"bounded"})
-    assert isinstance(snapshot, GcsStageResultSnapshotRef)
-    reference = client.file_ref(snapshot, "data/large.bin")
-    identity = files[0]
-    key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
-
-    restored = client.fetch_to_path(
-        reference,
-        identity,
-        destination=tmp_path / "restored/large.bin",
-    )
-
-    assert restored.read_bytes() == b"bounded"
-    assert fake.value.download_calls.count(key) == 0
-    assert fake._http.max_active == 2  # type: ignore[attr-defined]
-    stream_events = [
-        event
-        for event in events
-        if event.key == key
-        and event.phase in {"stream_fetch_sliced_start", "stream_fetch_sliced_done"}
-    ]
-    assert [event.phase for event in stream_events] == [
-        "stream_fetch_sliced_start",
-        "stream_fetch_sliced_done",
-    ]
-
-
-def test_large_fetch_uses_sliced_ranges_and_verifies_bytes(
-    tmp_path: Path,
-) -> None:
-    """Restore large byte-returning fetches through the same sliced path."""
-    fake = _Client()
-    events: list[GcsProgressEvent] = []
-    client = GcsProvider(
-        tmp_path,
-        "mantra-fixture",
-        prefix="viper",
-        client=cast(Any, fake),
-        sliced_fetch_min_bytes=1,
-        sliced_fetch_chunk_bytes=3,
-        progress=events.append,
-    )
-    destination = ViperCloudDestination(owner="machina", workspace="mantra")
-    snapshot, _ = client.publish(destination, {"data/large.bin": b"bounded"})
-    assert isinstance(snapshot, GcsStageResultSnapshotRef)
-    reference = client.file_ref(snapshot, "data/large.bin")
-    key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
-
-    assert client.fetch(reference) == b"bounded"
-
-    assert fake.value.download_calls.count(key) == 3
-    stream_events = [
-        event
-        for event in events
-        if event.key == key
-        and event.phase in {"stream_fetch_sliced_start", "stream_fetch_sliced_done"}
-    ]
-    assert [event.phase for event in stream_events] == [
-        "stream_fetch_sliced_start",
-        "stream_fetch_sliced_done",
-    ]
-
-
-def test_sliced_range_fetch_retries_transient_read_failure(
-    tmp_path: Path,
-) -> None:
-    """Retry one transient authorized range-read failure before succeeding."""
-    fake = _Client()
-    fake._http = _FlakyRangeSession(b"bounded")  # type: ignore[attr-defined]
-    events: list[GcsProgressEvent] = []
-    client = GcsProvider(
-        tmp_path,
-        "mantra-fixture",
-        prefix="viper",
-        client=cast(Any, fake),
         range_fetch_read_timeout=7,
         progress=events.append,
     )
-    progress: list[int] = []
-    destination = tmp_path / "range.bin"
-    destination.write_bytes(b"\0" * len(b"bounded"))
-
-    written = client._download_range_to_path(
-        key="viper/machina/mantra/revision/data/large.bin",
-        start=0,
-        stop=len(b"bounded"),
-        destination=destination,
-        progress=progress.append,
-    )
-
-    assert written == len(b"bounded")
-    assert destination.read_bytes() == b"bounded"
-    assert progress == [len(b"bounded")]
-    assert fake._http.calls == 2  # type: ignore[attr-defined]
-    assert fake._http.timeouts == [  # type: ignore[attr-defined]
-        (GCS_OPERATION_TIMEOUT_SECONDS, 7),
-        (GCS_OPERATION_TIMEOUT_SECONDS, 7),
-    ]
-    retry_events = [
-        event for event in events if event.phase == "stream_fetch_range_retry"
-    ]
-    assert len(retry_events) == 1
-    assert retry_events[0].bytes == len(b"bounded")
-
-
-@pytest.mark.parametrize("bad_status", (False, True))
-def test_failed_stream_closes_response_before_retry(
-    tmp_path: Path, bad_status: bool
-) -> None:
-    """Release an HTTP response on both status failure and interrupted streaming."""
-
-    class Response(_RangeResponse):
-        """Expose failure and close observations for one range response."""
-
-        def __init__(self, *, fail: bool) -> None:
-            """Configure the selected failure mode."""
-            super().__init__(b"bounded")
-            self.fail = fail
-            self.closed = False
-            if fail and bad_status:
-                self.status_code = 500
-
-        def iter_content(self, *, chunk_size: int) -> list[bytes]:
-            """Simulate a transport interruption or return the payload."""
-            if self.fail:
-                raise RequestException("interrupted stream")
-            return super().iter_content(chunk_size=chunk_size)
-
-        def close(self) -> None:
-            """Record explicit stream closure."""
-            self.closed = True
-
-    first, second = Response(fail=True), Response(fail=False)
-    responses = iter((first, second))
-
-    class Session:
-        """Check that retry happens only after the preceding response closes."""
-
-        def request(self, *_args: object, **_kwargs: object) -> Response:
-            """Return the next response after the previous one closes."""
-            response = next(responses)
-            if response is second:
-                assert first.closed
-            return response
-
-    fake = _Client()
-    fake._http = Session()  # type: ignore[attr-defined]
-    client = GcsProvider(tmp_path, "mantra-fixture", client=cast(Any, fake))
-    destination = tmp_path / "range.bin"
-    destination.write_bytes(b"\0" * 7)
-    kwargs = dict(
-        key="range",
-        start=0,
-        stop=7,
-        destination=destination,
-        progress=lambda size: None,
-    )
-    if bad_status:
-        with pytest.raises(ViperCloudError, match="expected HTTP 206"):
-            client._download_range_to_path(**kwargs)
-        assert first.closed and not second.closed
+    destination = ViperCloudDestination(owner="machina", workspace="mantra")
+    snapshot, (identity,) = client.publish(destination, {"data/large.bin": b"bounded"})
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    reference = client.file_ref(snapshot, identity.path)
+    key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
+    ranges = _range_blob(client, fake, key, monkeypatch)
+    if as_bytes:
+        raw = client.fetch(reference)
     else:
-        assert client._download_range_to_path(**kwargs) == 7
-        assert first.closed and second.closed
-        assert destination.read_bytes() == b"bounded"
+        raw = client.fetch_to_path(
+            reference, identity, tmp_path / "restored.bin"
+        ).read_bytes()
+    assert raw == b"bounded"
+    assert sorted(ranges) == [(0, 2), (3, 5), (6, 6)]
+    assert [
+        event.phase for event in events if "stream_fetch_sliced_" in event.phase
+    ] == ["stream_fetch_sliced_start", "stream_fetch_sliced_done"]
 
 
 def test_large_restore_rejects_bad_sliced_bytes(

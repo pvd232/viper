@@ -22,8 +22,8 @@ interfaces in release notes or clearly marked archived documents.
 ## Agent entry points
 
 [The agent reference](../reference/agents.md) owns connection setup, discovery,
-access modes, results, resources, and prompts. [llms.txt](../../llms.txt) is a
-navigation index. MCP server instructions and `viper://guide` explain the live
+access modes and results. [llms.txt](../../llms.txt) is a
+navigation index. MCP server instructions explain the live
 connection; tool schemas come from the installed API. Contributor rules remain
 in [AGENTS.md](../../AGENTS.md). The catalog guide owns indexing and queries.
 

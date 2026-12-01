@@ -23,10 +23,7 @@ from ..config import Config, ConfigTypeRef
 from ..evidence import VerificationError, VerificationPolicy
 from ..http import ExternalExecutableSpec, ResolvedExternalExecutable
 from ..references import (
-    GcsFileRef,
     GitFileRef,
-    HuggingFaceFileRef,
-    LocalFileRef,
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
@@ -58,6 +55,19 @@ def _canonical_json(value: object) -> bytes:
 def _source_key(source: Mapping[str, Any]) -> str:
     """Return one stable identity for an original payload location."""
     return hashlib.sha256(_canonical_json(dict(source))).hexdigest()
+
+
+def _host_source(spec: ConfigTypeRef | ExternalExecutableSpec) -> dict[str, Any]:
+    """Use one portable identity for retained config source or an executable."""
+    if isinstance(spec, ConfigTypeRef):
+        return {
+            "kind": "viper_source",
+            **spec.model_dump(include={"bytes", "path", "sha256", "symbol"}),
+        }
+    return {
+        "kind": "executable",
+        **spec.model_dump(include={"bytes", "command", "executable_id", "sha256"}),
+    }
 
 
 class _RecordingFetcher:
@@ -105,13 +115,7 @@ class _RecordingFetcher:
             Path(inspect.getfile(Config)).resolve().parent / reference.path
         ).read_bytes()
         return self._retain_local(
-            {
-                "kind": "viper_source",
-                "bytes": reference.bytes,
-                "path": reference.path,
-                "sha256": reference.sha256,
-                "symbol": reference.symbol,
-            },
+            _host_source(reference),
             raw,
         )
 
@@ -125,13 +129,7 @@ class _RecordingFetcher:
     ) -> bytes:
         """Read and retain one resolved external executable."""
         return self._retain_local(
-            {
-                "kind": "executable",
-                "bytes": executable.spec.bytes,
-                "command": executable.spec.command,
-                "executable_id": executable.spec.executable_id,
-                "sha256": executable.spec.sha256,
-            },
+            _host_source(executable.spec),
             executable.path.read_bytes(),
         )
 
@@ -141,13 +139,7 @@ class _RecordingFetcher:
         if selected is None:
             raise RunExportError(f"required executable is unavailable: {spec.command}")
         return self._retain_local(
-            {
-                "kind": "executable",
-                "bytes": spec.bytes,
-                "command": spec.command,
-                "executable_id": spec.executable_id,
-                "sha256": spec.sha256,
-            },
+            _host_source(spec),
             Path(selected).resolve().read_bytes(),
         )
 
@@ -197,12 +189,6 @@ class _BundleFetcher:
             for entry in manifest.entries
             if entry.source.get("kind") != "root_run"
         }
-        self.bindings = {
-            _source_key(entry.source): entry.path
-            for entry in manifest.entries
-            if entry.source.get("kind")
-            not in {"root_run", "executable", "viper_source"}
-        }
         self.snapshots = {
             snapshot.source_sha256: snapshot.members for snapshot in manifest.snapshots
         }
@@ -211,15 +197,7 @@ class _BundleFetcher:
 
     def __call__(self, location: StorageModel) -> bytes:
         """Read one bound object or reject the absent original location."""
-        key = _source_key(location.model_dump(mode="json"))
-        try:
-            path = self.bindings[key]
-        except KeyError as exc:
-            raise RunExportError(
-                "bundle has no binding for a referenced payload"
-            ) from exc
-        self.consumed_paths.add(path)
-        return (self.root / path).read_bytes()
+        return self._read_local(location.model_dump(mode="json"))
 
     def read(self, reference: ResolvedFileRef) -> bytes:
         """Read and verify one resolved reference from the bundle."""
@@ -245,21 +223,13 @@ class _BundleFetcher:
         try:
             path = self.entries_by_source[_source_key(source)]
         except KeyError as exc:
-            raise RunExportError("bundle omits a required host payload") from exc
+            raise RunExportError("bundle omits a required payload") from exc
         self.consumed_paths.add(path)
         return (self.root / path).read_bytes()
 
     def read_viper_source(self, reference: ConfigTypeRef) -> bytes:
         """Read one bundled VIPER config source file."""
-        return self._read_local(
-            {
-                "kind": "viper_source",
-                "bytes": reference.bytes,
-                "path": reference.path,
-                "sha256": reference.sha256,
-                "symbol": reference.symbol,
-            }
-        )
+        return self._read_local(_host_source(reference))
 
     def read_plan_source(self, location: GitFileRef) -> bytes:
         """Read one bundled workspace source dependency from a frozen plan."""
@@ -274,15 +244,7 @@ class _BundleFetcher:
 
     def read_external_executable_spec(self, spec: ExternalExecutableSpec) -> bytes:
         """Read one bundled executable selected by a planned retrieval."""
-        return self._read_local(
-            {
-                "kind": "executable",
-                "bytes": spec.bytes,
-                "command": spec.command,
-                "executable_id": spec.executable_id,
-                "sha256": spec.sha256,
-            }
-        )
+        return self._read_local(_host_source(spec))
 
     def list_snapshot_files(
         self,
@@ -299,12 +261,12 @@ class _BundleFetcher:
         paths = []
         for member in members:
             entry = self.entries[member]
-            location = _model_or_none(_STORAGE_ADAPTER, entry.source)
-            if not isinstance(
-                location,
-                (GitFileRef, HuggingFaceFileRef, LocalFileRef, GcsFileRef),
-            ):
-                raise RunExportError("snapshot member has no storage binding")
+            try:
+                location = _STORAGE_ADAPTER.validate_python(entry.source)
+            except (TypeError, ValueError) as error:
+                raise RunExportError(
+                    "snapshot member has no storage binding"
+                ) from error
             if location != snapshot_location(snapshot, location.path):
                 raise RunExportError("snapshot member belongs to another snapshot")
             paths.append(location.path)
@@ -330,14 +292,6 @@ class _BundleFetcher:
             raise RunExportError("bundle contains an unreachable payload")
         if self.consumed_snapshots != set(self.snapshots):
             raise RunExportError("bundle contains an unreachable snapshot")
-
-
-def _model_or_none(adapter: TypeAdapter[Any], value: object) -> Any | None:
-    """Return the matching protocol model or the mismatch sentinel."""
-    try:
-        return adapter.validate_python(value)
-    except (TypeError, ValidationError, ValueError):
-        return None
 
 
 def _entry(
@@ -374,10 +328,7 @@ def _source_repository(
         "",
     )
     try:
-        raw = verify_resolved_file_bytes(
-            resolved_run.spec,
-            bootstrap(resolved_run.spec.stored_at),
-        )
+        raw = bootstrap.read(resolved_run.spec)
         run = RunPlan.model_validate(parse_yaml_bytes(raw))
     except (yaml.YAMLError, ValueError, TypeError) as exc:
         raise RunExportError("run specification is invalid") from exc
@@ -385,14 +336,14 @@ def _source_repository(
 
 
 def export_run(
-    repository_root: Path,
+    root: Path,
     resolved_run_path: Path,
     output: Path,
     *,
     trusted_source_repositories: frozenset[str],
 ) -> RunExportResult:
     """Verify and export one complete terminal run evidence graph."""
-    root = repository_root.resolve()
+    root = root.resolve()
     terminal_path = resolved_run_path.resolve()
     destination = output.resolve()
     if not terminal_path.is_relative_to(root):
@@ -493,13 +444,13 @@ def verify_run_bundle(
     *,
     trusted_source_repositories: frozenset[str],
     expected_manifest_sha256: SHA256 | None = None,
-    repository_root: Path | None = None,
+    root: Path | None = None,
 ) -> RunExportResult:
     """Verify bundled evidence and check executable source against Git."""
-    root = bundle_path.resolve()
-    if not root.is_dir() or bundle_path.is_symlink():
+    bundle = bundle_path.resolve()
+    if not bundle.is_dir() or bundle_path.is_symlink():
         raise RunExportError("bundle path is not a regular directory")
-    manifest, manifest_raw = _load_manifest(root / "manifest.json")
+    manifest, manifest_raw = _load_manifest(bundle / "manifest.json")
     manifest_sha256 = hashlib.sha256(manifest_raw).hexdigest()
     if (
         expected_manifest_sha256 is not None
@@ -511,26 +462,24 @@ def verify_run_bundle(
         *(PurePosixPath(e.path) for e in manifest.entries),
     }
     observed: set[PurePosixPath] = set()
-    for path in root.rglob("*"):
+    for path in bundle.rglob("*"):
         if path.is_symlink():
             raise RunExportError("bundle contains a symlink")
         if path.is_file():
-            observed.add(PurePosixPath(path.relative_to(root).as_posix()))
+            observed.add(PurePosixPath(path.relative_to(bundle).as_posix()))
     if observed != expected:
         raise RunExportError("bundle files differ from the manifest")
     for entry in manifest.entries:
-        raw = (root / entry.path).read_bytes()
+        raw = (bundle / entry.path).read_bytes()
         if len(raw) != entry.bytes:
             raise RunExportError(f"bundle byte count differs: {entry.path}")
         if hashlib.sha256(raw).hexdigest() != entry.sha256:
             raise RunExportError(f"bundle SHA-256 differs: {entry.path}")
-    if manifest.root_run not in {entry.path for entry in manifest.entries}:
-        raise RunExportError("bundle root run is absent from the manifest")
     try:
         resolved_run = RunResult.model_validate(
-            parse_yaml_bytes((root / manifest.root_run).read_bytes())
+            parse_yaml_bytes((bundle / manifest.root_run).read_bytes())
         )
-        fetcher = _BundleFetcher(root, manifest, repository_root)
+        fetcher = _BundleFetcher(bundle, manifest, root)
         verify_run_result(
             resolved_run,
             policy=VerificationPolicy(
@@ -548,8 +497,8 @@ def verify_run_bundle(
     ) as exc:
         raise RunExportError("bundle evidence graph is invalid") from exc
     return RunExportResult(
-        bundle_path=root,
-        manifest_path=root / "manifest.json",
+        bundle_path=bundle,
+        manifest_path=bundle / "manifest.json",
         manifest_sha256=manifest_sha256,
         file_count=len(manifest.entries),
         total_bytes=sum(item.bytes for item in manifest.entries),

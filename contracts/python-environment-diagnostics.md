@@ -88,6 +88,14 @@
 | <nobr><code>PED-VR-02</code></nobr> | <nobr><code>PED-REQ-02</code></nobr> | The CLI returns a structured healthy report for one unambiguous environment and a structured nonzero failure containing the duplicate-distribution evidence for a conflicting environment. | [test_env_doctor_reports_active_interpreter](../tests/test_cli.py) | [test_env_doctor_fails_with_duplicate_distribution_evidence](../tests/test_cli.py) |
 <!-- contract-protocol:generated:end -->
 
+### Current CLI observers
+
+The completed gate commands and plan files retain their original acceptance
+record. Current JSON process coverage uses
+`tests/test_cli.py::CommandLineTests::test_cli_json_success_contract` and
+`tests/test_cli.py::CommandLineTests::test_cli_json_failure_contract`. The former
+all-command JSON smoke test was removed because it repeated these observations.
+
 ## 2. Claim
 
 VIPER rejects ambiguous Python environments with enough evidence to locate the conflicting installations before a run starts.

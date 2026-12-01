@@ -34,8 +34,6 @@ from viper._storage_registry import StorageRegistry, StorageRegistryError
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError
 from viper.execution._offload_worker import drain_once
-from viper.execution._promotion import _ImportedReader
-from viper.execution.errors import RunPromotionError
 from viper.references import (
     CloudFileRef,
     CloudStageResultSnapshotRef,
@@ -191,7 +189,7 @@ def test_exact_promotion_rejects_unverified_binding(
     _services(monkeypatch, cloud)
     import_publication_copies(tmp_path, (copy,))
     reference = resolve_snapshot_file_ref(copy.source, copy.source_files[0])
-    reader = _ImportedReader(ArtifactStore(tmp_path))
+    reader = ArtifactStore(tmp_path, allow_foreign_local=False)
     assert reader.read(reference) == b"weights"
     unknown = reference.model_copy(
         update={
@@ -200,10 +198,10 @@ def test_exact_promotion_rejects_unverified_binding(
             )
         }
     )
-    with pytest.raises(RunPromotionError, match="original file binding"):
+    with pytest.raises(VerificationError, match="snapshot inventory"):
         reader.read(unknown)
     wrong = reference.model_copy(update={"sha256": "0" * 64})
-    with pytest.raises(RunPromotionError, match="conflicting source identity"):
+    with pytest.raises(VerificationError, match="snapshot inventory"):
         reader.read(wrong)
 
 

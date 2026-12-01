@@ -125,14 +125,14 @@ class TransferSpace:
         if not fetcher.cache_root.is_relative_to(self.cache):
             raise RunPromotionError("source reader must use the copy's cache")
         fetcher._prepare_cloud = self.configure_cloud
-        for cloud in fetcher._cloud_services.values():
+        for cloud in fetcher.store._clients.values():
             self.configure_cloud(cloud)
 
     def release(self, fetcher: RunFetcher) -> None:
         """Remove owned downloads after the caller checks peak usage and limits."""
         if not fetcher.cache_root.is_relative_to(self.cache):
             raise RunPromotionError("cleanup requires the copy's cache")
-        cache = fetcher._verified_objects
+        cache = fetcher.store.downloads
         completed = {}
         for reference, path in fetcher._verified_paths.items():
             if path.is_relative_to(cache.root):

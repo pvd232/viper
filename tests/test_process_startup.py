@@ -348,17 +348,23 @@ print(startup.model_dump_json())
     receipt = runtime.ProcessStartupReceipt.model_validate_json(completed.stdout)
     verify_process_startup("train", 7, controls, CPUComputeSpec(), receipt)
     selected = next(item for item in receipt.generators if item.family == "jax_key")
-    for changed in (
-        tuple(item for item in receipt.generators if item != selected),
-        receipt.generators + (selected,),
-        tuple(
-            item.model_copy(update={"jax_implementation": "unsafe_rbg"})
-            if item == selected
-            else item
-            for item in receipt.generators
+    for changed, message in (
+        (
+            tuple(item for item in receipt.generators if item != selected),
+            "generator receipt multiplicities differ",
+        ),
+        (receipt.generators + (selected,), "generator receipt multiplicities differ"),
+        (
+            tuple(
+                item.model_copy(update={"jax_implementation": "unsafe_rbg"})
+                if item == selected
+                else item
+                for item in receipt.generators
+            ),
+            "JAX key receipts differ",
         ),
     ):
-        with pytest.raises(VerificationError, match="JAX key receipts differ"):
+        with pytest.raises(VerificationError, match=message):
             verify_process_startup(
                 "train",
                 7,

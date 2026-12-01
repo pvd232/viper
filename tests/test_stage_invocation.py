@@ -120,8 +120,10 @@ def test_stage_loader_requires_exact_decorated_top_level_callable(
         load_stage_callable(path, reference, import_root=tmp_path)
 
 
-def test_stage_loader_resolves_standard_src_layout(tmp_path: Path) -> None:
-    """Load project imports from a repository-local ``src`` package root."""
+def test_stage_loader_resolves_standard_src_layout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Load src-layout code and restore colliding imports on every exit."""
     package_root = tmp_path / "src/example_project"
     package_root.mkdir(parents=True)
     (package_root / "__init__.py").write_text(
@@ -150,6 +152,9 @@ def test_stage_loader_resolves_standard_src_layout(tmp_path: Path) -> None:
         bytes=len(raw),
     )
 
+    previous = ModuleType("example_project")
+    monkeypatch.setitem(sys.modules, "example_project", previous)
+    before = tuple(sys.path)
     loaded = cast(
         WorkspaceModuleCallable,
         load_stage_callable(path, reference, import_root=tmp_path),
@@ -162,6 +167,26 @@ def test_stage_loader_resolves_standard_src_layout(tmp_path: Path) -> None:
     assert workspace_modules["example_project.config"].ProjectConfig is (
         stage_definition(loaded).config_type
     )
+    assert sys.modules["example_project"] is previous
+    assert "example_project.config" not in sys.modules
+    assert tuple(sys.path) == before
+
+    broken = raw + b"\nraise RuntimeError('broken import')\n"
+    path.write_bytes(broken)
+    with pytest.raises(StageDefinitionError, match="raised during import"):
+        load_stage_callable(
+            path,
+            reference.model_copy(
+                update={
+                    "sha256": hashlib.sha256(broken).hexdigest(),
+                    "bytes": len(broken),
+                }
+            ),
+            import_root=tmp_path,
+        )
+    assert sys.modules["example_project"] is previous
+    assert "example_project.config" not in sys.modules
+    assert tuple(sys.path) == before
 
 
 def test_stage_worker_activates_loaded_workspace_modules(

@@ -6,51 +6,14 @@ import json
 import sys
 import tempfile
 from pathlib import Path
-from typing import Literal
 
-from pydantic import Field
-
-from .._graph import PromotionInventory
-from .._schema import AbsolutePath, ProtocolModel
 from .._source import RunFetcher
 from ..cloud import ViperCloud
 from ..serialization import document_digest, replace_synchronized
-from ..storage import (
-    ArtifactStore,
-    RunPromotionPolicy,
-    TransferLimits,
-    ViperCloudDestination,
-)
-from ._promotion import publish_exact_graph
+from ..storage import ArtifactStore
+from ._promotion import CopyRequest, publish_exact_graph
 from ._promotion_journal import PublicationJournal
 from ._promotion_transfer import TransferSpace
-
-
-class CopyRequest(ProtocolModel):
-    """Describe one additional publication and its required source files."""
-
-    schema_version: Literal[2] = Field(
-        default=2, description="Exact-copy request format."
-    )
-    repository_root: AbsolutePath = Field(
-        description="Workspace used to read the original run and source code."
-    )
-    inventory: PromotionInventory = Field(
-        description="Selected runs and required file identities."
-    )
-    policy: RunPromotionPolicy = Field(
-        description="Cloud hosts receiving the additional graph."
-    )
-    destination: ViperCloudDestination = Field(
-        description="Owner and workspace used inside each target host."
-    )
-    limits: TransferLimits = Field(
-        description="Disk and connection budgets for the copy process."
-    )
-    trusted_source_repositories: frozenset[str] = Field(
-        default_factory=frozenset,
-        description="Additional code repositories permitted during verification.",
-    )
 
 
 def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:

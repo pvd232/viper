@@ -553,7 +553,7 @@ def test_catalog_rejects_unrelated_schema_and_read_creation(tmp_path: Path) -> N
     """Keep absent and unsupported databases untouched by catalog queries."""
     source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
     index = Catalog(tmp_path)
-    for read in (index.runs, index.resource_page, index.resource_head):
+    for read in (index.runs, index.benchmarks):
         with pytest.raises(FileNotFoundError):
             read()
     assert not index.path.parent.exists()
@@ -573,7 +573,7 @@ def test_catalog_rejects_unrelated_schema_and_read_creation(tmp_path: Path) -> N
         connection.execute("PRAGMA user_version = 99")
     before = index.path.read_bytes()
     with pytest.raises(sqlite3.DatabaseError, match="schema version is unsupported"):
-        index.resource_page()
+        index.benchmarks()
     with pytest.raises(sqlite3.DatabaseError, match="schema version is unsupported"):
         index.refresh_knowledge()
     assert index.path.read_bytes() == before
@@ -610,99 +610,6 @@ def test_catalog_cursor_rejects_invalid_offsets_and_query_identity(
         index.runs(RunQuery(cursor=cursor))
     with pytest.raises(ValueError, match="cursor is invalid"):
         index.runs(RunQuery(cursor="!invalid!"))
-
-
-def test_catalog_resource_pages_use_typed_sources_and_bounded_keys(
-    tmp_path: Path,
-) -> None:
-    """Discover every typed run exactly once and reject orphan or corrupt entries."""
-    checked = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
-    sources = tuple(
-        _catalog_source(
-            replace(
-                checked,
-                result=checked.result.model_copy(
-                    update={
-                        "completed_at": checked.result.completed_at
-                        + timedelta(seconds=i)
-                    }
-                ),
-            )
-        )
-        for i in range(205)
-    )
-    index = Catalog(tmp_path)
-    index.refresh(runs=sources)
-    orphan = "0" * 64
-    with closing(sqlite3.connect(index.path)) as connection, connection:
-        connection.execute("INSERT INTO sources VALUES (?, ?, 1, NULL)", (orphan, "{}"))
-    cursor = None
-    references = []
-    sizes = []
-    while True:
-        page, cursor = index.resource_page(cursor)
-        sizes.append(len(page))
-        references.extend(index.resource_reference(kind, key) for key, kind in page)
-        if cursor is None:
-            break
-    assert sizes == [100, 100, 5]
-    assert set(references) == {source.reference for source in sources}
-    assert index.resource_head()["sources"] == len(sources)
-    assert (
-        index.resource_head()["sha256"]
-        == hashlib.sha256(index.path.read_bytes()).hexdigest()
-    )
-    with pytest.raises(ValueError, match="unknown catalog resource"):
-        index.resource_reference("run", orphan)
-    with pytest.raises(ValueError, match="unknown catalog resource"):
-        index.resource_reference("evidence", orphan)
-    with pytest.raises(ValueError, match="resource cursor or limit"):
-        index.resource_page(limit=101)
-    with pytest.raises(ValueError, match="resource cursor or limit"):
-        index.resource_page("not-a-key")
-
-    page, _ = index.resource_page(limit=1)
-    key, kind = page[0]
-    with pytest.raises(ValueError, match="unknown catalog resource"):
-        index.resource_reference("benchmark", key)
-    with closing(sqlite3.connect(index.path)) as connection, connection:
-        connection.execute(
-            "UPDATE sources SET reference_json = ? WHERE source_key = ?",
-            (
-                sources[0]
-                .reference.model_copy(update={"sha256": "f" * 64})
-                .model_dump_json(),
-                key,
-            ),
-        )
-    with pytest.raises(ValueError, match="reference differs from its key"):
-        index.resource_reference(kind, key)
-
-
-def test_catalog_head_retries_after_atomic_replacement(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Observe a count and digest from the same catalog generation."""
-    source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
-    index = Catalog(tmp_path)
-    index.refresh(runs=(source,))
-    digest = hashlib.file_digest
-
-    def replace_then_hash(stream, algorithm):
-        """Replace the catalog after the reader has obtained the old count."""
-        if observe.call_count == 1:
-            index.refresh()
-        return digest(stream, algorithm)
-
-    observe = Mock(side_effect=replace_then_hash)
-    monkeypatch.setattr(hashlib, "file_digest", observe)
-    head = index.resource_head()
-    assert observe.call_count == 2
-    assert head == {
-        "sha256": hashlib.sha256(index.path.read_bytes()).hexdigest(),
-        "sources": 0,
-    }
 
 
 def _reuse_receipt() -> StageReuseReceipt:

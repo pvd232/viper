@@ -372,7 +372,7 @@ def test_scoped_fetcher_reads_registered_foreign_identity_without_foreign_io(
     monkeypatch.setattr("viper._source.local_artifact_store", _no_cloud_client)
     monkeypatch.setattr("viper.storage.local_artifact_store", _no_cloud_client)
     with RunFetcher(active_root, store, "") as fetcher:
-        with pytest.raises(LocalStoreError, match="not registered"):
+        with pytest.raises(LocalStoreError, match="different store"):
             fetcher.read(reference)
     source = LocalStageResultSnapshotRef.model_validate(
         reference.stored_at.model_dump(exclude={"path"})

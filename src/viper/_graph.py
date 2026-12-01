@@ -118,7 +118,6 @@ class RunGraphReader:
         self._read_budget: _ReadBudget | None = None
         self.source_files: dict[StorageModel, tuple[int, str]] = {}
         self.source_members: dict[SourceSnapshot, tuple[StorageModel, ...]] = {}
-        self.dependencies: dict[SourceSnapshot, set[SourceSnapshot]] = {}
         self.documents: dict[SourceSnapshot, dict[str, BaseModel]] = {}
         self._reading: list[StorageModel] = []
 
@@ -143,7 +142,7 @@ class RunGraphReader:
     def discover_inventory(
         self, inventory: PromotionInventory
     ) -> tuple[SourceSnapshot, ...]:
-        """List the required files and return snapshots in dependency order."""
+        """List required files and snapshots in first-discovery order."""
         for reference in inventory.roots:
             self.discover_reference(reference, RunResult.model_validate)
         for reference in inventory.supporting_roots:
@@ -153,33 +152,12 @@ class RunGraphReader:
             if actual is None:
                 raise self.error_type(f"inventory item is unreachable: {role}")
             self._record_file(reference.stored_at, reference.bytes, reference.sha256)
-        ordered: list[SourceSnapshot] = []
-        active: set[SourceSnapshot] = set()
-        complete: set[SourceSnapshot] = set()
-
-        def visit(snapshot: SourceSnapshot) -> None:
-            """Place each dependency before the snapshot that uses it."""
-            if snapshot in active:
-                raise self.error_type("storage cycle")
-            if snapshot in complete:
-                return
-            active.add(snapshot)
-            for child in sorted(
-                self.dependencies.get(snapshot, ()), key=lambda x: x.model_dump_json()
-            ):
-                visit(child)
-            active.remove(snapshot)
-            complete.add(snapshot)
-            ordered.append(snapshot)
-
-        for snapshot in self.source_members:
-            visit(snapshot)
         if self._read_budget is not None:
             self._read_budget.prepare_reader(self.fetcher)
             for locations in self.source_members.values():
                 sizes = [self.source_files[file][0] for file in locations]
                 self._read_budget.check(sum(sizes), max(sizes, default=0))
-        return tuple(ordered)
+        return tuple(self.source_members)
 
     def read_document(self, reference: ResolvedFileRef) -> bytes:
         """Read a run document through the supplied fetcher."""
@@ -219,10 +197,6 @@ class RunGraphReader:
         self._record_file(location, reference.bytes, reference.sha256)
         snapshot = snapshot_for(location)
         self.discover_snapshot(snapshot)
-        if self._reading:
-            parent = snapshot_for(self._reading[-1])
-            if parent != snapshot:
-                self.dependencies.setdefault(parent, set()).add(snapshot)
         selected_decoder = decoder or self.document_decoder(reference)
         if selected_decoder is None:
             return

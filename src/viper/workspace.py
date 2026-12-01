@@ -25,7 +25,7 @@ from .references import (
     GitSource,
     RunPlanRef,
     SnapshotFileRef,
-    byte_identity_mismatch,
+    mismatch,
 )
 from .repository import resolve_path
 from .runs import RunPlan, RunStageRef
@@ -245,7 +245,7 @@ def checked_plan_reference(
         and plan.stored_at.repository != source.repository
     ):
         raise WorkspaceError("immutable plan reference differs from workspace identity")
-    if byte_identity_mismatch(raw, plan.bytes, plan.sha256) is not None:
+    if mismatch(raw, plan.bytes, plan.sha256) is not None:
         raise WorkspaceError("RunPlan bytes differ from the immutable plan reference")
     if fetcher(plan.stored_at) != raw:
         raise WorkspaceError("RunPlan bytes differ from the immutable plan")
@@ -254,8 +254,8 @@ def checked_plan_reference(
 
 def checked_stage_document(reference: RunStageRef, raw: bytes) -> StageApplicationUnion:
     """Decode a stage only after its byte identity matches its frozen reference."""
-    if mismatch := byte_identity_mismatch(raw, reference.bytes, reference.sha256):
-        raise WorkspaceError(f"stage spec {mismatch[0]} differs from RunStageRef")
+    if difference := mismatch(raw, reference.bytes, reference.sha256):
+        raise WorkspaceError(f"stage spec {difference[0]} differs from RunStageRef")
     return load_stage_document(parse_yaml_bytes(raw))
 
 

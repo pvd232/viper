@@ -5,7 +5,7 @@ from __future__ import annotations
 import fcntl
 import os
 from collections.abc import Generator
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from pathlib import Path
 from threading import Lock
 from types import TracebackType
@@ -16,6 +16,28 @@ from .references import FileIdentity
 from .repository import resolve_path
 
 
+@contextmanager
+def file_lock(
+    path: Path, *, shared: bool = False, blocking: bool = True
+) -> Generator[bool, None, None]:
+    """Hold a file lock, reporting an immediate conflict when nonblocking."""
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    flags = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+    if not blocking:
+        flags |= fcntl.LOCK_NB
+    try:
+        try:
+            fcntl.flock(descriptor, flags)
+        except BlockingIOError:
+            if blocking:
+                raise
+            yield False
+        else:
+            yield True
+    finally:
+        os.close(descriptor)
+
+
 class PayloadLocks:
     """Share read locks between workflows and give cleanup exclusive access."""
 
@@ -24,39 +46,23 @@ class PayloadLocks:
         self.repository_root = repository_root.resolve(strict=True)
         self.store = validate_repo_rel_path(store)
 
-    def _open(self, identity: FileIdentity) -> int:
-        """Open the lock file for this file hash."""
+    def _path(self, identity: FileIdentity) -> Path:
+        """Resolve the lock file for this file hash."""
         path = resolve_path(
             self.repository_root,
             f"{self.store}/.locks/{identity.sha256[:2]}/{identity.sha256}.lock",
             operation="write",
         )
         path.parent.mkdir(parents=True, exist_ok=True)
-        return os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        return path
 
-    @contextmanager
-    def reader(self, identity: FileIdentity) -> Generator[None, None, None]:
+    def reader(self, identity: FileIdentity) -> AbstractContextManager[bool]:
         """Keep a read lock until the caller exits this block."""
-        descriptor = self._open(identity)
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_SH)
-            yield
-        finally:
-            os.close(descriptor)
+        return file_lock(self._path(identity), shared=True)
 
-    @contextmanager
-    def exclusive(self, identity: FileIdentity) -> Generator[bool, None, None]:
+    def exclusive(self, identity: FileIdentity) -> AbstractContextManager[bool]:
         """Try an exclusive lock immediately and report whether it succeeded."""
-        descriptor = self._open(identity)
-        try:
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                yield False
-                return
-            yield True
-        finally:
-            os.close(descriptor)
+        return file_lock(self._path(identity), blocking=False)
 
 
 class WorkflowReaders:

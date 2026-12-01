@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
-import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
@@ -69,7 +68,7 @@ from ..reuse import (
     artifact_input_identity,
     member_input_identity,
 )
-from ..serialization import document_digest, parse_yaml_bytes
+from ..serialization import parse_yaml_bytes, replace_synchronized
 from ..stages import (
     ComputationApplication,
     DownloadApplication,
@@ -80,7 +79,6 @@ from ..storage import ArtifactStore, snapshot_file, workflow
 from ..verification import (
     bind_producer,
     select_artifact_in_run,
-    verify_artifact_in_run,
     verify_pointer_producer,
     verify_producer_artifact,
     verify_snapshot_artifact,
@@ -482,22 +480,7 @@ def capture_external_input(
         raise RunError(
             "input.local.capture: captured path escapes the attempt workspace"
         )
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            dir=target.parent,
-            prefix=f".{target.name}.",
-            delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    replace_synchronized(target, raw)
     snapshot_path = captured_input_snapshot_path(
         stage_id=stage_id,
         input_name=input_name,
@@ -514,7 +497,7 @@ def capture_external_input(
     )
 
 
-def _artifact_members(
+def bind_members(
     repository_root: Path | None,
     reference: RunResultRef,
     selection: StageArtifactRef | None,
@@ -545,32 +528,6 @@ def _artifact_members(
             )
 
 
-def artifact_reference(
-    repository_root: Path | None,
-    reference: RunResultRef,
-    selection: StageArtifactRef,
-    *,
-    member: RelPath | None = None,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-) -> ResolvedFileRef:
-    """Select the expected immutable file reference before accessing its payload."""
-    _, _, members = _artifact_members(
-        repository_root,
-        reference,
-        selection,
-        benchmark_result,
-        trusted_source_repositories,
-    )
-    if None in members:
-        return members[None]
-    if member is None:
-        raise ValueError("select an exact artifact bundle member")
-    if member not in members:
-        raise ValueError("artifact bundle does not contain the selected member")
-    return members[member]
-
-
 @contextmanager
 def _open_object(
     root: Path, repository: str, reference: ResolvedFileRef
@@ -593,7 +550,7 @@ def bind_artifact(
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ArtifactObject:
     """Bind one immutable file or bundle to lazy, path-free access."""
-    root, repository, members = _artifact_members(
+    root, repository, members = bind_members(
         repository_root,
         reference,
         selection,
@@ -601,48 +558,3 @@ def bind_artifact(
         trusted_source_repositories,
     )
     return artifact_value(members, partial(_open_object, root, repository))
-
-
-def artifact_path(
-    repository_root: Path | None,
-    reference: RunResultRef,
-    selection: StageArtifactRef,
-    *,
-    member: RelPath | None = None,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-) -> Path:
-    """Return the verified local path of a selected artifact or bundle member.
-
-    A single-file artifact always selects its declared file. For a bundle,
-    member selects an exact relative path; omit it to obtain the whole bundle.
-    """
-    owner = current_session()
-    if owner is None:
-        raise ValueError("artifact_path requires an active storage.workflow")
-    root = (
-        owner.root if repository_root is None else repository_root.resolve(strict=True)
-    )
-    if owner.root != root:
-        raise ValueError("artifact path belongs to another workflow root")
-    fetcher, policy, pointer, producer = artifact_producer(
-        root, reference, selection, benchmark_result, trusted_source_repositories
-    )
-    store = fetcher.store
-    verified = verify_artifact_in_run(
-        pointer,
-        verified_run=producer,
-        policy=policy,
-        expected_data_role=None,
-        materialization_path=None,
-        fetcher=fetcher,
-    )
-    if verified.artifact.kind == "bundle" and member is not None:
-        for selected, file in zip(
-            verified.artifact.members, verified.references, strict=True
-        ):
-            if selected.relative_path == member:
-                return store.adopt_verified_reference(file, fetcher.path(file))
-        raise ValueError("artifact bundle does not contain the selected member")
-    target = f"{store.store}/bundles/{document_digest(pointer)}"
-    return materialize_verified_artifact(root, target, verified)

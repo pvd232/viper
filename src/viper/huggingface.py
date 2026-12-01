@@ -6,9 +6,8 @@ import hashlib
 import importlib
 import logging
 import os
-import tempfile
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
@@ -39,6 +38,7 @@ from ._cloud import (
     canonical_json_bytes,
     discovery_root,
     resolve_publication_source,
+    restore_path,
 )
 from ._schema import SHA256, RelPath, validate_repo_rel_path
 from .references import (
@@ -353,23 +353,6 @@ class HuggingFaceProvider(ViperCloudProvider):
             raise ViperCloudError("remote publication outcome is unresolved")
         return found[0] if found else None
 
-    def file_ref(
-        self,
-        snapshot: CloudStageResultSnapshotRef,
-        path: RelPath,
-    ) -> HuggingFaceFileRef:
-        """Address one canonical path in a Hugging Face commit."""
-        if not isinstance(snapshot, HuggingFaceStageResultSnapshotRef):
-            raise TypeError(
-                "HuggingFaceProvider requires a HuggingFaceStageResultSnapshotRef"
-            )
-        return HuggingFaceFileRef(
-            repository=snapshot.repository,
-            commit=snapshot.commit,
-            path=path,
-            repo_type=snapshot.repo_type,
-        )
-
     def _download(self, location: HuggingFaceFileRef) -> Path:
         """Resolve one exact Hub file into the verified Hub cache."""
         try:
@@ -406,83 +389,60 @@ class HuggingFaceProvider(ViperCloudProvider):
 
     def fetch(self, location: CloudFileRef) -> bytes:
         """Read and verify a member of the sealed Hugging Face revision."""
-        if not isinstance(location, HuggingFaceFileRef):
-            raise TypeError("HuggingFaceProvider requires a HuggingFaceFileRef")
-        identity = self._member(location)
-        raw = self._download(
-            location.model_copy(update={"path": f"files/{location.path}"})
-        ).read_bytes()
-        if (
-            len(raw) != identity.bytes
-            or hashlib.sha256(raw).hexdigest() != identity.sha256
-        ):
-            raise ViperCloudError("Hugging Face file identity changed")
-        return raw
+        output = BytesIO()
+        self._transfer(location, None, output.write)
+        return output.getvalue()
 
-    def fetch_to_path(
+    def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> None:
+        """Check the complete sealed identity without retaining file bytes."""
+        self._transfer(reference, identity)
+
+    @contextmanager
+    def _chunks(self, location: HuggingFaceFileRef) -> Iterator[Iterator[bytes]]:
+        """Read chunks from the Hub or its pinned cache."""
+        path = f"files/{location.path}"
+        if self.stream_files:
+            url = hf_hub_url(
+                self.repository,
+                path,
+                repo_type=self._api_repo_type,
+                revision=location.commit,
+            )
+            with _stream_hub_file(
+                url, build_hf_headers(token=self.api.token)
+            ) as chunks:
+                yield chunks
+        else:
+            with self._download(location.model_copy(update={"path": path})).open(
+                "rb"
+            ) as stream:
+                yield iter(lambda: stream.read(1024 * 1024), b"")
+
+    def _transfer(
         self,
         location: CloudFileRef,
-        identity: SnapshotFileRef,
-        destination: Path,
-    ) -> Path:
-        """Materialize one Hugging Face file atomically beneath the workspace."""
-        target = destination if destination.is_absolute() else self.root / destination
-        target = target.resolve()
-        if not target.is_relative_to(self.root):
-            raise ViperCloudError("Hugging Face destination escapes the workspace")
-        if target.exists():
-            raise ViperCloudError("Hugging Face destination already exists")
+        identity: SnapshotFileRef | None,
+        write: Callable[[bytes], object] | None = None,
+    ) -> None:
+        """Validate and stream a sealed file to an optional sink."""
         if not isinstance(location, HuggingFaceFileRef):
             raise TypeError("HuggingFaceProvider requires a HuggingFaceFileRef")
-        if identity != self._member(location):
-            raise ViperCloudError("Hugging Face file differs from its sealed manifest")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            dir=target.parent,
-            prefix=f".{target.name}.",
-        )
-        temporary = Path(temporary_name)
+        member = self._member(location)
+        if identity is not None and identity != member:
+            raise ViperCloudError("cloud file identity changed")
+        digest = hashlib.sha256()
+        size = 0
         try:
-            digest_state = hashlib.sha256()
-            size = 0
-            with os.fdopen(descriptor, "wb") as target_stream:
-                if self.stream_files:
-                    url = hf_hub_url(
-                        self.repository,
-                        f"files/{location.path}",
-                        repo_type=self._api_repo_type,
-                        revision=location.commit,
-                    )
-                    with _stream_hub_file(
-                        url, build_hf_headers(token=self.api.token)
-                    ) as chunks:
-                        for chunk in chunks:
-                            size += len(chunk)
-                            if size > identity.bytes:
-                                raise ViperCloudError(
-                                    "Hugging Face file exceeds its recorded size"
-                                )
-                            digest_state.update(chunk)
-                            target_stream.write(chunk)
-                else:
-                    payload = location.model_copy(
-                        update={"path": f"files/{location.path}"}
-                    )
-                    with self._download(payload).open("rb") as source_stream:
-                        while chunk := source_stream.read(1024 * 1024):
-                            size += len(chunk)
-                            if size > identity.bytes:
-                                raise ViperCloudError(
-                                    "Hugging Face file exceeds its recorded size"
-                                )
-                            digest_state.update(chunk)
-                            target_stream.write(chunk)
-                target_stream.flush()
-                os.fsync(target_stream.fileno())
-            digest = digest_state.hexdigest()
-            if temporary.stat().st_size != identity.bytes or digest != identity.sha256:
-                raise ViperCloudError("Hugging Face file identity changed")
-            os.replace(temporary, target)
+            with self._chunks(location) as chunks:
+                for chunk in chunks:
+                    size += len(chunk)
+                    if size > member.bytes:
+                        raise ViperCloudError(
+                            "Hugging Face file exceeds its recorded size"
+                        )
+                    digest.update(chunk)
+                    if write is not None:
+                        write(chunk)
         except (
             HfHubHTTPError,
             httpx.HTTPError,
@@ -490,8 +450,18 @@ class HuggingFaceProvider(ViperCloudProvider):
             requests.RequestException,
         ) as error:
             raise ViperCloudError("Hugging Face restore failed") from error
-        finally:
-            temporary.unlink(missing_ok=True)
+        if size != member.bytes or digest.hexdigest() != member.sha256:
+            raise ViperCloudError("Hugging Face file identity changed")
+
+    def fetch_to_path(
+        self, location: CloudFileRef, identity: SnapshotFileRef, destination: Path
+    ) -> Path:
+        """Materialize a verified file atomically beneath the workspace."""
+        with restore_path(self.root, destination) as (target, temporary):
+            with temporary.open("wb") as stream:
+                self._transfer(location, identity, stream.write)
+                stream.flush()
+                os.fsync(stream.fileno())
         return target
 
     def read_manifest(self, snapshot: CloudStageResultSnapshotRef) -> RevisionManifest:
@@ -508,6 +478,7 @@ class HuggingFaceProvider(ViperCloudProvider):
         manifest = self._manifest_cache.get(snapshot.commit)
         if manifest is None:
             manifest_ref = self.file_ref(snapshot, _MANIFEST_PATH)
+            assert isinstance(manifest_ref, HuggingFaceFileRef)
             manifest = RevisionManifest.model_validate_json(
                 self._download(manifest_ref).read_bytes()
             )

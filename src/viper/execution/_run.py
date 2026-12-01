@@ -36,27 +36,6 @@ def run(
     return result
 
 
-def retry(
-    repository_root: Path,
-    run_spec_path: Path,
-    *,
-    plan: RunPlanRef | None = None,
-    timeout_seconds: float | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-    _session: PublicationSession | None = None,
-) -> RunExecutionResult:
-    """Retry one plan with the caller's explicit prior-run source trust."""
-    return run(
-        repository_root,
-        run_spec_path,
-        plan=plan,
-        _session=_session,
-        timeout_seconds=timeout_seconds,
-        retry=True,
-        trusted_source_repositories=trusted_source_repositories,
-    )
-
-
 def execute_benchmark_confirmation(
     repository_root: Path,
     run_spec_path: Path,

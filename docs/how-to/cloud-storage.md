@@ -441,8 +441,9 @@ The source workspace and existing saved references stay unchanged.
 
 Graph discovery reads saved plans, run records, stage records, and cloud
 manifests. A Hugging Face record can lead to a GCS input. Discovery follows
-that link, lists the input, and keeps the dependency order for publication.
-A separate required-file inventory detects missing application inputs.
+that link and lists the input. Snapshots are copied unchanged, so publication
+uses discovery order; document cycles and conflicting identities are still
+rejected. A separate required-file inventory detects missing application inputs.
 Additional local files are listed with their sizes; their hashes are checked
 when publication prepares the snapshot.
 
@@ -475,9 +476,17 @@ commits. An uncertain upload stays recorded until its outcome can be verified.
 Each host has its own journal and `verified.json`. `result.json` records the
 completed additional publications. The cloud discovery namespace contains
 individual original snapshot identities, copy proofs and Git membership locators.
-Every copied file retains its exact bytes.
-A temporary isolated import verifies the complete selected graph, including
-supporting benchmark results, before reporting success. Keep the returned cloud run references.
+Every copied file retains its exact bytes. All snapshot and Git copies are
+uploaded and verified before discovery registration. Backing records are
+registered before terminal run and benchmark paths. Individual exact-path file
+reads can succeed during registration; complete-run acceptance requires the
+registered closure and its verification.
+
+VIPER verifies the original selected graph, including supporting benchmark
+results, and checks each destination snapshot's membership and bytes. It does
+not import the full graph and repeat scientific verification after an exact
+copy. An explicit fresh restore remains the end-to-end recovery test.
+Keep the returned cloud run references.
 
 The three-argument call retains its single-reference result and workspace-selected
 destination. The additional-host path is opt-in.

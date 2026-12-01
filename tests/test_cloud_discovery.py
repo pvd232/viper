@@ -213,7 +213,7 @@ def test_git_discovery_recovers_payload_when_proof_survives(tmp_path, monkeypatc
     )
     store = ArtifactStore(root, targets=(target,))
     store.registry.register_git_file(proof, raw)
-    assert store.cached_read(reference) is None
+    assert store.downloads.verified_path(reference) is None
     assert store.registry.file_backings(reference) == ()
     cloud = ViperCloud(root, target.repository, provider=provider)
     stale, stale_members = cloud.publish(

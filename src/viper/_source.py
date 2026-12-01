@@ -13,22 +13,19 @@ from weakref import finalize
 
 import viper._subprocess as subprocess
 
-from ._cloud import SnapshotSources, ViperCloudError
+from ._cloud import ViperCloudError
 from ._git_proof import GitFileProof, capture_git_file_proof, verify_git_file_proof
 from ._offload import current_session
 from ._schema import RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._verification.storage import fetch_git_file_bytes
-from ._verified_cache import VerifiedObjectCache, verify_resolved_file_bytes
+from ._verified_cache import verify_resolved_file_bytes
 from .artifact_values import open_file
 from .cloud import CloudReference, ViperCloud
 from .evidence import VerificationError, VerificationPolicy, VerifiedProducerRun
 from .huggingface import HuggingFaceProvider
 from .references import (
-    GcsFileRef,
-    GcsStageResultSnapshotRef,
     GitFileRef,
-    HuggingFaceFileRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
@@ -37,17 +34,13 @@ from .references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
-    snapshot_for,
 )
 from .repository import read_local_git_source, read_source
-from .serialization import document_digest
 from .storage import (
     ArtifactStore,
     LocalStoreError,
     local_artifact_store,
 )
-
-_MAX_EXTERNAL_GIT_CACHE_BYTES = 64 * 1024**2
 
 
 def run_git(repository_root: Path, *arguments: str) -> bytes:
@@ -92,11 +85,9 @@ class RunFetcher:
         ).resolve()
         if not self.cache_root.is_relative_to(self.repository_root):
             raise ValueError("file cache must be inside the workspace")
-        self._external_git_files: dict[GitFileRef, bytes] = {}
         self._authenticated_files: set[GitFileRef] = set()
         self._local_git_roots: set[Path] = set()
         self._git_objects: dict[tuple[Path, str, str], bytes] = {}
-        self._external_git_cache_bytes = 0
         self._external_git_checkout_root = self.cache_root / "git-checkouts"
         if self.cache_root != self.repository_root / ".viper/cache":
             self.store = ArtifactStore(
@@ -111,7 +102,6 @@ class RunFetcher:
             tuple[RunResultRef, VerificationPolicy],
             VerifiedProducerRun,
         ] = {}
-        self._cloud_services: dict[tuple[str, ...], ViperCloud] = {}
         self._prepare_cloud: Callable[[ViperCloud], None] | None = None
         self._reader_stack = ExitStack()
         self._reader_holds: dict[tuple[Path, RelPath], WorkflowReaders] = {}
@@ -161,65 +151,18 @@ class RunFetcher:
                 self._reader_holds[key] = readers
             readers.hold(reference)
 
-    @property
-    def _verified_objects(self) -> VerifiedObjectCache:
-        """Return the store cache used by existing transfer code."""
-        return self.store.downloads
-
     def _cloud_service(self, reference: CloudReference) -> ViperCloud:
         """Reuse a cloud client while honoring any explicitly attached identity."""
-        if isinstance(reference, (GcsFileRef, GcsStageResultSnapshotRef)):
-            key: tuple[str, ...] = ("gcs", reference.bucket, reference.prefix)
-        else:
-            key = ("hf", reference.repository, reference.repo_type)
-        target = self.store.cloud_target(reference, error_type=ValueError)
-        if target is not None:
-            key = (*key, document_digest(target))
-        remembered = self._cloud_services.get(key)
-        if remembered is not None:
-            return remembered
-        if target is not None:
-            cloud = ViperCloud.for_target(self.repository_root, target)
-        elif isinstance(reference, (GcsFileRef, HuggingFaceFileRef)):
-            cloud = ViperCloud.for_reference(self.repository_root, reference)
-        else:
-            cloud = ViperCloud.for_snapshot(self.repository_root, reference)
-        if self.cache_root != self.repository_root / ".viper/cache" and isinstance(
+        cloud = self.store._cloud(
+            reference, root=self.repository_root, error_type=ValueError
+        )
+        if self._prepare_cloud is not None:
+            self._prepare_cloud(cloud)
+        elif self.cache_root != self.repository_root / ".viper/cache" and isinstance(
             cloud.provider, HuggingFaceProvider
         ):
             cloud.provider.cache_dir = self.cache_root / "hub"
-        if self._prepare_cloud is not None:
-            self._prepare_cloud(cloud)
-        self._cloud_services[key] = cloud
         return cloud
-
-    def _local_store(
-        self, location: LocalFileRef | LocalStageResultSnapshotRef
-    ) -> ArtifactStore:
-        """Check this workspace, then the workspace saved in the reference."""
-        if (
-            location.workspace == self.store.repository_root
-            and location.store == self.store.store
-        ):
-            return self.store
-        source = (
-            snapshot_for(location) if isinstance(location, LocalFileRef) else location
-        )
-        if self.store.registry.snapshot(source) is not None:
-            return self.store
-        if self.store.allow_foreign_local and location.workspace.is_dir():
-            original = local_artifact_store(location)
-            record = original.registry.snapshot(source)
-            if record is not None:
-                self.store.registry.register_snapshot(
-                    SnapshotSources(inventory=record.inventory)
-                )
-                return self.store
-        if self.store.discover_snapshot(source) is not None:
-            return self.store
-        raise LocalStoreError(
-            "local snapshot inventory is not registered in this workspace"
-        )
 
     def _hold(self, reference: ResolvedFileRef) -> None:
         """Protect a file before returning a remembered or newly resolved path."""
@@ -350,27 +293,10 @@ class RunFetcher:
                 assert proof is not None
                 reference = proof.reference
                 self._hold(reference)
-                remembered = self._external_git_files.get(location)
-                cached = (
-                    self.store.cached_read(reference) if remembered is None else None
-                )
-                if remembered is not None:
-                    raw = remembered
-                    path = self.store.downloads.verified_path(reference)
-                    if path is None:
-                        path = self.store.cache_verified_bytes(reference, raw)
-                elif cached is not None:
-                    raw, path = cached
-                else:
-                    try:
-                        raw, path = self.store.read_resolved(reference)
-                    except (
-                        LocalStoreError,
-                        OSError,
-                        ViperCloudError,
-                        VerificationError,
-                    ):
-                        raw, path = self._restore_git_payload(proof)
+                try:
+                    raw, path = self.store.read_resolved(reference)
+                except (LocalStoreError, OSError, ViperCloudError, VerificationError):
+                    raw, path = self._restore_git_payload(proof)
                 verify_git_file_proof(proof, raw)
         except VerificationError:
             raise
@@ -378,13 +304,6 @@ class RunFetcher:
             raise VerificationError(
                 "Git file address or membership proof is invalid"
             ) from error
-        if (
-            location not in self._external_git_files
-            and self._external_git_cache_bytes + len(raw)
-            <= _MAX_EXTERNAL_GIT_CACHE_BYTES
-        ):
-            self._external_git_files[location] = raw
-            self._external_git_cache_bytes += len(raw)
         self._record_path(reference, path)
         self._verified_paths[reference] = path
         return raw, path
@@ -411,7 +330,7 @@ class RunFetcher:
     ) -> tuple[ArtifactStore, Callable[[], ViperCloud] | None]:
         """Choose the same local store and deferred cloud service for ordinary reads."""
         if isinstance(location, (LocalFileRef, LocalStageResultSnapshotRef)):
-            return self._local_store(location), None
+            return self.store, None
         if isinstance(location, GitFileRef):
             raise TypeError("Git reads require their membership proof")
         return self.store, lambda: self._cloud_service(location)

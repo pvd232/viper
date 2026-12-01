@@ -28,7 +28,7 @@ from ..metrics import (
     bind_stage_metric,
     is_recomputed_metric,
 )
-from ..references import byte_identity_mismatch
+from ..references import mismatch
 from ..repository import read_source, resolve_path
 from ..runs import RunPlan
 from ..runtime import (
@@ -233,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
             for reference in identity.files:
                 readers.hold(reference)
         plan_raw = worker_context.run_spec_path.read_bytes()
-        if byte_identity_mismatch(
+        if mismatch(
             plan_raw,
             worker_context.plan_identity.bytes,
             worker_context.plan_identity.sha256,
@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
         if read_source(root).repository != run.source.repository:
             raise ValueError("startup.plan: workspace origin differs")
         experiment_raw = (root / experiment_spec_path(run.experiment_id)).read_bytes()
-        if byte_identity_mismatch(
+        if mismatch(
             experiment_raw,
             worker_context.experiment_identity.bytes,
             worker_context.experiment_identity.sha256,

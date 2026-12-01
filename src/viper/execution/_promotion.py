@@ -8,6 +8,9 @@ import shutil
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
 
 from .._cloud import (
     PublicationSource,
@@ -19,8 +22,10 @@ from .._cloud import (
 from .._discovery import register_discovery
 from .._git_proof import proof_member_path
 from .._graph import PromotionInventory, RunGraphReader, SourceSnapshot
+from .._schema import AbsolutePath, ProtocolModel
 from .._source import RunFetcher
 from .._terminal import resolve_run_reference
+from .._verification.storage import RecordResolver
 from ..benchmark import BenchmarkResult
 from ..cloud import PublicationTarget, ViperCloud
 from ..evidence import VerificationPolicy
@@ -33,90 +38,52 @@ from ..references import (
     ResolvedGitFileRef,
     RunResultRef,
     SnapshotFileRef,
-    StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
 from ..repository import RootError, read_source
-from ..runs import RunResult
 from ..serialization import (
     document_digest,
-    parse_yaml_bytes,
 )
 from ..storage import (
     ArtifactStore,
+    RunPromotionPolicy,
+    TransferLimits,
     ViperCloudDestination,
-    import_publication_copies,
     load_storage_settings,
     snapshot_file,
 )
-from ..verification import verify_benchmark_result, verify_run_result
+from ..verification import VerificationSession
 from ._promotion_journal import PublicationJournal, publish_captured_snapshot
 from .errors import RunPromotionError
 
 
-class _ImportedReader:
-    """Verify the imported graph using its registered copy evidence."""
+class CopyRequest(ProtocolModel):
+    """Describe one additional publication and its required source files."""
 
-    def __init__(
-        self, store: ArtifactStore, source_reader: RunFetcher | None = None
-    ) -> None:
-        self.store = store
-        self.source_reader = source_reader
-
-    def _reference(self, location: StorageModel) -> ResolvedFileRef:
-        """Require an exact imported Git proof or original snapshot member."""
-        if isinstance(location, GitFileRef):
-            proof = self.store.registry.git_file_proof(location)
-            if proof is not None:
-                return proof.reference
-        else:
-            snapshot = snapshot_for(location)
-            record = self.store.registry.snapshot(snapshot)
-            if record is not None:
-                for member in record.inventory.source_files:
-                    if member.path == location.path:
-                        return resolve_snapshot_file_ref(snapshot, member)
-        raise RunPromotionError("publication omits an original file binding")
-
-    def path(self, reference: ResolvedFileRef) -> Path:
-        """Return a checked payload exclusively from the imported store."""
-        original = self._reference(reference.stored_at)
-        if (original.sha256, original.bytes) != (reference.sha256, reference.bytes):
-            raise RunPromotionError(
-                "publication contains a conflicting source identity"
-            )
-        path = self.store._objects.verified_path(reference)
-        if path is None:
-            raise RunPromotionError("publication omits a verified payload")
-        return path
-
-    def read(self, reference: ResolvedFileRef) -> bytes:
-        """Read the exact imported bytes."""
-        return self.path(reference).read_bytes()
-
-    def __call__(self, location: StorageModel) -> bytes:
-        """Resolve an original address from imported evidence only."""
-        return self.read(self._reference(location))
-
-    def read_executable_source(
-        self, location: GitFileRef, policy: VerificationPolicy
-    ) -> bytes:
-        """Check imported source bytes against the original Git reader."""
-        if self.source_reader is None:
-            raise RunPromotionError("executable source requires a Git reader")
-        raw = self(location)
-        if raw != self.source_reader.read_executable_source(location, policy):
-            raise RunPromotionError("imported source differs from Git")
-        return raw
-
-    def list_snapshot_files(self, snapshot: StageResultSnapshotRef) -> tuple[str, ...]:
-        """Return the original immutable inventory carried by the publication."""
-        record = self.store.registry.snapshot(snapshot)
-        if record is None:
-            raise RunPromotionError("publication omits an original snapshot inventory")
-        return tuple(member.path for member in record.inventory.source_files)
+    schema_version: Literal[2] = Field(
+        default=2, description="Exact-copy request format."
+    )
+    repository_root: AbsolutePath = Field(
+        description="Workspace used to read the original run and source code."
+    )
+    inventory: PromotionInventory = Field(
+        description="Selected runs and required file identities."
+    )
+    policy: RunPromotionPolicy = Field(
+        description="Cloud hosts receiving the additional graph."
+    )
+    destination: ViperCloudDestination = Field(
+        description="Owner and workspace used inside each target host."
+    )
+    limits: TransferLimits = Field(
+        description="Disk and connection budgets for the copy process."
+    )
+    trusted_source_repositories: frozenset[str] = Field(
+        default_factory=frozenset,
+        description="Additional code repositories permitted during verification.",
+    )
 
 
 def publish_exact_graph(
@@ -127,7 +94,7 @@ def publish_exact_graph(
     trusted_source_repositories: frozenset[str] = frozenset(),
     verify_only: bool = False,
 ) -> tuple[tuple[SnapshotCopy, ...], tuple[RunResultRef, ...], int]:
-    """Copy complete snapshots and independently verify the unchanged graph."""
+    """Verify the source graph and every exact destination copy."""
     root = fetcher.repository_root
     store = fetcher.store
     cloud = journal.cloud
@@ -150,23 +117,24 @@ def publish_exact_graph(
         fetcher.source_repository = repository
     except RootError:
         pass
-    records = []
+    completed = {
+        key
+        for key, copy in journal.progress.copies.items()
+        if copy.published is not None
+    }
     try:
-        for reference in inventory.roots:
-            record = RunResult.model_validate(
-                parse_yaml_bytes(reader.read_document(reference))
-            )
-            records.append(record)
         order = reader.discover_inventory(inventory)
         policy = VerificationPolicy(trusted_source_repositories=frozenset(trusted))
+        audit = VerificationSession(policy, RecordResolver(fetcher))
         if space is not None:
             # Preserve the bounded worker's preflight before loading artifacts.
             unique = {
                 (digest, size): size for size, digest in reader.source_files.values()
             }
             space.check(sum(unique.values()))
-        for record in records:
-            verify_run_result(record, policy=policy, fetcher=fetcher)
+        for reference in (*inventory.roots, *inventory.supporting_roots):
+            if isinstance(reference, RunResultRef):
+                audit.verify_run_reference(reference)
         benchmarks = tuple(
             (location, document)
             for location in reader.source_files
@@ -178,14 +146,7 @@ def publish_exact_graph(
             )
         )
         for _, benchmark in benchmarks:
-            verify_benchmark_result(benchmark, policy=policy, fetcher=fetcher)
-        for reference in inventory.supporting_roots:
-            if isinstance(reference, RunResultRef):
-                record = RunResult.model_validate(
-                    parse_yaml_bytes(fetcher.read(reference))
-                )
-                verify_run_result(record, policy=policy, fetcher=fetcher)
-                records.append(record)
+            audit.verify_benchmark(benchmark)
     except RunPromotionError:
         raise
     except Exception as error:
@@ -284,15 +245,14 @@ def publish_exact_graph(
         document_digest(copy.source) for copy in verified
     }:
         raise RunPromotionError("publication journal contains unexpected copies")
-    _verify_imported_graph(
-        verified,
-        refs,
-        inventory,
-        benchmarks,
-        policy=policy,
-        journal=journal,
-        source_reader=fetcher,
-    )
+    # Exact copies preserve the already verified graph, including every edge.
+    # The journal has checked new destination bytes; recheck saved copies once.
+    for reference in (*refs, *inventory.required_files.values()):
+        _copied_file(reference, copies)
+    for copy in verified:
+        if document_digest(copy.source) in completed:
+            assert copy.published is not None
+            journal._verify(copy.published, copy.expected)
     for copy in verified:
         _register_verified_copy(store, copy)
     published = tuple(
@@ -372,69 +332,13 @@ def _copied_file(
     reference: ResolvedFileRef, copies: Mapping[SourceSnapshot, SnapshotCopy]
 ) -> ResolvedFileRef:
     """Locate a verified copy of the original content identity."""
-    copy = copies[snapshot_for(reference.stored_at)]
-    assert copy.published is not None
-    member = next(
-        file for file in copy.source_files if file.path == reference.stored_at.path
-    )
-    if (member.sha256, member.bytes) != (reference.sha256, reference.bytes):
-        raise RunPromotionError("published root identity differs")
+    copy = copies.get(snapshot_for(reference.stored_at))
+    if copy is None or copy.published is None:
+        raise RunPromotionError("publication omits an original snapshot")
+    member = reference.snapshot_member()
+    if member not in copy.source_files:
+        raise RunPromotionError("publication contains a conflicting source identity")
     return resolve_snapshot_file_ref(copy.published, member)
-
-
-def _verify_imported_graph(
-    copies: tuple[SnapshotCopy, ...],
-    refs: tuple[ResolvedFileRef, ...],
-    inventory: PromotionInventory,
-    benchmarks: tuple[tuple[StorageModel, BenchmarkResult], ...],
-    *,
-    policy: VerificationPolicy,
-    journal: PublicationJournal,
-    source_reader: RunFetcher,
-) -> None:
-    """Import verified copies into an isolated store and recheck their science."""
-    space = journal.space
-    directory = space.cache if space is not None else journal.path.parent
-    directory.mkdir(parents=True, exist_ok=True)
-    if space is not None:
-        unique = {
-            (member.sha256, member.bytes): member.bytes
-            for copy in copies
-            for member in copy.source_files
-        }
-        space.check(sum(unique.values()), max(unique.values(), default=0))
-    with tempfile.TemporaryDirectory(dir=directory, prefix="verify-") as temporary:
-        verification_root = Path(temporary)
-        # Both native restoration and promotion use this exact-copy importer.
-        import_publication_copies(
-            verification_root,
-            copies,
-            check_space=None if space is None else space.check,
-            prepare_cloud=None if space is None else space.configure_cloud,
-        )
-        restored = _ImportedReader(ArtifactStore(verification_root), source_reader)
-        for reference in (*inventory.roots, *inventory.supporting_roots):
-            if isinstance(reference, RunResultRef):
-                record = RunResult.model_validate(
-                    parse_yaml_bytes(restored.read(reference))
-                )
-                verify_run_result(record, policy=policy, fetcher=restored)
-        for location, _ in benchmarks:
-            benchmark = BenchmarkResult.model_validate(
-                parse_yaml_bytes(restored(location))
-            )
-            verify_benchmark_result(benchmark, policy=policy, fetcher=restored)
-        for reference in refs:
-            original = restored._reference(reference.stored_at)
-            if (original.sha256, original.bytes) != (reference.sha256, reference.bytes):
-                raise RunPromotionError(
-                    "publication contains a conflicting source identity"
-                )
-        for reference in inventory.required_files.values():
-            restored.path(reference)
-        if space is not None:
-            space.check()
-            space.release(source_reader)
 
 
 def promote_run_to_cloud(

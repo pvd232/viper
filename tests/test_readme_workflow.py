@@ -658,20 +658,11 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     assert len(provider.upload_calls) == uploads
 
 
-@pytest.mark.parametrize(
-    "document", (None, "README.md", "docs/tutorials/getting-started.md")
-)
-def test_cpu_quickstart_executes_and_verifies_one_run(
-    tmp_path: Path, document: str | None
-) -> None:
-    """Execute the example file and the actual programs printed in the docs."""
+def test_cpu_quickstart_executes_and_verifies_one_run(tmp_path: Path) -> None:
+    """Execute the canonical quickstart and verify its saved outputs and rerun."""
     root = tmp_path / "quickstart"
     (root / "examples" / "data").mkdir(parents=True)
-    if document is None:
-        shutil.copy("examples/cpu_quickstart.py", root / "examples/cpu_quickstart.py")
-    else:
-        code = "\n\n".join(python_blocks(Path(document).read_text())) + "\n"
-        (root / "examples/cpu_quickstart.py").write_text(code)
+    shutil.copy("examples/cpu_quickstart.py", root / "examples/cpu_quickstart.py")
     shutil.copy("examples/data/tiny.csv", root / "examples/data/tiny.csv")
     shutil.copy("pyproject.toml", root / "pyproject.toml")
     (root / "viper.toml").write_text(

@@ -10,7 +10,6 @@ from pathlib import Path
 
 from ._cloud import (
     LocalSource,
-    validate_snapshot_copy,
 )
 from ._offload import (
     Operation,
@@ -73,14 +72,10 @@ def _backed(
             record is not None and member not in record.inventory.source_files
         ):
             raise RunFileEvictionError("cleanup reference differs from its snapshot")
-    for copy in storage.registry.backings(source, identity=reference):
-        if copy.published is not None and any(
-            file.sha256 == reference.sha256 and file.bytes == reference.bytes
-            for file in copy.expected.files
-        ):
-            validate_snapshot_copy(copy)
-            return True
-    return bool(storage.registry.file_backings(reference))
+    return bool(
+        storage.registry.backings(source, identity=reference)
+        or storage.registry.file_backings(reference)
+    )
 
 
 def _permitted(

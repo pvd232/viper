@@ -11,8 +11,7 @@ from typing import overload
 
 import viper._subprocess as subprocess
 
-from .._graph import enroll_run
-from .._schema import SHA256
+from .._graph import PromotionInventory, enroll_run
 from .._terminal import resolve_run_reference
 from ..authoring import RunPlanDraft, freeze_run_plan, freeze_stage_plan
 from ..cloud import ViperCloud
@@ -33,11 +32,11 @@ from ..storage import (
 )
 from ._batch import run_many as _run_many
 from ._benchmark import benchmark as _benchmark
-from ._export import export_run as _export_run
-from ._export import verify_run_bundle as _verify_run_bundle
+from ._export import export_run as export_run
+from ._export import verify_run_bundle as verify_run_bundle
+from ._promotion import CopyRequest
 from ._promotion import promote_run_to_cloud as _promote_run_to_cloud
 from ._restore import restore
-from ._run import retry as _retry
 from ._run import run as _run
 from .errors import RunPromotionError
 from .results import (
@@ -45,7 +44,6 @@ from .results import (
     EnrolledRun,
     ExperimentExecutionResult,
     RunExecutionResult,
-    RunExportResult,
 )
 
 
@@ -116,23 +114,18 @@ def promote_run_to_cloud(
     roots = (
         source if isinstance(source, tuple) else (resolve_run_reference(root, source),)
     )
-    request = {
-        "repository_root": str(root),
-        "inventory": {
-            "roots": [reference.model_dump(mode="json") for reference in roots],
-            "supporting_roots": [
-                reference.model_dump(mode="json") for reference in supporting_roots
-            ],
-            "required_files": {
-                role: reference.model_dump(mode="json")
-                for role, reference in (required_files or {}).items()
-            },
-        },
-        "policy": policy.model_dump(mode="json"),
-        "destination": destination.model_dump(mode="json"),
-        "limits": limits.model_dump(mode="json"),
-        "trusted_source_repositories": sorted(trusted_source_repositories),
-    }
+    request = CopyRequest(
+        repository_root=root,
+        inventory=PromotionInventory(
+            roots=roots,
+            supporting_roots=supporting_roots,
+            required_files=dict(required_files or {}),
+        ),
+        policy=policy,
+        destination=destination,
+        limits=limits,
+        trusted_source_repositories=trusted_source_repositories,
+    )
     package_root = str(Path(__file__).resolve().parents[2])
     environment = dict(os.environ, HF_HUB_DISABLE_XET="1", HF_HUB_DISABLE_TELEMETRY="1")
     environment["PYTHONPATH"] = os.pathsep.join(
@@ -142,7 +135,7 @@ def promote_run_to_cloud(
         (sys.executable, "-B", "-m", "viper.execution._promotion_worker"),
         cwd=root,
         env=environment,
-        input=json.dumps(request),
+        input=request.model_dump_json(),
         text=True,
         capture_output=True,
         check=False,
@@ -156,14 +149,15 @@ def promote_run_to_cloud(
     try:
         response = json.loads(completed.stdout.splitlines()[-1])
         published = []
-        if len(response["publications"]) != len(policy.hosts):
-            raise ValueError("publication host count changed")
         for host, result in zip(policy.hosts, response["publications"], strict=True):
             if result["host"] != host.model_dump(mode="json"):
                 raise ValueError("publication host changed")
-            if result["source_roots"] != request["inventory"]["roots"]:
+            if (
+                result["source_roots"]
+                != request.inventory.model_dump(mode="json")["roots"]
+            ):
                 raise ValueError("publication roots changed")
-            if not result["passed"] or len(result["destination_roots"]) != len(roots):
+            if not result["passed"]:
                 raise ValueError("publication is incomplete")
             for source_root, item in zip(
                 roots, result["destination_roots"], strict=True
@@ -171,12 +165,7 @@ def promote_run_to_cloud(
                 copied = RunResultRef.model_validate(item)
                 location = copied.stored_at
                 if (
-                    (copied.sha256, copied.bytes, location.path)
-                    != (
-                        source_root.sha256,
-                        source_root.bytes,
-                        source_root.stored_at.path,
-                    )
+                    copied.snapshot_member() != source_root.snapshot_member()
                     or not isinstance(location, (GcsFileRef, HuggingFaceFileRef))
                     or ViperCloud._repository_for(location) != host
                     or (
@@ -192,38 +181,6 @@ def promote_run_to_cloud(
         return tuple(published)
     except (ValueError, KeyError, IndexError, TypeError) as error:
         raise RunPromotionError("publication result is invalid") from error
-
-
-def export_run(
-    root: Path,
-    resolved_run_path: Path,
-    output: Path,
-    *,
-    trusted_source_repositories: frozenset[str],
-) -> RunExportResult:
-    """Write a complete verified-run evidence graph to a portable directory."""
-    return _export_run(
-        root,
-        resolved_run_path,
-        output,
-        trusted_source_repositories=trusted_source_repositories,
-    )
-
-
-def verify_run_bundle(
-    bundle_path: Path,
-    *,
-    trusted_source_repositories: frozenset[str],
-    expected_manifest_sha256: SHA256 | None = None,
-    root: Path | None = None,
-) -> RunExportResult:
-    """Verify a bundle's evidence and executable source from Git."""
-    return _verify_run_bundle(
-        bundle_path,
-        trusted_source_repositories=trusted_source_repositories,
-        expected_manifest_sha256=expected_manifest_sha256,
-        repository_root=root,
-    )
 
 
 def enroll(
@@ -263,24 +220,19 @@ def run(
     else:
         root = resolve_root(root)
     with workflow(root) as publication:
-        if isinstance(plan, Path):
-            return _run(
+        reference = None
+        if not isinstance(plan, Path):
+            frozen = freeze_run_plan(
                 root,
                 plan,
-                _session=publication,
-                timeout_seconds=timeout_seconds,
                 trusted_source_repositories=trusted_source_repositories,
             )
-        frozen = freeze_run_plan(
-            root,
-            plan,
-            trusted_source_repositories=trusted_source_repositories,
-        )
-        run_path = root.resolve() / frozen.reference.stored_at.path
+            reference = frozen.reference
+            plan = root / reference.stored_at.path
         return _run(
             root,
-            run_path,
-            plan=frozen.reference,
+            plan,
+            plan=reference,
             _session=publication,
             timeout_seconds=timeout_seconds,
             trusted_source_repositories=trusted_source_repositories,
@@ -330,9 +282,10 @@ def retry(
     run().
     """
     root, path = resolve_execution_path(run_spec_path, root)
-    return _retry(
+    return _run(
         root,
         path,
+        retry=True,
         timeout_seconds=timeout_seconds,
         trusted_source_repositories=trusted_source_repositories,
     )

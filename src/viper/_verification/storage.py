@@ -28,6 +28,7 @@ from ..artifact_values import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
     ResolvedSingleFileArtifact,
+    artifact_members,
 )
 from ..cloud import ViperCloud
 from ..evidence import (
@@ -339,14 +340,6 @@ def read_attempt_reference(
     records: RecordResolver | None = None,
 ) -> RunAttempt:
     """Retrieve one canonical attempt document and verify its path identity."""
-    path = reference.stored_at.path
-    prefix = f"{run_root(run)}/attempts/"
-    suffix = "/resolved.yaml"
-    if not path.startswith(prefix) or not path.endswith(suffix):
-        raise VerificationError("attempt.identity: attempt path is not canonical")
-    attempt_text = path[len(prefix) : -len(suffix)]
-    if not attempt_text.isdecimal() or str(int(attempt_text)) != attempt_text:
-        raise VerificationError("attempt.identity: attempt path has an invalid ID")
     try:
         attempt = (records or RecordResolver(fetcher)).resolve(
             reference,
@@ -357,9 +350,10 @@ def read_attempt_reference(
         raise VerificationError(
             "attempt.identity: attempt document is invalid"
         ) from exc
-    if attempt.attempt_id != int(attempt_text):
+    expected = f"{run_root(run)}/attempts/{attempt.attempt_id}/resolved.yaml"
+    if reference.stored_at.path != expected:
         raise VerificationError(
-            "attempt.identity: attempt document ID differs from its path"
+            "attempt.identity: attempt path differs from its document"
         )
     return attempt
 
@@ -432,22 +426,19 @@ def read_snapshot_file(
     fetcher: StorageFetcher | None = None,
 ) -> bytes:
     """Retrieve and verify one file from a stage-result snapshot."""
-    retrieve = fetch_storage_bytes if fetcher is None else fetcher
-    resolved_reference = resolve_snapshot_file_ref(snapshot, reference)
     snapshot_observer = getattr(fetcher, "observe_snapshot", None)
     if snapshot_observer is not None:
         snapshot_observer(snapshot, reference)
-
     try:
-        if isinstance(fetcher, _FileReader):
-            return fetcher.read(resolved_reference)
-        raw = retrieve(resolved_reference.stored_at)
+        return read_resolved_file(
+            resolve_snapshot_file_ref(snapshot, reference), fetcher=fetcher
+        )
+    except VerificationError:
+        raise
     except Exception as exc:
         raise VerificationError(
             f"artifact.representation: snapshot file is unavailable: {reference.path}"
         ) from exc
-
-    return verify_resolved_file_bytes(resolved_reference, raw)
 
 
 def artifact_revision_identity(location: StorageModel) -> StageResultSnapshotRef | None:
@@ -603,21 +594,12 @@ def load_verified_artifact(
 
     with tempfile.TemporaryDirectory(prefix="viper-artifact-") as directory:
         root = Path(directory)
-        if isinstance(artifact.artifact, ResolvedSingleFileArtifact):
-            materialized_files = ((target_path, artifact.files[0]),)
-        elif isinstance(artifact.artifact, ResolvedBundleArtifact):
-            materialized_files = tuple(
-                (f"{target_path}/{member.relative_path}", verified_file)
-                for member, verified_file in zip(
-                    artifact.artifact.members,
-                    artifact.files,
-                    strict=True,
-                )
+        materialized_files = (
+            (target_path if member is None else f"{target_path}/{member}", file)
+            for member, file in zip(
+                artifact_members(artifact.artifact), artifact.files, strict=True
             )
-        else:
-            raise TypeError(
-                f"unsupported resolved artifact: {type(artifact.artifact).__name__}"
-            )
+        )
 
         for path, verified_file in materialized_files:
             materialized = root / path

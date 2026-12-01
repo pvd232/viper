@@ -27,7 +27,7 @@ from ._cloud import (
     validate_snapshot_copy,
 )
 from ._schema import SHA256, AbsolutePath, ProtocolModel, RelPath
-from ._storage_locks import PayloadLocks, WorkflowReaders
+from ._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from ._storage_registry import StorageRegistry
 from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationPolicy
@@ -174,12 +174,8 @@ def operation_lock(path: Path) -> Generator[None, None, None]:
     """Lock short metadata updates and release the lock before transfers."""
     publication_member_path(path, "operation.json")
     lock = publication_member_path(path, "operation.lock", write=True)
-    descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+    with file_lock(lock):
         yield
-    finally:
-        os.close(descriptor)
 
 
 def load_operation(path: Path) -> Operation:
@@ -589,14 +585,9 @@ def _wake_if_idle(operation: Operation) -> None:
         ".viper/publications/.worker.lock",
         operation="write",
     )
-    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with file_lock(path, blocking=False) as acquired:
+        if not acquired:
             return
-    finally:
-        os.close(descriptor)
     start_publication_worker(operation.root)
 
 

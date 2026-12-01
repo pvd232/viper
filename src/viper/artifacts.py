@@ -4,15 +4,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ._artifact_selection import saved_artifact_selection
+from ._artifact_selection import artifact_producer, saved_artifact_selection
+from ._offload import current_session
 from ._schema import ArtifactName, RelPath
 from .artifact_values import ArtifactObject, StageArtifactRef
 from .catalog import CatalogArtifact
-from .execution._materialization import artifact_path as resolve_path
-from .execution._materialization import artifact_reference as resolve_reference
-from .execution._materialization import bind_artifact
+from .execution._materialization import (
+    bind_artifact,
+    bind_members,
+    materialize_verified_artifact,
+)
 from .ids import StageId
 from .references import ResolvedBenchmarkResultRef, ResolvedFileRef, RunResultRef
+from .serialization import document_digest
+from .verification import verify_artifact_in_run
 
 
 def artifact(
@@ -55,15 +60,21 @@ def artifact_reference(
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ResolvedFileRef:
-    """Select an immutable file reference before accessing its payload."""
-    return resolve_reference(
+    """Select the expected immutable file reference before accessing its payload."""
+    _, _, members = bind_members(
         root,
         reference,
         selection,
-        member=member,
-        benchmark_result=benchmark_result,
-        trusted_source_repositories=trusted_source_repositories,
+        benchmark_result,
+        trusted_source_repositories,
     )
+    if None in members:
+        return members[None]
+    if member is None:
+        raise ValueError("select an exact artifact bundle member")
+    if member not in members:
+        raise ValueError("artifact bundle does not contain the selected member")
+    return members[member]
 
 
 def artifact_path(
@@ -75,15 +86,38 @@ def artifact_path(
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> Path:
-    """Resolve a verified path for a consumer inside a storage workflow."""
-    return resolve_path(
-        root,
-        reference,
-        selection,
-        member=member,
-        benchmark_result=benchmark_result,
-        trusted_source_repositories=trusted_source_repositories,
+    """Return the verified local path of a selected artifact or bundle member.
+
+    A single-file artifact always selects its declared file. For a bundle,
+    member selects an exact relative path; omit it to obtain the whole bundle.
+    """
+    owner = current_session()
+    if owner is None:
+        raise ValueError("artifact_path requires an active storage.workflow")
+    root = owner.root if root is None else root.resolve(strict=True)
+    if owner.root != root:
+        raise ValueError("artifact path belongs to another workflow root")
+    fetcher, policy, pointer, producer = artifact_producer(
+        root, reference, selection, benchmark_result, trusted_source_repositories
     )
+    store = fetcher.store
+    verified = verify_artifact_in_run(
+        pointer,
+        verified_run=producer,
+        policy=policy,
+        expected_data_role=None,
+        materialization_path=None,
+        fetcher=fetcher,
+    )
+    if verified.artifact.kind == "bundle" and member is not None:
+        for selected, file in zip(
+            verified.artifact.members, verified.references, strict=True
+        ):
+            if selected.relative_path == member:
+                return store.adopt_verified_reference(file, fetcher.path(file))
+        raise ValueError("artifact bundle does not contain the selected member")
+    target = f"{store.store}/bundles/{document_digest(pointer)}"
+    return materialize_verified_artifact(root, target, verified)
 
 
 __all__ = ["artifact", "artifact_path", "artifact_reference"]

@@ -760,8 +760,8 @@ def test_transfer_space_checks_capacity_and_preserves_source_files(
         bytes=7,
         sha256=local.sha256,
     )
-    fetcher._verified_objects.write(remote, b"weights")
-    cached = fetcher._verified_objects.path(remote)
+    fetcher.store.downloads.write(remote, b"weights")
+    cached = fetcher.store.downloads.path(remote)
     fetcher.remember_path(remote, cached)
     space.check()
     assert space.peak_bytes == space.peak_cache_bytes == 7
@@ -780,6 +780,7 @@ def test_transfer_space_checks_capacity_and_preserves_source_files(
         space.release(shared)
 
 
+@pytest.mark.parametrize("provider", ("huggingface", "gcs"))
 @pytest.mark.parametrize(
     "reply",
     (
@@ -789,10 +790,19 @@ def test_transfer_space_checks_capacity_and_preserves_source_files(
         "wrong_roots",
         "wrong_identity",
         "wrong_destination",
+        "wrong_size",
+        "wrong_path",
+        "wrong_sources",
+        "missing_host",
+        "extra_host",
+        "missing_root",
+        "extra_root",
+        "incomplete",
+        "invalid_json",
     ),
 )
 def test_additional_publication_uses_a_separate_process(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: str, provider: str
 ) -> None:
     """Pass the exact copy request to a child and validate the returned hosts."""
     original = RunResultRef(
@@ -806,17 +816,26 @@ def test_additional_publication_uses_a_separate_process(
         sha256="b" * 64,
         bytes=8,
     )
-    copied = RunResultRef(
-        stored_at=HuggingFaceFileRef(
+    if provider == "huggingface":
+        location = HuggingFaceFileRef(
             repository="owner/additional",
             repo_type="dataset",
             commit="c" * 40,
             path="run.yaml",
-        ),
-        sha256=original.sha256,
-        bytes=original.bytes,
+        )
+        host = HuggingFaceRepository(repository="owner/additional", repo_type="dataset")
+    else:
+        location = GcsFileRef(
+            bucket="additional",
+            owner="owner",
+            workspace="runs",
+            revision="c" * 64,
+            path="run.yaml",
+        )
+        host = GcsRepository(bucket="additional")
+    copied = RunResultRef(
+        stored_at=location, sha256=original.sha256, bytes=original.bytes
     )
-    host = HuggingFaceRepository(repository="owner/additional", repo_type="dataset")
     limits = TransferLimits(staging_bytes=2048, cache_bytes=1024, connections=2)
     calls = []
 
@@ -826,6 +845,10 @@ def test_additional_publication_uses_a_separate_process(
         calls.append(request)
         assert command[-1] == "viper.execution._promotion_worker"
         assert kwargs["env"]["HF_HUB_DISABLE_XET"] == "1"
+        assert kwargs["env"]["HF_HUB_DISABLE_TELEMETRY"] == "1"
+        assert kwargs["cwd"] == tmp_path
+        assert request["schema_version"] == 2
+        assert request["inventory"]["schema_version"] == 1
         assert request["limits"] == limits.model_dump()
         assert request["inventory"]["roots"] == [original.model_dump(mode="json")]
         assert request["policy"]["hosts"] == [host.model_dump(mode="json")]
@@ -836,17 +859,39 @@ def test_additional_publication_uses_a_separate_process(
             "destination_roots": [copied.model_dump(mode="json")],
         }
         if reply == "wrong_host":
-            response["host"] = {**response["host"], "repository": "owner/other"}
+            response["host"][
+                "repository" if provider == "huggingface" else "bucket"
+            ] = "other"
         if reply == "wrong_roots":
             response["source_roots"] = []
         if reply == "wrong_identity":
             response["destination_roots"][0]["sha256"] = "d" * 64
         if reply == "wrong_destination":
-            response["destination_roots"][0]["stored_at"]["repository"] = "owner/other"
+            field = "repository" if provider == "huggingface" else "workspace"
+            response["destination_roots"][0]["stored_at"][field] = "other"
+        if reply == "wrong_size":
+            response["destination_roots"][0]["bytes"] += 1
+        if reply == "wrong_path":
+            response["destination_roots"][0]["stored_at"]["path"] = "other.yaml"
+        if reply == "wrong_sources":
+            response["source_roots"][0]["sha256"] = "e" * 64
+        if reply == "missing_root":
+            response["destination_roots"] = []
+        if reply == "extra_root":
+            response["destination_roots"].append(copied.model_dump(mode="json"))
+        if reply == "incomplete":
+            response["passed"] = False
+        publications = [response]
+        if reply == "missing_host":
+            publications = []
+        if reply == "extra_host":
+            publications.append(response)
         return execution.subprocess.CompletedProcess(
             args=command,
             returncode=1 if reply == "failed" else 0,
-            stdout=json.dumps({"publications": [response]}),
+            stdout="invalid"
+            if reply == "invalid_json"
+            else json.dumps({"publications": publications}),
             stderr="copy interrupted\n" if reply == "failed" else "",
         )
 
@@ -1088,6 +1133,39 @@ def test_hub_fetch_rejects_file_inherited_from_another_revision(
     with pytest.raises(ViperCloudError, match="sealed"):
         provider.verify_file(inherited, members[0])
     assert not (tmp_path / "restored.bin").exists()
+
+
+def test_hub_verify_hashes_payload_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check both identities without hashing the same bytes twice."""
+    api = MemoryHub(tmp_path / "cache")
+    provider = HuggingFaceProvider(
+        tmp_path, "owner/copies", "dataset", api=cast(Any, api)
+    )
+    monkeypatch.setattr(provider, "_download", api.download)
+    payload = b"unique verification fixture"
+    snapshot, (identity,) = provider.publish(
+        ViperCloudDestination(owner="owner", workspace="models"),
+        {"weights.bin": payload},
+    )
+    location = provider.file_ref(snapshot, "weights.bin")
+    provider.read_manifest(snapshot)
+    sha256 = Mock(wraps=hashlib.sha256)
+    monkeypatch.setattr(hashlib, "sha256", sha256)
+    provider.verify_file(location, identity)
+    assert sha256.call_count == 1
+    assert sha256.call_args.args == ()
+
+    with pytest.raises(ViperCloudError, match="identity changed"):
+        provider.verify_file(location, identity.model_copy(update={"sha256": "0" * 64}))
+    assert sha256.call_count == 1
+
+    assert isinstance(snapshot, HuggingFaceStageResultSnapshotRef)
+    api.commits[snapshot.commit]["files/weights.bin"] = b"X" * len(payload)
+    with pytest.raises(ViperCloudError, match="identity changed"):
+        provider.verify_file(location, identity)
+    assert sha256.call_count == 2
 
 
 def test_hub_manifest_does_not_collide_with_payload(

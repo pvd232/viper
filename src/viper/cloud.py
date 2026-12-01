@@ -34,6 +34,7 @@ from .references import (
     ResolvedFileRef,
     SnapshotFileRef,
     resolve_snapshot_file_ref,
+    snapshot_location,
 )
 
 CloudReference = CloudFileRef | CloudStageResultSnapshotRef
@@ -135,7 +136,7 @@ class ViperCloud:
         return cls(root, repository)
 
     @classmethod
-    def for_reference(cls, root: Path, reference: CloudFileRef) -> ViperCloud:
+    def for_reference(cls, root: Path, reference: CloudReference) -> ViperCloud:
         """Construct the service that owns one self-describing cloud reference."""
         return cls(root, cls._repository_for(reference))
 
@@ -145,8 +146,8 @@ class ViperCloud:
         root: Path,
         snapshot: CloudStageResultSnapshotRef,
     ) -> ViperCloud:
-        """Construct the service that owns one self-describing cloud snapshot."""
-        return cls(root, cls._repository_for(snapshot))
+        """Construct the service for a snapshot using the shared reference factory."""
+        return cls.for_reference(root, snapshot)
 
     def publish(
         self,
@@ -204,8 +205,7 @@ class ViperCloud:
         path: RelPath,
     ) -> CloudFileRef:
         """Return the provider-specific file reference inside one snapshot."""
-        service = self._service_for(snapshot)
-        return service.provider.file_ref(snapshot, path)
+        return snapshot_location(snapshot, path)
 
     def verify_file(self, reference: ResolvedFileRef) -> None:
         """Verify a cloud file against its original artifact identity."""
@@ -250,13 +250,10 @@ class ViperCloud:
 
     def _service_for(self, reference: CloudReference) -> ViperCloud:
         """Reuse this service or construct the service named by a reference."""
-        if self.repository == self._repository_for(reference):
+        repository = self._repository_for(reference)
+        if self.repository == repository:
             return self
-        return type(self)(
-            self.root,
-            self._repository_for(reference),
-            progress=self.progress,
-        )
+        return type(self)(self.root, repository, progress=self.progress)
 
 
 __all__ = ["PublicationTarget", "ViperCloud"]

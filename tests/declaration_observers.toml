@@ -62,14 +62,14 @@ tests = [
 ]
 
 [[declarations]]
-id = "src/viper/runs.py:RunSpec.estimator"
+id = "src/viper/runs.py:RunPlan.estimator"
 fallback_domain = "domain_protocol"
 tests = [
   "tests/test_protocol.py::RunPlanTests::test_estimator_field_describes_both_selection_roles",
 ]
 
 [[declarations]]
-id = "src/viper/runs.py:RunSpec.validate_common_invariants"
+id = "src/viper/runs.py:RunPlan.validate_common_invariants"
 fallback_domain = "domain_protocol"
 tests = [
   "tests/test_protocol.py::RunPlanTests::test_unbenchmarked_run_may_select_a_declared_terminal_artifact",
@@ -183,6 +183,7 @@ fallback_domain = "domain_protocol"
 tests = [
   "tests/test_stage_invocation.py::test_stage_loader_resolves_standard_src_layout",
   "tests/test_stage_invocation.py::test_stage_worker_activates_loaded_workspace_modules",
+  "tests/test_run_execution.py::test_two_stage_local_run_writes_and_verifies_terminal_result",
 ]
 
 [[declarations]]
@@ -197,13 +198,6 @@ id = "src/viper/stages.py:validate_stage_definition"
 fallback_domain = "domain_protocol"
 tests = [
   "tests/test_stage_invocation.py::test_stage_loader_resolves_standard_src_layout",
-  "tests/test_run_execution.py::test_two_stage_local_run_writes_and_verifies_terminal_result",
-]
-
-[[declarations]]
-id = "tests/test_run_execution.py:load_stage_callable"
-fallback_domain = "domain_execution"
-tests = [
   "tests/test_run_execution.py::test_two_stage_local_run_writes_and_verifies_terminal_result",
 ]
 
@@ -252,7 +246,7 @@ tests = [
 ]
 
 [[declarations]]
-id = "src/viper/stages.py:ComputationSpec.file_access"
+id = "src/viper/stages.py:ComputationApplication.file_access"
 fallback_domain = "domain_protocol"
 tests = [
   "tests/test_authoring.py::test_plan_freezes_declared_file_access",
@@ -263,38 +257,40 @@ tests = [
 id = "src/viper/references.py:LocalFileRef"
 fallback_domain = "domain_storage"
 tests = [
-  "tests/test_storage.py::test_local_store_rejects_a_reference_owned_by_another_workspace",
+  "tests/test_storage.py::test_local_store_resolves_foreign_references_only_when_allowed",
   "tests/test_prior_run_inputs.py::test_local_pointer_accepts_a_run_from_another_workspace",
 ]
 
 [[declarations]]
 id = "src/viper/references.py:LocalStageResultSnapshotRef"
 fallback_domain = "domain_storage"
+# Rebuilding the same workspace from identical content preserves its references.
 tests = [
-  "tests/test_storage.py::test_local_stores_persist_distinct_workspace_identities",
+  "tests/test_storage.py::test_local_references_survive_an_identical_store_rebuild",
 ]
 
 [[declarations]]
 id = "src/viper/storage.py:ArtifactStore"
 fallback_domain = "domain_storage"
 tests = [
-  "tests/test_storage.py::test_local_stores_persist_distinct_workspace_identities",
-  "tests/test_storage.py::test_local_store_rejects_a_reference_owned_by_another_workspace",
+  "tests/test_storage.py::test_local_references_survive_an_identical_store_rebuild",
+  "tests/test_storage.py::test_local_store_resolves_foreign_references_only_when_allowed",
 ]
 
 [[declarations]]
 id = "src/viper/storage.py:local_artifact_store"
 fallback_domain = "domain_storage"
 tests = [
-  "tests/test_storage.py::test_local_store_rejects_a_reference_owned_by_another_workspace",
+  "tests/test_storage.py::test_local_store_resolves_foreign_references_only_when_allowed",
 ]
 
 [[declarations]]
 id = "src/viper/authoring.py:_freeze_input"
 fallback_domain = "domain_authoring"
+# Cross-workspace inputs require an available producer content revision.
 tests = [
   "tests/test_prior_run_inputs.py::test_local_pointer_accepts_a_run_from_another_workspace",
-  "tests/test_prior_run_inputs.py::test_local_pointer_rejects_an_unknown_producer_store",
+  "tests/test_prior_run_inputs.py::test_local_pointer_rejects_a_missing_producer_revision",
 ]
 
 [[declarations]]

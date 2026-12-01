@@ -92,9 +92,9 @@ def test_worker_environment_preserves_pythonpath(
 @pytest.mark.parametrize(
     "defect,pattern",
     [
-        ("duplicate_named", "NumPy generator receipts are duplicated"),
-        ("legacy", "legacy NumPy generator receipt differs"),
-        ("cuda", "CPU startup includes a CUDA generator receipt"),
+        ("duplicate_named", "generator receipt multiplicities differ"),
+        ("legacy", "generator receipt multiplicities differ"),
+        ("cuda", "generator receipt multiplicities differ"),
         ("provisioning", "provisioning source differs"),
     ],
 )

@@ -201,7 +201,7 @@ StorageRef = Annotated[
 ]
 
 
-def byte_identity_mismatch(
+def mismatch(
     raw: bytes, expected_bytes: int, expected_sha256: str
 ) -> tuple[Literal["byte count", "SHA-256"], int | str] | None:
     """Report the first identity mismatch and its observed value."""
@@ -373,6 +373,16 @@ def snapshot_for(location: StorageModel) -> StageResultSnapshotRef | GitSource: 
 def snapshot_for(location: StorageModel) -> StageResultSnapshotRef | GitSource:
     """Return the original snapshot address shared by its file members."""
     return _SNAPSHOT.validate_python(location.model_dump(exclude={"path"}))
+
+
+@overload
+def snapshot_location(
+    snapshot: CloudStageResultSnapshotRef, path: RelPath
+) -> CloudFileRef: ...
+@overload
+def snapshot_location(
+    snapshot: StageResultSnapshotRef | GitSource, path: RelPath
+) -> StorageModel: ...
 
 
 def snapshot_location(

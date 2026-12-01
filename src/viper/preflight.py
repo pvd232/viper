@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 from pathlib import Path
 from typing import Literal
@@ -14,7 +13,7 @@ import viper._subprocess as subprocess
 from ._config.validation import (
     ConfigValidationError,
     config_type_path,
-    validate_stage_config,
+    instantiate_config,
     verify_config_type_bytes,
 )
 from ._source import RunFetcher
@@ -38,9 +37,9 @@ from .ids import InputName, StageId
 from .inputs import FutureInputRef, StoredInputRef, pointer_location
 from .metrics import MetricError, validate_metric_definition
 from .references import (
-    FileIdentity,
     ResolvedArtifactPointerRef,
     RunPlanRef,
+    mismatch,
 )
 from .repository import read_source, require_source_history
 from .runs import RunPlan
@@ -56,6 +55,7 @@ from .stages import (
     ComputationApplication,
     DownloadApplication,
     StageApplication,
+    StageApplicationUnion,
     StageDefinitionError,
     validate_stage_definition,
     verify_stage_implementation_bytes,
@@ -216,7 +216,7 @@ def preflight_plan(
 
     active_python_env = observe_python_env()
 
-    documents: dict[StageId, StageApplication] = {}
+    documents: dict[StageId, StageApplicationUnion] = {}
     for reference in run.stages:
         try:
             raw = (root / reference.spec).read_bytes()
@@ -265,7 +265,6 @@ def preflight_plan(
         stage = documents.get(reference.stage_id)
         if stage is None:
             continue
-        target = root / reference.spec
         if isinstance(stage, ComputationApplication):
             implementation_path = root / stage.implementation.path
             try:
@@ -368,8 +367,7 @@ def preflight_plan(
                 loader_raw = loader_path.read_bytes()
                 if (
                     not loader_path.is_file()
-                    or len(loader_raw) != loader.bytes
-                    or hashlib.sha256(loader_raw).hexdigest() != loader.sha256
+                    or mismatch(loader_raw, loader.bytes, loader.sha256)
                     or loader_raw != _git_bytes(root, run.source.commit, loader.path)
                 ):
                     loaders_exist = False
@@ -408,15 +406,15 @@ def preflight_plan(
                 config_identity_valid = False
             if config_identity_valid and executable_ready:
                 try:
-                    validate_stage_config(
-                        root,
-                        target,
-                        stage_identity=FileIdentity(
-                            sha256=reference.sha256, bytes=reference.bytes
-                        ),
+                    instantiate_config(
+                        model_path,
+                        config_reference,
+                        stage.config,
+                        type(stage.config),
+                        import_root=root,
                     )
                     config_validation_valid = True
-                except (ConfigValidationError, OSError):
+                except (ConfigValidationError, OSError, ValueError):
                     config_validation_valid = False
             checks.append(
                 _check(

@@ -20,3 +20,8 @@ No cache trust, source membership, or independent worker boundary was relaxed.
 
 The formal PairBlock implementation review and final whole-refactor gate remain
 pending. These records are working-tree measurements, not acceptance receipts.
+
+The recorded JSON measurements above describe the earlier implementation. The
+measurement script now instruments `instantiate_config` as `config_validations`;
+the later pruning pass removed the separate preflight configuration worker. Saved
+historical timings and worker counts remain unchanged.

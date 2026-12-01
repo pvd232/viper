@@ -1,32 +1,24 @@
 """Tests for project-owned config identity and value validation."""
 
 import hashlib
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from pydantic import ValidationError
 
-from tests.fixtures import artifact_loader_ref, stage_implementation_ref
+from tests.fixtures import artifact_loader_ref
 from viper import config
 from viper._config.validation import (
     ConfigValidationError,
     instantiate_config,
     load_config_type,
-    validate_config,
-    validate_stage_config,
     verify_config_type_bytes,
 )
 from viper.config import ConfigTypeRef
 from viper.execution._stage import StageProcessInterrupted
-from viper.inputs import StoredInputRef
-from viper.keys import Train as TrainKeys
-from viper.metrics import MetricObjectiveSpec
 from viper.outputs import OutputSpec
-from viper.references import ArtifactPointerRef, FileIdentity
-from viper.serialization import serialize_document
-from viper.stages import (
-    TrainApplication,
-)
 
 
 def test_output_spec_rejects_a_storage_path_outside_its_declared_path() -> None:
@@ -70,24 +62,23 @@ def test_config_type_validates_project_fields(tmp_path: Path) -> None:
     """Validate supplied values through the selected training category."""
     path, raw = _model_file(tmp_path)
 
-    validated = validate_config(
+    validated = instantiate_config(
         path,
         _reference(raw),
         config.TrainConfig.model_validate({"epochs": 2, "learning_rate": 0.1}),
         config.TrainConfig,
     )
 
-    assert validated["epochs"] == 2
-    assert validated["learning_rate"] == 0.1
+    assert validated.model_dump()["epochs"] == 2
+    assert validated.model_dump()["learning_rate"] == 0.1
 
 
-@pytest.mark.parametrize("validate", [validate_config, instantiate_config])
-def test_config_type_rejects_invalid_project_values(tmp_path: Path, validate) -> None:
+def test_config_type_rejects_invalid_project_values(tmp_path: Path) -> None:
     """Propagate project Pydantic constraints for an invalid config value."""
     path, raw = _model_file(tmp_path)
 
     with pytest.raises(ValidationError, match="greater than 0"):
-        validate(
+        instantiate_config(
             path,
             _reference(raw),
             config.TrainConfig.model_validate({"epochs": 0, "learning_rate": 0.1}),
@@ -95,8 +86,7 @@ def test_config_type_rejects_invalid_project_values(tmp_path: Path, validate) ->
         )
 
 
-@pytest.mark.parametrize("validate", [validate_config, instantiate_config])
-def test_config_type_rejects_implicit_defaults(tmp_path: Path, validate) -> None:
+def test_config_type_rejects_implicit_defaults(tmp_path: Path) -> None:
     """Require every effective project-model value in the frozen mapping."""
     raw = (
         b"from viper import config\n\n"
@@ -115,7 +105,7 @@ def test_config_type_rejects_implicit_defaults(tmp_path: Path, validate) -> None
     )
 
     with pytest.raises(ConfigValidationError, match="every effective"):
-        validate(
+        instantiate_config(
             path,
             reference,
             config.TrainConfig.model_validate({"epochs": 2}),
@@ -123,13 +113,12 @@ def test_config_type_rejects_implicit_defaults(tmp_path: Path, validate) -> None
         )
 
 
-@pytest.mark.parametrize("validate", [validate_config, instantiate_config])
-def test_config_type_rejects_type_coercion(tmp_path: Path, validate) -> None:
+def test_config_type_rejects_type_coercion(tmp_path: Path) -> None:
     """Keep project field types identical to the frozen JSON value types."""
     path, raw = _model_file(tmp_path)
 
     with pytest.raises(ValidationError):
-        validate(
+        instantiate_config(
             path,
             _reference(raw),
             config.TrainConfig.model_validate({"epochs": "2", "learning_rate": 0.1}),
@@ -155,12 +144,6 @@ def test_config_type_round_trips_json_arrays_as_tuples(tmp_path: Path) -> None:
     )
     frozen = config.TrainConfig.model_validate({"splits": ["fit", "tune"]})
 
-    effective = validate_config(
-        path,
-        reference,
-        frozen,
-        config.TrainConfig,
-    )
     instantiated = instantiate_config(
         path,
         reference,
@@ -168,7 +151,7 @@ def test_config_type_round_trips_json_arrays_as_tuples(tmp_path: Path) -> None:
         config.TrainConfig,
     )
 
-    assert effective["splits"] == ["fit", "tune"]
+    assert instantiated.model_dump(mode="json")["splits"] == ["fit", "tune"]
     assert getattr(instantiated, "splits") == ("fit", "tune")
 
 
@@ -181,7 +164,8 @@ def test_config_type_requires_the_stage_specific_base(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ConfigValidationError, match="subclass TrainConfig"):
-        load_config_type(path, "WrongConfig", config.TrainConfig)
+        with load_config_type(path, "WrongConfig", config.TrainConfig):
+            pass
 
 
 def test_config_type_reports_import_failure(tmp_path: Path) -> None:
@@ -193,7 +177,8 @@ def test_config_type_reports_import_failure(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ConfigValidationError, match="raised during import"):
-        load_config_type(path, "BrokenConfig", config.TrainConfig)
+        with load_config_type(path, "BrokenConfig", config.TrainConfig):
+            pass
 
 
 def test_config_type_loads_modules_that_define_dataclasses(tmp_path: Path) -> None:
@@ -210,13 +195,8 @@ def test_config_type_loads_modules_that_define_dataclasses(tmp_path: Path) -> No
         encoding="utf-8",
     )
 
-    model = load_config_type(
-        path,
-        "DataclassTrainConfig",
-        config.TrainConfig,
-    )
-
-    assert model.model_validate({"epochs": 2}).model_dump()["epochs"] == 2
+    with load_config_type(path, "DataclassTrainConfig", config.TrainConfig) as model:
+        assert model.model_validate({"epochs": 2}).model_dump()["epochs"] == 2
 
 
 def test_config_type_rejects_tampered_bytes(tmp_path: Path) -> None:
@@ -228,99 +208,69 @@ def test_config_type_rejects_tampered_bytes(tmp_path: Path) -> None:
         verify_config_type_bytes(reference, raw + b"# changed\n")
 
 
-def test_stage_config_validation_runs_in_a_worker(tmp_path: Path) -> None:
-    """Validate a stage while keeping project imports outside this process."""
-    _, raw = _model_file(tmp_path)
-    reference = _reference(raw)
-    model_path = tmp_path / reference.path
-    model_path.parent.mkdir(parents=True)
-    model_path.write_bytes(raw)
-    stage = TrainApplication(
-        metric_ids=("training_loss",),
-        objective=MetricObjectiveSpec(
-            metric_id="training_loss",
-            direction="min",
-        ),
-        implementation=stage_implementation_ref("project/train.py"),
-        config_type=reference,
-        inputs={
-            "dataset": StoredInputRef(
-                pointer=ArtifactPointerRef.model_validate(
-                    {
-                        "repository": "https://github.com/example/project",
-                        "commit": "a" * 40,
-                        "path": (
-                            ".viper/pointers/"
-                            + "a" * 64
-                            + "/download/dataset.pointer.yaml"
-                        ),
-                    }
-                ),
-                path="inputs/datasets/example/data.bin",
-                data_role="train",
-            )
-        },
-        config=config.TrainConfig.model_validate({"epochs": 2, "learning_rate": 0.1}),
-        outputs={  # pyright: ignore[reportArgumentType]
-            TrainKeys.MODEL: OutputSpec(
-                path="experiments/example/runs/baseline/"
-                "01JABCDEFGHJKMNPQRSTVWXYZ0/artifacts/train/model/parameters.bin",
-                relative_path="parameters.bin",
-                loader=artifact_loader_ref("project/loaders/parameters.py"),
-                data_role="train",
-            ),
-            TrainKeys.RESUME_STATE: OutputSpec(
-                path="experiments/example/runs/baseline/"
-                "01JABCDEFGHJKMNPQRSTVWXYZ0/artifacts/train/"
-                "resume_state/resume.bin",
-                relative_path="resume.bin",
-                loader=artifact_loader_ref("project/loaders/resume.py"),
-                data_role="train",
-            ),
-        },
+def test_config_validation_preserves_cwd_and_workspace_import_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validate in the caller's cwd, temporarily resolving the selected workspace."""
+    root = tmp_path / "workspace"
+    caller = tmp_path / "caller"
+    root.mkdir()
+    caller.mkdir()
+    monkeypatch.chdir(caller)
+    (root / "config_helpers.py").write_text(
+        "def positive(value):\n    assert value > 0\n    return value\n"
     )
-    stage_path = tmp_path / "drafts/train.yaml"
-    stage_path.parent.mkdir(parents=True)
-    stage_path.write_bytes(serialize_document(stage))
+    raw = (
+        "from pathlib import Path\n"
+        "from pydantic import field_validator\n"
+        "from viper import config\n"
+        "class TinyTrainConfig(config.TrainConfig):\n"
+        "    epochs: int\n"
+        "    @field_validator('epochs')\n"
+        "    @classmethod\n"
+        "    def check(cls, value):\n"
+        "        from config_helpers import positive\n"
+        f"        assert Path.cwd() == Path({str(caller)!r})\n"
+        "        return positive(value)\n"
+    ).encode()
+    path = root / "config_type.py"
+    path.write_bytes(raw)
+    previous = ModuleType("config_helpers")
+    monkeypatch.setitem(sys.modules, "config_helpers", previous)
+    original_path = list(sys.path)
 
-    validated = validate_stage_config(
-        tmp_path,
-        stage_path,
-        stage_identity=FileIdentity.from_bytes(stage_path.read_bytes()),
+    result = instantiate_config(
+        path,
+        _reference(raw),
+        config.TrainConfig.model_validate({"epochs": 2}),
+        config.TrainConfig,
+        import_root=root,
     )
 
-    assert validated["epochs"] == 2
-    assert validated["learning_rate"] == 0.1
-
-    invalid_stage = stage.model_copy(
-        update={
-            "config": config.TrainConfig.model_validate(
-                {"epochs": 0, "learning_rate": 0.1}
-            )
-        }
-    )
-    stage_path.write_bytes(serialize_document(invalid_stage))
-    with pytest.raises(ConfigValidationError, match="worker failed"):
-        validate_stage_config(
-            tmp_path,
-            stage_path,
-            stage_identity=FileIdentity.from_bytes(stage_path.read_bytes()),
-        )
+    assert result.model_dump()["epochs"] == 2
+    assert Path.cwd() == caller
+    assert sys.path == original_path
+    assert sys.modules["config_helpers"] is previous
 
 
 @pytest.mark.parametrize("status", ["cancelled", "preempted"])
-def test_stage_config_validation_propagates_interruption(tmp_path, monkeypatch, status):
-    """Do not convert an attempt interruption into invalid config evidence."""
-    interruption = StageProcessInterrupted(status)
+def test_config_validation_propagates_interruption(tmp_path: Path, status: str) -> None:
+    """Preserve coordinator interruption instead of reporting invalid config."""
+    raw = (
+        "from pydantic import model_validator\n"
+        "from viper import config\n"
+        "from viper.execution._stage import StageProcessInterrupted\n"
+        "class TinyTrainConfig(config.TrainConfig):\n"
+        "    @model_validator(mode='after')\n"
+        "    def interrupt(self):\n"
+        f"        raise StageProcessInterrupted({status!r})\n"
+    ).encode()
+    path = tmp_path / "interrupt.py"
+    path.write_bytes(raw)
 
-    def interrupt(*args, **kwargs):
-        raise interruption
-
-    monkeypatch.setattr("viper._config.validation.execute_worker", interrupt)
     with pytest.raises(StageProcessInterrupted) as caught:
-        validate_stage_config(
-            tmp_path,
-            tmp_path / "stage.yaml",
-            stage_identity=FileIdentity.from_bytes(b""),
+        instantiate_config(
+            path, _reference(raw), config.TrainConfig(), config.TrainConfig
         )
-    assert caught.value is interruption
+    assert caught.value.outcome == status

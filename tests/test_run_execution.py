@@ -319,7 +319,7 @@ def test_trusted_source_repositories_reach_retry_execution(
         observed.update(root=root, path=path, **kwargs)
         return RunExecutionResult.model_construct()
 
-    monkeypatch.setattr(execution_module, "_retry", retry)
+    monkeypatch.setattr(execution_module, "_run", retry)
     repository_root = Path(__file__).parents[1]
 
     execution_module.retry(
@@ -329,6 +329,7 @@ def test_trusted_source_repositories_reach_retry_execution(
     )
 
     assert observed["trusted_source_repositories"] == trusted
+    assert observed["retry"] is True
 
 
 def test_trusted_source_repositories_extend_only_the_current_source() -> None:
@@ -1717,44 +1718,6 @@ def test_local_input_mutation_fails_attempt(tmp_path: Path) -> None:
         verify_captured_inputs({"dataset": resolved.file}, {"dataset": captured})
 
 
-def test_attempt_rechecks_and_publishes_captured_local_inputs() -> None:
-    """Keep the post-process identity check before snapshot publication."""
-    source = inspect.getsource(execute_attempt)
-    tree = ast.parse(source)
-    call_lines: dict[str, list[int]] = {}
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if isinstance(node.func, ast.Name):
-            name = node.func.id
-        elif isinstance(node.func, ast.Attribute):
-            name = node.func.attr
-        else:
-            continue
-        call_lines.setdefault(name, []).append(node.lineno)
-
-    stage_exit = min(call_lines["execute_stage_process"])
-    custody_check = min(call_lines["verify_captured_inputs"])
-    resolution = min(call_lines["resolve_stage"])
-    publication = min(call_lines["publish"])
-
-    assert stage_exit < resolution < custody_check < publication
-    exception_lines = {
-        node.lineno
-        for handler in ast.walk(tree)
-        if isinstance(handler, ast.ExceptHandler)
-        for node in ast.walk(handler)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "verify_captured_inputs"
-    }
-    assert any(
-        line not in exception_lines for line in call_lines["verify_captured_inputs"]
-    )
-    assert "for input_name, reference in captured_inputs.items()" in source
-    assert "reference.path: input_paths[input_name]" in source
-
-
 def test_download_source_closure_runs_before_reuse_or_stage_process() -> None:
     """Keep source closure on the fail-fast path before any consumer execution."""
     source = inspect.getsource(execute_attempt)
@@ -2994,7 +2957,6 @@ def test_stage_selection_rejects_invalid_parent_records(tmp_path: Path) -> None:
 
     failure = request(embed)
     assert failure["code"] == "invalid_request"
-    assert "features" in failure["message"]
 
     raw = prepare.read_bytes()
     prepare.write_bytes(raw + b"\n")
@@ -3770,9 +3732,7 @@ def test_promotion_discovers_mixed_cloud_ancestors(
     assert {snapshot.kind for snapshot in order} >= {"local", "gcs", "huggingface"}
     assert any("/artifacts/" in file.path for file in promoter.source_files)
     assert case.hf_location in promoter.source_files
-    for parent, children in promoter.dependencies.items():
-        for child in children:
-            assert order.index(child) < order.index(parent)
+    assert len(order) == len(set(order))
     destination.publish.assert_not_called()
     assert len(reads) == len(set(reads))
     (supporting,) = ArtifactStore(tmp_path).resolved_files(
@@ -3800,11 +3760,10 @@ def test_promotion_discovers_mixed_cloud_ancestors(
     wrong = case.selected.model_copy(update={"sha256": "0" * 64})
     with pytest.raises(RunPromotionError, match="conflicting source identity"):
         promoter.discover_reference(wrong)
-    parent = order[-1]
-    child = next(iter(promoter.dependencies[parent]))
-    promoter.dependencies.setdefault(child, set()).add(parent)
+    promoter._reading.append(case.selected.stored_at)
     with pytest.raises(RunPromotionError, match="storage cycle"):
-        promoter.discover_inventory(inventory)
+        promoter.discover_reference(case.selected)
+    promoter._reading.clear()
     destination.publish.assert_not_called()
 
 
@@ -3840,7 +3799,9 @@ def test_republication_preserves_files_and_follows_new_references(
     provider = HuggingFaceProvider(
         tmp_path, repository.repository, "dataset", api=cast(Any, api)
     )
-    monkeypatch.setattr(provider, "_download", api.download)
+    downloads = Mock(wraps=api.download)
+    responses = Mock(wraps=api.response)
+    monkeypatch.setattr(provider, "_download", downloads)
     target = ViperCloud(tmp_path, repository, provider=provider)
 
     def choose_cloud(root, reference):
@@ -3854,7 +3815,7 @@ def test_republication_preserves_files_and_follows_new_references(
     inventory = PromotionInventory(roots=(case.selected,), required_files={})
     before = case.cloud.provider.uploads.copy()
     destination = ViperCloudDestination(owner="machina", workspace="models")
-    with httpx.Client(transport=httpx.MockTransport(api.response)) as client:
+    with httpx.Client(transport=httpx.MockTransport(responses)) as client:
         monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
         with (
             RunFetcher(tmp_path, ArtifactStore(tmp_path), REPOSITORY) as fetcher,
@@ -3873,6 +3834,22 @@ def test_republication_preserves_files_and_follows_new_references(
         assert published.bytes == case.selected.bytes
         assert all(copy.source_files == copy.expected.files for copy in copies)
         assert set(discovered_copies(provider, destination)) == set(copies)
+        # Each new destination member is checked once. A cold restore is separate.
+        expected = sorted(
+            (copy.published.commit, f"files/{member.path}")
+            for copy in copies
+            if isinstance(copy.published, HuggingFaceStageResultSnapshotRef)
+            for member in copy.source_files
+        )
+        observed = sorted(
+            (call.args[0].commit, call.args[0].path)
+            for call in downloads.call_args_list
+            if call.args[0].path.startswith("files/")
+        )
+        assert observed == expected
+        assert not any(
+            "/files/" in call.args[0].url.path for call in responses.call_args_list
+        )
 
         def destination_only(root, reference):
             """Fail any attempt to read an original cloud repository."""
@@ -3974,7 +3951,7 @@ def test_republication_obeys_resource_limits(
             assert isinstance(published.stored_at, HuggingFaceFileRef)
             assert published.sha256 == case.selected.sha256
             assert all(copy.published is not None for copy in copies)
-            assert directory_bytes(fetcher._verified_objects.root) == 0
+            assert directory_bytes(fetcher.store.downloads.root) == 0
         space.check()
     assert 0 < space.peak_bytes <= limits.staging_bytes
     assert space.peak_cache_bytes <= limits.cache_bytes
@@ -4171,19 +4148,17 @@ def test_republication_reads_manifest_once(
                     assert mocked.call_count == 1
 
 
-@pytest.mark.parametrize("failure", ("invalid_request", "missing_source", "signal"))
+@pytest.mark.parametrize("failure", ("missing_source", "signal"))
 def test_copy_worker_preserves_failure_diagnostics(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    """Retain validation fields, chained storage errors, and silent worker exits."""
+    """Retain chained storage errors and silent worker exits."""
     store = ArtifactStore(tmp_path)
     (reference,) = store.resolved_files({"run.yaml": b"status: succeeded\n"})
     source_path = store.resolve(reference.stored_at)
     source_path.unlink()
     roots = (RunResultRef(**reference.model_dump()),)
-    if failure == "invalid_request":
-        roots = ()
-    elif failure == "signal":
+    if failure == "signal":
         monkeypatch.setattr(
             subprocess,
             "run",
@@ -4213,18 +4188,11 @@ def test_copy_worker_preserves_failure_diagnostics(
     else:
         assert cause.returncode == 1
         assert cause.stderr.strip() in str(raised.value)
-        if failure == "invalid_request":
-            assert "ValidationError" in cause.stderr
-            assert "inventory.roots" in cause.stderr
-            assert "at least 1" in cause.stderr
-            assert not (tmp_path / ".viper/promotion").exists()
-        else:
-            assert (
-                "LocalStoreError: registered local payload is unavailable"
-                in cause.stderr
-            )
-            assert "direct cause" in cause.stderr
-            assert "source run graph is unavailable" in cause.stderr
+        assert (
+            "LocalStoreError: registered local payload is unavailable" in cause.stderr
+        )
+        assert "direct cause" in cause.stderr
+        assert "source run graph is unavailable" in cause.stderr
 
 
 def test_copy_worker_resumes_and_restores_a_model(

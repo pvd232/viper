@@ -13,7 +13,7 @@ import yaml
 
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
 from .._schema import repo_file_paths_overlap
-from ..artifact_values import ResolvedSingleFileArtifact
+from ..artifact_values import ResolvedSingleFileArtifact, artifact_members
 from ..evidence import (
     StorageFetcher,
     VerificationError,
@@ -50,6 +50,7 @@ from ..references import (
     RunPlanRef,
     StageResultRef,
     StageResultSnapshotRef,
+    mismatch,
     resolve_snapshot_file_ref,
 )
 from ..reuse import ExecutedStageCompletion, ReusedStageCompletion
@@ -382,7 +383,7 @@ def verify_download_retrieval(
         resolved_body = resolve_snapshot_file_ref(snapshot, retrieval.body)
         path_reader = getattr(fetcher, "path", None)
         if path_reader is None:
-            body_raw = storage.read_snapshot_file(
+            storage.read_snapshot_file(
                 snapshot,
                 retrieval.body,
                 fetcher=fetcher,
@@ -431,10 +432,7 @@ def verify_download_retrieval(
                 path=implementation.path,
             )
         )
-        if (
-            len(implementation_raw) != implementation.bytes
-            or hashlib.sha256(implementation_raw).hexdigest() != implementation.sha256
-        ):
+        if mismatch(implementation_raw, implementation.bytes, implementation.sha256):
             raise VerificationError(
                 f"HTTP retrieval {input_name!r} implementation source differs"
             )
@@ -457,10 +455,7 @@ def verify_download_retrieval(
             return
         for executable in http.external_executables:
             executable_raw = bundle_reader(executable)
-            if (
-                len(executable_raw) != executable.spec.bytes
-                or hashlib.sha256(executable_raw).hexdigest() != executable.spec.sha256
-            ):
+            if mismatch(executable_raw, executable.spec.bytes, executable.spec.sha256):
                 raise VerificationError(
                     f"HTTP retrieval {input_name!r} executable identity differs"
                 )
@@ -563,28 +558,20 @@ def verify_stage_application(
                 f"resolved artifact {name!r} kind must match its declaration"
             )
 
-        if declared_artifact.kind == "file" and resolved_artifact.kind == "file":
-            if (
-                resolved_artifact.relative_path != declared_artifact.relative_path
-                or resolved_artifact.file.path != declared_artifact.path
-            ):
+        if resolved_artifact.relative_path != declared_artifact.relative_path:
+            raise VerificationError(
+                f"resolved artifact {name!r} path must match its declaration"
+            )
+        for relative, member in artifact_members(resolved_artifact).items():
+            expected = (
+                declared_artifact.path
+                if relative is None
+                else f"{declared_artifact.path}/{relative}"
+            )
+            if member.path != expected:
                 raise VerificationError(
-                    f"resolved artifact {name!r} paths must match its declaration"
+                    f"resolved artifact {name!r} member path must match its declaration"
                 )
-            continue
-
-        if declared_artifact.kind == "bundle" and resolved_artifact.kind == "bundle":
-            if resolved_artifact.relative_path != declared_artifact.relative_path:
-                raise VerificationError(
-                    f"resolved artifact {name!r} path must match its declaration"
-                )
-            for member in resolved_artifact.members:
-                expected_path = f"{declared_artifact.path}/{member.relative_path}"
-                if member.file.path != expected_path:
-                    raise VerificationError(
-                        f"resolved artifact {name!r} member path must equal "
-                        "its declared bundle root plus relative path"
-                    )
 
     if isinstance(result, DownloadResult) and isinstance(stage, DownloadApplication):
         if stage.env is not None:

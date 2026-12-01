@@ -25,3 +25,115 @@ records remain pending. PC-PB-07 has its own implementation commit and
 | [PC-PB-13](PC-PB-13/README.md) | On-demand stage materialization | `2807113`; 13a: parsimony | Focused checks passed; formal review pending |
 | [PC-PB-14](PC-PB-14/README.md) | Benchmark proof consolidation | `db7b465` | Focused and explicit regression checks passed; formal review pending |
 | PC-PB-10 | End-to-end reduction and parity | Cleanup and candidate preparation | Final acceptance depends on 13 and 14; rerun integrated gates |
+
+## Current reduction — exact graph publication
+
+Additional cloud publication now checks the original scientific graph and
+each exact destination copy, using a shared verification session and the
+existing copy journal. Previously completed destination copies are checked
+again on graph publication. The separate temporary import, imported-only
+reader, and repeated scientific verification are removed. Exact byte identity
+and complete membership remain requirements; a cold restore using ordinary
+readers remains an independent acceptance test, not a mandatory second
+verification on every publication. The active RGP requirements and observers were amended on 2026-12-01 to
+describe these exact copies. Historical requirements and receipts remain
+preserved, and formal acceptance is still pending.
+
+## Current reduction — shared interfaces and transfers
+
+The typed API and catalog queries are the remaining discovery and execution
+surface for MCP; the duplicate resource browser and fixed prompt presets are
+retired. CLI output is the same typed result in compact or indented JSON.
+Comparison summaries remain available. Catalog synchronization reports the
+digest of the observed database without a separate resource-head API.
+
+GCS parallel transfers use the Google SDK with a pinned generation, bounded
+workers, and final SHA-256 verification. Hugging Face reads, verification,
+and materialization share one streaming integrity check. Both providers share
+the temporary-file installation procedure. The artifact store resolves local
+and foreign inventories; the run fetcher delegates to it. Explicit foreign
+references are available only when the store permits foreign access.
+
+No scientific operation is retired in this pass. Existing verification
+requirements still apply; SDK-specific performance and compatibility across
+the supported dependency range need release validation. The user-facing
+interface changes must be recorded before publishing a release.
+
+## Current reduction — shared validation and execution paths
+
+This pass reduces production Python from 39,161 to 38,161 physical lines
+under `src/viper` (1,000 removed), excluding tests and documentation.
+Positive additions and moved code are included in these totals.
+
+API failures and exported operation names now have shared owners.
+Workspace imports, artifact resolution, runtime verification, cloud
+reference construction, locking, and durable file installation reuse
+existing implementations. Run, promotion, and portable-export adapters
+no longer maintain duplicate representations or forwarding paths.
+
+Draft declarations retain copy isolation while nested draft values remain
+editable until saved. Config preflight now validates in the caller process
+and working directory, with scoped workspace imports; stage execution
+workers remain isolated. API error wording and categories are standardized,
+and the cache-only `ArtifactStore.cached_read` helper is retired. Source
+retrieval shares the verified file cache instead of maintaining a second
+64 MiB byte cache; repeated reads may reread the cached file but do not need
+another remote transfer while the verified copy remains available.
+
+All 35 typed operations and their request schemas remain. Scientific
+journaling, knowledge capture and retrieval, benchmark verification, and
+portable export are preserved. The knowledge-adoption work below remains
+a secondary priority.
+
+Validation on 2026-12-01: Ruff, formatting and Pyrefly passed. Eight native
+shards ran on Columbia with four concurrent workers, covering all 1,347 selected
+unit, contract and non-live integration cases. The initial outcomes were 1,340
+passed, four CUDA-dependent skips and three obsolete observer/message failures.
+The original receipts retain those outcomes.
+
+The test cleanup removes the source-shape custody observer, the empty-root
+worker-diagnostic case, a weak 20-command CLI smoke matrix and duplicate executions
+of identical quickstart documentation. It removes 136 test lines while keeping
+actual capture, corruption, publication, journaling, knowledge and recovery checks.
+The retained stage-selection observer keeps its error-code, byte-identity and
+symlink checks without pinning the incidental message wording.
+
+Ten focused checks passed after cleanup, including all changed surviving tests
+and documentation/source consistency. The final 1,342-case collection reconciles
+exactly with those results and the unchanged successful broad-run cases: 1,338
+passed and four CUDA-dependent skips. Every production byte is unchanged from
+the full sharded run. The Mac sandbox recovery observer also passed. Release
+packaging and live-CUDA gates were not run in this non-release change.
+
+Broad gates now default to the 16 GB Columbia-VM with bounded multi-core sharding.
+Audit manifests are stored separately from test workspaces, whose own manifest
+files must not enter the shard-coverage audit.
+
+## Deferred — knowledge adoption (2026-12-01)
+
+Secondary priority; not a prerequisite for the current reduction of duplicate
+implementation paths. Preserve scientific journaling, knowledge search, and
+their evidence requirements.
+
+- Pilot the existing capture and retrieval loop in JEP2's
+  `harm_instruction_ablation` and `trained_harm_transfer` experiments. Record
+  hypotheses and controls before execution, publish reviewed notes against the
+  correct completed run afterward, and retrieve relevant evidence before the
+  next experimental decision. Backfill earlier notes only where their evidence
+  and run associations can be established.
+- Automatic capture and the explicit `publish_run_journal` operation currently
+  both read `experiments/<experiment_id>/JOURNAL.md`. First consider adding an
+  optional workspace-confined document path to that operation, including its
+  Python, CLI, and MCP interfaces, rather than introducing another ingestion
+  implementation. Retain the exact source bytes, passage offsets, and linked
+  evidence. `publish_knowledge` already accepts manually structured records;
+  `knowledge_refresh` indexes published records rather than ingesting files.
+  For documentation not tied to a run, assess the existing evidence types
+  before designing a separate endpoint; never fabricate a run association.
+- Establish a baseline with saved decisions, retrieved passages, and verified
+  outcomes. Compare decisions made with and without retrieval against the same
+  criteria. Keep generated claims proposed until reviewed; semantic similarity
+  is not scientific validation. Treat this as a baseline for iterative research
+  improvement, not evidence of recursive model self-improvement.
+
+No endpoint or ingestion changes are approved by this bookmark alone.

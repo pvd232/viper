@@ -203,3 +203,11 @@ viper --json preflight path/to/spec.yaml --root .
 Read `ready` and the individual `checks` in the response. A failed check names
 its target and reason. Execution performs these checks as well; calling
 preflight separately lets you inspect them before starting the work.
+
+Preflight runs approved workspace code, including configuration validators, in the
+calling process. Workspace imports are scoped to the selected repository and
+restored afterward; the caller's working directory is unchanged. Validators should
+check declared values and use explicit absolute paths when they intentionally
+access files. Preflight no longer launches a separate configuration worker or
+implicitly changes its working directory to the workspace. Stage computation
+continues to run in its existing worker process.

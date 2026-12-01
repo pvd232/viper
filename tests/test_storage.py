@@ -398,11 +398,11 @@ def test_run_fetcher_reuses_one_external_git_file_within_an_execution(
     assert fetched == [reference]
 
 
-def test_run_fetcher_does_not_retain_an_external_git_file_over_its_budget(
+def test_run_fetcher_restores_missing_git_payload_from_its_pinned_commit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Fetch again after eviction when the payload exceeded the in-memory budget."""
+    """Restore absent cached bytes without keeping a second in-memory payload copy."""
     origin = tmp_path / "origin"
     raw = b"checkpoint"
     relative = "artifacts/model.bin"
@@ -419,7 +419,6 @@ def test_run_fetcher_does_not_retain_an_external_git_file_over_its_budget(
         return _read_git_origin(origin, location, checkout)
 
     monkeypatch.setattr("viper._source.fetch_git_file_bytes", fetch)
-    monkeypatch.setattr("viper._source._MAX_EXTERNAL_GIT_CACHE_BYTES", 5)
     consumer = tmp_path / "consumer"
     consumer.mkdir()
     store = ArtifactStore(consumer)
@@ -622,6 +621,7 @@ def test_run_fetcher_retains_cloud_service_across_files_and_snapshots(
         revision=location.revision,
     )
     assert fetcher.list_snapshot_files(snapshot) == ("data.bin",)
+    assert fetcher.store._cloud(snapshot) is fetcher._cloud_service(location)
     assert created == [("first-bucket", "viper")]
     fetcher(location.model_copy(update={"bucket": "second-bucket"}))
     fetcher(location.model_copy(update={"prefix": "separate"}))
@@ -911,10 +911,10 @@ def test_local_references_survive_an_identical_store_rebuild(tmp_path: Path) -> 
         RunFetcher(tmp_path, rebuilt, "").read(reference)
 
 
-def test_local_store_rejects_a_reference_owned_by_another_workspace(
+def test_local_store_resolves_foreign_references_only_when_allowed(
     tmp_path: Path,
 ) -> None:
-    """Reject a local reference when a different store attempts retrieval."""
+    """Resolve foreign references while retaining scoped access."""
     producer_root = tmp_path / "producer"
     consumer_root = tmp_path / "consumer"
     producer_root.mkdir()
@@ -923,8 +923,12 @@ def test_local_store_rejects_a_reference_owned_by_another_workspace(
     consumer = ArtifactStore(consumer_root)
     reference = producer.resolved_files({"artifact.bin": b"payload"})[0]
 
+    assert consumer.read(reference.stored_at) == b"payload"
+    scoped_root = tmp_path / "scoped"
+    scoped_root.mkdir()
+    scoped = ArtifactStore(scoped_root, allow_foreign_local=False)
     with pytest.raises(LocalStoreError, match="different store"):
-        consumer.read(reference.stored_at)
+        scoped.read(reference.stored_at)
 
 
 def test_storage_publishes_and_retrieves_one_content_revision(

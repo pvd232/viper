@@ -529,11 +529,7 @@ class KnowledgeStore:
         """Load and verify one locally published knowledge record."""
         if not isinstance(reference.stored_at, LocalFileRef):
             raise ValueError("knowledge verification currently requires local files")
-        raw = local_artifact_store(reference.stored_at).read(reference.stored_at)
-        if len(raw) != reference.bytes:
-            raise ValueError("knowledge record byte count differs")
-        if hashlib.sha256(raw).hexdigest() != reference.sha256:
-            raise ValueError("knowledge record digest differs")
+        raw = local_artifact_store(reference.stored_at).read(reference)
         return KnowledgeRecordEnvelope.model_validate(parse_yaml_bytes(raw))
 
     def _replace_head(self, reference: ResolvedFileRef) -> None:
@@ -555,14 +551,7 @@ class KnowledgeStore:
                 reference = value.source.document
                 if not isinstance(reference.stored_at, LocalFileRef):
                     raise ValueError("journal source verification requires local files")
-                raw = local_artifact_store(reference.stored_at).read(
-                    reference.stored_at
-                )
-                if (
-                    len(raw) != reference.bytes
-                    or hashlib.sha256(raw).hexdigest() != reference.sha256
-                ):
-                    raise ValueError("journal source document identity differs")
+                raw = local_artifact_store(reference.stored_at).read(reference)
                 passage = raw[value.source.byte_start : value.source.byte_end]
                 if passage != value.text.encode("utf-8"):
                     raise ValueError(

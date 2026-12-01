@@ -1,7 +1,7 @@
+"""Restore selected immutable artifacts into a local workspace."""
+
 from __future__ import annotations
 
-import os
-import tempfile
 from pathlib import Path
 from typing import Literal
 
@@ -34,6 +34,7 @@ from ..serialization import (
     load_stage_document,
     load_stage_result_document,
     parse_yaml_bytes,
+    write_synchronized,
 )
 from .errors import RestoreError
 
@@ -206,33 +207,19 @@ def _restore_files(
         prepared.append((item, raw))
 
     restored: dict[ArtifactRestoreSelector, list[RestoredFile]] = {}
-    temporary: list[Path] = []
-    try:
-        for item, raw in prepared:
-            status: Literal["restored", "already_present"] = "already_present"
-            if not item.destination.exists():
-                item.destination.parent.mkdir(parents=True, exist_ok=True)
-                descriptor, name = tempfile.mkstemp(
-                    dir=item.destination.parent,
-                    prefix=f".{item.destination.name}.",
-                )
-                temporary_path = Path(name)
-                temporary.append(temporary_path)
-                with os.fdopen(descriptor, "wb") as stream:
-                    stream.write(raw)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                if temporary_path.read_bytes() != raw:
-                    raise RestoreError("temporary restore file changed before commit")
-                os.replace(temporary_path, item.destination)
-                temporary.remove(temporary_path)
-                status = "restored"
-            restored.setdefault(item.selector, []).append(
-                RestoredFile(path=item.destination, status=status)
-            )
-    finally:
-        for path in temporary:
-            path.unlink(missing_ok=True)
+    for item, raw in prepared:
+        status: Literal["restored", "already_present"] = "already_present"
+        if not item.destination.exists():
+            try:
+                write_synchronized(item.destination, raw)
+            except FileExistsError as error:
+                raise RestoreError(
+                    "restore destination contains different bytes"
+                ) from error
+            status = "restored"
+        restored.setdefault(item.selector, []).append(
+            RestoredFile(path=item.destination, status=status)
+        )
     return restored
 
 

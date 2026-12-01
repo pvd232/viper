@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -26,7 +27,6 @@ from tests.test_verification_acceptance import (
 )
 from viper import config
 from viper.evidence import VerificationError
-from viper.execution._promotion import _ImportedReader
 from viper.journal import JournalEntry
 from viper.metrics import (
     MeasurementSink,
@@ -189,10 +189,9 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
     _services(monkeypatch, cloud)
     import_publication_copies(tmp_path, (copy,))
     local = ArtifactStore(tmp_path)
-    reader = _ImportedReader(local)
 
     class BackedDocuments(DocumentStore):
-        """Use the actual imported reader for the now-unavailable snapshot."""
+        """Use the ordinary store for the now-unavailable original snapshot."""
 
         def fetch(self, location: references.StorageModel) -> bytes:
             """Read the original coordinate through verified backing storage."""
@@ -202,7 +201,7 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
                 and location.repo_type == snapshot.repo_type
                 and location.commit == snapshot.commit
             ):
-                return reader(location)
+                return local.read(location)
             return super().fetch(location)
 
         def list_snapshot_files(
@@ -212,7 +211,7 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
         ) -> tuple[str, ...]:
             """Keep the original membership after removing its simulated backend."""
             if snapshot == copy.source:
-                return reader.list_snapshot_files(snapshot)
+                return local.list_snapshot_files(snapshot)
             return super().list_snapshot_files(snapshot)
 
     restored = BackedDocuments()
@@ -232,6 +231,12 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
     assert raw
     payload.chmod(0o600)
     payload.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+    # A corrupt cache can be repaired online, so make the backing unavailable.
+    monkeypatch.setattr(
+        cloud,
+        "fetch_to_path",
+        Mock(side_effect=VerificationError("backing is unavailable")),
+    )
     with pytest.raises(VerificationError):
         verify_run_result(resolved_run, policy=POLICY, fetcher=restored.fetch)
 

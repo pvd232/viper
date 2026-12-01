@@ -28,9 +28,19 @@ python -c 'import sys; print(sys.executable)'
 
 ## Make a change
 
-Keep each public type or operation in the module that owns its domain. Add a
-docstring to every module, class, function, method, and test. Use inline comments
-to explain a non-obvious invariant, state transition, join, or safety boundary.
+Keep each public type or operation in the module that owns its domain. Prefer
+one clear functional word for an operation; add another only to distinguish
+a role that its owner, arguments, or return value do not already express.
+For example, use `references.mismatch()` instead of repeating "byte identity"
+in the name. Add a docstring to every module, class, function, method, and test.
+Use inline comments to explain a non-obvious invariant, state transition,
+join, or safety boundary.
+
+Retain guarantees that prevent a meaningful failure or support a useful
+capability. Remove redundant checks and parallel implementations when a
+single check establishes the same useful result. Record deliberately retired
+guarantees and test the remaining behavior; historical implementation details
+are not permanent requirements.
 
 Protocol changes require synchronized updates to the formal protocol,
 implementation, verifier rule, and acceptance test.
@@ -59,8 +69,13 @@ ends before the release boundary.
 
 ## Validate the change
 
-Run the smallest test that covers the edited behavior. Run the fast gate before
-committing:
+Run the smallest test that covers the edited behavior locally. Broad gates
+default to the 16 GB Columbia-VM, using available CPU cores with concurrency
+bounded by available RAM. Use one frozen revision, isolated temporary directories
+and workspaces, and aggregate all selected tests and shard exit statuses. Keep
+host-specific macOS checks on the Mac.
+
+The fast gate is required before committing:
 
 ```bash
 make check
@@ -79,8 +94,9 @@ Release changes require the full host-independent gate:
 make check-release
 ```
 
-The [testing guide](https://github.com/pvd232/viper/blob/main/docs/development/testing.md) defines each test tier, domain
-marker, CI job, and live CUDA gate.
+The [testing guide](docs/development/testing.md) describes parallel scheduling
+with the existing shard tooling and defines each test tier, domain marker, CI
+job, and live CUDA gate.
 
 ## Submit the change
 

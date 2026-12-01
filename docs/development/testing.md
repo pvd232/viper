@@ -32,7 +32,10 @@ The reported path must resolve beneath the repository's `.venv` directory.
 
 ## Run the validation gates
 
-Use the fast gate while editing:
+Run focused tests while editing. These targets define the required checks and
+test selections; run broad gates with the Columbia sharding policy below.
+
+The fast gate is:
 
 ```bash
 make check
@@ -58,6 +61,36 @@ Run the live CUDA tests on the designated GPU host:
 ```bash
 make check-live
 ```
+
+## Parallel gates on Columbia
+
+Run broad host-independent gates on the 16 GB Columbia-VM by default. Inspect
+available CPU cores and RAM before choosing worker concurrency; use as many cores
+as the current memory budget supports, allowing for test-launched child
+processes. Keep host-specific macOS checks on the Mac and live CUDA checks on the
+designated GPU host.
+
+Use one frozen source revision and dependency environment for the entire gate.
+Run Ruff, formatting and Pyrefly once, then distribute each gate's complete pytest
+selection with the existing `--viper-shard` and `--viper-shard-manifest` options.
+Save shard reports in a dedicated manifest-only tree, such as
+`/tmp/viper-gate/manifests/shard-1/manifest.json`. Give concurrent shards separate
+`--basetemp` directories and temporary workspaces under `/tmp/viper-gate/work`.
+Keep logs and JUnit reports outside the manifest tree as well.
+
+Queue enough shards to keep worker slots busy and start the next shard whenever
+a slot finishes. Use recorded durations to choose shard count and scheduling
+order when available. Reduce concurrency if memory pressure outweighs the
+parallel speedup; reuse the existing executor and shard tooling.
+
+Audit only the report tree with `python tests/sharding.py
+/tmp/viper-gate/manifests --count <shard-count>`. The auditor recursively discovers
+`manifest.json`, so passing the whole results or workspace root also collects
+unrelated fixture manifests. A gate passes only when all shards report the same
+selected collection, their assignments cover every selected test exactly once,
+and every shard exits successfully. Retain aggregate coverage, exit statuses and slow-test
+durations with the result. Parallel execution must cover the same marker-filtered
+selection and checks as the make target.
 
 ## Documentation coverage
 
@@ -187,13 +220,16 @@ acceptance, compatibility builds and minimum-Pydantic checks concurrently.
 Each integration job selects its share of the same marker-filtered collection.
 The coverage job requires all eight successful jobs, identical collected test
 IDs and the exact disjoint assignment. JUnit reports and slow-test durations
-are retained for measuring and improving shard balance. The serial local gates
-remain unchanged; a worker can also run a single shard on an isolated CPU host:
+are retained for measuring and improving shard balance. Columbia uses the same
+shard options for broad interactive gates; choose its shard count and concurrency
+from the available resources. For example, one of eight integration shards is:
 
 ```bash
 python -m pytest tests -q -m "integration and not live_cuda" \
-  --viper-shard=1/8 --viper-shard-manifest=/tmp/viper-shard-1.json \
-  --durations=25
+  --viper-shard=1/8 \
+  --viper-shard-manifest=/tmp/viper-gate/manifests/shard-1/manifest.json \
+  --basetemp=/tmp/viper-gate/work/shard-1 \
+  --junitxml=/tmp/viper-gate/results/shard-1.xml --durations=25
 ```
 
 Use all eight indices for the complete distributed integration gate. The coverage

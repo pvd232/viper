@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import hashlib
 import inspect
 from collections.abc import Mapping
 from pathlib import Path
@@ -29,10 +28,11 @@ from ..inputs import (
 from ..metrics import is_recomputed_metric
 from ..outputs import OutputSpec
 from ..references import (
+    CallableRef,
     GitFileRef,
     ResolvedArtifactPointerRef,
     RunPlanRef,
-    StorageModel,
+    mismatch,
     storage_file,
 )
 from ..roles import DataRole
@@ -90,6 +90,28 @@ def _config_type_source(
     return installed_path.read_bytes()
 
 
+def _verify_symbol(
+    raw: bytes,
+    reference: CallableRef | ConfigTypeRef,
+    label: str,
+    *,
+    class_definition: bool = False,
+) -> None:
+    """Require a pinned source file to define its selected top-level symbol."""
+    try:
+        tree = ast.parse(raw, filename=reference.path)
+    except SyntaxError as exc:
+        raise VerificationError(f"{label} is not valid Python") from exc
+    permitted = (
+        (ast.ClassDef,) if class_definition else (ast.FunctionDef, ast.AsyncFunctionDef)
+    )
+    if not any(
+        isinstance(node, permitted) and node.name == reference.symbol
+        for node in tree.body
+    ):
+        raise VerificationError(f"{label} must define {reference.symbol}")
+
+
 def _verify_config_type_reference(
     run: RunPlan,
     reference: ConfigTypeRef,
@@ -101,14 +123,9 @@ def _verify_config_type_reference(
     try:
         raw = _config_type_source(run, reference, fetcher)
         verify_config_type_bytes(reference, raw)
-        tree = ast.parse(raw, filename=reference.path)
-    except (KeyError, OSError, SyntaxError, ConfigValidationError) as exc:
+    except (KeyError, OSError, ConfigValidationError) as exc:
         raise VerificationError(f"{label} failed source verification") from exc
-    if not any(
-        isinstance(node, ast.ClassDef) and node.name == reference.symbol
-        for node in tree.body
-    ):
-        raise VerificationError(f"{label} must define {reference.symbol}")
+    _verify_symbol(raw, reference, label, class_definition=True)
 
 
 def _verify_http_dependencies(
@@ -125,30 +142,15 @@ def _verify_http_dependencies(
         return
     http = spec.http
     implementation_raw = plan_reader(_source_file(run, http.implementation.path))
-    if (
-        len(implementation_raw) != http.implementation.bytes
-        or hashlib.sha256(implementation_raw).hexdigest() != http.implementation.sha256
+    if mismatch(
+        implementation_raw, http.implementation.bytes, http.implementation.sha256
     ):
         raise VerificationError(
             f"HTTP implementation {http.id!r} failed source verification"
         )
-    try:
-        implementation_tree = ast.parse(
-            implementation_raw,
-            filename=http.implementation.path,
-        )
-    except SyntaxError as exc:
-        raise VerificationError(
-            f"HTTP implementation {http.id!r} is not valid Python"
-        ) from exc
-    if not any(
-        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == http.implementation.symbol
-        for node in implementation_tree.body
-    ):
-        raise VerificationError(
-            f"HTTP implementation {http.id!r} must define {http.implementation.symbol}"
-        )
+    _verify_symbol(
+        implementation_raw, http.implementation, f"HTTP implementation {http.id!r}"
+    )
     _verify_config_type_reference(
         run,
         http.config_type,
@@ -160,10 +162,7 @@ def _verify_http_dependencies(
         return
     for executable in http.executables:
         raw = executable_reader(executable)
-        if (
-            len(raw) != executable.bytes
-            or hashlib.sha256(raw).hexdigest() != executable.sha256
-        ):
+        if mismatch(raw, executable.bytes, executable.sha256):
             raise VerificationError(
                 f"HTTP executable {executable.executable_id!r} identity differs"
             )
@@ -316,20 +315,9 @@ def verify_experiment_and_variant(
 
     experiment_path = experiment_spec_path(run.experiment_id)
     variant_path = variant_spec_path(run.experiment_id, run.variant_id)
-    if plan is None:
-        experiment_location: StorageModel = GitFileRef(
-            repository=run.source.repository,
-            commit=run.source.commit,
-            path=experiment_path,
-        )
-        variant_location: StorageModel = GitFileRef(
-            repository=run.source.repository,
-            commit=run.source.commit,
-            path=variant_path,
-        )
-    else:
-        experiment_location = storage_file(plan.stored_at, experiment_path)
-        variant_location = storage_file(plan.stored_at, variant_path)
+    source = plan.stored_at if plan is not None else _source_file(run, experiment_path)
+    experiment_location = storage_file(source, experiment_path)
+    variant_location = storage_file(source, variant_path)
 
     try:
         experiment = ExperimentSpec.model_validate(
@@ -352,30 +340,16 @@ def verify_experiment_and_variant(
     for metric in experiment.metrics:
         implementation = metric.implementation
         metric_raw = retrieve(_source_file(run, implementation.path))
-        if len(metric_raw) != implementation.bytes:
-            raise VerificationError("metric implementation byte count differs")
-        if hashlib.sha256(metric_raw).hexdigest() != implementation.sha256:
-            raise VerificationError("metric implementation SHA-256 differs")
-        try:
-            metric_tree = ast.parse(metric_raw, filename=implementation.path)
-        except SyntaxError as exc:
-            raise VerificationError(
-                f"metric {metric.metric_id!r} implementation is not valid Python"
-            ) from exc
-        permitted_nodes: tuple[type[ast.AST], ...] = (
-            (ast.ClassDef,)
-            if metric.mode == "stateful"
-            else (ast.FunctionDef, ast.AsyncFunctionDef)
-        )
-        if not any(
-            isinstance(node, permitted_nodes)
-            and getattr(node, "name", None) == implementation.symbol
-            for node in metric_tree.body
+        if difference := mismatch(
+            metric_raw, implementation.bytes, implementation.sha256
         ):
-            raise VerificationError(
-                f"metric {metric.metric_id!r} implementation must define "
-                f"{implementation.symbol}"
-            )
+            raise VerificationError(f"metric implementation {difference[0]} differs")
+        _verify_symbol(
+            metric_raw,
+            implementation,
+            f"metric {metric.metric_id!r} implementation",
+            class_definition=metric.mode == "stateful",
+        )
         if getattr(fetcher, "read_plan_source", None) is not None:
             _verify_config_type_reference(
                 run,
@@ -432,15 +406,11 @@ def verify_benchmark_spec(
 
     retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
     path = benchmark_spec_path(run.benchmark_id)
-    location: StorageModel
-    if plan is None:
-        location = GitFileRef(
-            repository=run.source.repository,
-            commit=run.source.commit,
-            path=path,
-        )
-    else:
-        location = storage_file(plan.stored_at, path)
+    location = (
+        storage_file(plan.stored_at, path)
+        if plan is not None
+        else _source_file(run, path)
+    )
     try:
         benchmark = BenchmarkSpec.model_validate(parse_yaml_bytes(retrieve(location)))
     except (yaml.YAMLError, ValueError) as exc:
@@ -704,24 +674,16 @@ def verify_stage_plan(
                 retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
                 implementation_raw = retrieve(_source_file(run, implementation.path))
                 verify_stage_implementation_bytes(implementation, implementation_raw)
-                implementation_tree = ast.parse(
-                    implementation_raw,
-                    filename=implementation.path,
-                )
-            except (KeyError, OSError, SyntaxError, StageDefinitionError) as exc:
+            except (KeyError, OSError, StageDefinitionError) as exc:
                 raise VerificationError(
                     f"implementation of stage {stage.stage_id!r} "
                     "failed source verification"
                 ) from exc
-            if not any(
-                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and node.name == implementation.symbol
-                for node in implementation_tree.body
-            ):
-                raise VerificationError(
-                    f"implementation of stage {stage.stage_id!r} must define "
-                    f"top-level callable {implementation.symbol!r}"
-                )
+            _verify_symbol(
+                implementation_raw,
+                implementation,
+                f"implementation of stage {stage.stage_id!r}",
+            )
 
         artifact_root = f"{run_root(run)}/artifacts/"
         for artifact_name, artifact in spec.outputs.items():
@@ -742,65 +704,41 @@ def verify_stage_plan(
                     )
 
         if isinstance(spec, ComputationApplication):
-            stored_inputs = tuple(
-                input_ref
-                for input_ref in spec.inputs.values()
-                if isinstance(input_ref, StoredInputRef)
-            )
-            future_materialization_paths: dict[RelPath, InputName] = {}
-
+            materialized_paths = {
+                spec.implementation.path: "implementation",
+                **{
+                    artifact.path: f"artifact {name!r}"
+                    for name, artifact in spec.outputs.items()
+                },
+                **{
+                    value.path: f"stored input {name!r}"
+                    for name, value in spec.inputs.items()
+                    if isinstance(value, StoredInputRef)
+                },
+            }
             for input_name, input_ref in spec.inputs.items():
                 if not isinstance(input_ref, FutureInputRef):
                     continue
-
-                producer_stage_id = input_ref.producer_stage_id
-                if producer_stage_id not in loaded_stages:
+                if input_ref.producer_stage_id not in loaded_stages:
                     raise VerificationError(
                         f"future input {input_name!r} of stage {stage.stage_id!r} "
                         "must name an earlier stage"
                     )
-
                 producer_artifact = future_output(input_ref, loaded_stages)
                 if producer_artifact is None:
                     raise VerificationError(
                         f"future input {input_name!r} of stage {stage.stage_id!r} "
-                        f"selects undeclared artifact "
-                        f"{input_ref.name!r}"
+                        f"selects undeclared artifact {input_ref.name!r}"
                     )
-
-                producer_path = producer_artifact.path
-
-                for (
-                    previous_path,
-                    previous_name,
-                ) in future_materialization_paths.items():
-                    if repo_file_paths_overlap(producer_path, previous_path):
+                for path, label in materialized_paths.items():
+                    if repo_file_paths_overlap(producer_artifact.path, path):
                         raise VerificationError(
-                            f"future input paths for {previous_name!r} and "
-                            f"{input_name!r} of stage {stage.stage_id!r} collide"
+                            f"future input paths of stage {stage.stage_id!r} collide: "
+                            f"{input_name!r} and {label}"
                         )
-                future_materialization_paths[producer_path] = input_name
-
-                if repo_file_paths_overlap(producer_path, spec.implementation.path):
-                    raise VerificationError(
-                        f"future input {input_name!r} path collides with the "
-                        f"implementation of stage {stage.stage_id!r}"
-                    )
-
-                for artifact_name, artifact in spec.outputs.items():
-                    if repo_file_paths_overlap(producer_path, artifact.path):
-                        raise VerificationError(
-                            f"future input {input_name!r} path collides with "
-                            f"artifact {artifact_name!r} of stage "
-                            f"{stage.stage_id!r}"
-                        )
-
-                for stored_input in stored_inputs:
-                    if repo_file_paths_overlap(producer_path, stored_input.path):
-                        raise VerificationError(
-                            f"future input {input_name!r} path collides with a "
-                            f"stored input of stage {stage.stage_id!r}"
-                        )
+                materialized_paths[producer_artifact.path] = (
+                    f"future input {input_name!r}"
+                )
 
             _verify_stage_data_roles(stage.stage_id, spec, loaded_stages)
 

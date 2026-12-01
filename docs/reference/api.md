@@ -43,7 +43,7 @@ print(resolved_run.path)
 When there are several, pass their names with `variant=` and `replicate=`;
 omitting an ambiguous selection raises `ValueError`.
 
-`viper.authoring.plan()` returns an immutable `RunPlanDraft`. `viper.execution.run()`
+`viper.authoring.plan()` returns an isolated `RunPlanDraft`. `viper.execution.run()`
 compiles a draft into protocol files, executes the selected stages, checks the
 completed run, and returns `RunExecutionResult`. Read `.status` and `.path` directly;
 `.record` contains the saved run record and `.reference` identifies its
@@ -152,8 +152,11 @@ match that cell; omitted cells and duplicate variant IDs are rejected.
 | `Receipt` | A stored record of an operation. | `StageInvocationReceipt` |
 | `Result` | The outcome of an operation. Execution wrappers also expose local paths. | `RunResult`, `RunExecutionResult` |
 
-`RunPlanDraft` is immutable despite its suffix: `plan()` copies and freezes its
-contents. It remains a draft until it is compiled into stored protocol files. In
+`plan()` and `expand()` deep-copy their declarations, so later changes to the
+originals do not alter existing drafts. Model fields, including the run ID,
+remain read-only, but nested draft mappings and lists may be edited before
+execution. Compilation validates and saves the protocol graph; those saved
+bytes are immutable and conflicting writes are rejected. In
 `viper.stages`, `StageApplicationUnion` selects the concrete stage application and
 `StageResultUnion` selects `DownloadResult` or `ComputationResult`.
 A stage result references its exact frozen specification through `application`
@@ -379,10 +382,14 @@ The policy's `hosts` tuple names the additional repositories. The limits supply
 `staging_bytes`, `cache_bytes`, and `connections`. This form accepts one source
 run or a tuple of source runs and returns a tuple of additional `RunResultRef`
 objects, ordered by host and then by source run, preserving each original byte
-count and SHA-256. Both forms use the same snapshot publisher and discovery records. `required_files` names exact files that discovery must reach. `trusted_source_repositories` permits additional
-pinned code used by the verifier. A separate process owns its caches, connection
-pool, durable progress, and independent verification using imported copies. Existing publications
-and default settings remain unchanged. See the
+count and SHA-256. Both forms use the same snapshot publisher and discovery
+records. `required_files` names exact files that discovery must reach.
+`trusted_source_repositories` permits additional pinned code used by the verifier.
+A separate process owns its caches, connection pool, and durable progress. It
+verifies the source graph and the exact bytes and complete membership of each
+destination copy. Cold recovery through ordinary readers is exercised by
+separate acceptance tests. Existing publications and default settings remain
+unchanged. See the
 [additional-host guide](../how-to/cloud-storage.md#publish-to-additional-hosts).
 
 Use `ArtifactStore.write()` and `read()` to check the configured cloud destination. See
@@ -465,6 +472,16 @@ handler, and returns one typed success or `ViperFailure`.
 Every success contains `status="ok"`, its operation name, and warnings. Expected
 operation failures use `ViperFailure` with an origin, stable code, public message,
 redacted details, and warnings.
+
+Expected failures share one classification across operations. Missing files use
+`not_found`; input/output errors use `io_failed`; malformed documents
+use `invalid_document`; verification and publication failures retain their own
+codes. This replaces earlier endpoint-specific classifications that sometimes
+reported file access errors as verification or publication failures. Public messages
+are safe descriptions, not a stable sentence-level interface: callers should use
+`operation`, `code`, and structured details. Execution failures still retain durable
+run, attempt, journal, and publication identities. Unexpected exceptions propagate
+to direct Python callers; `dispatch()` returns a redacted `internal_error` result.
 
 Use the CLI to list installed operations and inspect a schema:
 

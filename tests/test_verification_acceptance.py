@@ -3507,7 +3507,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             VerificationError,
-            "stage-result and attempt-file snapshots",
+            "cross-category snapshots",
         ):
             verify_run_result(invalid_run, policy=POLICY, fetcher=store.fetch)
 
@@ -3635,7 +3635,9 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         )
         reused_result = replace_confirmation(store, result, reused_confirmation)
 
-        with self.assertRaisesRegex(VerificationError, "new stage-result snapshots"):
+        with self.assertRaisesRegex(
+            VerificationError, "distinct stage-result snapshots"
+        ):
             verify_benchmark_result(
                 reused_result,
                 policy=POLICY,
@@ -3735,7 +3737,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             VerificationError,
-            "new measurement and log snapshot",
+            "distinct measurement and log snapshots",
         ):
             verify_benchmark_result(
                 replace_confirmation(store, result, reused_confirmation),
@@ -3765,7 +3767,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             VerificationError,
-            "stage-result and attempt-file snapshots",
+            "cross-category snapshots",
         ):
             verify_benchmark_result(
                 replace_confirmation(store, result, invalid_confirmation),
@@ -4694,7 +4696,7 @@ def test_download_source_records_are_shared_across_one_audit(
         )
         assert set(structural.resolved_stages) == {"download", "train"}
     for consumer in ("consumer_a", "consumer_b"):
-        receipt = verification._verify_download_source_closure(
+        receipt = verification.verify_download_source_closure(
             consumer,
             BuildApplication.model_construct(inputs=inputs),
             run=RunPlan.model_construct(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAF"),

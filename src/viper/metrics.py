@@ -22,7 +22,7 @@ from ._schema import (
 from .artifact_values import ArtifactObject
 from .config import ConfigTypeRef, MetricConfig
 from .ids import HumanId, MetricId, RunId, StageId
-from .references import CallableRef, ResolvedFileRef, byte_identity_mismatch
+from .references import CallableRef, ResolvedFileRef, mismatch
 from .roles import DataRole
 from .runtime import ExecutionContext, ProcessStartupReceipt, PythonEnvSpec
 
@@ -301,10 +301,10 @@ def validate_metric_definition(
     """Match a metric to its frozen identity and any supplied committed source."""
     path = repository_root.resolve() / spec.implementation.path
     raw = path.read_bytes()
-    if mismatch := byte_identity_mismatch(
+    if difference := mismatch(
         raw, spec.implementation.bytes, spec.implementation.sha256
     ):
-        raise MetricError(f"metric implementation {mismatch[0]} differs")
+        raise MetricError(f"metric implementation {difference[0]} differs")
     if committed_source is not None and raw != committed_source:
         raise MetricError("metric implementation differs from committed source")
     definition = metric_definition(load_metric_object(path, spec.implementation.symbol))

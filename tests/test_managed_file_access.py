@@ -184,7 +184,7 @@ def test_stage_child_holds_inputs_before_validation_and_releases_on_failure(
             assert not acquired
         raise ValueError("test validation stop")
 
-    monkeypatch.setattr(stage_worker, "byte_identity_mismatch", validation_boundary)
+    monkeypatch.setattr(stage_worker, "mismatch", validation_boundary)
     assert stage_worker.main([]) == 1
     result = StageWorkerResult.model_validate_json(context.result_path.read_bytes())
     assert result.error is not None and "test validation stop" in result.error

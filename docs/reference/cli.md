@@ -4,8 +4,8 @@ The installed `viper` command maps each subcommand to one typed operation.
 
 ## Output mode
 
-Human-readable output is the default. Put `--json` before the subcommand to receive one
-typed success or failure document:
+Indented JSON is the default. Put `--json` before the subcommand for the same
+typed success or failure document in compact JSON:
 
 ```bash
 viper --json verify-run path/to/resolved.yaml \
@@ -89,6 +89,6 @@ Typed command failures return exit status 1. A preflight result with failed chec
 returns 1. Successful dispatch returns 0, including a completed batch whose individual
 runs failed; inspect the batch result for those outcomes.
 
-Human-readable failures go to standard error. In JSON mode, the result or failure
-document goes to standard output. The `mcp` command starts a stdio protocol server and
+By default failures go to standard error. With `--json`, the compact result or
+failure document goes to standard output. The `mcp` command starts a stdio protocol server and
 returns the server's exit status.

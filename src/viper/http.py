@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import inspect
 import os
 import re
 import shutil
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
 from typing import Annotated, Any, Generic, Literal, Protocol, TypeVar, cast
 from urllib.parse import urljoin
 
@@ -34,6 +31,7 @@ from ._config.validation import (
     instantiate_config,
     verify_config_type_bytes,
 )
+from ._modules import load_module
 from ._schema import (
     SHA256,
     NonEmptyStr,
@@ -41,7 +39,7 @@ from ._schema import (
 )
 from .config import Config, ConfigTypeRef, HttpConfig
 from .ids import HumanId, InputName
-from .references import CallableRef, SnapshotFileRef, byte_identity_mismatch
+from .references import CallableRef, SnapshotFileRef, mismatch
 
 HttpHeaderName = Annotated[
     str,
@@ -395,8 +393,8 @@ def _verify_implementation_bytes(
     raw: bytes,
 ) -> None:
     """Compare one workspace HTTP file with its frozen identity."""
-    if mismatch := byte_identity_mismatch(raw, reference.bytes, reference.sha256):
-        raise HttpRetrievalError(f"HTTP implementation {mismatch[0]} differs")
+    if difference := mismatch(raw, reference.bytes, reference.sha256):
+        raise HttpRetrievalError(f"HTTP implementation {difference[0]} differs")
 
 
 def _load_workspace_http(
@@ -409,60 +407,31 @@ def _load_workspace_http(
     if not path.is_relative_to(root) or not path.is_file():
         raise HttpRetrievalError("HTTP implementation is unavailable")
     _verify_implementation_bytes(spec.implementation, path.read_bytes())
-    module_name = f"_viper_http_{path.stem}_{abs(hash(path))}"
-    module_spec = importlib.util.spec_from_file_location(module_name, path)
-    if module_spec is None or module_spec.loader is None:
-        raise HttpRetrievalError("HTTP module could not be loaded")
-    module = importlib.util.module_from_spec(module_spec)
-    sys.modules[module_name] = module
-    inserted_path = str(root)
-    saved_modules: dict[str, ModuleType] = {}
-    workspace_prefixes = {
-        child.stem
-        for child in root.iterdir()
-        if child.is_dir() or child.suffix == ".py"
-    }
-    for name in tuple(sys.modules):
-        if any(
-            name == prefix or name.startswith(f"{prefix}.")
-            for prefix in workspace_prefixes
-        ):
-            saved_modules[name] = sys.modules.pop(name)
-    sys.path.insert(0, inserted_path)
     try:
-        module_spec.loader.exec_module(module)
-        value = getattr(module, spec.implementation.symbol, None)
-        if value is None or not callable(value):
-            raise HttpRetrievalError("HTTP symbol is not callable")
-        if getattr(value, "__module__", None) != module_name:
-            raise HttpRetrievalError("HTTP symbol must be top-level")
-        definition = getattr(value, "__viper_http__", None)
-        if not isinstance(definition, HttpDefinition):
-            raise HttpRetrievalError("HTTP callable lacks a VIPER decorator")
-        if definition.id != spec.id:
-            raise HttpRetrievalError("HTTP decorator ID differs")
-        if definition.config_type.__name__ != spec.config_type.symbol:
-            raise HttpRetrievalError("HTTP config class differs")
-        config_source = inspect.getsourcefile(definition.config_type)
-        if (
-            config_source is None
-            or Path(config_source).resolve() != (root / spec.config_type.path).resolve()
-        ):
-            raise HttpRetrievalError("HTTP config source differs")
+        with load_module(path, root=root) as (module, _):
+            value = getattr(module, spec.implementation.symbol, None)
+            if value is None or not callable(value):
+                raise HttpRetrievalError("HTTP symbol is not callable")
+            if getattr(value, "__module__", None) != module.__name__:
+                raise HttpRetrievalError("HTTP symbol must be top-level")
+            definition = getattr(value, "__viper_http__", None)
+            if not isinstance(definition, HttpDefinition):
+                raise HttpRetrievalError("HTTP callable lacks a VIPER decorator")
+            if definition.id != spec.id:
+                raise HttpRetrievalError("HTTP decorator ID differs")
+            if definition.config_type.__name__ != spec.config_type.symbol:
+                raise HttpRetrievalError("HTTP config class differs")
+            config_source = inspect.getsourcefile(definition.config_type)
+            if (
+                config_source is None
+                or Path(config_source).resolve()
+                != (root / spec.config_type.path).resolve()
+            ):
+                raise HttpRetrievalError("HTTP config source differs")
     except Exception as exc:
         if isinstance(exc, HttpRetrievalError):
             raise
         raise HttpRetrievalError("HTTP module raised during import") from exc
-    finally:
-        sys.modules.pop(module_name, None)
-        sys.path.remove(inserted_path)
-        for name in tuple(sys.modules):
-            if any(
-                name == prefix or name.startswith(f"{prefix}.")
-                for prefix in workspace_prefixes
-            ):
-                sys.modules.pop(name, None)
-        sys.modules.update(saved_modules)
     return cast(HttpCallable[Any], value)
 
 
@@ -510,7 +479,7 @@ def _resolve_executable(spec: ExternalExecutableSpec) -> ResolvedExternalExecuta
     if not path.is_file():
         raise HttpRetrievalError("resolved HTTP executable is not a regular file")
     raw = path.read_bytes()
-    if byte_identity_mismatch(raw, spec.bytes, spec.sha256):
+    if mismatch(raw, spec.bytes, spec.sha256):
         raise HttpRetrievalError("resolved HTTP executable identity differs")
     return ResolvedExternalExecutable(spec=spec, path=path)
 

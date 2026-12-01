@@ -8,7 +8,6 @@ import hashlib
 import json
 import math
 import os
-import re
 import sqlite3
 import tempfile
 from collections.abc import Iterator
@@ -62,7 +61,7 @@ from .references import (
     RunResultRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
-    byte_identity_mismatch,
+    mismatch,
 )
 from .repository import RootError, read_source, resolve_path
 from .reuse import StageReuseCandidate, StageReuseKey, stage_reuse_key_sha256
@@ -151,13 +150,20 @@ class CatalogBenchmark(BaseModel):
     metrics: tuple[BenchmarkMetricResult, ...] = Field(min_length=1)
 
 
-class RunQuery(BaseModel):
-    """Filter verified runs by exact recorded identities."""
+class _RunQueryContext(BaseModel):
+    """Shared workspace run selectors and pagination."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     experiment_id: ExperimentId | None = None
     variant_ids: tuple[VariantId, ...] = ()
+    limit: int = Field(default=50, ge=1, le=500)
+    cursor: str | None = None
+
+
+class RunQuery(_RunQueryContext):
+    """Filter verified runs by exact recorded identities."""
+
     replicate_ids: tuple[ReplicateId, ...] = ()
     statuses: tuple[CatalogRunStatus, ...] = ()
     source_commit: GitCommit | None = None
@@ -166,34 +172,22 @@ class RunQuery(BaseModel):
     benchmark_id: BenchmarkId | None = None
     input_sha256: SHA256 | None = None
     artifact_sha256: SHA256 | None = None
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
 
 
-class ArtifactQuery(BaseModel):
+class ArtifactQuery(_RunQueryContext):
     """Filter verified artifacts by run, stage, role, or file identity."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    experiment_id: ExperimentId | None = None
-    variant_ids: tuple[VariantId, ...] = ()
     stage_ids: tuple[StageId, ...] = ()
     artifact_names: tuple[ArtifactName, ...] = ()
     data_roles: tuple[DataRole, ...] = ()
     sha256: SHA256 | None = None
     source_commit: GitCommit | None = None
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
 
 
-class MeasurementQuery(BaseModel):
+class MeasurementQuery(_RunQueryContext):
     """Filter verified measurements by run context and scalar value."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
     run_ids: tuple[RunId, ...] = ()
-    experiment_id: ExperimentId | None = None
-    variant_ids: tuple[VariantId, ...] = ()
     stage_ids: tuple[StageId, ...] = ()
     metric_ids: tuple[MetricId, ...] = ()
     input_sha256: SHA256 | None = None
@@ -201,17 +195,11 @@ class MeasurementQuery(BaseModel):
     minimum: float | None = Field(default=None, allow_inf_nan=False)
     maximum: float | None = Field(default=None, allow_inf_nan=False)
     origins: tuple[MeasurementOrigin, ...] = ()
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
 
 
-class BenchmarkQuery(BaseModel):
+class BenchmarkQuery(_RunQueryContext):
     """Filter verified benchmark results by run and evaluated evidence."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    experiment_id: ExperimentId | None = None
-    variant_ids: tuple[VariantId, ...] = ()
     benchmark_ids: tuple[BenchmarkId, ...] = ()
     statuses: tuple[CatalogBenchmarkStatus, ...] = ()
     metric_ids: tuple[MetricId, ...] = ()
@@ -219,8 +207,6 @@ class BenchmarkQuery(BaseModel):
     env_sha256: SHA256 | None = None
     input_sha256: SHA256 | None = None
     artifact_sha256: SHA256 | None = None
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
 
 
 ItemT = TypeVar("ItemT", bound=BaseModel)
@@ -354,12 +340,10 @@ def _source_error(
     reference: ResolvedFileRef, result: BaseModel, label: str
 ) -> str | None:
     """Explain a mismatch with the canonical terminal document bytes."""
-    mismatch = byte_identity_mismatch(
-        serialize_document(result), reference.bytes, reference.sha256
-    )
-    if mismatch is None:
+    difference = mismatch(serialize_document(result), reference.bytes, reference.sha256)
+    if difference is None:
         return None
-    field = "digest" if mismatch[0] == "SHA-256" else mismatch[0]
+    field = "digest" if difference[0] == "SHA-256" else difference[0]
     return f"{label} {field} differs from its immutable reference"
 
 
@@ -800,31 +784,6 @@ def _write_benchmark_source(
     return True
 
 
-_RESOURCE_SOURCES = """
-SELECT source_key, 'run' AS kind FROM sources
-WHERE accepted = 1 AND EXISTS (
-    SELECT 1 FROM runs WHERE runs.source_key = sources.source_key
-)
-UNION ALL
-SELECT source_key, 'benchmark' AS kind FROM sources
-WHERE accepted = 1 AND EXISTS (
-    SELECT 1 FROM benchmarks WHERE benchmarks.source_key = sources.source_key
-)
-"""
-
-
-def _catalog_stat(path: Path) -> tuple[int, int, int, int, int]:
-    """Identify one observed database inode and its file version."""
-    status = path.stat()
-    return (
-        status.st_dev,
-        status.st_ino,
-        status.st_size,
-        status.st_mtime_ns,
-        status.st_ctime_ns,
-    )
-
-
 def _payloads(
     connection: sqlite3.Connection,
     table: Literal["runs", "artifacts", "measurements", "benchmarks"],
@@ -990,10 +949,11 @@ class Catalog:
         if not self.path.exists():
             with _registration(self.path):
                 pass
-        head = self.resource_head()
+        with self.path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
         return CatalogRefreshResult(
             database=self.path,
-            sha256=str(head["sha256"]),
+            sha256=digest,
             accepted=accepted,
             rejected=0,
         )
@@ -1255,70 +1215,6 @@ class Catalog:
         )
         items, cursor = _page_values(query, values)
         return BenchmarkPage(items=items, next_cursor=cursor)
-
-    def resource_page(
-        self,
-        cursor: str | None = None,
-        *,
-        limit: int = 100,
-    ) -> tuple[tuple[tuple[str, str], ...], str | None]:
-        """List bounded accepted run and benchmark keys in key order."""
-        if (
-            type(limit) is not int
-            or not 1 <= limit <= 100
-            or (cursor is not None and re.fullmatch(r"[0-9a-f]{64}", cursor) is None)
-        ):
-            raise ValueError("resource cursor or limit is invalid")
-        with closing(connect_catalog_reader(self.path)) as connection:
-            rows = connection.execute(
-                "SELECT source_key, kind FROM (" + _RESOURCE_SOURCES + ")"
-                " WHERE source_key > ? ORDER BY source_key LIMIT ?",
-                (cursor or "", limit + 1),
-            ).fetchall()
-        page = tuple((str(key), str(kind)) for key, kind in rows[:limit])
-        if any(re.fullmatch(r"[0-9a-f]{64}", key) is None for key, _ in page):
-            raise sqlite3.DatabaseError("catalog resource key is invalid")
-        return page, page[-1][0] if len(rows) > limit else None
-
-    def resource_reference(
-        self,
-        kind: str,
-        key: str,
-    ) -> RunResultRef | ResolvedBenchmarkResultRef:
-        """Read the exact typed reference for one accepted indexed source."""
-        if (
-            kind not in ("run", "benchmark")
-            or re.fullmatch(r"[0-9a-f]{64}", key) is None
-        ):
-            raise ValueError("unknown catalog resource")
-        with closing(connect_catalog_reader(self.path)) as connection:
-            row = connection.execute(
-                "SELECT reference_json FROM (" + _RESOURCE_SOURCES + ")"
-                " JOIN sources USING (source_key) WHERE source_key = ? AND kind = ?",
-                (key, kind),
-            ).fetchone()
-        if row is None:
-            raise ValueError("unknown catalog resource")
-        model = RunResultRef if kind == "run" else ResolvedBenchmarkResultRef
-        reference = model.model_validate_json(row[0])
-        if _reference_key(reference) != key:
-            raise ValueError("catalog resource reference differs from its key")
-        return reference
-
-    def resource_head(self) -> dict[str, str | int]:
-        """Count indexed sources and hash the same committed catalog image."""
-        for _ in range(3):
-            _check_catalog_files(self.path)
-            before = _catalog_stat(self.path)
-            with closing(connect_catalog_reader(self.path)) as connection:
-                count = connection.execute(
-                    "SELECT count(*) FROM (" + _RESOURCE_SOURCES + ")"
-                ).fetchone()[0]
-                with self.path.open("rb") as stream:
-                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                if before == _catalog_stat(self.path):
-                    return {"sha256": digest, "sources": count}
-        raise ValueError("catalog changed during head observation; retry")
 
     def lineage(self, run: RunResultRef) -> RunLineage:
         """Return the stored lineage graph for one immutable run reference."""

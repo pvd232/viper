@@ -597,21 +597,19 @@ def test_workspace_stage_may_derive_outputs_without_input_artifacts() -> None:
     assert generated.spec.inputs == {}
 
 
-def test_plan_rejects_every_nested_mutator() -> None:
-    """Detach the plan from caller aliases and reject nested mutation."""
+def test_plan_copies_nested_declarations() -> None:
+    """Detach the draft from the caller while permitting edits before freezing."""
     draft, variants = _immutable_plan()
     variants.clear()
 
     assert tuple(draft.experiment.variants) == ("baseline",)
-    with pytest.raises(TypeError, match="frozen plan"):
-        draft.experiment.variants.clear()
-    with pytest.raises(TypeError, match="frozen plan"):
-        draft.experiment.variants["baseline"].stages.update({})
+    draft.experiment.variants["baseline"].stages.clear()
+    assert draft.experiment.variants["baseline"].stages == {}
 
 
 @pytest.mark.parametrize("expanded", [False, True])
-def test_plan_freezes_config_and_output_extras(expanded: bool) -> None:
-    """Freeze Pydantic extras, aliases and the estimator's exact producer."""
+def test_plan_copies_config_and_output_extras(expanded: bool) -> None:
+    """Copy Pydantic extras and preserve aliases and the estimator producer."""
     old, variants = _immutable_plan()
     original = variants["baseline"].stages["train"]
     assert isinstance(original.spec, ComputationDraft)
@@ -650,29 +648,30 @@ def test_plan_freezes_config_and_output_extras(expanded: bool) -> None:
         "second": {"nested": ["original"]},
     }
     assert producer.spec.outputs["report"].path == "report.bin"
-    with pytest.raises(TypeError, match="frozen plan"):
-        frozen_extras["new"] = 1
-    with pytest.raises(TypeError, match="frozen plan"):
-        frozen_extras["first"]["nested"].append("mutated")
-    with pytest.raises(TypeError, match="frozen plan"):
-        frozen_outputs.clear()
+    frozen_extras["first"]["nested"].append("draft edit")
+    assert shared["nested"] == ["original", "mutated"]
+    frozen_outputs.clear()
+    assert original.spec.outputs.keys() != ()
 
 
-def test_plan_rejects_cycles_in_config_extras() -> None:
-    """Reject recursive extra-field values with the existing cycle boundary."""
+def test_plan_rejects_cycles_when_serializing_config() -> None:
+    """Reject recursive extra-field values at the JSON serialization boundary."""
     old, variants = _immutable_plan()
     stage_spec = variants["baseline"].stages["train"].spec
     assert isinstance(stage_spec, ComputationDraft)
     extras = stage_spec.config.model_extra
     assert extras is not None
     extras["recursive"] = extras
-    with pytest.raises(TypeError, match="recursive plan values"):
-        plan(
-            experiment=old.experiment.model_copy(update={"variants": variants}),
-            source=old.source,
-            env=old.env,
-            reproducibility=old.reproducibility,
-        )
+    draft = plan(
+        experiment=old.experiment.model_copy(update={"variants": variants}),
+        source=old.source,
+        env=old.env,
+        reproducibility=old.reproducibility,
+    )
+    copied = draft.experiment.variants["baseline"].stages["train"].spec
+    assert isinstance(copied, ComputationDraft)
+    with pytest.raises(ValueError, match="Circular reference"):
+        copied.config.model_dump(mode="json")
 
 
 @pytest.mark.parametrize("competing", [b"same", b"different"])
@@ -1071,7 +1070,7 @@ def test_preflight_reads_the_published_plan(
 
 
 def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
-    """Keep benchmark inputs, metrics, and optional criteria immutable."""
+    """Copy benchmark inputs, metrics, and optional criteria into the draft."""
 
     @metric(metric_id="accuracy", mode="stateless")
     def accuracy(context) -> float:
@@ -1125,8 +1124,8 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
     assert selected.benchmark is not None
     assert selected.benchmark.benchmark_id == benchmark_draft.benchmark_id
     assert selected.benchmark.criteria[0].threshold == 0.9
-    with pytest.raises(TypeError, match="frozen plan"):
-        selected.benchmark.splits["new"] = prior
+    selected.benchmark.splits["new"] = prior
+    assert "new" not in benchmark_draft.splits
 
 
 def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) -> None:

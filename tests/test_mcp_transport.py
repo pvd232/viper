@@ -24,7 +24,7 @@ from viper import _subprocess as subprocess
 from viper._offload import Operation, save_operation
 from viper.artifact_values import StageArtifactRef
 from viper.artifacts import artifact_path
-from viper.catalog import _reference_key, catalog
+from viper.catalog import catalog
 from viper.journal import DurableJournal
 from viper.journals import JournalSettings, encode_journal, parse_journal
 from viper.knowledge import (
@@ -36,11 +36,8 @@ from viper.knowledge import (
     KnowledgeVector,
 )
 from viper.mcp import (
-    MCPAdapter,
     build_server,
     call_tool,
-    get_prompt,
-    prompt_registry,
     tool_registry,
 )
 from viper.references import LocalFileRef, ResolvedFileRef, RunResultRef
@@ -119,21 +116,6 @@ def test_stdio_discovery_and_calls_use_the_server_workspace(
                 assert result.structured_content["status"] == "error"
                 assert isinstance(result.content[0], types.TextContent)
                 assert json.loads(result.content[0].text) == result.structured_content
-            resources = (await client.list_resources()).resources
-            assert "viper://guide" in {str(item.uri) for item in resources}
-            for resource in resources:
-                assert (await client.read_resource(str(resource.uri))).contents
-            with pytest.raises(MCPError, match="unknown VIPER resource"):
-                await client.read_resource("viper://run/missing")
-            templates = (await client.list_resource_templates()).resource_templates
-            assert {item.name for item in templates} == {"run", "benchmark"}
-            for prompt in (await client.list_prompts()).prompts:
-                arguments = {
-                    item.name: "attempt.jsonl" for item in (prompt.arguments or [])
-                }
-                assert (await client.get_prompt(prompt.name, arguments)).messages
-            with pytest.raises(MCPError, match="requires exactly"):
-                await client.get_prompt("compare_runs", {})
             if access == "read":
                 with pytest.raises(MCPError, match="unavailable"):
                     await client.call_tool("run", {})
@@ -297,8 +279,8 @@ def test_mcp_latest_attempt_and_publication_recovery(
     assert wakes == [root]
 
 
-def test_mcp_resource_pages_cover_large_catalog(tmp_path: Path) -> None:
-    """Return bounded pages and retrieve a selected reference directly."""
+def test_mcp_catalog_pages_cover_large_catalog(tmp_path: Path) -> None:
+    """Use ordinary typed search to enumerate every indexed run."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     checked = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
@@ -316,59 +298,31 @@ def test_mcp_resource_pages_cover_large_catalog(tmp_path: Path) -> None:
         )
         for i in range(205)
     )
-    index = catalog(root=tmp_path)
-    index.refresh(runs=sources)
-    with closing(sqlite3.connect(index.path)) as connection, connection:
-        connection.execute(
-            "INSERT INTO sources VALUES (?, ?, 1, NULL)", ("0" * 64, "{}")
+    catalog(root=tmp_path).refresh(runs=sources)
+    cursor = None
+    observed = []
+    while True:
+        result = call_tool(
+            tmp_path,
+            "read",
+            "search_runs",
+            {"query": {"limit": 100, "cursor": cursor}},
         )
-    adapter = MCPAdapter(tmp_path, "read")
-
-    async def exercise() -> None:
-        """Follow server-issued resource cursors to complete enumeration."""
-        cursor = None
-        observed = set()
-        while True:
-            page = await adapter.list_resources(
-                None, types.PaginatedRequestParams(cursor=cursor)
-            )
-            assert len(page.resources) <= 102
-            for resource in page.resources:
-                uri = str(resource.uri)
-                assert uri not in observed
-                observed.add(uri)
-            cursor = page.next_cursor
-            if cursor is None:
-                break
-        assert len(observed) == 207
-        reference = sources[-1].reference
-        uri = f"viper://run/{_reference_key(reference)}"
-        assert uri in observed
-        assert all(not value.startswith("viper://evidence/") for value in observed)
-        result = await adapter.read_resource(
-            None, types.ReadResourceRequestParams(uri=uri)
+        assert not result.is_error
+        assert result.structured_content is not None
+        page = result.structured_content["page"]
+        observed.extend(
+            RunResultRef.model_validate(row["run"]) for row in page["items"]
         )
-        assert isinstance(result.contents[0], types.TextResourceContents)
-        assert RunResultRef.model_validate_json(result.contents[0].text) == reference
-        head = await adapter.read_resource(
-            None, types.ReadResourceRequestParams(uri="viper://catalog/head")
-        )
-        assert isinstance(head.contents[0], types.TextResourceContents)
-        assert json.loads(head.contents[0].text) == index.resource_head()
-
-    anyio.run(exercise)
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert len(observed) == 205
+    assert set(observed) == {source.reference for source in sources}
 
 
-def test_mcp_prompts_require_task_specific_inputs() -> None:
-    """Reject missing prompt arguments and retain concrete tool instructions."""
-    for prompt in prompt_registry():
-        with pytest.raises(ValueError, match="requires exactly"):
-            get_prompt(prompt.name, {})
-    prompt = get_prompt(
-        "compare_runs", {"left_path": "left.yaml", "right_path": "right.yaml"}
-    )
-    assert isinstance(prompt.messages[0].content, types.TextContent)
-    assert "compare_runs" in prompt.messages[0].content.text
+def test_mcp_annotations_distinguish_read_effects() -> None:
+    """Keep tool effects and code-execution warnings in the typed interface."""
     tools = {tool.name: tool for tool in tool_registry()}
     assert tools["verify_run"].annotations is not None
     assert tools["get_schema"].annotations is not None

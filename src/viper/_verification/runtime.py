@@ -66,9 +66,7 @@ def verify_startup_backend(
     subject = "metric worker" if metric else f"stage {stage_id!r}"
     if compute.kind != backend.kind:
         raise VerificationError(
-            "metric worker compute backend differs"
-            if metric
-            else f"startup.backend: {subject} observed another backend kind"
+            f"startup.backend: {subject} observed another backend kind"
         )
     if compute.kind == "cpu":
         if not isinstance(backend, CPUBackendContext):
@@ -77,22 +75,14 @@ def verify_startup_backend(
             )
         return
     if not isinstance(backend, CUDABackendContext):
-        raise VerificationError(
-            "metric worker omitted its CUDA context"
-            if metric
-            else f"startup.backend: {subject} omitted its CUDA context"
-        )
+        raise VerificationError(f"startup.backend: {subject} omitted its CUDA context")
     if len(backend.gpu_devices) != compute.count:
         raise VerificationError(
-            "metric worker CUDA device count differs"
-            if metric
-            else f"startup.backend: {subject} observed another CUDA device count"
+            f"startup.backend: {subject} observed another CUDA device count"
         )
     if any(device.model != compute.model for device in backend.gpu_devices):
         raise VerificationError(
-            "metric worker CUDA model differs"
-            if metric
-            else f"startup.backend: {subject} observed another CUDA model"
+            f"startup.backend: {subject} observed another CUDA model"
         )
 
 
@@ -108,11 +98,7 @@ def verify_process_startup(
     """Verify all startup controls and generator multiplicities for one process."""
     subject = "metric worker" if metric else f"stage {stage_id!r}"
     if startup.reproducibility != reproducibility:
-        raise VerificationError(
-            "metric worker reproducibility controls differ"
-            if metric
-            else f"{subject} startup controls differ from the run plan"
-        )
+        raise VerificationError(f"{subject} startup controls differ from the run plan")
     try:
         verify_runtime_controls(
             observed=startup.observed_controls,
@@ -123,83 +109,55 @@ def verify_process_startup(
     except ValueError as exc:
         raise VerificationError(str(exc)) from exc
 
-    recorded_cuda = startup.env.get("CUDA_VISIBLE_DEVICES")
+    cuda_ordinal = None
     if compute.kind == "cuda":
+        recorded_cuda = startup.env.get("CUDA_VISIBLE_DEVICES")
         if recorded_cuda is None or not recorded_cuda.isdigit():
             raise VerificationError(
-                "metric worker omitted its selected CUDA device"
-                if metric
-                else f"{subject} startup omitted its selected CUDA device"
+                f"{subject} startup omitted its selected CUDA device"
             )
-        expected_environment = process_environment(
-            seed,
-            reproducibility,
-            compute,
-            cuda_ordinal=int(recorded_cuda),
-        )
-    else:
-        expected_environment = process_environment(
-            seed,
-            reproducibility,
-            compute,
-        )
+        cuda_ordinal = int(recorded_cuda)
+    expected_environment = process_environment(
+        seed, reproducibility, compute, cuda_ordinal=cuda_ordinal
+    )
     if startup.env != expected_environment:
-        raise VerificationError(
-            "metric worker startup env differs"
-            if metric
-            else f"{subject} startup env differs from the plan"
-        )
+        raise VerificationError(f"{subject} startup env differs from the plan")
 
     generators = startup.generators
     if any(generator.seed != seed for generator in generators):
-        raise VerificationError(
-            "metric worker generator seed differs"
-            if metric
-            else f"{subject} generator receipt uses a different seed"
-        )
-    family_counts = Counter(generator.family for generator in generators)
-    if family_counts["python"] != 1 or family_counts["torch_cpu"] != 1:
-        raise VerificationError(
-            "metric worker generator receipts are incomplete"
-            if metric
-            else f"{subject} startup requires one Python and one CPU Torch "
-            "generator receipt"
-        )
+        raise VerificationError(f"{subject} generator receipt uses a different seed")
     configured_names = set(reproducibility.numpy_randomness.generators)
+    expected_counts = Counter(
+        {
+            "python": 1,
+            "torch_cpu": 1,
+            "numpy_generator": len(configured_names),
+            "numpy_legacy": int(reproducibility.numpy_randomness.capture_legacy_global),
+            "jax_key": len(reproducibility.jax_keys),
+            "torch_cuda": int(compute.kind == "cuda"),
+        }
+    )
+    if Counter(generator.family for generator in generators) != expected_counts:
+        raise VerificationError(
+            f"{subject} generator receipt multiplicities differ from the plan"
+        )
     received_names = {
         generator.name
         for generator in generators
         if generator.family == "numpy_generator"
     }
     if received_names != configured_names:
-        raise VerificationError(
-            "metric worker NumPy generators differ"
-            if metric
-            else f"{subject} named NumPy generator receipts differ"
-        )
-    if family_counts["numpy_generator"] != len(configured_names):
-        raise VerificationError(
-            f"{subject} named NumPy generator receipts are duplicated"
-        )
+        raise VerificationError(f"{subject} named NumPy generator receipts differ")
     jax_receipts = tuple(
         generator for generator in generators if generator.family == "jax_key"
     )
     if {
         item.name: item.jax_implementation for item in jax_receipts
-    } != reproducibility.jax_keys or len(jax_receipts) != len(reproducibility.jax_keys):
+    } != reproducibility.jax_keys:
         raise VerificationError(f"{subject} JAX key receipts differ from the plan")
-    legacy_count = sum(generator.family == "numpy_legacy" for generator in generators)
-    if legacy_count != int(reproducibility.numpy_randomness.capture_legacy_global):
-        raise VerificationError(f"{subject} legacy NumPy generator receipt differs")
-    cuda_receipts = tuple(
-        generator for generator in generators if generator.family == "torch_cuda"
-    )
-    if compute.kind == "cpu" and cuda_receipts:
-        raise VerificationError(
-            f"{subject} CPU startup includes a CUDA generator receipt"
-        )
-    if compute.kind == "cuda" and (
-        len(cuda_receipts) != 1 or cuda_receipts[0].device_index != 0
+    if any(
+        generator.family == "torch_cuda" and generator.device_index != 0
+        for generator in generators
     ):
         raise VerificationError(
             f"{subject} CUDA startup requires one visible-device receipt"

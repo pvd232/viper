@@ -24,7 +24,7 @@ with TemporaryDirectory(prefix="viper-preflight-measure-") as directory:
     read_bytes = Path.read_bytes
     sha256 = hashlib.sha256
     git_bytes = preflight._git_bytes
-    validate_stage_config = preflight.validate_stage_config
+    instantiate_config = preflight.instantiate_config
 
     def read(path):
         if path == source:
@@ -40,9 +40,9 @@ with TemporaryDirectory(prefix="viper-preflight-measure-") as directory:
         counts["git_file_reads"] += 1
         return git_bytes(*args, **kwargs)
 
-    def worker(*args, **kwargs):
-        counts["config_worker_calls"] += 1
-        return validate_stage_config(*args, **kwargs)
+    def config_validation(*args, **kwargs):
+        counts["config_validations"] += 1
+        return instantiate_config(*args, **kwargs)
 
     trials = []
     for _ in range(int(sys.argv[1]) if len(sys.argv) > 1 else 3):
@@ -50,7 +50,7 @@ with TemporaryDirectory(prefix="viper-preflight-measure-") as directory:
         with patch.object(Path, "read_bytes", read), patch.object(
             hashlib, "sha256", digest
         ), patch.object(preflight, "_git_bytes", git), patch.object(
-            preflight, "validate_stage_config", worker
+            preflight, "instantiate_config", config_validation
         ):
             start = perf_counter()
             report = preflight.preflight_plan(root, run_path, plan=frozen.reference)

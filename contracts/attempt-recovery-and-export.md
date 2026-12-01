@@ -152,6 +152,14 @@
 | <nobr><code>ARE-VR-03</code></nobr> | <nobr><code>ARE-REQ-03</code></nobr> | Exporting one successful run and one failed run copies every reachable record and payload, records each relative path with its byte count and digest, and passes verification after the source checkout and store are unavailable. | [test_export_run_verifies_offline](../tests/test_export.py) | [test_export_verifier_rejects_missing_or_changed_file](../tests/test_export.py) |
 <!-- contract-protocol:generated:end -->
 
+### Current CLI observers
+
+The completed gate commands and plan files retain their original acceptance
+record. Current JSON process coverage uses
+`tests/test_cli.py::CommandLineTests::test_cli_json_success_contract` and
+`tests/test_cli.py::CommandLineTests::test_cli_json_failure_contract`. The former
+all-command JSON smoke test was removed because it repeated these observations.
+
 ## 2. Claim
 
 VIPER preserves completed work across a failed attempt and can package the complete run record for offline inspection.

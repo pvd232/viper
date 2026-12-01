@@ -48,25 +48,13 @@ class PlanDiff(BaseModel):
     changes: tuple[PlanChange, ...]
 
 
-class RunChange(BaseModel):
+class RunChange(PlanChange):
     """Describe one changed value between two verified terminal runs."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
-    path: str
-    kind: Literal["added", "removed", "changed"]
-    left: Any = None
-    right: Any = None
-
-
-class RunComparison(BaseModel):
+class RunComparison(PlanDiff):
     """Return the complete ordered difference between two verified runs."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    left_run_id: RunId
-    right_run_id: RunId
-    identical: bool
     changes: tuple[RunChange, ...]
 
 

@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -22,6 +24,8 @@ from .references import (
     LocalStageResultSnapshotRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    mismatch,
+    snapshot_location,
 )
 from .repository import resolve_path
 
@@ -30,6 +34,25 @@ PublicationSource = bytes | Path
 
 class ViperCloudError(RuntimeError):
     """Report invalid configuration or a failed cloud-storage operation."""
+
+
+@contextmanager
+def restore_path(root: Path, destination: Path) -> Iterator[tuple[Path, Path]]:
+    """Stage an immutable file beside its confined destination until verified."""
+    target = (root / destination).resolve()
+    if not target.is_relative_to(root):
+        raise ViperCloudError("restore destination escapes root")
+    if target.exists():
+        raise ViperCloudError("restore destination already exists")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+    os.close(descriptor)
+    temporary = Path(name)
+    try:
+        yield target, temporary
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 class ViperCloudDestination(ProtocolModel):
@@ -326,13 +349,13 @@ class ViperCloudProvider(ABC):
     ) -> CloudStageResultSnapshotRef:
         """Atomically expose one fully identified revision."""
 
-    @abstractmethod
     def file_ref(
         self,
         snapshot: CloudStageResultSnapshotRef,
         path: RelPath,
     ) -> CloudFileRef:
-        """Address one canonical path inside a provider snapshot."""
+        """Address one canonical path using the shared reference constructor."""
+        return snapshot_location(snapshot, path)
 
     @abstractmethod
     def fetch(self, location: CloudFileRef) -> bytes:
@@ -357,10 +380,7 @@ class ViperCloudProvider(ABC):
     def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> None:
         """Verify one referenced file against its declared identity."""
         raw = self.fetch(reference)
-        if (
-            len(raw) != identity.bytes
-            or hashlib.sha256(raw).hexdigest() != identity.sha256
-        ):
+        if mismatch(raw, identity.bytes, identity.sha256):
             raise ViperCloudError("cloud file identity changed")
 
 

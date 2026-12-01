@@ -2,7 +2,12 @@
 
 import hashlib
 from pathlib import Path
+from typing import Any
 
+import pytest
+from pydantic import Field
+
+import viper.preflight as preflight
 from tests.fixtures import (
     artifact_loader_ref,
     builtin_http,
@@ -11,7 +16,9 @@ from tests.fixtures import (
     http_request,
     stage_implementation_ref,
 )
+from tests.test_authoring import _compiled_plan
 from viper import config
+from viper.authoring import freeze_run_plan
 from viper.inputs import FutureInputRef
 from viper.keys import Train as TrainKeys
 from viper.metrics import MetricObjectiveSpec
@@ -191,3 +198,48 @@ def test_future_input_uses_canonical_producer_path(tmp_path: Path) -> None:
     path = tmp_path / producer.outputs["dataset"].path
     path.parent.mkdir(parents=True)
     path.write_bytes(b"dataset")
+
+
+@pytest.mark.parametrize("valid", (True, False))
+def test_preflight_reports_in_process_config_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    valid: bool,
+) -> None:
+    """Validate admitted frozen values and report constraints without a config child."""
+    _, draft = _compiled_plan(tmp_path)
+    frozen = freeze_run_plan(tmp_path, draft)
+    instantiate = preflight.instantiate_config
+    calls = []
+    caller = Path.cwd()
+
+    class Constrained(config.TrainConfig):
+        """Supply a genuine Pydantic constraint failure for the reporting boundary."""
+
+        count: int = Field(gt=0)
+
+    def validate(
+        path: Path, reference: Any, values: Any, base: Any, **kwargs: Any
+    ) -> Any:
+        """Observe workspace imports and leave valid instantiation to its owner."""
+        assert kwargs["import_root"] == tmp_path
+        assert Path.cwd() == caller
+        calls.append(values)
+        if not valid:
+            Constrained.model_validate({"count": 0})
+        return instantiate(path, reference, values, base, **kwargs)
+
+    monkeypatch.setattr(preflight, "instantiate_config", validate)
+    report = preflight_plan(
+        tmp_path,
+        tmp_path / frozen.reference.stored_at.path,
+        plan=frozen.reference,
+    )
+    check = next(
+        item for item in report.checks if item.code == "config_type.validation"
+    )
+
+    assert len(calls) == 1
+    assert check.status == ("pass" if valid else "failure")
+    assert Path.cwd() == caller
+    assert not (tmp_path / ".viper/config-validation").exists()

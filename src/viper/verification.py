@@ -199,36 +199,7 @@ def verify_download_source_closure(
     completed_results: Mapping[StageId, StageResult],
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
-) -> DownloadSourceClosureReceipt:
-    """Prove that every transitive input ends at an immutable Download receipt."""
-    return _verify_download_source_closure(
-        stage_id,
-        stage,
-        run=run,
-        attempt_id=attempt_id,
-        resolved_inputs=resolved_inputs,
-        stage_specs=stage_specs,
-        completed_stages=completed_stages,
-        completed_results=completed_results,
-        policy=policy,
-        fetcher=fetcher,
-        records=RecordResolver(fetcher),
-    )
-
-
-def _verify_download_source_closure(
-    stage_id: StageId,
-    stage: ComputationApplication,
-    *,
-    run: RunPlan,
-    attempt_id: int,
-    resolved_inputs: Mapping[InputName, ResolvedInputRef],
-    stage_specs: Mapping[StageId, StageApplication],
-    completed_stages: Mapping[StageId, StageResultRef],
-    completed_results: Mapping[StageId, StageResult],
-    policy: VerificationPolicy,
-    fetcher: StorageFetcher | None,
-    records: RecordResolver,
+    records: RecordResolver | None = None,
 ) -> DownloadSourceClosureReceipt:
     """Prove that every transitive input ends at an immutable Download receipt."""
     if not stage.inputs:
@@ -238,6 +209,7 @@ def _verify_download_source_closure(
     if set(resolved_inputs) != set(stage.inputs):
         raise VerificationError("download source closure inputs differ from the stage")
 
+    records = records or RecordResolver(fetcher)
     contexts: dict[tuple[RunResultRef, ResolvedAttemptRef], _StageContext] = {}
     proof = _ProofWalk[
         tuple[str, int, StageResultRef, str], tuple[VerifiedDownloadSource, ...]
@@ -1680,6 +1652,27 @@ def _verify_benchmark_fixed_inputs(
                 )
 
 
+def _verify_snapshot_separation(attempts: Sequence[RunAttempt]) -> None:
+    """Keep stage and attempt-file snapshots distinct across execution attempts."""
+    stages: set[StageResultSnapshotRef] = set()
+    files: set[StageResultSnapshotRef] = set()
+    for attempt in attempts:
+        current_stages, current_files = attempt_snapshot_footprint(attempt)
+        if stages & current_stages:
+            raise VerificationError("attempts must use distinct stage-result snapshots")
+        if files & current_files:
+            raise VerificationError(
+                "attempts must use distinct measurement and log snapshots"
+            )
+        stages.update(current_stages)
+        files.update(current_files)
+        if stages & files:
+            raise VerificationError(
+                "cross-category snapshots for stage results and attempt files "
+                "must be distinct"
+            )
+
+
 def verify_benchmark_evidence(
     result: BenchmarkResult,
     verified_run: VerifiedRunResult,
@@ -1757,32 +1750,7 @@ def verify_benchmark_evidence(
             "benchmark confirmation attempt ID must follow the candidate history"
         )
 
-    confirmation_snapshots, confirmation_files = attempt_snapshot_footprint(
-        confirmation
-    )
-    for attempt in verified_run.attempts:
-        original_snapshots, original_files = attempt_snapshot_footprint(attempt)
-        if original_snapshots & confirmation_snapshots:
-            raise VerificationError(
-                "benchmark confirmation must use new stage-result snapshots"
-            )
-        if original_files & confirmation_files:
-            raise VerificationError(
-                "benchmark confirmation must use a new measurement and log snapshot"
-            )
-        if (
-            original_snapshots & confirmation_files
-            or original_files & confirmation_snapshots
-        ):
-            raise VerificationError(
-                "benchmark candidate and confirmation cross-category snapshots "
-                "must be distinct"
-            )
-    if confirmation_snapshots & confirmation_files:
-        raise VerificationError(
-            "benchmark confirmation stage-result and attempt-file snapshots "
-            "must be distinct"
-        )
+    _verify_snapshot_separation((*verified_run.attempts, confirmation))
 
     confirmation_stages = None
     if verified_confirmation is not None:
@@ -1910,17 +1878,12 @@ def _verify_attempt_evidence(
         )
         if verified_external:
             external_inputs[stage_id] = verified_external
-    current_inputs = _merge_stage_inputs(producer_inputs, external_inputs)
-    if plan.benchmark is not None:
-        for stage_id, resolved in verified_stages.items():
-            if not isinstance(plan.stages[stage_id], EvalApplication):
-                continue
-            assert isinstance(resolved, ComputationResult)
+        if plan.benchmark is not None and isinstance(stage, EvalApplication):
             for name, reference in (
                 (keys.Eval.TEST, plan.benchmark.test),
                 *plan.benchmark.splits.items(),
             ):
-                binding = resolved.inputs[name]
+                binding = resolved_stage.inputs[name]
                 if (
                     not isinstance(binding, ResolvedProducerInputRef)
                     or binding.pointer != reference
@@ -1928,31 +1891,25 @@ def _verify_attempt_evidence(
                     raise VerificationError(
                         f"benchmark eval input {name!r} pointer identity differs"
                     )
-    for stage_id, resolved_stage in verified_stages.items():
-        stage = plan.stages[stage_id]
-        if (
-            not isinstance(resolved_stage, ComputationResult)
-            or not isinstance(stage, ComputationApplication)
-            or stage.input_roots != "download"
-        ):
-            continue
-        rebuilt_closure = _verify_download_source_closure(
-            stage_id,
-            stage,
-            run=plan.run,
-            attempt_id=attempt.attempt_id,
-            resolved_inputs=resolved_stage.inputs,
-            stage_specs=plan.stages,
-            completed_stages=stage_references,
-            completed_results=verified_stages,
-            policy=policy,
-            fetcher=fetcher,
-            records=records,
-        )
-        if rebuilt_closure != resolved_stage.download_source_closure:
-            raise VerificationError(
-                f"stage {stage_id!r} download source closure receipt differs"
+        if stage.input_roots == "download":
+            rebuilt_closure = verify_download_source_closure(
+                stage_id,
+                stage,
+                run=plan.run,
+                attempt_id=attempt.attempt_id,
+                resolved_inputs=resolved_stage.inputs,
+                stage_specs=plan.stages,
+                completed_stages=stage_references,
+                completed_results=verified_stages,
+                policy=policy,
+                fetcher=fetcher,
+                records=records,
             )
+            if rebuilt_closure != resolved_stage.download_source_closure:
+                raise VerificationError(
+                    f"stage {stage_id!r} download source closure receipt differs"
+                )
+    current_inputs = _merge_stage_inputs(producer_inputs, external_inputs)
     attempt_measurements = verify_attempt_files(
         attempt,
         plan.run,
@@ -2002,29 +1959,7 @@ def _verify_run_result(
     successful_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
     attempt_stages: dict[int, dict[StageId, StageResult]] = {}
     all_attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = {}
-    stage_result_snapshots: set[StageResultSnapshotRef] = set()
-    attempt_file_snapshots: set[StageResultSnapshotRef] = set()
-
-    for attempt in attempts:
-        current_stage_result_snapshots, current_attempt_file_snapshots = (
-            attempt_snapshot_footprint(attempt)
-        )
-        if stage_result_snapshots & current_stage_result_snapshots:
-            raise VerificationError(
-                "run attempts must use distinct stage-result snapshots"
-            )
-        stage_result_snapshots.update(current_stage_result_snapshots)
-
-        if attempt_file_snapshots & current_attempt_file_snapshots:
-            raise VerificationError(
-                "run attempts must use distinct measurement and log snapshots"
-            )
-        attempt_file_snapshots.update(current_attempt_file_snapshots)
-
-    if stage_result_snapshots & attempt_file_snapshots:
-        raise VerificationError(
-            "stage-result and attempt-file snapshots must be distinct"
-        )
+    _verify_snapshot_separation(attempts)
 
     for attempt in attempts:
         verified_stages, current_inputs, attempt_measurements = (

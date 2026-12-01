@@ -20,7 +20,6 @@ from tests._documentation import (
 )
 from viper.api import OPERATIONS, REQUEST_REGISTRY, OperationName
 from viper.cli import CLI_OPERATION_REGISTRY, build_parser
-from viper.mcp import prompt_registry
 
 PROTOCOL = ROOT / "docs/reference/protocol.md"
 
@@ -531,15 +530,10 @@ def test_all_documentation_pages_are_reachable_from_the_readme() -> None:
     assert required <= visited, sorted(str(path) for path in required - visited)
 
 
-def test_agent_reference_matches_prompt_arguments_and_navigation() -> None:
-    """Keep agent entry points and prompt argument names tied to the server."""
+def test_agent_reference_navigation() -> None:
+    """Keep agent entry points tied to the typed server."""
     document = (ROOT / "docs/reference/agents.md").read_text()
-    for prompt in prompt_registry():
-        row = next(
-            line for line in document.splitlines() if f"| `{prompt.name}` |" in line
-        )
-        for argument in prompt.arguments or []:
-            assert f"`{argument.name}`" in row
+    assert "tools/list" in document
     assert "docs/reference/agents.md" in (ROOT / "llms.txt").read_text()
     assert "docs/reference/agents.md" in (ROOT / "AGENTS.md").read_text()
 

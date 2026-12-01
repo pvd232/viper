@@ -619,13 +619,6 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     assert index.runs().items[0].run == original
     result = index.benchmarks().items[0]
     assert result.run == original and result.result == reference
-    keys, cursor = index.resource_page()
-    assert cursor is None
-    assert {index.resource_reference(kind, key) for key, kind in keys} == {
-        original,
-        reference,
-    }
-
     # Replace the database after the run filters have been evaluated.
     expected = index.artifacts(ArtifactQuery())
     assert expected.items

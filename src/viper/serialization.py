@@ -69,7 +69,7 @@ def load_stage_document(value: object) -> StageApplicationUnion:
     return _APPLICATION_ADAPTER.validate_python(value)
 
 
-def _synchronize_directory(path: Path) -> None:
+def synchronize_directory(path: Path) -> None:
     """Synchronize a directory's saved entries."""
     descriptor = os.open(path, os.O_RDONLY)
     try:
@@ -83,7 +83,7 @@ def ensure_directory_synchronized(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     directory = path.resolve()
     while True:
-        _synchronize_directory(directory)
+        synchronize_directory(directory)
         if directory.parent == directory:
             return
         directory = directory.parent
@@ -116,7 +116,7 @@ def write_synchronized(
                     os.fsync(current.fileno())
     finally:
         temporary.unlink(missing_ok=True)
-    _synchronize_directory(path.parent)
+    synchronize_directory(path.parent)
 
 
 def replace_synchronized(path: Path, raw: bytes) -> None:

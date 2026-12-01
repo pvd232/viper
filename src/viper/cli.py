@@ -15,12 +15,14 @@ import viper._subprocess as subprocess
 from .api import (
     OPERATIONS,
     APIModel,
+    CompareRunsSuccess,
     OperationName,
     SuccessModel,
     ViperFailure,
     dispatch,
     result_json_bytes,
 )
+from .inspection import RunChange
 
 RootArg = Literal["root", "left_root", "right_root"]
 
@@ -106,201 +108,112 @@ def parse_query(value: str) -> dict[str, Any]:
     return query
 
 
-def _run_change_payload(change: Any) -> dict[str, Any]:
-    """Render one RunChange-like object as a stable JSON mapping."""
-    return {
-        "path": change.path,
-        "kind": change.kind,
-        "left": change.left,
-        "right": change.right,
-    }
+_NOISE = (
+    r"^benchmark_spec(?:\.|$)",
+    r"^(?:experiment_spec|run_spec|variant_spec)\.experiment_id$",
+    r"^variant_spec\.variant_id$",
+    r"^run_spec\.stages\[\d+\]\.spec\.",
+    r"^terminal_run\.",
+    r"\.(?:run_id|measured_at|completed_at|kind|relative_path)$",
+    r"\.completion\.(?:invocation|source)\.",
+    r"^resolved_stages\.[^.]+\.application\.",
+    r"\.stored_at\.(?:path|revision)",
+    r"\.file\.path$",
+    r"^stage_specs\..*\.outputs\..*\.path$",
+)
+_NON_ARTIFACT_NOISE = r"\.bytes$|\.stored_at\."
+_STAGE = re.compile(r"^(?:resolved_stages|stage_specs)\.([^.]+)\.")
+_ARTIFACT = re.compile(r"^resolved_stages\.[^.]+\.artifacts\.[^.]+\.")
 
 
-def _compare_summary_noise(path: str) -> bool:
-    """Identify comparison paths that obscure semantic run differences."""
-    if path == "benchmark_spec" or path.startswith("benchmark_spec."):
-        return True
-    if path in {
-        "experiment_spec.experiment_id",
-        "run_spec.experiment_id",
-        "variant_spec.experiment_id",
-        "variant_spec.variant_id",
-    }:
-        return True
-    if re.match(r"run_spec\.stages\[\d+\]\.spec\.", path) is not None:
-        return True
-    if path.startswith("terminal_run."):
-        return True
-    if path.endswith((".run_id", ".measured_at", ".completed_at", ".kind")):
-        return True
-    if path.endswith((".file.bytes", ".bytes")) and ".artifacts." not in path:
-        return True
-    if (
-        ".completion.invocation." in path
-        or ".completion.source." in path
-        or re.match(r"resolved_stages\.[^.]+\.application\.", path) is not None
-    ):
-        return True
-    if ".stored_at.path" in path or ".stored_at.revision" in path:
-        return True
-    if ".stored_at." in path and ".artifacts." not in path:
-        return True
-    if path.endswith((".file.path", ".relative_path")):
-        return True
-    if (
-        path.startswith("stage_specs.")
-        and ".outputs." in path
-        and path.endswith(".path")
-    ):
-        return True
-    return False
-
-
-def _stage_id_from_change(path: str) -> str | None:
-    """Extract the stage identifier named by one flattened path."""
-    match = re.match(r"(?:resolved_stages|stage_specs)\.([^.]+)\.", path)
-    return None if match is None else match.group(1)
-
-
-def _artifact_from_change(path: str) -> tuple[str, str] | None:
-    """Extract a stage and artifact selected by one artifact identity change."""
-    match = re.match(r"resolved_stages\.([^.]+)\.artifacts\.([^.]+)\.", path)
-    if match is None:
-        return None
-    return match.group(1), match.group(2)
-
-
-def _stage_id_from_stage_spec_ref(value: Any) -> str | None:
-    """Extract the stage directory from one run_spec stage spec reference."""
-    if not isinstance(value, str):
-        return None
-    match = re.search(r"(?:^|/)stages/([^/]+)/spec\.yaml$", value)
-    if match is None:
-        return None
-    return match.group(1)
-
-
-def _stage_order(changes: tuple[Any, ...]) -> dict[str, int]:
-    """Infer run-stage order from run_spec stage references in changes."""
-    ordered: dict[str, int] = {}
-    for change in changes:
+def _compare_runs_summary(result: CompareRunsSuccess) -> dict[str, Any]:
+    """Summarize meaningful settings and output changes in a comparison."""
+    order: dict[str, int] = {}
+    for change in result.changes:
         match = re.match(r"run_spec\.stages\[(\d+)\]\.spec(?:\.|$)", change.path)
-        if match is None:
-            continue
-        for value in (change.left, change.right):
-            stage_id = _stage_id_from_stage_spec_ref(value)
-            if stage_id is not None:
-                ordered.setdefault(stage_id, int(match.group(1)))
-    return ordered
+        if match:
+            for value in (change.left, change.right):
+                if isinstance(value, str):
+                    stage = re.search(r"(?:^|/)stages/([^/]+)/spec\.yaml$", value)
+                    if stage:
+                        order.setdefault(stage[1], int(match[1]))
 
+    def stage_id(change: RunChange) -> str:
+        """Find the stage named in a comparison path."""
+        match = _STAGE.match(change.path)
+        return match[1] if match else ""
 
-def _change_sort_key(change: Any, stage_order: dict[str, int]) -> tuple[int, int, str]:
-    """Sort stage-local changes by execution order before flattened path."""
-    stage_id = _stage_id_from_change(change.path)
-    stage_index = 10_000 if stage_id is None else stage_order.get(stage_id, 9_000)
-    digest_rank = 0 if change.path.endswith(".file.sha256") else 1
-    return stage_index, digest_rank, change.path
-
-
-def _compare_runs_summary(result: SuccessModel) -> dict[str, Any]:
-    """Build a compact, noise-filtered sidecar for a compare-runs result."""
-    changes = tuple(getattr(result, "changes"))
-    stage_order = _stage_order(changes)
-    semantic_changes = [
-        change for change in changes if not _compare_summary_noise(change.path)
-    ]
-    artifact_identity_changes = [
-        change
-        for change in semantic_changes
-        if ".artifacts." in change.path
-        and change.path.endswith((".file.sha256", ".file.bytes"))
-    ]
-    measurement_value_changes = [
-        change
-        for change in semantic_changes
-        if change.path.startswith("measurements[") and change.path.endswith(".value")
-    ]
-    protocol_changes = [
-        change
-        for change in semantic_changes
-        if change not in artifact_identity_changes
-        and change not in measurement_value_changes
-    ]
-    artifact_identity_changes.sort(
-        key=lambda change: _change_sort_key(change, stage_order)
-    )
-    protocol_changes.sort(key=lambda change: _change_sort_key(change, stage_order))
-    stages: dict[str, dict[str, Any]] = {}
-    for change in semantic_changes:
-        stage_id = _stage_id_from_change(change.path)
-        if stage_id is None:
-            continue
-        stage = stages.setdefault(
-            stage_id,
-            {
-                "stage_id": stage_id,
-                "change_count": 0,
-                "artifact_identity_changes": [],
-                "protocol_change_paths": [],
-            },
+    def rank(change: RunChange) -> tuple[int, bool, str]:
+        """Sort stage changes in plan order, then prefer artifact digests."""
+        return (
+            order.get(stage_id(change), 9000) if stage_id(change) else 10000,
+            not change.path.endswith(".file.sha256"),
+            change.path,
         )
-        stage["change_count"] += 1
-        artifact = _artifact_from_change(change.path)
-        if artifact is not None and change.path.endswith(
-            (".file.sha256", ".file.bytes")
-        ):
-            stage["artifact_identity_changes"].append(_run_change_payload(change))
-        elif artifact is None:
-            stage["protocol_change_paths"].append(change.path)
+
+    semantic = [
+        change
+        for change in result.changes
+        if not any(re.search(pattern, change.path) for pattern in _NOISE)
+        and (
+            ".artifacts." in change.path
+            or not re.search(_NON_ARTIFACT_NOISE, change.path)
+        )
+    ]
+    artifacts, measurements, protocol = [], [], []
+    stages: dict[str, dict[str, Any]] = {}
+    for change in semantic:
+        path = change.path
+        is_digest = path.endswith((".file.sha256", ".file.bytes"))
+        artifact = ".artifacts." in path and is_digest
+        measurement = path.startswith("measurements[") and path.endswith(".value")
+        (artifacts if artifact else measurements if measurement else protocol).append(
+            change
+        )
+        if sid := stage_id(change):
+            group = stages.setdefault(
+                sid,
+                {
+                    "stage_id": sid,
+                    "change_count": 0,
+                    "artifact_identity_changes": [],
+                    "protocol_change_paths": [],
+                },
+            )
+            group["change_count"] += 1
+            if _ARTIFACT.match(path):
+                if is_digest:
+                    group["artifact_identity_changes"].append(
+                        change.model_dump(mode="json")
+                    )
+            else:
+                group["protocol_change_paths"].append(path)
+    artifacts.sort(key=rank)
+    protocol.sort(key=rank)
     return {
         "schema_version": 1,
-        "left_run_id": getattr(result, "left_run_id"),
-        "right_run_id": getattr(result, "right_run_id"),
-        "identical": getattr(result, "identical"),
-        "change_count": len(changes),
-        "semantic_change_count": len(semantic_changes),
-        "filtered_noise_count": len(changes) - len(semantic_changes),
-        "filter": {
-            "removed": [
-                "benchmark_spec.*",
-                "terminal_run.*",
-                "*.run_id",
-                "*.measured_at",
-                "*.completed_at",
-                "*.kind",
-                "non-artifact *.bytes",
-                "non-artifact *.file.bytes",
-                "*.completion.invocation.*",
-                "*.completion.source.*",
-                "non-artifact *.stored_at.*",
-                "*.stored_at.path",
-                "*.stored_at.revision",
-                "*.file.path",
-                "*.relative_path",
-                "stage_specs.*.outputs.*.path",
-                "resolved_stages.*.application.*",
-            ]
-        },
-        "first_protocol_change": (
-            None if not protocol_changes else _run_change_payload(protocol_changes[0])
+        **result.model_dump(
+            mode="json", include={"left_run_id", "right_run_id", "identical"}
         ),
-        "first_artifact_identity_change": (
-            None
-            if not artifact_identity_changes
-            else _run_change_payload(artifact_identity_changes[0])
-        ),
+        "change_count": len(result.changes),
+        "semantic_change_count": len(semantic),
+        "filtered_noise_count": len(result.changes) - len(semantic),
+        "filter": {"removed": [*_NOISE, f"non-artifact: {_NON_ARTIFACT_NOISE}"]},
+        "first_protocol_change": protocol[0].model_dump(mode="json")
+        if protocol
+        else None,
+        "first_artifact_identity_change": artifacts[0].model_dump(mode="json")
+        if artifacts
+        else None,
         "artifact_identity_changes": [
-            _run_change_payload(change) for change in artifact_identity_changes
+            item.model_dump(mode="json") for item in artifacts
         ],
         "measurement_value_changes": [
-            _run_change_payload(change) for change in measurement_value_changes
+            item.model_dump(mode="json") for item in measurements
         ],
         "stages": tuple(
-            stages[stage_id]
-            for stage_id in sorted(
-                stages,
-                key=lambda item: (stage_order.get(item, 9_000), item),
-            )
+            stages[sid]
+            for sid in sorted(stages, key=lambda sid: (order.get(sid, 9000), sid))
         ),
     }
 
@@ -321,9 +234,27 @@ def build_parser() -> ArgumentParser:
         "--json",
         action="store_true",
         dest="json_output",
-        help="emit one machine-readable result document",
+        help="emit compact JSON instead of indented JSON",
     )
     commands = parser.add_subparsers(dest="command", required=True)
+
+    def rooted(
+        name: str,
+        help_text: str,
+        *paths: str,
+        roots: tuple[RootArg, ...] = ("root",),
+        infer: bool = False,
+        trust: Literal["optional", "required"] | None = None,
+    ) -> ArgumentParser:
+        """Build the common workspace-path and source-trust CLI grammar."""
+        command = commands.add_parser(name, help=help_text)
+        for path in paths:
+            command.add_argument(path, type=Path)
+        for root in roots:
+            add_root(command, root, infer_from_path=infer)
+        if trust:
+            _add_source_trust(command, required=trust == "required")
+        return command
 
     for name, help_text in (
         ("validate-stage", "validate one authored stage specification"),
@@ -333,20 +264,21 @@ def build_parser() -> ArgumentParser:
         command = commands.add_parser(name, help=help_text)
         command.add_argument("path", type=Path)
 
-    preflight = commands.add_parser(
+    rooted(
         "preflight",
-        help="inspect every applicable check before local execution",
+        "inspect every applicable check before local execution",
+        "run_spec",
+        infer=True,
+        trust="optional",
     )
-    preflight.add_argument("run_spec", type=Path)
-    add_root(preflight, infer_from_path=True)
-    _add_source_trust(preflight)
 
-    freeze = commands.add_parser(
+    freeze = rooted(
         "freeze-stage-plan",
-        help="author a complete single-stage plan without executing it",
+        "author a complete single-stage plan without executing it",
+        "stage_spec",
+        infer=True,
+        trust="optional",
     )
-    freeze.add_argument("stage_spec", type=Path)
-    add_root(freeze, infer_from_path=True)
     freeze.add_argument(
         "--input",
         dest="inputs",
@@ -357,51 +289,37 @@ def build_parser() -> ArgumentParser:
         help="NAME RUN_PATH [STAGE_ID ARTIFACT_NAME]; repeat for each input",
     )
     freeze.add_argument("--output", help="select the terminal output during authoring")
-    _add_source_trust(freeze)
 
-    execute = commands.add_parser(
-        "stage",
-        help="execute a frozen stage as a complete single-stage run",
-    )
-    execute.add_argument("stage_spec", type=Path)
-    add_root(execute, infer_from_path=True)
-    execute.add_argument("--timeout-seconds", type=float)
-    _add_source_trust(execute)
+    for name, operand, help_text in (
+        ("stage", "stage_spec", "execute a frozen stage as a complete run"),
+        ("run", "run_spec", "execute and verify one complete run"),
+        ("retry", "run_spec", "append an attempt to a failed run"),
+        ("execute-benchmark", "resolved_run", "execute benchmark confirmation"),
+    ):
+        rooted(name, help_text, operand, infer=True, trust="optional").add_argument(
+            "--timeout-seconds", type=float
+        )
 
-    run_command = commands.add_parser(
-        "run",
-        help="execute and verify one complete run on this host",
-    )
-    run_command.add_argument("run_spec", type=Path)
-    add_root(run_command, infer_from_path=True)
-    run_command.add_argument("--timeout-seconds", type=float)
-    _add_source_trust(run_command)
-
-    run_many = commands.add_parser(
+    run_many = rooted(
         "run-many",
-        help="execute several frozen run plans with bounded concurrency",
+        "execute several frozen run plans with bounded concurrency",
+        infer=True,
+        trust="optional",
     )
     run_many.add_argument("run_specs", nargs="+", type=Path)
-    add_root(run_many, infer_from_path=True)
     run_many.add_argument("--max-concurrency", type=int, default=1)
     run_many.add_argument("--timeout-seconds", type=float)
     run_many.add_argument("--stop-on-failure", action="store_true")
-    _add_source_trust(run_many)
 
-    catalog_refresh = commands.add_parser(
+    catalog_refresh = rooted(
         "catalog-refresh",
-        help="verify terminal runs and rebuild the local catalog",
+        "verify terminal runs and rebuild the local catalog",
+        trust="required",
     )
     catalog_refresh.add_argument("run_paths", nargs="+", type=Path)
     catalog_refresh.add_argument("--benchmark-paths", nargs="*", type=Path, default=[])
-    add_root(catalog_refresh)
-    _add_source_trust(catalog_refresh, required=True)
 
-    catalog_sync = commands.add_parser(
-        "catalog-sync", help="verify and index new cloud results"
-    )
-    add_root(catalog_sync)
-    _add_source_trust(catalog_sync)
+    rooted("catalog-sync", "verify and index new cloud results", trust="optional")
 
     for name, help_text in (
         ("search-runs", "query verified runs"),
@@ -409,8 +327,7 @@ def build_parser() -> ArgumentParser:
         ("search-measurements", "query verified measurements"),
         ("search-benchmarks", "query verified benchmark results"),
     ):
-        search = commands.add_parser(name, help=help_text)
-        add_root(search)
+        search = rooted(name, help_text)
         search.add_argument(
             "--query",
             type=parse_query,
@@ -458,39 +375,16 @@ def build_parser() -> ArgumentParser:
     add_root(knowledge_publish)
     knowledge_publish.add_argument("record", type=parse_query)
 
-    mcp = commands.add_parser(
-        "mcp",
-        help="serve the typed VIPER API over local MCP stdio",
-    )
-    add_root(mcp)
+    mcp = rooted("mcp", "serve the typed VIPER API over local MCP stdio")
     mcp.add_argument("--access", choices=("read", "execute"), default="read")
 
-    retry_command = commands.add_parser(
-        "retry",
-        help="append one attempt to a failed frozen run",
-    )
-    retry_command.add_argument("run_spec", type=Path)
-    add_root(retry_command, infer_from_path=True)
-    retry_command.add_argument("--timeout-seconds", type=float)
-    _add_source_trust(retry_command)
-
-    benchmark_command = commands.add_parser(
-        "execute-benchmark",
-        help="execute and verify one independent benchmark confirmation",
-    )
-    benchmark_command.add_argument("resolved_run", type=Path)
-    add_root(benchmark_command, infer_from_path=True)
-    benchmark_command.add_argument("--timeout-seconds", type=float)
-    _add_source_trust(benchmark_command)
-
-    export = commands.add_parser(
+    export = rooted(
         "export-run",
-        help="write one terminal run as a portable verified evidence bundle",
+        "write one terminal run as a portable verified evidence bundle",
+        "resolved_run",
+        trust="required",
     )
-    export.add_argument("resolved_run", type=Path)
     export.add_argument("--output", type=Path, required=True)
-    add_root(export)
-    _add_source_trust(export, required=True)
 
     environment = commands.add_parser(
         "env",
@@ -505,12 +399,8 @@ def build_parser() -> ArgumentParser:
         help="diagnose strict Python-environment violations",
     )
 
-    restore = commands.add_parser(
-        "restore",
-        help="restore verified artifacts from one successful run",
-    )
+    restore = rooted("restore", "restore verified artifacts from one successful run")
     restore.add_argument("run_reference")
-    add_root(restore)
     restore.add_argument(
         "--artifacts",
         nargs="+",
@@ -520,41 +410,33 @@ def build_parser() -> ArgumentParser:
     )
     restore.add_argument("--output", type=Path)
 
-    plan_diff = commands.add_parser(
+    rooted(
         "plan-diff",
-        help="compare two complete frozen run plans",
+        "compare two complete frozen run plans",
+        "left_run_spec",
+        "right_run_spec",
+        roots=("left_root", "right_root"),
     )
-    plan_diff.add_argument("left_run_spec", type=Path)
-    plan_diff.add_argument("right_run_spec", type=Path)
-    add_root(plan_diff, "left_root")
-    add_root(plan_diff, "right_root")
 
-    status = commands.add_parser(
-        "status",
-        help="read the latest durable state of one local attempt",
-    )
+    status = rooted("status", "read the latest durable state of one local attempt")
     selection = status.add_mutually_exclusive_group(required=True)
     selection.add_argument("path", nargs="?", type=Path)
     selection.add_argument("--run-id")
-    add_root(status)
 
     for name, help_text in (
         ("publication-status", "inspect saved background publication work"),
         ("retry-publication", "retry a failed publication operation"),
     ):
-        command = commands.add_parser(name, help=help_text)
-        command.add_argument("operation_path", type=Path)
-        add_root(command)
+        rooted(name, help_text, "operation_path")
 
-    compare_runs = commands.add_parser(
+    compare_runs = rooted(
         "compare-runs",
-        help="compare all connected evidence from two verified runs",
+        "compare all connected evidence from two verified runs",
+        "left_path",
+        "right_path",
+        roots=("left_root", "right_root"),
+        trust="required",
     )
-    compare_runs.add_argument("left_path", type=Path)
-    compare_runs.add_argument("right_path", type=Path)
-    add_root(compare_runs, "left_root")
-    add_root(compare_runs, "right_root")
-    _add_source_trust(compare_runs, required=True)
     compare_runs.add_argument(
         "--summary-output",
         type=Path,
@@ -567,10 +449,7 @@ def build_parser() -> ArgumentParser:
         ("verify-pointer", "verify one promoted artifact pointer"),
         ("lineage", "return the verified upstream lineage of one run"),
     ):
-        command = commands.add_parser(name, help=help_text)
-        command.add_argument("path", type=Path)
-        add_root(command)
-        _add_source_trust(command, required=True)
+        rooted(name, help_text, "path", trust="required")
 
     schema = commands.add_parser("schema", help="return one public JSON Schema")
     schema.add_argument("name")
@@ -641,119 +520,16 @@ def _operation_and_payload(
     return operation, values
 
 
-def _human_success(result: SuccessModel) -> str:
-    """Render one concise human result for an API success."""
-    if result.operation == "validate_stage":
-        return f"valid {getattr(result, 'stage_kind')} stage"
-    if result.operation == "validate_resolved_stage":
-        return f"valid resolved {getattr(result, 'stage_kind')} stage"
-    if result.operation == "validate_run_spec":
-        return "valid run plan"
-    if result.operation == "preflight":
-        checks = getattr(result, "checks")
-        failures = sum(check.status == "failure" for check in checks)
-        return (
-            "preflight ready"
-            if failures == 0
-            else f"preflight found {failures} failures"
-        )
-    if result.operation == "freeze_stage_plan":
-        return f"frozen stage: {getattr(result, 'stage_spec')}"
-    if result.operation == "execute_stage":
-        return f"completed and verified single-stage run {getattr(result, 'run_id')}"
-    if result.operation == "run":
-        return f"completed and verified run {getattr(result, 'run_id')}"
-    if result.operation == "run_many":
-        runs = getattr(result, "result").runs
-        failures = sum(run.status == "failed" for run in runs)
-        return f"completed {len(runs)} runs with {failures} failures"
-    if result.operation in {"catalog_refresh", "catalog_sync"}:
-        refreshed = getattr(result, "result")
-        return f"cataloged {refreshed.accepted} sources; rejected {refreshed.rejected}"
-    if result.operation == "knowledge_refresh":
-        refreshed = getattr(result, "result")
-        return f"cataloged {refreshed.accepted} knowledge records"
-    if result.operation.startswith("search_"):
-        page = getattr(result, "page")
-        return f"returned {len(page.items)} catalog results"
-    if result.operation == "publish_run_journal":
-        publication = getattr(result, "result")
-        return (
-            f"published {len(publication.assertions)} journal passages "
-            f"and {len(publication.vectors)} vectors; skipped: {publication.skipped}"
-        )
-    if result.operation.startswith("publish_"):
-        publication = getattr(result, "publication")
-        return f"published knowledge record {publication.record.sha256}"
-    if result.operation in {"publication_status", "retry_publication"}:
-        publication = getattr(result, "result")
-        return (
-            f"publication {publication.status}: "
-            f"{publication.completed}/{publication.total} jobs"
-        )
-    if result.operation == "retry":
-        return (
-            f"completed attempt {getattr(result, 'attempt_id')} for run "
-            f"{getattr(result, 'run_id')}"
-        )
-    if result.operation == "execute_benchmark":
-        benchmark = getattr(result, "result")
-        return (
-            f"benchmark {benchmark.status}: confirmation attempt "
-            f"{benchmark.confirmation.stored_at.path}"
-        )
-    if result.operation == "export_run":
-        exported = getattr(result, "result")
-        return f"exported {exported.file_count} files to {exported.bundle_path}"
-    if result.operation == "env_doctor":
-        diagnosis = getattr(result, "diagnosis")
-        return f"Python environment is healthy: {diagnosis.interpreter}"
-    if result.operation == "restore":
-        restored = getattr(result, "result")
-        file_count = sum(len(artifact.files) for artifact in restored.artifacts)
-        return f"restored {file_count} verified files"
-    if result.operation == "plan_diff":
-        changes = getattr(result, "changes")
-        if not changes:
-            return "plans are identical"
-        return "\n".join(f"{change.kind}: {change.path}" for change in changes)
-    if result.operation == "lineage":
-        return (
-            f"verified lineage with {len(getattr(result, 'nodes'))} nodes and "
-            f"{len(getattr(result, 'edges'))} edges"
-        )
-    if result.operation == "status":
-        state = getattr(result, "state")
-        entries = getattr(result, "entry_count")
-        return f"attempt state {state or 'empty'} after {entries} journal entries"
-    if result.operation == "compare_runs":
-        changes = getattr(result, "changes")
-        if not changes:
-            return "verified runs are identical"
-        return "\n".join(f"{change.kind}: {change.path}" for change in changes)
-    if result.operation == "verify_run":
-        return f"verified run {getattr(result, 'run_id')}"
-    if result.operation == "verify_benchmark":
-        return f"verified benchmark result {getattr(result, 'benchmark_status')}"
-    if result.operation == "verify_pointer":
-        return f"verified artifact with {getattr(result, 'file_count')} files"
-    if result.operation == "get_schema":
-        return result.model_dump_json(indent=2)
-    if result.operation == "init_workspace":
-        return f"created workspace at {getattr(result, 'repository_root')}"
-    capabilities = getattr(result, "operations")
-    return "\n".join(capabilities)
-
-
 def _render(result: APIModel, *, json_output: bool) -> int:
     """Write one result to its declared channel and return an exit status."""
+    encoded = result_json_bytes(result)
     if json_output:
-        sys.stdout.buffer.write(result_json_bytes(result))
-    elif isinstance(result, ViperFailure):
-        print(result.message, file=sys.stderr)
+        sys.stdout.buffer.write(encoded)
     else:
-        assert isinstance(result, SuccessModel)
-        print(_human_success(result))
+        print(
+            json.dumps(json.loads(encoded), ensure_ascii=False, indent=2),
+            file=sys.stderr if isinstance(result, ViperFailure) else sys.stdout,
+        )
     if isinstance(result, ViperFailure):
         return 1
     assert isinstance(result, SuccessModel)
@@ -798,11 +574,7 @@ def main(argv: list[str] | None = None) -> int:
 
     operation, payload = _operation_and_payload(parsed)
     result = dispatch(operation, payload)
-    if (
-        operation == "compare_runs"
-        and isinstance(result, SuccessModel)
-        and parsed.summary_output is not None
-    ):
+    if isinstance(result, CompareRunsSuccess) and parsed.summary_output is not None:
         _write_json_sidecar(parsed.summary_output, _compare_runs_summary(result))
     return _render(result, json_output=parsed.json_output)
 
