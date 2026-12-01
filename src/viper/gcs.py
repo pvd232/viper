@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from google.api_core.exceptions import GoogleAPIError, NotFound, PreconditionFailed
 from google.cloud import storage
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, ValidationError
 from requests import RequestException
 
 from ._cloud import (
@@ -144,36 +144,6 @@ class _DigestWriter:
         self.digest.update(chunk)
         self.bytes += len(chunk)
         return len(chunk)
-
-
-class GcsStorageProbeReceipt(ProtocolModel):
-    """Record one successful GCS publication and byte-for-byte restoration."""
-
-    schema_version: Literal[1] = Field(
-        default=1,
-        description="GCS storage-probe receipt schema version.",
-    )
-    passed: Literal[True] = Field(
-        default=True,
-        description="Whether publication, restoration, and digest comparison passed.",
-    )
-    artifact_uri: str = Field(
-        min_length=1,
-        description="Immutable viper URI restored by the probe.",
-    )
-    sha256: SHA256 = Field(
-        description="SHA-256 digest of the bytes published by the probe."
-    )
-    restored_sha256: SHA256 = Field(
-        description="SHA-256 digest recomputed after restoring the cloud object."
-    )
-
-    @model_validator(mode="after")
-    def require_matching_digests(self) -> GcsStorageProbeReceipt:
-        """Reject a receipt whose restored bytes differ from its source."""
-        if self.sha256 != self.restored_sha256:
-            raise ValueError("GCS probe restored different bytes")
-        return self
 
 
 class GcsProvider(ViperCloudProvider):
@@ -1147,45 +1117,10 @@ class GcsProvider(ViperCloudProvider):
         )
 
 
-def probe_gcs_storage(
-    root: Path,
-    destination: ViperCloudDestination,
-    provider: GcsProvider,
-    receipt_path: Path,
-    *,
-    artifact_path: RelPath = ".viper/probes/gcs-storage.bin",
-) -> GcsStorageProbeReceipt:
-    """Publish, restore, verify, and record one deterministic GCS probe."""
-    payload = b"VIPER GCS storage probe\n"
-    snapshot, identities = provider.publish(
-        destination,
-        {artifact_path: payload},
-    )
-    identity = identities[0]
-    location = provider.file_ref(snapshot, artifact_path)
-    restored = provider.fetch(location)
-    restored_sha256 = hashlib.sha256(restored).hexdigest()
-    receipt = GcsStorageProbeReceipt(
-        artifact_uri=(
-            f"viper://{location.owner}/{location.workspace}@"
-            f"{location.revision}/{location.path}"
-        ),
-        sha256=identity.sha256,
-        restored_sha256=restored_sha256,
-    )
-    receipt_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = receipt_path.with_suffix(receipt_path.suffix + ".tmp")
-    temporary.write_bytes(canonical_json_bytes(receipt))
-    temporary.replace(receipt_path)
-    return receipt
-
-
 __all__ = [
     "GcsProgressEvent",
     "GcsProgressPhase",
     "GcsProgressSink",
-    "GcsStorageProbeReceipt",
     "GCS_OPERATION_TIMEOUT_SECONDS",
     "GcsProvider",
-    "probe_gcs_storage",
 ]

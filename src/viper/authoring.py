@@ -6,20 +6,17 @@ import hashlib
 import inspect
 import re
 import secrets
-import string
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 from typing import Annotated, Any, Literal, Never, TypeVar, overload
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    HttpUrl,
     SerializeAsAny,
     TypeAdapter,
     ValidationInfo,
@@ -174,9 +171,6 @@ from .storage import (
 )
 from .verification import select_artifact_in_run
 from .workspace import checked_plan_reference, checked_plan_stages
-
-HTTP_URL_ADAPTER = TypeAdapter(HttpUrl)
-UrlValue = str | int | float | bool
 
 
 def _python_source(value: Any, missing: str) -> Path:
@@ -927,65 +921,6 @@ class _CompiledPlan(BaseModel):
     files: dict[RelPath, bytes]
 
 
-def expand_http_url(
-    template: str,
-    *,
-    path_values: Mapping[str, UrlValue] | None = None,
-    query_values: Mapping[str, UrlValue] | None = None,
-) -> HttpUrl:
-    """Expand path fields and freeze one normalized, ordered HTTP URL."""
-    components = urlsplit(template)
-    if components.scheme not in {"http", "https"} or components.hostname is None:
-        raise ValueError("HTTP URL template requires an HTTP origin")
-    if components.username is not None or components.password is not None:
-        raise ValueError("HTTP URL template must not contain user information")
-    if components.fragment:
-        raise ValueError("HTTP URL template must not contain a fragment")
-    if any(
-        "{" in value or "}" in value for value in (components.netloc, components.query)
-    ):
-        raise ValueError("HTTP URL fields are permitted only in the path")
-
-    supplied_paths = {} if path_values is None else dict(path_values)
-    expected_paths: set[str] = set()
-    rendered_path: list[str] = []
-    formatter = string.Formatter()
-    for literal, field_name, format_spec, conversion in formatter.parse(
-        components.path
-    ):
-        rendered_path.append(literal)
-        if field_name is None:
-            continue
-        if (
-            re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", field_name) is None
-            or format_spec
-            or conversion is not None
-        ):
-            raise ValueError("HTTP path fields must be simple identifiers")
-        if field_name not in supplied_paths:
-            raise ValueError(f"HTTP path field {field_name!r} has no value")
-        expected_paths.add(field_name)
-        rendered_path.append(quote(str(supplied_paths[field_name]), safe=""))
-    if set(supplied_paths) != expected_paths:
-        raise ValueError("HTTP path values contain an unused field")
-
-    query = list(parse_qsl(components.query, keep_blank_values=True))
-    for name, value in sorted(({} if query_values is None else query_values).items()):
-        rendered = str(value).lower() if isinstance(value, bool) else str(value)
-        query.append((name, rendered))
-    query.sort()
-    expanded = urlunsplit(
-        (
-            components.scheme.lower(),
-            components.netloc.lower(),
-            "".join(rendered_path),
-            urlencode(query),
-            "",
-        )
-    )
-    return HTTP_URL_ADAPTER.validate_python(expanded)
-
-
 def _target_path(repository_root: Path, relative_path: str) -> Path:
     """Resolve one protocol path while keeping it beneath the repository root."""
     root = repository_root.resolve()
@@ -1010,30 +945,6 @@ def _spec_path(document: ExperimentSpec | VariantSpec | BenchmarkSpec) -> RelPat
     if isinstance(document, VariantSpec):
         return variant_spec_path(document.experiment_id, document.variant_id)
     return benchmark_spec_path(document.benchmark_id)
-
-
-def _write_spec(
-    repository_root: Path, document: ExperimentSpec | VariantSpec | BenchmarkSpec
-) -> Path:
-    """Install a complete definition at its canonical path."""
-    target = _target_path(repository_root, _spec_path(document))
-    _write_exact_file(target, serialize_document(document))
-    return target
-
-
-def write_experiment_spec(root: Path, experiment: ExperimentSpec) -> Path:
-    """Write one experiment definition at its canonical identity path."""
-    return _write_spec(root, experiment)
-
-
-def write_variant_spec(root: Path, variant: VariantSpec) -> Path:
-    """Write one variant definition at its canonical experiment path."""
-    return _write_spec(root, variant)
-
-
-def write_benchmark_spec(root: Path, benchmark: BenchmarkSpec) -> Path:
-    """Write one benchmark definition at its canonical identity path."""
-    return _write_spec(root, benchmark)
 
 
 def _freeze_input(

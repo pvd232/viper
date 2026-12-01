@@ -151,7 +151,7 @@ from viper.storage import ArtifactStore
 from viper.verification import (
     VerificationSession,
     _verify_pointer_producer_structure,
-    verify_attempt_future_inputs,
+    _verify_producer_inputs,
     verify_pointer_producer,
     verify_stored_input_selections,
 )
@@ -2492,7 +2492,7 @@ class FutureInputVerificationTests(unittest.TestCase):
 
     def test_future_input_selects_named_artifact_from_recorded_producer(self) -> None:
         """Verify that future input selects named artifact from recorded producer."""
-        build = build_spec()
+        build = build_spec().model_copy(update={"inputs": {}})
         train = train_spec(future_prior=True)
         run, _ = run_spec([("build", build), ("train", train)])
         lock_raw = b"lockfile"
@@ -2523,7 +2523,7 @@ class FutureInputVerificationTests(unittest.TestCase):
             run,
             "build",
             build,
-            inputs={"depmap": "inputs/priors/depmap/prior.parquet"},
+            inputs={},
             started_at=datetime(2026, 8, 21, 12, 5, tzinfo=UTC),
             completed_at=datetime(2026, 8, 21, 12, 15, tzinfo=UTC),
         )
@@ -2549,23 +2549,7 @@ class FutureInputVerificationTests(unittest.TestCase):
                 invocation=build_invocation,
                 command=("python", "-m", "viper._workers.stages"),
             ),
-            inputs={
-                "depmap": ResolvedProducerInputRef(
-                    producer=StageResultRef(
-                        stage_id="download",
-                        snapshot=snapshot(),
-                        resolved_spec=SnapshotFileRef(
-                            path="stages/download/resolved.yaml",
-                            sha256="f" * 64,
-                            bytes=1,
-                        ),
-                    ),
-                    name="dataset",
-                    pointer=resolved_pointer(
-                        "inputs/priors/depmap/current.pointer.yaml"
-                    ),
-                )
-            },
+            inputs={},
             artifacts={
                 "prior": ResolvedSingleFileArtifact(
                     kind="file",
@@ -2645,14 +2629,19 @@ class FutureInputVerificationTests(unittest.TestCase):
                 ),
             }
         )
-        failed_verified = verify_attempt_future_inputs(
-            failed_attempt,
-            run,
+        failed_verified = _verify_producer_inputs(
             {"build": resolved_build, "train": resolved_train},
             {"build": build, "train": train},
-            fetcher=lambda location: {str(build.outputs["prior"].path): prior_raw}[
-                location.path
-            ],
+            run=run,
+            attempt=failed_attempt,
+            session=VerificationSession(
+                POLICY,
+                RecordResolver(
+                    lambda location: {str(build.outputs["prior"].path): prior_raw}[
+                        location.path
+                    ]
+                ),
+            ),
         )
         self.assertEqual(
             failed_verified["train"]["prior"].files[0].content,

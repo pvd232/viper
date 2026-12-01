@@ -3326,11 +3326,14 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
             "_verify_pointer_producer_structure",
             wraps=verification._verify_pointer_producer_structure,
         ) as observed:
-            verification.verify_stored_inputs(
+            verification._verify_producer_inputs(
                 {"build": repeated_build},
                 {"build": repeated_spec},
-                policy=POLICY,
-                fetcher=store.fetch,
+                run=verified.plan.run,
+                attempt=verified.attempts[0],
+                session=verification.VerificationSession(
+                    POLICY, verification.RecordResolver(store.fetch)
+                ),
             )
 
         self.assertEqual(observed.call_count, 1)

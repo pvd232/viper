@@ -17,17 +17,13 @@ from tests.fixtures import (
     http_request,
     python_environment,
     reproducibility,
+    write_spec_fixture,
 )
 from tests.git_repository import REPOSITORY, run_git
 from tests.test_run_execution import http_source as execution_http_source
 from viper import _subprocess as subprocess
 from viper import config
 from viper.artifact_values import ArtifactPointer, StageArtifactRef
-from viper.authoring import (
-    write_benchmark_spec,
-    write_experiment_spec,
-    write_variant_spec,
-)
 from viper.benchmark import (
     BenchmarkResult,
     BenchmarkSpec,
@@ -361,7 +357,7 @@ def test_generated_project_uses_runner_owned_downloads(
         config=config.MetricConfig(),
         mode="stateless",
     )
-    write_experiment_spec(
+    write_spec_fixture(
         root,
         ExperimentSpec(
             experiment_id="acquisition",
@@ -371,7 +367,7 @@ def test_generated_project_uses_runner_owned_downloads(
             metrics=(training_metric,),
         ),
     )
-    write_variant_spec(
+    write_spec_fixture(
         root,
         VariantSpec(
             experiment_id="acquisition",
@@ -546,7 +542,7 @@ def test_generated_project_uses_runner_owned_downloads(
     build_params = config.BuildConfig.model_validate({"delimiter": ","})
     embed_params = config.EmbedConfig.model_validate({"dimensions": 1})
     evaluate_params = config.EvalConfig.model_validate({"label": "baseline"})
-    write_experiment_spec(
+    write_spec_fixture(
         root,
         ExperimentSpec(
             experiment_id="starter",
@@ -556,7 +552,7 @@ def test_generated_project_uses_runner_owned_downloads(
             metrics=(training_metric, metric),
         ),
     )
-    write_variant_spec(
+    write_spec_fixture(
         root,
         VariantSpec(
             experiment_id="starter",
@@ -570,7 +566,7 @@ def test_generated_project_uses_runner_owned_downloads(
             },
         ),
     )
-    write_benchmark_spec(
+    write_spec_fixture(
         root,
         BenchmarkSpec(
             benchmark_id="starter",

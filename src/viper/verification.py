@@ -119,14 +119,12 @@ from .stages import (
 )
 
 __all__ = [
-    "verify_attempt_future_inputs",
     "verify_benchmark_result",
     "verify_download_source_closure",
     "verify_promoted_artifact",
     "verify_run_result",
     "verify_stage_reuse",
     "verify_stored_input_selections",
-    "verify_stored_inputs",
 ]
 
 
@@ -951,18 +949,6 @@ def verify_promoted_artifact(
     )
 
 
-def verify_pointer_run(
-    pointer: ArtifactPointer,
-    *,
-    policy: VerificationPolicy,
-    fetcher: StorageFetcher | None,
-) -> VerifiedRunResult:
-    """Load and verify the completed run selected by one artifact pointer."""
-    return VerificationSession(policy, RecordResolver(fetcher)).verify_run_reference(
-        pointer.run
-    )
-
-
 @runtime_checkable
 class _VerifiedProducerCache(Protocol):
     """Reuse producer structure proven earlier in one execution process."""
@@ -1458,16 +1444,12 @@ def _read_stored_pointer(
 def _dependencies(
     stage: ComputationApplication,
     result: ComputationResult,
-    *,
-    kind: Literal["future", "stored"] | None = None,
 ) -> Iterator[
     tuple[InputName, FutureInputRef | StoredInputRef, ResolvedProducerInputRef]
 ]:
     """Enumerate realized producer edges, excluding captured local inputs."""
     for name, declared in stage.inputs.items():
-        if isinstance(declared, ExternalInputRef) or (
-            kind is not None and declared.kind != kind
-        ):
+        if isinstance(declared, ExternalInputRef):
             continue
         binding = result.inputs.get(name)
         if not isinstance(binding, ResolvedProducerInputRef):
@@ -1482,25 +1464,16 @@ def _verify_producer_inputs(
     resolved_stages: Mapping[StageId, StageResult],
     stage_specs: Mapping[StageId, StageApplication],
     *,
-    run: RunPlan | None = None,
-    attempt: RunAttempt | None = None,
-    fetcher: StorageFetcher | None = None,
-    kind: Literal["future", "stored"] | None = None,
+    run: RunPlan,
+    attempt: RunAttempt,
+    session: VerificationSession,
     verify_payloads: bool = True,
-    session: VerificationSession | None = None,
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
     """Verify declared producer edges; retrieve payloads only at the full boundary."""
-    positions = (
-        {} if run is None else {ref.stage_id: i for i, ref in enumerate(run.stages)}
-    )
-    completed = (
-        {}
-        if attempt is None
-        else {ref.stage_id: ref for ref in attempt.resolved_stages}
-    )
+    positions = {ref.stage_id: i for i, ref in enumerate(run.stages)}
+    completed = {ref.stage_id: ref for ref in attempt.resolved_stages}
     verified_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
-    if session is not None:
-        fetcher = session.fetcher
+    fetcher = session.fetcher
     for stage_id, result in resolved_stages.items():
         if not isinstance(result, ComputationResult):
             continue
@@ -1508,7 +1481,7 @@ def _verify_producer_inputs(
         assert isinstance(stage, ComputationApplication)
         inputs: dict[InputName, VerifiedInput] = {}
         pointers: dict[InputName, ArtifactPointer] = {}
-        for name, declared, binding in _dependencies(stage, result, kind=kind):
+        for name, declared, binding in _dependencies(stage, result):
             if isinstance(declared, FutureInputRef):
                 producer_id = declared.producer_stage_id
                 if (
@@ -1537,7 +1510,6 @@ def _verify_producer_inputs(
                 )
                 path = output.path
             else:
-                assert session is not None
                 pointer = _read_stored_pointer(
                     name, declared, binding, fetcher=fetcher, records=session.records
                 )
@@ -1569,46 +1541,10 @@ def _verify_producer_inputs(
                 files=verified.files,
                 references=verified.references,
             )
-        if kind != "future":
-            verify_stored_input_selections(stage_id, stage, pointers)
+        verify_stored_input_selections(stage_id, stage, pointers)
         if inputs:
             verified_inputs[stage_id] = inputs
     return verified_inputs
-
-
-def verify_stored_inputs(
-    resolved_stages: Mapping[StageId, StageResult],
-    stage_specs: Mapping[StageId, StageApplication],
-    *,
-    policy: VerificationPolicy,
-    fetcher: StorageFetcher | None = None,
-) -> dict[StageId, dict[InputName, VerifiedInput]]:
-    """Verify the stored subset of the canonical producer input relationships."""
-    return _verify_producer_inputs(
-        resolved_stages,
-        stage_specs,
-        session=VerificationSession(policy, RecordResolver(fetcher)),
-        kind="stored",
-    )
-
-
-def verify_attempt_future_inputs(
-    attempt: RunAttempt,
-    run: RunPlan,
-    resolved_stages: Mapping[StageId, StageResult],
-    stage_specs: Mapping[StageId, StageApplication],
-    *,
-    fetcher: StorageFetcher | None = None,
-) -> dict[StageId, dict[InputName, VerifiedInput]]:
-    """Verify the same-attempt subset of the canonical producer relationships."""
-    return _verify_producer_inputs(
-        resolved_stages,
-        stage_specs,
-        run=run,
-        attempt=attempt,
-        fetcher=fetcher,
-        kind="future",
-    )
 
 
 def verify_benchmark_result(

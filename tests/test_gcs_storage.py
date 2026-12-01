@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import time
 from pathlib import Path
 from threading import Lock
@@ -28,7 +27,6 @@ from viper.gcs import (
     GCS_OPERATION_TIMEOUT_SECONDS,
     GcsProgressEvent,
     GcsProvider,
-    probe_gcs_storage,
 )
 from viper.references import (
     GcsFileRef,
@@ -334,51 +332,22 @@ def _client_with_progress(
 
 
 def test_publishes_and_restores_durable_snapshot(tmp_path: Path) -> None:
-    """Seal a probe, restore identical bytes, and retain its durable reference."""
+    """Seal a snapshot, restore identical bytes and preserve its immutable address."""
     client, fake = _client(tmp_path)
     destination = ViperCloudDestination(owner="machina", workspace="mantra")
-    receipt_path = tmp_path / ".viper" / "probes" / "gcs.json"
-
-    receipt = probe_gcs_storage(
-        tmp_path,
-        destination,
-        client,
-        receipt_path,
-    )
-
+    path = "data/example.bin"
+    raw = b"VIPER storage fixture\n"
+    snapshot, (identity,) = client.publish(destination, {path: raw})
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
     assert fake.selected_bucket == "mantra-fixture"
-    assert receipt.passed is True
-    assert receipt.sha256 == receipt.restored_sha256
-    assert json.loads(receipt_path.read_text()) == receipt.model_dump(mode="json")
-    revision = receipt.artifact_uri.split("@", 1)[1].split("/", 1)[0]
-    file_key = f"viper/machina/mantra/{revision}/files/.viper/probes/gcs-storage.bin"
-    assert file_key in fake.value.objects
-    assert f"viper/machina/mantra/{revision}/manifest.json" in fake.value.objects
-    assert fake.value.objects[file_key][0] == b"VIPER GCS storage probe\n"
-    location = GcsFileRef(
-        bucket="mantra-fixture",
-        prefix="viper",
-        owner="machina",
-        workspace="mantra",
-        revision=revision,
-        path=".viper/probes/gcs-storage.bin",
-    )
-    client.verify_file(
-        location,
-        SnapshotFileRef(
-            path=location.path,
-            sha256=receipt.sha256,
-            bytes=len(b"VIPER GCS storage probe\n"),
-        ),
-    )
-
-    repeated = probe_gcs_storage(
-        tmp_path,
-        destination,
-        client,
-        receipt_path,
-    )
-    assert repeated == receipt
+    assert identity.sha256 == hashlib.sha256(raw).hexdigest()
+    prefix = f"viper/machina/mantra/{snapshot.revision}"
+    assert fake.value.objects[f"{prefix}/files/{path}"][0] == raw
+    assert f"{prefix}/manifest.json" in fake.value.objects
+    location = client.file_ref(snapshot, path)
+    assert client.fetch(location) == raw
+    client.verify_file(location, identity)
+    assert client.publish(destination, {path: raw}) == (snapshot, (identity,))
 
 
 def test_streams_file_backed_publication(tmp_path: Path) -> None:
@@ -849,22 +818,13 @@ def test_rejects_changed_or_missing_cloud_object(tmp_path: Path) -> None:
     """Reject payload substitution and any file omitted by the sealed manifest."""
     client, fake = _client(tmp_path)
     destination = ViperCloudDestination(owner="machina", workspace="mantra")
-    receipt = probe_gcs_storage(
-        tmp_path,
-        destination,
-        client,
-        tmp_path / "probe.json",
+    path = "data/example.bin"
+    snapshot, (identity,) = client.publish(
+        destination, {path: b"VIPER storage fixture\n"}
     )
-    revision = receipt.artifact_uri.split("@", 1)[1].split("/", 1)[0]
-    path = ".viper/probes/gcs-storage.bin"
-    location = GcsFileRef(
-        bucket="mantra-fixture",
-        prefix="viper",
-        owner="machina",
-        workspace="mantra",
-        revision=revision,
-        path=path,
-    )
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    revision = snapshot.revision
+    location = client.file_ref(snapshot, path)
     key = f"viper/machina/mantra/{revision}/files/{path}"
     _, metadata, generation = fake.value.objects[key]
     fake.value.objects[key] = (b"changed", metadata, generation + 1)
@@ -874,11 +834,7 @@ def test_rejects_changed_or_missing_cloud_object(tmp_path: Path) -> None:
     with pytest.raises(ViperCloudError, match="identity changed"):
         client.verify_file(
             location,
-            SnapshotFileRef(
-                path=path,
-                sha256=receipt.sha256,
-                bytes=len(b"VIPER GCS storage probe\n"),
-            ),
+            identity,
         )
     with pytest.raises(ViperCloudError, match="no requested file"):
         client.fetch(

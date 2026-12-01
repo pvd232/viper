@@ -269,8 +269,6 @@ def test_verification_operations_depend_on_independent_evidence() -> None:
         verification.verify_promoted_artifact,
         verification.verify_stage_reuse,
         verification.verify_stored_input_selections,
-        verification.verify_stored_inputs,
-        verification.verify_attempt_future_inputs,
         verification.verify_benchmark_result,
     )
     models = (
@@ -289,11 +287,9 @@ def test_verification_operations_depend_on_independent_evidence() -> None:
         "verify_download_source_closure",
         "verify_promoted_artifact",
         "verify_stored_input_selections",
-        "verify_attempt_future_inputs",
         "verify_benchmark_result",
         "verify_stage_reuse",
         "verify_run_result",
-        "verify_stored_inputs",
     }
     assert set(evidence.__all__) == {
         "VerificationError",

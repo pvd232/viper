@@ -17,6 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 import viper.authoring as authoring
 import viper.config as config
 from examples.cpu_quickstart import training as example_training
+from tests.fixtures import write_spec_fixture
 from viper import _subprocess as subprocess
 from viper._source_closure import workspace_dependency_refs
 from viper.artifact_values import StageArtifactRef
@@ -30,7 +31,6 @@ from viper.authoring import (
     _CompiledPlan,
     download,
     expand,
-    expand_http_url,
     experiment,
     experiment_version_id,
     factor,
@@ -40,8 +40,6 @@ from viper.authoring import (
     replicate,
     stage,
     variant,
-    write_experiment_spec,
-    write_variant_spec,
 )
 from viper.authoring import input as external_input
 from viper.benchmark import RunArtifactDraft, at_least, benchmark
@@ -398,8 +396,8 @@ class RunPlanAuthoringTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            experiment_path = write_experiment_spec(root, experiment)
-            variant_path = write_variant_spec(root, variant)
+            experiment_path = write_spec_fixture(root, experiment)
+            variant_path = write_spec_fixture(root, variant)
 
             self.assertTrue(yaml.safe_load(experiment_path.read_text()))
             self.assertTrue(yaml.safe_load(variant_path.read_text()))
@@ -411,23 +409,6 @@ class RunPlanAuthoringTests(unittest.TestCase):
                 variant_path.relative_to(root).as_posix(),
                 "experiments/e001_strand/variants/baseline/spec.yaml",
             )
-
-    def test_expand_http_url_freezes_path_and_ordered_query_values(self) -> None:
-        """Encode path values and order the complete frozen query mapping."""
-        url = expand_http_url(
-            "https://DATA.example.test/files/{archive}?format=raw",
-            path_values={"archive": "batch 1/data.tar.gz"},
-            query_values={"page": 2, "compressed": True},
-        )
-
-        self.assertEqual(
-            str(url),
-            "https://data.example.test/files/"
-            "batch%201%2Fdata.tar.gz?compressed=true&format=raw&page=2",
-        )
-
-        with self.assertRaisesRegex(ValueError, "no value"):
-            expand_http_url("https://example.test/{missing}")
 
 
 def test_output_constructor_selects_file_or_bundle() -> None:
@@ -1564,7 +1545,7 @@ def test_versioned_experiment_writes_separate_provenance_tree(tmp_path: Path) ->
         replicates=(replicate("seed_0", seed=0),),
     )
 
-    base_path = write_experiment_spec(
+    base_path = write_spec_fixture(
         tmp_path,
         ExperimentSpec(
             experiment_id=base.experiment_id,
@@ -1577,7 +1558,7 @@ def test_versioned_experiment_writes_separate_provenance_tree(tmp_path: Path) ->
             metrics=(),
         ),
     )
-    updated_path = write_experiment_spec(
+    updated_path = write_spec_fixture(
         tmp_path,
         ExperimentSpec(
             experiment_id=updated.experiment_id,

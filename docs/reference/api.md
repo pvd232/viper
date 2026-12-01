@@ -385,8 +385,7 @@ pool, durable progress, and independent verification using imported copies. Exis
 and default settings remain unchanged. See the
 [additional-host guide](../how-to/cloud-storage.md#publish-to-additional-hosts).
 
-`probe_gcs_storage()` remains the GCS launch probe. It publishes one immutable object,
-restores it, compares the digest, and writes a local receipt. See
+Use `ArtifactStore.write()` and `read()` to check the configured cloud destination. See
 [Workspace and cloud paths](protocol.md#workspace-and-cloud-paths) for the object-key
 contract. Native cleanup is queued after successful whole-workflow completion and
 verified publication. The worker rechecks current retention, readers and exact ownership.

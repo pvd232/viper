@@ -21,8 +21,11 @@ from viper._cloud import (
     ViperCloudDestination,
     ViperCloudProvider,
 )
+from viper.authoring import _spec_path
+from viper.benchmark import BenchmarkSpec
 from viper.config import ConfigTypeRef
 from viper.evidence import VerificationPolicy
+from viper.experiments import ExperimentSpec, VariantSpec
 from viper.http import (
     BuiltinHttpImplementationSpec,
     HttpRequestSpec,
@@ -52,7 +55,7 @@ from viper.runtime import ReproducibilitySpec
 from viper.runtime import (
     observe_python_env as observe_python_environment,
 )
-from viper.serialization import document_digest
+from viper.serialization import document_digest, serialize_document, write_synchronized
 from viper.stages import StageImplementationRef
 
 DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()\n"
@@ -551,3 +554,12 @@ assert result["inputs"] == settings["inputs"]
 assert result["prediction"] == settings["expected"], "prediction differs"
 print(json.dumps(result, sort_keys=True))
 '''
+
+
+def write_spec_fixture(
+    root: Path, document: ExperimentSpec | VariantSpec | BenchmarkSpec
+) -> Path:
+    """Write one manually constructed definition for protocol integration fixtures."""
+    path = root / _spec_path(document)
+    write_synchronized(path, serialize_document(document))
+    return path

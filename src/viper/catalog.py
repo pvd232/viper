@@ -151,17 +151,6 @@ class CatalogBenchmark(BaseModel):
     metrics: tuple[BenchmarkMetricResult, ...] = Field(min_length=1)
 
 
-class CatalogEdge(BaseModel):
-    """Retain one lineage relationship from a verified run."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    run: RunResultRef
-    source: str
-    target: str
-    relation: Literal["produces", "selects", "consumes", "reuses"]
-
-
 class RunQuery(BaseModel):
     """Filter verified runs by exact recorded identities."""
 
@@ -310,7 +299,6 @@ CREATE TABLE runs (
     payload_json TEXT NOT NULL,
     lineage_json TEXT NOT NULL
 );
-CREATE TABLE stages (source_key TEXT NOT NULL, stage_id TEXT NOT NULL);
 CREATE TABLE inputs (source_key TEXT NOT NULL, sha256 TEXT NOT NULL);
 CREATE TABLE artifacts (
     source_key TEXT NOT NULL,
@@ -326,10 +314,6 @@ CREATE TABLE measurements (
     payload_json TEXT NOT NULL
 );
 CREATE TABLE benchmarks (
-    source_key TEXT NOT NULL,
-    payload_json TEXT NOT NULL
-);
-CREATE TABLE edges (
     source_key TEXT NOT NULL,
     payload_json TEXT NOT NULL
 );
@@ -640,12 +624,10 @@ def _record_source(
         tables = (
             (
                 "runs",
-                "stages",
                 "inputs",
                 "artifacts",
                 "files",
                 "measurements",
-                "edges",
                 "stage_reuse_keys",
             )
             if isinstance(reference, RunResultRef)
@@ -693,8 +675,6 @@ def _write_run_source(
         "INSERT INTO runs VALUES (?, ?, ?)",
         (key, _json(row), _json(run_lineage)),
     )
-    for stage_id in source.verified.resolved_stages:
-        connection.execute("INSERT INTO stages VALUES (?, ?)", (key, str(stage_id)))
     inputs = tuple(
         stage.inputs
         for stage_id in source.verified.resolved_stages
@@ -717,16 +697,6 @@ def _write_run_source(
     for measurement in _measurement_rows(source):
         connection.execute(
             "INSERT INTO measurements VALUES (?, ?)", (key, _json(measurement))
-        )
-    for edge in run_lineage.edges:
-        catalog_edge = CatalogEdge(
-            run=source.reference,
-            source=edge.source,
-            target=edge.target,
-            relation=edge.relation,
-        )
-        connection.execute(
-            "INSERT INTO edges VALUES (?, ?)", (key, _json(catalog_edge))
         )
     for candidate in source.reuse_candidates:
         _validate_reuse_candidate(source, candidate)
@@ -1518,7 +1488,6 @@ __all__ = [
     "CatalogArtifact",
     "CatalogBenchmark",
     "CatalogBenchmarkSource",
-    "CatalogEdge",
     "CatalogFile",
     "CatalogMeasurement",
     "CatalogRefreshResult",

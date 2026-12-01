@@ -201,11 +201,6 @@ def attempt_directories(root: Path, *, prefix: str = "attempt-") -> dict[int, Pa
     return attempts
 
 
-def next_attempt_id(workspace_root: Path, run_id: RunId) -> int:
-    """Return one greater than every durable local attempt directory."""
-    return max(attempt_directories(workspace_root / run_id), default=0) + 1
-
-
 def workspace_policy(
     source: GitSource, trusted_source_repositories: frozenset[str]
 ) -> VerificationPolicy:
