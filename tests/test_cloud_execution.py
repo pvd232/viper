@@ -127,48 +127,6 @@ def test_gce_machine_image_requires_matching_provisioning_attestation() -> None:
     assert source.id == "4030260845309136958"
 
 
-def test_gce_environment_joins_requested_resolved_and_observed_evidence() -> None:
-    """Accept one complete GCE environment evidence chain."""
-    provisioning = GCEBootImageRef(
-        project="ubuntu-os-cloud",
-        name="ubuntu-2404-v1",
-        id="987654321",
-    )
-    lockfile = GitFileRef.model_validate(
-        {
-            "repository": REPOSITORY,
-            "commit": "a" * 40,
-            "path": "uv.lock",
-        }
-    )
-    python = observe_python_env()
-    requested = GCEEnvSpec(
-        provisioning=provisioning,
-        machine_type="g2-standard-12",
-        compute=CPUComputeSpec(),
-        lockfile=lockfile,
-        python_env=python,
-    )
-    resolved = ResolvedGCEEnv(
-        provisioning=provisioning,
-        machine_type="g2-standard-12",
-        compute=CPUComputeSpec(),
-        lockfile=ResolvedGitFileRef(
-            sha256="0" * 64,
-            bytes=4,
-            stored_at=lockfile,
-        ),
-        python_env=python,
-    )
-    context = observe_gce_execution(
-        CPUComputeSpec(),
-        metadata_get=_metadata,
-        provisioning_id_get=_provisioning_id,
-    )
-
-    _verify_effective_env("train", requested, resolved, context)
-
-
 def test_gce_environment_rejects_each_changed_identity() -> None:
     """Reject changed provisioning, machine, lockfile, and Python evidence."""
     provisioning = GCEBootImageRef(
@@ -207,6 +165,7 @@ def test_gce_environment_rejects_each_changed_identity() -> None:
         metadata_get=_metadata,
         provisioning_id_get=_provisioning_id,
     )
+    _verify_effective_env("train", requested, resolved, context)
     changed_provisioning = provisioning.model_copy(update={"id": "111111111"})
     changed_python = python.model_copy(update={"python_version": "0.0.0"})
     assert isinstance(context.host, GCEHostContext)

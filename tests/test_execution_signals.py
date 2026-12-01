@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import shutil
 import signal
 import sys
 import threading
@@ -29,7 +28,6 @@ from tests.fixtures import (
 from viper import _subprocess as subprocess
 from viper import config
 from viper._source import RunFetcher
-from viper._verification.attempt import _verify_stage_invocation, verify_attempt_stages
 from viper._verification.storage import read_attempt_reference
 from viper.authoring import (
     RunPlanDraft,
@@ -40,7 +38,7 @@ from viper.authoring import (
     stage,
     variant,
 )
-from viper.evidence import VerificationError, VerificationPolicy
+from viper.evidence import VerificationPolicy
 from viper.execution import run as execute_run
 from viper.journal import DurableJournal, parse_journal_bytes
 from viper.metrics import measure, min
@@ -49,7 +47,6 @@ from viper.preflight import preflight_plan
 from viper.references import (
     GitFileRef,
     GitSource,
-    ResolvedStageInvocationRef,
     resolve_snapshot_file_ref,
 )
 from viper.roles import DataRole
@@ -67,13 +64,10 @@ from viper.runtime import (
 )
 from viper.serialization import (
     parse_yaml_bytes,
-    semantic_document_digest,
-    serialize_document,
 )
 from viper.stages import (
     ComputationResult,
     StageInvocationReceipt,
-    TrainApplication,
 )
 from viper.storage import ArtifactStore
 from viper.verification import verify_run_result
@@ -551,203 +545,6 @@ def test_signal_closes_attempt_with_active_stage_evidence(
         fetcher=fetcher,
     )
     assert verified.attempts[-1] == attempt
-
-
-def test_python_adapter_and_cli_share_verification_boundary(
-    tmp_path: Path,
-    signal_http_source: tuple[str, int],
-) -> None:
-    """Execute one frozen plan through both public coordinator interfaces."""
-    python_root = tmp_path / "python-project"
-    python_root.mkdir()
-    _git(python_root, "init", "--quiet")
-    _git(python_root, "config", "user.email", "viper@example.com")
-    _git(python_root, "config", "user.name", "VIPER Test")
-    _git(python_root, "remote", "add", "origin", REPOSITORY)
-    _write_source_files(python_root, blocking=False)
-    python_run_path = _freeze_signal_plan(
-        python_root,
-        *signal_http_source,
-    )
-    cli_root = tmp_path / "cli-project"
-    shutil.copytree(python_root, cli_root, ignore=shutil.ignore_patterns(".viper"))
-    cli_run_path = cli_root / python_run_path.relative_to(python_root)
-    python_environment = os.environ.copy()
-    package_root = Path(__file__).resolve().parents[1]
-    current_python_path = python_environment.get("PYTHONPATH")
-    python_path_parts = [str(python_root), str(package_root)]
-    if current_python_path is not None:
-        python_path_parts.append(current_python_path)
-    python_environment["PYTHONPATH"] = os.pathsep.join(python_path_parts)
-
-    python_process = subprocess.run(
-        (
-            sys.executable,
-            "-c",
-            "from pathlib import Path; import sys; from viper.execution import run; "
-            "run(Path(sys.argv[1]), root=Path(sys.argv[2]))",
-            str(python_run_path),
-            str(python_root),
-        ),
-        cwd=package_root,
-        env=python_environment,
-        check=False,
-        capture_output=True,
-    )
-    cli_process = subprocess.run(
-        (
-            sys.executable,
-            "-m",
-            "viper.cli",
-            "--json",
-            "run",
-            str(cli_run_path),
-            "--root",
-            str(cli_root),
-        ),
-        cwd=package_root,
-        check=False,
-        capture_output=True,
-    )
-
-    assert python_process.returncode == 0, python_process.stderr.decode()
-    assert cli_process.returncode == 0, cli_process.stdout.decode()
-    assert json.loads(cli_process.stdout)["status"] == "ok"
-    verified_runs = []
-    for root in (python_root, cli_root):
-        resolved = RunResult.model_validate(
-            parse_yaml_bytes((root / RUN_ROOT / "resolved.yaml").read_bytes())
-        )
-        store = ArtifactStore(root)
-        verified_runs.append(
-            verify_run_result(
-                resolved,
-                policy=VerificationPolicy(
-                    trusted_source_repositories=frozenset({REPOSITORY})
-                ),
-                fetcher=RunFetcher(root, store, REPOSITORY),
-            )
-        )
-    assert verified_runs[0].plan.run == verified_runs[1].plan.run
-    assert (
-        verified_runs[0].result.status == verified_runs[1].result.status == "succeeded"
-    )
-    assert set(verified_runs[0].resolved_stages) == {"download", "train"}
-    assert set(verified_runs[1].resolved_stages) == {"download", "train"}
-    assert (
-        verified_runs[0].resolved_stages["train"].artifacts
-        == verified_runs[1].resolved_stages["train"].artifacts
-    )
-
-    verified = verified_runs[0]
-    attempt = verified.attempts[-1]
-    stage = verified.plan.stages["train"]
-    assert isinstance(stage, TrainApplication)
-    resolved_train = verified.resolved_stages["train"]
-    assert isinstance(resolved_train, ComputationResult)
-    original_reference = attempt.invocations[-1]
-    original_receipt = StageInvocationReceipt.model_validate(
-        parse_yaml_bytes(ArtifactStore(python_root).read(original_reference.stored_at))
-    )
-    fetcher = RunFetcher(
-        python_root,
-        ArtifactStore(python_root),
-        REPOSITORY,
-    )
-
-    def publish_receipt(
-        receipt: StageInvocationReceipt,
-    ) -> ResolvedStageInvocationRef:
-        """Publish one changed receipt at the canonical path for rejection."""
-        reference = ArtifactStore(python_root).resolved_files(
-            {
-                original_reference.stored_at.path: serialize_document(receipt),
-            }
-        )[0]
-        return ResolvedStageInvocationRef(
-            sha256=reference.sha256,
-            bytes=reference.bytes,
-            stored_at=reference.stored_at,
-        )
-
-    changed_implementation = original_receipt.model_copy(
-        update={
-            "implementation": original_receipt.implementation.model_copy(
-                update={"sha256": "f" * 64}
-            )
-        }
-    )
-    with pytest.raises(VerificationError, match="different implementation"):
-        _verify_stage_invocation(
-            publish_receipt(changed_implementation),
-            attempt=attempt,
-            run=verified.plan.run,
-            stage_id="train",
-            stage=stage,
-            stage_specs=verified.plan.stages,
-            resolved_stage=resolved_train,
-            fetcher=fetcher,
-        )
-
-    changed_config_binding = original_receipt.context.model_copy(
-        update={"config_digest": "f" * 64}
-    )
-    changed_configs = original_receipt.model_copy(
-        update={
-            "context": changed_config_binding,
-            "context_digest": semantic_document_digest(changed_config_binding),
-        }
-    )
-    with pytest.raises(VerificationError, match="context differs"):
-        _verify_stage_invocation(
-            publish_receipt(changed_configs),
-            attempt=attempt,
-            run=verified.plan.run,
-            stage_id="train",
-            stage=stage,
-            stage_specs=verified.plan.stages,
-            resolved_stage=resolved_train,
-            fetcher=fetcher,
-        )
-
-    changed_context_binding = original_receipt.context.model_copy(
-        update={"stage_id": "download"}
-    )
-    changed_context = original_receipt.model_copy(
-        update={
-            "context": changed_context_binding,
-            "context_digest": semantic_document_digest(changed_context_binding),
-        }
-    )
-    with pytest.raises(VerificationError, match="context differs"):
-        _verify_stage_invocation(
-            publish_receipt(changed_context),
-            attempt=attempt,
-            run=verified.plan.run,
-            stage_id="train",
-            stage=stage,
-            stage_specs=verified.plan.stages,
-            resolved_stage=resolved_train,
-            fetcher=fetcher,
-        )
-
-    duplicate_attempt = attempt.model_copy(
-        update={
-            "invocations": (*attempt.invocations, attempt.invocations[-1]),
-        }
-    )
-    with pytest.raises(VerificationError, match="more invocations than planned"):
-        verify_attempt_stages(
-            duplicate_attempt,
-            verified.plan.run,
-            verified.plan.stages,
-            require_complete=True,
-            plan_reference=verified.plan.reference,
-            policy=VerificationPolicy(
-                trusted_source_repositories=frozenset({REPOSITORY})
-            ),
-            fetcher=fetcher,
-        )
 
 
 @pytest.mark.parametrize(

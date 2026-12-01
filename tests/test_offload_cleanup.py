@@ -28,7 +28,6 @@ from viper._offload import (
     load_operation,
     save_job,
     save_operation,
-    session_scope,
 )
 from viper._source import run_git
 from viper._storage_locks import PayloadLocks, WorkflowReaders
@@ -641,40 +640,6 @@ def test_worker_runs_cleanup_after_verified_publication(cleanup_case, monkeypatc
     worker.drain_once(case.root)
     assert load_operation(case.operation_path).cleaned
     assert not case.path.exists() and not case.cache_path.exists()
-
-
-def test_ready_uploads_precede_deferred_cleanup(cleanup_case, monkeypatch):
-    """Let a ready publication run before inspecting older eligible payloads."""
-    case = cleanup_case
-    events = []
-    original_publish = worker._publish_job
-    original_cleanup = worker.cleanup_operation
-
-    def publish(*args):
-        events.append("upload")
-        return original_publish(*args)
-
-    def cleanup(*args):
-        events.append("cleanup")
-        return original_cleanup(*args)
-
-    def cloud(cls, root, target):
-        return ViperCloud(
-            root, target.repository, provider=case.providers[target.repository.bucket]
-        )
-
-    monkeypatch.setattr(worker, "_publish_job", publish)
-    monkeypatch.setattr(worker, "cleanup_operation", cleanup)
-    monkeypatch.setattr(ViperCloud, "for_target", classmethod(cloud))
-    with session_scope(case.root, targets=case.targets) as session:
-        source = case.storage.snapshot({"later.bin": b"later payload"})
-        job_path = (
-            session.operation_path.parent / "jobs" / (document_digest(source) + ".json")
-        )
-        worker.drain_once(case.root)
-        assert load_job(job_path).status == "complete"
-        assert events.index("upload") < events.index("cleanup")
-        assert not case.path.exists()
 
 
 def test_worker_retries_after_last_reader_without_registry_changes(cleanup_case):

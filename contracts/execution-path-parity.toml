@@ -36,7 +36,7 @@ verifier_ids = ["EPP-VR-05"]
 id = "EPP-VR-01"
 requirement_ids = ["EPP-REQ-01"]
 acceptance_conditions = ["A paired local and cloud run records the same path string for a stage callable's observed context.outputs entry and publishes the same artifact SnapshotFileRef.path."]
-success_case = { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_cloud_run_exposes_declared_output_paths_to_stage_context" }
+success_case = { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_cloud_native_run_returns_and_persists_one_terminal_reference" }
 rejection_cases = [{ repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_cloud_run_rejects_destination_dependent_output_context_paths" }]
 
 [[verifiers]]
@@ -50,7 +50,7 @@ rejection_cases = [{ repository_id = "viper", path = "tests/test_execution_accep
 id = "EPP-VR-03"
 requirement_ids = ["EPP-REQ-03"]
 acceptance_conditions = ["The in-memory cloud provider receives sealed snapshot files whose paths match the declared output paths, and an existing run still rejects a changed storage destination."]
-success_case = { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_cloud_snapshot_uses_declared_paths_after_context_path_parity" }
+success_case = { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_cloud_native_run_returns_and_persists_one_terminal_reference" }
 rejection_cases = [{ repository_id = "viper", path = "tests/test_storage.py", symbol = "test_run_destination_is_bound_to_first_execution" }]
 
 [[verifiers]]

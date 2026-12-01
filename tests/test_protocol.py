@@ -22,7 +22,6 @@ from tests.fixtures import (
 )
 from viper import artifact_loaders, config
 from viper.artifact_values import ResolvedBundleArtifact
-from viper.authoring import RunPlanDraft, VariantDraft
 from viper.evidence import build_stage_reuse_key
 from viper.experiments import VariantSpec, stage_config_sha256
 from viper.inputs import (
@@ -67,7 +66,6 @@ from viper.runtime import CUDABackendContext, ReproducibilitySpec
 from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
 from viper.serialization import (
     document_digest,
-    load_stage_document,
     load_stage_spec,
     parse_yaml_bytes,
     semantic_document_digest,
@@ -75,7 +73,6 @@ from viper.serialization import (
 )
 from viper.stages import (
     ComputationApplication,
-    DownloadApplication,
     StageContextBinding,
     StageDependencyRef,
     StageImplementationRef,
@@ -416,10 +413,6 @@ def run_payload() -> dict:
 class RunPlanTests(unittest.TestCase):
     """Verify run-level identity, seed, stage, and attempt invariants."""
 
-    def test_attempt_document_declares_its_schema_version(self) -> None:
-        """Keep the canonical attempt document independently versioned."""
-        self.assertEqual(RunAttempt.model_fields["schema_version"].default, 2)
-
     def test_run_plan_owns_shared_environment_and_reproducibility(self) -> None:
         """Verify that run plan owns shared environment and reproducibility."""
         run = RunPlan.model_validate(run_payload())
@@ -429,16 +422,6 @@ class RunPlanTests(unittest.TestCase):
         assert isinstance(run.env, GCEEnvironmentSpec)
         self.assertEqual(run.env.machine_type, "n2-standard-8")
         self.assertEqual(run.estimator.artifact_name, TrainKeys.MODEL)
-
-    def test_estimator_field_describes_both_selection_roles(self) -> None:
-        """Expose benchmarked and unbenchmarked selection in JSON Schema."""
-        field = RunPlan.model_json_schema()["properties"]["estimator"]
-
-        self.assertEqual(
-            field["description"],
-            "Selected model for a benchmarked run or terminal artifact for an "
-            "unbenchmarked run.",
-        )
 
     def test_unbenchmarked_run_may_select_a_declared_terminal_artifact(self) -> None:
         """Allow plan verification to resolve an unbenchmarked result."""
@@ -547,22 +530,6 @@ class RunPlanTests(unittest.TestCase):
 
 class ConfigContractTests(unittest.TestCase):
     """Verify extensible stage and metric config records."""
-
-    def test_training_configs_preserve_project_defined_json_fields(self) -> None:
-        """Preserve project-defined values without a VIPER plugin registration."""
-        selected_config = config.TrainConfig.model_validate(
-            {
-                "schema_version": 2,
-                "epochs": 10,
-                "optimizer": {
-                    "kind": "adam",
-                    "learning_rate": 0.001,
-                },
-            }
-        )
-
-        self.assertEqual(selected_config.model_dump()["epochs"], 10)
-        self.assertEqual(selected_config.model_dump()["optimizer"]["kind"], "adam")
 
     def test_evaluation_configs_reject_shared_evaluation_fields(self) -> None:
         """Keep metrics and split identities on EvaluateSpec."""
@@ -1153,19 +1120,6 @@ class ArtifactAndVariantTests(unittest.TestCase):
         )
         self.assertEqual(variant.config_digests, {})
 
-    def test_variant_rejects_retired_config_copies(self) -> None:
-        """Use the new protocol rather than accepting a second config authority."""
-        with self.assertRaises(ValidationError):
-            VariantSpec.model_validate(
-                {
-                    "schema_version": 2,
-                    "experiment_id": "e001_strand",
-                    "variant_id": "baseline",
-                    "levels": {},
-                    "stage_configs": [],
-                }
-            )
-
     def test_variant_config_digest_binds_kind_and_nested_values(self) -> None:
         """Hash all config fields, independently of key order, including the kind."""
         left = config.TrainConfig.model_validate(
@@ -1202,14 +1156,6 @@ class ArtifactAndVariantTests(unittest.TestCase):
 
 class YAMLLoadingTests(unittest.TestCase):
     """Verify canonical examples and YAML parsing boundaries."""
-
-    def test_safe_parser_preserves_nested_values_and_aliases(self) -> None:
-        """Keep scalar interpretation and aliases identical to the safe YAML parser."""
-        raw = (
-            b"base: &base [1, null, true, 1.25, '0123']\ncopy: *base\n"
-            b"nested: {date: 2026-10-05, value: [x, y]}\n"
-        )
-        self.assertEqual(parse_yaml_bytes(raw), yaml.safe_load(raw))
 
     def test_safe_parser_rejects_object_construction(self) -> None:
         """Reject executable YAML tags with the native and Python parser backends."""
@@ -1267,21 +1213,6 @@ class YAMLLoadingTests(unittest.TestCase):
                 load_stage_spec(path)
 
 
-def test_download_models_use_runner_owned_hierarchy() -> None:
-    """Keep download requests outside the project-callable stage hierarchy."""
-    stage = load_stage_spec(
-        Path(__file__).parents[1] / "tests" / "data" / "download_stage.yaml"
-    )
-
-    assert isinstance(stage, DownloadApplication)
-    assert not isinstance(stage, ComputationApplication)
-    assert "implementation" not in type(stage).model_fields
-    assert "config_type" not in type(stage).model_fields
-    assert "config" not in type(stage).model_fields
-    assert set(stage.inputs) == set(stage.outputs.keys())
-    assert stage.http.kind == "builtin"
-
-
 def test_external_inputs_are_local_only() -> None:
     """Keep external roots local and same-run selection artifact-named."""
     declared = ExternalInputRef(
@@ -1317,19 +1248,6 @@ def test_external_inputs_are_local_only() -> None:
 
 if __name__ == "__main__":
     unittest.main()
-
-
-def test_python_stage_drafts_freeze_to_protocol_specs(tmp_path: Path) -> None:
-    """Freeze one Python stage mapping without reading authored stage YAML."""
-    assert "stages" in VariantDraft.model_fields
-    assert "spec_source" not in RunPlanDraft.model_fields
-
-
-def test_stage_document_rejects_retired_version() -> None:
-    """Reject a previously supported version at the current loading boundary."""
-    payload = train_payload()
-    with pytest.raises(ValidationError, match="schema_version"):
-        load_stage_document({**payload, "schema_version": 1})
 
 
 def test_stored_input_rejects_retired_shared_materialization() -> None:

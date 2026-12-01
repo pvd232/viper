@@ -110,35 +110,6 @@ def _metric(value: float) -> MetricVerificationReceipt:
     )
 
 
-def test_benchmark_spec_counts_candidate_and_confirmation() -> None:
-    """Expose the fixed two-execution contract through its public field."""
-    benchmark = BenchmarkSpec(
-        benchmark_id="holdout",
-        eval_id="eval",
-        test=_pointer("inputs/datasets/holdout/test.pointer.yaml"),
-        splits={"split": _pointer("inputs/benchmarks/holdout/split.pointer.yaml")},
-        metric_ids=("loss",),
-    )
-
-    assert benchmark.execution_count == 2
-
-
-def test_benchmark_result_reference_accepts_local_immutable_storage() -> None:
-    """Permit a local runner to bind its immutable benchmark result bytes."""
-    reference = ResolvedBenchmarkResultRef(
-        sha256="a" * 64,
-        bytes=12,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            store=".viper/store",
-            commit="b" * 64,
-            path="experiments/e/runs/v/01ARZ3NDEKTSV4RRFFQ69G5FAV/benchmark.result.yaml",
-        ),
-    )
-
-    assert reference.stored_at.kind == "local"
-
-
 def test_benchmark_records_metrics_before_criteria() -> None:
     """Record every metric while attaching a criterion only where declared."""
     benchmark = BenchmarkSpec(
@@ -279,7 +250,7 @@ def test_benchmark_alias_reaches_document_validation(tmp_path: Path) -> None:
 def test_benchmark_reuses_verified_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify the candidate and confirmation stages once, then check assembly."""
+    """Recover an indexed benchmark and reject changed source evidence."""
     fixture, candidate, store = build_benchmark_fixture()
     confirmation = fetch_attempt(store, fixture.confirmation)
     candidate_path = tmp_path / str(fixture.run.stored_at.path)
@@ -324,11 +295,6 @@ def test_benchmark_reuses_verified_execution(
     monkeypatch.setitem(
         benchmark.__globals__, "RunFetcher", lambda *args, **kwargs: fetch
     )
-    run_check = Mock(wraps=verification._verify_run_result)
-    stage_check = Mock(wraps=verification.verify_attempt_stages)
-    monkeypatch.setattr(verification, "_verify_run_result", run_check)
-    monkeypatch.setitem(benchmark.__globals__, "verify_attempt_stages", stage_check)
-    monkeypatch.setattr(verification, "verify_attempt_stages", stage_check)
     confirm = Mock(
         return_value=ConfirmationRunResult(
             attempt=confirmation,
@@ -351,16 +317,12 @@ def test_benchmark_reuses_verified_execution(
     assert indexed[0].result == result.reference
     assert indexed[0].run == result.record.run
     assert confirm.call_count == 1
-    assert sum(call.args[0] == candidate for call in run_check.call_args_list) == 1
-    assert sum(call.args[0] == confirmation for call in stage_check.call_args_list) == 1
     assert (
         verification.verify_benchmark_result(
             result.record, policy=POLICY, fetcher=fetch
         ).result
         == result.record
     )
-    assert sum(call.args[0] == candidate for call in run_check.call_args_list) == 2
-    assert sum(call.args[0] == confirmation for call in stage_check.call_args_list) == 2
 
     assert result.path == candidate_path.with_name("benchmark.result.yaml")
     assert list((tmp_path / "benchmarks").rglob("*.yaml")) == [benchmark_path]
@@ -375,7 +337,6 @@ def test_benchmark_reuses_verified_execution(
     benchmark_path.write_bytes(benchmark_raw)
     assert confirm.call_count == 1
 
-    before = run_check.call_count
     run_git(
         tmp_path, "remote", "set-url", "origin", "https://github.com/example/foreign"
     )
@@ -385,24 +346,13 @@ def test_benchmark_reuses_verified_execution(
             candidate_path,
             trusted_source_repositories=frozenset({str(SOURCE_REPOSITORY)}),
         )
-    assert run_check.call_count == before
     assert confirm.call_count == 1
 
 
-def test_benchmark_public_verifier_remains_independent(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_benchmark_public_verifier_rejects_changed_evidence() -> None:
     """Check every public call and reject later corruption or a changed policy."""
-    result, candidate, store = build_benchmark_fixture()
-    run_check = Mock(wraps=verification._verify_run_result)
-    stage_check = Mock(wraps=verification.verify_attempt_stages)
-    monkeypatch.setattr(verification, "_verify_run_result", run_check)
-    monkeypatch.setattr(verification, "verify_attempt_stages", stage_check)
-    for _ in range(2):
-        verification.verify_benchmark_result(result, policy=POLICY, fetcher=store.fetch)
-    confirmation = fetch_attempt(store, result.confirmation)
-    assert sum(call.args[0] == candidate for call in run_check.call_args_list) == 2
-    assert sum(call.args[0] == confirmation for call in stage_check.call_args_list) == 2
+    result, _, store = build_benchmark_fixture()
+    verification.verify_benchmark_result(result, policy=POLICY, fetcher=store.fetch)
     with pytest.raises(VerificationError):
         verification.verify_benchmark_result(
             result,

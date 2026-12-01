@@ -1,0 +1,143 @@
+{
+  "baseline_commit": "10f8813305e40fe0adda6c89e9f220e4b9b3c3be",
+  "branch": "refactor/lean-public-api",
+  "candidate_patch_sha256": "b8570364630bf87ca86783bac7562d6fa242aca73ed0fc872113ec2c2eff6928",
+  "categories": {
+    "api_protocol_documentation_tests": 1982,
+    "execution_authoring_runtime_generated_projects": 2157,
+    "http_release_metadata_collection_maps": 163,
+    "storage_provenance_benchmark_fixtures": 1537
+  },
+  "date": "2026-12-01",
+  "execution": {
+    "concurrent_processes": 4,
+    "host": "Columbia VM",
+    "job_id": "e729dc0bf55bd8e899bd41570abd1505",
+    "launch_order": [
+      5,
+      6,
+      2,
+      4,
+      7,
+      3,
+      8,
+      1
+    ],
+    "logical_cpus": 4,
+    "native_shards": 8,
+    "ram_gib": 15.6,
+    "shard_wall_seconds": 503.216
+  },
+  "lines": {
+    "method": "Physical Python lines including blanks, comments, additions and moved helpers; tests and production counted separately.",
+    "previous_test_cleanup": 136,
+    "production_after": 38161,
+    "production_before": 38161,
+    "test_after": 38759,
+    "test_before": 44598,
+    "test_net_reduction": 5839,
+    "test_reduction_across_both_passes": 5975
+  },
+  "notes": [
+    "Six obsolete test modules removed; real library features and production bytes are unchanged.",
+    "Removed node IDs include renamed and consolidated cases, not only deleted behavior.",
+    "Current contract observer declarations were reconciled; historical generated receipts were preserved.",
+    "Final documentation-only edits are checked separately; this digest binds the exact source and tests exercised above."
+  ],
+  "production_unchanged": true,
+  "reconciliation_sha256": "ccf716ed6215ba4fe38abceb35c3d35e248a13c6ec3958f204b8d828591f35f8",
+  "schema_version": 1,
+  "shards": [
+    {
+      "junit_sha256": "2b5436d56014eef8b87a6e0b36e63dc8e5ad2c2226a0730cb84ed6c38593745e",
+      "manifest_sha256": "618e22d675dfab94d3e45376699925a931c5623c65f11226753c45e0ed710979",
+      "returncode": 0,
+      "seconds": 130.436,
+      "shard": 1
+    },
+    {
+      "junit_sha256": "e4a9a397691cbca708b55cb9d4ca87112ea3d1d4e882489ffd9842dabb2e7a34",
+      "manifest_sha256": "0826533c84b4de965f82b7fc408995f987aab54db5ad8fa5b0f7ce400ecb2407",
+      "returncode": 0,
+      "seconds": 218.625,
+      "shard": 2
+    },
+    {
+      "junit_sha256": "28e154b037b73edc5bb4bf01ebecf2a3973072b5d8444b3b9176ec5ce32c6007",
+      "manifest_sha256": "1d4455f6744ff64d7931d787dca563da9e4573bcd24b49dbeb6b1cc9f9885a49",
+      "returncode": 0,
+      "seconds": 174.264,
+      "shard": 3
+    },
+    {
+      "junit_sha256": "9355d8bfb74093cc828feb030a817aa1cb61f9a02b02d1b823cbdb1a5abbe230",
+      "manifest_sha256": "49fa2ca5a7c6e6aa2247bfc41c8050676ad9bcbfb3d79d8751efea06523fd474",
+      "returncode": 0,
+      "seconds": 235.979,
+      "shard": 4
+    },
+    {
+      "junit_sha256": "637e0354d99cde029b996a17e336b8da09fa4e54018f8514c4afeaae0b9f01ae",
+      "manifest_sha256": "059788367252fdad38fcd2b9a77de5e1c9f9a29c3aedae4a0dde5c8d1ce58aac",
+      "returncode": 0,
+      "seconds": 246.541,
+      "shard": 5
+    },
+    {
+      "junit_sha256": "5bc6db08e74fbdcce72e652ab6194d7cb16c946ab6903420ba0faaebd1cb5ead",
+      "manifest_sha256": "0c06a7ca5acdc1af2624969b271d62f2b78ab2f1198bc68fcb5906ff87d75520",
+      "returncode": 0,
+      "seconds": 372.65,
+      "shard": 6
+    },
+    {
+      "junit_sha256": "8f9ce00945fdb60071ee877fe68c2b796cdca500385c48c35b7e1344fc38716c",
+      "manifest_sha256": "253912757624cfe188e65ac882365a74845b9ef2694dcd52699fa075043e34fc",
+      "returncode": 0,
+      "seconds": 243.786,
+      "shard": 7
+    },
+    {
+      "junit_sha256": "4d7b56cf8c549bb9e7f3e4bdbeeefb316d889335997e894438d149fdc7f4968b",
+      "manifest_sha256": "c18f58458f17d04db6849d9f530656124e734b488d66601d4885a5feee3bebde",
+      "returncode": 0,
+      "seconds": 161.075,
+      "shard": 8
+    }
+  ],
+  "source_and_tests_diff_sha256": "a9656f9173ce440884c776a167349c8e71fe539b8e8bbc1095512816b2ff4041",
+  "validation": {
+    "added_node_ids": 49,
+    "baseline_cases": 1342,
+    "coverage_audit": "Exact disjoint coverage of all 1,013 freshly selected cases",
+    "current_cases": 1201,
+    "current_outcomes": {
+      "passed": 1197,
+      "skipped": 4
+    },
+    "final_documentation": {
+      "junit_sha256": "c68b708a03467240d5002ac1c2d58ff8e40cb32fe279239e2709751f365561f3",
+      "passed": 20
+    },
+    "fresh": {
+      "passed": 1009,
+      "skipped": 4
+    },
+    "method": "Fresh audited shards for all fast, changed and fixture-affected tests; unchanged test bodies, common helpers and values checked against the committed baseline before reusing actual successful receipts.",
+    "not_run": [
+      "release packaging gate",
+      "live CUDA gate"
+    ],
+    "removed_node_ids": 190,
+    "selection": "unit or contract or (integration and not live_cuda)",
+    "static_checks": [
+      "Ruff passed",
+      "Formatting passed",
+      "Pyrefly: 0 errors"
+    ],
+    "unchanged_reused": {
+      "passed": 188
+    }
+  },
+  "validation_directory": "/home/pvd2112_columbia_edu/columbia-worktrees/viper-prune-validation-20261201-7792659/test-prune-results"
+}

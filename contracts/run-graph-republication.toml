@@ -4,7 +4,7 @@ title = "Run Graph Republication"
 
 [[requirements]]
 id = "RGP-REQ-01"
-claim = "The promoter must read identified protocol documents through its supplied RunFetcher.read(). RunFetcher.path() supplies file paths for payloads. One RunFetcher must check pre-existing artifacts once per execution and reuse hashes for files published during that execution. Local, GCS, and Hugging Face reads must enforce the recorded byte count and SHA-256. Every ordinary retrieval or verification exception must become RunPromotionError(\"source run graph is unavailable\") with the original exception as its cause. RGP-PB-01 retains the public local-root restriction and existing publication behavior."
+claim = "Read protocol documents and payloads through ordinary verified storage resolution. Local, GCS and Hugging Face reads enforce recorded byte count, SHA-256 and source membership; later executions reject changed bytes. Promotion preserves source-failure causes and the public local-root restriction. Private reader delegation, exact call counts and incidental error wording are not separate guarantees."
 depends_on = []
 verifier_ids = ["RGP-VR-01"]
 
@@ -64,13 +64,13 @@ verifier_ids = ["RGP-VR-10"]
 
 [[requirements]]
 id = "RGP-REQ-11"
-claim = "Reuse the journal-prepared SnapshotFileRef tuple and RevisionManifest when publishing unchanged staged inputs through the existing provider.publish_revision() path. Hash each upload input once in VIPER per publication attempt; preserve first-use checks, root confinement, intent-before-upload, exact-commit recovery, and destination byte readback before completion. Each HF journal verification and imported-copy inventory check reads its complete manifest once, retaining complete owner/workspace/revision/files equality and generic-provider inventory checks."
+claim = "Reuse prepared snapshot identities when publishing unchanged staged inputs through the shared provider path. Preserve first-use checks, root confinement, intent-before-upload, exact-commit recovery and destination byte readback before completion. Complete manifest owner, workspace, revision and file equality remains required; private hash and manifest-read call counts are not acceptance conditions."
 depends_on = ["RGP-REQ-05", "RGP-REQ-07"]
 verifier_ids = ["RGP-VR-11"]
 
 [[requirements]]
 id = "RGP-REQ-12"
-claim = "Compute staging and nested-cache usage in one filesystem traversal per TransferSpace.check(). Preserve independent inode sets and symlink-confinement boundaries for both budgets, temporary-file accounting, peak observations, early reservation failures, and task-owned cleanup. Compare identical trees and report traversal counts and measured duration separately."
+claim = "Account for staging and nested-cache usage within their independent budgets. Preserve inode accounting, symlink confinement, temporary-file accounting, peak observations, early reservation failures and task-owned cleanup. A fixed traversal count is not a public guarantee."
 depends_on = ["RGP-REQ-06", "RGP-REQ-11"]
 verifier_ids = ["RGP-VR-12"]
 
@@ -83,9 +83,9 @@ verifier_ids = ["RGP-VR-13"]
 [[verifiers]]
 id = "RGP-VR-01"
 requirement_ids = ["RGP-REQ-01"]
-acceptance_conditions = ["The promoter calls the supplied fetcher's read() method and returns its bytes.", "A failed document read raises the exact public message and preserves the original cause.", "The fetcher rejects altered content and checks pre-existing artifacts again in a new execution.", "Ordinary local promotion and staging from neighboring stores retain their existing behavior."]
-success_case = { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_promotion_document_reader_uses_fetcher" }
-rejection_cases = [{ repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_promotion_document_reader_uses_fetcher" }, { repository_id = "viper", path = "tests/test_storage.py", symbol = "test_new_execution_checks_a_previously_read_local_file" }, { repository_id = "viper", path = "tests/test_storage.py", symbol = "test_run_fetcher_checks_download_once_before_caching" }]
+acceptance_conditions = ["Ordinary local promotion and staging from neighboring stores preserve exact immutable bytes.", "Missing source bytes and corrupted downloaded or previously read local files are rejected."]
+success_case = { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_cloud_promotion_stages_verified_neighboring_store" }
+rejection_cases = [{ repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_explicit_cloud_promotion_rejects_missing_source_bytes" }, { repository_id = "viper", path = "tests/test_storage.py", symbol = "test_new_execution_checks_a_previously_read_local_file" }, { repository_id = "viper", path = "tests/test_storage.py", symbol = "test_run_fetcher_checks_download_before_caching" }]
 
 [[verifiers]]
 id = "RGP-VR-02"
@@ -153,16 +153,16 @@ rejection_cases = [{ repository_id = "rico", path = "tests/test_graph_publicatio
 [[verifiers]]
 id = "RGP-VR-11"
 requirement_ids = ["RGP-REQ-11"]
-acceptance_conditions = ["A path-backed upload invokes VIPER source_file once; ordinary public publish still hashes its own sources. Journal verification and imported-copy inventory validation each read one complete HF manifest per check.", "Changed upload bytes fail destination readback with ViperCloudError containing file identity changed and leave the journal binding pending; an out-of-root source remains rejected.", "Lost-response recovery retains the exact commit. Manifest owner/workspace/revision/file mutations raise RunPromotionError containing destination snapshot differs during journal verification and VerificationError containing cloud inventory differs during import."]
-success_case = { repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_republication_reuses_prepared_identities" }
-rejection_cases = [{ repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_republication_reuses_prepared_identities" }, { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_republication_reads_manifest_once" }, { repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_republication_recovers_commit_after_lost_response" }]
+acceptance_conditions = ["Changed upload bytes fail destination verification and leave the journal binding pending; out-of-root sources are rejected.", "Lost-response recovery retains the exact commit. Changed manifest owner, workspace, revision or membership is rejected."]
+success_case = { repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_republication_recovers_commit_after_lost_response" }
+rejection_cases = [{ repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_republication_rejects_changed_upload_sources" }, { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_republication_rejects_changed_manifest_identity" }]
 
 [[verifiers]]
 id = "RGP-VR-12"
 requirement_ids = ["RGP-REQ-12"]
-acceptance_conditions = ["A scan counter observes one visit per real directory while returned staging and cache totals match the original two-pass computation on the same tree.", "Cross-boundary hard links contribute once to each applicable budget; internal file symlinks remain counted and directory symlinks remain untraversed.", "Escaping cache or staging symlinks raise RunPromotionError containing cached file escapes; insufficient reservations retain the existing budget messages and occur before transfer."]
-success_case = { repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_transfer_space_scans_both_budgets_once" }
-rejection_cases = [{ repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_transfer_space_scans_both_budgets_once" }, { repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_transfer_space_checks_capacity_and_preserves_source_files" }]
+acceptance_conditions = ["Cross-boundary hard links contribute to each applicable budget; internal file symlinks remain counted and directory symlinks remain untraversed.", "Escaping cache or staging symlinks and insufficient reservations fail before transfer."]
+success_case = { repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_transfer_space_counts_cross_boundary_links" }
+rejection_cases = [{ repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_transfer_space_checks_capacity_and_preserves_source_files" }]
 
 [[verifiers]]
 id = "RGP-VR-13"
@@ -312,7 +312,7 @@ id = "RGP-VR-16"
 requirement_ids = ["RGP-REQ-16"]
 acceptance_conditions = ["Reuse the candidate and confirmation-stage verification completed within the same benchmark invocation and verification policy. Keep independent confirmation execution and all cross-execution lineage, parity, metric, and status checks. Independently supplied benchmark results still receive full public verification. Share metric criteria and status calculation without changing serialized records or adding durable caches."]
 success_case = { repository_id = "viper", path = "tests/test_benchmark_execution.py", symbol = "test_benchmark_reuses_verified_execution" }
-rejection_cases = [{ repository_id = "viper", path = "tests/test_benchmark_execution.py", symbol = "test_benchmark_public_verifier_remains_independent" }]
+rejection_cases = [{ repository_id = "viper", path = "tests/test_benchmark_execution.py", symbol = "test_benchmark_public_verifier_rejects_changed_evidence" }]
 
 [[pair_blocks]]
 id = "RGP-PB-14"

@@ -430,33 +430,6 @@ def test_ordinary_cloud_read_records_only_its_verified_file(
     assert cloud.downloads == 1
 
 
-def test_raw_publication_registers_canonical_inventory_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Retain exact references and register the canonical local capture only once."""
-    original = StorageRegistry.register_snapshot
-    registered = []
-
-    def record(registry, sources):
-        """Observe every registration without altering durable custody."""
-        registered.append(sources.inventory)
-        return original(registry, sources)
-
-    monkeypatch.setattr(StorageRegistry, "register_snapshot", record)
-    references = ArtifactStore(tmp_path).write(
-        {"z": b"z", "a": b"a"}, destination=LocalStorageDestination()
-    )
-    assert len(registered) == 1
-    inventory = registered[0]
-    assert tuple(references) == ("a", "z")
-    assert tuple(references.values()) == tuple(
-        resolve_snapshot_file_ref(inventory.source, member)
-        for member in inventory.source_files
-    )
-    saved = ArtifactStore(tmp_path).registry.snapshot(inventory.source)
-    assert saved is not None and saved.inventory == inventory
-
-
 def test_only_raw_publications_get_standalone_retention_entries(tmp_path: Path) -> None:
     """Raw files receive overrides without creating extra votes for stage members."""
     reference = ArtifactStore(tmp_path).write(

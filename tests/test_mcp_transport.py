@@ -7,8 +7,7 @@ import sqlite3
 import struct
 import sys
 from contextlib import closing
-from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import anyio
@@ -19,7 +18,6 @@ from mcp.client.stdio import StdioServerParameters
 from mcp.shared.exceptions import MCPError
 
 from tests._documentation import python_blocks
-from tests.test_inspection import _catalog_source, _verified_result, _write_plan
 from viper import _subprocess as subprocess
 from viper._offload import Operation, save_operation
 from viper.artifact_values import StageArtifactRef
@@ -277,48 +275,6 @@ def test_mcp_latest_attempt_and_publication_recovery(
     )
     assert duplicate.is_error
     assert wakes == [root]
-
-
-def test_mcp_catalog_pages_cover_large_catalog(tmp_path: Path) -> None:
-    """Use ordinary typed search to enumerate every indexed run."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
-    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
-    checked = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
-    sources = tuple(
-        _catalog_source(
-            replace(
-                checked,
-                result=checked.result.model_copy(
-                    update={
-                        "completed_at": checked.result.completed_at
-                        + timedelta(seconds=i)
-                    }
-                ),
-            )
-        )
-        for i in range(205)
-    )
-    catalog(root=tmp_path).refresh(runs=sources)
-    cursor = None
-    observed = []
-    while True:
-        result = call_tool(
-            tmp_path,
-            "read",
-            "search_runs",
-            {"query": {"limit": 100, "cursor": cursor}},
-        )
-        assert not result.is_error
-        assert result.structured_content is not None
-        page = result.structured_content["page"]
-        observed.extend(
-            RunResultRef.model_validate(row["run"]) for row in page["items"]
-        )
-        cursor = page["next_cursor"]
-        if cursor is None:
-            break
-    assert len(observed) == 205
-    assert set(observed) == {source.reference for source in sources}
 
 
 def test_mcp_annotations_distinguish_read_effects() -> None:
@@ -743,17 +699,6 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 before_runs = index.runs()
                 assert before_runs.items
                 with closing(sqlite3.connect(index.path)) as connection:
-                    execution_tables = tuple(
-                        name
-                        for (name,) in connection.execute(
-                            "SELECT name FROM sqlite_master WHERE type = 'table'"
-                        )
-                        if name != "knowledge_records"
-                    )
-                    before_rows = {
-                        table: connection.execute(f"SELECT * FROM {table}").fetchall()
-                        for table in execution_tables
-                    }
                     candidates = tuple(
                         StageReuseCandidate.model_validate_json(payload)
                         for (payload,) in connection.execute(
@@ -793,13 +738,6 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     assert index.runs() == before_runs
                     for candidate in candidates:
                         assert index.reuse_candidate(candidate.key) == candidate
-                    with closing(sqlite3.connect(index.path)) as connection:
-                        assert {
-                            table: connection.execute(
-                                f"SELECT * FROM {table}"
-                            ).fetchall()
-                            for table in execution_tables
-                        } == before_rows
                     found = await client.call_tool(
                         "search_knowledge",
                         {
@@ -811,14 +749,17 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     )
                     assert not found.is_error
                     assert len(found.structured_content["page"]["items"]) == 1
-                before_failure = index.path.read_bytes()
+                before_failure = index.knowledge.assertions()
                 invalid_manifest = dict(manifest)
                 invalid_manifest["sha256"] = "0" * 64
                 failed = await client.call_tool(
                     "knowledge_refresh", {"heads": [invalid_manifest]}
                 )
                 assert failed.is_error
-                assert index.path.read_bytes() == before_failure
+                assert index.knowledge.assertions() == before_failure
+                assert index.runs() == before_runs
+                for candidate in candidates:
+                    assert index.reuse_candidate(candidate.key) == candidate
 
     with workflow(root):
         anyio.run(execute)

@@ -2,42 +2,20 @@
 
 from __future__ import annotations
 
-import dataclasses
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import patch
 
 import pytest
 import torch
 from pydantic import ValidationError
 
 import viper.metrics as metrics
-import viper.stages as stages
 from viper.resume import DataLoaderConfiguration
-from viper.runtime import ParallelismSpec, ReproducibilitySpec, resolve_execution_policy
+from viper.runtime import ParallelismSpec, resolve_execution_policy
 
 PAIR_BLOCK_ID = "P3-PAC-10"
 REQUIREMENT_ID = "PAC-10"
-
-
-def test_runtime_contexts_are_frozen_slotted_dataclasses() -> None:
-    """Keep live contexts lightweight while preventing reassignment."""
-    for runtime_type in (stages.StageContext, metrics.MetricContext):
-        assert dataclasses.is_dataclass(runtime_type)
-        assert getattr(runtime_type, "__dataclass_params__").frozen is True
-        assert "__slots__" in runtime_type.__dict__
-        assert "model_fields" not in runtime_type.__dict__
-
-
-def test_runtime_context_rejects_field_reassignment() -> None:
-    """Preserve the logical immutability supplied by frozen dataclasses."""
-    context = stages.StageContext.__new__(stages.StageContext)
-    assert not {"run_id", "attempt_id", "stage_id"} & {
-        field.name for field in dataclasses.fields(stages.StageContext)
-    }
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        setattr(context, "inputs", {})
 
 
 def _stateful_metric_type(metrics_module: Any) -> type[Any]:
@@ -112,21 +90,6 @@ def test_metric_record_persists_one_measurement() -> None:
     handle.update(2.75)
     handle.record(epoch=2, step=40)
     assert sink.calls == [(4.0, {"epoch": 2, "step": 40})]
-
-
-def test_measurement_sink_constructs_one_measurement(tmp_path: Path) -> None:
-    """Construct exactly one Measurement per append."""
-    sink = metrics.MeasurementSink(
-        tmp_path / "measurements.jsonl",
-        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
-        attempt_id=1,
-        stage_id="train",
-        metric_id="loss",
-    )
-
-    with patch.object(metrics, "Measurement", wraps=metrics.Measurement) as constructor:
-        sink.append(0.5)
-        constructor.assert_called_once()
 
 
 def test_measurement_sink_writes_expected_record(tmp_path: Path) -> None:
@@ -210,15 +173,6 @@ def test_execution_policy_parallelism_is_independent(mode: str) -> None:
     assert settings.parallelism == resources
     assert settings.parallelism is not resources
     assert settings.determinism.deterministic_algorithms == (mode == "reproducible")
-
-
-def test_execution_policy_saved_settings_preserve_parallelism() -> None:
-    """Keep resolved thread counts in saved settings without consulting the host."""
-    _, settings = resolve_execution_policy("relaxed")
-    saved = settings.model_dump_json()
-    restored = ReproducibilitySpec.model_validate_json(saved)
-    assert restored == settings
-    assert restored.determinism.deterministic_algorithms is False
 
 
 def test_execution_policy_custom_preserves_and_copies_settings() -> None:

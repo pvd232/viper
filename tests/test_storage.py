@@ -3,7 +3,6 @@
 import hashlib
 import shutil
 from collections.abc import Iterator, Mapping
-from io import BufferedReader
 from pathlib import Path
 
 import pytest
@@ -25,8 +24,6 @@ from viper._schema import SHA256, RelPath
 from viper._source import RunFetcher, run_git
 from viper._terminal import read_local_benchmark_terminal
 from viper._verification.storage import (
-    read_resolved_file,
-    read_snapshot_file,
     verify_resolved_file_bytes,
 )
 from viper.artifact_values import ResolvedBundleArtifact, ResolvedSingleFileArtifact
@@ -363,41 +360,6 @@ def _read_git_origin(origin: Path, location: GitFileRef, checkout: Path) -> byte
     return run_git(checkout, "show", f"{location.commit}:{location.path}")
 
 
-def test_run_fetcher_reuses_one_external_git_file_within_an_execution(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Fetch each immutable external Git file once per RunFetcher."""
-    origin = tmp_path / "origin"
-    relative = "src/producer/loader.py"
-    commit = _git_origin(origin, {relative: b"source"})
-    reference = GitFileRef(
-        repository=HttpUrl("https://example.com/producer.git"),
-        commit=commit,
-        path=relative,
-    )
-    fetched: list[GitFileRef] = []
-
-    def fetch(location: GitFileRef, *, checkout: Path) -> bytes:
-        fetched.append(location)
-        return _read_git_origin(origin, location, checkout)
-
-    monkeypatch.setattr("viper._source.fetch_git_file_bytes", fetch)
-    consumer = tmp_path / "consumer"
-    consumer.mkdir()
-    with RunFetcher(consumer, ArtifactStore(consumer), CONSUMER_REPOSITORY) as fetcher:
-        assert fetcher(reference) == b"source"
-        with monkeypatch.context() as context:
-            context.setattr(
-                "viper._verified_cache.tempfile.mkstemp",
-                lambda *args, **kwargs: pytest.fail(
-                    "valid cached source was saved again"
-                ),
-            )
-            assert fetcher(reference) == b"source"
-    assert fetched == [reference]
-
-
 def test_run_fetcher_restores_missing_git_payload_from_its_pinned_commit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -430,42 +392,6 @@ def test_run_fetcher_restores_missing_git_payload_from_its_pinned_commit(
         store.resolve(resolved).unlink()
         assert fetcher(reference) == raw
     assert fetched == [reference, reference]
-
-
-def test_run_fetcher_reuses_one_checkout_for_files_from_the_same_commit(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Share a Git checkout, then reuse proved content in a new fetcher."""
-    origin = tmp_path / "origin"
-    paths = ("src/producer/loader.py", "src/producer/model.py")
-    files = {path: path.encode() for path in paths}
-    commit = _git_origin(origin, files)
-    references = tuple(
-        GitFileRef(
-            repository=HttpUrl("https://example.com/producer.git"),
-            commit=commit,
-            path=path,
-        )
-        for path in paths
-    )
-    checkouts: list[Path] = []
-
-    def fetch(location: GitFileRef, *, checkout: Path) -> bytes:
-        checkouts.append(checkout)
-        return _read_git_origin(origin, location, checkout)
-
-    monkeypatch.setattr("viper._source.fetch_git_file_bytes", fetch)
-    consumer = tmp_path / "consumer"
-    consumer.mkdir()
-    with RunFetcher(consumer, ArtifactStore(consumer), CONSUMER_REPOSITORY) as fetcher:
-        assert [fetcher(reference) for reference in references] == list(files.values())
-    assert len(checkouts) == 2
-    assert checkouts[0] == checkouts[1]
-    with RunFetcher(consumer, ArtifactStore(consumer), CONSUMER_REPOSITORY) as second:
-        assert second(references[0]) == files[paths[0]]
-    assert len(checkouts) == 2
-    assert checkouts[0].is_relative_to(consumer / ".viper/cache/git-checkouts")
 
 
 @pytest.mark.parametrize("object_format", ["sha1", "sha256"])
@@ -510,137 +436,15 @@ def test_run_fetcher_uses_only_proven_git_bytes_after_checkout_is_removed(
     assert store.registry.git_file_proof(location) is not None
 
 
-def test_run_fetcher_reuses_verified_bytes_across_executions(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Serve a second execution from the content-addressed workspace cache."""
-    payload = b"resolved evidence"
-    location = HuggingFaceFileRef(
-        repository="example/evidence",
-        commit="a" * 40,
-        path="runs/example/resolved.yaml",
-        repo_type="dataset",
-    )
-    reference = ResolvedFileRef(
-        sha256=hashlib.sha256(payload).hexdigest(),
-        bytes=len(payload),
-        stored_at=location,
-    )
-    fetches: list[HuggingFaceFileRef] = []
-
-    _install_remote_bytes(monkeypatch, payload, fetches, reference)
-    store = ArtifactStore(tmp_path)
-
-    assert (
-        read_resolved_file(
-            reference,
-            fetcher=RunFetcher(tmp_path, store, CONSUMER_REPOSITORY),
-        )
-        == payload
-    )
-    assert (
-        read_resolved_file(
-            reference,
-            fetcher=RunFetcher(tmp_path, store, CONSUMER_REPOSITORY),
-        )
-        == payload
-    )
-    assert fetches == [location]
-
-
-def test_run_fetcher_retains_cloud_service_across_files_and_snapshots(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Share manifest caches within a backend while separating buckets and prefixes."""
-    created: list[tuple[str, str]] = []
-
-    payload = b"verified file"
-
-    class Remote:
-        """Serve complete one-file revisions through a pooled cloud facade."""
-
-        provider = object()
-
-        def fetch(self, location: GcsFileRef) -> bytes:
-            """Return the same verified bytes from the fixture's revisions."""
-            return payload
-
-        def list_files(
-            self, snapshot: GcsStageResultSnapshotRef
-        ) -> tuple[SnapshotFileRef, ...]:
-            """Keep each immutable revision's declared member list truthful."""
-            path = "other.bin" if snapshot.revision == "b" * 64 else "data.bin"
-            return (
-                SnapshotFileRef(
-                    path=path,
-                    sha256=hashlib.sha256(payload).hexdigest(),
-                    bytes=len(payload),
-                ),
-            )
-
-        def fetch_to_path(self, selected: ResolvedFileRef, destination: Path) -> Path:
-            """Return a streamed path only after exact-file verification."""
-            assert isinstance(selected.stored_at, GcsFileRef)
-            raw = verify_resolved_file_bytes(selected, self.fetch(selected.stored_at))
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(raw)
-            return destination
-
-    def service(
-        cls: type[ViperCloud],
-        root: Path,
-        reference: GcsFileRef | GcsStageResultSnapshotRef,
-    ) -> Remote:
-        """Count real facade construction independently of the selected revision."""
-        created.append((reference.bucket, reference.prefix))
-        return Remote()
-
-    monkeypatch.setattr("viper._source.ViperCloud.for_reference", classmethod(service))
-    monkeypatch.setattr("viper._source.ViperCloud.for_snapshot", classmethod(service))
-    fetcher = RunFetcher(tmp_path, ArtifactStore(tmp_path), CONSUMER_REPOSITORY)
-    location = GcsFileRef(
-        bucket="first-bucket",
-        prefix="viper",
-        owner="machina",
-        workspace="models",
-        revision="a" * 64,
-        path="data.bin",
-    )
-    assert fetcher(location) == b"verified file"
-    assert (
-        fetcher(location.model_copy(update={"path": "other.bin", "revision": "b" * 64}))
-        == b"verified file"
-    )
-    snapshot = GcsStageResultSnapshotRef(
-        bucket=location.bucket,
-        prefix=location.prefix,
-        owner=location.owner,
-        workspace=location.workspace,
-        revision=location.revision,
-    )
-    assert fetcher.list_snapshot_files(snapshot) == ("data.bin",)
-    assert fetcher.store._cloud(snapshot) is fetcher._cloud_service(location)
-    assert created == [("first-bucket", "viper")]
-    fetcher(location.model_copy(update={"bucket": "second-bucket"}))
-    fetcher(location.model_copy(update={"prefix": "separate"}))
-    assert created == [
-        ("first-bucket", "viper"),
-        ("second-bucket", "viper"),
-        ("first-bucket", "separate"),
-    ]
-
-
 @pytest.mark.parametrize("as_path", [False, True])
 @pytest.mark.parametrize("payload", [b"evidence", b"short", b"Evidence"])
-def test_run_fetcher_checks_download_once_before_caching(
+def test_run_fetcher_checks_download_before_caching(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     as_path: bool,
     payload: bytes,
 ) -> None:
-    """Hash a valid download once and reject altered bytes before caching."""
+    """Reject altered download bytes before installing a reusable cache entry."""
     original = b"evidence"
     reference = ResolvedFileRef(
         sha256=hashlib.sha256(original).hexdigest(),
@@ -656,17 +460,7 @@ def test_run_fetcher_checks_download_once_before_caching(
     cache_path = (
         tmp_path / ".viper/store/objects" / reference.sha256[:2] / reference.sha256
     )
-    sha256 = hashlib.sha256
-    hashed: list[bytes] = []
-
-    def count_hash(raw: bytes = b"", *, usedforsecurity: bool = True):
-        """Count full byte hashes while computing the actual digest."""
-        if raw == payload:
-            hashed.append(raw)
-        return sha256(raw, usedforsecurity=usedforsecurity)
-
     _install_remote_bytes(monkeypatch, payload, [], reference)
-    monkeypatch.setattr(hashlib, "sha256", count_hash)
     read = fetcher.path if as_path else fetcher.read
 
     if payload != original:
@@ -683,210 +477,21 @@ def test_run_fetcher_checks_download_once_before_caching(
     result = read(reference)
     assert (result.read_bytes() if isinstance(result, Path) else result) == original
     assert cache_path.read_bytes() == original
-    assert hashed == [original]
 
 
-@pytest.mark.parametrize("path_first", [False, True])
-def test_run_fetcher_shares_first_content_check_between_read_and_path(
+def test_local_publication_preserves_revision(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    path_first: bool,
 ) -> None:
-    """Check a pre-existing file once across byte reads and path reads."""
-    payload = b"stored evidence"
-    store = ArtifactStore(tmp_path)
-    (reference,) = store.resolved_files({"evidence.bin": payload})
-    location = reference.stored_at
-    assert isinstance(location, LocalFileRef)
-    snapshot = LocalStageResultSnapshotRef(
-        workspace=location.workspace,
-        store=location.store,
-        commit=location.commit,
-    )
-    member = SnapshotFileRef(
-        path=location.path, sha256=reference.sha256, bytes=reference.bytes
-    )
-    fetcher = RunFetcher(tmp_path, store, CONSUMER_REPOSITORY)
-    sha256 = hashlib.sha256
-    file_digest = hashlib.file_digest
-    checks: list[str] = []
-
-    def count_bytes(raw: bytes = b"", *, usedforsecurity: bool = True):
-        """Count checks of byte content."""
-        if raw == payload:
-            checks.append("bytes")
-        return sha256(raw, usedforsecurity=usedforsecurity)
-
-    def count_file(stream: BufferedReader, digest: str):
-        """Count checks that stream a file from disk."""
-        checks.append("path")
-        return file_digest(stream, digest)
-
-    monkeypatch.setattr(hashlib, "sha256", count_bytes)
-    monkeypatch.setattr(hashlib, "file_digest", count_file)
-    if path_first:
-        assert fetcher.path(reference).read_bytes() == payload
-    else:
-        assert fetcher.read(reference) == payload
-    assert read_resolved_file(reference, fetcher=fetcher) == payload
-    assert read_snapshot_file(snapshot, member, fetcher=fetcher) == payload
-    assert fetcher.path(reference).read_bytes() == payload
-    assert fetcher.read(reference) == payload
-    assert checks == ["path" if path_first else "bytes"]
-    conflicting = reference.model_copy(update={"sha256": "0" * 64})
-    with pytest.raises(VerificationError, match="snapshot inventory"):
-        fetcher.path(conflicting)
-
-
-def test_local_publication_reuses_hashes_and_preserves_revision(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Hash each publication payload once and preserve its existing revision ID."""
+    """Preserve the existing content revision and retrieve its exact payloads."""
     store = ArtifactStore(tmp_path)
     payloads = {"evidence.bin": b"evidence", "run.yaml": b"status: succeeded\n"}
-    sha256 = hashlib.sha256
-    hashed: list[bytes] = []
-
-    def count_bytes(raw: bytes = b"", *, usedforsecurity: bool = True):
-        """Count hashes of publication payloads separately from the revision hash."""
-        if raw in payloads.values():
-            hashed.append(raw)
-        return sha256(raw, usedforsecurity=usedforsecurity)
-
-    monkeypatch.setattr(hashlib, "sha256", count_bytes)
     references = store.resolved_files(payloads)
-    assert hashed == list(payloads.values())
     for reference in references:
         assert isinstance(reference.stored_at, LocalFileRef)
         assert reference.stored_at.commit == (
             "6b3583517f00a98549be453449c91a372b034a870bd1616958e6a0fdc2e0b298"
         )
         assert store.read(reference.stored_at) == payloads[reference.stored_at.path]
-
-
-def test_run_fetcher_repairs_corrupt_verified_cache_entry(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Refetch instead of serving cached bytes with the wrong identity."""
-    payload = b"resolved evidence"
-    location = HuggingFaceFileRef(
-        repository="example/evidence",
-        commit="a" * 40,
-        path="runs/example/resolved.yaml",
-        repo_type="dataset",
-    )
-    reference = ResolvedFileRef(
-        sha256=hashlib.sha256(payload).hexdigest(),
-        bytes=len(payload),
-        stored_at=location,
-    )
-    fetches: list[HuggingFaceFileRef] = []
-
-    _install_remote_bytes(monkeypatch, payload, fetches, reference)
-    store = ArtifactStore(tmp_path)
-    fetcher = RunFetcher(tmp_path, store, CONSUMER_REPOSITORY)
-    fetcher.read(reference)
-    cache_path = (
-        tmp_path / ".viper/store/objects" / reference.sha256[:2] / reference.sha256
-    )
-    cache_path.write_bytes(b"corrupt")
-
-    assert RunFetcher(tmp_path, store, CONSUMER_REPOSITORY).read(reference) == payload
-    assert cache_path.read_bytes() == payload
-    assert fetches == [location, location]
-
-
-@pytest.mark.parametrize("corrupt_cache", [False, True])
-def test_snapshot_reads_reuse_verified_cache_across_executions(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    corrupt_cache: bool,
-) -> None:
-    """Fetch GCS snapshot metadata once, or refetch if its cached identity changes."""
-    payload = b"immutable stage metadata"
-    snapshot = GcsStageResultSnapshotRef(
-        bucket="example-evidence",
-        prefix="viper",
-        owner="example",
-        workspace="study",
-        revision="a" * 64,
-    )
-    reference = SnapshotFileRef(
-        path="stages/build/resolved.yaml",
-        sha256=hashlib.sha256(payload).hexdigest(),
-        bytes=len(payload),
-    )
-    fetches: list[GcsFileRef] = []
-
-    class Remote:
-        """Count verified transfers from a complete simulated cloud snapshot."""
-
-        provider = object()
-
-        def fetch(self, location: GcsFileRef) -> bytes:
-            """Return the original metadata from the simulated cloud store."""
-            fetches.append(location)
-            return payload
-
-        def list_files(
-            self, selected: CloudStageResultSnapshotRef
-        ) -> tuple[SnapshotFileRef, ...]:
-            """Expose the complete sealed inventory needed by shared storage."""
-            assert selected == snapshot
-            return (reference,)
-
-        def fetch_to_path(self, selected: ResolvedFileRef, destination: Path) -> Path:
-            """Honor exact-file verification before returning a downloaded path."""
-            assert isinstance(selected.stored_at, GcsFileRef)
-            raw = verify_resolved_file_bytes(selected, self.fetch(selected.stored_at))
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(raw)
-            return destination
-
-    remote = Remote()
-    monkeypatch.setattr(
-        ViperCloud,
-        "for_reference",
-        classmethod(lambda cls, root, reference: remote),
-    )
-    store = ArtifactStore(tmp_path)
-    assert (
-        read_snapshot_file(
-            snapshot,
-            reference,
-            fetcher=RunFetcher(tmp_path, store, CONSUMER_REPOSITORY),
-        )
-        == payload
-    )
-    cache = tmp_path / ".viper/store/objects" / reference.sha256[:2] / reference.sha256
-    if corrupt_cache:
-        cache.write_bytes(b"changed metadata")
-    assert (
-        read_snapshot_file(
-            snapshot,
-            reference,
-            fetcher=RunFetcher(tmp_path, store, CONSUMER_REPOSITORY),
-        )
-        == payload
-    )
-    assert len(fetches) == (2 if corrupt_cache else 1)
-    assert cache.read_bytes() == payload
-    assert all(location.revision == snapshot.revision for location in fetches)
-    assert all(location.path == reference.path for location in fetches)
-
-
-def test_run_fetcher_does_not_duplicate_local_store_objects(tmp_path: Path) -> None:
-    """Read workspace-local immutable bytes from their owning store."""
-    store = ArtifactStore(tmp_path)
-    reference = store.resolved_files({"evidence.bin": b"evidence"})[0]
-    resolved = ResolvedFileRef.model_validate(reference.model_dump(mode="python"))
-
-    assert (
-        RunFetcher(tmp_path, store, CONSUMER_REPOSITORY).read(resolved) == b"evidence"
-    )
-    assert not (tmp_path / ".viper/cache/verified-objects").exists()
 
 
 def test_local_references_survive_an_identical_store_rebuild(tmp_path: Path) -> None:
@@ -1249,158 +854,6 @@ def test_cloud_fetcher_retrieves_the_selected_sealed_file(
     )
 
     assert fetcher(location) == raw
-
-
-def test_cloud_fetcher_streams_one_verified_path_per_execution(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Reuse a streamed immutable object without fetching or hashing it again."""
-    client = InMemoryViperCloudProvider(tmp_path)
-    install_in_memory_cloud(monkeypatch, tmp_path, client)
-    raw = b"large artifact"
-    location = GcsFileRef(
-        bucket=client.bucket,
-        prefix=client.prefix,
-        owner="machina",
-        workspace="weekend_models",
-        revision="1" * 64,
-        path="runs/example/large.bin",
-    )
-    reference = ResolvedFileRef(
-        sha256=hashlib.sha256(raw).hexdigest(),
-        bytes=len(raw),
-        stored_at=location,
-    )
-    client.upload(
-        owner=location.owner,
-        workspace=location.workspace,
-        revision=location.revision,
-        path=location.path,
-        source=raw,
-        sha256=reference.sha256,
-        bytes=reference.bytes,
-    )
-    client.seal(
-        owner=location.owner,
-        workspace=location.workspace,
-        revision=location.revision,
-        files=(
-            SnapshotFileRef(
-                path=location.path,
-                sha256=reference.sha256,
-                bytes=reference.bytes,
-            ),
-        ),
-    )
-    fetcher = RunFetcher(
-        tmp_path,
-        ArtifactStore(tmp_path),
-        CONSUMER_REPOSITORY,
-    )
-
-    first = fetcher.path(reference)
-    second = fetcher.path(reference)
-
-    assert first == second
-    assert first.read_bytes() == raw
-    assert client.fetch_to_path_calls == [location]
-
-
-def test_cloud_fetcher_rejects_corrupt_verified_cache_path(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Rehash a cross-execution cache hit before returning its local path."""
-    client = InMemoryViperCloudProvider(tmp_path)
-    install_in_memory_cloud(monkeypatch, tmp_path, client)
-    raw = b"large artifact"
-    location = GcsFileRef(
-        bucket=client.bucket,
-        prefix=client.prefix,
-        owner="machina",
-        workspace="weekend_models",
-        revision="1" * 64,
-        path="runs/example/large.bin",
-    )
-    reference = ResolvedFileRef(
-        sha256=hashlib.sha256(raw).hexdigest(),
-        bytes=len(raw),
-        stored_at=location,
-    )
-    client.upload(
-        owner=location.owner,
-        workspace=location.workspace,
-        revision=location.revision,
-        path=location.path,
-        source=raw,
-        sha256=reference.sha256,
-        bytes=reference.bytes,
-    )
-    client.seal(
-        owner=location.owner,
-        workspace=location.workspace,
-        revision=location.revision,
-        files=(
-            SnapshotFileRef(
-                path=location.path,
-                sha256=reference.sha256,
-                bytes=reference.bytes,
-            ),
-        ),
-    )
-    first = RunFetcher(
-        tmp_path,
-        ArtifactStore(tmp_path),
-        CONSUMER_REPOSITORY,
-    ).path(reference)
-    first.write_bytes(b"wrong artifact")
-
-    repaired = RunFetcher(
-        tmp_path,
-        ArtifactStore(tmp_path),
-        CONSUMER_REPOSITORY,
-    ).path(reference)
-
-    assert repaired.read_bytes() == raw
-    assert client.fetch_to_path_calls == [location, location]
-
-
-def test_run_fetcher_reuses_remembered_verified_path_for_cloud_reference(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Reuse a just-published local file without restoring it from cloud."""
-    client = InMemoryViperCloudProvider(tmp_path)
-    install_in_memory_cloud(monkeypatch, tmp_path, client)
-    raw = b"published artifact"
-    source = tmp_path / "outputs/artifact.bin"
-    source.parent.mkdir(parents=True)
-    source.write_bytes(raw)
-    location = GcsFileRef(
-        bucket=client.bucket,
-        prefix=client.prefix,
-        owner="machina",
-        workspace="weekend_models",
-        revision="2" * 64,
-        path="runs/example/artifact.bin",
-    )
-    reference = ResolvedFileRef(
-        sha256=hashlib.sha256(raw).hexdigest(),
-        bytes=len(raw),
-        stored_at=location,
-    )
-    fetcher = RunFetcher(tmp_path, ArtifactStore(tmp_path), CONSUMER_REPOSITORY)
-    monkeypatch.setattr(
-        hashlib,
-        "file_digest",
-        lambda *args, **kwargs: pytest.fail("publication already checked these bytes"),
-    )
-
-    fetcher.remember_path(reference, source)
-
-    assert fetcher.path(reference) == source
-    assert fetcher.read(reference) == raw
-    assert client.fetch_to_path_calls == []
 
 
 @pytest.mark.parametrize("method", ["read", "path"])

@@ -10,10 +10,7 @@ from pydantic import Field
 import viper.preflight as preflight
 from tests.fixtures import (
     artifact_loader_ref,
-    builtin_http,
     config_type_ref,
-    http_policy,
-    http_request,
     stage_implementation_ref,
 )
 from tests.test_authoring import _compiled_plan
@@ -30,7 +27,6 @@ from viper.runs import (
 )
 from viper.serialization import serialize_document
 from viper.stages import (
-    DownloadApplication,
     TrainApplication,
 )
 
@@ -179,25 +175,6 @@ def test_preflight_reports_all_plan_failures(tmp_path: Path) -> None:
         "stage.implementation",
     }
     assert not report.ready
-
-
-def test_future_input_uses_canonical_producer_path(tmp_path: Path) -> None:
-    """Resolve one consumer input to the materialized producer artifact."""
-    producer = DownloadApplication(
-        inputs={"dataset": http_request(url="https://example.com/data")},
-        http=builtin_http(),
-        policy=http_policy(),
-        outputs={  # pyright: ignore[reportArgumentType]
-            "dataset": _output(
-                "experiments/example/runs/baseline/01JABCDEFGHJKMNPQRSTVWXYZ0/"
-                "artifacts/download/dataset/data.bin",
-                "data.bin",
-            )
-        },
-    )
-    path = tmp_path / producer.outputs["dataset"].path
-    path.parent.mkdir(parents=True)
-    path.write_bytes(b"dataset")
 
 
 @pytest.mark.parametrize("valid", (True, False))

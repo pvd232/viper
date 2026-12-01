@@ -8,6 +8,13 @@ Viper preserves exact artifact identity while reusing verified local bytes, queu
 
 The [canonical package](cloud-offload.toml) owns the unchanged requirements and acceptance conditions. The [workspace](../checklists/cloud-offload.toml) owns repository bindings and requirement placement. The [binding amendment](../evidence/revisions/cloud-offload-observer-bindings-20261125/README.md) preserves the previous declaration and records the correction from planned test names to actual observing tests.
 
+## Current observer amendment — 2026-12-01
+
+The duplicate private upload-order observer is retired. Publication completion,
+reader holds and cleanup eligibility remain covered by the retained worker and
+cleanup tests. Historical validation below is unchanged; current checks are
+recorded in the [work queue](../plans/protocol-consolidation/QUEUE.md).
+
 ## Current status
 
 Native publication, resolution, recovery and cleanup are implemented. The final fast gate passes at `df10a3e`: Ruff checks and formatting, Pyrefly with zero errors, and 805 tests plus 11 subtests, with 4 skips. All 227 selected integration cases pass across retained bounded runs, including all 27 README cases; [the coverage record](../evidence/cloud-offload-integration-20261125/coverage.json) maps each selected case to retained evidence. All seven hosted Viper CI jobs passed at runtime commit `df10a3e`, including integration and Python 3.11–3.13 compatibility. No formal acceptance or completion receipt is asserted.

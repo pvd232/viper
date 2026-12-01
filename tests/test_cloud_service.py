@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
-import os
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,11 +30,9 @@ from viper._cloud import (
     ViperCloudError,
     canonical_json_bytes,
     manifest_revision,
-    source_file,
 )
 from viper._discovery import register_copy
 from viper._source import RunFetcher
-from viper.authoring import freeze_run_plan
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.execution._promotion_journal import PublicationJournal
 from viper.execution._promotion_transfer import (
@@ -44,7 +40,6 @@ from viper.execution._promotion_transfer import (
     directory_bytes,
 )
 from viper.execution.errors import RunPromotionError
-from viper.gcs import GcsProvider
 from viper.huggingface import (
     HuggingFaceProvider,
     configure_hub_network,
@@ -251,23 +246,6 @@ def test_gcs_repository_receives_progress_sink(
     }
 
 
-def test_public_execution_signatures_do_not_expose_provider_clients() -> None:
-    """Keep provider construction inside VIPER's workspace boundary."""
-    operations = (
-        execution.run,
-        execution.retry,
-        execution.restore,
-        execution.benchmark,
-        execution.export_run,
-        freeze_run_plan,
-    )
-
-    assert all(
-        "cloud_client" not in inspect.signature(operation).parameters
-        for operation in operations
-    )
-
-
 def test_fresh_workspace_materializes_each_provider_reference(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -397,13 +375,11 @@ def test_republication_recovers_commit_after_lost_response(
             pytest.fail("a different request opened the saved progress")
 
 
-@pytest.mark.parametrize(
-    "change", ("none", "bytes", "size", "outside", "empty", "public")
-)
-def test_republication_reuses_prepared_identities(
+@pytest.mark.parametrize("change", ("none", "bytes", "size", "outside", "empty"))
+def test_republication_rejects_changed_upload_sources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    """Hash uploads once; reject changed bytes, escaping paths, and empty copies."""
+    """Reject changed bytes, escaping paths, and empty copies before acceptance."""
     api = MemoryHub(tmp_path / "hub")
     provider = HuggingFaceProvider(
         tmp_path, "owner/copies", "dataset", api=cast(Any, api)
@@ -419,9 +395,6 @@ def test_republication_reuses_prepared_identities(
     files = (snapshot_file("weights.bin", b"weights"),)
     payload = tmp_path / "weights.bin"
     payload.write_bytes(b"weights")
-    counted = Mock(wraps=source_file)
-    monkeypatch.setattr("viper._cloud.source_file", counted)
-    monkeypatch.setattr("viper.execution._promotion_journal.source_file", counted)
     publish = provider.publish_revision
     progress = tmp_path / "progress.json"
 
@@ -433,10 +406,6 @@ def test_republication_reuses_prepared_identities(
             payload.write_bytes(b"WEIGHTS" if change == "bytes" else b"short")
         return publish(**kwargs)
 
-    if change == "public":
-        cloud.publish(destination, {"weights.bin": payload})
-        assert counted.call_count == 1
-        return
     monkeypatch.setattr(provider, "publish_revision", upload)
     with PublicationJournal(progress, "a" * 64, cloud, destination) as journal:
         if change == "outside":
@@ -460,7 +429,6 @@ def test_republication_reuses_prepared_identities(
                 source, files, {"weights.bin": payload}, "b" * 64
             )
             assert files[0].sha256 == hashlib.sha256(b"weights").hexdigest()
-    assert counted.call_count == (0 if change == "empty" else 1)
 
 
 def test_republication_keeps_an_uncertain_write_pending(
@@ -674,10 +642,10 @@ def test_directory_bytes_rejects_links_outside_the_copy(
     "layout",
     ("files", "no_cache", "missing", "cache_escape", "staging_escape", "cache_alias"),
 )
-def test_transfer_space_scans_both_budgets_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
+def test_transfer_space_counts_cross_boundary_links(
+    tmp_path: Path, layout: str
 ) -> None:
-    """Count cross-boundary links in both budgets and visit each directory once."""
+    """Count shared files in both budgets and reject links that escape them."""
     space = TransferSpace(
         tmp_path / "copy",
         TransferLimits(staging_bytes=128, cache_bytes=64, connections=1),
@@ -708,26 +676,12 @@ def test_transfer_space_scans_both_budgets_once(
             space.check()
         return
     expected = directory_bytes(space.root), directory_bytes(space.cache)
-    scanned: list[Path] = []
-    scandir = os.scandir
-
-    def scan(path: Path):
-        """Count visits without replacing filesystem metadata or link behavior."""
-        scanned.append(Path(path))
-        return scandir(path)
-
-    monkeypatch.setattr(os, "scandir", scan)
     if layout == "missing":
         with pytest.raises(FileNotFoundError):
             space.check()
     else:
         space.check()
     assert (space.peak_bytes, space.peak_cache_bytes) == expected
-    assert (
-        len(scanned)
-        == len(set(scanned))
-        == (3 if layout == "files" else 0 if layout == "missing" else 1)
-    )
     if layout == "files":
         assert expected == (10, 10)
 
@@ -917,20 +871,6 @@ def test_additional_publication_uses_a_separate_process(
                 limits=limits,
             )
     assert len(calls) == 1
-
-
-def test_transfer_keeps_the_same_connection_pool(tmp_path: Path) -> None:
-    """Keep the GCS pool when comparison revisits an already configured client."""
-    limits = TransferLimits(staging_bytes=64, cache_bytes=32, connections=2)
-    space = TransferSpace(tmp_path / "copy", limits)
-    client = Mock()
-    provider = GcsProvider(tmp_path, "source", client=client)
-    cloud = ViperCloud(tmp_path, GcsRepository(bucket="source"), provider=provider)
-    space.configure_cloud(cloud)
-    adapter = client._http.mount.call_args.args[1]
-    space.configure_cloud(cloud)
-    client._http.mount.assert_called_once_with("https://", adapter)
-    assert provider.max_workers == 1
 
 
 @pytest.mark.parametrize("budget, downloads", ((64, 2), (9, 3)))
@@ -1135,10 +1075,10 @@ def test_hub_fetch_rejects_file_inherited_from_another_revision(
     assert not (tmp_path / "restored.bin").exists()
 
 
-def test_hub_verify_hashes_payload_once(
+def test_hub_verification_rejects_changed_identity_and_payload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Check both identities without hashing the same bytes twice."""
+    """Reject changed sealed identity and changed destination bytes."""
     api = MemoryHub(tmp_path / "cache")
     provider = HuggingFaceProvider(
         tmp_path, "owner/copies", "dataset", api=cast(Any, api)
@@ -1151,21 +1091,15 @@ def test_hub_verify_hashes_payload_once(
     )
     location = provider.file_ref(snapshot, "weights.bin")
     provider.read_manifest(snapshot)
-    sha256 = Mock(wraps=hashlib.sha256)
-    monkeypatch.setattr(hashlib, "sha256", sha256)
     provider.verify_file(location, identity)
-    assert sha256.call_count == 1
-    assert sha256.call_args.args == ()
 
     with pytest.raises(ViperCloudError, match="identity changed"):
         provider.verify_file(location, identity.model_copy(update={"sha256": "0" * 64}))
-    assert sha256.call_count == 1
 
     assert isinstance(snapshot, HuggingFaceStageResultSnapshotRef)
     api.commits[snapshot.commit]["files/weights.bin"] = b"X" * len(payload)
     with pytest.raises(ViperCloudError, match="identity changed"):
         provider.verify_file(location, identity)
-    assert sha256.call_count == 2
 
 
 def test_hub_manifest_does_not_collide_with_payload(

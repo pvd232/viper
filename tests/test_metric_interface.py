@@ -1,7 +1,6 @@
 """Tests for project metric authoring, execution, and measurement output."""
 
 import hashlib
-import json
 from pathlib import Path
 
 import pytest
@@ -12,7 +11,6 @@ from viper import config, metrics
 from viper.benchmark import at_least
 from viper.metrics import (
     FloatComparator,
-    MeasurementSink,
     MetricContext,
     MetricDependency,
     MetricError,
@@ -230,24 +228,6 @@ def test_metric_validation_rejects_changed_source_before_import(
     path.write_bytes(b"x" + source[1:])
     with pytest.raises(MetricError, match="SHA-256 differs"):
         validate_metric_definition(tmp_path, spec, committed_source=source)
-
-
-def test_measurement_sink_writes_verifier_compatible_jsonl(tmp_path: Path) -> None:
-    """Write one complete Measurement row and synchronize its bytes."""
-    path = tmp_path / "evaluate.mean_value.jsonl"
-    sink = MeasurementSink(
-        path,
-        run_id="01JABCDEFGHJKMNPQRSTVWXYZ0",
-        attempt_id=1,
-        stage_id="evaluate",
-        metric_id="mean_value",
-    )
-
-    measurement = sink.append(2.5)
-    row = json.loads(path.read_text(encoding="utf-8"))
-
-    assert measurement.value == 2.5
-    assert row["metric_id"] == "mean_value"
 
 
 def test_metric_comparator_applies_declared_tolerance() -> None:

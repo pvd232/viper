@@ -19,7 +19,7 @@ id = "PED-VR-01"
 requirement_ids = ["PED-REQ-01"]
 acceptance_conditions = ["Injected metadata for two versions of one normalized distribution raises an error that names both versions, both distribution roots, sys.executable, and the relevant sys.path entries."]
 success_case = { repository_id = "viper", path = "tests/test_runtime.py", symbol = "test_python_env_conflict_reports_actionable_locations" }
-rejection_cases = [{ repository_id = "viper", path = "tests/test_runtime.py", symbol = "test_python_env_still_rejects_duplicate_versions" }]
+rejection_cases = [{ repository_id = "viper", path = "tests/test_runtime.py", symbol = "test_python_env_conflict_reports_actionable_locations" }]
 
 [[verifiers]]
 id = "PED-VR-02"

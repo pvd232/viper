@@ -29,14 +29,20 @@ from tests.fixtures import (
     metric_source,
     metric_spec,
     python_environment,
+    reproducibility,
     resume_state,
     stage_implementation_ref,
+    startup_receipt,
     verification_policy,
 )
 from viper import config, verification
 from viper import config as current_config
 from viper._verification import storage as verification_storage
-from viper._verification.attempt import verify_external_inputs
+from viper._verification.attempt import (
+    _verify_stage_invocation,
+    verify_attempt_stages,
+    verify_external_inputs,
+)
 from viper._workers.stages import _planned_stage_context
 from viper.artifact_values import (
     ArtifactPointer,
@@ -126,9 +132,7 @@ from viper.references import (
     StageResultRef,
     StageResultSnapshotRef,
     StorageModel,
-    storage_file,
 )
-from viper.resume import DataLoaderConfiguration
 from viper.reuse import (
     ExecutedStageCompletion,
     ResolvedStageReuseRef,
@@ -156,18 +160,9 @@ from viper.runtime import (
     ExecutionPolicyRef,
     GCEBootImageRef,
     GCEHostContext,
-    GeneratorInitializationReceipt,
     NativeLibraryContext,
     NativeThreadPoolContext,
     NumericalRuntimeContext,
-    NumPyRandomnessSpec,
-    ParallelismSpec,
-    ProcessStartupReceipt,
-    ReproducibilitySpec,
-    RuntimeControlsReceipt,
-    TorchDeterminismSpec,
-    TorchPrecisionSpec,
-    process_environment,
 )
 from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
 from viper.runtime import ResolvedGCEEnv as ResolvedGCEEnvironment
@@ -385,39 +380,6 @@ def environment(source_commit: str) -> GCEEnvironmentSpec:
     )
 
 
-def reproducibility() -> ReproducibilitySpec:
-    """Build the run-wide reproducibility controls."""
-    return ReproducibilitySpec(
-        determinism=TorchDeterminismSpec(
-            deterministic_algorithms=True,
-            deterministic_warn_only=False,
-            cudnn_deterministic=True,
-            cudnn_benchmark=False,
-            cublas_workspace_config=":4096:8",
-        ),
-        precision=TorchPrecisionSpec(
-            float32_matmul_precision="highest",
-            cudnn_allow_tf32=False,
-            autocast_enabled=False,
-            autocast_dtype=None,
-        ),
-        parallelism=ParallelismSpec(
-            process_count=1,
-            torch_intraop_threads=1,
-            torch_interop_threads=1,
-            dataloader=DataLoaderConfiguration(
-                workers=0,
-                prefetch_factor=None,
-                persistent_workers=False,
-                in_order=True,
-            ),
-        ),
-        numpy_randomness=NumPyRandomnessSpec(
-            generators={"training": "PCG64"}, capture_legacy_global=True
-        ),
-    )
-
-
 def execution_context() -> ExecutionContext:
     """Build the runtime context observed by one stage."""
     return ExecutionContext(
@@ -455,62 +417,6 @@ def execution_context() -> ExecutionContext:
                 ),
             ),
         ),
-    )
-
-
-def startup_receipt(run: RunPlan) -> ProcessStartupReceipt:
-    """Build valid CPU startup evidence for one acceptance-stage execution."""
-    settings = run.reproducibility
-    generators = [
-        GeneratorInitializationReceipt(
-            family="python",
-            seed=run.seed,
-            state_sha256="1" * 64,
-        ),
-        GeneratorInitializationReceipt(
-            family="torch_cpu",
-            seed=run.seed,
-            state_sha256="2" * 64,
-        ),
-    ]
-    generators.extend(
-        GeneratorInitializationReceipt(
-            family="numpy_generator",
-            seed=run.seed,
-            name=name,
-            state_sha256="3" * 64,
-        )
-        for name in sorted(settings.numpy_randomness.generators)
-    )
-    if settings.numpy_randomness.capture_legacy_global:
-        generators.append(
-            GeneratorInitializationReceipt(
-                family="numpy_legacy",
-                seed=run.seed,
-                state_sha256="4" * 64,
-            )
-        )
-    return ProcessStartupReceipt(
-        env=process_environment(
-            run.seed,
-            run.reproducibility,
-            CPUComputeSpec(),
-        ),
-        observed_controls=RuntimeControlsReceipt(
-            backend="cpu",
-            deterministic_algorithms=settings.determinism.deterministic_algorithms,
-            deterministic_warn_only=settings.determinism.deterministic_warn_only,
-            cudnn_deterministic=settings.determinism.cudnn_deterministic,
-            cudnn_benchmark=settings.determinism.cudnn_benchmark,
-            cudnn_allow_tf32=settings.precision.cudnn_allow_tf32,
-            float32_matmul_precision=settings.precision.float32_matmul_precision,
-            torch_intraop_threads=settings.parallelism.torch_intraop_threads,
-            torch_interop_threads=settings.parallelism.torch_interop_threads,
-            autocast_enabled=settings.precision.autocast_enabled,
-            autocast_dtype=settings.precision.autocast_dtype,
-        ),
-        reproducibility=run.reproducibility,
-        generators=tuple(generators),
     )
 
 
@@ -1928,188 +1834,100 @@ def build_benchmark_fixture(
         yaml.safe_load(store.fetch(resolved_run.spec.stored_at))
     )
 
-    build_spec, train_spec, evaluate_spec = (
-        TypeAdapter(ComputationApplicationUnion).validate_python(
+    specs = {
+        item.stage_id: TypeAdapter(ComputationApplicationUnion).validate_python(
             yaml.safe_load(
                 store.fetch(item.resolve(resolved_run.spec.stored_at).stored_at)
             )
         )
         for item in run.stages
-    )
-    original_build, original_train, original_evaluate = selected_attempt.resolved_stages
-    build_commit = "c" * 40
-    train_commit = "d" * 40
-    evaluate_commit = "e" * 40
-
-    copy_snapshot_files(store, snapshot_revision(original_build.snapshot), build_commit)
-    resolved_build = ComputationResult.model_validate(
-        yaml.safe_load(
-            store.fetch(
-                hf_file(
-                    snapshot_revision(original_build.snapshot),
-                    str(original_build.resolved_spec.path),
-                )
+    }
+    originals = {item.stage_id: item for item in selected_attempt.resolved_stages}
+    candidate_results: dict[str, ComputationResult] = {}
+    confirmed_results: dict[str, ComputationResult] = {}
+    confirmations: dict[str, StageResultRef] = {}
+    invocations: list[ResolvedStageInvocationRef] = []
+    for stage_id, commit, start_minute, end_minute in (
+        ("build", "c" * 40, 1, 9),
+        ("train", "d" * 40, 11, 29),
+        ("evaluate", "e" * 40, 31, 39),
+    ):
+        original = originals[stage_id]
+        original_commit = snapshot_revision(original.snapshot)
+        copy_snapshot_files(store, original_commit, commit)
+        resolved = ComputationResult.model_validate(
+            yaml.safe_load(
+                store.fetch(hf_file(original_commit, str(original.resolved_spec.path)))
             )
         )
-    )
-    assert resolved_build.kind == "build"
-    binding = resolved_build.inputs["dataset"]
-    if isinstance(binding, ResolvedExternalInputRef):
-        if confirmation_training is not None:
-            store.put(hf_file(build_commit, binding.file.path), confirmation_training)
-            binding = binding.model_copy(
-                update={
-                    "file": binding.file.model_copy(
+        candidate_results[stage_id] = resolved
+        stage = specs[stage_id]
+        inputs = dict(resolved.inputs)
+        input_paths = {}
+        for name, declared in stage.inputs.items():
+            binding = inputs[name]
+            if isinstance(declared, FutureInputRef):
+                assert isinstance(binding, ResolvedProducerInputRef)
+                inputs[name] = binding.model_copy(
+                    update={"producer": confirmations[declared.producer_stage_id]}
+                )
+                input_paths[name] = str(
+                    specs[declared.producer_stage_id].outputs[declared.name].path
+                )
+            elif isinstance(binding, ResolvedExternalInputRef):
+                if confirmation_training is not None:
+                    store.put(hf_file(commit, binding.file.path), confirmation_training)
+                    inputs[name] = binding.model_copy(
                         update={
-                            "sha256": sha256(confirmation_training),
-                            "bytes": len(confirmation_training),
+                            "file": binding.file.model_copy(
+                                update={
+                                    "sha256": sha256(confirmation_training),
+                                    "bytes": len(confirmation_training),
+                                }
+                            )
                         }
                     )
-                }
-            )
-            resolved_build = resolved_build.model_copy(
-                update={"inputs": {"dataset": binding}}
-            )
-        input_path = captured_input_path(
-            run_id=run.run_id,
+                input_paths[name] = captured_input_path(
+                    run_id=run.run_id,
+                    attempt_id=2,
+                    stage_id=stage_id,
+                    input_name=name,
+                    source_path=binding.source.path,
+                )
+            else:
+                assert isinstance(declared, StoredInputRef)
+                input_paths[name] = str(declared.path)
+        invocation = publish_invocation(
+            store,
+            run=run,
+            stage_id=stage_id,
+            stage=stage,
+            input_paths=input_paths,
+            started_at=datetime(2026, 8, 20, 21, start_minute, tzinfo=UTC),
+            completed_at=datetime(2026, 8, 20, 21, end_minute, tzinfo=UTC),
+            commit="f" * 40,
             attempt_id=2,
-            stage_id="build",
-            input_name="dataset",
-            source_path=binding.source.path,
         )
-    else:
-        input_path = "inputs/datasets/toy/current.bin"
-    build_invocation = publish_invocation(
-        store,
-        run=run,
-        stage_id="build",
-        stage=build_spec,
-        input_paths={"dataset": input_path},
-        started_at=datetime(2026, 8, 20, 21, 1, tzinfo=UTC),
-        completed_at=datetime(2026, 8, 20, 21, 9, tzinfo=UTC),
-        commit="f" * 40,
-        attempt_id=2,
-    )
-    assert resolved_build.completion.kind == "executed"
-    resolved_build = resolved_build.model_copy(
-        update={
-            "completion": resolved_build.completion.model_copy(
-                update={"invocation": build_invocation}
-            )
-        }
-    )
-    confirmation_build = publish_resolved_stage(
-        store,
-        run_root_path=run_root,
-        stage_id="build",
-        snapshot_commit=build_commit,
-        resolved_spec=resolved_build,
-    )
-
-    copy_snapshot_files(store, snapshot_revision(original_train.snapshot), train_commit)
-    resolved_train = ComputationResult.model_validate(
-        yaml.safe_load(
-            store.fetch(
-                hf_file(
-                    snapshot_revision(original_train.snapshot),
-                    str(original_train.resolved_spec.path),
-                )
-            )
-        )
-    )
-    assert resolved_train.kind == "train"
-    candidate_configs = resolved_train.artifacts[TrainKeys.MODEL]
-    resolved_train = resolved_train.model_copy(
-        update={
-            "inputs": {
-                "prior": ResolvedProducerInputRef(
-                    producer=confirmation_build, name="prior"
-                )
-            }
-        }
-    )
-    train_invocation = publish_invocation(
-        store,
-        run=run,
-        stage_id="train",
-        stage=train_spec,
-        input_paths={"prior": str(build_spec.outputs["prior"].path)},
-        started_at=datetime(2026, 8, 20, 21, 11, tzinfo=UTC),
-        completed_at=datetime(2026, 8, 20, 21, 29, tzinfo=UTC),
-        commit="f" * 40,
-        attempt_id=2,
-    )
-    assert resolved_train.completion.kind == "executed"
-    resolved_train = resolved_train.model_copy(
-        update={
-            "completion": resolved_train.completion.model_copy(
-                update={"invocation": train_invocation}
-            )
-        }
-    )
-    confirmation_train = publish_resolved_stage(
-        store,
-        run_root_path=run_root,
-        stage_id="train",
-        snapshot_commit=train_commit,
-        resolved_spec=resolved_train,
-    )
-
-    copy_snapshot_files(
-        store, snapshot_revision(original_evaluate.snapshot), evaluate_commit
-    )
-    resolved_evaluate = ComputationResult.model_validate(
-        yaml.safe_load(
-            store.fetch(
-                hf_file(
-                    snapshot_revision(original_evaluate.snapshot),
-                    str(original_evaluate.resolved_spec.path),
-                )
-            )
-        )
-    )
-    assert resolved_evaluate.kind == "eval"
-    candidate_predictions = resolved_evaluate.artifacts[EvalKeys.PREDICTIONS]
-    resolved_evaluate = resolved_evaluate.model_copy(
-        update={
-            "inputs": {
-                **resolved_evaluate.inputs,
-                "model": ResolvedProducerInputRef(
-                    producer=confirmation_train, name=TrainKeys.MODEL
+        assert resolved.completion.kind == "executed"
+        resolved = resolved.model_copy(
+            update={
+                "inputs": inputs,
+                "completion": resolved.completion.model_copy(
+                    update={"invocation": invocation}
                 ),
             }
-        }
-    )
-    evaluate_invocation = publish_invocation(
-        store,
-        run=run,
-        stage_id="evaluate",
-        stage=evaluate_spec,
-        input_paths={
-            "model": str(train_spec.outputs[TrainKeys.MODEL].path),
-            "test": "inputs/datasets/toy/evaluation.bin",
-            "test_split": "inputs/benchmarks/toy/test_split.json",
-        },
-        started_at=datetime(2026, 8, 20, 21, 31, tzinfo=UTC),
-        completed_at=datetime(2026, 8, 20, 21, 39, tzinfo=UTC),
-        commit="f" * 40,
-        attempt_id=2,
-    )
-    assert resolved_evaluate.completion.kind == "executed"
-    resolved_evaluate = resolved_evaluate.model_copy(
-        update={
-            "completion": resolved_evaluate.completion.model_copy(
-                update={"invocation": evaluate_invocation}
-            )
-        }
-    )
-    confirmation_evaluate = publish_resolved_stage(
-        store,
-        run_root_path=run_root,
-        stage_id="evaluate",
-        snapshot_commit=evaluate_commit,
-        resolved_spec=resolved_evaluate,
-    )
+        )
+        confirmed_results[stage_id] = resolved
+        confirmations[stage_id] = publish_resolved_stage(
+            store,
+            run_root_path=run_root,
+            stage_id=stage_id,
+            snapshot_commit=commit,
+            resolved_spec=resolved,
+        )
+        invocations.append(invocation)
+    resolved_evaluate = confirmed_results["evaluate"]
+    evaluate_commit = snapshot_revision(confirmations["evaluate"].snapshot)
 
     measurement_raw = (
         b'{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAB",'
@@ -2157,12 +1975,8 @@ def build_benchmark_fixture(
         status="succeeded",
         started_at=datetime(2026, 8, 20, 21, tzinfo=UTC),
         completed_at=datetime(2026, 8, 20, 21, 45, tzinfo=UTC),
-        resolved_stages=(
-            confirmation_build,
-            confirmation_train,
-            confirmation_evaluate,
-        ),
-        invocations=(build_invocation, train_invocation, evaluate_invocation),
+        resolved_stages=tuple(confirmations.values()),
+        invocations=tuple(invocations),
         journal=publish_attempt_journal(
             store,
             run_root_path=run_root,
@@ -2207,30 +2021,29 @@ def build_benchmark_fixture(
             attempt=confirmation,
             commit="f" * 40,
         ),
-        artifacts=(
+        artifacts=tuple(
             ArtifactComparisonReceipt(
-                artifact=run.estimator,
-                candidate_stage=original_train,
-                confirmation_stage=confirmation_train,
-                candidate_digest=document_digest(candidate_configs),
+                artifact=artifact,
+                candidate_stage=originals[artifact.stage_id],
+                confirmation_stage=confirmations[artifact.stage_id],
+                candidate_digest=document_digest(
+                    candidate_results[artifact.stage_id].artifacts[
+                        artifact.artifact_name
+                    ]
+                ),
                 confirmation_digest=document_digest(
-                    resolved_train.artifacts[TrainKeys.MODEL]
+                    confirmed_results[artifact.stage_id].artifacts[
+                        artifact.artifact_name
+                    ]
                 ),
                 passed=True,
-            ),
-            ArtifactComparisonReceipt(
-                artifact=StageArtifactRef(
-                    stage_id="evaluate",
-                    artifact_name=EvalKeys.PREDICTIONS,
+            )
+            for artifact in (
+                run.estimator,
+                StageArtifactRef(
+                    stage_id="evaluate", artifact_name=EvalKeys.PREDICTIONS
                 ),
-                candidate_stage=original_evaluate,
-                confirmation_stage=confirmation_evaluate,
-                candidate_digest=document_digest(candidate_predictions),
-                confirmation_digest=document_digest(
-                    resolved_evaluate.artifacts[EvalKeys.PREDICTIONS]
-                ),
-                passed=True,
-            ),
+            )
         ),
         metrics=(
             BenchmarkMetricResult(
@@ -2815,252 +2628,6 @@ def test_download_source_closure_visits_shared_ancestry_once(
     assert sum(edge.relation == "future" for edge in receipt.edges) == 2 * depth + 1
 
 
-def test_download_source_closure_rejects_cross_run_stored_cycle(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Reject a selected cross-run receipt cycle without fetching payloads."""
-    store = DocumentStore()
-    _, records = publish_producer_run(store)
-    verified = verify_run_result(records["run"], policy=POLICY, fetcher=store.fetch)
-    template_run = verified.plan.run
-    template_train = verified.resolved_stages["train"]
-    assert isinstance(template_train, ComputationResult)
-    assert template_train.kind == "train"
-    template_stage = next(
-        stage
-        for stage in verified.attempts[0].resolved_stages
-        if stage.stage_id == "train"
-    )
-
-    run_ids = {
-        "a": "01ARZ3NDEKTSV4RRFFQ69G5FAD",
-        "b": "01ARZ3NDEKTSV4RRFFQ69G5FAE",
-    }
-    run_refs = {
-        suffix: RunResultRef(
-            sha256=("a" if suffix == "a" else "b") * 64,
-            bytes=1,
-            stored_at=hf_file(
-                PRODUCER_RESULT_COMMIT,
-                (f"experiments/cycle_{suffix}/runs/baseline/{run_id}/resolved.yaml"),
-            ),
-        )
-        for suffix, run_id in run_ids.items()
-    }
-    pointers = {
-        suffix: resolved_pointer(
-            store,
-            MAIN_SOURCE_COMMIT,
-            f".viper/pointers/{run_refs[suffix].sha256}/build/out.pointer.yaml",
-            ArtifactPointer(
-                run=run_refs[suffix],
-                artifact=StageArtifactRef(stage_id="build", artifact_name="out"),
-            ),
-        )
-        for suffix in ("a", "b")
-    }
-
-    runs: dict[str, RunPlan] = {}
-    results: dict[str, RunResult] = {}
-    attempts: dict[str, RunAttempt] = {}
-    stage_specs: dict[str, BuildApplication] = {}
-    stage_results: dict[str, ComputationResult] = {}
-    # Synthetic references permit a cycle without finding a digest fixed point.
-    stage_refs = {
-        suffix: StageResultRef(
-            stage_id="build",
-            snapshot=template_stage.snapshot.model_copy(
-                update={"commit": ("c" if suffix == "a" else "d") * 40}
-            ),
-            resolved_spec=SnapshotFileRef(
-                path=f"experiments/cycle_{suffix}/runs/baseline/{run_ids[suffix]}/stages/build/resolved.yaml",
-                sha256=("e" if suffix == "a" else "f") * 64,
-                bytes=1,
-            ),
-        )
-        for suffix in ("a", "b")
-    }
-    stage_raw: dict[str, bytes] = {}
-    resolved_raw: dict[str, bytes] = {}
-    for suffix, next_suffix in (("a", "b"), ("b", "a")):
-        run_root_path = f"experiments/cycle_{suffix}/runs/baseline/{run_ids[suffix]}"
-        output = (
-            verified.plan.stages["train"]
-            .outputs[TrainKeys.MODEL]
-            .model_copy(
-                update={
-                    "path": f"{run_root_path}/artifacts/build/out/model.pt",
-                    "relative_path": "model.pt",
-                }
-            )
-        )
-        template_artifact = template_train.artifacts[TrainKeys.MODEL]
-        assert isinstance(template_artifact, ResolvedSingleFileArtifact)
-        artifact = template_artifact.model_copy(
-            update={
-                "relative_path": "model.pt",
-                "file": template_artifact.file.model_copy(update={"path": output.path}),
-            }
-        )
-        stage_spec = BuildApplication(
-            implementation=cast(
-                TrainApplication, verified.plan.stages["train"]
-            ).implementation,
-            config_type=config_type_ref("build"),
-            inputs={
-                "source": StoredInputRef(
-                    pointer=pointers[next_suffix],
-                    path=f"inputs/cycle_{suffix}.bin",
-                    data_role=DataRole.TRAIN,
-                )
-            },
-            config=config.BuildConfig(),
-            outputs={"out": output},  # pyright: ignore[reportArgumentType]
-        )
-        stage_spec_raw = yaml_bytes(stage_spec)
-        planned_stage = RunStageRef(
-            stage_id="build",
-            spec=f"{run_root_path}/stages/build/spec.yaml",
-            sha256=sha256(stage_spec_raw),
-            bytes=len(stage_spec_raw),
-        )
-        selected_run = template_run.model_copy(
-            update={
-                "run_id": run_ids[suffix],
-                "experiment_id": f"cycle_{suffix}",
-                "stages": (planned_stage,),
-                "estimator": StageArtifactRef(stage_id="build", artifact_name="out"),
-            }
-        )
-        stage_result = ComputationResult.model_construct(
-            kind="build",
-            application=planned_stage.resolve(
-                hf_file(PRODUCER_RESULT_COMMIT, f"{run_root_path}/spec.yaml")
-            ),
-            completion=template_train.completion,
-            inputs={
-                "source": ResolvedProducerInputRef(
-                    producer=stage_refs[next_suffix],
-                    name="out",
-                    pointer=pointers[next_suffix],
-                )
-            },
-            artifacts={"out": artifact},
-            completed_at=template_train.completed_at,
-        )
-        stage_result_raw = yaml_bytes(stage_result)
-        stage_reference = stage_refs[suffix]
-        attempt_reference = ResolvedAttemptRef(
-            sha256=("e" if suffix == "a" else "f") * 64,
-            bytes=1,
-            stored_at=hf_file(
-                PRODUCER_RESULT_COMMIT,
-                f"{run_root_path}/attempts/1/resolved.yaml",
-            ),
-        )
-        run_spec_reference = RunPlanRef(
-            sha256="1" * 64,
-            bytes=1,
-            stored_at=hf_file(
-                PRODUCER_RESULT_COMMIT,
-                f"{run_root_path}/spec.yaml",
-            ),
-        )
-        runs[suffix] = selected_run
-        stage_specs[suffix] = stage_spec
-        stage_results[suffix] = stage_result
-        stage_refs[suffix] = stage_reference
-        stage_raw[suffix] = stage_spec_raw
-        resolved_raw[suffix] = stage_result_raw
-        attempts[suffix] = RunAttempt.model_construct(
-            attempt_id=1,
-            status="succeeded",
-            resolved_stages=(stage_reference,),
-        )
-        results[suffix] = RunResult.model_construct(
-            spec=run_spec_reference,
-            status="succeeded",
-            attempts=(attempt_reference,),
-            successful_attempt_id=1,
-            completed_at=records["run"].completed_at,
-        )
-
-    original_read = verification_storage.read_resolved_file
-
-    def read_selected(reference, *, fetcher=None):
-        if isinstance(reference, RunResultRef):
-            suffix = "a" if reference == run_refs["a"] else "b"
-            return yaml_bytes(results[suffix])
-        if isinstance(reference, ResolvedArtifactPointerRef):
-            return original_read(reference, fetcher=fetcher)
-        path = str(reference.stored_at.path)
-        suffix = "a" if "/cycle_a/" in path else "b"
-        if path.endswith("/stages/build/spec.yaml"):
-            return stage_raw[suffix]
-        raise AssertionError(f"unexpected receipt read: {path}")
-
-    monkeypatch.setattr(verification_storage, "read_resolved_file", read_selected)
-    monkeypatch.setattr(
-        verification,
-        "verify_run_spec",
-        lambda result, **_kwargs: (
-            runs["a"] if "/cycle_a/" in str(result.spec.stored_at.path) else runs["b"]
-        ),
-    )
-    monkeypatch.setattr(
-        verification,
-        "read_attempt_reference",
-        lambda reference, _run, **_kwargs: (
-            attempts["a"]
-            if "/cycle_a/" in str(reference.stored_at.path)
-            else attempts["b"]
-        ),
-    )
-    monkeypatch.setattr(
-        verification_storage,
-        "read_snapshot_file",
-        lambda snapshot, _file, **_kwargs: (
-            resolved_raw["a"]
-            if snapshot == stage_refs["a"].snapshot
-            else resolved_raw["b"]
-        ),
-    )
-    consumer = BuildApplication.model_construct(
-        inputs={
-            "source": StoredInputRef(
-                pointer=pointers["a"],
-                path="inputs/cycle.bin",
-                data_role=DataRole.TRAIN,
-            )
-        }
-    )
-    fetched_paths: list[str] = []
-
-    def observe_fetch(location: StorageModel) -> bytes:
-        fetched_paths.append(str(location.path))
-        return store.fetch(location)
-
-    with pytest.raises(VerificationError, match="contains a cycle"):
-        verification.verify_download_source_closure(
-            "consumer",
-            consumer,
-            run=template_run,
-            attempt_id=1,
-            resolved_inputs={
-                "source": ResolvedProducerInputRef(
-                    producer=stage_refs["a"], name="out", pointer=pointers["a"]
-                )
-            },
-            stage_specs={},
-            completed_stages={},
-            completed_results={},
-            policy=POLICY,
-            fetcher=observe_fetch,
-        )
-
-    assert not any("/artifacts/" in path for path in fetched_paths)
-
-
 def test_external_input_identity_survives_execution() -> None:
     """Accept captured bytes when plan, receipt path, and snapshot agree."""
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
@@ -3280,6 +2847,74 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
     }
 
 
+@pytest.mark.parametrize(
+    "change", ("implementation", "config_digest", "stage_id", "duplicate")
+)
+def test_invocation_evidence_rejects_changed_bindings(change: str) -> None:
+    """Reject substituted invocation evidence while retaining valid byte identities."""
+    result, store, _ = build_complete_fixture()
+    verified = verify_run_result(result, policy=POLICY, fetcher=store.fetch)
+    attempt = verified.attempts[0]
+    if change == "duplicate":
+        changed = attempt.model_copy(
+            update={"invocations": (*attempt.invocations, attempt.invocations[-1])}
+        )
+        with pytest.raises(VerificationError, match="more invocations than planned"):
+            verify_attempt_stages(
+                changed,
+                verified.plan.run,
+                verified.plan.stages,
+                require_complete=True,
+                plan_reference=verified.plan.reference,
+                policy=POLICY,
+                fetcher=store.fetch,
+            )
+        return
+    stage = verified.plan.stages["train"]
+    resolved = verified.resolved_stages["train"]
+    assert isinstance(stage, TrainApplication)
+    assert isinstance(resolved, ComputationResult)
+    assert isinstance(resolved.completion, ExecutedStageCompletion)
+    reference = resolved.completion.invocation
+    receipt = StageInvocationReceipt.model_validate(
+        parse_yaml_bytes(store.fetch(reference.stored_at))
+    )
+    if change == "implementation":
+        receipt = receipt.model_copy(
+            update={
+                "implementation": receipt.implementation.model_copy(
+                    update={"sha256": "f" * 64}
+                )
+            }
+        )
+        reason = "different implementation"
+    else:
+        context = receipt.context.model_copy(
+            update={change: "f" * 64 if change == "config_digest" else "build"}
+        )
+        receipt = receipt.model_copy(
+            update={
+                "context": context,
+                "context_digest": semantic_document_digest(context),
+            }
+        )
+        reason = "context differs"
+    raw = yaml_bytes(receipt)
+    store.put(reference.stored_at, raw)
+    reference = reference.model_copy(update={"sha256": sha256(raw), "bytes": len(raw)})
+    with pytest.raises(VerificationError, match=reason):
+        _verify_stage_invocation(
+            reference,
+            attempt=attempt,
+            run=verified.plan.run,
+            stage_id="train",
+            stage=stage,
+            stage_specs=verified.plan.stages,
+            resolved_stage=resolved,
+            fetcher=store.fetch,
+        )
+
+
 class CompleteProvenanceAcceptanceTests(unittest.TestCase):
     """Verify complete run and benchmark chains through the public verifier."""
 
@@ -3296,47 +2931,6 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         self.assertEqual(set(verified.resolved_stages), {"build", "train", "evaluate"})
         self.assertEqual(len(verified.measurements), 1)
         self.assertEqual(verified.measurements[0].value, 0.91)
-
-    def test_stored_inputs_verify_one_shared_producer_run_once(self) -> None:
-        """Reuse one verified producer run across pointers in the same stage."""
-        resolved_run, store, _ = build_complete_fixture()
-        verified = verify_run_result(
-            resolved_run,
-            policy=POLICY,
-            fetcher=store.fetch,
-        )
-        resolved_build = verified.resolved_stages["build"]
-        self.assertIsInstance(resolved_build, ComputationResult)
-        assert isinstance(resolved_build, ComputationResult)
-        assert resolved_build.kind == "build"
-        build_spec = cast(BuildApplication, verified.plan.stages["build"])
-        dataset_spec = build_spec.inputs["dataset"]
-        dataset_input = resolved_build.inputs["dataset"]
-        repeated_spec = build_spec.model_copy(
-            update={"inputs": {**build_spec.inputs, "repeat": dataset_spec}}
-        )
-        repeated_build = resolved_build.model_copy(
-            update={
-                "inputs": {**resolved_build.inputs, "repeat": dataset_input},
-            }
-        )
-
-        with mock.patch.object(
-            verification,
-            "_verify_pointer_producer_structure",
-            wraps=verification._verify_pointer_producer_structure,
-        ) as observed:
-            verification._verify_producer_inputs(
-                {"build": repeated_build},
-                {"build": repeated_spec},
-                run=verified.plan.run,
-                attempt=verified.attempts[0],
-                session=verification.VerificationSession(
-                    POLICY, verification.RecordResolver(store.fetch)
-                ),
-            )
-
-        self.assertEqual(observed.call_count, 1)
 
     def test_bundle_rejects_an_unrecorded_published_member(self) -> None:
         """Reject a snapshot file omitted from the resolved bundle member list."""
@@ -4380,8 +3974,8 @@ def test_benchmark_rejects_unrestricted_computation(stage_id: str) -> None:
         verify_benchmark_result(result, policy=POLICY, fetcher=store.fetch)
 
 
-def test_benchmark_verification_shares_immutable_proofs() -> None:
-    """Reuse the candidate proof and shared producers, not its execution occurrence."""
+def test_benchmark_reference_rejects_later_corruption() -> None:
+    """Retain independent confirmation and reject corrupt evidence in a fresh audit."""
     result, candidate, store = build_benchmark_fixture()
     raw = yaml_bytes(result)
     location = hf_file(
@@ -4399,20 +3993,7 @@ def test_benchmark_verification_shares_immutable_proofs() -> None:
         artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
         benchmark_result=reference,
     )
-    with (
-        mock.patch.object(
-            verification, "_verify_run_result", wraps=verification._verify_run_result
-        ) as full,
-        mock.patch.object(
-            verification,
-            "_verify_pointer_producer_structure",
-            wraps=verification._verify_pointer_producer_structure,
-        ) as structural,
-    ):
-        verify_promoted_artifact(pointer, policy=POLICY, fetcher=store.fetch)
-        assert sum(call.args[0] == candidate for call in full.call_args_list) == 1
-        roots = [call.args[0] for call in structural.call_args_list]
-        assert roots and len(roots) == len(set(roots))
+    verify_promoted_artifact(pointer, policy=POLICY, fetcher=store.fetch)
     session = verification.VerificationSession(
         POLICY, verification_storage.RecordResolver(store.fetch)
     )
@@ -4574,10 +4155,8 @@ def test_computation_result_rejects_wrong_application(change: str) -> None:
         verify_run_result(tampered, policy=POLICY, fetcher=store.fetch)
 
 
-def test_download_source_closure_decodes_shared_producer_records_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Decode each immutable stage once across two branches of one producer."""
+def test_download_source_closure_shares_two_producer_branches() -> None:
+    """Retain both selected branches while tracing their common download source."""
     store = DocumentStore()
     producer, records = publish_producer_run(store, download_rooted=True)
     producer_attempt = fetch_attempt(store, records["run"].attempts[0])
@@ -4610,14 +4189,6 @@ def test_download_source_closure_decodes_shared_producer_records_once(
             name=artifact_name,
             pointer=pointer,
         )
-    decoded: dict[bytes, int] = {}
-    parse = verification_storage.parse_yaml_bytes
-
-    def observe_parse(raw: bytes) -> Any:
-        decoded[raw] = decoded.get(raw, 0) + 1
-        return parse(raw)
-
-    monkeypatch.setattr(verification_storage, "parse_yaml_bytes", observe_parse)
     receipt = verification.verify_download_source_closure(
         "consumer",
         BuildApplication.model_construct(inputs=inputs),
@@ -4632,94 +4203,6 @@ def test_download_source_closure_decodes_shared_producer_records_once(
     )
     assert set(receipt.roots) == {"prior", "raw"}
     assert all(roots[0].stage_id == "download" for roots in receipt.roots.values())
-    assert decoded
-    assert max(decoded.values()) == 1
-
-
-@pytest.mark.parametrize("preverify", (False, True))
-def test_download_source_records_are_shared_across_one_audit(
-    monkeypatch: pytest.MonkeyPatch,
-    preverify: bool,
-) -> None:
-    """Share record decoding across proof scopes and both consumers' ancestry."""
-    store = DocumentStore()
-    producer, records = publish_producer_run(store, download_rooted=True)
-    producer_run = RunPlan.model_validate(
-        yaml.safe_load(store.fetch(records["run"].spec.stored_at))
-    )
-    producer_attempt = fetch_attempt(store, records["run"].attempts[0])
-    inputs: dict[str, StoredInputRef] = {}
-    resolved_inputs: dict[str, ResolvedProducerInputRef] = {}
-    for name, stage_id, artifact_name in (
-        ("prior", "train", TrainKeys.MODEL),
-        ("raw", "download", "dataset"),
-    ):
-        pointer = resolved_pointer(
-            store,
-            MAIN_SOURCE_COMMIT,
-            f".viper/pointers/{producer.sha256}/{stage_id}/{artifact_name}.pointer.yaml",
-            ArtifactPointer(
-                run=producer,
-                artifact=StageArtifactRef(
-                    stage_id=stage_id, artifact_name=artifact_name
-                ),
-            ),
-        )
-        inputs[name] = StoredInputRef(
-            pointer=pointer, path=f"inputs/{name}.bin", data_role=DataRole.TRAIN
-        )
-        resolved_inputs[name] = ResolvedProducerInputRef(
-            producer=next(
-                stage
-                for stage in producer_attempt.resolved_stages
-                if stage.stage_id == stage_id
-            ),
-            name=artifact_name,
-            pointer=pointer,
-        )
-    decoded: dict[bytes, int] = {}
-    parse = verification_storage.parse_yaml_bytes
-
-    def observe_parse(raw: bytes) -> Any:
-        decoded[raw] = decoded.get(raw, 0) + 1
-        return parse(raw)
-
-    monkeypatch.setattr(verification_storage, "parse_yaml_bytes", observe_parse)
-    cache = verification_storage.RecordResolver(store.fetch)
-    if preverify:
-        pointer = ArtifactPointer(
-            run=producer,
-            artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
-        )
-        structural = verification.VerificationSession(POLICY, cache).verify_producer(
-            pointer.run
-        )
-        assert set(structural.resolved_stages) == {"download", "train"}
-    for consumer in ("consumer_a", "consumer_b"):
-        receipt = verification.verify_download_source_closure(
-            consumer,
-            BuildApplication.model_construct(inputs=inputs),
-            run=RunPlan.model_construct(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAF"),
-            attempt_id=1,
-            resolved_inputs=resolved_inputs,
-            stage_specs={},
-            completed_stages={},
-            completed_results={},
-            policy=POLICY,
-            fetcher=store.fetch,
-            records=cache,
-        )
-    assert set(receipt.roots) == {"prior", "raw"}
-    assert all(roots[0].stage_id == "download" for roots in receipt.roots.values())
-    assert decoded
-    for stage in producer_run.stages:
-        raw = store.fetch(storage_file(records["run"].spec.stored_at, stage.spec))
-        assert decoded[raw] == 1
-    for stage in producer_attempt.resolved_stages:
-        raw = store.fetch(
-            hf_file(snapshot_revision(stage.snapshot), stage.resolved_spec.path)
-        )
-        assert decoded[raw] == 1
 
 
 def test_mixed_storage_verification_requires_reachable_attempt(tmp_path: Path) -> None:

@@ -1,5 +1,15 @@
 # Run Graph Republication
 
+## Current test amendment — 2026-12-01
+
+The typed requirements retain exact copied bytes, source membership, destination
+verification, transfer budgets and recovery. Private reader delegation, fixed
+hash/manifest/scan counts and incidental error wording are no longer separate
+acceptance guarantees. Shared storage and actual graph-publication tests own
+those public behaviors. Current validation is recorded in the
+[work queue](../plans/protocol-consolidation/QUEUE.md); historical receipts below
+remain tied to their original revisions.
+
 ## Current amendment — 2026-12-01
 
 The [typed requirements](run-graph-republication.toml) now describe exact
@@ -16,7 +26,8 @@ verification, source authority, interrupted-publication recovery, transfer
 budgets, and separate fresh-workspace recovery acceptance remain. Sources use
 explicit provider addresses; the retired provider-neutral address is rejected.
 The observer references now name the retained exact-copy, discovery, recovery,
-manifest, and bounded-cache tests.
+manifest, and bounded-cache tests. The test-pruning amendment retires
+private delegation and operation-count observers while retaining those behavior checks.
 
 This amendment changes the current requirements and their observers. It does
 not recertify the current worktree or assign new completion status to a

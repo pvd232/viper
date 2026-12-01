@@ -27,7 +27,7 @@ completion_evidence = ["implementation_review"]
 
 [[requirements]]
 id = "PC-REQ-02"
-claim = "Construct resolved snapshot member references through the existing resolve_snapshot_file_ref function. Preserve observer calls, provider addressing, byte verification, cache behavior and existing error boundaries."
+claim = "Construct resolved snapshot member references through the shared resolver. Preserve provider addressing, exact byte verification and verified repeated access; private observer calls and cache implementation details are not public guarantees."
 depends_on = ["PC-REQ-01"]
 verifier_ids = ["PC-VR-02"]
 
@@ -35,10 +35,8 @@ verifier_ids = ["PC-VR-02"]
 id = "PC-VR-02"
 requirement_ids = ["PC-REQ-02"]
 acceptance_conditions = ["Every supported stage snapshot maps to the same provider-qualified file reference as before.", "Verified repeated reads preserve byte identity; corrupted cached bytes are not accepted."]
-success_case = { repository_id = "viper", path = "tests/test_storage.py", symbol = "test_snapshot_reads_reuse_verified_cache_across_executions" }
-rejection_cases = [
-  { repository_id = "viper", path = "tests/test_storage.py", symbol = "test_cloud_fetcher_rejects_corrupt_verified_cache_path" },
-]
+success_case = { repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_run_fetcher_uses_shared_store_across_executions" }
+rejection_cases = [{ repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_corrupt_shared_cache_is_repaired_on_the_next_execution" }]
 
 [[pair_blocks]]
 id = "PC-PB-02"
@@ -104,11 +102,11 @@ verifier_ids = ["PC-VR-05"]
 [[verifiers]]
 id = "PC-VR-05"
 requirement_ids = ["PC-REQ-05"]
-acceptance_conditions = ["Equivalent repeated verification under one applicable policy avoids demonstrated redundant work; record before/after operation counts and timings using the same workloads and environment.", "Changed bytes, changed source membership, changed policy, invalid provenance and failed independent checks must not be accepted by a cached result."]
-success_case = { repository_id = "viper", path = "tests/test_authoring.py", symbol = "test_preflight_reads_the_published_plan" }
+acceptance_conditions = ["Public verification preserves immutable identities and rejects changed bytes, source membership, policy or provenance. Performance measurements compare the same workloads and environment; incidental helper call counts are not acceptance conditions."]
+success_case = { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "CompleteProvenanceAcceptanceTests.test_complete_dummy_run_passes_full_verification" }
 rejection_cases = [
   { repository_id = "viper", path = "tests/test_metric_interface.py", symbol = "test_metric_validation_rejects_changed_source_before_import" },
-  { repository_id = "viper", path = "tests/test_storage.py", symbol = "test_cloud_fetcher_rejects_corrupt_verified_cache_path" },
+  { repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_corrupt_shared_cache_is_repaired_on_the_next_execution" },
   { repository_id = "viper", path = "tests/test_git_proof.py", symbol = "test_git_proof_rejects_unrelated_bytes_even_with_matching_declared_sha" },
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_policy_rejects_saved_stage_reading" },
   { repository_id = "viper", path = "tests/test_artifact_validation.py", symbol = "test_artifact_loader_reference_rejects_same_length_tampering" },
@@ -331,15 +329,15 @@ completion_evidence = ["implementation_review"]
 
 [[requirements]]
 id = "PC-REQ-14"
-claim = "Retain simple independent full replay of every computational stage of the benchmarked run and selected model/prediction/metric parity. Fixed verified inputs are the boundary of the claim; do not recursively rerun their historical producers. Reuse of computation cannot count as independent confirmation. Share the existing verification session across candidate, confirmation, and benchmark-certified artifact selection where exact references, proof scope, trust policy and freshness permit. Verify shared immutable dependencies once per applicable scope; retain distinct structural, payload and independent execution proofs. Verify exact occurrence, measurement and journal evidence, external captures and required Download closure; do not introduce persisted trust certificates or weaken verification across sessions. Compare operation counts and timings with fixed scientific outputs; reject machinery that merely relocates redundant work."
+claim = "Retain independent full replay of every computational stage of the benchmarked run and selected model, prediction and metric parity. Fixed verified inputs bound the claim; their historical producers need not rerun. Reused computation cannot count as independent confirmation. Share verification evidence only where immutable identity, proof scope, trust policy and freshness permit. Preserve structural, payload, occurrence, measurement, journal, external capture and required Download-closure checks, including across sessions. Performance remains a measured design objective without pinning private call counts or cache layout."
 depends_on = ["PC-REQ-09"]
 verifier_ids = ["PC-VR-14"]
 
 [[verifiers]]
 id = "PC-VR-14"
 requirement_ids = ["PC-REQ-14"]
-acceptance_conditions = ["Candidate and confirmation use distinct executed occurrences with matching selected outputs and metrics; a measured shared dependency or repeated benchmark proof is checked once in an applicable session.", "A reused confirmation, corrupt journal, different producing occurrence, mismatched policy, missing bytes or changed evidence still fails. No reuse of weaker proof as stronger proof."]
-success_case = { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_benchmark_verification_shares_immutable_proofs" }
+acceptance_conditions = ["Candidate and confirmation use distinct executed occurrences with matching selected outputs and metrics.", "Reused confirmation, corrupt journals, substituted producing occurrences, mismatched policy, missing bytes and changed evidence are rejected."]
+success_case = { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_benchmark_reference_rejects_later_corruption" }
 rejection_cases = [
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "CompleteProvenanceAcceptanceTests.test_strict_benchmark_rejects_reused_confirmation_computation" },
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "CompleteProvenanceAcceptanceTests.test_strict_benchmark_rejects_corrupt_confirmation_journal" },

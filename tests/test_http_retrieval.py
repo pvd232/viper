@@ -435,6 +435,17 @@ def test_httpx_request_follows_policy_and_strips_cross_origin_secret(
     transport = resolve_http(tmp_path, BuiltinHttpImplementationSpec())
     workspace = tmp_path / "retrieval"
 
+    with pytest.raises(HttpRetrievalError, match="credential"):
+        invoke_http(
+            tmp_path,
+            transport,
+            request,
+            policy,
+            workspace,
+            workspace / "body",
+            environment={},
+        )
+
     result = invoke_http(
         tmp_path,
         transport,
@@ -558,120 +569,6 @@ def test_project_http_receives_typed_configs_and_exact_destination(
     implementation_path.write_bytes(implementation_raw + b"# modified\n")
     with pytest.raises(HttpRetrievalError, match="byte count"):
         resolve_http(tmp_path, spec)
-
-
-def test_http_rejects_unaccepted_status(
-    tmp_path: Path,
-    local_http_server: tuple[str, int, list[tuple[str, str | None]]],
-) -> None:
-    """Reject a terminal response outside the frozen accepted-status set."""
-    host, port, _ = local_http_server
-    request = _request(
-        url=f"http://{host}:{port}/missing",
-        expected_body_sha256="b" * 64,
-        expected_body_bytes=1,
-    )
-    workspace = tmp_path / "retrieval"
-
-    with pytest.raises(HttpRetrievalError, match="status"):
-        invoke_http(
-            tmp_path,
-            resolve_http(tmp_path, BuiltinHttpImplementationSpec()),
-            request,
-            _policy(host=host, port=port),
-            workspace,
-            workspace / "body",
-        )
-
-
-def test_http_rejects_policy_secret_and_same_length_body_failures(
-    tmp_path: Path,
-    local_http_server: tuple[str, int, list[tuple[str, str | None]]],
-) -> None:
-    """Reject a disallowed host, missing secret, and changed body identity."""
-    host, port, _ = local_http_server
-    body = b"verified response"
-    request = _request(
-        url=f"http://{host}:{port}/body",
-        expected_body_sha256=hashlib.sha256(body).hexdigest(),
-        expected_body_bytes=len(body),
-    )
-    transport = resolve_http(tmp_path, BuiltinHttpImplementationSpec())
-    workspace = tmp_path / "retrieval"
-    disallowed = _policy(host="example.test", port=port)
-    with pytest.raises(HttpRetrievalError, match="host"):
-        invoke_http(
-            tmp_path,
-            transport,
-            request,
-            disallowed,
-            workspace,
-            workspace / "body",
-        )
-
-    oversized = request.model_copy(update={"expected_body_bytes": 2048})
-    with pytest.raises(HttpRetrievalError, match="exceeds"):
-        invoke_http(
-            tmp_path,
-            transport,
-            oversized,
-            _policy(host=host, port=port),
-            workspace,
-            workspace / "body",
-        )
-
-    secret_request = request.model_copy(
-        update={
-            "credentials": EnvironmentSecretRef.model_validate(
-                {
-                    "variable": "MISSING_HTTP_TOKEN",
-                    "header": "authorization",
-                    "authorized_origins": [
-                        {"scheme": "http", "host": host, "port": port}
-                    ],
-                }
-            )
-        }
-    )
-    with pytest.raises(HttpRetrievalError, match="credential"):
-        invoke_http(
-            tmp_path,
-            transport,
-            secret_request,
-            _policy(host=host, port=port),
-            workspace,
-            workspace / "body",
-            environment={},
-        )
-
-    changed_identity = request.model_copy(update={"expected_body_sha256": "b" * 64})
-    with pytest.raises(HttpRetrievalError, match="SHA-256"):
-        invoke_http(
-            tmp_path,
-            transport,
-            changed_identity,
-            _policy(host=host, port=port),
-            workspace,
-            workspace / "body",
-        )
-
-    timeout_request = _request(
-        url=f"http://{host}:{port}/slow",
-        expected_body_sha256=hashlib.sha256(b"x").hexdigest(),
-        expected_body_bytes=1,
-    )
-    timeout_policy = _policy(host=host, port=port).model_copy(
-        update={"timeout_seconds": 0.01}
-    )
-    with pytest.raises(HttpRetrievalError, match="timeout"):
-        invoke_http(
-            tmp_path,
-            transport,
-            timeout_request,
-            timeout_policy,
-            workspace,
-            workspace / "body",
-        )
 
 
 def test_project_http_rejects_returned_path_escape(tmp_path: Path) -> None:

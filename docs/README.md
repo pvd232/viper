@@ -102,6 +102,6 @@ See the [workflow coverage map](https://github.com/pvd232/viper/blob/main/docs/d
 From the repository root, with `.venv` active:
 
 ```bash
-python -m pytest tests/test_documentation.py tests/test_public_inventory.py -q
+python -m pytest tests/test_documentation.py -q
 python -m pytest tests/test_readme_workflow.py -q
 ```

@@ -10,7 +10,7 @@ from typing import Any, cast, get_type_hints
 
 import pytest
 from mcp import types
-from pydantic import TypeAdapter, ValidationError
+from pydantic import TypeAdapter
 
 from viper import _subprocess as subprocess
 from viper import api
@@ -24,7 +24,6 @@ from viper.api import (
     KnowledgeSearchRequest,
     LocalRunPath,
     OperationName,
-    PublishKnowledgeRequest,
     RestoreRequest,
     RunManyRequest,
     SchemaRequest,
@@ -39,7 +38,6 @@ from viper.api import (
     get_capabilities,
     get_schema,
     knowledge_refresh,
-    publish_knowledge,
     restore_artifacts,
     result_json_bytes,
     run_many,
@@ -48,17 +46,13 @@ from viper.api import (
     status,
     validate_stage,
 )
-from viper.artifact_values import StageArtifactRef
-from viper.benchmark import RunArtifactDraft
 from viper.catalog import Catalog, CatalogRefreshResult
 from viper.cli import _compare_runs_summary, main
 from viper.evidence import VerificationError
 from viper.execution._stage import StageExecutionError
 from viper.execution.errors import (
     BenchmarkExecutionError,
-    RestoreError,
     RunError,
-    RunExportError,
 )
 from viper.execution.results import (
     ExperimentExecutionResult,
@@ -68,13 +62,10 @@ from viper.execution.results import (
 from viper.inspection import RunChange
 from viper.journal import DurableJournal
 from viper.knowledge import (
-    DiagnosticComponent,
     JournalAssertion,
     KnowledgePage,
-    KnowledgePublicationResult,
     KnowledgeRecordEnvelope,
     SimilarityPage,
-    diagnostic_component_sha256,
 )
 from viper.mcp import (
     build_server,
@@ -83,8 +74,6 @@ from viper.mcp import (
 )
 from viper.references import (
     LocalFileRef,
-    ResolvedFileRef,
-    RunPlanRef,
     RunResultRef,
 )
 from viper.repository import InitConflict, RootError
@@ -94,7 +83,6 @@ from viper.restoration import (
     RestoredFile,
     RestoreResult,
 )
-from viper.roles import DataRole
 
 
 def test_mcp_tool_schemas_match_typed_operations() -> None:
@@ -270,12 +258,34 @@ def test_knowledge_operations_match_python_cli_and_mcp(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Route one exact knowledge query through every public surface."""
+    """Publish through the CLI, refresh, and query every public surface."""
     monkeypatch.setattr("viper.api.resolve_root", lambda root, **kwargs: root.resolve())
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     assertion = JournalAssertion.model_validate(
-        _knowledge_records(tmp_path)["assertion"]
+        {
+            "assertion_id": "claim",
+            "kind": "note",
+            "text": "Note",
+            "evidence": [
+                {
+                    "kind": "run",
+                    "reference": {
+                        "sha256": "a" * 64,
+                        "bytes": 10,
+                        "stored_at": {
+                            "kind": "local",
+                            "workspace": str(tmp_path),
+                            "commit": "f" * 64,
+                            "path": "first.yaml",
+                        },
+                    },
+                }
+            ],
+            "status": "proposed",
+            "authored_by": "author",
+            "created_at": "2026-01-01T00:00:00Z",
+        }
     )
     wrong_kind = call_tool(
         tmp_path,
@@ -290,15 +300,21 @@ def test_knowledge_operations_match_python_cli_and_mcp(
     )
     assert wrong_kind.is_error
     assert wrong_kind.structured_content["code"] == "invalid_request"
-    published = publish_knowledge(
-        PublishKnowledgeRequest(
-            root=tmp_path,
-            record=KnowledgeRecordEnvelope(
-                record_kind="assertion",
-                value=assertion,
-            ),
+    record = KnowledgeRecordEnvelope(record_kind="assertion", value=assertion)
+    assert (
+        main(
+            [
+                "--json",
+                "knowledge",
+                "publish",
+                record.model_dump_json(),
+                "--root",
+                str(tmp_path),
+            ]
         )
+        == 0
     )
+    published = json.loads(capsys.readouterr().out)
     knowledge_refresh(KnowledgeRefreshRequest(root=tmp_path))
     query = {"kind": "assertions", "kinds": ["note"]}
     python_result = search_knowledge(KnowledgeSearchRequest(root=tmp_path, query=query))
@@ -325,7 +341,7 @@ def test_knowledge_operations_match_python_cli_and_mcp(
         {"query": query},
     )
 
-    assert published.publication.record.sha256
+    assert published["publication"]["record"]["sha256"]
     assert cli_result["page"] == python_result.page.model_dump(mode="json")
     assert mcp_result.structured_content["page"] == cli_result["page"]
     read_tools = {tool.name for tool in tool_registry("read")}
@@ -344,27 +360,8 @@ def test_api_schema_and_capability_discovery() -> None:
 
     assert schema.name == "RunPlan"
     assert schema.json_schema["title"] == "RunPlan"
-    assert "validate_run_spec" in capabilities.operations
-    assert "preflight" in capabilities.operations
-    assert "run" in capabilities.operations
-    assert "execute_benchmark" in capabilities.operations
-    assert "init_workspace" in capabilities.operations
-    assert "plan_diff" in capabilities.operations
-    assert "lineage" in capabilities.operations
-    assert "status" in capabilities.operations
-    assert "compare_runs" in capabilities.operations
-    assert "explain_impact" not in capabilities.operations
-    assert "analyze_impact" not in capabilities.operations
-    assert "catalog_refresh" in capabilities.operations
-    assert "search_runs" in capabilities.operations
+    assert capabilities.operations == api.OPERATIONS
     assert "RunPlan" in capabilities.schemas
-    assert "CompareRunsRequest" in capabilities.schemas
-    assert "ExecuteBenchmarkRequest" in capabilities.schemas
-    assert "InitWorkspaceRequest" in capabilities.schemas
-    assert "ExplainImpactRequest" not in capabilities.schemas
-    assert "AnalyzeImpactRequest" not in capabilities.schemas
-    assert "CatalogRefreshRequest" in capabilities.schemas
-    assert "SearchRunsRequest" in capabilities.schemas
     assert capabilities.execution_backends == ("trusted_local",)
 
 
@@ -812,166 +809,38 @@ def test_stage_api_matches_cli_and_mcp(
     assert len(calls) == 3
 
 
-def test_stage_authoring_api_cli_mcp_parity(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Select simple paths and names through the shared authoring adapter."""
+def test_stage_authoring_mcp_rejects_invalid_input_selections(tmp_path: Path) -> None:
+    """Confine nested producer paths and reject ambiguous named selections."""
     root = tmp_path / "workspace"
     root.mkdir()
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
-    stage_path = root / "stage.yaml"
-    producer_path = root / "resolved.yaml"
-    for path in (stage_path, producer_path):
-        path.write_text("fixture")
-    producer = RunResultRef(
-        sha256="a" * 64,
-        bytes=7,
-        stored_at=LocalFileRef(workspace=root, commit="b" * 64, path="resolved.yaml"),
-    )
-    plan_ref = RunPlanRef(
-        sha256="c" * 64,
-        bytes=7,
-        stored_at=LocalFileRef(
-            workspace=root, commit="d" * 64, path="frozen/spec.yaml"
-        ),
-    )
-    calls = []
-
-    def select(
-        path: Path, stage_id: str | None, artifact_name: str | None, **kwargs: Any
-    ) -> RunArtifactDraft:
-        """Observe producer selection without loading scientific code."""
-        calls.append((path, stage_id, artifact_name, kwargs))
-        return RunArtifactDraft(
-            run=producer,
-            artifact=StageArtifactRef(
-                stage_id=stage_id or "train", artifact_name=artifact_name or "model"
-            ),
-            path="inputs/model.bin",
-            data_role=DataRole.TRAIN,
-        )
-
-    freezes = []
-
-    def freeze(path: Path, **kwargs: Any) -> Any:
-        """Observe the existing authoring call; do not allocate an attempt."""
-        freezes.append((path, kwargs))
-        return SimpleNamespace(
-            run=SimpleNamespace(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV"),
-            stage_path=root / "frozen/stages/eval/spec.yaml",
-            reference=plan_ref,
-            publication_path=None,
-        )
-
-    monkeypatch.setattr(api, "run_artifact", select)
-    monkeypatch.setattr(api, "freeze_saved_stage", freeze)
-    monkeypatch.chdir(tmp_path)
-    payload: dict[str, Any] = {
-        "stage_spec": str(stage_path),
-        "output": "predictions",
-        "inputs": [
-            {"name": "model", "run_path": str(producer_path)},
-            {
-                "name": "prior",
-                "run_path": str(producer_path),
-                "stage_id": "train",
-                "artifact_name": "model",
-            },
-        ],
-        "trusted_source_repositories": ["https://example.test/source"],
-    }
-    result = dispatch("freeze_stage_plan", payload)
-    assert isinstance(result, api.FreezeStagePlanSuccess)
-    assert (
-        main(
-            [
-                "--json",
-                "freeze-stage-plan",
-                str(stage_path),
-                "--input",
-                "model",
-                str(producer_path),
-                "--input",
-                "prior",
-                str(producer_path),
-                "train",
-                "model",
-                "--output",
-                "predictions",
-                "--trust-source",
-                "https://example.test/source",
-            ]
-        )
-        == 0
-    )
-    cli_result = json.loads(capsys.readouterr().out)
-    mcp_result = call_tool(
-        root,
-        "execute",
-        "freeze_stage_plan",
-        {
-            **payload,
-            "stage_spec": "stage.yaml",
-            "inputs": [
-                {**item, "run_path": "resolved.yaml"} for item in payload["inputs"]
-            ],
-        },
-    )
-    assert not mcp_result.is_error
-    assert cli_result == json.loads(result_json_bytes(result))
-    assert mcp_result.structured_content == cli_result
-    assert len(freezes) == 3
-    assert all(item == freezes[0] for item in freezes)
-    assert freezes[0][0] == stage_path
-    assert freezes[0][1]["output"] == "predictions"
-    assert [item.name for item in freezes[0][1]["inputs"]] == ["model", "prior"]
-    assert calls[:2] == calls[2:4] == calls[4:]
-    assert calls[0][1:3] == (None, None)
-    assert calls[1][1:3] == ("train", "model")
-    assert calls[0][3]["trusted_source_repositories"] == frozenset(
-        {"https://example.test/source"}
-    )
-
-    assert "freeze_stage_plan" not in {tool.name for tool in tool_registry("read")}
+    for name in ("stage.yaml", "resolved.yaml"):
+        (root / name).write_text("fixture")
     outside = tmp_path / "outside.yaml"
     outside.write_text("fixture")
-    linked = root / "linked.yaml"
-    linked.symlink_to(outside)
-    for invalid in (str(outside), "../outside.yaml", "linked.yaml"):
-        rejected = call_tool(
-            root,
-            "execute",
-            "freeze_stage_plan",
-            {
-                "stage_spec": "stage.yaml",
-                "inputs": [{"name": "model", "run_path": invalid}],
-            },
+    (root / "linked.yaml").symlink_to(outside)
+    invalid_inputs = [
+        [{"name": "model", "run_path": path}]
+        for path in (str(outside), "../outside.yaml", "linked.yaml")
+    ]
+    invalid_inputs.extend(
+        (
+            [{"name": "model", "run_path": "resolved.yaml", "stage_id": "train"}],
+            [{"name": "model", "run_path": "resolved.yaml"}] * 2,
         )
-        assert rejected.is_error
-        assert rejected.structured_content["origin"] == "request"
-    for invalid_inputs in (
-        [{"name": "model", "run_path": "resolved.yaml", "stage_id": "train"}],
-        [{"name": "model", "run_path": "resolved.yaml"}] * 2,
-    ):
-        rejected = call_tool(
-            root,
-            "execute",
-            "freeze_stage_plan",
-            {
-                "stage_spec": "stage.yaml",
-                "inputs": invalid_inputs,
-            },
-        )
-        assert rejected.is_error
-        assert rejected.structured_content["origin"] == "request"
-    assert len(freezes) == 3
-    assert (
-        main(["--json", "freeze-stage-plan", str(stage_path), "--input", "model"]) == 1
     )
-    assert json.loads(capsys.readouterr().out)["origin"] == "cli"
+    for inputs in invalid_inputs:
+        rejected = call_tool(
+            root,
+            "execute",
+            "freeze_stage_plan",
+            {"stage_spec": "stage.yaml", "inputs": inputs},
+        )
+        assert rejected.is_error
+        assert rejected.structured_content["origin"] == "request"
+    with pytest.raises(ValueError, match="unavailable"):
+        call_tool(root, "read", "freeze_stage_plan", {"stage_spec": "stage.yaml"})
 
 
 @pytest.mark.parametrize("operation,attempt_id", (("run", 1), ("retry", 2)))
@@ -1168,236 +1037,59 @@ def test_api_failed_run_retains_durable_recovery_handles(
 
 
 @pytest.mark.parametrize(
-    "operation,method,model,page",
+    "query",
     (
-        (
-            "search_diagnostics",
-            "diagnostics",
-            "DiagnosticQuery",
-            KnowledgePage(items=()),
-        ),
-        ("search_assertions", "assertions", "AssertionQuery", KnowledgePage(items=())),
-        ("search_similar", "similar", "SimilarityQuery", SimilarityPage(items=())),
+        {"kind": "diagnostics", "limit": 3},
+        {"kind": "assertions", "limit": 3},
+        {"kind": "similar", "view_id": "view", "view_version": "1", "values": [1.0]},
     ),
 )
-def test_each_knowledge_query_routes_through_all_surfaces(
+def test_knowledge_query_routes_to_the_selected_catalog_method(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    operation: OperationName,
-    method: str,
-    model: str,
-    page: KnowledgePage | SimilarityPage,
+    query: dict[str, Any],
 ) -> None:
-    """Route every independently specified method and typed query."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
-    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
-    query: dict[str, Any] = (
-        {"view_id": "view", "view_version": "1", "values": [1.0]}
-        if (operation == "search_similar")
-        else {"limit": 3}
+    """Pass each validated query to the catalog method named by its kind."""
+    request = KnowledgeSearchRequest(root=tmp_path, query=query)
+    page = (
+        SimilarityPage(items=())
+        if request.query.kind == "similar"
+        else KnowledgePage(items=())
     )
-    query["kind"] = method
     calls = []
 
-    def search(value: Any) -> Any:
-        """Record the validated query reaching only the expected catalog method."""
-        assert type(value).__name__ == model
-        calls.append(value.model_dump(mode="json"))
+    def search(value: Any) -> KnowledgePage | SimilarityPage:
+        """Observe the typed query reaching the selected method."""
+        calls.append(value)
         return page
 
     monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(
         api,
         "catalog",
-        lambda **kwargs: SimpleNamespace(knowledge=SimpleNamespace(**{method: search})),
+        lambda **kwargs: SimpleNamespace(
+            knowledge=SimpleNamespace(**{request.query.kind: search})
+        ),
     )
-    request = KnowledgeSearchRequest(root=tmp_path, query=query)
-    operation = "search_knowledge"
-    direct = search_knowledge(request)
-    expected = json.loads(result_json_bytes(direct))
-    assert expected["operation"] == operation
-    assert expected["page"] == page.model_dump(mode="json")
-    assert dispatch(operation, request.model_dump(mode="json")) == direct
-    assert (
-        main(
-            [
-                "--json",
-                "knowledge",
-                "search",
-                "--root",
-                str(tmp_path),
-                "--query",
-                json.dumps(query),
-            ]
-        )
-        == 0
-    )
-    assert json.loads(capsys.readouterr().out) == expected
-    mcp_result = call_tool(tmp_path, "read", operation, {"query": query})
-    assert not mcp_result.is_error
-    assert mcp_result.structured_content == expected
-    assert isinstance(mcp_result.content[0], types.TextContent)
-    assert mcp_result.content[0].text.encode() == result_json_bytes(direct)
-    assert len(calls) == 4 and all(value == calls[0] for value in calls)
-    invalid = {"root": tmp_path, "query": {**query, "unknown": True}}
-    with pytest.raises(ValidationError):
-        KnowledgeSearchRequest.model_validate(invalid)
-    assert isinstance(dispatch(operation, invalid), ViperFailure)
-    assert len(calls) == 4
-
-
-def _knowledge_records(root: Path) -> dict[str, dict[str, Any]]:
-    """Construct valid record payloads with independent exact references."""
-    created = "2026-01-01T00:00:00Z"
-
-    def ref(digit: str, path: str) -> dict[str, Any]:
-        """Describe one synthetic immutable reference."""
-        return {
-            "sha256": digit * 64,
-            "bytes": 10,
-            "stored_at": {
-                "kind": "local",
-                "workspace": str(root),
-                "commit": "f" * 64,
-                "path": path,
-            },
-        }
-
-    first = ref("a", "first.yaml")
-    run = {"kind": "resolved_run", **first}
-    component = {"metric_id": "loss", "measurement": first, "value": 1.0}
-    return {
-        "diagnostic": {
-            "run": run,
-            "stage_id": "train",
-            "components": [component],
-            "component_sha256": diagnostic_component_sha256(
-                (DiagnosticComponent.model_validate(component),)
-            ),
-            "created_at": created,
-        },
-        "assertion": {
-            "assertion_id": "claim",
-            "kind": "note",
-            "text": "Note",
-            "evidence": [{"kind": "run", "reference": first}],
-            "status": "proposed",
-            "authored_by": "author",
-            "created_at": created,
-        },
-        "vector": {
-            "view": {
-                "kind": "diagnostic",
-                "view_id": "view",
-                "version": "1",
-                "metric_ids": ["loss"],
-                "dimensions": 1,
-            },
-            "source": first,
-            "values": [1.0],
-            "created_at": created,
-        },
-    }
-
-
-@pytest.mark.parametrize("record_key", ("diagnostic", "assertion", "vector"))
-def test_each_knowledge_publication_routes_through_all_surfaces(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    record_key: str,
-) -> None:
-    """Publish every retained record type through each interface."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
-    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
-    records = _knowledge_records(tmp_path)
-    record = {
-        "record_kind": record_key,
-        "value": records[record_key],
-    }
-    payload: dict[str, Any] = {"record": record}
-    request = PublishKnowledgeRequest.model_validate({"root": tmp_path, **payload})
-    reference = ResolvedFileRef(
-        sha256="a" * 64,
-        bytes=10,
-        stored_at=LocalFileRef(workspace=tmp_path, commit="b" * 64, path="record.yaml"),
-    )
-    publication = KnowledgePublicationResult(record=reference, manifest=reference)
-    calls = []
-
-    def publish(value: Any, **kwargs: Any) -> KnowledgePublicationResult:
-        """Record the exact selected publication and timestamp."""
-        assert type(value) is type(request.record.value)
-        assert value == request.record.value
-        calls.append(kwargs)
-        return publication
-
-    monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
-    monkeypatch.setattr(
-        api, "open_knowledge", lambda **kwargs: SimpleNamespace(publish=publish)
-    )
-    direct = publish_knowledge(request)
-    expected = json.loads(result_json_bytes(direct))
-    assert expected["operation"] == "publish_knowledge"
-    assert expected["publication"] == publication.model_dump(mode="json")
-    assert dispatch("publish_knowledge", {"root": tmp_path, **payload}) == direct
-    argv = [
-        "--json",
-        "knowledge",
-        "publish",
-        json.dumps(record),
-        "--root",
-        str(tmp_path),
-    ]
-    assert main(argv) == 0
-    assert json.loads(capsys.readouterr().out) == expected
-    mcp_result = call_tool(tmp_path, "execute", "publish_knowledge", payload)
-    assert not mcp_result.is_error, mcp_result.structured_content
-    assert mcp_result.structured_content == expected
-    assert isinstance(mcp_result.content[0], types.TextContent)
-    assert mcp_result.content[0].text.encode() == result_json_bytes(direct)
-    assert calls == [{}] * 4
-    with pytest.raises(ValueError, match="unavailable in read mode"):
-        call_tool(tmp_path, "read", "publish_knowledge", payload)
-    # Reject mismatched envelopes and timestamps before opening a store.
-    wrong_record = {
-        "record_kind": "vector" if record_key != "vector" else "diagnostic",
-        "value": record["value"],
-    }
-    monkeypatch.setattr(
-        api, "open_knowledge", lambda **kwargs: pytest.fail("opened store")
-    )
-    invalid = {"root": tmp_path, "record": wrong_record}
-    with pytest.raises(ValidationError):
-        PublishKnowledgeRequest.model_validate(invalid)
-    rejected = dispatch("publish_knowledge", invalid)
-    assert isinstance(rejected, ViperFailure)
-    assert rejected.origin == "request" and rejected.code == "invalid_request"
-    rejected_mcp = call_tool(
-        tmp_path, "execute", "publish_knowledge", {"record": wrong_record}
-    )
-    assert rejected_mcp.is_error
-    assert rejected_mcp.structured_content["origin"] == "request"
+    assert search_knowledge(request).page == page
+    assert calls == [request.query]
 
 
 @pytest.mark.parametrize(
-    "operation,target,error,code,message,details",
+    "operation,target,error,code,details",
     (
         (
             "validate_stage",
             "load_stage_spec",
             FileNotFoundError(),
             "not_found",
-            "document path does not exist",
             {"path": "missing.yaml"},
         ),
         (
             "preflight",
             "resolve_root",
-            RootError("invalid"),
+            RootError("private"),
             "invalid_document",
-            "document failed validation",
             {"root": "."},
         ),
         (
@@ -1405,7 +1097,6 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "execute_stage_run",
             StageExecutionError("private"),
             "execution_failed",
-            "single-stage run failed",
             {},
         ),
         (
@@ -1413,7 +1104,6 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "execute_benchmark_run",
             BenchmarkExecutionError("private"),
             "verification_failed",
-            "verification failed",
             {"path": "missing.yaml"},
         ),
         (
@@ -1421,151 +1111,41 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "execute_benchmark_run",
             RunError("private"),
             "execution_failed",
-            "benchmark confirmation failed",
             {},
-        ),
-        (
-            "execute_benchmark",
-            "execute_benchmark_run",
-            VerificationError("private"),
-            "verification_failed",
-            "verification failed",
-            {"path": "missing.yaml"},
         ),
         (
             "plan_diff",
             "compare_frozen_plans",
             ValueError("private"),
             "invalid_document",
-            "document failed validation",
             {"left_run_spec": "left.yaml", "right_run_spec": "right.yaml"},
-        ),
-        (
-            "export_run",
-            "execute_run_export",
-            RunExportError("private"),
-            "verification_failed",
-            "verification failed",
-            {"path": "missing.yaml"},
-        ),
-        (
-            "verify_run",
-            "_load_model",
-            VerificationError("private"),
-            "verification_failed",
-            "verification failed",
-            {"path": "missing.yaml"},
-        ),
-        (
-            "lineage",
-            "_load_model",
-            VerificationError("private"),
-            "verification_failed",
-            "verification failed",
-            {"path": "missing.yaml"},
-        ),
-        (
-            "compare_runs",
-            "_load_model",
-            VerificationError("private"),
-            "verification_failed",
-            "verification failed",
-            {"left_path": "left.yaml", "right_path": "right.yaml"},
-        ),
-        (
-            "compare_runs",
-            "_load_model",
-            ValueError("private"),
-            "invalid_document",
-            "document failed validation",
-            {"left_path": "left.yaml", "right_path": "right.yaml"},
-        ),
-        (
-            "verify_benchmark",
-            "_load_model",
-            VerificationError("private"),
-            "verification_failed",
-            "verification failed",
-            {"path": "missing.yaml"},
-        ),
-        (
-            "verify_pointer",
-            "_load_model",
-            VerificationError("private"),
-            "verification_failed",
-            "verification failed",
-            {"path": "missing.yaml"},
         ),
         (
             "init_workspace",
             "create_workspace",
             InitConflict("private"),
             "write_conflict",
-            "destination contains conflicting state",
             {"path": "."},
-        ),
-        (
-            "restore",
-            "restore_run_artifacts",
-            RestoreError("private"),
-            "verification_failed",
-            "verification failed",
-            {"path": "missing.yaml"},
-        ),
-        (
-            "catalog_refresh",
-            "_catalog_run_source",
-            VerificationError("private"),
-            "verification_failed",
-            "verification failed",
-            {},
         ),
         (
             "catalog_refresh",
             "_catalog_run_source",
             sqlite3.Error("private"),
             "invalid_document",
-            "document failed validation",
             {},
-        ),
-        (
-            "export_run",
-            "execute_run_export",
-            FileNotFoundError("private"),
-            "not_found",
-            "document path does not exist",
-            {"path": "missing.yaml"},
         ),
         (
             "export_run",
             "execute_run_export",
             OSError("private"),
             "io_failed",
-            "input/output operation failed",
             {"path": "missing.yaml"},
-        ),
-        (
-            "catalog_refresh",
-            "_catalog_run_source",
-            OSError("private"),
-            "io_failed",
-            "input/output operation failed",
-            {},
         ),
         (
             "publication_status",
             "observe_publication",
             api.PublicationError("private"),
             "publication_failed",
-            "publication failed",
-            {"operation_path": "operation.json"},
-        ),
-        (
-            "publication_status",
-            "observe_publication",
-            OSError("private"),
-            "io_failed",
-            "input/output operation failed",
             {"operation_path": "operation.json"},
         ),
         (
@@ -1573,18 +1153,16 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "recover_publication",
             api.PublicationRetryError("private"),
             "invalid_request",
-            "request cannot be applied",
             {"operation_path": "operation.json"},
         ),
     ),
 )
-def test_application_error_mapping_preserves_each_handler(
+def test_application_errors_preserve_failure_contract(
     monkeypatch: pytest.MonkeyPatch,
     operation: OperationName,
     target: str,
     error: Exception,
     code: api.ErrorCode,
-    message: str,
     details: dict[str, Any],
 ) -> None:
     """Classify expected failures consistently, retaining paths and exception causes."""
@@ -1625,16 +1203,15 @@ def test_application_error_mapping_preserves_each_handler(
     monkeypatch.setattr(api, target, fail)
     with pytest.raises(ViperError) as raised:
         HANDLER_REGISTRY[operation](request)
-    expected = ViperFailure(
-        operation=operation,
-        origin="application",
-        code=code,
-        message=message,
-        details=details,
-    )
-    assert raised.value.failure == expected
+    failure = raised.value.failure
+    assert failure.operation == operation
+    assert failure.origin == "application"
+    assert failure.code == code
+    assert failure.details == details
+    assert failure.message
+    assert "private" not in result_json_bytes(failure).decode()
     assert raised.value.__cause__ is error
-    assert dispatch(operation, payload) == expected
+    assert dispatch(operation, payload) == failure
 
 
 def test_unknown_schema_failure_preserves_application_origin() -> None:

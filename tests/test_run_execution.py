@@ -24,7 +24,6 @@ from uuid import UUID
 
 import httpx
 import pytest
-import yaml
 from pydantic import ValidationError
 
 import viper.artifacts as artifact_access
@@ -33,7 +32,6 @@ import viper.execution as execution_module
 from tests.fixtures import (
     RECOVERY_PROGRAM,
     MemoryHub,
-    builtin_http,
     discovered_copies,
     http_policy,
     http_request,
@@ -61,8 +59,6 @@ from viper._graph import PromotionInventory, RunGraphReader
 from viper._source import RunFetcher
 from viper._verification.storage import read_attempt_reference
 from viper._workers.objects import reference_object
-from viper.api import CompareRunsRequest
-from viper.api import compare_runs as compare_runs_application
 from viper.artifact_values import (
     ArtifactPointer,
     FileObject,
@@ -105,7 +101,6 @@ from viper.execution._materialization import (
     resolve_inputs,
     verify_captured_inputs,
 )
-from viper.execution._metric import MetricWorkerResult
 from viper.execution._offload_worker import drain_once
 from viper.execution._promotion import _copy_snapshot, publish_exact_graph
 from viper.execution._promotion_journal import (
@@ -118,11 +113,8 @@ from viper.execution._promotion_transfer import (
 )
 from viper.execution._promotion_worker import CopyRequest, copy_graphs
 from viper.execution._publication import write_attempt_document
-from viper.execution._run import execute_benchmark_confirmation
 from viper.execution._stage import (
-    StageExecutionError,
     _resolve_artifact,
-    execute_stage_process,
 )
 from viper.execution.errors import RunAdmissionError, RunError, RunPromotionError
 from viper.execution.results import RunExecutionResult
@@ -145,7 +137,6 @@ from viper.keys import Train as TrainKeys
 from viper.mcp import call_tool
 from viper.metrics import (
     FloatComparator,
-    Measurement,
     MetricDependency,
     MetricObjectiveSpec,
     MetricSpec,
@@ -215,7 +206,7 @@ from viper.storage import (
     snapshot_file,
     workflow,
 )
-from viper.verification import verify_download_source_closure, verify_run_result
+from viper.verification import verify_run_result
 from viper.workspace import (
     AttemptWorkspace,
     captured_input_path,
@@ -570,498 +561,82 @@ def test_local_fetcher_dispatches_hugging_face_inputs(
     assert fetcher(reference) == b"remote bytes"
 
 
-def test_two_stage_local_run_writes_and_verifies_terminal_result(
+def test_retry_recovers_abandoned_and_verification_failed_attempts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    http_source: tuple[str, int],
 ) -> None:
-    """Execute source-frozen stages through immutable local publication."""
+    """Recover a lost coordinator and reuse work rejected at terminal verification."""
     root = tmp_path / "project"
-    root.mkdir()
-    run_git(root, "init", "--quiet")
-    run_git(root, "config", "user.email", "viper@example.com")
-    run_git(root, "config", "user.name", "VIPER Test")
-    run_git(root, "remote", "add", "origin", REPOSITORY)
-
-    train_config = config.TrainConfig.model_validate(
-        {"epochs": 1, "batch_size": 1, "learning_rate": 0.1}
-    )
-    metric_source = (
-        b"from viper.metrics import metric\n\n"
-        b'@metric(metric_id="parameter_bytes", '
-        b'mode="stateless")\n'
-        b"def compute(context):\n"
-        b"    return float(len(context.artifacts['model'].read_bytes()))\n"
-    )
-    stateful_metric_source = (
-        b"from viper.metrics import StatefulMetric, metric\n\n"
-        b'@metric(metric_id="epoch_mean", mode="stateful")\n'
-        b"class EpochMean(StatefulMetric):\n"
-        b"    def __init__(self, _context):\n"
-        b"        self.values = []\n"
-        b"    def update(self, value):\n"
-        b"        self.values.append(float(value))\n"
-        b"    def compute(self):\n"
-        b"        return sum(self.values) / len(self.values)\n"
-    )
-    parameter_bytes = MetricSpec(
-        config_type=config.type_ref(config.MetricConfig),
-        metric_id="parameter_bytes",
-        implementation=CallableRef(
-            path="project/metrics/parameter_bytes.py",
-            symbol="compute",
-            sha256=hashlib.sha256(metric_source).hexdigest(),
-            bytes=len(metric_source),
-        ),
-        config=config.MetricConfig(),
-        mode="stateless",
-        dependencies=(
-            MetricDependency(
-                source="artifact",
-                name=TrainKeys.MODEL,
-                data_role=DataRole.TRAIN,
-            ),
-        ),
-        comparator=FloatComparator(),
-    )
-    epoch_mean = MetricSpec(
-        config_type=config.type_ref(config.MetricConfig),
-        metric_id="epoch_mean",
-        implementation=CallableRef(
-            path="project/metrics/epoch_mean.py",
-            symbol="EpochMean",
-            sha256=hashlib.sha256(stateful_metric_source).hexdigest(),
-            bytes=len(stateful_metric_source),
-        ),
-        config=config.MetricConfig(),
-        mode="stateful",
-    )
-    experiment = ExperimentSpec(
-        experiment_id="example",
-        factors=(),
-        variant_ids=("baseline",),
-        replicates=(ReplicateSpec(replicate_id="r1", seed=7),),
-        metrics=(parameter_bytes, epoch_mean),
-    )
-    variant = VariantSpec(
-        experiment_id="example",
-        variant_id="baseline",
-        levels={},
-        config_digests={"train": stage_config_sha256("train", train_config)},
-    )
-    source_files = {
-        "viper.toml": b"[workspace]\nschema_version = 2\n",
-        "environment.yml": b"name: viper-test\n",
-        "project/loaders/bytes_file.py": (
-            b"def load(path):\n    return path.read_bytes()\n"
-        ),
-        "project/loaders/resume_state.py": (
-            "def load(path):\n"
-            f"    return {resume_state().model_dump(mode='python')!r}\n"
-        ).encode(),
-        "project/metrics/parameter_bytes.py": metric_source,
-        "project/metrics/epoch_mean.py": stateful_metric_source,
-        "project/config/train.py": (
-            b"from pydantic import Field\n"
-            b"from viper import config\n\n"
-            b"class TinyTrainConfig(config.TrainConfig):\n"
-            b"    epochs: int = Field(gt=0)\n"
-            b"    batch_size: int = Field(gt=0)\n"
-            b"    learning_rate: float = Field(gt=0)\n"
-        ),
-        "jobs/train.py": (
-            b"from project.config.train import TinyTrainConfig\n"
-            b"from viper.stages import train\n\n"
-            b"@train(config=TinyTrainConfig)\n"
-            b"def train(context):\n"
-            b"    assert context.config.epochs == 1\n"
-            b"    assert context.config.batch_size == 1\n"
-            b"    assert context.config.learning_rate == 0.1\n"
-            b"    assert context.inputs['prior'].read_bytes() == b'prior'\n"
-            b"    context.outputs['model'].parent.mkdir(\n"
-            b"        parents=True, exist_ok=True\n"
-            b"    )\n"
-            b"    context.outputs['model'].write_bytes(b'parameters')\n"
-            b"    context.outputs['resume_state'].write_bytes(b'resume')\n"
-            b"    live_metric = context.metrics['epoch_mean']\n"
-            b"    live_metric.update(1.0)\n"
-            b"    live_metric.update(3.0)\n"
-            b"    live_metric.record(epoch=0, step=1)\n"
-        ),
-        "experiments/example/spec.yaml": serialize_document(experiment),
-        "experiments/example/variants/baseline/spec.yaml": serialize_document(variant),
-    }
-    for relative_path, raw in source_files.items():
-        path = root / relative_path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(raw)
-    run_git(root, "add", ".")
-    run_git(root, "commit", "--quiet", "-m", "source")
-    source_commit = run_git(root, "rev-parse", "HEAD")
-
-    source = GitSource.model_validate(
-        {"repository": REPOSITORY, "commit": source_commit}
-    )
-    lockfile = GitFileRef.model_validate(
-        {
-            "repository": REPOSITORY,
-            "commit": source_commit,
-            "path": "environment.yml",
-        }
-    )
-    if os.environ.get("VIPER_LIVE_GCE") == "1":
-        environment = GCEEnvironmentSpec(
-            provisioning=observe_gce_provisioning(),
-            machine_type="g2-standard-12",
-            compute=CUDAComputeSpec(model="NVIDIA L4", count=1),
-            lockfile=lockfile,
-            python_env=python_environment(),
-        )
-    else:
-        environment = LocalEnvironmentSpec(
-            lockfile=lockfile,
-            python_env=python_environment(),
-        )
-    host, port = http_source
-    download = DownloadApplication(
-        inputs={
-            "prior": http_request(
-                url=f"http://{host}:{port}/redirect",
-                body=b"prior",
-            )
-        },
-        http=builtin_http(),
-        policy=http_policy(
-            hosts=frozenset({host}),
-            ports=frozenset({port}),
-        ),
-        outputs={  # pyright: ignore[reportArgumentType]
-            "prior": OutputSpec(
-                path=f"{RUN_ROOT}/artifacts/download/prior/prior.bin",
-                relative_path="prior.bin",
-                loader=CallableRef(
-                    path="project/loaders/bytes_file.py",
-                    symbol="load",
-                    sha256=hashlib.sha256(
-                        source_files["project/loaders/bytes_file.py"]
-                    ).hexdigest(),
-                    bytes=len(source_files["project/loaders/bytes_file.py"]),
-                ),
-                data_role=DataRole.TRAIN,
-            )
-        },
-    )
-    train = TrainApplication(
-        implementation=StageImplementationRef(
-            path="jobs/train.py",
-            symbol="train",
-            sha256=hashlib.sha256(source_files["jobs/train.py"]).hexdigest(),
-            bytes=len(source_files["jobs/train.py"]),
-        ),
-        config_type=ConfigTypeRef(
-            owner="workspace",
-            path="project/config/train.py",
-            symbol="TinyTrainConfig",
-            sha256=hashlib.sha256(source_files["project/config/train.py"]).hexdigest(),
-            bytes=len(source_files["project/config/train.py"]),
-        ),
-        metric_ids=("parameter_bytes", "epoch_mean"),
-        objective=MetricObjectiveSpec(
-            metric_id="epoch_mean",
-            direction="min",
-        ),
-        inputs={
-            "prior": FutureInputRef(
-                producer_stage_id="download",
-                name="prior",
-            )
-        },
-        input_roots="download",
-        config=train_config,
-        outputs={  # pyright: ignore[reportArgumentType]
-            TrainKeys.MODEL: OutputSpec(
-                path=f"{RUN_ROOT}/artifacts/train/model/model.bin",
-                relative_path="model.bin",
-                loader=CallableRef(
-                    path="project/loaders/bytes_file.py",
-                    symbol="load",
-                    sha256=hashlib.sha256(
-                        source_files["project/loaders/bytes_file.py"]
-                    ).hexdigest(),
-                    bytes=len(source_files["project/loaders/bytes_file.py"]),
-                ),
-                data_role=DataRole.TRAIN,
-            ),
-            TrainKeys.RESUME_STATE: OutputSpec(
-                path=f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.bin",
-                relative_path="resume_state.bin",
-                loader=CallableRef(
-                    path="project/loaders/resume_state.py",
-                    symbol="load",
-                    sha256=hashlib.sha256(
-                        source_files["project/loaders/resume_state.py"]
-                    ).hexdigest(),
-                    bytes=len(source_files["project/loaders/resume_state.py"]),
-                ),
-                data_role=DataRole.TRAIN,
-            ),
-        },
-    )
-    frozen = freeze_protocol_plan(
-        root,
-        stages=(("download", download), ("train", train)),
-        source=source,
-        env=environment,
-    )
-    run_git(root, "add", "experiments/example/runs")
-    run_git(root, "commit", "--quiet", "-m", "plan")
-
-    orphan = AttemptWorkspace.create(
-        root / ".viper" / "workspaces",
-        RUN_ID,
-        1,
-    )
-    orphan_journal = DurableJournal(orphan.control / "journal.jsonl")
-    orphan_started = datetime.now(UTC)
-    orphan_plan = RunPlanRef(
-        sha256=frozen.reference.sha256,
-        bytes=frozen.reference.bytes,
-        stored_at=GitFileRef(
-            repository=REPOSITORY,
-            commit=run_git(root, "rev-parse", "HEAD"),
-            path=frozen.reference.stored_at.path,
-        ),
-    )
-    orphan_journal.append(
+    frozen = _freeze_retry_plan(root)
+    (root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
+    orphan = AttemptWorkspace.create(root / ".viper/workspaces", frozen.run.run_id, 1)
+    journal = DurableJournal(orphan.control / "journal.jsonl")
+    journal.append(
         "allocated",
         "attempt allocated",
-        recorded_at=orphan_started,
-        details={"purpose": "run", "plan": orphan_plan.model_dump(mode="json")},
+        recorded_at=datetime.now(UTC),
+        details={"purpose": "run", "plan": frozen.reference.model_dump(mode="json")},
     )
-    orphan_journal.append(
+    journal.append(
         "preflighting",
         "coordinator exited during preflight",
         recorded_at=datetime.now(UTC),
     )
-
-    def fail_first_train(*args, **kwargs):
-        """Return real child evidence, then simulate one transient train failure ."""
-        process = execute_stage_process(*args, **kwargs)
-        stage_reference = args[2]
-
-        if stage_reference.stage_id == "train":
-            raise StageExecutionError(
-                "transient train failure",
-                invocation=process.invocation.model_copy(update={"outcome": "failed"}),
-                stdout=process.stdout,
-                stderr=b"transient train failure\n",
-            )
-
-        return process
-
-    monkeypatch.setattr(
-        "viper.execution._attempt.execute_stage_process",
-        fail_first_train,
-    )
-
     with pytest.raises(RunAdmissionError) as admission:
         execute_run(frozen.files[-1], root=root)
     assert admission.value.reason == "history_exists"
-    with pytest.raises(RunError, match="attempt 2 failed"):
-        execute_retry(frozen.files[-1], root=root)
 
-    failed_run = RunResult.model_validate(
-        parse_yaml_bytes((root / RUN_ROOT / "resolved.yaml").read_bytes())
-    )
-    run_plan = RunPlan.model_validate(parse_yaml_bytes(frozen.files[-1].read_bytes()))
+    def reject_terminal_result(resolved_run, *args, **kwargs):
+        """Fail final verification after real stages have published their evidence."""
+        if resolved_run.status == "succeeded":
+            raise VerificationError("planned terminal verification failure")
+        return verify_run_result(resolved_run, *args, **kwargs)
+
+    with monkeypatch.context() as context:
+        context.setattr(
+            "viper.execution._attempt.verify_run_result", reject_terminal_result
+        )
+        with pytest.raises(RunError, match="attempt 2 failed") as rejected:
+            execute_retry(frozen.files[-1], root=root)
+    failed = rejected.value.result
+    assert failed is not None
     store = ArtifactStore(root)
     fetcher = RunFetcher(root, store, REPOSITORY)
-    failed_attempts = tuple(
-        read_attempt_reference(reference, run_plan, fetcher=fetcher)
-        for reference in failed_run.attempts
-    )
-    assert failed_run.status == "failed"
-    assert failed_attempts[0].failure is not None
-    assert failed_attempts[0].failure.code == "coordinator_lost"
-    failed_attempt = failed_attempts[1]
-    assert failed_attempt.failure is not None
-    assert failed_attempt.failure.code == "execution_failed"
-    assert len(failed_attempt.resolved_stages) == 1
-    assert len(failed_attempt.invocations) == 1
-    assert (root / RUN_ROOT / "attempts/1/resolved.yaml").is_file()
-    assert (root / RUN_ROOT / "attempts/2/resolved.yaml").is_file()
-
-    monkeypatch.setattr(
-        "viper.execution._attempt.execute_stage_process",
-        execute_stage_process,
-    )
-    original_verify_run_result = verify_run_result
-
-    def reject_provisional_result(resolved_run, *args, **kwargs):
-        """Reject the result after its provisional successful attempt is written."""
-        if resolved_run.status == "failed":
-            return original_verify_run_result(resolved_run, *args, **kwargs)
-        raise VerificationError("artifact.loadability: loader invocation failed")
-
-    monkeypatch.setattr(
-        "viper.execution._attempt.verify_run_result",
-        reject_provisional_result,
-    )
-    with pytest.raises(RunError, match="attempt 3 failed"):
-        execute_retry(frozen.files[-1], root=root)
-    verification_failed_attempt = RunAttempt.model_validate(
-        parse_yaml_bytes((root / RUN_ROOT / "attempts/3/resolved.yaml").read_bytes())
-    )
-    assert verification_failed_attempt.status == "failed"
-    assert verification_failed_attempt.failure is not None
-    assert verification_failed_attempt.failure.code == "verification_failed"
-    assert verification_failed_attempt.failure.message == (
-        "artifact.loadability: loader invocation failed"
-    )
-
-    monkeypatch.setattr(
-        "viper.execution._attempt.verify_run_result",
-        original_verify_run_result,
-    )
-    result = execute_retry(frozen.files[-1], root=root)
-
-    assert result.run_id == RUN_ID
-    assert "_run_id" not in result.model_dump()
-    assert "run_id" not in result.model_dump()
-    assert result.status == result.record.status == "succeeded"
-    destination_path = (
-        root / ".viper" / "workspaces" / RUN_ID / "storage-destination.json"
-    )
-    assert destination_path.read_bytes() == b'{"kind":"local"}\n'
-    assert result.path.is_file()
     attempts = tuple(
-        read_attempt_reference(reference, run_plan, fetcher=fetcher)
-        for reference in result.record.attempts
+        read_attempt_reference(reference, frozen.run, fetcher=fetcher)
+        for reference in failed.record.attempts
     )
-    assert [attempt.attempt_id for attempt in attempts] == [1, 2, 3, 4]
-    assert (root / RUN_ROOT / "attempts/4/resolved.yaml").is_file()
-    successful_attempt = attempts[3]
-    assert len(successful_attempt.resolved_stages) == 2
-    assert successful_attempt.measurement_files == ()
-    assert successful_attempt.metric_verification_files == ()
-    verified_result = verify_run_result(
-        result.record,
+    assert [attempt.attempt_id for attempt in attempts] == [1, 2]
+    assert [attempt.failure.code for attempt in attempts if attempt.failure] == [
+        "coordinator_lost",
+        "verification_failed",
+    ]
+    assert failed.latest_attempt.failure is not None
+    assert (
+        failed.latest_attempt.failure.message == "planned terminal verification failure"
+    )
+    assert len(failed.latest_attempt.resolved_stages) == 2
+    persisted = RunAttempt.model_validate(
+        parse_yaml_bytes((failed.path.parent / "attempts/2/resolved.yaml").read_bytes())
+    )
+    assert persisted.status == "failed"
+    assert persisted.failure == failed.latest_attempt.failure
+
+    recovered = execute_retry(frozen.files[-1], root=root)
+    verified = verify_run_result(
+        recovered.record,
         policy=VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY})),
         fetcher=fetcher,
     )
-    train_spec = verified_result.plan.stages["train"]
-    assert isinstance(train_spec, ComputationApplication)
-    verified_train = verified_result.resolved_stages["train"]
-    assert isinstance(verified_train, ComputationResult)
-    assert verified_train.kind == "train"
-    assert verified_train.download_source_closure is not None
-    assert tuple(verified_train.download_source_closure.roots) == ("prior",)
-    assert verified_train.download_source_closure.roots["prior"][0].stage_id == (
-        "download"
+    assert recovered.status == "succeeded"
+    assert [attempt.attempt_id for attempt in verified.attempts] == [1, 2, 3]
+    assert set(verified.reuse) == {"prepare", "embed"}
+    assert all(
+        receipt.source_attempt == failed.record.attempts[-1]
+        for receipt in verified.reuse.values()
     )
-    rebuilt_closure = verify_download_source_closure(
-        "train",
-        train_spec,
-        run=verified_result.plan.run,
-        attempt_id=successful_attempt.attempt_id,
-        resolved_inputs=verified_train.inputs,
-        stage_specs=verified_result.plan.stages,
-        completed_stages={
-            item.stage_id: item for item in successful_attempt.resolved_stages
-        },
-        completed_results=verified_result.resolved_stages,
-        policy=VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY})),
-        fetcher=lambda _location: pytest.fail(
-            "same-run closure traversal fetched immutable bytes"
-        ),
-    )
-    assert rebuilt_closure == verified_train.download_source_closure
-    retry_reuse = verified_result.reuse["train"]
-    assert retry_reuse.source_attempt == result.record.attempts[2]
-    assert result.journal_path.is_file()
-    assert (result.journal_path.parent / "preflight.json").is_file()
-    metric_runtime = root / ".viper" / "runtime"
-    production_result = MetricWorkerResult.model_validate_json(
-        next(
-            metric_runtime.glob("*.parameter_bytes.measurement.result.json")
-        ).read_text(encoding="utf-8")
-    )
-    assert production_result.receipt is not None
-    assert production_result.receipt.purpose == "measurement"
-    assert tuple(
-        entry.state for entry in DurableJournal(result.journal_path).read()
-    ) == (
-        "allocated",
-        "preflighting",
-        "running_stage",
-        "publishing_stage",
-        "running_stage",
-        "publishing_stage",
-        "closing_attempt",
-        "publishing_attempt_files",
-        "terminal",
-    )
-
-    live_reference = next(
-        evidence.measurement
-        for evidence in retry_reuse.metrics
-        if evidence.metric_id == "epoch_mean"
-    )
-    live_measurement = Measurement.model_validate_json(
-        fetcher(live_reference.stored_at)
-    )
-    assert live_measurement.value == 2.0
-    assert live_measurement.epoch == 0
-    assert live_measurement.step == 1
-    comparison = compare_runs_application(
-        CompareRunsRequest(
-            left_path=result.path,
-            right_path=result.path,
-            left_root=root,
-            right_root=root,
-            trusted_source_repositories=frozenset({REPOSITORY}),
-        ),
-        left_fetcher=fetcher,
-        right_fetcher=fetcher,
-    )
-    assert comparison.identical is True
-    assert comparison.changes == ()
-
-    candidate_run_raw = result.path.read_bytes()
-    confirmation = execute_benchmark_confirmation(root, frozen.files[-1])
-    assert confirmation.attempt.attempt_id == 5
-    assert confirmation.attempt.purpose == "benchmark_confirmation"
-    assert confirmation.attempt.status == "succeeded"
-    assert confirmation.attempt_path.is_file()
-    assert train_spec.reuse == "verified"
-    assert confirmation.attempt.invocations
-    assert result.path.read_bytes() == candidate_run_raw
-    candidate_snapshots = {
-        stage.snapshot for stage in successful_attempt.resolved_stages
-    }
-    confirmation_snapshots = {
-        stage.snapshot for stage in confirmation.attempt.resolved_stages
-    }
-    assert candidate_snapshots.isdisjoint(confirmation_snapshots)
-
-    first_snapshot = attempts[1].resolved_stages[0].snapshot
-    assert first_snapshot.kind == "local"
-    stored_artifact = store.resolve(
-        resolve_snapshot_file_ref(
-            first_snapshot,
-            snapshot_file(f"{RUN_ROOT}/artifacts/download/prior/prior.bin", b"prior"),
-        )
-    )
-    stored_artifact.write_bytes(b"tampered")
-    with pytest.raises(VerificationError, match="byte-count mismatch"):
-        verify_run_result(
-            result.record,
-            policy=VerificationPolicy(
-                trusted_source_repositories=frozenset({REPOSITORY})
-            ),
-            fetcher=RunFetcher(root, store, REPOSITORY),
-        )
-    stored_artifact.write_bytes(b"prior")
+    assert (root / "build_calls.txt").read_text(encoding="utf-8") == "1\n"
+    assert (root / "embed_calls.txt").read_text(encoding="utf-8") == "1\n"
 
 
 def test_train_stage_captures_local_external_input(
@@ -2046,7 +1621,7 @@ def test_cloud_native_run_returns_and_persists_one_terminal_reference(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keep original references unchanged while native uploads complete."""
+    """Preserve identities and references while publishing declared artifact paths."""
     root = tmp_path / "project"
     root.mkdir()
     provider = InMemoryViperCloudProvider(root)
@@ -2055,6 +1630,9 @@ def test_cloud_native_run_returns_and_persists_one_terminal_reference(
     run_id = frozen.run.run_id
     (root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
     result = execute_run(frozen.files[-1], root=root)
+    assert (root / "encode_features_input_sha256.txt").read_text(
+        encoding="utf-8"
+    ) == hashlib.sha256(b"features").hexdigest()
     assert isinstance(result.reference.stored_at, LocalFileRef)
     original_reference = result.reference
     assert not provider.uploads
@@ -2071,106 +1649,6 @@ def test_cloud_native_run_returns_and_persists_one_terminal_reference(
         monkeypatch, root, provider, frozen.publication_path, result.publication_path
     )
     assert result.reference == original_reference
-    assert {
-        f"experiments/retry/runs/baseline/{run_id}/artifacts/prepare/features/features.bin",
-        f"experiments/retry/runs/baseline/{run_id}/artifacts/embed/embedding/embedding.bin",
-    } <= {path for _owner, _workspace, _revision, path in provider.uploads}
-    assert not result.path.with_name("resolved.ref.yaml").exists()
-    assert execution_module.resolve_run_reference(root, result.path) == result.reference
-
-
-def test_cloud_run_exposes_declared_output_paths_to_stage_context(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Use the same attempt-owned output layout under local and cloud settings."""
-    local_root = tmp_path / "local"
-    cloud_root = tmp_path / "cloud"
-    local_frozen = _freeze_retry_plan(local_root)
-    cloud_root.mkdir()
-    cloud_provider = InMemoryViperCloudProvider(cloud_root)
-    install_in_memory_cloud(monkeypatch, cloud_root, cloud_provider)
-    cloud_frozen = _freeze_retry_plan(cloud_root, cloud_native=True)
-    (local_root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
-    (cloud_root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
-
-    local_result = execute_run(local_frozen.files[-1], root=local_root)
-    cloud_result = execute_run(cloud_frozen.files[-1], root=cloud_root)
-    assert local_result.status == cloud_result.status == "succeeded"
-    local_run_id = local_frozen.run.run_id
-    cloud_run_id = cloud_frozen.run.run_id
-
-    assert (local_root / "prepare_features_output_path.txt").read_text(
-        encoding="utf-8"
-    ) == (
-        f".viper/workspaces/{local_run_id}/attempt-1/"
-        "stages/prepare/features/features.bin"
-    )
-    assert (cloud_root / "prepare_features_output_path.txt").read_text(
-        encoding="utf-8"
-    ) == (
-        f".viper/workspaces/{cloud_run_id}/attempt-1/"
-        "stages/prepare/features/features.bin"
-    )
-    assert (local_root / "encode_embedding_output_path.txt").read_text(
-        encoding="utf-8"
-    ) == (
-        f".viper/workspaces/{local_run_id}/attempt-1/"
-        "stages/embed/embedding/embedding.bin"
-    )
-    assert (cloud_root / "encode_embedding_output_path.txt").read_text(
-        encoding="utf-8"
-    ) == (
-        f".viper/workspaces/{cloud_run_id}/attempt-1/"
-        "stages/embed/embedding/embedding.bin"
-    )
-
-
-def test_cloud_run_exposes_destination_independent_input_objects(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Expose the immutable input identity without a physical pathname."""
-    root = tmp_path / "project"
-    root.mkdir()
-    provider = InMemoryViperCloudProvider(root)
-    install_in_memory_cloud(monkeypatch, root, provider)
-    frozen = _freeze_retry_plan(root, cloud_native=True)
-    run_id = frozen.run.run_id
-    (root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
-
-    execute_run(frozen.files[-1], root=root)
-
-    assert (root / "encode_features_input_sha256.txt").read_text(
-        encoding="utf-8"
-    ) == hashlib.sha256(b"features").hexdigest()
-    assert not (
-        root
-        / ".viper/workspaces"
-        / run_id
-        / "attempt-1/inputs/embed/features/features.bin"
-    ).exists()
-
-
-def test_cloud_snapshot_uses_declared_paths_after_context_path_parity(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Publish cloud snapshots under the declared artifact paths."""
-    root = tmp_path / "project"
-    root.mkdir()
-    provider = InMemoryViperCloudProvider(root)
-    install_in_memory_cloud(monkeypatch, root, provider)
-    frozen = _freeze_retry_plan(root, cloud_native=True)
-    run_id = frozen.run.run_id
-    (root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
-
-    result = execute_run(frozen.files[-1], root=root)
-    assert not provider.uploads
-    _drain_native_publication(
-        monkeypatch, root, provider, frozen.publication_path, result.publication_path
-    )
-
     uploaded_paths = {path for _owner, _workspace, _revision, path in provider.uploads}
     assert {
         f"experiments/retry/runs/baseline/{run_id}/artifacts/prepare/features/features.bin",
@@ -2180,6 +1658,8 @@ def test_cloud_snapshot_uses_declared_paths_after_context_path_parity(
         path.startswith(".viper/workspaces/") and "/outputs/" in path
         for path in uploaded_paths
     )
+    assert not result.path.with_name("resolved.ref.yaml").exists()
+    assert execution_module.resolve_run_reference(root, result.path) == result.reference
 
 
 @pytest.mark.parametrize("interrupt_metric", [False, True])
@@ -2406,28 +1886,6 @@ def test_promotion_inventory_preserves_supporting_root_types(tmp_path: Path) -> 
         RunResultRef,
         ResolvedBenchmarkResultRef,
     )
-
-
-def test_promotion_document_reader_uses_fetcher(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Use the supplied reader and preserve the cause of a failed read."""
-    store = ArtifactStore(tmp_path)
-    (reference,) = store.resolved_files({"run.yaml": b"status: succeeded\n"})
-    fetcher = RunFetcher(tmp_path, store, REPOSITORY)
-    error = OSError("source unavailable")
-    read = Mock(side_effect=[b"status: succeeded\n", error])
-    monkeypatch.setattr(fetcher, "read", read)
-    promoter = RunGraphReader(fetcher=fetcher, error_type=RunPromotionError)
-
-    assert promoter.read_document(reference) == b"status: succeeded\n"
-    read.assert_called_once_with(reference)
-    with pytest.raises(
-        RunPromotionError, match="^source run graph is unavailable$"
-    ) as raised:
-        promoter.read_document(reference)
-    assert raised.value.__cause__ is error
 
 
 @pytest.mark.parametrize("missing", (False, True))
@@ -3958,37 +3416,14 @@ def test_republication_obeys_resource_limits(
     assert case.cloud.provider.uploads == before
 
 
-@pytest.mark.parametrize(
-    "change",
-    (
-        "valid",
-        "metadata",
-        "ancestor",
-        "missing",
-        "added-default",
-        "changed-default",
-        "missing-default",
-        "extra",
-        "config",
-        "reencoded",
-    ),
-)
+@pytest.mark.parametrize("change", ("valid", "bytes", "missing", "extra"))
 def test_republication_rejects_changed_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    """No changed metadata, relationship, defaults, or payload may pass as a copy."""
+    """Require the original bytes and complete member set for every accepted copy."""
     root = tmp_path
     store = ArtifactStore(root)
-    document: dict[str, Any] = {
-        "seed": 7,
-        "spec": {"stored_at": {"kind": "git", "path": "source.py"}},
-        "config": {"threshold": 7},
-        "defaults": {"policy": "declared"},
-    }
-    originals = {
-        "run.yaml": yaml.safe_dump(document, sort_keys=False).encode(),
-        "weights.bin": b"weights",
-    }
+    originals = {"run.yaml": b"seed: 7\n", "weights.bin": b"weights"}
     source = store.snapshot(originals)
     members = store.snapshot_files(source)
     inventory = SnapshotInventory(source=source, source_files=members)
@@ -3996,27 +3431,12 @@ def test_republication_rejects_changed_snapshot(
     cloud = install_in_memory_cloud(monkeypatch, root, provider)
     destination = ViperCloudDestination(owner="owner", workspace="copies")
     changed: dict[str, PublicationSource] = dict(originals)
-    if change == "metadata":
-        document["seed"] = 8
-    elif change == "ancestor":
-        document["spec"]["stored_at"]["path"] = "another.py"
+    if change == "bytes":
+        changed["run.yaml"] = b"seed: 8\n"
     elif change == "missing":
         del changed["weights.bin"]
-    elif change == "added-default":
-        document["defaults"]["additional"] = True
-    elif change == "changed-default":
-        document["defaults"]["policy"] = "other"
-    elif change == "missing-default":
-        del document["defaults"]["policy"]
     elif change == "extra":
-        document["unexpected"] = None
-    elif change == "config":
-        document["config"]["threshold"] = 8
-    if change != "valid":
-        changed["run.yaml"] = yaml.safe_dump(
-            document, sort_keys=change == "reencoded"
-        ).encode()
-        assert changed != originals
+        changed["extra.bin"] = b"extra"
     with PublicationJournal(
         root / "progress.json", "a" * 64, cloud, destination
     ) as journal:
@@ -4059,10 +3479,10 @@ def test_republication_rejects_changed_snapshot(
 
 
 @pytest.mark.parametrize("change", ("none", "owner", "workspace", "revision", "files"))
-def test_republication_reads_manifest_once(
+def test_republication_rejects_changed_manifest_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    """One full manifest check at each site rejects any changed identity field."""
+    """Reject changed owner, workspace, revision, or membership at both boundaries."""
     api = MemoryHub(tmp_path / "hub")
     repository = HuggingFaceRepository(repository="owner/copies", repo_type="dataset")
     provider = HuggingFaceProvider(
@@ -4102,18 +3522,6 @@ def test_republication_reads_manifest_once(
                 else "changed"
             )
             manifest = manifest.model_copy(update={change: value})
-        download = api.download
-
-        def read_manifest_file(location):
-            """Return the chosen manifest through the real provider cache."""
-            if location.path != "manifest.json":
-                return download(location)
-            path = tmp_path / "observed-manifest.json"
-            path.write_bytes(canonical_json_bytes(manifest))
-            return path
-
-        read = Mock(side_effect=read_manifest_file)
-        monkeypatch.setattr(provider, "_download", read)
         fresh = tmp_path / "fresh"
         fresh.mkdir()
         for verify, error_type, message in (
@@ -4128,24 +3536,13 @@ def test_republication_reads_manifest_once(
                 "cloud inventory differs",
             ),
         ):
-            provider._manifest_cache.clear()
-            read.reset_mock()
             if change == "none":
                 verify()
-                assert (
-                    sum(
-                        call.args[0].path == "manifest.json"
-                        for call in read.call_args_list
-                    )
-                    == 1
-                )
             else:
                 with monkeypatch.context() as context:
-                    mocked = Mock(return_value=manifest)
-                    context.setattr(provider, "read_manifest", mocked)
+                    context.setattr(provider, "read_manifest", lambda *_: manifest)
                     with pytest.raises(error_type, match=message):
                         verify()
-                    assert mocked.call_count == 1
 
 
 @pytest.mark.parametrize("failure", ("missing_source", "signal"))

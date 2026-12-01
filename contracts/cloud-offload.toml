@@ -180,7 +180,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_offload_cleanup.py", symbol = "test_new_keep_defeats_a_previously_queued_cleanup" },
   { repository_id = "viper", path = "tests/test_offload_cleanup.py", symbol = "test_a_replacement_with_identical_bytes_survives_stale_cleanup" },
   { repository_id = "viper", path = "tests/test_offload_cleanup.py", symbol = "test_an_overlapping_reader_outlives_the_first_workflow" },
-  { repository_id = "viper", path = "tests/test_offload_cleanup.py", symbol = "test_ready_uploads_precede_deferred_cleanup" },
   { repository_id = "viper", path = "tests/test_offload_cleanup.py", symbol = "test_worker_retries_after_last_reader_without_registry_changes" },
   { repository_id = "viper", path = "tests/test_offload_cleanup.py", symbol = "test_worker_memoizes_mixed_keep_and_rechecks_changed_preference" },
 ]

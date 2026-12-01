@@ -451,40 +451,6 @@ def test_streams_sealed_file_restore(tmp_path: Path) -> None:
     assert restored.read_bytes() == b"bounded blocks"
 
 
-def test_reuses_loaded_manifest_for_repeated_snapshot_reads(tmp_path: Path) -> None:
-    """Use cached manifests while restoring several files from one snapshot."""
-    client, fake, events = _client_with_progress(tmp_path)
-    destination = ViperCloudDestination(owner="machina", workspace="mantra")
-    snapshot, identities = client.publish(
-        destination,
-        {
-            "runs/source/a.bin": b"alpha",
-            "runs/source/b.bin": b"beta",
-        },
-    )
-    assert isinstance(snapshot, GcsStageResultSnapshotRef)
-
-    first = client.file_ref(snapshot, "runs/source/a.bin")
-    second = client.file_ref(snapshot, "runs/source/b.bin")
-    assert client.fetch(first) == b"alpha"
-    client.verify_file(second, identities[1])
-    assert client.list_files(snapshot) == identities
-
-    manifest_key = f"viper/machina/mantra/{snapshot.revision}/manifest.json"
-    assert fake.value.download_calls.count(manifest_key) == 0
-    manifest_events = [event.phase for event in events if event.key == manifest_key]
-    assert manifest_events.count("seal_done") == 1
-    assert manifest_events.count("manifest_cache_hit") == 3
-    fetch_events = [
-        event
-        for event in events
-        if event.path == "runs/source/a.bin"
-        and event.phase in {"fetch_start", "fetch_done"}
-    ]
-    assert [event.phase for event in fetch_events] == ["fetch_start", "fetch_done"]
-    assert {event.bytes for event in fetch_events} == {len(b"alpha")}
-
-
 def test_stream_restore_emits_source_and_destination_progress(
     tmp_path: Path,
 ) -> None:

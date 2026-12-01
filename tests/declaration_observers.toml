@@ -42,7 +42,6 @@ fallback_domain = "domain_storage"
 tests = [
   "tests/test_cloud_service.py::test_hugging_face_repository_publishes_one_self_describing_reference",
   "tests/test_cloud_service.py::test_hugging_face_snapshot_resolves_through_the_same_service",
-  "tests/test_cloud_service.py::test_public_execution_signatures_do_not_expose_provider_clients",
 ]
 
 
@@ -58,14 +57,14 @@ id = "src/viper/execution/_attempt.py:execute_attempt"
 fallback_domain = "domain_execution"
 tests = [
   "tests/test_run_execution.py::test_failed_attempt_replaces_provisional_document",
-  "tests/test_run_execution.py::test_two_stage_local_run_writes_and_verifies_terminal_result",
+  "tests/test_run_execution.py::test_retry_recovers_abandoned_and_verification_failed_attempts",
 ]
 
 [[declarations]]
 id = "src/viper/runs.py:RunPlan.estimator"
 fallback_domain = "domain_protocol"
 tests = [
-  "tests/test_protocol.py::RunPlanTests::test_estimator_field_describes_both_selection_roles",
+  "tests/test_protocol.py::RunPlanTests::test_unbenchmarked_run_may_select_a_declared_terminal_artifact",
 ]
 
 [[declarations]]
@@ -183,14 +182,14 @@ fallback_domain = "domain_protocol"
 tests = [
   "tests/test_stage_invocation.py::test_stage_loader_resolves_standard_src_layout",
   "tests/test_stage_invocation.py::test_stage_worker_activates_loaded_workspace_modules",
-  "tests/test_run_execution.py::test_two_stage_local_run_writes_and_verifies_terminal_result",
+  "tests/test_run_execution.py::test_retry_recovers_abandoned_and_verification_failed_attempts",
 ]
 
 [[declarations]]
 id = "src/viper/_workers/stages.py:validate_stage_definition"
 fallback_domain = "domain_execution"
 tests = [
-  "tests/test_run_execution.py::test_two_stage_local_run_writes_and_verifies_terminal_result",
+  "tests/test_run_execution.py::test_retry_recovers_abandoned_and_verification_failed_attempts",
 ]
 
 [[declarations]]
@@ -198,7 +197,7 @@ id = "src/viper/stages.py:validate_stage_definition"
 fallback_domain = "domain_protocol"
 tests = [
   "tests/test_stage_invocation.py::test_stage_loader_resolves_standard_src_layout",
-  "tests/test_run_execution.py::test_two_stage_local_run_writes_and_verifies_terminal_result",
+  "tests/test_run_execution.py::test_retry_recovers_abandoned_and_verification_failed_attempts",
 ]
 
 [[declarations]]

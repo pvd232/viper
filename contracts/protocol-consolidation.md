@@ -1,5 +1,14 @@
 # Protocol Consolidation
 
+## Current test amendment — 2026-12-01
+
+The active verifier bindings now point to shared storage, complete provenance
+and independent benchmark observers. Exact helper-call counts, private cache
+layout, schema wording and duplicate adapter tests are retired. Scientific
+identity and rejection behavior remain covered. Historical acceptance receipts
+are unchanged; current validation is recorded in the
+[work queue](../plans/protocol-consolidation/QUEUE.md).
+
 ## Claim
 
 VIPER represents content, computational identity, execution evidence and

@@ -1,56 +1,14 @@
 """Check observed policy controls and reject altered worker readings."""
 
-import os
-import sys
-from pathlib import Path
-
 import pytest
 import torch
 
-from viper import _subprocess as subprocess
 from viper._verification.runtime import verify_runtime_controls
 from viper.runtime import (
-    ProcessStartupReceipt,
     RuntimeControlsReceipt,
     observe_runtime_controls,
     resolve_execution_policy,
 )
-
-
-@pytest.mark.parametrize("mode", ["reproducible", "relaxed", "custom"])
-def test_policy_controls_from_fresh_worker(mode: str) -> None:
-    """Apply one policy in a fresh process and verify its recorded readings."""
-    program = """
-import sys
-from viper.runtime import (
-    apply_reproducibility, autocast_context, observe_process_startup,
-    resolve_execution_policy,
-)
-from viper._verification.runtime import verify_runtime_controls
-mode = sys.argv[1]
-selection = resolve_execution_policy("relaxed")[1] if mode == "custom" else mode
-policy, settings = resolve_execution_policy(selection)
-initialization = apply_reproducibility(7, settings)
-with autocast_context(settings, backend="cpu"):
-    startup = observe_process_startup(initialization, settings, "cpu")
-verify_runtime_controls(startup.observed_controls, settings, "cpu")
-print(startup.observed_controls.model_dump_json())
-"""
-    completed = subprocess.run(
-        (sys.executable, "-c", program, mode),
-        env={
-            **os.environ,
-            "PYTHONPATH": str(Path.cwd() / "src"),
-            "CUDA_VISIBLE_DEVICES": "",
-        },
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    observed = RuntimeControlsReceipt.model_validate_json(completed.stdout)
-    assert observed.deterministic_algorithms == (mode == "reproducible")
-    assert observed.autocast_enabled is False
 
 
 def test_policy_controls_observe_autocast_scope() -> None:
@@ -118,11 +76,3 @@ def test_policy_controls_reject_altered_reading(field: str) -> None:
         verify_runtime_controls(
             RuntimeControlsReceipt.model_validate(values), settings, "cuda"
         )
-
-
-def test_policy_receipt_fields_describe_saved_values() -> None:
-    """Preserve a generated-schema description for every receipt field."""
-    for model in (RuntimeControlsReceipt, ProcessStartupReceipt):
-        properties = model.model_json_schema()["properties"]
-        for name, schema in properties.items():
-            assert schema.get("description", "").strip(), (model.__name__, name)

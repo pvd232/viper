@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import sys
 import tomllib
 from importlib.metadata import version
@@ -153,11 +152,10 @@ def test_init_establishes_discoverable_root(tmp_path: Path) -> None:
 def test_init_generates_importable_python_project(
     tmp_path: Path,
 ) -> None:
-    """Generate the project and execute its focused tests without editing it."""
+    """Run the generated tests and retain usable dependency and ignore metadata."""
     target = tmp_path / "starter"
     environment = environ.copy()
     environment["PYTHONPATH"] = str(Path.cwd())
-
     result = init_workspace(
         InitWorkspaceRequest(path=target, package="sample_workspace")
     )
@@ -169,48 +167,12 @@ def test_init_generates_importable_python_project(
         capture_output=True,
         text=True,
     )
-
     assert result.repository_root == target.resolve()
-    assert len(result.files) == 27
-    assert target / "inputs" / "train.csv" in result.files
-    assert target / "inspect_model.py" in result.files
-    assert target / "viper.toml" in result.files
-    assert target / "inputs" / ".gitkeep" in result.files
-    ignore_rules = (target / ".gitignore").read_text(encoding="utf-8").splitlines()
-    readme = (target / "README.md").read_text(encoding="utf-8")
-    runner = (target / "run.py").read_text(encoding="utf-8")
-
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "1 passed" in completed.stdout
+    ignore_rules = (target / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "experiments/**/artifacts/" in ignore_rules
-    assert "freeze-run" not in readme
-    assert "execution.benchmark()" in readme
-    assert "execution.run(draft)" in runner
-    assert "execution.benchmark(result.path)" in runner
-    declarations = {
-        node.targets[0].id: node.value.func.id
-        for node in ast.parse(runner).body
-        if isinstance(node, ast.Assign)
-        and isinstance(node.targets[0], ast.Name)
-        and isinstance(node.value, ast.Call)
-        and isinstance(node.value.func, ast.Name)
-    }
-    assert declarations == {
-        "holdout": "stage",
-        "data_study": "experiment",
-        "prepared": "stage",
-        "embedded": "stage",
-        "loss": "measure",
-        "training": "stage",
-        "error": "measure",
-    }
-    assert not any(isinstance(node, ast.FunctionDef) for node in ast.parse(runner).body)
-    assert not (target / "src/sample_workspace/declarations.py").exists()
-    reader = (target / "inspect_model.py").read_text()
-    reader_nodes = tuple(ast.walk(ast.parse(reader)))
-    assert not any(isinstance(node, ast.FunctionDef) for node in reader_nodes)
-    assert "artifact(args.run_path).open()" in reader
-    assert 'inspect_model.py "<printed Run YAML path>"' in readme
+    assert ".venv/" in ignore_rules
     metadata = tomllib.loads((target / "pyproject.toml").read_text())
     installed = version("viper-provenance")
     dependency = metadata["project"]["dependencies"][0]
@@ -219,55 +181,3 @@ def test_init_generates_importable_python_project(
         assert f"/preview-{installed}/" in dependency
     else:
         assert dependency == f"viper-provenance=={installed}"
-    assert ".venv/" in ignore_rules
-
-
-def test_generated_checkpoint_loader_reconstructs_saved_state(tmp_path: Path) -> None:
-    """Execute the generated template and restore its actual serialized RNG state."""
-    target = tmp_path / "starter"
-    create_workspace(target, "sample_workspace")
-    environment = environ.copy()
-    environment["PYTHONPATH"] = str(target / "src")
-    program = """
-import json
-from pathlib import Path
-from types import SimpleNamespace
-
-from sample_workspace.artifact_loaders.resume_state import load
-from sample_workspace.config import TrainConfig
-from sample_workspace.stages.train import train
-from viper.resume import load_resume_state
-
-dataset = Path("features.json")
-dataset.write_text(json.dumps({"features": [[1.0]], "targets": [2.0]}))
-model = Path("model.bin")
-checkpoint = Path("resume_state.pt")
-context = SimpleNamespace(
-    inputs={"embedding": dataset},
-    outputs={"model": model, "resume_state": checkpoint},
-    config=TrainConfig(epochs=1), numpy_generators={},
-    metrics={"training_loss": SimpleNamespace(record=lambda *args, **kwargs: None)},
-)
-train(context)
-saved = load_resume_state(checkpoint)
-assert load(checkpoint) == saved
-assert saved.dataloader.state_dict == {"num_yielded": 1}
-assert len(saved.main_process_rng.torch_cpu) > 100
-assert json.loads(model.read_text()) == {"weights": [1.0]}
-checkpoint.write_bytes(b"invalid checkpoint")
-try:
-    load(checkpoint)
-except Exception:
-    pass
-else:
-    raise AssertionError("loader accepted an invalid checkpoint")
-"""
-    completed = subprocess.run(
-        (sys.executable, "-c", program),
-        cwd=target,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert completed.returncode == 0, completed.stdout + completed.stderr

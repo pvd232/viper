@@ -109,6 +109,53 @@ Broad gates now default to the 16 GB Columbia-VM with bounded multi-core shardin
 Audit manifests are stored separately from test workspaces, whose own manifest
 files must not enter the shard-coverage audit.
 
+## Current test reduction — 2026-12-01
+
+Baseline `10f8813` contains 44,598 test Python lines. This test-only pass
+reduces that to 38,759: 5,839 lines removed (13.1%). Production remains
+38,161 lines with identical bytes. Counts include additions and moved helpers,
+blank lines and comments; documentation and historical mirrors are excluded.
+
+| Test ownership | Net Python lines removed |
+| --- | ---: |
+| API, protocol and documentation observers | 1,982 |
+| Execution, authoring, runtime and generated projects | 2,157 |
+| Storage, provenance and benchmark fixtures | 1,537 |
+| HTTP, release metadata and collection maps | 163 |
+| Total | 5,839 |
+
+The pass removes duplicate generated-project and execution harnesses, repeated
+adapter matrices, obsolete public-name and vocabulary inventories, private
+call-count assertions, and repeated cache tests. One recovery test retains
+coordinator-loss handling, persisted terminal-verification failure and successful
+retry. Canonical cloud publication retains input identity and output publication
+checks. Four distinct invocation-evidence mutations survive in a compact verifier
+observer. Six benchmark-fixture scenarios produce the same result models and
+stored document digests before and after fixture consolidation.
+
+Scientific journaling, knowledge publication and retrieval, independent benchmark
+confirmation, corruption rejection, capture, recovery and portable export retain
+observers. The knowledge workflow now publishes through the real CLI before
+comparing Python, CLI and MCP retrieval. Source/test inventories and incidental
+private helper counts are not independent public guarantees. Current contract
+bindings point to retained observers; historical generated receipts are unchanged.
+
+The additional audit did not establish a defensible 10,000-line deletion in this
+pass. The remaining large execution and verification tests predominantly observe
+distinct scientific or recovery behavior rather than the retired duplication.
+
+Validation passed on Columbia: all eight native shards succeeded with four
+concurrent workers, heaviest estimated shards first, and isolated audit
+manifests. The 1,013 fresh cases finished in 503.216 seconds: 1,009 passed and
+four CUDA-dependent cases skipped. Ruff, formatting, Pyrefly and the exact
+shard-coverage audit passed. The current 1,201-case CPU selection reconciles to
+1,197 passed and four skips after reusing the 188 unchanged successful cases.
+Their test bodies, common helpers and module values were checked against the
+committed baseline before reuse. Production and test bytes match the validated
+candidate. Release packaging and live-CUDA gates were not run in this test-only
+change. The [validation receipt](../../evidence/test-pruning-20261201.json)
+records counts, source/test digest and individual shard-result hashes.
+
 ## Deferred — knowledge adoption (2026-12-01)
 
 Secondary priority; not a prerequisite for the current reduction of duplicate

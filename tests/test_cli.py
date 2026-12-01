@@ -13,8 +13,8 @@ import pytest
 
 import viper.runtime as runtime
 from viper import _subprocess as subprocess
-from viper.api import REQUEST_REGISTRY
-from viper.cli import _operation_and_payload, build_parser, main
+from viper.api import REQUEST_REGISTRY, FreezeStagePlanRequest
+from viper.cli import CliParseError, _operation_and_payload, build_parser, main
 from viper.journal import DurableJournal
 
 
@@ -345,3 +345,39 @@ def test_source_approval_options_preserve_required_and_optional_fields(
             getattr(model.model_validate(payload), "trusted_source_repositories")
             == frozenset()
         )
+
+
+def test_stage_authoring_cli_preserves_named_input_selections() -> None:
+    """Translate short and explicit producer selectors into the typed request."""
+    parser = build_parser()
+    operation, payload = _operation_and_payload(
+        parser.parse_args(
+            [
+                "freeze-stage-plan",
+                "stage.yaml",
+                "--input",
+                "model",
+                "resolved.yaml",
+                "--input",
+                "prior",
+                "resolved.yaml",
+                "train",
+                "model",
+                "--output",
+                "predictions",
+            ]
+        )
+    )
+    request = FreezeStagePlanRequest.model_validate(payload)
+    assert operation == "freeze_stage_plan"
+    assert request.stage_spec == Path("stage.yaml")
+    assert request.output == "predictions"
+    assert [
+        (item.name, item.run_path, item.stage_id, item.artifact_name)
+        for item in request.inputs
+    ] == [
+        ("model", Path("resolved.yaml"), None, None),
+        ("prior", Path("resolved.yaml"), "train", "model"),
+    ]
+    with pytest.raises(CliParseError):
+        parser.parse_args(["freeze-stage-plan", "stage.yaml", "--input", "model"])

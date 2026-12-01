@@ -48,10 +48,18 @@ from viper.resume import (
     ResumeState,
 )
 from viper.roles import DataRole
+from viper.runs import RunPlan
+from viper.runtime import (
+    CPUComputeSpec,
+    GeneratorInitializationReceipt,
+    ProcessStartupReceipt,
+    ReproducibilitySpec,
+    RuntimeControlsReceipt,
+    process_environment,
+)
 from viper.runtime import (
     PythonEnvSpec as PythonEnvironmentSpec,
 )
-from viper.runtime import ReproducibilitySpec
 from viper.runtime import (
     observe_python_env as observe_python_environment,
 )
@@ -249,6 +257,62 @@ def reproducibility() -> ReproducibilitySpec:
                 "capture_legacy_global": True,
             },
         }
+    )
+
+
+def startup_receipt(run: RunPlan) -> ProcessStartupReceipt:
+    """Build valid CPU startup evidence for one acceptance-stage execution."""
+    settings = run.reproducibility
+    generators = [
+        GeneratorInitializationReceipt(
+            family="python",
+            seed=run.seed,
+            state_sha256="1" * 64,
+        ),
+        GeneratorInitializationReceipt(
+            family="torch_cpu",
+            seed=run.seed,
+            state_sha256="2" * 64,
+        ),
+    ]
+    generators.extend(
+        GeneratorInitializationReceipt(
+            family="numpy_generator",
+            seed=run.seed,
+            name=name,
+            state_sha256="3" * 64,
+        )
+        for name in sorted(settings.numpy_randomness.generators)
+    )
+    if settings.numpy_randomness.capture_legacy_global:
+        generators.append(
+            GeneratorInitializationReceipt(
+                family="numpy_legacy",
+                seed=run.seed,
+                state_sha256="4" * 64,
+            )
+        )
+    return ProcessStartupReceipt(
+        env=process_environment(
+            run.seed,
+            run.reproducibility,
+            CPUComputeSpec(),
+        ),
+        observed_controls=RuntimeControlsReceipt(
+            backend="cpu",
+            deterministic_algorithms=settings.determinism.deterministic_algorithms,
+            deterministic_warn_only=settings.determinism.deterministic_warn_only,
+            cudnn_deterministic=settings.determinism.cudnn_deterministic,
+            cudnn_benchmark=settings.determinism.cudnn_benchmark,
+            cudnn_allow_tf32=settings.precision.cudnn_allow_tf32,
+            float32_matmul_precision=settings.precision.float32_matmul_precision,
+            torch_intraop_threads=settings.parallelism.torch_intraop_threads,
+            torch_interop_threads=settings.parallelism.torch_interop_threads,
+            autocast_enabled=settings.precision.autocast_enabled,
+            autocast_dtype=settings.precision.autocast_dtype,
+        ),
+        reproducibility=run.reproducibility,
+        generators=tuple(generators),
     )
 
 

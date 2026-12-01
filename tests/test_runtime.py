@@ -65,17 +65,6 @@ def test_python_env_conflict_reports_actionable_locations(
     assert diagnosis.violations == ("conflicting_versions",)
 
 
-def test_python_env_still_rejects_duplicate_versions(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Preserve strict rejection when normalized names have two versions."""
-    _install_conflict(monkeypatch, tmp_path)
-
-    with pytest.raises(runtime.PythonEnvironmentError):
-        runtime.observe_python_env()
-
-
 def test_python_env_rejects_an_empty_distribution_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

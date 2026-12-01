@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import tempfile
 import unittest
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
@@ -27,8 +28,10 @@ from tests.fixtures import (
     http_request,
     metric_spec,
     python_environment,
+    reproducibility,
     resume_state,
     stage_implementation_ref,
+    startup_receipt,
     verification_policy,
 )
 from viper import _subprocess as subprocess
@@ -102,7 +105,6 @@ from viper.references import (
     SnapshotFileRef,
     StageResultRef,
 )
-from viper.resume import DataLoaderConfiguration
 from viper.reuse import ExecutedStageCompletion
 from viper.roles import DataRole
 from viper.runs import (
@@ -123,23 +125,15 @@ from viper.runtime import (
     GCEBootImageRef,
     GCEEnvSpec,
     GCEHostContext,
-    GeneratorInitializationReceipt,
     NativeLibraryContext,
     NativeThreadPoolContext,
     NumericalRuntimeContext,
-    NumPyRandomnessSpec,
-    ParallelismSpec,
-    ProcessStartupReceipt,
-    ReproducibilitySpec,
     ResolvedGCEEnv,
-    RuntimeControlsReceipt,
-    TorchDeterminismSpec,
-    TorchPrecisionSpec,
-    process_environment,
 )
 from viper.serialization import document_digest, semantic_document_digest
 from viper.stages import (
     BuildApplication,
+    ComputationApplicationUnion,
     ComputationResult,
     DiagnosticApplication,
     EvalApplication,
@@ -263,40 +257,6 @@ def environment() -> GCEEnvSpec:
         compute=CPUComputeSpec(kind="cpu"),
         lockfile=git_file("uv.lock"),
         python_env=python_environment(),
-    )
-
-
-def reproducibility() -> ReproducibilitySpec:
-    """Build the run-wide reproducibility controls."""
-    return ReproducibilitySpec(
-        determinism=TorchDeterminismSpec(
-            deterministic_algorithms=True,
-            deterministic_warn_only=False,
-            cudnn_deterministic=True,
-            cudnn_benchmark=False,
-            cublas_workspace_config=":4096:8",
-        ),
-        precision=TorchPrecisionSpec(
-            float32_matmul_precision="highest",
-            cudnn_allow_tf32=False,
-            autocast_enabled=False,
-            autocast_dtype=None,
-        ),
-        parallelism=ParallelismSpec(
-            process_count=1,
-            torch_intraop_threads=1,
-            torch_interop_threads=1,
-            dataloader=DataLoaderConfiguration(
-                workers=0,
-                prefetch_factor=None,
-                persistent_workers=False,
-                in_order=True,
-            ),
-        ),
-        numpy_randomness=NumPyRandomnessSpec(
-            generators={"training": "PCG64"},
-            capture_legacy_global=True,
-        ),
     )
 
 
@@ -511,61 +471,6 @@ def resolved_environment(lock_raw: bytes) -> ResolvedGCEEnv:
         compute=CPUComputeSpec(kind="cpu"),
         lockfile=resolved_git(lock_raw, "uv.lock"),
         python_env=python_environment(),
-    )
-
-
-def startup_receipt(run: RunPlan) -> ProcessStartupReceipt:
-    """Build the minimum valid CPU startup evidence for one test run."""
-    generators = [
-        GeneratorInitializationReceipt(
-            family="python",
-            seed=run.seed,
-            state_sha256="1" * 64,
-        ),
-        GeneratorInitializationReceipt(
-            family="torch_cpu",
-            seed=run.seed,
-            state_sha256="2" * 64,
-        ),
-    ]
-    generators.extend(
-        GeneratorInitializationReceipt(
-            family="numpy_generator",
-            seed=run.seed,
-            name=name,
-            state_sha256="3" * 64,
-        )
-        for name in sorted(run.reproducibility.numpy_randomness.generators)
-    )
-    if run.reproducibility.numpy_randomness.capture_legacy_global:
-        generators.append(
-            GeneratorInitializationReceipt(
-                family="numpy_legacy",
-                seed=run.seed,
-                state_sha256="4" * 64,
-            )
-        )
-    return ProcessStartupReceipt(
-        env=process_environment(
-            run.seed,
-            run.reproducibility,
-            CPUComputeSpec(),
-        ),
-        reproducibility=run.reproducibility,
-        generators=tuple(generators),
-        observed_controls=RuntimeControlsReceipt(
-            backend="cpu",
-            deterministic_algorithms=run.reproducibility.determinism.deterministic_algorithms,
-            deterministic_warn_only=run.reproducibility.determinism.deterministic_warn_only,
-            cudnn_deterministic=run.reproducibility.determinism.cudnn_deterministic,
-            cudnn_benchmark=run.reproducibility.determinism.cudnn_benchmark,
-            cudnn_allow_tf32=run.reproducibility.precision.cudnn_allow_tf32,
-            float32_matmul_precision=run.reproducibility.precision.float32_matmul_precision,
-            torch_interop_threads=run.reproducibility.parallelism.torch_interop_threads,
-            torch_intraop_threads=run.reproducibility.parallelism.torch_intraop_threads,
-            autocast_enabled=run.reproducibility.precision.autocast_enabled,
-            autocast_dtype=run.reproducibility.precision.autocast_dtype,
-        ),
     )
 
 
@@ -1613,6 +1518,32 @@ class RunAndStageVerificationTests(unittest.TestCase):
         self.assertEqual(measurements, ())
 
 
+def experiment_and_variant(
+    stages: Mapping[str, ComputationApplicationUnion],
+    *,
+    metrics: tuple[MetricSpec, ...] = (),
+) -> tuple[ExperimentSpec, VariantSpec]:
+    """Build the common experiment metadata for the supplied stage configurations."""
+    return (
+        ExperimentSpec(
+            experiment_id="e001_strand",
+            factors=(),
+            variant_ids=("baseline",),
+            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
+            metrics=metrics,
+        ),
+        VariantSpec(
+            experiment_id="e001_strand",
+            variant_id="baseline",
+            levels={},
+            config_digests={
+                stage_id: stage_config_sha256(stage.kind, stage.config)
+                for stage_id, stage in stages.items()
+            },
+        ),
+    )
+
+
 class RunPlanRelationshipTests(unittest.TestCase):
     """Verify relationships among experiments, variants, stages, and benchmarks."""
 
@@ -1624,19 +1555,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             estimator_stage="build",
             estimator_artifact="prior",
         )
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={"build": stage_config_sha256("build", build.config)},
-        )
+        experiment, variant = experiment_and_variant({"build": build})
 
         verify_run_plan_relationships(
             run,
@@ -1654,19 +1573,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             estimator_stage="build",
             estimator_artifact="prior",
         )
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={"build": stage_config_sha256("build", build.config)},
-        )
+        experiment, variant = experiment_and_variant({"build": build})
 
         verify_run_plan_relationships(
             run,
@@ -1706,19 +1613,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             [("build", build_with_model)],
             estimator_stage="build",
         )
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={"build": stage_config_sha256("build", build.config)},
-        )
+        experiment, variant = experiment_and_variant({"build": build})
 
         verify_run_plan_relationships(
             run,
@@ -1755,19 +1650,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 "benchmark_id": "benchmark",
             }
         )
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={"build": stage_config_sha256("build", build.config)},
-        )
+        experiment, variant = experiment_and_variant({"build": build})
         benchmark = BenchmarkSpec(
             benchmark_id="benchmark",
             eval_id="evaluation",
@@ -1807,21 +1690,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             estimator_stage="diagnose",
             estimator_artifact="prior",
         )
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={
-                "diagnose": stage_config_sha256("diagnostic", diagnostic.config)
-            },
-        )
+        experiment, variant = experiment_and_variant({"diagnose": diagnostic})
 
         verify_run_plan_relationships(
             run, experiment, variant, None, {"diagnose": diagnostic}
@@ -1857,18 +1726,8 @@ class RunPlanRelationshipTests(unittest.TestCase):
             }
         )
         run, _ = run_spec([("train", train)])
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(metric_spec("training_loss", "training"),),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={"train": stage_config_sha256("train", train.config)},
+        experiment, variant = experiment_and_variant(
+            {"train": train}, metrics=(metric_spec("training_loss", "training"),)
         )
 
         verify_run_plan_relationships(
@@ -1916,19 +1775,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             }
         )
         run, _ = run_spec([("train", train)])
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={"train": stage_config_sha256("train", train.config)},
-        )
+        experiment, variant = experiment_and_variant({"train": train})
 
         with self.assertRaisesRegex(VerificationError, "cannot consume evaluation"):
             verify_run_plan_relationships(
@@ -1952,22 +1799,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
         )
         train = train_spec(future_prior=True)
         run, _ = run_spec([("build", build), ("train", train)])
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={
-                "build": stage_config_sha256("build", build.config),
-                "train": stage_config_sha256("train", train.config),
-            },
-        )
+        experiment, variant = experiment_and_variant({"build": build, "train": train})
 
         with self.assertRaisesRegex(VerificationError, "cannot consume evaluation"):
             verify_run_plan_relationships(
@@ -1993,22 +1825,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
         )
         train = train_spec(future_prior=True)
         run, _ = run_spec([("build", build), ("train", train)])
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={
-                "build": stage_config_sha256("build", build.config),
-                "train": stage_config_sha256("train", train.config),
-            },
-        )
+        experiment, variant = experiment_and_variant({"build": build, "train": train})
 
         with self.assertRaisesRegex(VerificationError, "less restricted"):
             verify_run_plan_relationships(
@@ -2023,18 +1840,8 @@ class RunPlanRelationshipTests(unittest.TestCase):
         """Verify that variant parameters match the loaded training stage."""
         train = train_spec()
         run, _ = run_spec([("train", train)])
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(metric_spec("training_loss", "training"),),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={"train": stage_config_sha256("train", train.config)},
+        experiment, variant = experiment_and_variant(
+            {"train": train}, metrics=(metric_spec("training_loss", "training"),)
         )
 
         verify_run_plan_relationships(
@@ -2074,18 +1881,9 @@ class RunPlanRelationshipTests(unittest.TestCase):
         """Bind environment lockfiles to the implementation source snapshot."""
         train = train_spec()
         run, _ = run_spec([("train", train)])
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
+        experiment, variant = experiment_and_variant(
+            {"train": train},
             metrics=(metric_spec("pearson_correlation", "evaluation"),),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={"train": stage_config_sha256("train", train.config)},
         )
 
         wrong_lockfile = run.model_copy(
@@ -2112,18 +1910,8 @@ class RunPlanRelationshipTests(unittest.TestCase):
         """Select a promoted pointer from its own earlier immutable commit."""
         train = train_spec()
         run, _ = run_spec([("train", train)])
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
-            metrics=(metric_spec("training_loss", "training"),),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={"train": stage_config_sha256("train", train.config)},
+        experiment, variant = experiment_and_variant(
+            {"train": train}, metrics=(metric_spec("training_loss", "training"),)
         )
         input_ref = train.inputs["training_dataset"]
         if not isinstance(input_ref, StoredInputRef):
@@ -2202,28 +1990,14 @@ class RunPlanRelationshipTests(unittest.TestCase):
 
         run, _ = run_spec([("train", train), ("evaluate", evaluation)])
         run = run.model_copy(update={"benchmark_id": "replogle_strict"})
-        experiment = ExperimentSpec(
-            experiment_id="e001_strand",
-            factors=(),
-            variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
+        experiment, variant = experiment_and_variant(
+            {"train": train, "evaluate": evaluation},
             metrics=(
                 metric_spec("training_loss", "training"),
                 metric_spec(
-                    "pearson_correlation",
-                    "evaluation",
-                    data_role=DataRole.BENCHMARK,
+                    "pearson_correlation", "evaluation", data_role=DataRole.BENCHMARK
                 ),
             ),
-        )
-        variant = VariantSpec(
-            experiment_id="e001_strand",
-            variant_id="baseline",
-            levels={},
-            config_digests={
-                "train": stage_config_sha256("train", train.config),
-                "evaluate": stage_config_sha256("eval", evaluation.config),
-            },
         )
         benchmark = BenchmarkSpec(
             benchmark_id="replogle_strict",

@@ -930,35 +930,6 @@ def test_third_discovery_attempt_stays_pending_until_registration_finishes(
     assert read_publication_status(session.operation_path).status == "complete"
 
 
-def test_completed_jobs_and_history_are_not_reparsed_or_unpinned_every_pass(
-    tmp_path: Path, target: PublicationTarget, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Keep a long workflow's idle worker from repeatedly revisiting verified work."""
-    _cloud(tmp_path, target, monkeypatch)
-    record = _snapshot(tmp_path, "weights.bin", b"weights")
-    completed = {}
-    with session_scope(tmp_path, targets=(target,)) as session:
-        session.admit(record.inventory, locations=record.locations)
-        drain_once(tmp_path, completed=completed)
-        reads: list[Path] = []
-        unpins: list[str] = []
-        load = _offload_worker.load_job
-        monkeypatch.setattr(
-            _offload_worker,
-            "load_job",
-            lambda path: (reads.append(path), load(path))[1],
-        )
-        monkeypatch.setattr(
-            StorageRegistry, "unpin_source", lambda self, key: unpins.append(key)
-        )
-        drain_once(tmp_path, completed=completed)
-        assert not reads and not unpins
-    drain_once(tmp_path, completed=completed)
-    reads.clear()
-    drain_once(tmp_path, completed=completed)
-    assert not reads and not unpins
-
-
 @pytest.mark.parametrize("change", ("changed", "missing", "extra"))
 def test_captured_sources_are_checked_before_intent_or_provider_io(
     tmp_path: Path,

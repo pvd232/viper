@@ -20,7 +20,7 @@ obscure the introductory programs.
 | Workspace config and validation | [Configuration](../reference/configuration.md) | `test_documented_config_stage_writes_the_selected_rows`; [test_config_validation.py](../../tests/test_config_validation.py) |
 | Stateless, stateful, and configurable metrics | [Metrics](../how-to/metrics-and-benchmarks.md) | `test_documented_metrics_compute_and_persist_values`; [test_metric_interface.py](../../tests/test_metric_interface.py) |
 | Stored inputs, evaluation, metric recomputation, benchmark thresholds | [evaluation.py](../../examples/evaluation.py) and [metric guide](../how-to/metrics-and-benchmarks.md) | Complete evaluation workflow; [test_prior_run_inputs.py](../../tests/test_prior_run_inputs.py), [test_benchmark_execution.py](../../tests/test_benchmark_execution.py), [test_metric_provenance.py](../../tests/test_metric_provenance.py) |
-| Batch execution and partial failure | [Execution](../how-to/execution.md) | Complete variants workflow; [test_plan_execution.py](../../tests/test_plan_execution.py) |
+| Batch execution and partial failure | [Execution](../how-to/execution.md) | Complete variants workflow; [test_readme_workflow.py](../../tests/test_readme_workflow.py) |
 | Retry and verified reuse | [recovery.py](../../examples/recovery.py) | Complete recovery workflow; [test_run_execution.py](../../tests/test_run_execution.py) |
 | Default reuse versus fresh computation and byte comparison | [Reuse guide](../how-to/stages.md#reuse-a-verified-stage-result), [reuse.py](../../examples/reuse.py) | Complete reuse workflow verifies and restores all three model files before comparing their SHA-256 digests. |
 | Checkpoint capture and restoration | [Recovery guide](../how-to/retry-restore-compare.md#resume-training-from-a-checkpoint) | `test_documented_checkpoint_round_trip`; [test_resume.py](../../tests/test_resume.py) |
@@ -163,7 +163,7 @@ acceptance remains separate from these CPU checks.
 Run the public-documentation tests with:
 
 ```bash
-python -m pytest tests/test_documentation.py tests/test_public_inventory.py tests/test_readme_workflow.py -q
+python -m pytest tests/test_documentation.py tests/test_readme_workflow.py -q
 ```
 
 Changes to authoring, verification, and cataloging also require `make check`
