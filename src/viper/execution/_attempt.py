@@ -82,9 +82,9 @@ from ..stages import (
 )
 from ..storage import (
     ArtifactStore,
+    SnapshotPublisher,
     StorageDestination,
     bind_run_destination,
-    create_snapshot_publisher,
     load_storage_settings,
     local_artifact_store,
     snapshot_file,
@@ -386,7 +386,7 @@ def execute_attempt(
         destination = bind_run_destination(
             root, run.run_id, load_storage_settings(root).destination
         )
-        snapshot_publisher = create_snapshot_publisher(root, destination)
+        snapshot_publisher = SnapshotPublisher(store, destination)
         run_root = canonical_run_root(run)
         owns_signals = current_thread() is main_thread()
         previous_sigint = signal.getsignal(signal.SIGINT)

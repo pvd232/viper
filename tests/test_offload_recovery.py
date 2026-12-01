@@ -53,8 +53,8 @@ from viper.references import (
 from viper.retention import set_artifact_retention
 from viper.storage import (
     ArtifactStore,
-    LocalSnapshotPublisher,
     LocalStorageDestination,
+    SnapshotPublisher,
     StorageConfigurationError,
     import_publication_copies,
     publication_status,
@@ -473,7 +473,9 @@ def test_only_raw_publications_get_standalone_retention_entries(tmp_path: Path) 
 
     original = tmp_path / "weights.pt"
     original.write_bytes(b"weights")
-    snapshot, _ = LocalSnapshotPublisher(tmp_path).publish(
+    snapshot, _ = SnapshotPublisher(
+        ArtifactStore(tmp_path), LocalStorageDestination()
+    ).publish(
         resolved_stage_path="stage.yaml",
         resolved_stage=b"stage",
         files={"model/weights.pt": original},
@@ -684,7 +686,9 @@ def test_native_reuse_preserves_original_path_and_existing_custody(
             raise AssertionError("native reuse loaded the payload into bytes")
 
         monkeypatch.setattr("viper.storage.read_publication_source", forbidden)
-        snapshot = LocalSnapshotPublisher(tmp_path).publish_reuse(
+        snapshot = SnapshotPublisher(
+            ArtifactStore(tmp_path), LocalStorageDestination()
+        ).publish_reuse(
             resolved_stage_path="reused-stage.yaml",
             resolved_stage=b"stage",
             source_snapshot=source,

@@ -63,17 +63,15 @@ from viper.runs import RunPlan, RunResult
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.storage import (
     ArtifactStore,
-    LocalSnapshotPublisher,
     LocalStorageDestination,
     LocalStoreError,
     PublicationSource,
+    SnapshotPublisher,
     StorageConfigurationError,
     StorageSettings,
     ViperCloudDestination,
-    ViperCloudSnapshotPublisher,
     _gcs_progress_sink,
     bind_run_destination,
-    create_snapshot_publisher,
     load_storage_settings,
 )
 
@@ -1235,11 +1233,10 @@ def test_cloud_publication_is_atomic_and_retryable(
     client = InMemoryViperCloudProvider(tmp_path, rejected_seals=1)
     install_in_memory_cloud(monkeypatch, tmp_path, client)
 
-    publisher = create_snapshot_publisher(
-        tmp_path,
+    publisher = SnapshotPublisher(
+        ArtifactStore(tmp_path),
         destination,
     )
-    assert isinstance(publisher, ViperCloudSnapshotPublisher)
     snapshot, published_files = publisher.publish(
         resolved_stage_path="runs/example/stages/train/resolved.yaml",
         resolved_stage=b"stage_id: train\n",
@@ -1606,8 +1603,7 @@ def test_local_publishers_share_destination_neutral_interface(
     artifact.write_bytes(b"parameters")
     destination = LocalStorageDestination()
 
-    publisher = create_snapshot_publisher(tmp_path, destination)
-    assert isinstance(publisher, LocalSnapshotPublisher)
+    publisher = SnapshotPublisher(ArtifactStore(tmp_path), destination)
     snapshot, published_files = publisher.publish(
         resolved_stage_path="runs/example/stages/train/resolved.yaml",
         resolved_stage=b"stage_id: train\n",
@@ -1845,7 +1841,7 @@ def test_local_snapshot_reuse_remaps_source_files(tmp_path: Path) -> None:
     source_artifact = tmp_path / "source" / "model.bin"
     source_artifact.parent.mkdir()
     source_artifact.write_bytes(b"parameters")
-    publisher = LocalSnapshotPublisher(tmp_path)
+    publisher = SnapshotPublisher(ArtifactStore(tmp_path), LocalStorageDestination())
     source_snapshot, _ = publisher.publish(
         resolved_stage_path="runs/source/stages/train/resolved.yaml",
         resolved_stage=b"stage_id: train\n",
@@ -1865,6 +1861,7 @@ def test_local_snapshot_reuse_remaps_source_files(tmp_path: Path) -> None:
         source_bytes={"runs/target/artifacts/model.bin": b"parameters"},
     )
 
+    assert isinstance(target_snapshot, LocalStageResultSnapshotRef)
     store = ArtifactStore(tmp_path)
     assert store.list_snapshot_files(target_snapshot) == (
         "runs/target/artifacts/model.bin",
@@ -1892,7 +1889,7 @@ def test_cloud_snapshot_reuse_copies_existing_payload(
     destination = ViperCloudDestination(owner="machina", workspace="weekend_models")
     client = InMemoryViperCloudProvider(tmp_path)
     install_in_memory_cloud(monkeypatch, tmp_path, client)
-    publisher = ViperCloudSnapshotPublisher(tmp_path, destination)
+    publisher = SnapshotPublisher(ArtifactStore(tmp_path), destination)
     source_snapshot, _ = publisher.publish(
         resolved_stage_path="runs/source/stages/train/resolved.yaml",
         resolved_stage=b"stage_id: train\n",

@@ -312,7 +312,7 @@ tests = [
 ]
 
 [[declarations]]
-id = "src/viper/storage.py:LocalSnapshotPublisher.__init__"
+id = "src/viper/storage.py:SnapshotPublisher.__init__"
 fallback_domain = "domain_storage"
 tests = ["tests/test_storage.py::test_store_uses_selected_project_root"]
 

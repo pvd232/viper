@@ -72,9 +72,9 @@ from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import ComputationApplication, ComputationResult, TrainApplication
 from viper.storage import (
     ArtifactStore,
-    LocalSnapshotPublisher,
     LocalStorageDestination,
     LocalStoreError,
+    SnapshotPublisher,
     ViperCloudDestination,
     load_storage_settings,
     publication_status,
@@ -619,7 +619,7 @@ def test_native_reuse_keeps_the_existing_original_without_another_payload(
     original = tmp_path / "checkpoint.pt"
     raw = b"checkpoint" * 104_858
     original.write_bytes(raw)
-    publisher = LocalSnapshotPublisher(tmp_path)
+    publisher = SnapshotPublisher(ArtifactStore(tmp_path), LocalStorageDestination())
     with workflow(tmp_path):
         source, members = publisher.store._publish(
             {"old/model.pt": original}, path_custody="output"

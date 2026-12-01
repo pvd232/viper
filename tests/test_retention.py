@@ -21,8 +21,8 @@ from viper.runs import AttemptJournalRef, ResolvedAttemptRef, RunAttempt, RunRes
 from viper.serialization import serialize_document
 from viper.storage import (
     ArtifactStore,
+    SnapshotPublisher,
     ViperCloudDestination,
-    ViperCloudSnapshotPublisher,
 )
 
 
@@ -63,8 +63,8 @@ def _successful_result(
         "experiments/example/runs/selected/01ARZ3NDEKTSV4RRFFQ69G5FAV/"
         "stages/embed/resolved.yaml"
     )
-    snapshot, _ = ViperCloudSnapshotPublisher(
-        root,
+    snapshot, _ = SnapshotPublisher(
+        ArtifactStore(root),
         ViperCloudDestination(owner="machina", workspace="retention"),
     ).publish(
         resolved_stage_path=resolved_path,

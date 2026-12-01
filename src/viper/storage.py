@@ -5,12 +5,11 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
-import tempfile
 import tomllib
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, Literal, Protocol, TypeVar
+from typing import Annotated, Literal, TypeVar
 
 from pydantic import (
     Field,
@@ -85,7 +84,7 @@ from .references import (
     snapshot_for,
 )
 from .repository import PathError, find_root, resolve_path
-from .serialization import document_digest
+from .serialization import document_digest, write_synchronized
 
 _CloudSource = ViperCloud | Callable[[], ViperCloud]
 _Terminal = TypeVar("_Terminal", RunResultRef, ResolvedBenchmarkResultRef)
@@ -170,32 +169,6 @@ class TransferLimits(ProtocolModel):
         strict=True,
         description="Maximum active connections used by a transfer client.",
     )
-
-
-class SnapshotPublisher(Protocol):
-    """Save a completed stage record and its files."""
-
-    def publish(
-        self,
-        *,
-        resolved_stage_path: RelPath,
-        resolved_stage: bytes,
-        files: Mapping[RelPath, Path],
-    ) -> tuple[StageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
-        """Save stage files and return their snapshot reference and hashes."""
-        ...
-
-    def publish_reuse(
-        self,
-        *,
-        resolved_stage_path: RelPath,
-        resolved_stage: bytes,
-        source_snapshot: StageResultSnapshotRef,
-        files: Mapping[RelPath, SnapshotFileRef],
-        source_bytes: Mapping[RelPath, PublicationSource],
-    ) -> StageResultSnapshotRef:
-        """Save a new stage record with files reused from an earlier snapshot."""
-        ...
 
 
 def content_revision(
@@ -1169,13 +1142,19 @@ def local_artifact_store(
     return ArtifactStore(location.workspace, location.store, targets=targets)
 
 
-class LocalSnapshotPublisher:
-    """Save stage records and their files in the local store."""
+class SnapshotPublisher:
+    """Capture stage snapshots without creating standalone retention entries."""
 
-    def __init__(self, root: Path):
-        """Choose the workspace and its local store."""
-        self.root = root.resolve(strict=True)
-        self.store = ArtifactStore(self.root)
+    def __init__(self, store: ArtifactStore, destination: StorageDestination):
+        """Use managed local capture or an explicit synchronous cloud destination."""
+        self.store = store
+        session = current_session()
+        self._remote = (
+            (viper_cloud(store.repository_root), destination)
+            if isinstance(destination, ViperCloudDestination)
+            and (session is None or session.root != store.repository_root)
+            else None
+        )
 
     def publish(
         self,
@@ -1183,11 +1162,13 @@ class LocalSnapshotPublisher:
         resolved_stage_path: RelPath,
         resolved_stage: bytes,
         files: Mapping[RelPath, Path],
-    ) -> tuple[LocalStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
-        """Save a stage snapshot, retaining original files inside a workflow."""
-        return self.store.capture(
-            {resolved_stage_path: resolved_stage, **files}, path_custody="output"
-        )
+    ) -> tuple[StageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
+        """Publish a complete stage inventory."""
+        payload = {resolved_stage_path: resolved_stage, **files}
+        if self._remote is None:
+            return self.store.capture(payload, path_custody="output")
+        cloud, destination = self._remote
+        return cloud.publish(destination, payload)
 
     def publish_reuse(
         self,
@@ -1197,17 +1178,35 @@ class LocalSnapshotPublisher:
         source_snapshot: StageResultSnapshotRef,
         files: Mapping[RelPath, SnapshotFileRef],
         source_bytes: Mapping[RelPath, PublicationSource],
-    ) -> LocalStageResultSnapshotRef:
-        """Reuse checked local files while preserving their existing ownership."""
+    ) -> StageResultSnapshotRef:
+        """Publish remapped verified files without duplicating owned payloads."""
+        if resolved_stage_path in files:
+            raise StorageConfigurationError("reused file replaces resolved stage")
+        root = self.store.repository_root
+        if self._remote is not None:
+            cloud, destination = self._remote
+            if not isinstance(
+                source_snapshot,
+                (GcsStageResultSnapshotRef, HuggingFaceStageResultSnapshotRef),
+            ):
+                raise StorageConfigurationError("cloud reuse requires a cloud snapshot")
+            return cloud.publish_reuse(
+                destination=destination,
+                resolved_stage_path=resolved_stage_path,
+                resolved_stage=resolved_stage,
+                source_snapshot=source_snapshot,
+                files=files,
+                source_bytes={
+                    name: read_publication_source(root, source)
+                    for name, source in source_bytes.items()
+                },
+            )
         payload: dict[RelPath, PublicationSource] = {
             resolved_stage_path: resolved_stage
         }
         for target_path, member in files.items():
-            if target_path == resolved_stage_path:
-                raise StorageConfigurationError("reused file replaces resolved stage")
             source = source_bytes[target_path]
-            actual = source_file(self.root, member.path, source)
-            if (actual.sha256, actual.bytes) != (member.sha256, member.bytes):
+            if source_file(root, member.path, source) != member:
                 raise StorageConfigurationError("reused snapshot file identity changed")
             payload[target_path] = source
         return self.store.capture(payload, path_custody="cache")[0]
@@ -1543,75 +1542,6 @@ def _gcs_progress_sink() -> GcsProgressSink | None:
     return stderr_gcs_progress
 
 
-class ViperCloudSnapshotPublisher:
-    """Publish stage records and files to the configured cloud destination."""
-
-    def __init__(
-        self,
-        root: Path,
-        destination: ViperCloudDestination,
-    ) -> None:
-        """Choose the workspace and cloud destination."""
-        self.root = root.resolve(strict=True)
-        self.destination = destination
-        self.cloud = viper_cloud(self.root)
-
-    def publish(
-        self,
-        *,
-        resolved_stage_path: RelPath,
-        resolved_stage: bytes,
-        files: Mapping[RelPath, Path],
-    ) -> tuple[CloudStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
-        """Upload stage files and return the snapshot reference and file hashes."""
-        return self.cloud.publish(
-            self.destination,
-            {resolved_stage_path: resolved_stage, **files},
-        )
-
-    def publish_reuse(
-        self,
-        *,
-        resolved_stage_path: RelPath,
-        resolved_stage: bytes,
-        source_snapshot: StageResultSnapshotRef,
-        files: Mapping[RelPath, SnapshotFileRef],
-        source_bytes: Mapping[RelPath, PublicationSource],
-    ) -> CloudStageResultSnapshotRef:
-        """Publish checked files reused from an earlier cloud snapshot."""
-        if not isinstance(
-            source_snapshot,
-            (GcsStageResultSnapshotRef, HuggingFaceStageResultSnapshotRef),
-        ):
-            raise StorageConfigurationError("cloud reuse requires a cloud snapshot")
-        if resolved_stage_path in files:
-            raise StorageConfigurationError("reused file replaces resolved stage")
-        return self.cloud.publish_reuse(
-            destination=self.destination,
-            resolved_stage_path=resolved_stage_path,
-            resolved_stage=resolved_stage,
-            source_snapshot=source_snapshot,
-            files=files,
-            source_bytes={
-                name: read_publication_source(self.root, source)
-                for name, source in source_bytes.items()
-            },
-        )
-
-
-def create_snapshot_publisher(
-    root: Path,
-    destination: StorageDestination,
-) -> SnapshotPublisher:
-    """Choose local capture in a workflow or the configured synchronous publisher."""
-    session = current_session()
-    if isinstance(destination, LocalStorageDestination) or (
-        session is not None and session.root == root.resolve(strict=True)
-    ):
-        return LocalSnapshotPublisher(root)
-    return ViperCloudSnapshotPublisher(root, destination)
-
-
 def bind_run_destination(
     root: Path,
     run_id: RunId,
@@ -1625,25 +1555,10 @@ def bind_run_destination(
         raise StorageConfigurationError(
             "storage destination path is invalid"
         ) from error
-    target.parent.mkdir(parents=True, exist_ok=True)
-    raw = canonical_json_bytes(destination)
-
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=target.parent,
-        prefix=f".{target.name}.",
-    )
-    temporary = Path(temporary_name)
     try:
-        with os.fdopen(descriptor, "wb") as temporary_file:
-            temporary_file.write(raw)
-            temporary_file.flush()
-            os.fsync(temporary_file.fileno())
-        try:
-            os.link(temporary, target)
-        except FileExistsError:
-            pass
-    finally:
-        temporary.unlink(missing_ok=True)
+        write_synchronized(target, canonical_json_bytes(destination))
+    except FileExistsError:
+        pass
 
     try:
         stored = TypeAdapter(StorageDestination).validate_json(target.read_bytes())
