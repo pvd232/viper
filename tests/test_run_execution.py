@@ -164,6 +164,7 @@ from viper.references import (
     StageResultRef,
     resolve_snapshot_file_ref,
     snapshot_for,
+    snapshot_location,
 )
 from viper.reuse import ReusedStageCompletion
 from viper.roles import DataRole
@@ -199,6 +200,7 @@ from viper.storage import (
     RunPromotionPolicy,
     TransferLimits,
     ViperCloudDestination,
+    ViperCloudError,
     import_publication_copies,
     load_storage_settings,
     publication_status,
@@ -2153,7 +2155,7 @@ def test_cloud_promotion_stages_verified_neighboring_store(
     assert copy.published is not None
     assert copy.expected.files == members
     assert (
-        cloud.fetch(cloud.file_ref(copy.published, "artifacts/measurement.bin"))
+        cloud.fetch(snapshot_location(copy.published, "artifacts/measurement.bin"))
         == payload
     )
     assert staged_paths and all(not path.exists() for path in staged_paths)
@@ -2165,7 +2167,8 @@ def test_cloud_promotion_stages_verified_neighboring_store(
 
     monkeypatch.setattr("viper.execution._promotion.os.link", forbid_staging)
     monkeypatch.setattr("viper.execution._promotion.shutil.copyfile", forbid_staging)
-    downloads = len(provider.fetch_to_path_calls)
+    fetch = Mock(wraps=provider.fetch)
+    monkeypatch.setattr(provider, "fetch", fetch)
     with PublicationJournal(
         root / ".viper/promotion/progress.json", "a" * 64, cloud, destination
     ) as journal:
@@ -2181,7 +2184,7 @@ def test_cloud_promotion_stages_verified_neighboring_store(
             verify_only=True,
         )
     assert resumed == copy
-    assert len(provider.fetch_to_path_calls) == downloads
+    fetch.assert_not_called()
 
 
 def test_download_source_failure_prevents_consumer_process_start(
@@ -3091,10 +3094,11 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
     assert len(record.attempts) == 2
     store = ArtifactStore(root)
     first, attempt = record.attempts
-    first_copy = cloud.resolved_files(
+    snapshot, (member,) = cloud.publish(
         ViperCloudDestination(owner="machina", workspace="models"),
         {first.stored_at.path: store.read(first)},
-    )[first.stored_at.path]
+    )
+    first_copy = resolve_snapshot_file_ref(snapshot, member)
     first = type(first).model_validate(
         {**first.model_dump(), **first_copy.model_dump()}
     )
@@ -3170,7 +3174,6 @@ def test_promotion_discovers_mixed_cloud_ancestors(
         return case.hf if reference.kind == "huggingface" else case.cloud
 
     monkeypatch.setattr(ViperCloud, "for_reference", source_client)
-    monkeypatch.setattr(ViperCloud, "for_snapshot", source_client)
     destination = Mock(spec=ViperCloud)
     fetcher = RunFetcher(tmp_path, ArtifactStore(tmp_path), REPOSITORY)
     original = case.cloud.fetch
@@ -3268,7 +3271,6 @@ def test_republication_preserves_files_and_follows_new_references(
         return case.cloud
 
     monkeypatch.setattr(ViperCloud, "for_reference", choose_cloud)
-    monkeypatch.setattr(ViperCloud, "for_snapshot", choose_cloud)
     inventory = PromotionInventory(roots=(case.selected,), required_files={})
     before = case.cloud.provider.uploads.copy()
     destination = ViperCloudDestination(owner="machina", workspace="models")
@@ -3315,7 +3317,7 @@ def test_republication_preserves_files_and_follows_new_references(
             return target
 
         monkeypatch.setattr(ViperCloud, "for_reference", destination_only)
-        monkeypatch.setattr(ViperCloud, "for_snapshot", destination_only)
+
         fresh = tmp_path / "restored"
         fresh.mkdir()
         offline = case.root.with_name(case.root.name + "-offline")
@@ -3376,7 +3378,6 @@ def test_republication_obeys_resource_limits(
         return case.cloud
 
     monkeypatch.setattr(ViperCloud, "for_reference", choose_cloud)
-    monkeypatch.setattr(ViperCloud, "for_snapshot", choose_cloud)
     fetcher = RunFetcher(
         tmp_path, ArtifactStore(tmp_path), REPOSITORY, cache_root=space.cache
     )
@@ -3490,7 +3491,6 @@ def test_republication_rejects_changed_manifest_identity(
     client = httpx.Client(transport=httpx.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     monkeypatch.setattr(ViperCloud, "for_reference", lambda *args: cloud)
-    monkeypatch.setattr(ViperCloud, "for_snapshot", lambda *args: cloud)
     store = ArtifactStore(tmp_path)
     source = store.snapshot({"file.bin": b"x"})
     files = (
@@ -3526,9 +3526,9 @@ def test_republication_rejects_changed_manifest_identity(
         fresh.mkdir()
         for verify, error_type, message in (
             (
-                lambda: journal._verify(published, copy.expected),
-                RunPromotionError,
-                "destination snapshot differs",
+                lambda: cloud.verify_copy(copy),
+                ViperCloudError,
+                "snapshot copy manifest differs",
             ),
             (
                 lambda: import_publication_copies(fresh, (copy,)),
@@ -3626,7 +3626,6 @@ def test_copy_worker_resumes_and_restores_a_model(
         return case.hf if reference.kind == "huggingface" else case.cloud
 
     monkeypatch.setattr(ViperCloud, "for_reference", choose_cloud)
-    monkeypatch.setattr(ViperCloud, "for_snapshot", choose_cloud)
     monkeypatch.setattr(TransferSpace, "configure_network", lambda self: None)
     client = httpx.Client(transport=httpx.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)

@@ -65,6 +65,7 @@ from viper.references import (
     SnapshotFileRef,
     StageResultRef,
     resolve_snapshot_file_ref,
+    snapshot_location,
     storage_file,
 )
 from viper.runs import RunAttempt, RunPlan, RunResult
@@ -533,7 +534,6 @@ def test_cloud_checkpoint_inference_manages_local_lifetime(
     )
     reference = resolve_snapshot_file_ref(snapshot, member)
     monkeypatch.setattr(ViperCloud, "for_reference", lambda *_: cloud)
-    monkeypatch.setattr(ViperCloud, "for_snapshot", lambda *_: cloud)
     monkeypatch.setattr(
         materialization,
         "artifact_producer",
@@ -563,7 +563,7 @@ def test_cloud_checkpoint_inference_manages_local_lifetime(
     assert len(provider.fetch_to_path_calls) == 1
     drain_once(tmp_path)
     assert cached.exists() is (not offload)
-    assert cloud.fetch(provider.file_ref(snapshot, member.path)) == payload
+    assert cloud.fetch(snapshot_location(snapshot, member.path)) == payload
     assert len(provider.upload_calls) == 2
 
 

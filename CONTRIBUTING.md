@@ -42,6 +42,10 @@ single check establishes the same useful result. Record deliberately retired
 guarantees and test the remaining behavior; historical implementation details
 are not permanent requirements.
 
+VIPER is an independent library. Evaluate interfaces by their distinct library
+capability and maintenance cost. Treat downstream usage as migration evidence;
+consolidate redundant interfaces and document their replacement paths.
+
 Protocol changes require synchronized updates to the formal protocol,
 implementation, verifier rule, and acceptance test.
 

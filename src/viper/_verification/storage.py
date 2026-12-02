@@ -312,7 +312,7 @@ def list_snapshot_files(
         snapshot, (GcsStageResultSnapshotRef, HuggingFaceStageResultSnapshotRef)
     ):
         try:
-            cloud = ViperCloud.for_snapshot(Path.cwd(), snapshot)
+            cloud = ViperCloud.for_reference(Path.cwd(), snapshot)
             return tuple(file.path for file in cloud.list_files(snapshot))
         except (OSError, ValueError, RuntimeError) as exc:
             raise VerificationError("artifact.bundle: snapshot listing failed") from exc

@@ -180,10 +180,7 @@ def publish_exact_graph(
         members = fetcher.snapshot_files(snapshot)
         original = SnapshotInventory(source=snapshot, source_files=members)
         if space is not None:
-            space.check(
-                sum(member.bytes for member in members),
-                max(member.bytes for member in members),
-            )
+            space.check(sum(member.bytes for member in members))
         sources: dict[str, PublicationSource] = {}
         for member in members:
             reference = resolve_snapshot_file_ref(snapshot, member)
@@ -251,8 +248,7 @@ def publish_exact_graph(
         _copied_file(reference, copies)
     for copy in verified:
         if document_digest(copy.source) in completed:
-            assert copy.published is not None
-            journal._verify(copy.published, copy.expected)
+            cloud.verify_copy(copy)
     for copy in verified:
         _register_verified_copy(store, copy)
     published = tuple(

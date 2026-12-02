@@ -25,7 +25,6 @@ from .references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
     mismatch,
-    snapshot_location,
 )
 from .repository import resolve_path
 
@@ -348,14 +347,6 @@ class ViperCloudProvider(ABC):
         files: tuple[SnapshotFileRef, ...],
     ) -> CloudStageResultSnapshotRef:
         """Atomically expose one fully identified revision."""
-
-    def file_ref(
-        self,
-        snapshot: CloudStageResultSnapshotRef,
-        path: RelPath,
-    ) -> CloudFileRef:
-        """Address one canonical path using the shared reference constructor."""
-        return snapshot_location(snapshot, path)
 
     @abstractmethod
     def fetch(self, location: CloudFileRef) -> bytes:

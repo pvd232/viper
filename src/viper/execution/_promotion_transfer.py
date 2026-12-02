@@ -60,7 +60,7 @@ def _directory_totals(root: Path, cache: Path | None = None) -> tuple[int, int]:
 
 
 class TransferSpace:
-    """Reserve space for a snapshot and its destination verification."""
+    """Bound the source staging files and caches used during publication."""
 
     def __init__(self, root: Path, limits: TransferLimits) -> None:
         """Use a new directory for this copy's temporary files."""

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 from types import TracebackType
@@ -27,8 +26,6 @@ from ..cloud import ViperCloud
 from ..huggingface import HuggingFaceProvider
 from ..references import (
     CloudStageResultSnapshotRef,
-    GcsStageResultSnapshotRef,
-    resolve_snapshot_file_ref,
 )
 from ..serialization import document_digest, replace_synchronized
 from ..storage import ViperCloudDestination
@@ -144,7 +141,8 @@ class PublicationJournal:
             ):
                 raise RunPromotionError("publication journal differs")
             if saved.published is not None:
-                self.verify_destination(saved.published, expected)
+                if not self.cloud.manifest_matches(saved.published, expected):
+                    raise RunPromotionError("destination snapshot differs")
                 return saved
 
         files = tuple(
@@ -188,49 +186,9 @@ class PublicationJournal:
                     "remote publication outcome is unresolved"
                 ) from error
 
-        self._verify(published, expected)
-        self.progress.copies[key] = saved.model_copy(update={"published": published})
+        completed = self.cloud.verify_copy(
+            saved.model_copy(update={"published": published})
+        )
+        self.progress.copies[key] = completed
         self._save()
         return self.progress.copies[key]
-
-    def verify_destination(
-        self,
-        snapshot: CloudStageResultSnapshotRef,
-        expected: RevisionManifest,
-    ) -> None:
-        """Check the cloud location and recorded file list."""
-        if ViperCloud._repository_for(snapshot) != self.cloud.repository:
-            raise RunPromotionError("destination repository differs")
-        if isinstance(snapshot, GcsStageResultSnapshotRef) and (
-            snapshot.owner != expected.owner
-            or snapshot.workspace != expected.workspace
-            or snapshot.revision != expected.revision
-        ):
-            raise RunPromotionError("destination snapshot differs")
-        if not self.cloud.manifest_matches(snapshot, expected):
-            raise RunPromotionError("destination snapshot differs")
-
-    def _verify(
-        self,
-        snapshot: CloudStageResultSnapshotRef,
-        expected: RevisionManifest,
-    ) -> None:
-        """Download and verify every file in the cloud snapshot."""
-        self.verify_destination(snapshot, expected)
-        if self.space is not None:
-            self.space.check(
-                largest_file=max((file.bytes for file in expected.files), default=0)
-            )
-            directory = self.space.root / "verification"
-        else:
-            directory = self.cloud.root / ".viper/promotion/verification"
-        directory.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=directory) as scratch:
-            for member in expected.files:
-                target = Path(scratch) / "file"
-                self.cloud.fetch_to_path(
-                    resolve_snapshot_file_ref(snapshot, member), target
-                )
-                if self.space is not None:
-                    self.space.check()
-                target.unlink()

@@ -217,7 +217,7 @@ def test_snapshot_copies_complete_while_the_workflow_remains_open(
     assert completed_copies(session.operation_path, operation) == copies
     assert not session.operation_path.with_name("receipt.json").exists()
     assert len(provider.upload_calls) == 1
-    assert len(provider.fetch_to_path_calls) == 1
+    assert provider.fetch_to_path_calls == []
     assert StorageRegistry(tmp_path).backings(record.inventory.source) == copies
     assert (tmp_path / "weights.bin").read_bytes() == b"weights"
 

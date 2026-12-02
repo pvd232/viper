@@ -1345,7 +1345,7 @@ def import_publication_copies(
             cloud = (
                 ViperCloud.for_target(root, matched)
                 if matched is not None
-                else ViperCloud.for_snapshot(root, published)
+                else ViperCloud.for_reference(root, published)
             )
             if prepare_cloud is not None:
                 prepare_cloud(cloud)

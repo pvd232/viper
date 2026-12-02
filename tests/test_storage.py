@@ -726,22 +726,6 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
             revision=revision,
         )
 
-    def file_ref(
-        self,
-        snapshot: CloudStageResultSnapshotRef,
-        path: RelPath,
-    ) -> GcsFileRef:
-        """Address one file inside an in-memory snapshot."""
-        assert isinstance(snapshot, GcsStageResultSnapshotRef)
-        return GcsFileRef(
-            bucket=self.bucket,
-            prefix=self.prefix,
-            owner=snapshot.owner,
-            workspace=snapshot.workspace,
-            revision=snapshot.revision,
-            path=path,
-        )
-
 
 def install_in_memory_cloud(
     monkeypatch: pytest.MonkeyPatch,
@@ -759,11 +743,6 @@ def install_in_memory_cloud(
         ViperCloud,
         "for_reference",
         classmethod(lambda cls, selected, reference: cloud),
-    )
-    monkeypatch.setattr(
-        ViperCloud,
-        "for_snapshot",
-        classmethod(lambda cls, selected, snapshot: cloud),
     )
     return cloud
 

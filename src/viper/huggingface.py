@@ -48,6 +48,7 @@ from .references import (
     HuggingFaceStageResultSnapshotRef,
     SnapshotFileRef,
     snapshot_for,
+    snapshot_location,
 )
 
 _MANIFEST_PATH: RelPath = "manifest.json"
@@ -477,7 +478,7 @@ class HuggingFaceProvider(ViperCloudProvider):
             raise ViperCloudError("Hugging Face snapshot belongs to another repository")
         manifest = self._manifest_cache.get(snapshot.commit)
         if manifest is None:
-            manifest_ref = self.file_ref(snapshot, _MANIFEST_PATH)
+            manifest_ref = snapshot_location(snapshot, _MANIFEST_PATH)
             assert isinstance(manifest_ref, HuggingFaceFileRef)
             manifest = RevisionManifest.model_validate_json(
                 self._download(manifest_ref).read_bytes()

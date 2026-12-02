@@ -34,6 +34,7 @@ from viper.references import (
     GcsStageResultSnapshotRef,
     SnapshotFileRef,
     resolve_snapshot_file_ref,
+    snapshot_location,
 )
 from viper.storage import ArtifactStore, ViperCloudDestination
 
@@ -272,7 +273,7 @@ def test_publishes_and_restores_durable_snapshot(tmp_path: Path) -> None:
     prefix = f"viper/machina/mantra/{snapshot.revision}"
     assert fake.value.objects[f"{prefix}/files/{path}"][0] == raw
     assert f"{prefix}/manifest.json" in fake.value.objects
-    location = client.file_ref(snapshot, path)
+    location = snapshot_location(snapshot, path)
     assert client.fetch(location) == raw
     client.verify_file(location, identity)
     assert client.publish(destination, {path: raw}) == (snapshot, (identity,))
@@ -375,7 +376,7 @@ def test_streams_sealed_file_restore(tmp_path: Path) -> None:
     source = tmp_path / "large.bin"
     source.write_bytes(b"bounded blocks")
     snapshot, files = client.publish(destination, {"data/large.bin": source})
-    reference = client.file_ref(snapshot, "data/large.bin")
+    reference = snapshot_location(snapshot, "data/large.bin")
     identity = files[0]
 
     restored = client.fetch_to_path(
@@ -395,7 +396,7 @@ def test_stream_restore_emits_source_and_destination_progress(
     destination = ViperCloudDestination(owner="machina", workspace="mantra")
     snapshot, files = client.publish(destination, {"data/large.bin": b"bounded"})
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
-    reference = client.file_ref(snapshot, "data/large.bin")
+    reference = snapshot_location(snapshot, "data/large.bin")
     identity = files[0]
 
     restored = client.fetch_to_path(
@@ -441,7 +442,7 @@ def test_large_restore_uses_sliced_ranges_and_verifies_bytes(
     destination = ViperCloudDestination(owner="machina", workspace="mantra")
     snapshot, (identity,) = client.publish(destination, {"data/large.bin": b"bounded"})
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
-    reference = client.file_ref(snapshot, identity.path)
+    reference = snapshot_location(snapshot, identity.path)
     key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
     ranges = _range_blob(client, fake, key, monkeypatch)
     if as_bytes:
@@ -472,7 +473,7 @@ def test_large_restore_rejects_bad_sliced_bytes(
     )
     destination = ViperCloudDestination(owner="machina", workspace="mantra")
     snapshot, files = client.publish(destination, {"data/large.bin": b"bounded"})
-    reference = client.file_ref(snapshot, "data/large.bin")
+    reference = snapshot_location(snapshot, "data/large.bin")
     identity = files[0]
 
     def corrupt_download(*, key: str, size: int, destination: Path) -> None:
@@ -498,7 +499,7 @@ def test_rejects_changed_or_missing_cloud_object(tmp_path: Path) -> None:
     )
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
     revision = snapshot.revision
-    location = client.file_ref(snapshot, path)
+    location = snapshot_location(snapshot, path)
     key = f"viper/machina/mantra/{revision}/files/{path}"
     _, metadata, generation = fake.value.objects[key]
     fake.value.objects[key] = (b"changed", metadata, generation + 1)
@@ -621,4 +622,4 @@ def test_revision_manifest_is_separate_from_named_payload(tmp_path: Path) -> Non
         f"{root}/files/manifest.json",
     }
     assert provider.list_files(snapshot) == files
-    assert provider.fetch(provider.file_ref(snapshot, "manifest.json")) == b"payload"
+    assert provider.fetch(snapshot_location(snapshot, "manifest.json")) == b"payload"

@@ -54,6 +54,7 @@ from viper.references import (
     RunResultRef,
     SnapshotFileRef,
     resolve_snapshot_file_ref,
+    snapshot_location,
 )
 from viper.storage import (
     ArtifactStore,
@@ -105,12 +106,12 @@ def test_hugging_face_repository_publishes_one_self_describing_reference(
         provider=provider,
     )
 
-    references = cloud.resolved_files(
+    snapshot, (identity,) = cloud.publish(
         ViperCloudDestination(owner="machina", workspace="models"),
         {"runs/example/resolved.yaml": b"status: succeeded\n"},
     )
 
-    reference = references["runs/example/resolved.yaml"]
+    reference = resolve_snapshot_file_ref(snapshot, identity)
     assert isinstance(reference.stored_at, HuggingFaceFileRef)
     assert reference.stored_at.repository == "machina/viper-artifacts"
     assert reference.stored_at.commit == "a" * 40
@@ -132,7 +133,7 @@ def test_hugging_face_snapshot_resolves_through_the_same_service(
         repo_type="dataset",
     )
 
-    cloud = ViperCloud.for_snapshot(tmp_path, snapshot)
+    cloud = ViperCloud.for_reference(tmp_path, snapshot)
 
     assert isinstance(cloud.repository, HuggingFaceRepository)
     assert cloud.repository.repository == snapshot.repository
@@ -266,7 +267,7 @@ def test_fresh_workspace_materializes_each_provider_reference(
         destination,
         {"artifacts/model.bin": raw},
     )
-    gcs_location = gcs_provider.file_ref(gcs_snapshot, gcs_files[0].path)
+    gcs_location = snapshot_location(gcs_snapshot, gcs_files[0].path)
     assert isinstance(gcs_location, GcsFileRef)
     gcs_reference = ResolvedFileRef(stored_at=gcs_location, **identity)
     gcs_cloud = ViperCloud(
@@ -905,7 +906,6 @@ def test_republication_retains_bounded_destination_cache(
     monkeypatch.setattr(provider, "_download", api.download)
     cloud = ViperCloud(tmp_path, host, provider=provider)
     monkeypatch.setattr(ViperCloud, "for_reference", lambda *_: cloud)
-    monkeypatch.setattr(ViperCloud, "for_snapshot", lambda *_: cloud)
     calls = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -1079,8 +1079,8 @@ def test_hub_fetch_rejects_file_inherited_from_another_revision(
     later, _ = provider.publish(destination, {"b.bin": b"other"})
     assert isinstance(later, HuggingFaceStageResultSnapshotRef)
     assert "files/a.bin" in api.commits[later.commit]
-    assert provider.fetch(provider.file_ref(earlier, "a.bin")) == b"weights"
-    inherited = provider.file_ref(later, "a.bin")
+    assert provider.fetch(snapshot_location(earlier, "a.bin")) == b"weights"
+    inherited = snapshot_location(later, "a.bin")
     with pytest.raises(ViperCloudError, match="sealed"):
         provider.fetch(inherited)
     with pytest.raises(ViperCloudError, match="sealed"):
@@ -1104,7 +1104,7 @@ def test_hub_verification_rejects_changed_identity_and_payload(
         ViperCloudDestination(owner="owner", workspace="models"),
         {"weights.bin": payload},
     )
-    location = provider.file_ref(snapshot, "weights.bin")
+    location = snapshot_location(snapshot, "weights.bin")
     provider.read_manifest(snapshot)
     provider.verify_file(location, identity)
 
@@ -1131,4 +1131,4 @@ def test_hub_manifest_does_not_collide_with_payload(
     assert isinstance(snapshot, HuggingFaceStageResultSnapshotRef)
     assert set(api.commits[snapshot.commit]) == {"manifest.json", "files/manifest.json"}
     assert provider.list_files(snapshot) == files
-    assert provider.fetch(provider.file_ref(snapshot, "manifest.json")) == b"payload"
+    assert provider.fetch(snapshot_location(snapshot, "manifest.json")) == b"payload"

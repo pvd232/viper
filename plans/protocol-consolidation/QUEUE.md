@@ -179,8 +179,7 @@ plan/attempt relationships. Direct attempt execution replaces the forwarding
 module. Stage workers own launch-time byte and input-binding checks. The
 publication journal has one inventory-based resumable path and shares file
 locking. GCS complete publication owns upload and manifest assembly; the
-orphaned low-level copy/upload/seal routes are retired. The older JEP callers
-of cloud verification, immutable-file discovery and publication observers remain.
+orphaned low-level copy/upload/seal routes are retired.
 
 Scientific journaling, knowledge capture/search, independent benchmark
 confirmation, provenance, recovery, portable export and verified artifact access
@@ -204,18 +203,45 @@ the original outcomes, focused replacements, candidate hashes and result hashes.
 Release packaging, live CUDA and live remote-provider gates remain outside this
 maintenance pass.
 
+## Current follow-up — independent cloud interfaces
+
+Baseline `238a0f2` retains cloud helpers after a consumer audit. This follow-up
+assesses each interface by its distinct VIPER capability and maintenance cost.
+Downstream callers supply migration evidence; they impose no separate retention
+requirement.
+
+The publication journal and saved-copy rechecks use `ViperCloud.verify_copy()`
+as the shared owner of complete destination and payload validation.
+`manifest_matches()` owns destination identity and inventory comparison, and
+`verify_file()` retains integrity-only access to one exact file. The duplicate
+journal verification methods are retired. Forwarding `resolved_files()`,
+`for_snapshot()` and `file_ref()` helpers give way to `publish()` plus the
+existing reference constructors. The [API reference](../../docs/reference/api.md#vipercloud)
+records the migration paths.
+
+This follow-up removes **78 production Python lines**, from 37,145 to 37,067,
+and **24 test Python lines**, from 38,324 to 38,300. Columbia validation covers
+907 selected cases: **903 passed and four CUDA-dependent cases skipped**.
+The complete fast gate and affected cloud integrations ran in eight native
+shards with four concurrent workers; the strengthened recovery observers and
+eight additional fixture consumers passed in four follow-up shards. Ruff,
+formatting, Pyrefly and exact shard coverage passed. The
+[validation receipt](../../evidence/cloud-consolidation-20261201.json) records
+the frozen byte identity, commands and results. Remaining unrelated integration,
+live-provider, live-CUDA, packaging and hosted-CI gates are outside this follow-up.
+
 ## Deferred — knowledge adoption (2026-12-01)
 
-Secondary priority; not a prerequisite for the current reduction of duplicate
-implementation paths. Preserve scientific journaling, knowledge search, and
-their evidence requirements.
+Keep this secondary to reducing duplicate implementation paths. Preserve
+scientific journaling, knowledge search, and their evidence requirements.
 
-- Pilot the existing capture and retrieval loop in JEP2's
-  `harm_instruction_ablation` and `trained_harm_transfer` experiments. Record
-  hypotheses and controls before execution, publish reviewed notes against the
-  correct completed run afterward, and retrieve relevant evidence before the
-  next experimental decision. Backfill earlier notes only where their evidence
-  and run associations can be established.
+- Establish a library-owned capture and retrieval baseline with the existing
+  [journal example](../../examples/journal_search.py) and
+  [knowledge example](../../examples/knowledge_search.py). Record hypotheses
+  and controls before execution, publish reviewed notes against the correct
+  completed run afterward, and retrieve relevant evidence before the next
+  experimental decision. Backfill earlier notes only where their evidence and
+  run associations can be established. Consumer adoption can follow this baseline.
 - Automatic capture and the explicit `publish_run_journal` operation currently
   both read `experiments/<experiment_id>/JOURNAL.md`. First consider adding an
   optional workspace-confined document path to that operation, including its
@@ -223,12 +249,13 @@ their evidence requirements.
   implementation. Retain the exact source bytes, passage offsets, and linked
   evidence. `publish_knowledge` already accepts manually structured records;
   `knowledge_refresh` indexes published records rather than ingesting files.
-  For documentation not tied to a run, assess the existing evidence types
+  For documentation independent of a run, assess the existing evidence types
   before designing a separate endpoint; never fabricate a run association.
 - Establish a baseline with saved decisions, retrieved passages, and verified
   outcomes. Compare decisions made with and without retrieval against the same
-  criteria. Keep generated claims proposed until reviewed; semantic similarity
-  is not scientific validation. Treat this as a baseline for iterative research
-  improvement, not evidence of recursive model self-improvement.
+  criteria. Keep generated claims proposed until reviewed, and validate their
+  scientific content separately from semantic similarity. This baseline measures
+  iterative research improvement; any model self-improvement claim needs separate
+  evidence.
 
 No endpoint or ingestion changes are approved by this bookmark alone.

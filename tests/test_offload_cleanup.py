@@ -458,11 +458,15 @@ def test_verified_cloud_read_offloads_with_portable_file_proof(
     (root / "viper.toml").write_text("[storage]\noffload = true\n")
     provider = InMemoryViperCloudProvider(root)
     cloud = ViperCloud(root, GcsRepository(bucket=provider.bucket), provider=provider)
-    references = cloud.resolved_files(
+    snapshot, members = cloud.publish(
         ViperCloudDestination(owner="owner", workspace="existing"),
         {"cloud/weights.bin": b"weights", "cloud/unread.bin": b"unread"},
     )
-    remote = references["cloud/weights.bin"]
+    remote = next(
+        resolve_snapshot_file_ref(snapshot, member)
+        for member in members
+        if member.path == "cloud/weights.bin"
+    )
     storage = ArtifactStore(root)
     path = storage.resolve(remote, cloud=cloud)
     cloud_source = GcsStageResultSnapshotRef.model_validate(

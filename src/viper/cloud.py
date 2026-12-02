@@ -34,7 +34,6 @@ from .references import (
     ResolvedFileRef,
     SnapshotFileRef,
     resolve_snapshot_file_ref,
-    snapshot_location,
 )
 
 CloudReference = CloudFileRef | CloudStageResultSnapshotRef
@@ -140,15 +139,6 @@ class ViperCloud:
         """Construct the service that owns one self-describing cloud reference."""
         return cls(root, cls._repository_for(reference))
 
-    @classmethod
-    def for_snapshot(
-        cls,
-        root: Path,
-        snapshot: CloudStageResultSnapshotRef,
-    ) -> ViperCloud:
-        """Construct the service for a snapshot using the shared reference factory."""
-        return cls.for_reference(root, snapshot)
-
     def publish(
         self,
         destination: ViperCloudDestination,
@@ -158,18 +148,6 @@ class ViperCloud:
     ) -> tuple[CloudStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
         """Publish a snapshot with the requested number of attempts."""
         return self.provider.publish(destination, sources, attempts=attempts)
-
-    def resolved_files(
-        self,
-        destination: ViperCloudDestination,
-        sources: Mapping[RelPath, PublicationSource],
-    ) -> dict[RelPath, ResolvedFileRef]:
-        """Publish related files and return exact references by canonical path."""
-        snapshot, files = self.publish(destination, sources)
-        return {
-            identity.path: resolve_snapshot_file_ref(snapshot, identity)
-            for identity in files
-        }
 
     def fetch(self, location: CloudFileRef) -> bytes:
         """Return verified bytes from the provider named by the reference."""
@@ -199,14 +177,6 @@ class ViperCloud:
         service = self._service_for(snapshot)
         return service.provider.list_files(snapshot)
 
-    def file_ref(
-        self,
-        snapshot: CloudStageResultSnapshotRef,
-        path: RelPath,
-    ) -> CloudFileRef:
-        """Return the provider-specific file reference inside one snapshot."""
-        return snapshot_location(snapshot, path)
-
     def verify_file(self, reference: ResolvedFileRef) -> None:
         """Verify a cloud file against its original artifact identity."""
         location = reference.stored_at
@@ -224,7 +194,15 @@ class ViperCloud:
     def manifest_matches(
         self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
     ) -> bool:
-        """Compare provider metadata; payload verification is separate."""
+        """Match the destination repository, address, and complete sealed manifest."""
+        if ViperCloud._repository_for(snapshot) != self.repository:
+            return False
+        if isinstance(snapshot, GcsStageResultSnapshotRef) and (
+            snapshot.owner != expected.owner
+            or snapshot.workspace != expected.workspace
+            or snapshot.revision != expected.revision
+        ):
+            return False
         if isinstance(self.provider, HuggingFaceProvider):
             return self.provider.read_manifest(snapshot) == expected
         return self.list_files(snapshot) == expected.files
@@ -235,8 +213,6 @@ class ViperCloud:
         if copy.published is None:
             raise ViperCloudError("snapshot copy is not published")
         snapshot = copy.published
-        if self._repository_for(snapshot) != self.repository:
-            raise ViperCloudError("snapshot copy belongs to another repository")
         if not self.manifest_matches(snapshot, copy.expected):
             detail = (
                 "manifest"

@@ -130,21 +130,15 @@ def _copy(root: Path, files: dict[str, bytes]) -> tuple[SnapshotCopy, MemoryClou
 def _services(monkeypatch: pytest.MonkeyPatch, cloud: MemoryCloud) -> None:
     """Replace service construction without bypassing transfer identity checks."""
 
-    def snapshot_service(
-        cls: type[ViperCloud], root: Path, snapshot: CloudStageResultSnapshotRef
-    ) -> ViperCloud:
-        """Use the same immutable remote fixture for metadata and bytes."""
-        assert snapshot == cloud.snapshot
-        return cast(ViperCloud, cloud)
-
     def file_service(
-        cls: type[ViperCloud], root: Path, reference: CloudFileRef
+        cls: type[ViperCloud],
+        root: Path,
+        reference: CloudFileRef | CloudStageResultSnapshotRef,
     ) -> ViperCloud:
         """Keep restored file requests on the expected repository."""
         assert ViperCloud._repository_for(reference) == cloud.repository
         return cast(ViperCloud, cloud)
 
-    monkeypatch.setattr(ViperCloud, "for_snapshot", classmethod(snapshot_service))
     monkeypatch.setattr(ViperCloud, "for_reference", classmethod(file_service))
 
 
@@ -361,7 +355,7 @@ def test_explicit_attached_target_is_used_without_default_credentials(
         raise AssertionError("default cloud constructor was used")
 
     monkeypatch.setattr(ViperCloud, "for_target", classmethod(attached))
-    monkeypatch.setattr(ViperCloud, "for_snapshot", classmethod(forbidden))
+    monkeypatch.setattr(ViperCloud, "for_reference", classmethod(forbidden))
     import_publication_copies(tmp_path, (copy,), targets=(target,))
     assert observed == [target]
     assert cloud.downloads == 1
@@ -801,7 +795,6 @@ def test_workflow_publishes_git_proof_and_restores_after_source_eviction(
     )
     monkeypatch.setattr(ViperCloud, "for_target", classmethod(target_service))
     monkeypatch.setattr(ViperCloud, "for_reference", classmethod(reference_service))
-    monkeypatch.setattr(ViperCloud, "for_snapshot", classmethod(reference_service))
     store = ArtifactStore(original)
     with workflow(original, targets=(target,)) as owner:
         with RunFetcher(original, store, str(location.repository)) as fetcher:

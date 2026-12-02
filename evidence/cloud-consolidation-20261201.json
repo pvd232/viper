@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "task": "Consolidate cloud interfaces using VIPER library responsibilities",
+  "baseline_head": "238a0f2279dd66408e1ee14210ac69f7068bf905",
+  "branch": "refactor/lean-public-api",
+  "counts": {
+    "production": {
+      "before": 37145,
+      "after": 37067,
+      "net": -78
+    },
+    "tests": {
+      "before": 38324,
+      "after": 38300,
+      "net": -24
+    }
+  },
+  "measurement": "Physical Python lines, including comments and blank lines; documentation, metadata and historical mirrors are separate.",
+  "retired_interfaces": [
+    "ViperCloud.resolved_files",
+    "ViperCloud.for_snapshot",
+    "ViperCloud.file_ref",
+    "ViperCloudProvider.file_ref"
+  ],
+  "shared_owners": {
+    "complete_copy_verification": "ViperCloud.verify_copy",
+    "integrity_only_file_verification": "ViperCloud.verify_file",
+    "destination_metadata": "ViperCloud.manifest_matches"
+  },
+  "retired_implementations": [
+    "PublicationJournal._verify",
+    "PublicationJournal.verify_destination"
+  ],
+  "design_decision": "Distinct library capability and maintenance cost determine retention; downstream usage supplies migration evidence.",
+  "behavior_changes": [
+    "Publication verification reuses the provider integrity path and removes disposable verification copies.",
+    "Complete verification failures use cloud verifier exception classes.",
+    "Completed journal resumes retain metadata-only admission.",
+    "Bounded promotion and native offload enable HF streaming; ordinary HF clients can use their existing Hub cache."
+  ],
+  "validation": {
+    "host": "dev.c.pvd-dev-232.internal",
+    "jobs": [
+      "0648599a398fc599f88ffa33ec43973b",
+      "37a1898c5c16818b4709e609283c3ba3"
+    ],
+    "selected_cases": 907,
+    "outcomes": {
+      "passed": 903,
+      "skipped": 4
+    },
+    "fast_and_cloud_gate_seconds": 333.335,
+    "fast_and_cloud_shards": 8,
+    "concurrent_workers": 4,
+    "followup_seconds": 226.885,
+    "followup_shards": 4,
+    "followup_reasons": [
+      "Strengthened two existing recovery observers to detect any payload read.",
+      "Executed eight additional direct consumers of the changed cloud factory fixture."
+    ],
+    "static": "Ruff, formatting and Pyrefly passed on final source/test bytes.",
+    "source_and_test_fingerprints_sha256": "cc62d94a895d6ef68748c34a4d208dc3e7d074ca3f9adee8584387851310d1b6",
+    "exact_shard_coverage": "passed for both selections",
+    "production_bytes_match_full_gate": true,
+    "average_cpu_cores": 3.832335374691604,
+    "minimum_available_ram_gib": 9.50485610961914,
+    "documentation_gate": {
+      "command": "python -m pytest tests/test_documentation.py -q",
+      "passed": 20,
+      "seconds": 0.73,
+      "junit_sha256": "4964b912822ef15d22b87520cb6fec17b3e240e40797620242cbf0931b7a0512"
+    },
+    "artifact_root": "/home/pvd2112_columbia_edu/columbia-worktrees/viper-prune-validation-20261201-7792659",
+    "result_sha256": {
+      "cloud-consolidation-results/summary.json": "e2eea868596b304f55f55c406e0ec72fedd2cca0b59126d923aa33efc79ea60e",
+      "cloud-consolidation-results/static.log": "604fe63916875299186a18924ce62e841a1860507458687b212eba51a7fa9a96",
+      "cloud-consolidation-results/coverage.log": "964946444046434a56e01cbd46bb9dbab46a7547b325d243c968475b1733750d",
+      "cloud-consolidation-followup/summary.json": "34ca2707378a54aee20aa933b14c99c7b5f94fa26a518c18e6e74037de9f2dde",
+      "cloud-consolidation-followup/static-final.log": "604fe63916875299186a18924ce62e841a1860507458687b212eba51a7fa9a96",
+      "cloud-consolidation-followup/coverage.log": "b90bfdf922b6c2e3eee07c3e6810fc32c19d7440aa7a8271336651fda15955be",
+      "cloud-consolidation-results/shard-1/results.xml": "e336d9106e163f9ed327e1fd7e5c386ddc20ba829236cd9985d4754205b7df04",
+      "cloud-consolidation-results/shard-2/results.xml": "f9e1ab84f727b9426cc053938bd1264a4dcd87527787466c30d1a524df85f02c",
+      "cloud-consolidation-results/shard-3/results.xml": "d609bf8cecc2390c777023c306414ed219c0e9fa9a657a9d438f89209fa9d2d8",
+      "cloud-consolidation-results/shard-4/results.xml": "02f203d93241c7e6b00b7b5cb203face9d5d594fae2d022acf79f34bf8c8acf8",
+      "cloud-consolidation-results/shard-5/results.xml": "213c079435cf17205f081830bcfc4de5269ee3eba6418b7244e2b5250275b4aa",
+      "cloud-consolidation-results/shard-6/results.xml": "09b57a38e840d07470f979969b690c68e14d5f235230f5ba6a65354c240b1f02",
+      "cloud-consolidation-results/shard-7/results.xml": "cb79de8081a8c1665f83029567183f15bcb7c99425adcd0fd80f8069c2479f45",
+      "cloud-consolidation-results/shard-8/results.xml": "a370fe922eac7088b9b781f2488c510af7178878be71a6ed07108db13ca164ec",
+      "cloud-consolidation-followup/shard-1/results.xml": "b50da8453ecc430d799fb575f31a5bddbf4bdaf75e9df5e4643ecdc41ad6d528",
+      "cloud-consolidation-followup/shard-2/results.xml": "d35e2b7453a021c09aff8fbef300335da346feb0696262bc8638eae1be5a3edc",
+      "cloud-consolidation-followup/shard-3/results.xml": "b21e7dc3cd06617230ae5f8f45faeed319b7e1b3a8c773b9ad176ba8f228d996",
+      "cloud-consolidation-followup/shard-4/results.xml": "024b60d00bec6a359b7c1218960273de7e17cde9dd7df268a949b0663c4bbc07"
+    },
+    "commands": [
+      "ruff check setup.py src/viper tests",
+      "ruff format --check setup.py src/viper tests",
+      "pyrefly check --python-interpreter-path /home/pvd2112_columbia_edu/columbia-worktrees/viper-prune-validation-20261201-7792659/repo/.venv/bin/python",
+      "/home/pvd2112_columbia_edu/columbia-worktrees/viper-prune-validation-20261201-7792659/repo/.venv/bin/python -u /home/pvd2112_columbia_edu/columbia-worktrees/viper-prune-validation-20261201-7792659/run-cloud-consolidation-gates.py",
+      "/home/pvd2112_columbia_edu/columbia-worktrees/viper-prune-validation-20261201-7792659/repo/.venv/bin/python -u /home/pvd2112_columbia_edu/columbia-worktrees/viper-prune-validation-20261201-7792659/followup-cloud-consolidation.py",
+      "python -m pytest tests/test_documentation.py -q"
+    ]
+  },
+  "review": {
+    "production": "Independent review of all eight changed production files approved the candidate.",
+    "test_observer": "Repaired the completed-resume observer identified by independent test review; both variants passed.",
+    "documentation": "Corrected the HF cache qualification and replaced consumer-specific preservation rationale."
+  },
+  "unexecuted_gates": [
+    "Remaining unrelated integration tests",
+    "Live CUDA",
+    "Live remote-provider integration",
+    "Release packaging",
+    "Hosted CI"
+  ]
+}

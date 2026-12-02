@@ -344,6 +344,20 @@ For Hugging Face, set `provider = "huggingface"`, `repository = "owner/repo"`, a
 `ViperCloudProvider` contract. Consumers receive provider-specific immutable refs,
 while `ViperCloud` owns publication, materialization, listing, and verification.
 
+Cloud interface consolidation uses these existing owners:
+
+| Retired helper | Replacement |
+| --- | --- |
+| `ViperCloud.resolved_files(destination, sources)` | `publish(destination, sources)` returns a snapshot and its members; `references.resolve_snapshot_file_ref(snapshot, member)` constructs each exact reference. |
+| `ViperCloud.for_snapshot(root, snapshot)` | `ViperCloud.for_reference(root, snapshot)` accepts either a cloud file or snapshot reference. |
+| `ViperCloud.file_ref(snapshot, path)` and provider `file_ref()` | `references.snapshot_location(snapshot, path)` constructs the provider-specific location. |
+
+`ViperCloud.verify_copy()` checks a complete copy's destination, exact inventory,
+and payload bytes. Publication and later copy rechecks share this owner.
+`verify_file()` checks one exact file without requiring a materialized output path.
+`storage.import_publication_copies()` additionally restores files and registers
+backing proofs for future access.
+
 Native cloud runs durably queue original snapshots and return locally verified,
 unchanged references. `publication_path` in freeze/run/retry/benchmark results locates
 pending, complete or failed publication. `storage.workflow(root)` owns related actions;
