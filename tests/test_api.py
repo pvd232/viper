@@ -1240,6 +1240,11 @@ def test_unknown_schema_failure_preserves_application_origin() -> None:
             "invalid_request",
             "application",
         ),
+        (
+            ValueError("catalog cursor belongs to another query"),
+            "invalid_request",
+            "application",
+        ),
     ),
 )
 def test_catalog_backend_failures_remain_distinct(

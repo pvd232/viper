@@ -417,13 +417,22 @@ def _measurement_rows(source: CatalogRunSource) -> tuple[CatalogMeasurement, ...
     )
 
 
+def _query_key(query: BaseModel) -> str:
+    """Bind a cursor to the query kind and filters, independent of page size."""
+    filters = query.model_copy(update={"cursor": None, "limit": 1})
+    return f"{type(query).__name__}.{document_digest(filters)}"
+
+
 def _cursor_offset(query: BaseModel) -> int:
-    """Decode a nonnegative offset returned by an earlier page."""
+    """Decode a nonnegative offset bound to the current query."""
     cursor = getattr(query, "cursor")
     if cursor is None:
         return 0
+    key, _, cursor = cursor.rpartition(":")
     if not cursor.isascii() or not cursor.isdecimal():
         raise ValueError("catalog cursor offset is invalid")
+    if key != _query_key(query):
+        raise ValueError("catalog cursor belongs to another query")
     return int(cursor)
 
 
@@ -479,16 +488,23 @@ def _check_catalog_files(path: Path) -> None:
             raise sqlite3.DatabaseError("catalog requires rollback journal mode")
 
 
-def connect_catalog_reader(path: Path) -> sqlite3.Connection:
-    """Open one read-only transaction on the existing supported catalog."""
+class _InvalidCatalog(sqlite3.DatabaseError):
+    """Identify a derived index that requires replacement during full refresh."""
+
+
+def connect_catalog_reader(path: Path, *, recover: bool = False) -> sqlite3.Connection:
+    """Read a supported catalog, allowing SQLite recovery during explicit refresh."""
     _check_catalog_files(path)
     if not path.is_file():
         raise FileNotFoundError("catalog is missing; populate it with catalog_refresh")
-    connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    mode = "rw" if recover else "ro"
+    connection = sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True)
     try:
         connection.execute("BEGIN")
         if connection.execute("PRAGMA user_version").fetchone()[0] != 1:
-            raise sqlite3.DatabaseError("catalog schema version is unsupported")
+            raise _InvalidCatalog("catalog schema version is unsupported")
+        if recover and connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise _InvalidCatalog("catalog integrity check failed")
     except BaseException:
         connection.close()
         raise
@@ -500,7 +516,7 @@ def _catalog_writer(path: Path) -> Iterator[sqlite3.Connection]:
     """Commit one catalog update using SQLite's transaction and writer lock."""
     _check_catalog_files(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=0.1)) as connection, connection:
+    with closing(sqlite3.connect(path, timeout=5.0)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if (
@@ -768,7 +784,7 @@ def _page(query: BaseModel, values: Sequence[BaseModel], model: type[PageT]) -> 
     limit = getattr(query, "limit")
     items = values[offset : offset + limit]
     next_offset = offset + len(items)
-    cursor = str(next_offset) if next_offset < len(values) else None
+    cursor = f"{_query_key(query)}:{next_offset}" if next_offset < len(values) else None
     return model(items=items, next_cursor=cursor)
 
 
@@ -788,7 +804,18 @@ class Catalog:
         knowledge: tuple[ResolvedFileRef, ...] = (),
         knowledge_fetcher: StorageFetcher | None = None,
     ) -> CatalogRefreshResult:
-        """Rebuild the complete catalog in one SQLite transaction."""
+        """Rebuild the complete index, recreating a damaged or unsupported database."""
+        if self.path.is_file():
+            try:
+                with closing(connect_catalog_reader(self.path, recover=True)):
+                    pass
+            except sqlite3.DatabaseError as error:
+                if not isinstance(error, _InvalidCatalog) and (
+                    getattr(error, "sqlite_errorcode", 0) & 255
+                ) not in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
+                    raise
+                self.path.with_suffix(".sqlite3-journal").unlink(missing_ok=True)
+                self.path.unlink()
         return self._refresh(
             runs=runs,
             benchmarks=benchmarks,
@@ -880,7 +907,7 @@ class Catalog:
         """Atomically index one verified run while retaining all other records.
 
         Repeating registration replaces only this immutable run's projection.
-        A conflicting transaction raises ``sqlite3.OperationalError`` after 0.1 s.
+        A conflicting transaction raises ``sqlite3.OperationalError`` after 5 s.
         Invalid references and unsupported schemas raise ``ValueError``.
         """
         with _catalog_writer(self.path) as connection:

@@ -57,8 +57,9 @@ records these replacement paths.
 
 ## Lean catalog, execution, and verification
 
-This maintenance pass removes 953 net production Python lines, reducing
-`src/viper` from 37,067 to 36,114 lines. Test Python falls separately by 211 lines.
+This maintenance pass and its targeted repairs remove 923 net production Python
+lines, reducing `src/viper` from 37,067 to 36,144 lines. Test Python falls
+separately by 176 lines.
 Catalog writes, stage invocation verification, HTTP integrity checks, authoring
 validation, and source-record decoding now share their existing owners.
 
@@ -73,13 +74,16 @@ SDK.
 ### Behavior and migration
 
 - Start catalog pagination with `cursor=None` after upgrading, and retain the
-  same filters while advancing. Cursor values remain strings; malformed and
-  negative offsets are rejected. Cross-query fingerprint enforcement is retired.
-- Catalog writers use SQLite's 0.1-second contention timeout. A long reader can
-  make a rebuild roll back. Identical logical rebuilds may produce different
-  SQLite bytes. The refresh hash observes physical bytes after commit; concurrent
-  writers can affect that observation. Remove an unreadable or unsupported
-  derived index before rebuilding it.
+  same query kind and filters while advancing. Cursors bind those fields; page
+  size can change. Malformed and negative offsets are rejected.
+- Catalog writers wait up to five seconds for SQLite locks. A persistently held
+  lock can still make an update roll back. Explicit full refresh recreates a
+  corrupt database or unsupported catalog schema. Incremental registration and
+  knowledge-only refresh preserve their existing index boundaries.
+- Identical logical rebuilds may produce different SQLite bytes. The refresh
+  hash observes physical bytes after commit; concurrent writers can affect it.
+- Stored-record verification preserves specific retrieval and integrity errors.
+  YAML and model-validation failures retain their record-specific context.
 - API JSON uses the model serializer, including its field order. Canonical
   identity hashing retains its dedicated serializer.
 - Concrete frozen schemas own stage/download kind rules, factor uniqueness,

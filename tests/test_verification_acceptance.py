@@ -3911,7 +3911,7 @@ def test_benchmark_reference_rejects_later_corruption() -> None:
     assert first.confirmation_measurements[0].value == 0.91
     # A separate audit must not inherit the completed proof.
     store.put(location, b"corrupt benchmark")
-    with pytest.raises(VerificationError):
+    with pytest.raises(VerificationError, match="byte-count|SHA-256"):
         verify_promoted_artifact(pointer, policy=POLICY, fetcher=store.fetch)
 
 

@@ -1079,6 +1079,12 @@ class RunAndStageVerificationTests(unittest.TestCase):
             run,
         )
 
+        with self.assertRaisesRegex(VerificationError, "SHA-256 mismatch"):
+            verify_run_spec(
+                run_reference.model_copy(update={"sha256": "f" * 64}),
+                fetcher=lambda _: raw,
+            )
+
         duplicate_raw = raw + b"seed: 43\n"
         duplicate_record = record.model_copy(
             update={

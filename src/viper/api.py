@@ -2036,6 +2036,7 @@ def dispatch(
                 )
             elif isinstance(exc, ValueError) and str(exc) in {
                 "catalog cursor offset is invalid",
+                "catalog cursor belongs to another query",
                 "similarity query vector cannot be zero",
                 "similarity query width differs from its view",
             }:

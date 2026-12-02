@@ -14,7 +14,7 @@ import pytest
 
 from tests.fixtures import python_environment, reproducibility
 from viper._storage_locks import file_lock
-from viper.catalog import Catalog, CatalogRunSource, RunQuery
+from viper.catalog import ArtifactQuery, Catalog, CatalogRunSource, RunQuery
 from viper.evidence import VerificationError, VerifiedRunPlan, VerifiedRunResult
 from viper.experiments import (
     ExperimentSpec,
@@ -364,9 +364,23 @@ def test_catalog_refresh_is_atomic_and_rebuildable(
     second = index.refresh(runs=(source,))
     assert second.sha256 == hashlib.sha256(index.path.read_bytes()).hexdigest()
 
-    first.database.unlink()
+    first.database.write_bytes(b"damaged derived index")
+    journal = first.database.with_suffix(".sqlite3-journal")
+    journal.write_bytes(b"stale rollback journal")
     rebuilt = index.refresh(runs=(source,))
+    assert not journal.exists()
     assert rebuilt.accepted == first.accepted
+    assert index.runs() == page
+
+    with closing(sqlite3.connect(index.path)) as connection:
+        root_page = connection.execute(
+            "SELECT rootpage FROM sqlite_master WHERE name = 'runs'"
+        ).fetchone()[0]
+        page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+    with index.path.open("r+b") as stream:
+        stream.seek((root_page - 1) * page_size)
+        stream.write(bytes(1))
+    index.refresh(runs=(source,))
     assert index.runs() == page
 
     invalid = CatalogRunSource(
@@ -414,6 +428,11 @@ def test_catalog_results_retain_immutable_sources(tmp_path: Path) -> None:
     assert tuple(item.run_id for item in next_page.items) == (
         "01ARZ3NDEKTSV4RRFFQ69G5FAW",
     )
+    assert index.runs(RunQuery(limit=2, cursor=page.next_cursor)) == next_page
+    with pytest.raises(ValueError, match="another query"):
+        index.runs(RunQuery(statuses=("succeeded",), cursor=page.next_cursor))
+    with pytest.raises(ValueError, match="another query"):
+        index.artifacts(ArtifactQuery(cursor=page.next_cursor))
     assert tuple(
         item.variant_id
         for item in index.runs(RunQuery(variant_ids=("candidate",))).items
@@ -481,6 +500,9 @@ def test_catalog_register_run_rolls_back_invalid_source(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="attempt is absent"):
         index.register_run(replace(source, reuse_candidates=(candidate,)))
     assert index.path.read_bytes() == before
+    with pytest.raises(ValueError, match="attempt is absent"):
+        index.refresh(runs=(replace(source, reuse_candidates=(candidate,)),))
+    assert index.path.read_bytes() == before
     assert index.runs().items[0].run == source.reference
 
 
@@ -491,7 +513,7 @@ def test_catalog_writers_reject_a_conflicting_refresh(tmp_path: Path) -> None:
     index.refresh(runs=(source,))
     before = index.path.read_bytes()
     with closing(sqlite3.connect(index.path)) as writer:
-        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("BEGIN EXCLUSIVE")
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             index.register_run(source)
         with pytest.raises(sqlite3.OperationalError, match="locked"):
@@ -541,6 +563,8 @@ def test_catalog_rejects_unrelated_schema_and_read_creation(tmp_path: Path) -> N
     with pytest.raises(ValueError, match="schema version is unsupported"):
         index.refresh_knowledge()
     assert index.path.read_bytes() == before
+    index.refresh(runs=(source,))
+    assert index.runs().items[0].run == source.reference
 
 
 def test_catalog_rejects_wal_without_creating_sidecars(tmp_path: Path) -> None:

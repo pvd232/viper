@@ -107,6 +107,8 @@ class RecordResolver:
                         self._raw[reference] = retrieve(reference)
                     raw = self._raw[reference]
                 self._records[key] = decode(parse_yaml_bytes(raw))
+            except VerificationError:
+                raise
             except (yaml.YAMLError, ValueError) as exc:
                 raise VerificationError(error) from exc
         return cast(_Record, self._records[key])

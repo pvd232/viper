@@ -48,10 +48,10 @@ print(refresh.result.accepted)
 
 Refresh rebuilds `.viper/catalog.sqlite3` in a SQLite write transaction.
 Supply all runs you want to search. Verification checks each run before it enters
-the index; a rejected source rolls the transaction back. Registration and refresh
-share SQLite's writer exclusion, with a 0.1-second contention timeout. Existing
-readers keep a consistent view; a long reader can cause a rebuild to roll back.
-Remove an unreadable or unsupported derived index before rebuilding it.
+the index; transaction failures retain the previous catalog. Registration and
+refresh wait up to five seconds for SQLite locks. Readers keep a consistent
+view; an update that exceeds the wait rolls back and can be retried. Full refresh
+recreates a corrupt database or unsupported catalog schema automatically.
 
 ## Synchronize published results
 
@@ -82,7 +82,8 @@ replace the local catalog with an explicitly selected set of results.
 ## Search and paginate
 
 Query objects select records by their fields. Each response contains `items`
-and `next_cursor`. Keep the filters unchanged when requesting the next page:
+and `next_cursor`. Cursors are bound to the query kind and filters; page size
+can change. Keep the filters unchanged when requesting the next page:
 
 ```python
 from viper.catalog import MeasurementQuery

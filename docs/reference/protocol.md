@@ -107,8 +107,8 @@ Benchmark confirmation invokes stages independently.
 The catalog is a derived index. A registration failure emits a warning and
 preserves the successful run. `catalog_refresh` can index that saved result or
 rebuild the catalog. Registration and refresh share SQLite write transactions,
-including rollback on failure and a 0.1-second contention timeout. Remove an
-unreadable or unsupported derived index before rebuilding. The [reuse guide](../how-to/stages.md#reuse-a-verified-stage-result)
+including rollback on failure and a five-second wait for locks. Full refresh
+recreates a corrupt database or unsupported catalog schema. The [reuse guide](../how-to/stages.md#reuse-a-verified-stage-result)
 states the default, recomputation, and recovery behavior.
 
 ## Workspace and cloud paths

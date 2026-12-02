@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "task": "Restore useful catalog and verification protections with minimal code",
+  "baseline_head": "a0cf4ac6ff802814ea74fdf4619afa5175830516",
+  "branch": "refactor/lean-public-api",
+  "counts": {
+    "production": {
+      "before": 36114,
+      "after": 36144,
+      "net": 30
+    },
+    "tests": {
+      "before": 38089,
+      "after": 38124,
+      "net": 35
+    }
+  },
+  "measurement": "Physical Python lines, including comments and blank lines; tests and documentation are separate.",
+  "retained_reduction": {
+    "baseline_head": "a30cb43596e58a236ee04d9abfd505e26e0e4e94",
+    "production": {
+      "before": 37067,
+      "after": 36144,
+      "net": -923
+    },
+    "tests": {
+      "before": 38300,
+      "after": 38124,
+      "net": -176
+    },
+    "prior_production_reduction": 953,
+    "production_lines_restored": 30
+  },
+  "production_delta_by_file": {
+    "src/viper/catalog.py": 27,
+    "src/viper/api.py": 1,
+    "src/viper/_verification/storage.py": 2
+  },
+  "contention_decision": {
+    "observed_case": "A deliberately held SQLite read transaction in validation.",
+    "real_workflow_incidence": "No observed real-workflow incident in the reviewed evidence; incidence remains unmeasured.",
+    "change": "Increase the existing writer timeout from 0.1 to 5.0 seconds.",
+    "added_production_lines": 0,
+    "limit": "Brief overlap can clear within the wait; persistent locks still fail and roll back.",
+    "ownership": "Existing rollback-journal mode and shared SQLite writer remain.",
+    "knowledge_ordering": "Head capture and knowledge-chain reads remain inside the serialized write transaction."
+  },
+  "restored_behavior": [
+    "Explicit full Catalog.refresh recreates a corrupt database or unsupported schema through the existing writer.",
+    "Recovery preflight allows SQLite to recover a retained rollback journal and uses quick_check to detect damaged table pages.",
+    "Replacement is limited to the private invalid-catalog signal and native SQLITE_CORRUPT/SQLITE_NOTADB; busy, permission and I/O errors propagate.",
+    "Incremental registration and knowledge-only refresh preserve their existing index boundaries; valid-index source failures roll back.",
+    "Cursors bind query kind and filters using the existing canonical document digest; page-size changes remain valid.",
+    "Malformed offsets and cross-query cursors produce typed invalid_request failures.",
+    "RecordResolver preserves specific VerificationError diagnostics while retaining contextual YAML/model-validation errors."
+  ],
+  "migration": "Restart saved plain-offset pagination cursors with cursor=None.",
+  "validation": {
+    "host": "dev.c.pvd-dev-232.internal",
+    "job": "6d0193d836beb02bbd91b3f2c4c18182",
+    "scope": "Required make check equivalent plus three direct integration consumers",
+    "selected_unique_cases": 882,
+    "fast_cases": 879,
+    "focused_integration": [
+      "tests/test_run_execution.py::test_verified_reuse_skips_stage_process[automatic]",
+      "tests/test_readme_workflow.py::test_extended_examples_execute_complete_workflows[journal_search.py]",
+      "tests/test_verification_acceptance.py::test_benchmark_reference_rejects_later_corruption"
+    ],
+    "outcomes": {
+      "failure": 0,
+      "error": 0,
+      "skipped": 4,
+      "passed": 878
+    },
+    "skip_reason": "Four CUDA-device cases require CUDA hardware.",
+    "seconds": 233.947,
+    "native_shards": 8,
+    "concurrent_workers": 4,
+    "launch_order": [
+      4,
+      1,
+      5,
+      7,
+      6,
+      2,
+      3,
+      8
+    ],
+    "thread_limits": "OMP, MKL, OpenBLAS and Numexpr use one thread per worker.",
+    "exact_shard_coverage": "Passed; selected cases assigned exactly once.",
+    "static": "Ruff, formatting and full configured Pyrefly passed.",
+    "all_tracked_candidate_bytes_pinned": true,
+    "source_and_test_fingerprints_sha256": "292f8a8a450ddab542997227f47ae862fddd8218acafb2fe587af7c1dc080dd6",
+    "candidate_patch_sha256": "00d549f31783a32edef71e4dbca189ca7f385baab0462b58cb7ce8f49a85ea5f",
+    "average_host_CPU_cores_used": 3.8204524606109813,
+    "minimum_available_RAM_GiB": 5.051109313964844,
+    "artifact_root": "/home/pvd2112_columbia_edu/columbia-worktrees/viper-prune-validation-20261201-7792659",
+    "artifact_sha256": {
+      "run-catalog-restoration-gates.py": "64e970ffb5d3ac3d96b11cd3dc03ffd0fb82bacaba11739af774ebfc0b8468b2",
+      "catalog-restoration-candidate.tar.gz": "3e64e426dee4cf982b4fbf5d7932d9dc496f805e2fc75236328ffbb11b39c04b",
+      "catalog-restoration-candidate/candidate.json": "8ef80061de2284ad189a5845908582c368de51807765618a64015f7b8970562b",
+      "catalog-restoration-results/summary.json": "9ec078b22bb8337ae4d3fcf5482d887b2037daedd8cf1dd2390b6b62341b3512",
+      "catalog-restoration-results/static.log": "171217e6eda446148de5d60c1e74d35f422d7bea73c0de7c304dfe4a72f657c1",
+      "catalog-restoration-results/coverage.log": "1506f89693bf9a9fcf33c363286a2ad423c17a81c4c29c031cd32c9c491302fc",
+      "catalog-restoration-results/selection.json": "99abce29b85596cab957c9699030d2eb787ceb93de5bf81baf9938adee0a7ecf",
+      "catalog-restoration-results/resources.jsonl": "0bcd01e2c379ff49ab341697bc19958400b4dc1c0ace211022e85cc46b620039",
+      "catalog-restoration-results/shard-1/results.xml": "003014a446ff2215443e67e4c056292388338c5b68cc1b35c6f3b1278bb5511d",
+      "catalog-restoration-results/shard-2/results.xml": "ee9413af68e3200e4ec6af757506fa76715dda808206e5b83d79d72b47e788d8",
+      "catalog-restoration-results/shard-3/results.xml": "af73270ad11f8aff8b81dcc0b7a92800fb8acb688c34c86af1b3b6832967080f",
+      "catalog-restoration-results/shard-4/results.xml": "63c96b1a2b36a2c17061c85805c85b3d87a48be9d2acaef05e87bf3a6e756f0e",
+      "catalog-restoration-results/shard-5/results.xml": "947c89692f9e95316d0477350a06f950f816d1b32b1c6435a997909ac6bf7f46",
+      "catalog-restoration-results/shard-6/results.xml": "607c85d04a42337e9a7e5b0106e6b3bf0eb6b6eadc7c4fc9a675805263735363",
+      "catalog-restoration-results/shard-7/results.xml": "9bd81c8311cc408858010c09e9ed8da7a2be4e900d927af99a45b5ea82c73608",
+      "catalog-restoration-results/shard-8/results.xml": "bf314ea2b69a3ac114e30b6797b489ca7cbc061092837f0c64c70bc200651886"
+    }
+  },
+  "review": {
+    "catalog_sha256": "207d2471033b862b9d8e041d01b8272537c94586ff10ec3f301bb982e92cb043",
+    "independent_review": "Approved query binding, recovery eligibility, connection closure, native rollback recovery, damaged-table detection, and retained knowledge transaction ordering.",
+    "design_revisions": [
+      "Kept the existing timeout mechanism; WAL migration was unnecessary for the observed workload.",
+      "Dropped moving knowledge reads outside the transaction because reordered refreshes could hide newer records.",
+      "Allowed native rollback recovery in the full-refresh preflight and added quick_check to cover intact-header corruption."
+    ]
+  },
+  "publication": {
+    "scope": "local branch",
+    "configured_upstream": null
+  },
+  "unexecuted_gates": [
+    "Remaining integration cases for unchanged process/execution paths; preceding full CPU gate is recorded in production-pruning-followup-20261201.json",
+    "Live CUDA",
+    "Live remote-provider integration",
+    "Release packaging",
+    "Hosted CI"
+  ]
+}
