@@ -339,13 +339,10 @@ class ArtifactStore:
         member = reference.snapshot_member()
         if member not in record.inventory.source_files:
             raise VerificationError("discovered file differs from original inventory")
-        seen = set()
         for copy in self._discovered[source]:
             assert copy.published is not None
             remote = resolve_snapshot_file_ref(copy.published, member)
-            if remote not in seen:
-                seen.add(remote)
-                yield remote, copy
+            yield remote, copy
         directory = f"snapshots/{document_digest(source)}/files/{member.sha256}"
         for remote in read_records(
             self.discovery_clients(), directory, ResolvedFileRef
@@ -355,9 +352,7 @@ class ArtifactStore:
                 remote.bytes,
             ) != (reference.sha256, reference.bytes):
                 raise VerificationError("discovered file has another byte identity")
-            if remote not in seen:
-                seen.add(remote)
-                yield remote, None
+            yield remote, None
 
     def _check_remote_member(
         self, remote: ResolvedFileRef, copy: SnapshotCopy | None, service: ViperCloud
@@ -631,11 +626,11 @@ class ArtifactStore:
                     for alias in origin_record.locations.get(member.path, ()):
                         if alias.path == relative and not alias.retired:
                             origin.registry.record_materialization(
-                                source, member, original_path, custody=alias.custody
+                                member, original_path, custody=alias.custody
                             )
                             break
         synchronize_directory(installed.parent)
-        self.registry.record_materialization(source, member, installed, custody="cache")
+        self.registry.record_materialization(member, installed, custody="cache")
         self.record_path(reference, installed)
         return installed
 
@@ -890,7 +885,6 @@ class ArtifactStore:
         self._check_git_reference(reference)
         location = reference.stored_at
         source = snapshot_for(location)
-        git_source = isinstance(source, GitSource)
         if isinstance(source, GitSource):
             record = None
         else:
@@ -930,7 +924,7 @@ class ArtifactStore:
                 )
                 if observed != alias.observed_stat and record is not None:
                     self.registry.record_materialization(
-                        source, member, path, custody=alias.custody
+                        member, path, custody=alias.custody
                     )
                 self.record_path(reference, path)
                 return result
@@ -950,7 +944,7 @@ class ArtifactStore:
         if cached is not None:
             if not self.task_owned_cache and record is not None:
                 self.registry.record_materialization(
-                    source, member, cache.path(reference), custody="cache"
+                    member, cache.path(reference), custody="cache"
                 )
             self.record_path(reference, cache.path(reference))
             if isinstance(cached, bytes):
@@ -973,74 +967,40 @@ class ArtifactStore:
             if failure is not None:
                 raise failure
             raise LocalStoreError("registered local payload is unavailable")
-        candidates: list[
-            tuple[
-                ResolvedFileRef,
-                StageResultSnapshotRef | GitSource | None,
-                SnapshotFileRef,
-            ]
-        ] = []
-        original_cloud = not isinstance(
-            source, (LocalStageResultSnapshotRef, GitSource)
-        )
-        bind_original = record is not None and not git_source
-        backings = (
-            self.registry.backings(source, identity=reference)
-            if not self.task_owned_cache
-            or isinstance(source, (LocalStageResultSnapshotRef, GitSource))
-            else ()
-        )
-        for copy in backings:
-            if copy.published is None:
-                continue
-            for remote_member in copy.expected.files:
-                if (remote_member.sha256, remote_member.bytes) == (
-                    reference.sha256,
-                    reference.bytes,
-                ):
-                    candidates.append(
-                        (
-                            resolve_snapshot_file_ref(copy.published, remote_member),
-                            source if bind_original else copy.source,
-                            member if bind_original else remote_member,
-                        )
-                    )
-                    break
-        for remote in self.registry.file_backings(reference):
-            remote_member = remote.snapshot_member()
-            candidates.append(
-                (
-                    remote,
-                    source if bind_original else None,
-                    member if bind_original else remote_member,
-                )
-            )
 
-        def downloads() -> Iterator[
-            tuple[
-                ResolvedFileRef,
-                StageResultSnapshotRef | GitSource | None,
-                SnapshotFileRef,
-                bool,
-                SnapshotCopy | None,
-            ]
-        ]:
-            """Try registered proofs before querying discovery."""
-            seen: set[ResolvedFileRef] = set()
-            for remote, binding_source, binding_member in candidates:
-                if remote not in seen:
-                    seen.add(remote)
-                    yield remote, binding_source, binding_member, False, None
-            if original_cloud and reference not in seen:
-                seen.add(reference)
-                yield reference, source, member, False, None
+        def downloads() -> Iterator[tuple[ResolvedFileRef, SnapshotCopy | None, bool]]:
+            """Try registered payload locations before querying discovery."""
+            if not self.task_owned_cache or isinstance(
+                source, (LocalStageResultSnapshotRef, GitSource)
+            ):
+                for copy in self.registry.backings(source, identity=reference):
+                    assert copy.published is not None
+                    for remote_member in copy.source_files:
+                        if (remote_member.sha256, remote_member.bytes) == (
+                            reference.sha256,
+                            reference.bytes,
+                        ):
+                            yield (
+                                resolve_snapshot_file_ref(
+                                    copy.published, remote_member
+                                ),
+                                None,
+                                False,
+                            )
+                            break
+            for remote in self.registry.file_backings(reference):
+                yield remote, None, False
+            if isinstance(location, (GcsFileRef, HuggingFaceFileRef)):
+                yield reference, None, False
             for remote, copy in self._discovered_remotes(reference):
-                if remote not in seen:
-                    seen.add(remote)
-                    yield remote, source, member, True, copy
+                yield remote, copy, True
 
         restore_error: Exception | None = None
-        for download, binding_source, binding_member, discovered, copy in downloads():
+        seen: set[ResolvedFileRef] = set()
+        for download, copy, discovered in downloads():
+            if download in seen:
+                continue
+            seen.add(download)
             try:
                 service = self._cloud(
                     download.stored_at, cloud if download == reference else None
@@ -1052,14 +1012,7 @@ class ArtifactStore:
                 restore_error = error
                 continue
             if not self.task_owned_cache:
-                if binding_source is None:
-                    if isinstance(download.stored_at, GitFileRef):
-                        raise VerificationError("download source is not a cloud file")
-                    binding_source = snapshot_for(download.stored_at)
-                    self._snapshot_record(binding_source, cloud=service)
-                self.registry.record_materialization(
-                    binding_source, binding_member, installed, custody="cache"
-                )
+                self.registry.record_materialization(reference, installed)
             self.record_path(reference, installed)
             return (installed.read_bytes(), installed) if as_bytes else installed
         if restore_error is not None:

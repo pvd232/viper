@@ -1,0 +1,183 @@
+{
+  "schema_version": 1,
+  "task": "Remove another approximately 1000 production lines by consolidating VIPER library implementation paths",
+  "baseline_head": "a30cb43596e58a236ee04d9abfd505e26e0e4e94",
+  "branch": "refactor/lean-public-api",
+  "counts": {
+    "production": {
+      "before": 37067,
+      "after": 36114,
+      "net": -953
+    },
+    "tests": {
+      "before": 38300,
+      "after": 38089,
+      "net": -211
+    }
+  },
+  "measurement": "Physical Python lines, including comments and blank lines; tests and documentation are separate.",
+  "production_reductions": {
+    "verification_and_HTTP": 475,
+    "catalog_knowledge_API_CLI_and_inspection": 209,
+    "execution_authoring_randomness_and_serialization": 183,
+    "storage_registry_graph_and_provider": 86
+  },
+  "design_decision": "Preserve distinct library capabilities; consolidate duplicated ownership and retire incidental guarantees where their maintenance cost exceeds their value.",
+  "shared_owners": {
+    "catalog_writes": "SQLite transactions for refresh and incremental registration",
+    "invocation_evidence": "One ordered verifier for completed and active computation receipts",
+    "HTTP_body_integrity": "Existing streaming file identity and saved-artifact verification",
+    "stored_record_decoding": "RecordResolver",
+    "draft_validation": "Concrete frozen protocol models",
+    "knowledge_head_locking": "Existing OS file lock",
+    "provider_upload_sources": "Native Hugging Face SDK byte and path support"
+  },
+  "retired_paths": [
+    "Copying and hashing an already verified HTTP body through execution/_downloads.py",
+    "Temporary-database backup, rename and outer-lock catalog publication",
+    "Separate completed and incomplete invocation verification implementations",
+    "Unreachable Git source enrollment and redundant recovery candidate bookkeeping",
+    "CLI MCP forwarding child process",
+    "Duplicate metric coordinator and draft-only model validation",
+    "Manual provider BytesIO adapter and keepalive list"
+  ],
+  "behavior_and_migration": [
+    "Restart saved catalog pagination with cursor=None; keep filters fixed while advancing. Cursors use nonnegative offsets.",
+    "Catalog writes use SQLite's 0.1-second contention timeout. Long readers can make a write roll back.",
+    "Remove an unreadable or unsupported derived catalog before rebuilding it. The refresh hash observes physical bytes after commit and can reflect concurrent writes.",
+    "API JSON follows model field order; canonical immutable identity serialization retains its dedicated owner.",
+    "Concrete frozen schemas validate stage/download kinds, factor uniqueness and estimator membership during freeze.",
+    "Evidence files may share snapshots. Exact file identity, canonical paths, source/context bindings and independent benchmark computation remain enforced.",
+    "Launcher spelling and cross-stage wall-clock ordering are informational.",
+    "Portable exports permit extra manifest-listed objects while verifying the required graph, membership, confinement and executable Git authority.",
+    "Inspection takes reuse evidence from VerifiedRunResult; separate reuse override arguments are retired.",
+    "Shared record loading supplies contextual verification errors; corruption tests assert rejection independently of low-level wording."
+  ],
+  "validation": {
+    "host": "dev.c.pvd-dev-232.internal",
+    "jobs": [
+      "8998e573758de39f66573410f5cc9fbb",
+      "83a72be21ad2a9d844db5fd57add8129"
+    ],
+    "scope": "Complete make check plus make check-integration CPU selection",
+    "pytest_marker_expression": "unit or contract or (integration and not live_cuda)",
+    "selected_unique_cases": 1191,
+    "final_unique_outcomes": {
+      "passed": 1187,
+      "skipped": 4,
+      "failure": 0,
+      "error": 0
+    },
+    "CUDA_skip_reason": "CUDA device required",
+    "full_gate_seconds": 1515.43,
+    "native_shards": [
+      9,
+      10,
+      6,
+      1,
+      8,
+      5,
+      13,
+      11,
+      4,
+      12,
+      16,
+      3,
+      7,
+      14,
+      2,
+      15
+    ],
+    "native_shard_count": 16,
+    "concurrent_workers": 4,
+    "thread_limits": "OMP, MKL, OpenBLAS and Numexpr use one thread per worker.",
+    "exact_shard_coverage": "Passed for full and follow-up selections; full case selection stayed unchanged.",
+    "initial_gate_failures": [
+      "tests/test_api_json.py::test_failure_json_matches_origin_golden_document[application-run-execution_failed]",
+      "tests/test_api_json.py::test_failure_json_matches_origin_golden_document[cli-None-invalid_request]",
+      "tests/test_api_json.py::test_failure_json_matches_origin_golden_document[internal-run-internal_error]",
+      "tests/test_api_json.py::test_failure_json_matches_origin_golden_document[request-run-invalid_request]",
+      "tests/test_api_json.py::test_success_json_matches_golden_document",
+      "tests/test_benchmark_execution.py::test_benchmark_public_verifier_rejects_changed_evidence",
+      "tests/test_benchmark_execution.py::test_catalog_refresh_preserves_benchmark_and_run_occurrences",
+      "tests/test_verification.py::RunAndStageVerificationTests::test_attempt_measurements_and_logs_are_verified",
+      "tests/test_verification_acceptance.py::test_benchmark_reference_rejects_later_corruption"
+    ],
+    "corrections": [
+      "Five API goldens now compare identical parsed JSON payloads independently of object key order.",
+      "The existing measurement/log observer accepts verified files from separate snapshots.",
+      "Removed the obsolete in-query database replacement observer; transaction rollback coverage remains.",
+      "Two existing benchmark corruption observers assert rejection independently of error wording.",
+      "Historical documentation links point to the published baseline containing the removed download publisher."
+    ],
+    "followup_selected_cases": 30,
+    "followup_outcomes": {
+      "passed": 30,
+      "skipped": 0,
+      "failures": 0
+    },
+    "followup_seconds": 71.567,
+    "followup_shards": 4,
+    "production_bytes_match_full_gate": true,
+    "source_and_test_fingerprints_sha256": "323c250f9aa91990021a9b3cd72f2b3261c7e1f3b6358ab2578fdd0d0726e04c",
+    "fingerprint_method": "SHA256 of sorted compact JSON mapping baseline source/test paths to final SHA256 values; deleted paths map to null.",
+    "static": "Ruff, formatting and Pyrefly passed on the final source and test bytes.",
+    "average_host_CPU_cores_used": 3.9120682882706337,
+    "minimum_available_RAM_GiB": 3.6859512329101562,
+    "artifact_root": "/home/pvd2112_columbia_edu/columbia-worktrees/viper-prune-validation-20261201-7792659",
+    "artifact_sha256": {
+      "run-lean-followup-gates.py": "18c1b4ab099aaca459ec11767221a8ead6fe6939a1a54c035ffd335d779924e6",
+      "run-lean-followup-corrections.py": "fd2534ec2dc4302a44d1aaead1235f8f255263a14de53ad0f53b7a11a5c1c065",
+      "lean-followup-candidate.tar.gz": "7c25762296dfc2d1746d24d2eda32a27162a16abdfc33b5821a24ce44b7724e6",
+      "lean-followup-candidate/candidate.json": "3d284d3e4374426fcf3188fa1438191568d324e1df6011ddf2ec5e7fafd50f46",
+      "lean-followup-corrections.tar.gz": "2b02046112cfbe08fe1ddfd351b0da76b8fcc470b72575140fa17e560a3d7ba1",
+      "lean-followup-corrections/metadata.json": "93cddd8e6bc3097226397c2cc31c5d3811b4473d3f451c6780ea11a8f3e4b486",
+      "lean-followup-results/summary.json": "66b1ba29aea66595242a4e7ed0d5cc366dff8f12e7de113c2417368314f4533f",
+      "lean-followup-results/static.log": "171217e6eda446148de5d60c1e74d35f422d7bea73c0de7c304dfe4a72f657c1",
+      "lean-followup-results/coverage.log": "dcc0a5df37e434382ad92a3aab4b6a6c20d15a28e088ebeb98b5c41653e631ed",
+      "lean-followup-results/selection.json": "bcf921c4ae57f53825459d5ae65beadf7e6378d07ee4e34add6dd18c320ce52c",
+      "lean-followup-results/resources.jsonl": "8d169f7de638541257ca3a578a0e2bdfa07a7e87d4b8879a8d9dae27a639ef07",
+      "lean-followup-correction-results/summary.json": "6d33386a337f6652d5684eda550e68995369559aa6ca89706a751b78c30e2acb",
+      "lean-followup-correction-results/static.log": "171217e6eda446148de5d60c1e74d35f422d7bea73c0de7c304dfe4a72f657c1",
+      "lean-followup-correction-results/coverage.log": "7b0eee1273efccdd85f51a0bdcc0f354f455901aa80932504122089af28d905e",
+      "lean-followup-results/shard-1/results.xml": "d79dde804b201950d2a652dab00c43028cebf92f3503041604fc7ef6d7ead63e",
+      "lean-followup-results/shard-10/results.xml": "21a13d8300ea2878cbae5373827412c491a256bc2a60b3275f3e235b6311bc4d",
+      "lean-followup-results/shard-11/results.xml": "d48af8a7989cfb5e050aa9b89bc9b8866763aaa61b734ceb607deb9feb26588f",
+      "lean-followup-results/shard-12/results.xml": "9584b1c04230fa89387df1556379804b79589894d8b22e445cb47929672d9356",
+      "lean-followup-results/shard-13/results.xml": "10c47388e70c0c14564807b696d7e2e1f74435e864437b0175ab3abf064ef951",
+      "lean-followup-results/shard-14/results.xml": "7d1139efc75a3b5e8d50787b101a19ba5540f26f0bb88313ce09d1dbc991c527",
+      "lean-followup-results/shard-15/results.xml": "be763a212527b00d0d8a97fbe386ac60c51f52a543f0f2d5f27b8a950e95bd49",
+      "lean-followup-results/shard-16/results.xml": "6d6150e7aaac4137cf3d23b64ea6ef5ec09a800967fa21eff233732ce15bb0ed",
+      "lean-followup-results/shard-2/results.xml": "eb10cefe16532937e3b48329d55af9a52299b2f51b3778ad9ddba6673c1e7ac9",
+      "lean-followup-results/shard-3/results.xml": "bf48ad40eecf28aa2880359688b2c6a26fa606930b060e5f516c7f5f45fa6603",
+      "lean-followup-results/shard-4/results.xml": "c8f6cf45f772b8d31fe975f910e8a4e95682bc6bd508d21922ce67b4eaf4af23",
+      "lean-followup-results/shard-5/results.xml": "de79c40551f4bb1b9cefecb173db99e23a99174dff8c45e7b6299b1323025319",
+      "lean-followup-results/shard-6/results.xml": "0aea00a7a07544908c2e2a4fb65460240837122d7583c90e9f4c08e3dcc1e4fb",
+      "lean-followup-results/shard-7/results.xml": "d123d6c2a3ea159f5b3321c51e411427c854d75da2fe937137a559816ede4b49",
+      "lean-followup-results/shard-8/results.xml": "360379c5412bd6f5dba0237b992cc2cd07aaa7a1eed22d9e3314de60675eee5e",
+      "lean-followup-results/shard-9/results.xml": "24e771e2d77dddf506a2f057771d3b238c7a3d9963af48d6d5162703277debca",
+      "lean-followup-correction-results/shard-1/results.xml": "a2a2729c7d0e3241da655d6d63bee2a7f38d936200b7a5f395737e53baaedca1",
+      "lean-followup-correction-results/shard-2/results.xml": "d71c84e345a724254b52594a78ebfd70dd28f47fb76f6617d74fbfd3fdec03b7",
+      "lean-followup-correction-results/shard-3/results.xml": "0111dc89ee4bcab5aa8b1b9e88245db4c7ff0bbb59fe36a98da7b4374ea3512a",
+      "lean-followup-correction-results/shard-4/results.xml": "d88c42825dcd740d21a60d8336c7592980962e55e0a72254fccc681926226af6"
+    },
+    "full_gate_patch_sha256": "00e03e93e8ed942f155a22fd8f370a700bebf04f0c4995d95d9af4de99e16d80",
+    "final_patch_before_receipt_sha256": "066880ee001d6f066fbfaecc7a72eda0798b6ad30cf9c4a03f2dd79bed2b2a84"
+  },
+  "review": {
+    "catalog_and_knowledge": "Independent review confirmed transaction rollback, reference-key identity, projection compatibility and lock release. The physical hash is explicitly observational.",
+    "HTTP": "Independent review identified early policy rejection ordering; the frozen candidate checks HTTP policy before body reads in both verification routes.",
+    "invocations_and_snapshot_layout": "Independent review confirmed required completed receipts, optional active receipt, source/context/artifact bindings and independent benchmark execution.",
+    "provider": "Native byte/path upload support checked against official Hugging Face Hub implementations and the installed SDK."
+  },
+  "publication": {
+    "scope": "local branch",
+    "configured_upstream": null
+  },
+  "unexecuted_gates": [
+    "Live CUDA",
+    "Live remote-provider integration",
+    "Release packaging",
+    "Hosted CI"
+  ]
+}

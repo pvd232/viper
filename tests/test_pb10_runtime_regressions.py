@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 import pytest
 
@@ -17,13 +17,11 @@ from tests.test_verification_acceptance import (
     sha256,
     yaml_bytes,
 )
-from viper._verification.attempt import _verify_unresolved_stage_invocation
-from viper._verification.storage import read_resolved_file
+from viper._verification.attempt import _verify_invocations
+from viper._verification.storage import RecordResolver, read_resolved_file
 from viper.evidence import VerificationError
 from viper.metrics import MetricVerificationReceipt
-from viper.runs import RunPlan
 from viper.serialization import parse_yaml_bytes
-from viper.stages import ComputationApplication, ComputationApplicationUnion
 from viper.verification import verify_run_result
 from viper.worker import worker_python_path
 from viper.workspace import AttemptWorkspace, RunWorkspaceLock, WorkspaceError
@@ -167,11 +165,7 @@ def test_unresolved_invocation_requires_canonical_address() -> None:
     """A byte-identical active receipt cannot move to an arbitrary storage path."""
     resolved, store, _ = build_complete_fixture()
     verified = verify_run_result(resolved, policy=POLICY, fetcher=store.fetch)
-    attempt = fetch_attempt(store, resolved.attempts[0])
-    run = RunPlan.model_validate(parse_yaml_bytes(store.fetch(resolved.spec.stored_at)))
-    stage_id = run.stages[0].stage_id
-    stage = verified.plan.stages[stage_id]
-    assert isinstance(stage, ComputationApplication)
+    attempt = verified.attempts[0]
     reference = attempt.invocations[0]
     raw = read_resolved_file(reference, fetcher=store.fetch)
     moved = reference.model_copy(
@@ -182,13 +176,12 @@ def test_unresolved_invocation_requires_canonical_address() -> None:
         }
     )
     store.put(moved.stored_at, raw)
+    active = attempt.model_copy(update={"resolved_stages": (), "invocations": (moved,)})
     with pytest.raises(VerificationError, match="outside its canonical path"):
-        _verify_unresolved_stage_invocation(
-            moved,
-            attempt=attempt,
-            run=run,
-            stage_id=stage_id,
-            stage=cast(ComputationApplicationUnion, stage),
-            stage_specs=verified.plan.stages,
-            fetcher=store.fetch,
+        _verify_invocations(
+            active,
+            verified.plan.run,
+            verified.plan.stages,
+            {},
+            records=RecordResolver(store.fetch),
         )

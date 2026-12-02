@@ -175,8 +175,6 @@ def publish_exact_graph(
             )
 
     for snapshot in order:
-        if isinstance(snapshot, GitSource):
-            continue
         members = fetcher.snapshot_files(snapshot)
         original = SnapshotInventory(source=snapshot, source_files=members)
         if space is not None:

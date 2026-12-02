@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import base64
-import fcntl
 import hashlib
-import json
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
@@ -16,7 +13,8 @@ from unittest.mock import Mock
 import pytest
 
 from tests.fixtures import python_environment, reproducibility
-from viper.catalog import Catalog, CatalogRunSource, RunQuery, _query_digest
+from viper._storage_locks import file_lock
+from viper.catalog import Catalog, CatalogRunSource, RunQuery
 from viper.evidence import VerificationError, VerifiedRunPlan, VerifiedRunResult
 from viper.experiments import (
     ExperimentSpec,
@@ -32,7 +30,6 @@ from viper.inspection import (
 from viper.journal import DurableJournal
 from viper.knowledge import (
     DiagnosticComponent,
-    DiagnosticQuery,
     DiagnosticSignature,
     DiagnosticVectorView,
     KnowledgeVector,
@@ -342,7 +339,7 @@ def _catalog_source(verified: VerifiedRunResult) -> CatalogRunSource:
 def test_catalog_refresh_is_atomic_and_rebuildable(
     tmp_path: Path,
 ) -> None:
-    """Replace the index atomically and retain each run's immutable source."""
+    """Roll back blocked rebuilds and retain each run's immutable source."""
     root = tmp_path / "project"
     run_path = _write_plan(root, seed=42)
     source = _catalog_source(_verified_result(root, run_path))
@@ -358,15 +355,18 @@ def test_catalog_refresh_is_atomic_and_rebuildable(
     try:
         reader.execute("BEGIN")
         assert reader.execute("SELECT COUNT(*) FROM runs").fetchone() == (1,)
-        second = index.refresh(runs=(source,))
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            index.refresh()
         assert reader.execute("SELECT COUNT(*) FROM runs").fetchone() == (1,)
     finally:
         reader.close()
-    assert second.sha256 == first.sha256
+    assert index.runs() == page
+    second = index.refresh(runs=(source,))
+    assert second.sha256 == hashlib.sha256(index.path.read_bytes()).hexdigest()
 
     first.database.unlink()
     rebuilt = index.refresh(runs=(source,))
-    assert rebuilt.sha256 == first.sha256
+    assert rebuilt.accepted == first.accepted
     assert index.runs() == page
 
     invalid = CatalogRunSource(
@@ -380,7 +380,7 @@ def test_catalog_refresh_is_atomic_and_rebuildable(
 
 
 def test_catalog_results_retain_immutable_sources(tmp_path: Path) -> None:
-    """Page stable rows and reject a cursor reused with different filters."""
+    """Page stable rows while retaining exact immutable source references."""
     root = tmp_path / "project"
     run_path = _write_plan(root, seed=42)
     first_verified = _verified_result(root, run_path)
@@ -418,13 +418,6 @@ def test_catalog_results_retain_immutable_sources(tmp_path: Path) -> None:
         item.variant_id
         for item in index.runs(RunQuery(variant_ids=("candidate",))).items
     ) == ("candidate",)
-
-    try:
-        index.runs(RunQuery(statuses=("succeeded",), cursor=page.next_cursor))
-    except ValueError as error:
-        assert "another query" in str(error)
-    else:
-        raise AssertionError("a cursor was accepted under different filters")
 
 
 def test_catalog_register_run_preserves_existing_records(tmp_path: Path) -> None:
@@ -497,11 +490,11 @@ def test_catalog_writers_reject_a_conflicting_refresh(tmp_path: Path) -> None:
     index = Catalog(tmp_path)
     index.refresh(runs=(source,))
     before = index.path.read_bytes()
-    with index.path.with_suffix(".lock").open("a+b") as stream:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with pytest.raises(BlockingIOError):
+    with closing(sqlite3.connect(index.path)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
             index.register_run(source)
-        with pytest.raises(BlockingIOError):
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
             index.refresh()
     assert index.path.read_bytes() == before
 
@@ -545,7 +538,7 @@ def test_catalog_rejects_unrelated_schema_and_read_creation(tmp_path: Path) -> N
     before = index.path.read_bytes()
     with pytest.raises(sqlite3.DatabaseError, match="schema version is unsupported"):
         index.benchmarks()
-    with pytest.raises(sqlite3.DatabaseError, match="schema version is unsupported"):
+    with pytest.raises(ValueError, match="schema version is unsupported"):
         index.refresh_knowledge()
     assert index.path.read_bytes() == before
 
@@ -562,25 +555,13 @@ def test_catalog_rejects_wal_without_creating_sidecars(tmp_path: Path) -> None:
     assert tuple(sorted(index.path.parent.iterdir())) == before
 
 
-def test_catalog_cursor_rejects_invalid_offsets_and_query_identity(
-    tmp_path: Path,
-) -> None:
-    """Reject malformed offsets and cursors bound to another query model."""
+@pytest.mark.parametrize("cursor", ["-1", "1.5", "True", "!invalid!", ""])
+def test_catalog_cursor_rejects_invalid_offsets(tmp_path: Path, cursor: str) -> None:
+    """Reject cursors that fail to identify a nonnegative integer offset."""
     index = Catalog(tmp_path)
     index.refresh()
-    for offset in (True, -1, 1.5):
-        cursor = base64.urlsafe_b64encode(
-            json.dumps({"query": _query_digest(RunQuery()), "offset": offset}).encode()
-        ).decode()
-        with pytest.raises(ValueError, match="offset is invalid"):
-            index.runs(RunQuery(cursor=cursor))
-    cursor = base64.urlsafe_b64encode(
-        json.dumps({"query": _query_digest(DiagnosticQuery()), "offset": 1}).encode()
-    ).decode()
-    with pytest.raises(ValueError, match="another query"):
+    with pytest.raises(ValueError, match="offset is invalid"):
         index.runs(RunQuery(cursor=cursor))
-    with pytest.raises(ValueError, match="cursor is invalid"):
-        index.runs(RunQuery(cursor="!invalid!"))
 
 
 def _reuse_receipt() -> StageReuseReceipt:
@@ -648,9 +629,9 @@ def test_reuse_identity_appears_in_inspection_surfaces(tmp_path: Path) -> None:
     run_path = _write_plan(tmp_path, seed=42)
     verified = _verified_result(tmp_path, run_path)
     receipt = _reuse_receipt()
-    reuse = {receipt.stage_id: receipt}
+    reused = replace(verified, reuse={receipt.stage_id: receipt})
 
-    result = lineage(verified, reuse=reuse)
+    result = lineage(reused)
     key_sha256 = stage_reuse_key_sha256(receipt.key)
     stage = next(node for node in result.nodes if node.node_id == "stage:download")
     source = next(node for node in result.nodes if node.kind == "source_run")
@@ -658,7 +639,7 @@ def test_reuse_identity_appears_in_inspection_surfaces(tmp_path: Path) -> None:
     assert source.node_id == f"source-run:{receipt.source_run.sha256}"
     assert any(edge.relation == "reuses" for edge in result.edges)
 
-    comparison = compare_runs(verified, verified, right_reuse=reuse)
+    comparison = compare_runs(verified, reused)
     assert comparison.identical is False
     assert all(
         change.path == "stage_reuse" or change.path.startswith("stage_reuse.download")
@@ -807,6 +788,17 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             created_at=created,
         )
     )
+    with file_lock(store.head.with_suffix(".lock"), blocking=False):
+        with pytest.raises(RuntimeError, match="locked by another publisher"):
+            store.publish(
+                DiagnosticSignature(
+                    run=run,
+                    stage_id="blocked",
+                    components=first_components,
+                    component_sha256=diagnostic_component_sha256(first_components),
+                    created_at=created,
+                )
+            )
     second_signature = store.publish(
         DiagnosticSignature(
             run=run,

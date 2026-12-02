@@ -23,7 +23,6 @@ from .references import (
     ResolvedStageInvocationRef,
     RunPlanRef,
     StageResultRef,
-    StageResultSnapshotRef,
     StorageModel,
     storage_file,
 )
@@ -129,51 +128,22 @@ class RunAttempt(ProtocolModel):
         if self.completed_at <= self.started_at:
             raise ValueError("attempt completion must be after attempt start")
 
-        unique = set()
-        snapshots: set[StageResultSnapshotRef] = set()
-        for stage in self.resolved_stages:
-            if stage.stage_id in unique:
-                raise ValueError("resolved stage IDs must be unique")
-            unique.add(stage.stage_id)
-
-            if stage.snapshot in snapshots:
-                raise ValueError("resolved stages must use distinct snapshots")
-            snapshots.add(stage.snapshot)
-
-        measurement_locations = tuple(
-            reference.stored_at for reference in self.measurement_files
-        )
-        if len(set(measurement_locations)) != len(measurement_locations):
-            raise ValueError("measurement file storage locations must be unique")
-
-        log_locations = tuple(reference.stored_at for reference in self.log_files)
-        if len(set(log_locations)) != len(log_locations):
-            raise ValueError("log file storage locations must be unique")
-
-        if set(measurement_locations) & set(log_locations):
-            raise ValueError("measurement and log storage locations must be disjoint")
-
-        metric_locations = tuple(
-            reference.stored_at for reference in self.metric_verification_files
-        )
-        if len(set(metric_locations)) != len(metric_locations):
-            raise ValueError("metric verification file locations must be unique")
-        if set(metric_locations) & (set(measurement_locations) | set(log_locations)):
-            raise ValueError(
-                "metric verification, measurement, and log locations must be disjoint"
-            )
-
-        journal_location = self.journal.stored_at
-        if journal_location in (
-            set(measurement_locations) | set(log_locations) | set(metric_locations)
+        if len({stage.stage_id for stage in self.resolved_stages}) != len(
+            self.resolved_stages
         ):
-            raise ValueError("attempt journal location must be distinct")
-
-        invocation_locations = tuple(
-            reference.stored_at for reference in self.invocations
+            raise ValueError("resolved stage IDs must be unique")
+        locations = tuple(
+            reference.stored_at
+            for reference in (
+                self.journal,
+                *self.measurement_files,
+                *self.log_files,
+                *self.metric_verification_files,
+                *self.invocations,
+            )
         )
-        if len(set(invocation_locations)) != len(invocation_locations):
-            raise ValueError("invocation receipt storage locations must be unique")
+        if len(set(locations)) != len(locations):
+            raise ValueError("attempt evidence storage locations must be unique")
 
         return self
 

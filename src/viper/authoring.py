@@ -41,8 +41,7 @@ from ._verification.paths import (
 )
 from ._verification.plan import (
     verify_benchmark_inputs,
-    verify_benchmark_spec,
-    verify_experiment_and_variant,
+    verify_run_plan,
     verify_run_plan_relationships,
 )
 from .artifact_values import ArtifactPointer, StageArtifactRef
@@ -158,7 +157,6 @@ from .stages import (
     StageFileAccessMode,
     StageImplementationRef,
     stage_definition,
-    validate_download_outputs,
 )
 from .storage import (
     ArtifactStore,
@@ -302,12 +300,6 @@ class DownloadSpecDraft(BaseSpecDraft):
     http: HttpDraft = Field(default_factory=BuiltinHttpImplementationSpec)
     policy: HttpRetrievalPolicy
 
-    @model_validator(mode="after")
-    def validate_download_outputs(self) -> DownloadSpecDraft:
-        """Require one same-named file output for every HTTP request."""
-        validate_download_outputs(self.inputs, self.outputs)
-        return self
-
 
 class ComputationDraft(BaseSpecDraft):
     """Hold one decorated workspace stage and its config values."""
@@ -352,28 +344,6 @@ class ComputationDraft(BaseSpecDraft):
             raise ValueError(f"stage config must be an instance of {expected.__name__}")
         return expected.model_validate(value, strict=True)
 
-    @model_validator(mode="after")
-    def validate_kind(self) -> ComputationDraft:
-        """Apply the authored computation's kind-specific declaration rules."""
-        if self.input_roots == "download" and not self.inputs:
-            raise ValueError("download input roots require at least one input")
-        if self.kind == "diagnostic" and self.objective is not None:
-            raise ValueError("diagnostic stages do not accept an objective")
-        if self.kind == "build" and self.objective is not None:
-            raise ValueError("build stages do not accept an objective")
-        if self.kind == "train" and self.objective is None:
-            raise ValueError("training stages require an objective")
-        if self.kind == "eval":
-            if self.objective is None:
-                raise ValueError("evaluation stages require an objective")
-            if self.eval_id is None:
-                raise ValueError("evaluation stages require eval_id")
-            if not self.split_inputs:
-                raise ValueError("evaluation stages require split_inputs")
-        elif self.eval_id is not None or self.split_inputs:
-            raise ValueError("evaluation identifiers require an evaluation stage")
-        return self
-
 
 StageSpecDraft = Annotated[
     DownloadSpecDraft | ComputationDraft,
@@ -382,7 +352,7 @@ StageSpecDraft = Annotated[
 
 
 class StageDraft(BaseModel):
-    """Hold one validated Python stage declaration before freezing."""
+    """Hold one Python stage declaration for protocol validation during freezing."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
 
@@ -425,13 +395,6 @@ class FactorDraft(BaseModel):
         description="Name used to select this factor's levels in variants.",
     )
 
-    @model_validator(mode="after")
-    def validate_levels(self) -> FactorDraft:
-        """Reject duplicate levels within one factor."""
-        if len(set(self.levels)) != len(self.levels):
-            raise ValueError("factor levels must be unique")
-        return self
-
     def level(self, level_id: LevelId) -> FactorLevel:
         """Select a declared level, retaining the factor's identity."""
         if self.factor_id is None:
@@ -454,13 +417,6 @@ class VariantDraft(BaseModel):
     variant_id: VariantId | None = Field(
         default=None, description="Name used to select this variant in an experiment."
     )
-
-    @model_validator(mode="after")
-    def validate_estimator(self) -> VariantDraft:
-        """Require the estimator to come from this variant's stage graph."""
-        if not any(stage is self.estimator.producer for stage in self.stages.values()):
-            raise ValueError("estimator producer is absent from the variant")
-        return self
 
 
 class ReplicateDraft(BaseModel):
@@ -981,19 +937,17 @@ def _freeze_stage(
         ),
     }
     common["kind"] = draft.kind
-    if draft.kind in {"embed", "train", "eval"}:
-        common["objective"] = (
-            None
-            if draft.objective is None
-            else MetricObjectiveSpec(
-                metric_id=metric_definition(
-                    draft.objective.metric.implementation
-                ).metric_id,
-                direction=draft.objective.direction,
-            )
+    if draft.objective is not None:
+        common["objective"] = MetricObjectiveSpec(
+            metric_id=metric_definition(
+                draft.objective.metric.implementation
+            ).metric_id,
+            direction=draft.objective.direction,
         )
-    if draft.kind == "eval":
-        common.update(eval_id=draft.eval_id, split_inputs=draft.split_inputs)
+    if draft.eval_id is not None:
+        common["eval_id"] = draft.eval_id
+    if draft.split_inputs:
+        common["split_inputs"] = draft.split_inputs
     return load_stage_document(common)
 
 
@@ -1546,11 +1500,8 @@ def freeze_stage_plan(
             raise ValueError("stage specification is absent from its frozen run")
         stage_id = parent_stage.stage_id
         selected_stage = stages[stage_id]
-        experiment, variant = verify_experiment_and_variant(
-            parent, plan=reference, fetcher=fetcher
-        )
-        benchmark = verify_benchmark_spec(parent, plan=reference, fetcher=fetcher)
-        verify_run_plan_relationships(parent, experiment, variant, benchmark, stages)
+        verified = verify_run_plan(reference, fetcher=fetcher)
+        experiment, variant = verified.experiment, verified.variant
     supplied = _stage_inputs(inputs)
     future = (
         {

@@ -10,7 +10,6 @@ from typing import Generic, Literal, Protocol, TypeVar, runtime_checkable
 from . import keys
 from ._schema import RelPath
 from ._verification.attempt import (
-    attempt_snapshot_footprint,
     interrupted_metric_stage,
     verify_attempt_files,
     verify_attempt_journal,
@@ -91,7 +90,6 @@ from .references import (
     RunResultRef,
     SnapshotFileRef,
     StageResultRef,
-    StageResultSnapshotRef,
     storage_file,
 )
 from .reuse import (
@@ -1294,25 +1292,22 @@ def verify_producer_artifact(
             session=session,
         )
     )
+    if isinstance(producer_spec, DownloadResult):
+        stage = verified_run.plan.stages[pointer.artifact.stage_id]
+        assert isinstance(stage, DownloadApplication)
+        verify_download_retrieval(
+            producer_attempt,
+            producer_spec,
+            stage,
+            pointer.artifact.artifact_name,
+            fetcher=fetcher,
+        )
     verified_artifact = verify_snapshot_artifact(
         producer_stage,
         artifact,
         data_role=declaration.data_role,
         fetcher=fetcher,
     )
-    if isinstance(producer_spec, DownloadResult):
-        stage = verified_run.plan.stages[pointer.artifact.stage_id]
-        assert isinstance(stage, DownloadApplication)
-        verify_download_retrieval(
-            producer_attempt,
-            verified_run.plan.run,
-            producer_spec,
-            stage,
-            producer_stage.snapshot,
-            pointer.artifact.artifact_name,
-            body_raw=verified_artifact.files[0].content,
-            fetcher=fetcher,
-        )
     if materialization_path is not None:
         load_verified_artifact(
             verified_run.plan.run,
@@ -1600,27 +1595,6 @@ def _verify_benchmark_fixed_inputs(
                 )
 
 
-def _verify_snapshot_separation(attempts: Sequence[RunAttempt]) -> None:
-    """Keep stage and attempt-file snapshots distinct across execution attempts."""
-    stages: set[StageResultSnapshotRef] = set()
-    files: set[StageResultSnapshotRef] = set()
-    for attempt in attempts:
-        current_stages, current_files = attempt_snapshot_footprint(attempt)
-        if stages & current_stages:
-            raise VerificationError("attempts must use distinct stage-result snapshots")
-        if files & current_files:
-            raise VerificationError(
-                "attempts must use distinct measurement and log snapshots"
-            )
-        stages.update(current_stages)
-        files.update(current_files)
-        if stages & files:
-            raise VerificationError(
-                "cross-category snapshots for stage results and attempt files "
-                "must be distinct"
-            )
-
-
 def verify_benchmark_evidence(
     result: BenchmarkResult,
     verified_run: VerifiedRunResult,
@@ -1697,8 +1671,6 @@ def verify_benchmark_evidence(
         raise VerificationError(
             "benchmark confirmation attempt ID must follow the candidate history"
         )
-
-    _verify_snapshot_separation((*verified_run.attempts, confirmation))
 
     confirmation_stages = None
     if verified_confirmation is not None:
@@ -1777,14 +1749,6 @@ def _verify_attempt_evidence(
             policy=policy,
             fetcher=fetcher,
             records=records,
-        )
-    if attempt.purpose == "benchmark_confirmation" and any(
-        isinstance(stage, ComputationResult)
-        and isinstance(stage.completion, ReusedStageCompletion)
-        for stage in verified_stages.values()
-    ):
-        raise VerificationError(
-            "benchmark confirmation must execute every computation independently"
         )
     producer_inputs = _verify_producer_inputs(
         verified_stages,
@@ -1890,7 +1854,6 @@ def _verify_run_result(
     successful_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
     attempt_stages: dict[int, dict[StageId, StageResult]] = {}
     all_attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = {}
-    _verify_snapshot_separation(attempts)
 
     for attempt in attempts:
         verified_stages, current_inputs, attempt_measurements = (

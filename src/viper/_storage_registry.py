@@ -39,7 +39,6 @@ from .references import (
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     RunPlanRef,
-    SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
     snapshot_for,
@@ -429,7 +428,7 @@ class StorageRegistry:
 
     def _prepare(
         self,
-        member: SnapshotFileRef,
+        member: FileIdentity,
         location: LocalSource,
     ) -> LocalSource:
         """Check that the verified file still matches its recorded file details."""
@@ -466,7 +465,7 @@ class StorageRegistry:
     def _bind(
         self,
         cnx: sqlite3.Connection,
-        member: SnapshotFileRef,
+        member: FileIdentity,
         location: LocalSource,
     ) -> None:
         """Register a checked local copy and reject conflicting file records."""
@@ -548,13 +547,12 @@ class StorageRegistry:
 
     def record_materialization(
         self,
-        source: StageResultSnapshotRef | GitSource,
-        member: SnapshotFileRef,
+        member: FileIdentity,
         path: Path,
         *,
         custody: Literal["output", "cache", "external"] = "cache",
     ) -> LocalSource:
-        """Register a local file that the caller has already verified."""
+        """Bind a verified payload independently of its snapshot inventories."""
         candidate = path if path.is_absolute() else self.repository_root / path
         relative = candidate.relative_to(self.repository_root).as_posix()
         actual = resolve_path(self.repository_root, relative, operation="read")
@@ -569,11 +567,10 @@ class StorageRegistry:
         )
 
         with self._transaction(write=True) as cnx:
-            inventory = self._inventory(cnx, source)
-            if inventory is None or member not in inventory.source_files:
-                raise StorageRegistryError(
-                    "materialization is outside registered inventory"
-                )
+            cnx.execute(
+                "INSERT OR IGNORE INTO payloads VALUES (?, ?)",
+                (member.sha256, member.bytes),
+            )
             self._bind(cnx, member, location)
         return location
 

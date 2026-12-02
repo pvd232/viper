@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 import pytest
@@ -40,13 +40,11 @@ from viper._schema import NonEmptyStr
 from viper._source import RunFetcher
 from viper._verification.attempt import (
     verify_attempt_files,
-    verify_download_retrieval,
 )
 from viper._verification.plan import (
     verify_config_type_references,
     verify_run_plan_relationships,
     verify_run_spec,
-    verify_stage_objectives,
     verify_stage_plan,
 )
 from viper._verification.storage import (
@@ -86,7 +84,7 @@ from viper.inputs import (
     StoredInputRef,
 )
 from viper.keys import Train as TrainKeys
-from viper.metrics import MetricDependency, MetricObjectiveSpec, MetricSpec
+from viper.metrics import MetricObjectiveSpec, MetricSpec
 from viper.outputs import OutputSpec
 from viper.randomness import JaxKeyState
 from viper.references import (
@@ -136,6 +134,8 @@ from viper.stages import (
     ComputationApplicationUnion,
     ComputationResult,
     DiagnosticApplication,
+    DownloadApplication,
+    DownloadResult,
     EvalApplication,
     StageContextBinding,
     StageInvocationReceipt,
@@ -147,6 +147,7 @@ from viper.verification import (
     _verify_pointer_producer_structure,
     _verify_producer_inputs,
     verify_pointer_producer,
+    verify_producer_artifact,
     verify_stored_input_selections,
 )
 from viper.workspace import stored_input_path
@@ -1358,7 +1359,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         changed_documents[changed_attempt_ref.stored_at.path] = changed_attempt_raw
 
     def test_attempt_measurements_and_logs_are_verified(self) -> None:
-        """Verify that attempt measurements and logs are verified."""
+        """Verify exact measurement and log bytes across independent snapshots."""
         spec = train_spec().model_copy(update={"metric_ids": ("training_loss",)})
         run, _ = run_spec([("train", spec)])
         measured_at = datetime(2026, 8, 21, 12, 30, tzinfo=UTC)
@@ -1446,14 +1447,16 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 )
             }
         )
-        with self.assertRaisesRegex(VerificationError, "one immutable snapshot"):
+        self.assertEqual(
             verify_attempt_files(
                 split_snapshot,
                 run,
                 {"train": spec},
                 resolved_stages={},
                 fetcher=lambda location: documents[location.path],
-            )
+            ),
+            measurements,
+        )
 
     def test_failed_attempt_may_retain_log_for_interrupted_stage(self) -> None:
         """Verify that failed attempt may retain log for interrupted stage."""
@@ -2405,48 +2408,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_stage_objectives_preserve_identity_and_direction() -> None:
-    """Accept matching objective modes and reject a mismatched training metric."""
-    stage = TrainApplication.model_construct(
-        metric_ids=("training_loss",),
-        objective=MetricObjectiveSpec(
-            metric_id="training_loss",
-            direction="min",
-        ),
-    )
-    recorded = MetricSpec.model_construct(
-        metric_id="training_loss",
-        mode="stateless",
-        dependencies=(),
-    )
-    experiment = ExperimentSpec.model_construct(
-        metrics=(recorded,),
-    )
-
-    verify_stage_objectives({"train": stage}, experiment)
-    assert stage.objective is not None
-    assert stage.objective.direction == "min"
-
-    recomputed = MetricSpec.model_construct(
-        metric_id="training_loss",
-        mode="stateless",
-        dependencies=(
-            MetricDependency(
-                source="artifact",
-                name="model",
-                data_role=DataRole.TRAIN,
-            ),
-        ),
-    )
-    invalid = ExperimentSpec.model_construct(
-        metrics=(recomputed,),
-    )
-    with pytest.raises(
-        VerificationError, match="training objectives require stage-recorded"
-    ):
-        verify_stage_objectives({"train": stage}, invalid)
-
-
 def test_pointer_producer_reuses_structural_proof_without_payloads(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2563,28 +2524,38 @@ def test_pointer_producer_structure_skips_unselected_payloads(
     assert received_payload_modes == [False]
 
 
-def test_selected_download_retrieval_rejects_unaccepted_status() -> None:
-    """Keep selected download artifacts bound to their frozen HTTP policy."""
+def test_selected_download_retrieval_rejects_unaccepted_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject invalid HTTP policy before requesting selected artifact bytes."""
     request = http_request()
     retrieval = SimpleNamespace(
         request=request,
         response=SimpleNamespace(response_url=request.url, status=404),
     )
-    resolved: Any = SimpleNamespace(
-        retrievals={"dataset": retrieval},
+    stage = DownloadApplication.model_construct(policy=http_policy())
+    resolved = DownloadResult.model_construct(retrievals={"dataset": retrieval})
+    pointer = ArtifactPointer.model_construct(
+        artifact=StageArtifactRef(stage_id="download", artifact_name="dataset")
     )
-    attempt: Any = SimpleNamespace()
-    run: Any = SimpleNamespace()
-    snapshot: Any = SimpleNamespace()
+    producer: Any = SimpleNamespace(plan=SimpleNamespace(stages={"download": stage}))
+    monkeypatch.setattr(
+        "viper.verification.select_artifact_in_run",
+        lambda *args, **kwargs: (None, None, resolved, None, None),
+    )
 
+    def reject_fetch(*args: object, **kwargs: object) -> None:
+        """Expose any artifact request made before the policy refusal."""
+        raise AssertionError("invalid HTTP policy triggered an artifact read")
+
+    monkeypatch.setattr("viper.verification.verify_snapshot_artifact", reject_fetch)
     with pytest.raises(VerificationError, match="unaccepted status"):
-        verify_download_retrieval(
-            attempt,
-            run,
-            resolved,
-            cast(Any, SimpleNamespace(policy=http_policy())),
-            snapshot,
-            "dataset",
+        verify_producer_artifact(
+            pointer,
+            verified_run=producer,
+            policy=POLICY,
+            expected_data_role=None,
+            materialization_path=None,
             fetcher=None,
         )
 

@@ -3,7 +3,6 @@
 import hashlib
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler
-from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -428,12 +427,8 @@ class MemoryHub:
             raise hub_http_error("parent changed", 412)
         files = dict(self.commits[self.head])
         for operation in operations:
-            source = operation.path_or_fileobj
-            files[operation.path_in_repo] = (
-                source.getvalue()
-                if isinstance(source, BytesIO)
-                else Path(source).read_bytes()
-            )
+            with operation.as_file() as source:
+                files[operation.path_in_repo] = source.read()
         digest = hashlib.sha1()
         digest.update(self.head.encode())
         for name, raw in sorted(files.items()):

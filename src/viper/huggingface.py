@@ -167,27 +167,17 @@ class HuggingFaceProvider(ViperCloudProvider):
             revision=revision,
             files=files,
         )
-        streams: list[BytesIO] = []
-        operations: list[CommitOperationAdd] = []
-        for path, source in sorted(sources.items()):
-            resolved = resolve_publication_source(self.root, source)
-            if isinstance(resolved, bytes):
-                stream = BytesIO(resolved)
-                streams.append(stream)
-                payload: str | BytesIO = stream
-            else:
-                payload = str(resolved)
-            operations.append(
-                CommitOperationAdd(
-                    path_in_repo=f"files/{path}", path_or_fileobj=payload
-                )
+        operations = [
+            CommitOperationAdd(
+                path_in_repo=f"files/{path}",
+                path_or_fileobj=resolve_publication_source(self.root, source),
             )
-        manifest_stream = BytesIO(canonical_json_bytes(manifest))
-        streams.append(manifest_stream)
+            for path, source in sorted(sources.items())
+        ]
         operations.append(
             CommitOperationAdd(
                 path_in_repo=_MANIFEST_PATH,
-                path_or_fileobj=manifest_stream,
+                path_or_fileobj=canonical_json_bytes(manifest),
             )
         )
         self.api.create_repo(
@@ -282,9 +272,7 @@ class HuggingFaceProvider(ViperCloudProvider):
                     repo_id=self.repository,
                     repo_type=self._api_repo_type,
                     operations=[
-                        CommitOperationAdd(
-                            path_in_repo=key, path_or_fileobj=BytesIO(raw)
-                        )
+                        CommitOperationAdd(path_in_repo=key, path_or_fileobj=raw)
                     ],
                     commit_message=f"Register VIPER discovery {path}",
                     parent_commit=head,

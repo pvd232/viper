@@ -1449,18 +1449,20 @@ def test_named_inputs_preserve_paths_roles_and_reject_name_conflicts() -> None:
         )
 
 
-def test_download_input_roots_require_an_input_at_authoring() -> None:
+def test_download_input_roots_require_an_input_at_freezing() -> None:
     """Reject a closure policy that has no provenance branch to prove."""
     assert isinstance(example_training.spec, ComputationDraft)
-
+    selected = stage(
+        example_training.spec.implementation,
+        inputs={},
+        outputs=example_training.spec.outputs,
+        metrics=example_training.spec.metrics,
+        objective=example_training.spec.objective,
+        input_roots="download",
+    )
     with pytest.raises(ValueError, match="require at least one input"):
-        stage(
-            example_training.spec.implementation,
-            inputs={},
-            outputs=example_training.spec.outputs,
-            metrics=example_training.spec.metrics,
-            objective=example_training.spec.objective,
-            input_roots="download",
+        authoring._freeze_stage(
+            Path(__file__).resolve().parents[1], RUN_ROOT, "train", {}, selected.spec
         )
 
 
@@ -1677,13 +1679,16 @@ def test_stage_rejects_ignored_kind_fields(field: str) -> None:
     def prepare(context: StageContext[config.BuildConfig]) -> None:
         """Provide a build stage that accepts no evaluation settings."""
 
-    with pytest.raises(ValidationError, match="objective|evaluation identifiers"):
-        stage(
-            prepare,
-            outputs=example_training.spec.outputs,
-            objective=example_training.spec.objective if field == "objective" else None,
-            eval_id="evaluation" if field == "eval_id" else None,
-            split_inputs=("split",) if field == "split_inputs" else (),
+    selected = stage(
+        prepare,
+        outputs=example_training.spec.outputs,
+        objective=example_training.spec.objective if field == "objective" else None,
+        eval_id="evaluation" if field == "eval_id" else None,
+        split_inputs=("split",) if field == "split_inputs" else (),
+    )
+    with pytest.raises(ValidationError, match=field):
+        authoring._freeze_stage(
+            Path(__file__).resolve().parents[1], RUN_ROOT, "build", {}, selected.spec
         )
 
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import os
 import shutil
 import tempfile
@@ -15,6 +14,7 @@ import yaml
 import viper._subprocess as subprocess
 
 from .._schema import ArtifactName, RelPath
+from .._storage_locks import file_lock
 from .._storage_registry import StorageRegistryError
 from .._verified_cache import verify_resolved_file_bytes
 from ..artifact_loaders import (
@@ -53,7 +53,6 @@ from ..references import (
     StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
-    snapshot_for,
 )
 from ..repository import read_local_git_source
 from ..roles import DataRole
@@ -68,34 +67,45 @@ _Record = TypeVar("_Record")
 class RecordResolver:
     """Decode immutable evidence once within one fixed fetcher scope.
 
-    A cached record proves byte identity and schema validity. Each caller
-    checks the record's relationship and scientific acceptance policy.
+    Resolved references verify their declared byte identity before decoding.
+    Callers check record relationships and scientific acceptance policy.
     """
 
     def __init__(self, fetcher: StorageFetcher | None) -> None:
         """Keep decoded records local to the current verification session."""
         self.fetcher = fetcher
+        self._raw: dict[StorageModel, bytes] = {}
         self._records: dict[
-            tuple[ResolvedFileRef | StageResultRef, object], object
+            tuple[ResolvedFileRef | StageResultRef | StorageModel, object], object
         ] = {}
 
     def resolve(
         self,
-        reference: ResolvedFileRef | StageResultRef,
+        reference: ResolvedFileRef | StageResultRef | StorageModel,
         decode: Callable[[object], _Record],
         error: str,
     ) -> _Record:
         """Decode the selected record; callers verify its dependencies."""
         key = (reference, decode)
         if key not in self._records:
-            raw = (
-                read_snapshot_file(
-                    reference.snapshot, reference.resolved_spec, fetcher=self.fetcher
-                )
-                if isinstance(reference, StageResultRef)
-                else read_resolved_file(reference, fetcher=self.fetcher)
-            )
             try:
+                if isinstance(reference, StageResultRef):
+                    raw = read_snapshot_file(
+                        reference.snapshot,
+                        reference.resolved_spec,
+                        fetcher=self.fetcher,
+                    )
+                elif isinstance(reference, ResolvedFileRef):
+                    raw = read_resolved_file(reference, fetcher=self.fetcher)
+                else:
+                    if reference not in self._raw:
+                        retrieve = (
+                            fetch_storage_bytes
+                            if self.fetcher is None
+                            else self.fetcher
+                        )
+                        self._raw[reference] = retrieve(reference)
+                    raw = self._raw[reference]
                 self._records[key] = decode(parse_yaml_bytes(raw))
             except (yaml.YAMLError, ValueError) as exc:
                 raise VerificationError(error) from exc
@@ -171,14 +181,8 @@ def fetch_git_file_bytes(
     def read_from_checkout(checkout_path: Path) -> bytes:
         """Initialize or reuse one locked checkout bound to the referenced commit."""
         checkout_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_path = checkout_path.with_name(f"{checkout_path.name}.lock")
-        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX)
+        with file_lock(checkout_path.with_name(f"{checkout_path.name}.lock")):
             return read_from_locked_checkout(checkout_path)
-        finally:
-            fcntl.flock(descriptor, fcntl.LOCK_UN)
-            os.close(descriptor)
 
     def read_from_locked_checkout(checkout_path: Path) -> bytes:
         """Read after repairing an absent or interrupted cached checkout."""
@@ -340,16 +344,11 @@ def read_attempt_reference(
     records: RecordResolver | None = None,
 ) -> RunAttempt:
     """Retrieve one canonical attempt document and verify its path identity."""
-    try:
-        attempt = (records or RecordResolver(fetcher)).resolve(
-            reference,
-            RunAttempt.model_validate,
-            "attempt.identity: attempt document is invalid",
-        )
-    except (yaml.YAMLError, ValueError) as exc:
-        raise VerificationError(
-            "attempt.identity: attempt document is invalid"
-        ) from exc
+    attempt = (records or RecordResolver(fetcher)).resolve(
+        reference,
+        RunAttempt.model_validate,
+        "attempt.identity: attempt document is invalid",
+    )
     expected = f"{run_root(run)}/attempts/{attempt.attempt_id}/resolved.yaml"
     if reference.stored_at.path != expected:
         raise VerificationError(
@@ -439,11 +438,6 @@ def read_snapshot_file(
         raise VerificationError(
             f"artifact.representation: snapshot file is unavailable: {reference.path}"
         ) from exc
-
-
-def artifact_revision_identity(location: StorageModel) -> StageResultSnapshotRef | None:
-    """Return the output snapshot, excluding Git source revisions."""
-    return None if isinstance(location, GitFileRef) else snapshot_for(location)
 
 
 def snapshot_artifact_files(

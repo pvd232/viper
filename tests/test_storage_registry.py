@@ -102,16 +102,17 @@ def test_inventory_survives_restart_and_payload_absence(tmp_path: Path) -> None:
 
 
 def test_equal_content_shares_original_without_another_payload(tmp_path: Path) -> None:
-    """Let another snapshot use an already registered physical payload."""
+    """Share a verified physical payload across independently registered snapshots."""
     original = tmp_path / "checkpoint.pt"
     original.write_bytes(b"weights")
     first = _inventory(tmp_path, {"weights.pt": b"weights"})
     second = _inventory(tmp_path, {"reused.pt": b"weights"})
-    location = _location(tmp_path, original)
     registry = StorageRegistry(tmp_path)
-    registry.register_snapshot(
-        SnapshotSources(inventory=first, locations={"weights.pt": (location,)})
+    location = registry.record_materialization(
+        first.source_files[0], original, custody="output"
     )
+    assert registry.snapshot(first.source) is None
+    registry.register_snapshot(SnapshotSources(inventory=first))
     registry.register_snapshot(SnapshotSources(inventory=second))
 
     shared = registry.snapshot(second.source)
@@ -266,9 +267,7 @@ def test_verified_cache_repair_defeats_stale_retirement(
             SnapshotSources(inventory=inventory, locations={"weights.pt": (current,)})
         )
     else:
-        current = registry.record_materialization(
-            inventory.source, inventory.source_files[0], cached
-        )
+        current = registry.record_materialization(inventory.source_files[0], cached)
 
     assert not registry.retire_materialization(old)
     saved = registry.snapshot(inventory.source)

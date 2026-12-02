@@ -56,7 +56,6 @@ from ..references import (
     SnapshotFileRef,
     StageResultRef,
     resolve_snapshot_file_ref,
-    snapshot_for,
 )
 from ..repository import resolve_root
 from ..reuse import (
@@ -85,7 +84,6 @@ from ..workspace import (
     captured_input_snapshot_path,
     stored_input_path,
 )
-from ._downloads import publish_download_body
 from .errors import RunError
 
 
@@ -179,10 +177,8 @@ def materialize_verified_artifact(
         for path, reference in zip(paths, artifact.references, strict=True):
             if isinstance(reference.stored_at, GitFileRef):
                 raise VerificationError("artifact does not have a stage snapshot")
-            source = snapshot_for(reference.stored_at)
             store.registry.record_materialization(
-                source,
-                reference.snapshot_member(),
+                reference,
                 path,
                 custody="cache",
             )
@@ -395,13 +391,10 @@ def retrieve_download_inputs(
         declaration = stage.outputs[input_name]
         if declaration.kind != "file":
             raise RunError("download artifact must be a single file")
-        body = publish_download_body(
-            repository_root=root,
-            source=result.body,
-            destination=declaration.path,
-            expected_sha256=request.expected_body_sha256,
-            expected_bytes=request.expected_body_bytes,
-            physical_destination=result.body,
+        body = SnapshotFileRef(
+            path=declaration.path,
+            sha256=request.expected_body_sha256,
+            bytes=request.expected_body_bytes,
         )
         retrievals[input_name] = ResolvedHttpRetrieval(
             input_name=input_name,

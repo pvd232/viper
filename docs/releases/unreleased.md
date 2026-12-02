@@ -30,7 +30,7 @@ and `source_key` field are also retired. The forwarding Python verification help
   the saved check-code vocabulary remain stable.
 - API JSON follows the model's existing serialization rules. Datetime offsets
   are preserved, sets use model ordering, and binary values inside arbitrary
-  details use URL-safe base64. Sorted object keys and the final newline remain.
+  details use URL-safe base64. The final newline remains; the later maintenance pass below retires key sorting.
 - Authored output paths use the shared repository path resolver, including its
   rejection of symlinks within an output path.
 - Private publication progress files use the canonical JSON format written by
@@ -54,3 +54,44 @@ methods, plus the provider `file_ref()` method, are retired. Use `publish()` wit
 `references.resolve_snapshot_file_ref()`, `for_reference()`, and
 `references.snapshot_location()` respectively. The [API reference](../reference/api.md#vipercloud)
 records these replacement paths.
+
+## Lean catalog, execution, and verification
+
+This maintenance pass removes 953 net production Python lines, reducing
+`src/viper` from 37,067 to 36,114 lines. Test Python falls separately by 211 lines.
+Catalog writes, stage invocation verification, HTTP integrity checks, authoring
+validation, and source-record decoding now share their existing owners.
+
+SQLite transactions now own both catalog rebuilds and incremental registration.
+Knowledge publication uses the existing OS file lock. HTTP bodies use the shared
+streaming identity reader and saved-artifact verifier. The unused download copy
+publisher, Git enrollment branch, draft-only validation copies, and CLI MCP
+forwarding process are removed. Inspection reads reuse evidence from its verified
+run result. Hugging Face publication passes native byte and path sources to the
+SDK.
+
+### Behavior and migration
+
+- Start catalog pagination with `cursor=None` after upgrading, and retain the
+  same filters while advancing. Cursor values remain strings; malformed and
+  negative offsets are rejected. Cross-query fingerprint enforcement is retired.
+- Catalog writers use SQLite's 0.1-second contention timeout. A long reader can
+  make a rebuild roll back. Identical logical rebuilds may produce different
+  SQLite bytes. The refresh hash observes physical bytes after commit; concurrent
+  writers can affect that observation. Remove an unreadable or unsupported
+  derived index before rebuilding it.
+- API JSON uses the model serializer, including its field order. Canonical
+  identity hashing retains its dedicated serializer.
+- Concrete frozen schemas own stage/download kind rules, factor uniqueness,
+  and estimator membership. Invalid declarations fail when frozen; decorated
+  implementation and config-class authority still validate during declaration.
+- Verification accepts exact evidence files that share a storage snapshot.
+  File identities, canonical paths, per-attempt invocation bindings, and
+  independent benchmark computation remain the acceptance criteria. Exact
+  launcher spelling and cross-stage wall-clock ordering are informational.
+- Portable export permits extra manifest-listed objects. Required graph,
+  payload identities, snapshot membership, path confinement, and executable
+  Git authority are verified.
+- Inspection uses `VerifiedRunResult.reuse`; its separate reuse override
+  arguments are retired. Supply the verified run to `lineage()` and
+  `compare_runs()`.

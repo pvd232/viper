@@ -5,9 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -23,6 +20,7 @@ from pydantic import (
 
 from ._offload import current_session
 from ._schema import SHA256, NonEmptyStr, ProtocolModel
+from ._storage_locks import file_lock
 from .ids import MetricId, StageId
 from .references import (
     LocalFileRef,
@@ -494,22 +492,6 @@ class SimilarityPage(BaseModel):
     items: tuple[SimilarityMatch, ...]
 
 
-@contextmanager
-def _repository_lock(root: Path) -> Iterator[None]:
-    """Reject concurrent knowledge-head writers with one exclusive lock file."""
-    path = root / ".viper/knowledge/head.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError as error:
-        raise RuntimeError("knowledge head is locked by another publisher") from error
-    os.close(descriptor)
-    try:
-        yield
-    finally:
-        path.unlink(missing_ok=True)
-
-
 class KnowledgeStore:
     """Publish knowledge records and one immutable manifest chain."""
 
@@ -524,17 +506,6 @@ class KnowledgeStore:
         if not self.head.is_file():
             return None
         return TypeAdapter(ResolvedFileRef).validate_json(self.head.read_bytes())
-
-    def _record(self, reference: ResolvedFileRef) -> KnowledgeRecordEnvelope:
-        """Load and verify one locally published knowledge record."""
-        if not isinstance(reference.stored_at, LocalFileRef):
-            raise ValueError("knowledge verification currently requires local files")
-        raw = local_artifact_store(reference.stored_at).read(reference)
-        return KnowledgeRecordEnvelope.model_validate(parse_yaml_bytes(raw))
-
-    def _replace_head(self, reference: ResolvedFileRef) -> None:
-        """Atomically replace the local discovery pointer."""
-        replace_synchronized(self.head, reference.model_dump_json().encode())
 
     def publish(
         self,
@@ -558,7 +529,12 @@ class KnowledgeStore:
                         "journal source passage differs from assertion text"
                     )
         elif isinstance(value, KnowledgeVector):
-            source = self._record(value.source).value
+            if not isinstance(value.source.stored_at, LocalFileRef):
+                raise ValueError(
+                    "knowledge verification currently requires local files"
+                )
+            raw = local_artifact_store(value.source.stored_at).read(value.source)
+            source = KnowledgeRecordEnvelope.model_validate(parse_yaml_bytes(raw)).value
             expected = (
                 DiagnosticSignature
                 if isinstance(value.view, DiagnosticVectorView)
@@ -577,7 +553,10 @@ class KnowledgeStore:
         envelope = KnowledgeRecordEnvelope(record_kind=kind, value=value)
         raw = serialize_document(envelope)
         record_path = f"knowledge/records/{hashlib.sha256(raw).hexdigest()}.yaml"
-        with _repository_lock(self.root):
+        self.head.parent.mkdir(parents=True, exist_ok=True)
+        with file_lock(self.head.with_suffix(".lock"), blocking=False) as locked:
+            if not locked:
+                raise RuntimeError("knowledge head is locked by another publisher")
             record = ArtifactStore(self.root).write(
                 {record_path: raw},
                 destination=self.destination if current_session() is None else None,
@@ -595,7 +574,7 @@ class KnowledgeStore:
                 {manifest_path: manifest_raw},
                 destination=self.destination if current_session() is None else None,
             )[manifest_path]
-            self._replace_head(manifest_ref)
+            replace_synchronized(self.head, manifest_ref.model_dump_json().encode())
         return KnowledgePublicationResult(record=record, manifest=manifest_ref)
 
 

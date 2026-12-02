@@ -33,7 +33,7 @@ from ..references import (
 )
 from ..repository import read_local_git_source
 from ..runs import RunPlan, RunResult
-from ..serialization import parse_yaml_bytes
+from ..serialization import parse_yaml_bytes, unique_json_object
 from ..storage import ArtifactStore
 from ..verification import verify_run_result
 from .errors import RunExportError
@@ -192,8 +192,6 @@ class _BundleFetcher:
         self.snapshots = {
             snapshot.source_sha256: snapshot.members for snapshot in manifest.snapshots
         }
-        self.consumed_paths: set[RelPath] = set()
-        self.consumed_snapshots: set[SHA256] = set()
 
     def __call__(self, location: StorageModel) -> bytes:
         """Read one bound object or reject the absent original location."""
@@ -224,7 +222,6 @@ class _BundleFetcher:
             path = self.entries_by_source[_source_key(source)]
         except KeyError as exc:
             raise RunExportError("bundle omits a required payload") from exc
-        self.consumed_paths.add(path)
         return (self.root / path).read_bytes()
 
     def read_viper_source(self, reference: ConfigTypeRef) -> bytes:
@@ -256,8 +253,6 @@ class _BundleFetcher:
             members = self.snapshots[key]
         except KeyError as exc:
             raise RunExportError("bundle has no snapshot membership") from exc
-        self.consumed_snapshots.add(key)
-        self.consumed_paths.update(members)
         paths = []
         for member in members:
             entry = self.entries[member]
@@ -277,21 +272,9 @@ class _BundleFetcher:
         snapshot: StageResultSnapshotRef,
         reference: SnapshotFileRef,
     ) -> None:
-        """Consume membership and require the referenced file to belong to it."""
+        """Require each referenced file to belong to its declared snapshot."""
         if reference.path not in self.list_snapshot_files(snapshot):
             raise RunExportError("referenced file is absent from its snapshot")
-
-    def require_complete_consumption(self) -> None:
-        """Reject manifest objects and snapshots outside the verified graph."""
-        expected_paths = {
-            entry.path
-            for entry in self.entries.values()
-            if entry.source.get("kind") != "root_run"
-        }
-        if self.consumed_paths != expected_paths:
-            raise RunExportError("bundle contains an unreachable payload")
-        if self.consumed_snapshots != set(self.snapshots):
-            raise RunExportError("bundle contains an unreachable snapshot")
 
 
 def _entry(
@@ -424,16 +407,8 @@ def _load_manifest(path: Path) -> tuple[RunBundleManifest, bytes]:
     except OSError as exc:
         raise RunExportError("bundle manifest is unavailable") from exc
 
-    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise RunExportError(f"duplicate manifest key: {key}")
-            result[key] = value
-        return result
-
     try:
-        value = json.loads(raw, object_pairs_hook=unique)
+        value = json.loads(raw, object_pairs_hook=unique_json_object)
         return RunBundleManifest.model_validate(value), raw
     except (json.JSONDecodeError, ValidationError, ValueError) as exc:
         raise RunExportError("bundle manifest is invalid") from exc
@@ -487,7 +462,6 @@ def verify_run_bundle(
             ),
             fetcher=fetcher,
         )
-        fetcher.require_complete_consumption()
     except (
         RunExportError,
         VerificationError,

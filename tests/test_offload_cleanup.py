@@ -83,7 +83,7 @@ class _CleanupCase:
         self.path.parent.mkdir(parents=True)
         self.path.write_bytes(self.raw)
         self.storage.registry.record_materialization(
-            self.source, self.member, self.path, custody="output"
+            self.member, self.path, custody="output"
         )
         self.selection = StageArtifactRef(stage_id="train", artifact_name="model")
         self.storage.registry.register_artifact(
@@ -407,7 +407,7 @@ def test_cleanup_preserves_a_registered_external_copy(
     external = case.root / "user-dataset.csv"
     external.write_bytes(case.raw)
     location = case.storage.registry.record_materialization(
-        case.source, case.member, external, custody="external"
+        case.member, external, custody="external"
     )
     value = case.operation.model_dump(mode="json")
     value["locations"].append(
@@ -607,10 +607,10 @@ def test_cleanup_removes_both_selected_hardlinks_after_ctime_changes(
     case.path.unlink()
     os.link(case.cache_path, case.path)
     case.storage.registry.record_materialization(
-        case.source, case.member, case.cache_path, custody="cache"
+        case.member, case.cache_path, custody="cache"
     )
     case.storage.registry.record_materialization(
-        case.source, case.member, case.path, custody="output"
+        case.member, case.path, custody="output"
     )
     current = case.storage.registry.snapshot(case.source)
     assert current is not None

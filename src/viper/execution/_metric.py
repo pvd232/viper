@@ -95,16 +95,6 @@ def execute_metric_process(
 ) -> MetricExecutionReceipt:
     """Apply startup controls and execute one frozen metric callable."""
     root = repository_root.resolve()
-    if not is_recomputed_metric(metric):
-        raise MetricExecutionError("metric worker requires a recomputed metric")
-    if metric.metric_id not in stage.metric_ids:
-        raise MetricExecutionError("stage does not select the metric")
-    expected_dependencies = tuple(metric.dependencies)
-    if tuple(value.dependency for value in dependencies) != expected_dependencies:
-        raise MetricExecutionError(
-            "resolved metric dependencies differ from MetricSpec"
-        )
-
     env = child_process_environment(
         run.seed, run.reproducibility, (stage.env or run.env).compute
     )

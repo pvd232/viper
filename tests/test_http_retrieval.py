@@ -13,6 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from viper import config
+from viper.artifact_values import stream_file_identity
 from viper.config import ConfigTypeRef
 from viper.http import (
     BuiltinHttpImplementationSpec,
@@ -24,7 +25,6 @@ from viper.http import (
     ResolvedHttpImplementation,
     ResolvedHttpRetrieval,
     WorkspaceHttpImplementationSpec,
-    _stream_file_identity,
     invoke_http,
     resolve_http,
 )
@@ -658,7 +658,8 @@ def test_file_identity_streams_without_read_bytes(
 
     monkeypatch.setattr(Path, "read_bytes", reject_read_bytes)
 
-    size, sha256 = _stream_file_identity(body)
+    with body.open("rb") as stream:
+        identity = stream_file_identity(stream)
 
-    assert size == len(payload)
-    assert sha256 == hashlib.sha256(payload).hexdigest()
+    assert identity.bytes == len(payload)
+    assert identity.sha256 == hashlib.sha256(payload).hexdigest()

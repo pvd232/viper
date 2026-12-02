@@ -1,4 +1,4 @@
-"""Serialize VIPER records and parse duplicate-key-safe YAML documents."""
+"""Serialize VIPER records and parse YAML and JSON with unique field names."""
 
 from __future__ import annotations
 
@@ -155,6 +155,16 @@ def _mapping_digest(value: dict[str, Any]) -> str:
         sort_keys=True,
     ).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
+
+
+def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Construct one JSON object while rejecting duplicate field names."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key!r}")
+        result[key] = value
+    return result
 
 
 def parse_yaml_bytes(raw: bytes) -> Any:

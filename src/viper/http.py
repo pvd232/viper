@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import inspect
 import os
 import re
@@ -37,6 +36,7 @@ from ._schema import (
     NonEmptyStr,
     ProtocolModel,
 )
+from .artifact_values import stream_file_identity
 from .config import Config, ConfigTypeRef, HttpConfig
 from .ids import HumanId, InputName
 from .references import CallableRef, SnapshotFileRef, mismatch
@@ -201,16 +201,7 @@ class ObservedHttpResponse(ProtocolModel):
     @model_validator(mode="after")
     def validate_persisted_headers(self) -> ObservedHttpResponse:
         """Restrict persisted headers to representation and content identity."""
-        allowed = {
-            "content-type",
-            "content-encoding",
-            "content-length",
-            "etag",
-            "last-modified",
-            "digest",
-            "content-digest",
-        }
-        if not set(self.response_headers) <= allowed:
+        if not set(self.response_headers) <= _PERSISTED_RESPONSE_HEADERS:
             raise ValueError("response contains a non-persistable HTTP header")
         return self
 
@@ -231,15 +222,12 @@ class ResolvedHttpImplementation(ProtocolModel):
     @model_validator(mode="after")
     def validate_executable_resolution(self) -> ResolvedHttpImplementation:
         """Resolve every workspace executable exactly once and none for HTTPX."""
-        if isinstance(self.spec, BuiltinHttpImplementationSpec):
-            if self.external_executables:
-                raise ValueError("built-in HTTP implementation cannot use executables")
-            return self
-        expected = tuple(value.executable_id for value in self.spec.executables)
-        received = tuple(
-            value.spec.executable_id for value in self.external_executables
+        expected = (
+            ()
+            if isinstance(self.spec, BuiltinHttpImplementationSpec)
+            else self.spec.executables
         )
-        if received != expected:
+        if tuple(value.spec for value in self.external_executables) != expected:
             raise ValueError("resolved HTTP executables differ from the specification")
         return self
 
@@ -286,17 +274,6 @@ _PERSISTED_RESPONSE_HEADERS = frozenset(
 
 class HttpRetrievalError(RuntimeError):
     """Report one rejected request, HTTP implementation, response, or body."""
-
-
-def _stream_file_identity(path: Path) -> tuple[int, str]:
-    """Return file size and SHA-256 using streamed reads."""
-    digest = hashlib.sha256()
-    size = 0
-    with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            size += len(chunk)
-            digest.update(chunk)
-    return size, digest.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -690,11 +667,12 @@ def invoke_http(
         raise HttpRetrievalError("HTTP terminal status is unaccepted")
     terminal_request = request.model_copy(update={"url": result.response.response_url})
     validate_request_policy(terminal_request, policy)
-    body_bytes, body_sha256 = _stream_file_identity(result.body)
-    if body_bytes > policy.max_body_bytes:
+    with result.body.open("rb") as stream:
+        identity = stream_file_identity(stream)
+    if identity.bytes > policy.max_body_bytes:
         raise HttpRetrievalError("HTTP body exceeds the policy limit")
-    if body_bytes != request.expected_body_bytes:
+    if identity.bytes != request.expected_body_bytes:
         raise HttpRetrievalError("HTTP body byte count differs from frozen request")
-    if body_sha256 != request.expected_body_sha256:
+    if identity.sha256 != request.expected_body_sha256:
         raise HttpRetrievalError("HTTP body SHA-256 differs from frozen request")
     return result

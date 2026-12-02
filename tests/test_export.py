@@ -260,8 +260,10 @@ def test_export_verifier_rejects_missing_or_changed_file(tmp_path: Path) -> None
         )
 
 
-def test_export_verifier_consumes_every_manifest_payload(tmp_path: Path) -> None:
-    """Reject changed framework source and otherwise valid orphan payloads."""
+def test_export_verifier_checks_required_graph_with_extra_payloads(
+    tmp_path: Path,
+) -> None:
+    """Reject invalid required evidence while allowing additional inert payloads."""
     root = tmp_path / "project"
     frozen = _freeze_retry_plan(root)
     with pytest.raises(RunError) as caught:
@@ -380,12 +382,12 @@ def test_export_verifier_consumes_every_manifest_payload(tmp_path: Path) -> None
     manifest_path.write_text(
         json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
     )
-    with pytest.raises(RunExportError, match="evidence graph is invalid"):
-        verify_run_bundle(
-            bundle,
-            trusted_source_repositories=frozenset({REPOSITORY}),
-            root=root,
-        )
+    result = verify_run_bundle(
+        bundle,
+        trusted_source_repositories=frozenset({REPOSITORY}),
+        root=root,
+    )
+    assert result.file_count == len(manifest["entries"])
 
 
 def test_export_verifier_wraps_missing_manifest(tmp_path: Path) -> None:

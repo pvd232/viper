@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -1399,13 +1398,8 @@ def status(request: StatusRequest) -> StatusSuccess:
         result = inspect_attempt_status(path)
     return StatusSuccess(
         path=result.journal,
-        entry_count=result.entry_count,
-        state=result.state,
-        event=result.event,
-        recorded_at=result.recorded_at,
         details=_redact_public_value(result.details),
-        next_states=result.next_states,
-        terminal=result.terminal,
+        **result.model_dump(include=set(StatusSuccess.model_fields) - {"details"}),
     )
 
 
@@ -1500,17 +1494,15 @@ def _verify_document(
     model: type[_ModelT],
     verify: Callable[..., _VerifiedT],
     fetcher: StorageFetcher | None,
-) -> tuple[_ModelT, _VerifiedT]:
+) -> _VerifiedT:
     """Load and independently verify one saved protocol document."""
     fetcher = _local_fetcher(repository_root, fetcher)
     with _errors(operation, path=request.path):
-        document = _load_model(request.path, model)
-        verified = verify(
-            document,
+        return verify(
+            _load_model(request.path, model),
             policy=_policy(request.trusted_source_repositories),
             fetcher=fetcher,
         )
-    return document, verified
 
 
 def verify_run(
@@ -1523,7 +1515,7 @@ def verify_run(
     May retrieve files or execute artifact loaders.
     """
     repository_root = _root(request.root, "verify_run")
-    resolved, verified = _verify_document(
+    verified = _verify_document(
         request,
         repository_root,
         "verify_run",
@@ -1533,8 +1525,8 @@ def verify_run(
     )
     return VerifyRunSuccess(
         run_id=verified.plan.run.run_id,
-        run_status=resolved.status,
-        successful_attempt_id=resolved.successful_attempt_id,
+        run_status=verified.result.status,
+        successful_attempt_id=verified.result.successful_attempt_id,
         stage_ids=tuple(verified.resolved_stages),
         measurement_count=len(verified.measurements),
     )
@@ -1547,7 +1539,7 @@ def lineage(
 ) -> LineageSuccess:
     """Verify one terminal run and return its upstream lineage graph."""
     repository_root = _root(request.root, "lineage")
-    _, verified = _verify_document(
+    verified = _verify_document(
         request,
         repository_root,
         "lineage",
@@ -1566,33 +1558,19 @@ def compare_runs(
     right_fetcher: StorageFetcher | None = None,
 ) -> CompareRunsSuccess:
     """Verify two terminal runs and compare all of their connected evidence."""
-    left_root = _root(request.left_root, "compare_runs")
-    right_root = _root(request.right_root, "compare_runs")
-    left_fetcher = _local_fetcher(
-        left_root,
-        left_fetcher,
-    )
-    right_fetcher = _local_fetcher(
-        right_root,
-        right_fetcher,
-    )
-    paths = {
-        "left_path": request.left_path.as_posix(),
-        "right_path": request.right_path.as_posix(),
-    }
-    with _errors("compare_runs", **paths):
-        left_resolved = _load_model(request.left_path, RunResult)
-        right_resolved = _load_model(request.right_path, RunResult)
-        policy = _policy(request.trusted_source_repositories)
-        left = verify_run_result(
-            left_resolved,
-            policy=policy,
-            fetcher=left_fetcher,
-        )
-        right = verify_run_result(
-            right_resolved,
-            policy=policy,
-            fetcher=right_fetcher,
+    with _errors(
+        "compare_runs", left_path=request.left_path, right_path=request.right_path
+    ):
+        left, right = (
+            verify_run_result(
+                _load_model(path, RunResult),
+                policy=_policy(request.trusted_source_repositories),
+                fetcher=_local_fetcher(_root(root, "compare_runs"), fetcher),
+            )
+            for root, path, fetcher in (
+                (request.left_root, request.left_path, left_fetcher),
+                (request.right_root, request.right_path, right_fetcher),
+            )
         )
     result = compare_verified_runs(left, right)
     return CompareRunsSuccess.model_validate(result, from_attributes=True)
@@ -1608,7 +1586,7 @@ def verify_benchmark(
     Supply approved source repository URLs.
     """
     repository_root = _root(request.root, "verify_benchmark")
-    result, verified = _verify_document(
+    verified = _verify_document(
         request,
         repository_root,
         "verify_benchmark",
@@ -1621,7 +1599,7 @@ def verify_benchmark(
     return VerifyBenchmarkSuccess(
         benchmark_id=benchmark.benchmark_id,
         run_id=verified.run.plan.run.run_id,
-        benchmark_status=result.status,
+        benchmark_status=verified.result.status,
         confirmation_attempt_id=verified.confirmation.attempt_id,
     )
 
@@ -1633,7 +1611,7 @@ def verify_pointer(
 ) -> VerifyPointerSuccess:
     """Verify one promoted artifact and report its physical file count."""
     repository_root = _root(request.root, "verify_pointer")
-    _, artifact = _verify_document(
+    artifact = _verify_document(
         request,
         repository_root,
         "verify_pointer",
@@ -2053,11 +2031,10 @@ def dispatch(
             elif isinstance(exc, (sqlite3.DatabaseError, ValidationError)):
                 code, message = (
                     "invalid_document",
-                    "catalog is unreadable or invalid; rebuild it with catalog_refresh",
+                    "catalog is unreadable or invalid; remove the derived index "
+                    "and rebuild it with catalog_refresh",
                 )
             elif isinstance(exc, ValueError) and str(exc) in {
-                "catalog cursor is invalid",
-                "catalog cursor belongs to another query",
                 "catalog cursor offset is invalid",
                 "similarity query vector cannot be zero",
                 "similarity query width differs from its view",
@@ -2072,14 +2049,8 @@ def dispatch(
 
 
 def result_json_bytes(result: APIModel) -> bytes:
-    """Encode one API result using its model's JSON rules and stable object keys."""
-    rendered = json.dumps(
-        result.model_dump(mode="json"),
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return f"{rendered}\n".encode()
+    """Encode one API result with its model's JSON rules and trailing newline."""
+    return f"{result.model_dump_json()}\n".encode()
 
 
 __all__ = sorted(

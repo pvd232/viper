@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, TypeVar
@@ -11,11 +10,11 @@ from pydantic import BaseModel, ConfigDict
 
 from ._schema import SHA256
 from .evidence import VerifiedRunResult
-from .ids import RunId, StageId
+from .ids import RunId
 from .inputs import ExternalInputRef, FutureInputRef, StoredInputRef, pointer_path
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
 from .repository import PathError, resolve_path
-from .reuse import StageReuseReceipt, stage_reuse_key_sha256
+from .reuse import stage_reuse_key_sha256
 from .runs import RunPlan
 from .serialization import parse_yaml_bytes
 from .stages import ComputationApplication
@@ -228,12 +227,8 @@ def attempt_status(journal_path: Path) -> AttemptJournalStatus:
     )
 
 
-def _verified_run_document(
-    verified: VerifiedRunResult,
-    reuse: Mapping[StageId, StageReuseReceipt] | None = None,
-) -> dict[str, Any]:
+def _verified_run_document(verified: VerifiedRunResult) -> dict[str, Any]:
     """Convert one verified terminal run into a stable comparison document."""
-    reuse = verified.reuse if reuse is None else reuse
     plan = verified.plan
     measurements = sorted(
         (measurement.model_dump(mode="json") for measurement in verified.measurements),
@@ -265,7 +260,7 @@ def _verified_run_document(
         "measurements": measurements,
         "stage_reuse": {
             str(stage_id): receipt.model_dump(mode="json")
-            for stage_id, receipt in sorted(reuse.items())
+            for stage_id, receipt in sorted(verified.reuse.items())
         },
     }
 
@@ -273,14 +268,11 @@ def _verified_run_document(
 def compare_runs(
     left: VerifiedRunResult,
     right: VerifiedRunResult,
-    *,
-    left_reuse: Mapping[StageId, StageReuseReceipt] | None = None,
-    right_reuse: Mapping[StageId, StageReuseReceipt] | None = None,
 ) -> RunComparison:
     """Compare every connected value in two verified terminal runs."""
     changes = _compare_leaves(
-        _verified_run_document(left, left_reuse),
-        _verified_run_document(right, right_reuse),
+        _verified_run_document(left),
+        _verified_run_document(right),
         RunChange,
     )
     return RunComparison(
@@ -291,15 +283,10 @@ def compare_runs(
     )
 
 
-def lineage(
-    verified: VerifiedRunResult,
-    *,
-    reuse: Mapping[StageId, StageReuseReceipt] | None = None,
-) -> RunLineage:
+def lineage(verified: VerifiedRunResult) -> RunLineage:
     """Build a stable lineage graph from one completely verified run result."""
-    reuse = verified.reuse if reuse is None else reuse
     planned_stage_ids = {stage.stage_id for stage in verified.plan.run.stages}
-    if set(reuse) - planned_stage_ids:
+    if set(verified.reuse) - planned_stage_ids:
         raise InspectionError("reuse receipt selects an absent stage")
     nodes: dict[str, LineageNode] = {}
     edges: list[LineageEdge] = []
@@ -307,7 +294,7 @@ def lineage(
         stage_id = str(stage_reference.stage_id)
         stage = verified.plan.stages[stage_reference.stage_id]
         stage_node = f"stage:{stage_id}"
-        receipt = reuse.get(stage_reference.stage_id)
+        receipt = verified.reuse.get(stage_reference.stage_id)
         key_digest = None
         if receipt is not None:
             key_digest = stage_reuse_key_sha256(receipt.key)

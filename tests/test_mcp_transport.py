@@ -87,7 +87,7 @@ def test_stdio_discovery_and_calls_use_the_server_workspace(
         """Discover the server and check structured responses over its transport."""
         server = StdioServerParameters(
             command=sys.executable,
-            args=["-m", "viper.mcp", "--root", str(root), "--access", access],
+            args=["-m", "viper.cli", "mcp", "--root", str(root), "--access", access],
             cwd=tmp_path,
         )
         async with Client(server, read_timeout_seconds=30) as client:

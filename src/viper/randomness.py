@@ -17,6 +17,7 @@ from .ids import HumanId
 
 if TYPE_CHECKING:
     from jax import Array as JaxKey
+    from numpy.random._pcg64 import _PCG64State
 else:
     JaxKey = Any
 
@@ -163,18 +164,7 @@ def capture_pcg64_generator(
     if not isinstance(generator.bit_generator, np.random.PCG64):
         raise ValueError("named NumPy generators must use PCG64")
 
-    state = cast(dict[str, Any], generator.bit_generator.state)
-    internal = cast(dict[str, int], state["state"])
-
-    return PCG64GeneratorState(
-        bit_generator="PCG64",
-        state=PCG64InternalState(
-            state=int(internal["state"]),
-            inc=int(internal["inc"]),
-        ),
-        has_uint32=cast(Literal[0, 1], state["has_uint32"]),
-        uinteger=int(state["uinteger"]),
-    )
+    return PCG64GeneratorState.model_validate(generator.bit_generator.state)
 
 
 def restore_pcg64_generator(
@@ -185,15 +175,7 @@ def restore_pcg64_generator(
     if not isinstance(generator.bit_generator, np.random.PCG64):
         raise ValueError("named NumPy generators must use PCG64")
 
-    generator.bit_generator.state = {
-        "bit_generator": saved.bit_generator,
-        "state": {
-            "state": saved.state.state,
-            "inc": saved.state.inc,
-        },
-        "has_uint32": saved.has_uint32,
-        "uinteger": saved.uinteger,
-    }
+    generator.bit_generator.state = cast("_PCG64State", saved.model_dump(mode="python"))
 
 
 def capture_legacy_numpy_state() -> LegacyNumPyRNGState:

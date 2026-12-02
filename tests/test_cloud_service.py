@@ -78,11 +78,8 @@ class _HuggingFaceApi:
     def create_commit(self, *, operations: list[Any], **kwargs: Any) -> Any:
         self.create_commit_calls += 1
         for operation in operations:
-            payload = operation.path_or_fileobj
-            if isinstance(payload, BytesIO):
-                self.files[operation.path_in_repo] = payload.getvalue()
-            else:
-                self.files[operation.path_in_repo] = Path(payload).read_bytes()
+            with operation.as_file() as payload:
+                self.files[operation.path_in_repo] = payload.read()
         return SimpleNamespace(oid="a" * 40)
 
 

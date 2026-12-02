@@ -10,8 +10,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
-import viper._subprocess as subprocess
-
+from . import mcp
 from .api import (
     OPERATIONS,
     APIModel,
@@ -522,12 +521,11 @@ def _operation_and_payload(
 
 def _render(result: APIModel, *, json_output: bool) -> int:
     """Write one result to its declared channel and return an exit status."""
-    encoded = result_json_bytes(result)
     if json_output:
-        sys.stdout.buffer.write(encoded)
+        sys.stdout.buffer.write(result_json_bytes(result))
     else:
         print(
-            json.dumps(json.loads(encoded), ensure_ascii=False, indent=2),
+            result.model_dump_json(indent=2),
             file=sys.stderr if isinstance(result, ViperFailure) else sys.stdout,
         )
     if isinstance(result, ViperFailure):
@@ -558,19 +556,8 @@ def main(argv: list[str] | None = None) -> int:
         return _render(failure, json_output=False)
 
     if parsed.command == "mcp":
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "viper.mcp",
-                "--root",
-                str(parsed.root),
-                "--access",
-                parsed.access,
-            ],
-            check=False,
-        )
-        return completed.returncode
+        mcp.serve_stdio(parsed.root, parsed.access)
+        return 0
 
     operation, payload = _operation_and_payload(parsed)
     result = dispatch(operation, payload)

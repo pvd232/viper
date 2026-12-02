@@ -249,7 +249,7 @@ def _cloud_terminal(root: Path, terminal: Path) -> RunResultRef:
             inventory=SnapshotInventory(source=source, source_files=(member,))
         )
     )
-    store.registry.record_materialization(source, member, terminal, custody="external")
+    store.registry.record_materialization(member, terminal, custody="external")
     return RunResultRef(
         sha256=member.sha256,
         bytes=member.bytes,

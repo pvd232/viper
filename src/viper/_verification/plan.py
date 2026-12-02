@@ -6,8 +6,7 @@ import ast
 import inspect
 from collections.abc import Mapping
 from pathlib import Path
-
-import yaml
+from typing import cast
 
 from .. import keys
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
@@ -37,13 +36,12 @@ from ..references import (
 )
 from ..roles import DataRole
 from ..runs import RunPlan
-from ..serialization import load_stage_document, parse_yaml_bytes
+from ..serialization import load_stage_document
 from ..stages import (
-    BuildApplication,
     ComputationApplication,
+    ComputationApplicationUnion,
     DiagnosticApplication,
     DownloadApplication,
-    EmbedApplication,
     EvalApplication,
     StageApplication,
     StageDefinitionError,
@@ -139,7 +137,7 @@ def _verify_http_dependencies(
         return
     plan_reader = getattr(fetcher, "read_plan_source", None)
     if plan_reader is None:
-        return
+        plan_reader = storage.fetch_storage_bytes if fetcher is None else fetcher
     http = spec.http
     implementation_raw = plan_reader(_source_file(run, http.implementation.path))
     if mismatch(
@@ -307,35 +305,24 @@ def verify_run_spec(
 def verify_experiment_and_variant(
     run: RunPlan,
     *,
-    plan: RunPlanRef | None = None,
-    fetcher: StorageFetcher | None = None,
+    plan: RunPlanRef,
+    records: storage.RecordResolver,
 ) -> tuple[ExperimentSpec, VariantSpec]:
     """Load and verify the experiment and variant selected by a run."""
+    fetcher = records.fetcher
     retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
-
-    experiment_path = experiment_spec_path(run.experiment_id)
-    variant_path = variant_spec_path(run.experiment_id, run.variant_id)
-    source = plan.stored_at if plan is not None else _source_file(run, experiment_path)
-    experiment_location = storage_file(source, experiment_path)
-    variant_location = storage_file(source, variant_path)
-
-    try:
-        experiment = ExperimentSpec.model_validate(
-            parse_yaml_bytes(retrieve(experiment_location))
-        )
-    except (yaml.YAMLError, ValueError) as exc:
-        raise VerificationError(
-            "experiment file is not a valid ExperimentSpec document"
-        ) from exc
-
-    try:
-        variant = VariantSpec.model_validate(
-            parse_yaml_bytes(retrieve(variant_location))
-        )
-    except (yaml.YAMLError, ValueError) as exc:
-        raise VerificationError(
-            "variant file is not a valid VariantSpec document"
-        ) from exc
+    experiment = records.resolve(
+        storage_file(plan.stored_at, experiment_spec_path(run.experiment_id)),
+        ExperimentSpec.model_validate,
+        "experiment file is not a valid ExperimentSpec document",
+    )
+    variant = records.resolve(
+        storage_file(
+            plan.stored_at, variant_spec_path(run.experiment_id, run.variant_id)
+        ),
+        VariantSpec.model_validate,
+        "variant file is not a valid VariantSpec document",
+    )
 
     for metric in experiment.metrics:
         implementation = metric.implementation
@@ -397,26 +384,18 @@ def verify_experiment_and_variant(
 def verify_benchmark_spec(
     run: RunPlan,
     *,
-    plan: RunPlanRef | None = None,
-    fetcher: StorageFetcher | None = None,
+    plan: RunPlanRef,
+    records: storage.RecordResolver,
 ) -> BenchmarkSpec | None:
     """Load the benchmark selected by a run, when one is selected."""
     if run.benchmark_id is None:
         return None
 
-    retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
-    path = benchmark_spec_path(run.benchmark_id)
-    location = (
-        storage_file(plan.stored_at, path)
-        if plan is not None
-        else _source_file(run, path)
+    benchmark = records.resolve(
+        storage_file(plan.stored_at, benchmark_spec_path(run.benchmark_id)),
+        BenchmarkSpec.model_validate,
+        "benchmark file is not a valid BenchmarkSpec document",
     )
-    try:
-        benchmark = BenchmarkSpec.model_validate(parse_yaml_bytes(retrieve(location)))
-    except (yaml.YAMLError, ValueError) as exc:
-        raise VerificationError(
-            "benchmark file is not a valid BenchmarkSpec document"
-        ) from exc
 
     if benchmark.benchmark_id != run.benchmark_id:
         raise VerificationError("run and benchmark IDs do not match")
@@ -458,18 +437,11 @@ def verify_run_plan_relationships(
         prior_stages[stage_reference.stage_id] = stage
 
     configs = {
-        stage_id: stage_config_sha256(stage.kind, stage.config)
-        for stage_id, stage in stages.items()
-        if isinstance(
-            stage,
-            (
-                BuildApplication,
-                EmbedApplication,
-                DiagnosticApplication,
-                TrainApplication,
-                EvalApplication,
-            ),
+        stage_id: stage_config_sha256(
+            stage.kind, cast(ComputationApplicationUnion, stage).config
         )
+        for stage_id, stage in stages.items()
+        if isinstance(stage, ComputationApplication)
     }
     if variant.config_digests != configs:
         raise VerificationError(
@@ -691,16 +663,6 @@ def verify_stage_plan(
                 )
 
         if isinstance(spec, ComputationApplication):
-            for input_name, input_ref in spec.inputs.items():
-                if isinstance(
-                    input_ref, StoredInputRef
-                ) and not input_ref.path.startswith("inputs/"):
-                    raise VerificationError(
-                        f"stored input {input_name!r} of stage "
-                        f"{stage.stage_id!r} is outside inputs"
-                    )
-
-        if isinstance(spec, ComputationApplication):
             materialized_paths = {
                 "implementation": spec.implementation.path,
                 **{
@@ -752,12 +714,12 @@ def verify_run_plan(
     experiment, variant = verify_experiment_and_variant(
         run,
         plan=reference,
-        fetcher=fetcher,
+        records=records,
     )
     benchmark = verify_benchmark_spec(
         run,
         plan=reference,
-        fetcher=fetcher,
+        records=records,
     )
     stages = verify_stage_plan(run, reference, fetcher=fetcher, records=records)
     plan_reader = getattr(fetcher, "read_plan_source", None)
@@ -782,30 +744,3 @@ def verify_run_plan(
         benchmark=benchmark,
         stages=stages,
     )
-
-
-def verify_stage_objectives(
-    stages: Mapping[StageId, StageApplication],
-    experiment: ExperimentSpec,
-) -> None:
-    """Match every stage objective with one selected metric of an allowed mode."""
-    metrics = {metric.metric_id: metric for metric in experiment.metrics}
-    for stage_id, stage in stages.items():
-        objective = getattr(stage, "objective", None)
-        if objective is None:
-            continue
-        if objective.metric_id not in stage.metric_ids:
-            raise VerificationError(
-                f"objective of stage {stage_id!r} is absent from metric IDs"
-            )
-        metric = metrics.get(objective.metric_id)
-        if metric is None:
-            raise VerificationError(
-                f"objective of stage {stage_id!r} is absent from the experiment"
-            )
-        if isinstance(stage, TrainApplication) and is_recomputed_metric(metric):
-            raise VerificationError(
-                "training objectives require stage-recorded metrics"
-            )
-        if isinstance(stage, EvalApplication) and not is_recomputed_metric(metric):
-            raise VerificationError("evaluation objectives require recomputed metrics")

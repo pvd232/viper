@@ -388,7 +388,7 @@ def test_scoped_fetcher_reads_registered_foreign_identity_without_foreign_io(
             fetcher.read(reference)
     original = active_root / "checkpoint.pt"
     original.write_bytes(b"weights")
-    store.registry.record_materialization(source, member, original, custody="external")
+    store.registry.record_materialization(member, original, custody="external")
     with RunFetcher(active_root, store, "") as fetcher:
         assert fetcher.read(reference) == b"weights"
         assert fetcher.path(reference) == original

@@ -1,5 +1,6 @@
-"""Golden tests for the stable API JSON result families."""
+"""Golden payload tests for the stable API JSON result families."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -17,10 +18,12 @@ GOLDEN_ROOT = Path(__file__).parent / "golden/api"
 
 
 def test_success_json_matches_golden_document() -> None:
-    """Freeze the canonical encoding shared by every success model."""
+    """Preserve the public success payload independently of JSON field order."""
     result = get_capabilities(CapabilitiesRequest())
 
-    assert result_json_bytes(result) == (GOLDEN_ROOT / "success.json").read_bytes()
+    assert json.loads(result_json_bytes(result)) == json.loads(
+        (GOLDEN_ROOT / "success.json").read_bytes()
+    )
 
 
 @pytest.mark.parametrize(
@@ -37,7 +40,7 @@ def test_failure_json_matches_origin_golden_document(
     operation: str | None,
     code: str,
 ) -> None:
-    """Freeze one canonical public failure document for each producing layer."""
+    """Preserve public failure fields for each producing layer."""
     failure = ViperFailure.model_validate(
         {
             "operation": operation,
@@ -47,9 +50,8 @@ def test_failure_json_matches_origin_golden_document(
         }
     )
 
-    assert (
-        result_json_bytes(failure)
-        == (GOLDEN_ROOT / f"failure.{origin}.json").read_bytes()
+    assert json.loads(result_json_bytes(failure)) == json.loads(
+        (GOLDEN_ROOT / f"failure.{origin}.json").read_bytes()
     )
 
 

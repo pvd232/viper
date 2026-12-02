@@ -115,18 +115,15 @@ def test_mcp_stdio_requires_explicit_execution_access(
     monkeypatch, tmp_path: Path
 ) -> None:
     """Start MCP in read mode unless the caller explicitly selects execution."""
-    calls: list[tuple[str, ...]] = []
-
-    def run(arguments, **_kwargs):
-        calls.append(tuple(str(item) for item in arguments))
-        return type("Completed", (), {"returncode": 0})()
-
-    monkeypatch.setattr("viper.cli.subprocess.run", run)
+    calls = []
+    monkeypatch.setattr(
+        "viper.mcp.serve_stdio", lambda root, access: calls.append((root, access))
+    )
 
     assert main(["mcp", "--root", str(tmp_path)]) == 0
-    assert calls[-1][-1] == "read"
+    assert calls[-1] == (tmp_path, "read")
     assert main(["mcp", "--root", str(tmp_path), "--access", "execute"]) == 0
-    assert calls[-1][-1] == "execute"
+    assert calls[-1] == (tmp_path, "execute")
 
 
 class CommandLineTests(unittest.TestCase):

@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 import viper.artifact_values as artifacts
-from viper.authoring import StageDraftOutputRef, download, stage
+from viper.authoring import StageDraftOutputRef, _freeze_stage, download, stage
 from viper.http import HttpRequestSpec, HttpRetrievalPolicy
 from viper.ids import OutputName
 from viper.outputs import (
@@ -149,11 +149,18 @@ def test_download_spec_declares_outputs_before_execution() -> None:
 
 def test_download_requires_matching_input_and_output_names() -> None:
     """Bind each HTTP request to the output that receives its body."""
+    selected = download(
+        inputs={"dataset": _request()},
+        outputs=StageOutputs.model_validate({"other": _draft("train.csv")}),
+        policy=_policy(),
+    )
     with pytest.raises(ValidationError, match="input and output names must match"):
-        download(
-            inputs={"dataset": _request()},
-            outputs=StageOutputs.model_validate({"other": _draft("train.csv")}),
-            policy=_policy(),
+        _freeze_stage(
+            Path(__file__).resolve().parents[1],
+            "experiments/example/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "download",
+            {},
+            selected.spec,
         )
 
 
@@ -165,11 +172,18 @@ def test_download_rejects_bundle_outputs() -> None:
         data_role=DataRole.TRAIN,
         kind="bundle",
     )
+    selected = download(
+        inputs={"dataset": _request()},
+        outputs=StageOutputs.model_validate({"dataset": bundle}),
+        policy=_policy(),
+    )
     with pytest.raises(ValidationError, match="outputs must be single files"):
-        download(
-            inputs={"dataset": _request()},
-            outputs=StageOutputs.model_validate({"dataset": bundle}),
-            policy=_policy(),
+        _freeze_stage(
+            Path(__file__).resolve().parents[1],
+            "experiments/example/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "download",
+            {},
+            selected.spec,
         )
 
 

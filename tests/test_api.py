@@ -1235,7 +1235,11 @@ def test_unknown_schema_failure_preserves_application_origin() -> None:
         (PermissionError("private"), "io_failed", "application"),
         (TimeoutError("private"), "io_failed", "application"),
         (ValueError("private"), "internal_error", "internal"),
-        (ValueError("catalog cursor is invalid"), "invalid_request", "application"),
+        (
+            ValueError("catalog cursor offset is invalid"),
+            "invalid_request",
+            "application",
+        ),
     ),
 )
 def test_catalog_backend_failures_remain_distinct(

@@ -9,8 +9,6 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field, SerializeAsAny
 
-from ._cloud import PublicationSource, canonical_json_bytes
-from ._git_proof import proof_member_path
 from ._offload import current_session
 from ._schema import ArtifactName, ProtocolModel
 from ._source import RunFetcher
@@ -33,14 +31,12 @@ from .inputs import ResolvedExternalInputRef, StoredInputRef
 from .metrics import MetricVerificationReceipt
 from .references import (
     ArtifactPointerRef,
-    GitFileRef,
     GitSource,
     LocalStageResultSnapshotRef,
     ResolvedArtifactPointerRef,
     ResolvedBenchmarkResultRef,
     ResolvedBenchmarkSpecRef,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     RunPlanRef,
     RunResultRef,
     SnapshotFileRef,
@@ -117,7 +113,7 @@ class RunGraphReader:
         self.error_type = error_type
         self._read_budget: _ReadBudget | None = None
         self.source_files: dict[StorageModel, tuple[int, str]] = {}
-        self.source_members: dict[SourceSnapshot, tuple[StorageModel, ...]] = {}
+        self.source_members: dict[StageResultSnapshotRef, tuple[StorageModel, ...]] = {}
         self.documents: dict[SourceSnapshot, dict[str, BaseModel]] = {}
         self._reading: list[StorageModel] = []
 
@@ -141,7 +137,7 @@ class RunGraphReader:
 
     def discover_inventory(
         self, inventory: PromotionInventory
-    ) -> tuple[SourceSnapshot, ...]:
+    ) -> tuple[StageResultSnapshotRef, ...]:
         """List required files and snapshots in first-discovery order."""
         for reference in inventory.roots:
             self.discover_reference(reference, RunResult.model_validate)
@@ -411,26 +407,6 @@ def enroll_run(
     )
     admitted: list[StageResultSnapshotRef] = []
     for snapshot in ordered:
-        if isinstance(snapshot, GitSource):
-            files: dict[str, PublicationSource] = {}
-            for location, (size, digest) in reader.source_files.items():
-                if (
-                    not isinstance(location, GitFileRef)
-                    or snapshot_for(location) != snapshot
-                ):
-                    continue
-                file = ResolvedGitFileRef(stored_at=location, sha256=digest, bytes=size)
-                files[location.path] = fetcher.path(file)
-                proof = store.registry.git_file_proof(location)
-                if proof is None or proof.reference != file:
-                    raise ValueError(
-                        "producer Git file has no matching membership proof"
-                    )
-                files[proof_member_path(file)] = canonical_json_bytes(proof)
-            if files:
-                published, _ = store._publish(files, path_custody="cache")
-                admitted.append(published)
-            continue
         members = fetcher.snapshot_files(snapshot)
         if isinstance(snapshot, LocalStageResultSnapshotRef):
             for member in members:

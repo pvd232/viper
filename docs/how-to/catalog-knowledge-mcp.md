@@ -46,11 +46,12 @@ index = catalog(root=root)
 print(refresh.result.accepted)
 ```
 
-Refresh replaces `.viper/catalog.sqlite3`. Supply all runs you want to search.
-Verification checks each run before it enters the index; a rejected source
-raises an error and leaves the existing index intact.
-Refresh and automatic registration share a writer lock; a competing writer
-receives an error and leaves the catalog unchanged.
+Refresh rebuilds `.viper/catalog.sqlite3` in a SQLite write transaction.
+Supply all runs you want to search. Verification checks each run before it enters
+the index; a rejected source rolls the transaction back. Registration and refresh
+share SQLite's writer exclusion, with a 0.1-second contention timeout. Existing
+readers keep a consistent view; a long reader can cause a rebuild to roll back.
+Remove an unreadable or unsupported derived index before rebuilding it.
 
 ## Synchronize published results
 
