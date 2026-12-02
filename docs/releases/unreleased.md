@@ -25,6 +25,8 @@ and `source_key` field are also retired. The forwarding Python verification help
 
 ### Diagnostic and formatting changes
 
+- Invalid storage settings return an `invalid_document` application error through
+  the typed API, including catalog synchronization.
 - Preflight reports its first structural failure under `plan.records`; it
   continues independent host checks for readable stages. Report fields and
   the saved check-code vocabulary remain stable.

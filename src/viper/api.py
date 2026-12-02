@@ -132,6 +132,7 @@ from .storage import (
     ArtifactStore,
     LocalStoreError,
     PublicationStatus,
+    StorageConfigurationError,
     workflow,
 )
 from .storage import publication_status as observe_publication
@@ -963,6 +964,7 @@ _ERROR_CATEGORIES: tuple[tuple[tuple[type[Exception], ...], ErrorCode, str], ...
             InspectionError,
             WorkspaceError,
             LocalStoreError,
+            StorageConfigurationError,
         ),
         "invalid_document",
         "document failed validation",

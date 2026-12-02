@@ -83,6 +83,7 @@ from viper.restoration import (
     RestoredFile,
     RestoreResult,
 )
+from viper.storage import StorageConfigurationError
 
 
 def test_mcp_tool_schemas_match_typed_operations() -> None:
@@ -1131,6 +1132,13 @@ def test_knowledge_query_routes_to_the_selected_catalog_method(
             "catalog_refresh",
             "_catalog_run_source",
             sqlite3.Error("private"),
+            "invalid_document",
+            {},
+        ),
+        (
+            "catalog_sync",
+            "catalog",
+            StorageConfigurationError("private"),
             "invalid_document",
             {},
         ),
