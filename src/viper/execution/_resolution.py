@@ -39,7 +39,7 @@ def resolve_env(
     python_env: PythonEnvSpec,
     execution_context: ExecutionContext,
 ) -> ResolvedLocalEnv | ResolvedGCEEnv:
-    """Resolve observed runtime evidence with the requested exact lockfile."""
+    """Record the actual environment and the requested dependency lockfile."""
     if isinstance(env, GCEEnvSpec):
         host = execution_context.host
         if not isinstance(host, GCEHostContext):
@@ -88,7 +88,7 @@ def resolve_stage(
     completed_at: datetime,
     download_source_closure: DownloadSourceClosureReceipt | None = None,
 ) -> ComputationResult:
-    """Record a completed computation with its observed execution evidence."""
+    """Record a completed stage, including its inputs, outputs and runtime details."""
     result = ComputationResult(
         kind=stage.kind,
         application=application,

@@ -1,4 +1,4 @@
-"""Coordinate one durable execution attempt from preflight through closure."""
+"""Check, execute and record one attempt at running an experiment."""
 
 from __future__ import annotations
 

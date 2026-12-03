@@ -1,4 +1,4 @@
-"""Define frozen run plans, durable attempts, and terminal run outcomes."""
+"""Describe saved experiment plans, execution attempts, and final run results."""
 
 from __future__ import annotations
 
@@ -198,7 +198,7 @@ class RunPlan(ProtocolModel):
 
     @model_validator(mode="after")
     def validate_common_invariants(self) -> RunPlan:
-        """Enforce ordered-stage identity and estimator selection invariants."""
+        """Check stage names, paths, execution settings and the chosen estimator."""
         validate_execution_policy(self.execution_policy, self.reproducibility)
         stage_ids = tuple(stage.stage_id for stage in self.stages)
         if len(set(stage_ids)) != len(stage_ids):

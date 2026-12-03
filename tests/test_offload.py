@@ -1,4 +1,4 @@
-"""Verify exact original snapshot bindings without changing their identities."""
+"""Test that uploading snapshots preserves their original file references."""
 
 from __future__ import annotations
 

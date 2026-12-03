@@ -1,4 +1,4 @@
-"""Tests for project-owned config identity and value validation."""
+"""Test project-defined configuration classes and their accepted values."""
 
 import hashlib
 import sys

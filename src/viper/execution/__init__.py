@@ -189,7 +189,7 @@ def enroll(
     root: Path | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> EnrolledRun:
-    """Enroll a saved run and return its publication operation and source snapshots."""
+    """Register a saved run for publication and return its operation and snapshots."""
     root = resolve_root(root)
     with workflow(root) as publication:
         sources = enroll_run(

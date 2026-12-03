@@ -172,7 +172,7 @@ class _StageContext:
 def _roots(
     roots: Sequence[VerifiedDownloadSource],
 ) -> tuple[VerifiedDownloadSource, ...]:
-    """Retain the canonical ordering and uniqueness of Download root evidence."""
+    """Remove duplicate download sources and return them in a consistent order."""
     unique = {
         (
             r.run_id,
@@ -1391,7 +1391,7 @@ def _verify_producer_inputs(
     session: VerificationSession,
     verify_payloads: bool = True,
 ) -> dict[StageId, dict[InputName, VerifiedInput]]:
-    """Follow verified stage bindings; retrieve payloads at the full boundary."""
+    """Verify saved inputs from earlier stages, reading their files when requested."""
     completed = {ref.stage_id: ref for ref in attempt.resolved_stages}
     verified_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
     fetcher = session.fetcher

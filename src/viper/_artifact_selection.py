@@ -1,4 +1,4 @@
-"""Resolve saved artifact selections and their verified producers."""
+"""Find a selected output and verify the run that produced it."""
 
 from __future__ import annotations
 

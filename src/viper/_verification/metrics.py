@@ -1,4 +1,4 @@
-"""Verify metric recomputation evidence for completed stages."""
+"""Check records of metrics recomputed from completed stages."""
 
 from __future__ import annotations
 

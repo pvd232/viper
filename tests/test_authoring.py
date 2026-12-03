@@ -1,4 +1,4 @@
-"""Tests for canonical protocol-file authoring and run-plan freezing."""
+"""Test writing experiment specifications and saving run plans."""
 
 import hashlib
 import importlib.util

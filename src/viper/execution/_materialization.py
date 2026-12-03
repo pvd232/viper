@@ -1,4 +1,4 @@
-"""Materialize verified stage inputs inside one run workspace."""
+"""Restore verified input files where the stage can read them."""
 
 from __future__ import annotations
 

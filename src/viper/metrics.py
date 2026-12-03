@@ -403,7 +403,7 @@ class MeasurementSink:
         stage_id: StageId,
         metric_id: MetricId,
     ) -> None:
-        """Bind the sink to one canonical stage and metric identity."""
+        """Set the measurement file and its run, attempt, stage and metric IDs."""
         self.path = path
         self.run_id = run_id
         self.attempt_id = attempt_id

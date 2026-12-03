@@ -1,4 +1,4 @@
-"""Publish synchronized run heads and immutable attempt evidence."""
+"""Save run status and attempt records and publish them to configured storage."""
 
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ def publish_invocation_receipt(
     path: str,
     receipt: StageInvocationReceipt,
 ) -> ResolvedStageInvocationRef:
-    """Publish one stage invocation receipt at its canonical attempt path."""
+    """Save the stage invocation record in the corresponding run attempt directory."""
     raw = serialize_document(receipt)
     reference = ArtifactStore(root).write(
         {path: raw}, destination=destination if current_session() is None else None

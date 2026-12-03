@@ -1,4 +1,4 @@
-"""Tests for frozen HTTP requests, implementations, and retrieval evidence."""
+"""Test saved HTTP requests, download implementations, and download records."""
 
 import hashlib
 import threading

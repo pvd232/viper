@@ -50,7 +50,7 @@ class _PlannedFile(BaseModel):
 
 
 class _IndexedFile(BaseModel):
-    """Join immutable stored bytes to their declared artifact path."""
+    """Pair a stored file reference with the output path where it belongs."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
 
@@ -80,7 +80,7 @@ def _stage_artifacts(
     run: RunResult,
     fetcher: StorageFetcher,
 ) -> dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]]:
-    """Load each resolved stage and index its immutable artifact files."""
+    """List the saved output files of each completed stage by artifact name."""
     indexed: dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]] = {}
     plan = RunPlan.model_validate(
         parse_yaml_bytes(read_verified_bytes(fetcher, run.spec))

@@ -1,4 +1,4 @@
-"""Define verified evidence and the policy used to accept source execution."""
+"""Describe checked experiment records and which repositories may supply code."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ class VerifiedSnapshotFile:
 
 @dataclass(frozen=True)
 class VerifiedArtifact:
-    """One resolved artifact and all of its verified files."""
+    """A saved output and the files that have been checked against its record."""
 
     artifact: ResolvedArtifact
     files: tuple[VerifiedSnapshotFile, ...]
@@ -154,7 +154,7 @@ StorageFetcher = Callable[[StorageModel], bytes]
 
 
 def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:
-    """Normalize a stage application for the bound computation identity."""
+    """Keep the stage settings that contribute to its computation fingerprint."""
     payload = stage.model_dump(mode="json")
     if not isinstance(payload.get("inputs"), dict):
         raise ValueError("stage inputs are invalid")
@@ -211,7 +211,7 @@ def build_stage_reuse_key(
     metrics: Mapping[MetricId, MetricSpec],
     lockfile: FileIdentity | None,
 ) -> StageReuseKey:
-    """Build the version-five identity of one bound stage."""
+    """Build a reuse key from stage settings, inputs, seed, environment and metrics."""
     names = tuple(item.input_name for item in inputs)
     if len(set(names)) != len(names) or set(names) != set(stage.inputs):
         raise ValueError("bound computation requires every declared input once")

@@ -1,4 +1,4 @@
-"""Define canonical input and output names for built-in stage roles."""
+"""Define the standard input and output names used by built-in stages."""
 
 from typing import Final
 

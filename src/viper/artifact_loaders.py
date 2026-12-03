@@ -19,7 +19,7 @@ from .worker import ExecutionPolicy, WorkerRequest, execute_worker, worker_pytho
 
 
 class ArtifactLoaderError(RuntimeError):
-    """Report failed loader identity, invocation, or semantic validation."""
+    """Raised when an artifact loader cannot be verified, run, or validate its file."""
 
 
 class ArtifactLoaderWorkerContext(BaseModel):

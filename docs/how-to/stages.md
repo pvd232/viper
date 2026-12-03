@@ -411,7 +411,7 @@ unavailable or busy catalog produces a warning and leaves the saved run
 successful; index that result later with `catalog_refresh`. Automatic registration
 adds local indexing work. Its runtime cost and workload speedups remain
 dependent on the stage's computation and artifact sizes; reused runs still
-verify the source and materialize its outputs.
+verify the source and restore its output files.
 
 VIPER looks for a candidate with matching stage, config, inputs, runtime,
 randomness, and metric identities. A matching candidate is verified and its

@@ -1,1 +1,1 @@
-"""Private implementation units for provenance evidence."""
+"""Internal helpers that verify saved experiment records and files."""

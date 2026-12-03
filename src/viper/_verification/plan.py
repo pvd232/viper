@@ -1,4 +1,4 @@
-"""Verify a frozen run plan and every selected source-bound specification."""
+"""Check a saved run plan and its stage specifications against their source files."""
 
 from __future__ import annotations
 

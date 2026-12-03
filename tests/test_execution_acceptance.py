@@ -1,4 +1,4 @@
-"""Acceptance tests for runner-owned attempt evidence publication."""
+"""Test whether the runner saves and publishes execution attempt records."""
 
 from __future__ import annotations
 

@@ -174,7 +174,7 @@ def _resolve_artifact(
     *,
     output_path: Path,
 ) -> ResolvedArtifact:
-    """Convert one materialized artifact into exact file records."""
+    """Record the saved file or bundle members, including their hashes."""
     if declaration.kind == "file":
         return ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -366,7 +366,7 @@ def execute_stage_process(
         outcome: Literal["failed", "cancelled", "preempted"],
         completed_at: datetime,
     ) -> StageInvocationReceipt:
-        """Record coordinator evidence when the child receipt is unavailable."""
+        """Record an interrupted stage when its worker cannot report the outcome."""
         return StageInvocationReceipt(
             implementation=stage_spec.implementation,
             context=binding,

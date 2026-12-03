@@ -44,7 +44,7 @@ have the timeout declared by their retrieval policy.
 
 Use `trusted_source_repositories` with preflight, run, retry, batch or benchmark
 when a verified producer comes from another approved source repository.
-VIPER carries that explicit approval through enrollment, preflight and verification.
+VIPER uses that approval when registering the run, checking its plan and verifying its results.
 
 ## Execute one stage independently
 

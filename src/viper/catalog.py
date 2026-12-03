@@ -582,7 +582,7 @@ def _write_run_source(
     *,
     preserve_reuse_sources: bool = False,
 ) -> bool:
-    """Write the run projection and candidates using the refresh checks."""
+    """Index a verified run, its files, measurements, and reusable stages."""
     key = _record_source(
         connection,
         source.reference,
@@ -906,7 +906,7 @@ class Catalog:
     def register_run(self, source: CatalogRunSource) -> None:
         """Atomically index one verified run while retaining all other records.
 
-        Repeating registration replaces only this immutable run's projection.
+        Registering the run again replaces only its own catalog entries.
         A conflicting transaction raises ``sqlite3.OperationalError`` after 5 s.
         Invalid references and unsupported schemas raise ``ValueError``.
         """
@@ -1167,7 +1167,7 @@ class Catalog:
 
 
 class KnowledgeCatalog:
-    """Query the immutable knowledge projection with exact filters first."""
+    """Search saved knowledge records by their fields or vector similarity."""
 
     def __init__(self, path: Path):
         """Bind queries to one catalog database."""

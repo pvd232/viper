@@ -124,7 +124,7 @@ class ResolvedProducerInputRef(ProtocolModel):
 
 
 class VerifiedDownloadSource(ProtocolModel):
-    """Identify one immutable Download receipt at a provenance graph root."""
+    """Identify the saved download stage and HTTP request that supplied an input."""
 
     run_id: RunId = Field(description="Run that executed the root download stage.")
     attempt_id: int = Field(
@@ -147,7 +147,7 @@ class VerifiedDownloadSource(ProtocolModel):
 
     @model_validator(mode="after")
     def validate_stage_receipt(self) -> VerifiedDownloadSource:
-        """Bind the semantic stage ID to the exact retained stage receipt."""
+        """Check that the saved download result names the same stage."""
         if self.stage_receipt.stage_id != self.stage_id:
             raise ValueError("download root stage receipt and stage ID differ")
         return self

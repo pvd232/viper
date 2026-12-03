@@ -1,4 +1,4 @@
-"""Acceptance tests for portable terminal-run evidence bundles."""
+"""Test exporting completed runs and verifying their files offline."""
 
 from __future__ import annotations
 

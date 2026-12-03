@@ -371,7 +371,7 @@ def enroll_run(
     trusted_source_repositories: frozenset[str] = frozenset(),
     benchmark_result: ResolvedBenchmarkResultRef | None = None,
 ) -> tuple[StageResultSnapshotRef, ...]:
-    """Verify a saved producer and enroll its unchanged dependency graph."""
+    """Verify a saved run and register its required files for cloud publication."""
     session = current_session()
     if session is None:
         raise ValueError("run enrollment requires a workflow")

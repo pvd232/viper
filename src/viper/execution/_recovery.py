@@ -1,4 +1,4 @@
-"""Close abandoned attempt workspaces with durable failure evidence."""
+"""Record a failure and close the workspace of an abandoned run attempt."""
 
 from __future__ import annotations
 

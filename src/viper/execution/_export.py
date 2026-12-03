@@ -1,4 +1,4 @@
-"""Export complete verified-run evidence into a portable directory bundle."""
+"""Export a verified run and its supporting files into a directory."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ def _source_key(source: Mapping[str, Any]) -> str:
 
 
 def _host_source(spec: ConfigTypeRef | ExternalExecutableSpec) -> dict[str, Any]:
-    """Use one portable identity for retained config source or an executable."""
+    """Describe config source or an executable using its hash and identifying fields."""
     if isinstance(spec, ConfigTypeRef):
         return {
             "kind": "viper_source",
@@ -92,7 +92,7 @@ class _RecordingFetcher:
     def read_executable_source(
         self, location: GitFileRef, policy: VerificationPolicy
     ) -> bytes:
-        """Retain source only after the delegate checks its execution authority."""
+        """Save source code only after the reader verifies that it can be trusted."""
         return self._retain_local(
             location.model_dump(mode="json"),
             self.delegate.read_executable_source(location, policy),
@@ -282,7 +282,7 @@ def _entry(
     source: dict[str, Any],
     raw: bytes,
 ) -> RunBundleEntry:
-    """Describe one retained payload with its exact byte identity."""
+    """Record a bundled file's path, origin, size, and SHA-256 hash."""
     return RunBundleEntry(
         path=path,
         bytes=len(raw),
@@ -325,7 +325,7 @@ def export_run(
     *,
     trusted_source_repositories: frozenset[str],
 ) -> RunExportResult:
-    """Verify and export one complete terminal run evidence graph."""
+    """Verify a finished run and export the files needed to check it offline."""
     root = root.resolve()
     terminal_path = resolved_run_path.resolve()
     destination = output.resolve()

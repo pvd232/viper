@@ -916,7 +916,7 @@ class StorageRegistry:
     def _register_file_proof(
         self, reference: ResolvedFileRef, key: str, relative: RelPath, raw: bytes
     ) -> None:
-        """Persist checked proof bytes before indexing their exact identity."""
+        """Save a verified file's proof, then register its hash and size."""
         path = resolve_path(self.repository_root, relative, operation="write")
         write_synchronized(path, raw)
         with self._transaction(write=True) as cnx:

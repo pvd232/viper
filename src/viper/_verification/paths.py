@@ -1,4 +1,4 @@
-"""Construct canonical workspace record paths."""
+"""Build the paths where VIPER stores experiment records."""
 
 from .._schema import BenchmarkId, RelPath
 from ..ids import ExperimentId, StageId, VariantId
@@ -35,7 +35,7 @@ def stage_invocation_path(
     attempt_id: int,
     stage_id: StageId,
 ) -> RelPath:
-    """Return the canonical receipt path for one attempted stage invocation."""
+    """Return the path to the record of a stage invocation."""
     return f"{run_root(run)}/attempts/{attempt_id}/invocations/{stage_id}.yaml"
 
 

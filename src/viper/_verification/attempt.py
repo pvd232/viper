@@ -1,4 +1,4 @@
-"""Verify stage execution and durable evidence for one run attempt."""
+"""Check what ran during an experiment attempt and the files it produced."""
 
 from __future__ import annotations
 
@@ -89,7 +89,7 @@ def _verify_effective_env(
     resolved: ResolvedEnv,
     context: ExecutionContext,
 ) -> None:
-    """Join every frozen env field to its resolved and observed evidence."""
+    """Check that the actual execution environment matches the requested settings."""
     realized = resolved.model_dump()
     realized["lockfile"] = resolved.lockfile.stored_at.model_dump()
     for field, value in requested.model_dump().items():
@@ -354,7 +354,7 @@ def verify_producer_binding(
 def verify_stage_application(
     result: StageResult, stage: StageApplication, application: ResolvedFileRef
 ) -> None:
-    """Bind a result to the selected application and verify its declared contract."""
+    """Check that a stage result matches its specification and declared outputs."""
     if result.application != application:
         raise VerificationError("resolved stage application differs from its plan")
     if result.kind != stage.kind:
@@ -439,10 +439,10 @@ def verify_attempt_stages(
     verify_payloads: bool = True,
     records: storage.RecordResolver | None = None,
 ) -> dict[StageId, StageResult]:
-    """Verify an ordered stage prefix and optionally its artifact payloads.
+    """Check completed stages in plan order and optionally verify their output files.
 
-    Stored-input consumers verify the immutable execution structure first,
-    then materialize only their selected artifact through the bounded path.
+    A caller using one saved output can verify the execution records first,
+    then retrieve only the selected output file or bundle.
     """
     expected_stage_ids = tuple(stage.stage_id for stage in run.stages)
     resolved_stage_ids = tuple(stage.stage_id for stage in attempt.resolved_stages)

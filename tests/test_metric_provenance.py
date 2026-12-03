@@ -1,4 +1,4 @@
-"""Acceptance checks for immutable metric execution and verification evidence."""
+"""Test recording and verifying metric calculations."""
 
 from __future__ import annotations
 

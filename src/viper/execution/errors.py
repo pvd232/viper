@@ -43,7 +43,7 @@ class RunAdmissionError(RunError):
         ],
         run_id: RunId,
     ) -> None:
-        """Retain a typed reason for the public admission projection."""
+        """Save the run ID and the reason VIPER refused to start it."""
         super().__init__(message)
         self.reason = reason
         self.run_id = run_id

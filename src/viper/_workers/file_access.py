@@ -16,7 +16,7 @@ from ..stages import StageFileAccessReceipt
 
 
 class StageFileAccessError(RuntimeError):
-    """Reject a governed audit event outside the stage's declared boundary."""
+    """Raised when a stage tries to access a file outside its allowed paths."""
 
 
 _LOCK = threading.RLock()
@@ -259,7 +259,7 @@ class StageFileAccessObserver:
         return str(path)
 
     def _check_read(self, path: Path) -> bool:
-        """Accept a declared read path and identify retained workspace evidence."""
+        """Check a read path and return whether to record it as a workspace read."""
         allowed = (*self._inputs.values(), *self._outputs)
         if any(_contains(root, path) for root in allowed):
             return True
@@ -272,7 +272,7 @@ class StageFileAccessObserver:
         )
 
     def _check_write(self, path: Path) -> bool:
-        """Accept a write path and identify retained workspace evidence."""
+        """Check a write path and return whether to record it as a workspace write."""
         if self._is_runtime_path(path) or self._is_null_device(path):
             return False
         if any(

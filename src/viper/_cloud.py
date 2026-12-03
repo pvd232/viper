@@ -1,4 +1,4 @@
-"""Define provider-neutral cloud publication contracts and shared behavior."""
+"""Define the cloud storage interface and shared upload and download logic."""
 
 from __future__ import annotations
 

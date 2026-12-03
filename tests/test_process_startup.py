@@ -1,4 +1,4 @@
-"""Tests for process-start controls and initialized generator evidence."""
+"""Test process startup settings and the recorded random generator state."""
 
 import ast
 import hashlib

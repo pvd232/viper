@@ -1,4 +1,4 @@
-"""Define and publish evidence-backed experiment knowledge records."""
+"""Define and save experiment findings, measurements and related knowledge records."""
 
 from __future__ import annotations
 
@@ -161,7 +161,7 @@ class JournalAssertion(ProtocolModel):
 
     @model_validator(mode="after")
     def validate_review(self) -> Self:
-        """Keep review identity and exclusion evidence consistent with status."""
+        """Require reviewer details for reviews and measured evidence for exclusions."""
         reviewed = self.reviewed_by is not None and self.reviewed_at is not None
         if (self.reviewed_by is None) != (self.reviewed_at is None):
             raise ValueError("journal review fields must appear together")

@@ -1,4 +1,4 @@
-"""Check Git file identity without the original repository or payload copies."""
+"""Test Git file verification without the original repository or file copies."""
 
 from __future__ import annotations
 

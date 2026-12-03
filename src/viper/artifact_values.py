@@ -1,4 +1,4 @@
-"""Define artifact declarations, identities, pointers, and resolved values."""
+"""Describe expected outputs, saved output files, and references to those files."""
 
 from __future__ import annotations
 

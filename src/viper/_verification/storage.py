@@ -65,10 +65,10 @@ _Record = TypeVar("_Record")
 
 
 class RecordResolver:
-    """Decode immutable evidence once within one fixed fetcher scope.
+    """Read and cache saved records during a verification session.
 
-    Resolved references verify their declared byte identity before decoding.
-    Callers check record relationships and scientific acceptance policy.
+    References containing a file hash and size are checked before decoding.
+    Callers check how the records relate and whether the results meet policy.
     """
 
     def __init__(self, fetcher: StorageFetcher | None) -> None:
@@ -131,7 +131,7 @@ class _FileReader(Protocol):
 
 @runtime_checkable
 class _ExecutableSourceReader(Protocol):
-    """Check source authority separately from immutable file membership."""
+    """Read executable code from a trusted repository, not just a matching file."""
 
     def read_executable_source(
         self, location: GitFileRef, policy: VerificationPolicy
@@ -142,7 +142,7 @@ class _ExecutableSourceReader(Protocol):
 
 @runtime_checkable
 class _FilePathReader(Protocol):
-    """Materialize a resolved file through a path-backed verified cache."""
+    """Find or restore a verified file in the local cache."""
 
     def path(self, reference: ResolvedFileRef) -> Path:
         """Return a local file matching the complete resolved reference."""
@@ -345,7 +345,7 @@ def read_attempt_reference(
     fetcher: StorageFetcher | None = None,
     records: RecordResolver | None = None,
 ) -> RunAttempt:
-    """Retrieve one canonical attempt document and verify its path identity."""
+    """Read an attempt record and check its path against the run and attempt IDs."""
     attempt = (records or RecordResolver(fetcher)).resolve(
         reference,
         RunAttempt.model_validate,
@@ -542,7 +542,7 @@ def load_verified_artifact(
     materialization_path: RelPath | None = None,
     fetcher: StorageFetcher | None = None,
 ) -> ArtifactValidationResult:
-    """Materialize verified files and establish the artifact guarantee level."""
+    """Restore verified files temporarily and run the trusted artifact loader."""
     if not policy.permits_source(run.source.repository):
         raise VerificationError(
             "artifact-loader execution requires an explicitly trusted source repository"

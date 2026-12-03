@@ -1,4 +1,4 @@
-"""Tests for the installed VIPER command surface."""
+"""Test VIPER's command-line interface."""
 
 import json
 import sys

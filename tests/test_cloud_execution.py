@@ -1,4 +1,4 @@
-"""Tests for immutable Python and GCE execution-environment evidence."""
+"""Test recorded Python and Google Compute Engine execution settings."""
 
 from __future__ import annotations
 

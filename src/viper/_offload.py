@@ -159,7 +159,7 @@ def publication_member_path(
 
 
 def _check_operation(path: Path, operation: Operation) -> None:
-    """Require exact operation coordinates and unique enrolled job keys."""
+    """Check the publication record's location, run references, and unique job IDs."""
     if (
         operation.root != _operation_root(path)
         or operation.id != path.parent.name

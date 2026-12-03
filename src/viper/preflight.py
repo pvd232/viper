@@ -88,7 +88,7 @@ class PreflightCheck(BaseModel):
 
 
 class PreflightReport(BaseModel):
-    """Collect structural admission and independent host checks for a run plan."""
+    """Report whether a run plan is valid and its host is ready to execute it."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

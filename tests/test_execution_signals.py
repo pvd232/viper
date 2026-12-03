@@ -1,4 +1,4 @@
-"""Acceptance tests for signal-driven cancellation and preemption evidence."""
+"""Test how the runner records cancellation and preemption after signals."""
 
 from __future__ import annotations
 

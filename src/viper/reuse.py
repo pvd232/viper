@@ -1,4 +1,4 @@
-"""Define verified stage-reuse identities and evidence."""
+"""Describe when a previous stage result can be reused and how to verify it."""
 
 from __future__ import annotations
 
@@ -209,7 +209,7 @@ def artifact_input_identity(
     data_role: DataRole,
     artifact: ResolvedArtifact,
 ) -> ReuseInputIdentity:
-    """Build a reuse identity directly from an artifact receipt."""
+    """Build the input's reuse key from the saved output's file records."""
     return member_input_identity(input_name, data_role, artifact_members(artifact))
 
 

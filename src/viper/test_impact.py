@@ -26,7 +26,7 @@ def select_tests(
     observers: Mapping[DeclarationId, Collection[TestRef]],
     test_refs_by_declaration: Mapping[DeclarationId, TestRef],
 ) -> TestSelection:
-    """Select every known test that observes the supplied declarations.
+    """Find the tests known to exercise the specified code declarations.
 
     ``dependents`` maps each declaration to declarations that use it.
     ``observers`` supplies explicit relationships beyond source analysis.

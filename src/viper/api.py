@@ -841,7 +841,7 @@ class SearchBenchmarksSuccess(SuccessModel):
 
 
 class KnowledgeRefreshRequest(APIModel):
-    """Select manifest heads for one complete knowledge projection."""
+    """Specify which saved manifests to use when rebuilding the knowledge catalog."""
 
     root: Path
     heads: tuple[ResolvedFileRef, ...] = ()
@@ -1140,7 +1140,7 @@ def execute_stage(request: ExecuteStageRequest) -> ExecuteStageSuccess:
 def _admission_failure(
     operation: OperationName, error: RunAdmissionError, path: Path
 ) -> ViperError:
-    """Report an admission refusal using its established identity and reason."""
+    """Report why a run could not start, with its ID and the suggested next step."""
     details = {
         "run_id": error.run_id,
         ("stage_spec" if operation == "execute_stage" else "run_spec"): path.as_posix(),
@@ -1165,7 +1165,7 @@ def _run_failure(
     message: str,
     run_spec: Path | None = None,
 ) -> ViperError:
-    """Return the executor's durable failure and recovery identity."""
+    """Report a failed run and include the saved records needed to recover it."""
     result = error.result
     details: dict[str, Any] = {}
     attempt = None
@@ -1209,7 +1209,7 @@ def _run_failure(
 def _execution_errors(
     operation: Literal["run", "retry", "execute_benchmark", "execute_stage"], path: Path
 ) -> Iterator[None]:
-    """Translate execution failures and preserve durable recovery identity."""
+    """Convert run exceptions to API errors without losing recovery information."""
     benchmark = operation == "execute_benchmark"
     label = (
         "benchmark confirmation"

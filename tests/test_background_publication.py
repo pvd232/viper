@@ -1,4 +1,4 @@
-"""Check durable asynchronous publication using the real verification journal."""
+"""Test background publication using saved verification records."""
 
 from __future__ import annotations
 

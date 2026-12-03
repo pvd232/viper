@@ -1,4 +1,4 @@
-"""Drain durable original-file uploads in the publication worker."""
+"""Process queued file uploads in the background publication worker."""
 
 from __future__ import annotations
 
