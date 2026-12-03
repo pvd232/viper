@@ -346,11 +346,16 @@ def read_attempt_reference(
     records: RecordResolver | None = None,
 ) -> RunAttempt:
     """Read an attempt record and check its path against the run and attempt IDs."""
-    attempt = (records or RecordResolver(fetcher)).resolve(
-        reference,
-        RunAttempt.model_validate,
-        "attempt.identity: attempt document is invalid",
-    )
+    try:
+        attempt = (records or RecordResolver(fetcher)).resolve(
+            reference,
+            RunAttempt.model_validate,
+            "attempt.identity: attempt document is invalid",
+        )
+    except VerificationError as exc:
+        raise VerificationError(
+            f"attempt.identity: attempt document is invalid: {exc}"
+        ) from exc
     expected = f"{run_root(run)}/attempts/{attempt.attempt_id}/resolved.yaml"
     if reference.stored_at.path != expected:
         raise VerificationError(
