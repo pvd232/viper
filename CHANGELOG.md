@@ -4,6 +4,8 @@
 
 ## 0.6.0 — release candidate
 
+- Normalize conventional hosted SSH remotes to HTTPS source identities.
+- Infer Git source and local CPU environment during plan authoring.
 - Isolate optional runtime and cloud integrations from the base installation.
 - Rename the validation data role to `tune` while preserving its restrictions.
 - Infer frozen HTTP retrieval policies from single-origin requests.
