@@ -350,11 +350,11 @@ class TrainApplication(ComputationApplication):
             raise ValueError("checkpoint inputs must use the same input kind")
         if model_input.kind == "stored" and state_input.kind == "stored":
             if any(
-                value.data_role not in {DataRole.TRAIN, DataRole.VALIDATION}
+                value.data_role not in {DataRole.TRAIN, DataRole.TUNE}
                 for value in (model_input, state_input)
             ):
                 raise ValueError(
-                    "stored checkpoint inputs require training or validation data"
+                    "stored checkpoint inputs require training or tuning data"
                 )
         if model_input.kind == "future" and state_input.kind == "future":
             if model_input.producer_stage_id != state_input.producer_stage_id:
@@ -409,13 +409,13 @@ class EvalApplication(ComputationApplication):
             if model_input.name != keys.Train.MODEL:
                 raise ValueError("same-run eval must consume model")
         elif model_input.kind == "stored":
-            if model_input.data_role not in {DataRole.TRAIN, DataRole.VALIDATION}:
+            if model_input.data_role not in {DataRole.TRAIN, DataRole.TUNE}:
                 raise ValueError(
-                    "stored eval model data_role must be training or validation"
+                    "stored eval model data_role must be training or tuning"
                 )
-        elif model_input.data_role not in {DataRole.TRAIN, DataRole.VALIDATION}:
+        elif model_input.data_role not in {DataRole.TRAIN, DataRole.TUNE}:
             raise ValueError(
-                "external evaluation model data_role must be training or validation"
+                "external evaluation model data_role must be training or tuning"
             )
         predictions = (
             self.outputs[keys.Eval.PREDICTIONS]

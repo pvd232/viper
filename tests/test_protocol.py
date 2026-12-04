@@ -1507,7 +1507,7 @@ def test_bound_computation_identity_rejects_changed_argument(field: str) -> None
         )
     elif field == "role":
         args["inputs"] = (
-            args["inputs"][0].model_copy(update={"data_role": DataRole.VALIDATION}),
+            args["inputs"][0].model_copy(update={"data_role": DataRole.TUNE}),
         )
     elif field == "config":
         stage["config"]["epochs"] += 1

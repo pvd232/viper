@@ -16,7 +16,7 @@ Give `input()` a name, repository-relative path, and a member of
 | Python value | Serialized value | Scientific use |
 | --- | --- | --- |
 | `DataRole.TRAIN` | `train` | Model fitting. |
-| `DataRole.VALIDATION` | `validation` | Validation during model selection or training. |
+| `DataRole.TUNE` | `tune` | Hyperparameter tuning or model selection during training. |
 | `DataRole.TEST` | `test` | Held-out evaluation. |
 | `DataRole.BENCHMARK` | `benchmark` | Independent benchmark evidence. |
 
@@ -180,9 +180,9 @@ are satisfied by the installed VIPER environment.
 
 `TrainOutputs` specifies required output names. Set each output’s `data_role`
 explicitly to preserve the restrictions inherited from input data. If a
-training stage consumes validation data, its outputs must retain at least the
-`validation` role. Declaring them as `train` would discard that restriction
-and is rejected. Training stages accept only `train` and `validation` inputs.
+training stage consumes tuning data, its outputs must retain at least the
+`tune` role. Declaring them as `train` would discard that restriction
+and is rejected. Training stages accept only `train` and `tune` inputs.
 
 ## Use an artifact from a completed run
 
@@ -219,7 +219,7 @@ machine, use verified cloud publication and import verified snapshot copies to
 register the original inventory and its backing copies.
 
 The selected data role must agree with the stored artifact. Training accepts
-`train` and `validation` inputs. Evaluation test data uses `test` or
+`train` and `tune` inputs. Evaluation test data uses `test` or
 `benchmark`. Output roles retain the restrictions imposed by their inputs;
 VIPER rejects relabeling benchmark data as training data.
 

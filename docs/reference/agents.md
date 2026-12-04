@@ -167,7 +167,7 @@ To discover model artifacts from the CPU quickstart, call `search_artifacts`:
 
 The response contains `page.items` with `run`, `run_id`, `stage_id`,
 `artifact_name`, `data_role`, and file identities. The current role values
-are `train`, `validation`, `test`, and `benchmark`. The Python catalog
+are `train`, `tune`, `test`, and `benchmark`. The Python catalog
 returns the corresponding `CatalogArtifact` object. The
 [managed retrieval guide](../how-to/cloud-storage.md#discover-a-model-in-the-catalog)
 shows Python inference directly from a selected row. For an explicit export

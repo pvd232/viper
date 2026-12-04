@@ -1690,8 +1690,8 @@ class RunPlanRelationshipTests(unittest.TestCase):
             run, experiment, variant, None, {"diagnose": diagnostic}
         )
 
-    def test_training_accepts_validation_inputs_and_preserves_the_role(self) -> None:
-        """Allow validation-guided training when every output stays validation."""
+    def test_training_accepts_tune_inputs_and_preserves_the_role(self) -> None:
+        """Allow tuning-guided training when every output stays tune."""
         train = train_spec()
         training_dataset = train.inputs["training_dataset"]
         if not isinstance(training_dataset, StoredInputRef):
@@ -1706,14 +1706,12 @@ class RunPlanRelationshipTests(unittest.TestCase):
                             "inputs/datasets/replogle_validation/current.pointer.yaml"
                         ),
                         path=("inputs/datasets/replogle_validation/dataset.h5ad"),
-                        data_role=DataRole.VALIDATION,
+                        data_role=DataRole.TUNE,
                     ),
                 },
                 "outputs": type(train.outputs).model_validate(
                     {
-                        name: output.model_copy(
-                            update={"data_role": DataRole.VALIDATION}
-                        )
+                        name: output.model_copy(update={"data_role": DataRole.TUNE})
                         for name, output in train.outputs.items()
                     }
                 ),
@@ -1733,7 +1731,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
         )
 
         # The output container identifies checkpoint roles, not data provenance.
-        # Keeping model/resume_state names must not permit a validation downgrade.
+        # Keeping model/resume_state names must not permit a tune downgrade.
         for name in ("model", "resume_state"):
             with self.subTest(output=name):
                 outputs = type(train.outputs).model_validate(
