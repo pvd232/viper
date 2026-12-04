@@ -6,6 +6,7 @@ import hashlib
 import sys
 from pathlib import Path
 from typing import cast
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -17,6 +18,7 @@ from viper._cloud import (
     RevisionManifest,
     SnapshotInventory,
     SnapshotSources,
+    ViperCloudProvider,
     canonical_json_bytes,
 )
 from viper._local_scope import scoped_local_resolution
@@ -53,7 +55,7 @@ class MemoryCloud:
     def __init__(self, files: dict[str, bytes]) -> None:
         """Bind one complete published inventory and count payload transfers."""
         self.files = files
-        self.provider = object()
+        self.provider = Mock(spec=ViperCloudProvider)
         self.members = tuple(
             snapshot_file(path, raw) for path, raw in sorted(files.items())
         )

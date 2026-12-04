@@ -4,16 +4,10 @@ from __future__ import annotations
 
 import os
 import shutil
-import sys
 from pathlib import Path
-
-from huggingface_hub import constants
-from requests.adapters import HTTPAdapter
 
 from .._source import RunFetcher
 from ..cloud import ViperCloud
-from ..gcs import GcsProvider
-from ..huggingface import HuggingFaceProvider, configure_hub_network
 from ..storage import TransferLimits
 from .errors import RunPromotionError
 
@@ -101,23 +95,9 @@ class TransferSpace:
         """Use one upload worker and stream files into the copy directory."""
         if cloud in self._configured:
             return
-        provider = cloud.provider
-        if isinstance(provider, HuggingFaceProvider):
-            provider.stream_files = True
-            provider.upload_threads = 1
-            provider.cache_dir = self.cache / "destination-hub"
-        elif isinstance(provider, GcsProvider):
-            provider.max_workers = 1
-            provider.sliced_fetch_min_bytes = sys.maxsize
-            provider.client._http.mount(
-                "https://",
-                HTTPAdapter(
-                    pool_connections=2,
-                    pool_maxsize=self.limits.connections,
-                    pool_block=True,
-                ),
-            )
-
+        cloud.provider.configure_transfer(
+            self.cache / "destination-hub", self.limits.connections
+        )
         self._configured.add(cloud)
 
     def prepare_reader(self, fetcher: RunFetcher) -> None:
@@ -143,9 +123,3 @@ class TransferSpace:
             path.unlink(missing_ok=True)
         for reference in completed:
             del fetcher._verified_paths[reference]
-
-    def configure_network(self) -> None:
-        """Use a small shared HTTP pool in the dedicated copy process."""
-        if not constants.HF_HUB_DISABLE_XET:
-            raise RunPromotionError("copy process requires HF_HUB_DISABLE_XET=1")
-        configure_hub_network(self.limits.connections)

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import viper.runtime as runtime
-from viper import _subprocess
+from viper import _framework, _subprocess
 from viper._verification.runtime import verify_process_startup
 from viper.evidence import VerificationError
 from viper.preflight import _git_bytes
@@ -227,6 +227,45 @@ def test_process_environment_rejects_multi_gpu_startup() -> None:
             _controls(),
             CUDAComputeSpec(model="NVIDIA L4", count=2),
             cuda_ordinal=0,
+        )
+
+
+def test_explicit_numpy_runtime_records_and_verifies_only_its_own_controls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify genuine CPU NumPy evidence without using the Torch implementation."""
+    settings = runtime.NumPyReproducibilitySpec(
+        framework="numpy",
+        numpy_randomness=NumPyRandomnessSpec(
+            generators={"sampling": "PCG64"}, capture_legacy_global=True
+        ),
+    )
+    monkeypatch.setattr(
+        _framework, "torch_runtime", lambda: pytest.fail("selected NumPy loaded Torch")
+    )
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
+    compute = CPUComputeSpec()
+    for key, value in process_environment(7, settings, compute).items():
+        monkeypatch.setenv(key, value)
+    initialized = apply_reproducibility(7, settings)
+    receipt = runtime.observe_process_startup(initialized, settings, "cpu")
+    verify_process_startup("build", 7, settings, compute, receipt)
+    assert {generator.family for generator in receipt.generators} == {
+        "python",
+        "numpy_generator",
+        "numpy_legacy",
+    }
+    assert isinstance(receipt.observed_controls, runtime.NumPyRuntimeControlsReceipt)
+    assert (
+        runtime.ProcessStartupReceipt.model_validate_json(receipt.model_dump_json())
+        == receipt
+    )
+    changed = receipt.model_copy(update={"generators": receipt.generators[:-1]})
+    with pytest.raises(VerificationError, match="generator"):
+        verify_process_startup("build", 7, settings, compute, changed)
+    with pytest.raises(ValueError, match="CPU execution only"):
+        process_environment(
+            7, settings, CUDAComputeSpec(model="NVIDIA L4", count=1), cuda_ordinal=0
         )
 
 

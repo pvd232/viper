@@ -10,7 +10,6 @@ from argparse import ArgumentParser
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
-from . import mcp
 from .api import (
     OPERATIONS,
     APIModel,
@@ -556,6 +555,20 @@ def main(argv: list[str] | None = None) -> int:
         return _render(failure, json_output=False)
 
     if parsed.command == "mcp":
+        try:
+            from . import mcp  # noqa: PLC0415
+        except ModuleNotFoundError as error:
+            if error.name not in {"mcp", "anyio"}:
+                raise
+            return _render(
+                ViperFailure(
+                    operation=None,
+                    origin="cli",
+                    code="invalid_request",
+                    message="MCP requires viper-provenance[mcp]",
+                ),
+                json_output=parsed.json_output,
+            )
         mcp.serve_stdio(parsed.root, parsed.access)
         return 0
 

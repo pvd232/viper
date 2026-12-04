@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, MutableMapping
+from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast
 
 import numpy as np
-import torch
 from pydantic import Field, model_validator
-from torch.optim import Optimizer
-from torchdata.stateful_dataloader import StatefulDataLoader
 
+from ._framework import torch_runtime
 from ._schema import ProtocolModel
 from .randomness import (
     JaxKey,
@@ -19,6 +18,10 @@ from .randomness import (
     capture_main_process_rng,
     restore_main_process_rng,
 )
+
+if TYPE_CHECKING:
+    from torch.optim import Optimizer
+    from torchdata.stateful_dataloader import StatefulDataLoader
 
 
 class DataLoaderConfiguration(ProtocolModel):
@@ -123,55 +126,15 @@ def save_resume_state(
     path: Path,
     resume_state: ResumeState,
 ) -> None:
-    """Serialize a resume-state artifact."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(resume_state.model_dump(mode="python"), path)
+    """Serialize a resume-state artifact with the framework checkpoint format."""
+    torch_runtime().save_checkpoint(path, resume_state.model_dump(mode="python"))
 
 
 def load_resume_state(path: Path | BinaryIO) -> ResumeState:
-    """Validate resume state from a path or scoped seekable binary stream."""
-    with resume_state_load_context():
-        loaded = torch.load(
-            path,
-            map_location="cpu",
-            weights_only=True,
-        )
-    return ResumeState.model_validate(loaded)
+    """Validate a checkpoint loaded by the framework's restricted deserializer."""
+    return ResumeState.model_validate(torch_runtime().load_checkpoint(path))
 
 
-def resume_state_load_context() -> torch.serialization.safe_globals:
-    """Permit NumPy numeric arrays in restricted resume-state deserialization.
-
-    DataLoader state may contain NumPy counters. Object, structured and custom
-    dtypes remain outside this context, as do arbitrary Python globals.
-    """
-    multiarray = getattr(getattr(np, "_core", None), "multiarray", None)
-    if multiarray is None:
-        multiarray = getattr(np, "core").multiarray
-    return torch.serialization.safe_globals(
-        [
-            multiarray._reconstruct,
-            multiarray.scalar,
-            np.ndarray,
-            np.dtype,
-            *(
-                type(np.dtype(dtype))
-                for dtype in (
-                    np.bool_,
-                    np.int8,
-                    np.int16,
-                    np.int32,
-                    np.int64,
-                    np.uint8,
-                    np.uint16,
-                    np.uint32,
-                    np.uint64,
-                    np.float16,
-                    np.float32,
-                    np.float64,
-                    np.complex64,
-                    np.complex128,
-                )
-            ),
-        ]
-    )
+def resume_state_load_context() -> AbstractContextManager[None]:
+    """Permit only the framework's approved resume-state deserialization globals."""
+    return torch_runtime().checkpoint_load_context()

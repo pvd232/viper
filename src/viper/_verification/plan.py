@@ -36,6 +36,7 @@ from ..references import (
 )
 from ..roles import DataRole
 from ..runs import RunPlan
+from ..runtime import NumPyReproducibilitySpec
 from ..serialization import load_stage_document
 from ..stages import (
     ComputationApplication,
@@ -421,6 +422,16 @@ def verify_run_plan_relationships(
     require_source_snapshot(run.env.lockfile, "shared lockfile")
 
     for stage_id, stage in stages.items():
+        if isinstance(run.reproducibility, NumPyReproducibilitySpec):
+            if (stage.env or run.env).compute.kind != "cpu":
+                raise VerificationError("NumPy runtime supports CPU execution only")
+            if (
+                isinstance(stage, TrainApplication)
+                or keys.Train.RESUME_STATE in stage.outputs
+            ):
+                raise VerificationError(
+                    "NumPy training requires a separate exact-resume contract"
+                )
         if stage.env is not None:
             require_source_snapshot(
                 stage.env.lockfile,

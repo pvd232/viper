@@ -657,6 +657,7 @@ def execute_attempt(
                     runner_environment, execution_context = resolve_runner_env(
                         fetcher,
                         effective_environment,
+                        run.reproducibility,
                     )
                     (
                         resolved_retrievals,

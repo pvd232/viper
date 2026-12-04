@@ -20,6 +20,7 @@ from ..runtime import (
     PythonEnvSpec,
     ResolvedGCEEnv,
     ResolvedLocalEnv,
+    RuntimeSpec,
     observe_execution,
     observe_python_env,
 )
@@ -61,12 +62,13 @@ def resolve_env(
 def resolve_runner_env(
     fetcher: RunFetcher,
     env: EnvSpec,
+    reproducibility: RuntimeSpec,
 ) -> tuple[ResolvedLocalEnv | ResolvedGCEEnv, ExecutionContext]:
     """Resolve the env observed by a runner-owned stage."""
     python_env = observe_python_env()
     if python_env != env.python_env:
         raise RunError("runner Python env differs from the stage request")
-    execution_context = observe_execution(env)
+    execution_context = observe_execution(env, reproducibility)
     resolved = resolve_env(
         fetcher,
         env,

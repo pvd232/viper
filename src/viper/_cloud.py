@@ -35,6 +35,15 @@ class ViperCloudError(RuntimeError):
     """Report invalid configuration or a failed cloud-storage operation."""
 
 
+class CloudRateLimitError(ViperCloudError):
+    """Report a rejected provider operation and its retry delay."""
+
+    def __init__(self, message: str, retry_after: float) -> None:
+        """Retain the provider's retry interval in seconds."""
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 @contextmanager
 def restore_path(root: Path, destination: Path) -> Iterator[tuple[Path, Path]]:
     """Stage an immutable file beside its confined destination until verified."""
@@ -319,6 +328,30 @@ class ViperCloudProvider(ABC):
                     raise ViperCloudError("cloud publication failed") from error
         raise AssertionError("unreachable cloud publication retry state")
 
+    def configure_fetch(
+        self, *, cache_dir: Path | None = None, stream: bool = False
+    ) -> None:
+        """Select scoped caching and streaming when the provider supports them."""
+
+    def configure_offload(self) -> None:
+        """Prepare asynchronous publication without blocking on a quota delay."""
+
+    @abstractmethod
+    def configure_transfer(self, cache_dir: Path, connections: int) -> None:
+        """Configure bounded transfer resources in a dedicated copy process."""
+
+    def publication_head(self) -> str | None:
+        """Capture the pre-publication head of a mutable commit history."""
+        return None
+
+    def recover_publication(
+        self, expected: RevisionManifest, previous_head: str | None
+    ) -> CloudStageResultSnapshotRef | None:
+        """Permit idempotent republishing for an immutable content-addressed store."""
+        if previous_head is not None:
+            raise ViperCloudError("publication journal differs")
+        return None
+
     @abstractmethod
     def write_discovery(
         self, destination: ViperCloudDestination, path: RelPath, raw: bytes
@@ -362,11 +395,14 @@ class ViperCloudProvider(ABC):
         """Materialize verified bytes atomically at a workspace path."""
 
     @abstractmethod
+    def read_manifest(self, snapshot: CloudStageResultSnapshotRef) -> RevisionManifest:
+        """Read the manifest of one sealed snapshot."""
+
     def list_files(
-        self,
-        snapshot: CloudStageResultSnapshotRef,
+        self, snapshot: CloudStageResultSnapshotRef
     ) -> tuple[SnapshotFileRef, ...]:
         """Return the exact members named by a sealed snapshot."""
+        return self.read_manifest(snapshot).files
 
     def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> None:
         """Verify one referenced file against its declared identity."""

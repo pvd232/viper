@@ -247,10 +247,10 @@ def workspace_package_name(path: Path, package: str | None = None) -> str:
 def workspace_files(package: str) -> dict[str, str]:
     """Return the complete starter-workspace file mapping."""
     viper_version = version("viper-provenance")
-    dependency = f"viper-provenance=={viper_version}"
+    dependency = f"viper-provenance[torch]=={viper_version}"
     if re.fullmatch(r"\d+\.\d+\.\d+b\d+", viper_version):
         dependency = (
-            "viper-provenance @ https://github.com/pvd232/viper/releases/download/"
+            "viper-provenance[torch] @ https://github.com/pvd232/viper/releases/download/"
             f"preview-{viper_version}/viper_provenance-{viper_version}-py3-none-any.whl"
         )
     files: dict[str, str] = {

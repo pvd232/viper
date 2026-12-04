@@ -262,6 +262,7 @@ def reproducibility() -> ReproducibilitySpec:
 def startup_receipt(run: RunPlan) -> ProcessStartupReceipt:
     """Build valid CPU startup evidence for one acceptance-stage execution."""
     settings = run.reproducibility
+    assert isinstance(settings, ReproducibilitySpec)
     generators = [
         GeneratorInitializationReceipt(
             family="python",

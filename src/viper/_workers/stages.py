@@ -273,7 +273,9 @@ def main(argv: list[str] | None = None) -> int:
         python_env = observe_python_env()
         if python_env != effective_environment.python_env:
             raise ValueError("startup.python: installed Python env differs")
-        execution_context = observe_execution(effective_environment)
+        execution_context = observe_execution(
+            effective_environment, run.reproducibility
+        )
 
         config = instantiate_config(
             config_type_path(root, stage.config_type),

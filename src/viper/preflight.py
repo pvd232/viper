@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 import viper._subprocess as subprocess
 
 from ._config.validation import config_type_path, instantiate_config
+from ._framework import runtime_backend
 from ._source import RunFetcher
 from ._verification.storage import RecordResolver
 from ._verified_cache import verify_resolved_file_bytes
@@ -104,7 +105,7 @@ class PreflightReport(BaseModel):
 @contextmanager
 def _check(
     checks: list[PreflightCheck], code: PreflightCheckCode, target: str
-) -> Iterator[None]:
+) -> Generator[None]:
     """Record a check's actionable failure while allowing independent checks to run."""
     try:
         yield
@@ -178,7 +179,7 @@ def preflight_plan(
             RecordResolver(fetcher),
         )
     if session is not None and plan is not None:
-        with _check(checks, "plan.records", str(run.run_id)):
+        with _check(checks, "plan.records", run.run_id):
             verified = session.verify_plan(plan)
 
     active_python_env = observe_python_env()
@@ -189,7 +190,9 @@ def preflight_plan(
                 raise ValueError("installed Python env differs from the frozen plan")
         if isinstance(environment, GCEEnvSpec):
             with _check(checks, "env.gce", stage_id):
-                host = observe_gce_execution(environment.compute).host
+                host = observe_gce_execution(
+                    environment.compute, run.reproducibility
+                ).host
                 if (
                     not isinstance(host, GCEHostContext)
                     or host.provisioning != environment.provisioning
@@ -200,8 +203,9 @@ def preflight_plan(
             if environment.compute.kind == "cuda" and environment.compute.count > 1:
                 raise ValueError("VIPER supports one CUDA device per stage")
         with _check(checks, "startup.compute", stage_id):
+            runtime_backend(run.reproducibility)
             if environment.compute.kind == "cuda" and environment.compute.count == 1:
-                select_cuda_device(environment.compute.model)
+                select_cuda_device(environment.compute.model, run.reproducibility)
 
         if verified is None or session is None or fetcher is None:
             continue
@@ -284,7 +288,7 @@ def preflight_plan(
                 resolve_http(root, stage.http)
 
     if verified is not None:
-        with _check(checks, "metric.implementation", str(run.run_id)):
+        with _check(checks, "metric.implementation", run.run_id):
             selected = {
                 metric_id
                 for stage in documents.values()

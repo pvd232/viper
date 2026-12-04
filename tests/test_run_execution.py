@@ -50,6 +50,7 @@ from viper._cloud import (
     PublicationSource,
     RevisionManifest,
     SnapshotInventory,
+    ViperCloudProvider,
     canonical_json_bytes,
     manifest_revision,
     resolve_publication_source,
@@ -529,7 +530,7 @@ def test_local_fetcher_dispatches_hugging_face_inputs(
     class _Remote:
         """Expose the cloud listing and verified streamed-download interfaces."""
 
-        provider = object()
+        provider = Mock(spec=ViperCloudProvider)
 
         def list_files(
             self, snapshot: HuggingFaceStageResultSnapshotRef
@@ -3115,7 +3116,7 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
     (local,) = ArtifactStore(root).resolved_files({"selected/run.yaml": raw})
     selected = RunResultRef(**local.model_dump(exclude={"kind"}))
     hf = Mock(spec=ViperCloud)
-    hf.provider = None
+    hf.provider = Mock(spec=ViperCloudProvider)
     hf.fetch.side_effect = lambda location: (
         attempt_raw if location == hf_location else b"missing"
     )
@@ -3626,7 +3627,9 @@ def test_copy_worker_resumes_and_restores_a_model(
         return case.hf if reference.kind == "huggingface" else case.cloud
 
     monkeypatch.setattr(ViperCloud, "for_reference", choose_cloud)
-    monkeypatch.setattr(TransferSpace, "configure_network", lambda self: None)
+    monkeypatch.setattr(
+        "viper.huggingface._configure_transfer_network", lambda connections: None
+    )
     client = httpx.Client(transport=httpx.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     original_raw = ArtifactStore(case.root).read(case.selected.stored_at)

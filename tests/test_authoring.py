@@ -1070,6 +1070,7 @@ def test_execution_policy_plan_defaults_to_reproducible() -> None:
     assert selected.execution_policy is not None
     assert selected.execution_policy.mode == "reproducible"
     assert selected.execution_policy.version == 1
+    assert isinstance(selected.reproducibility, ReproducibilitySpec)
     assert selected.reproducibility.determinism.deterministic_algorithms is True
     with pytest.raises(ValidationError):
         setattr(selected.reproducibility.parallelism, "torch_intraop_threads", 8)
@@ -1095,6 +1096,7 @@ def test_execution_policy_plan_relaxed_with_parallelism() -> None:
     )
     assert selected.execution_policy is not None
     assert selected.execution_policy.mode == "relaxed"
+    assert isinstance(selected.reproducibility, ReproducibilitySpec)
     assert selected.reproducibility.determinism.deterministic_algorithms is False
     assert selected.reproducibility.parallelism == resources
     assert selected.reproducibility.parallelism is not resources
@@ -1160,11 +1162,11 @@ def test_policy_persistence_replay(tmp_path: Path) -> None:
     saved = serialize_document(RunPlan.model_validate(payload))
     with (
         patch(
-            "viper.runtime.torch.get_num_threads",
+            "torch.get_num_threads",
             side_effect=AssertionError("saved runs must not consult thread defaults"),
         ),
         patch(
-            "viper.runtime.torch.get_num_interop_threads",
+            "torch.get_num_interop_threads",
             side_effect=AssertionError("saved runs must not consult thread defaults"),
         ),
     ):

@@ -4,6 +4,7 @@ import hashlib
 import shutil
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from pydantic import HttpUrl, ValidationError
@@ -15,10 +16,12 @@ from tests.test_verification_acceptance import (
 from viper import execution
 from viper._cloud import (
     GcsRepository,
+    RevisionManifest,
     SnapshotInventory,
     SnapshotSources,
     ViperCloudError,
     ViperCloudProvider,
+    manifest_revision,
 )
 from viper._schema import SHA256, RelPath
 from viper._source import RunFetcher, run_git
@@ -104,7 +107,7 @@ def _install_remote_bytes(
     class _Remote:
         """Implement the inventory and verified-path facade used by storage."""
 
-        provider = object()
+        provider = Mock(spec=ViperCloudProvider)
 
         def fetch(self, location: HuggingFaceFileRef) -> bytes:
             """Return the selected payload and record its transport request."""
@@ -579,6 +582,9 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         self.rejected_seals = rejected_seals
         self.seal_calls = 0
 
+    def configure_transfer(self, cache_dir: Path, connections: int) -> None:
+        """The simulated provider owns no network connection or cache."""
+
     def write_discovery(
         self, destination: ViperCloudDestination, path: RelPath, raw: bytes
     ) -> None:
@@ -684,12 +690,15 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         destination.write_bytes(raw)
         return destination
 
-    def list_files(
-        self, snapshot: CloudStageResultSnapshotRef
-    ) -> tuple[SnapshotFileRef, ...]:
-        """List the files exposed by a sealed revision."""
+    def read_manifest(self, snapshot: CloudStageResultSnapshotRef) -> RevisionManifest:
+        """Return the manifest of a sealed in-memory revision."""
         assert isinstance(snapshot, GcsStageResultSnapshotRef)
-        return self.sealed[(snapshot.owner, snapshot.workspace, snapshot.revision)]
+        return RevisionManifest(
+            owner=snapshot.owner,
+            workspace=snapshot.workspace,
+            revision=snapshot.revision,
+            files=self.sealed[(snapshot.owner, snapshot.workspace, snapshot.revision)],
+        )
 
     def publish_revision(
         self,
@@ -797,13 +806,18 @@ def test_cloud_fetcher_retrieves_the_selected_sealed_file(
     client = InMemoryViperCloudProvider(tmp_path)
     install_in_memory_cloud(monkeypatch, tmp_path, client)
     raw = b"evidence"
+    member = SnapshotFileRef(
+        path="runs/example/evidence.yaml",
+        sha256=hashlib.sha256(raw).hexdigest(),
+        bytes=len(raw),
+    )
     location = GcsFileRef(
         bucket=client.bucket,
         prefix=client.prefix,
         owner="machina",
         workspace="weekend_models",
-        revision="0" * 64,
-        path="runs/example/evidence.yaml",
+        revision=manifest_revision((member,)),
+        path=member.path,
     )
     client.upload(
         owner=location.owner,
@@ -811,20 +825,14 @@ def test_cloud_fetcher_retrieves_the_selected_sealed_file(
         revision=location.revision,
         path=location.path,
         source=raw,
-        sha256=hashlib.sha256(raw).hexdigest(),
-        bytes=len(raw),
+        sha256=member.sha256,
+        bytes=member.bytes,
     )
     client.seal(
         owner=location.owner,
         workspace=location.workspace,
         revision=location.revision,
-        files=(
-            SnapshotFileRef(
-                path=location.path,
-                sha256=hashlib.sha256(raw).hexdigest(),
-                bytes=len(raw),
-            ),
-        ),
+        files=(member,),
     )
     fetcher = RunFetcher(
         tmp_path,

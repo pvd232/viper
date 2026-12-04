@@ -431,14 +431,14 @@ def test_git_discovery_prefers_complete_backup_and_skips_stale_envelope(
     # An old immutable locator may still be present after earlier publication.
     register_copy(cloud, receiving, stale)
     assert len(list(provider.iter_discovery(receiving, prefix))) == 2
-    list_files = provider.list_files
+    read_manifest = provider.read_manifest
     transfer = provider.fetch_to_path
 
-    def failing_list(snapshot):
+    def failing_manifest(snapshot):
         """Simulate the original revision becoming unavailable."""
         if outage == "manifest" and snapshot == stale.published:
             raise ViperCloudError("stale envelope unavailable")
-        return list_files(snapshot)
+        return read_manifest(snapshot)
 
     def failing_transfer(location, identity, destination):
         """Simulate disappearance of the first replica's payload."""
@@ -446,7 +446,7 @@ def test_git_discovery_prefers_complete_backup_and_skips_stale_envelope(
             raise ViperCloudError("stale envelope unavailable")
         return transfer(location, identity, destination)
 
-    monkeypatch.setattr(provider, "list_files", failing_list)
+    monkeypatch.setattr(provider, "read_manifest", failing_manifest)
     monkeypatch.setattr(provider, "fetch_to_path", failing_transfer)
     fresh = tmp_path / "fresh"
     fresh.mkdir()

@@ -17,14 +17,12 @@ from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal, cast, overload
 
 import numpy as np
-import torch
 from pydantic import Field, model_validator
 
-import viper._subprocess as subprocess
-
+from ._framework import runtime_backend, torch_runtime
 from ._schema import (
     SHA256,
     NonEmptyStr,
@@ -221,6 +219,25 @@ class ReproducibilitySpec(ProtocolModel):
     jax_keys: dict[HumanId, JaxPRNGImplementation] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
+    framework: Literal["torch"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+class NumPyReproducibilitySpec(ProtocolModel):
+    """CPU execution with explicit Python and NumPy startup controls."""
+
+    framework: Literal["numpy"]
+    threads: int = Field(default=1, ge=1)
+    numpy_randomness: NumPyRandomnessSpec = Field(
+        default_factory=lambda: NumPyRandomnessSpec(capture_legacy_global=True)
+    )
+    jax_keys: dict[HumanId, JaxPRNGImplementation] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+
+
+RuntimeSpec = ReproducibilitySpec | NumPyReproducibilitySpec
 
 
 class ExecutionPolicyRef(ProtocolModel):
@@ -241,6 +258,7 @@ def _preset_settings(
     """Build default numerical settings ."""
     deterministic = mode == "reproducible"
     return ReproducibilitySpec(
+        framework="torch",
         determinism=TorchDeterminismSpec(
             deterministic_algorithms=deterministic,
             deterministic_warn_only=False,
@@ -262,13 +280,28 @@ def _preset_settings(
     )
 
 
+@overload
 def resolve_execution_policy(
-    selection: Literal["reproducible", "relaxed"] | ReproducibilitySpec = (
-        "reproducible"
-    ),
+    selection: Literal["reproducible", "relaxed"]
+    | ReproducibilitySpec = "reproducible",
     *,
     parallelism: ParallelismSpec | None = None,
-) -> tuple[ExecutionPolicyRef, ReproducibilitySpec]:
+) -> tuple[ExecutionPolicyRef, ReproducibilitySpec]: ...
+
+
+@overload
+def resolve_execution_policy(
+    selection: NumPyReproducibilitySpec,
+    *,
+    parallelism: ParallelismSpec | None = None,
+) -> tuple[ExecutionPolicyRef, NumPyReproducibilitySpec]: ...
+
+
+def resolve_execution_policy(
+    selection: Literal["reproducible", "relaxed"] | RuntimeSpec = "reproducible",
+    *,
+    parallelism: ParallelismSpec | None = None,
+) -> tuple[ExecutionPolicyRef, RuntimeSpec]:
     """Return policy identity and validated settings for later runtime application.
 
     Explicit settings select custom, even when their values equal a preset.
@@ -277,22 +310,34 @@ def resolve_execution_policy(
     defaults retain the authoring process's configured Torch thread counts;
     callers supply DataLoader worker settings for their workload.
     """
-    if isinstance(selection, ReproducibilitySpec):
+    if isinstance(selection, (ReproducibilitySpec, NumPyReproducibilitySpec)):
         if parallelism is not None:
-            raise ValueError("custom settings already include parallelism")
-        settings = ReproducibilitySpec.model_validate(selection.model_dump())
-        return ExecutionPolicyRef(mode="custom"), settings
+            raise ValueError(
+                "NumPy settings already specify CPU threads"
+                if isinstance(selection, NumPyReproducibilitySpec)
+                else "custom settings already include parallelism"
+            )
+        values = selection.model_dump()
+        if isinstance(selection, ReproducibilitySpec):
+            values["framework"] = "torch"
+        spec = (
+            ReproducibilitySpec
+            if isinstance(selection, ReproducibilitySpec)
+            else NumPyReproducibilitySpec
+        )
+        return ExecutionPolicyRef(mode="custom"), spec.model_validate(values)
     if selection not in {"reproducible", "relaxed"}:
         raise ValueError("execution policy must be reproducible, relaxed, or a spec")
 
     deterministic = selection == "reproducible"
     if parallelism is None:
+        intraop = interop = 1
+        if not deterministic:
+            intraop, interop = torch_runtime().thread_counts()
         parallelism = ParallelismSpec(
             process_count=1,
-            torch_intraop_threads=1 if deterministic else torch.get_num_threads(),
-            torch_interop_threads=(
-                1 if deterministic else torch.get_num_interop_threads()
-            ),
+            torch_intraop_threads=intraop,
+            torch_interop_threads=interop,
             dataloader=DataLoaderConfiguration(workers=0),
         )
     parallelism = ParallelismSpec.model_validate(parallelism.model_dump())
@@ -300,14 +345,16 @@ def resolve_execution_policy(
 
 
 def validate_execution_policy(
-    policy: ExecutionPolicyRef, settings: ReproducibilitySpec
+    policy: ExecutionPolicyRef, settings: RuntimeSpec
 ) -> None:
     """Reject a preset label whose saved numerical settings differ from that preset."""
     if policy.mode == "custom":
         return
+    if isinstance(settings, NumPyReproducibilitySpec):
+        raise ValueError("NumPy execution requires explicit custom settings")
     expected = _preset_settings(policy.mode, settings.parallelism)
-    if settings.model_dump(exclude={"parallelism"}) != expected.model_dump(
-        exclude={"parallelism"}
+    if settings.model_dump(exclude={"parallelism", "framework"}) != expected.model_dump(
+        exclude={"parallelism", "framework"}
     ):
         raise ValueError("execution policy differs from saved numerical settings")
 
@@ -352,6 +399,9 @@ StartupVariable = Literal[
     "MKL_NUM_THREADS",
     "OMP_NUM_THREADS",
     "PYTHONHASHSEED",
+    "OPENBLAS_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "BLIS_NUM_THREADS",
 ]
 
 
@@ -464,33 +514,18 @@ class RuntimeControlsReceipt(ProtocolModel):
 def observe_runtime_controls(
     backend: Literal["cpu", "cuda"],
 ) -> RuntimeControlsReceipt:
-    """Read controls inside the autocast context used for the invocation."""
-    enabled = torch.is_autocast_enabled(backend)
-    dtype: Literal["float16", "bfloat16"] | None = None
-    if enabled:
-        active_dtype = torch.get_autocast_dtype(backend)
-        if active_dtype == torch.float16:
-            dtype = "float16"
-        elif active_dtype == torch.bfloat16:
-            dtype = "bfloat16"
-        else:
-            raise ValueError("startup.controls: unsupported autocast dtype")
-    precision = torch.get_float32_matmul_precision()
-    if precision not in ("highest", "high", "medium"):
-        raise ValueError("startup.controls: unsupported matmul precision")
-    return RuntimeControlsReceipt(
-        backend=backend,
-        deterministic_algorithms=torch.are_deterministic_algorithms_enabled(),
-        deterministic_warn_only=torch.is_deterministic_algorithms_warn_only_enabled(),
-        cudnn_deterministic=torch.backends.cudnn.deterministic,
-        cudnn_benchmark=torch.backends.cudnn.benchmark,
-        cudnn_allow_tf32=torch.backends.cudnn.allow_tf32,
-        float32_matmul_precision=precision,
-        torch_intraop_threads=torch.get_num_threads(),
-        torch_interop_threads=torch.get_num_interop_threads(),
-        autocast_enabled=enabled,
-        autocast_dtype=dtype,
-    )
+    """Read the selected framework's observed controls."""
+    return torch_runtime().observe_controls(backend)
+
+
+class NumPyRuntimeControlsReceipt(ProtocolModel):
+    """Identify CPU NumPy execution without claiming Torch or unsupported controls."""
+
+    framework: Literal["numpy"] = "numpy"
+    backend: Literal["cpu"] = "cpu"
+
+
+ObservedRuntimeControls = RuntimeControlsReceipt | NumPyRuntimeControlsReceipt
 
 
 class ProcessStartupReceipt(ProtocolModel):
@@ -499,10 +534,10 @@ class ProcessStartupReceipt(ProtocolModel):
     env: dict[StartupVariable, str] = Field(
         description="Allowlisted process environment read before the user call."
     )
-    observed_controls: RuntimeControlsReceipt = Field(
-        description="PyTorch settings read inside the context used for the user call."
+    observed_controls: ObservedRuntimeControls = Field(
+        description="Framework-specific evidence read at the user call."
     )
-    reproducibility: ReproducibilitySpec = Field(
+    reproducibility: RuntimeSpec = Field(
         description="Requested run settings, retained alongside independent readings."
     )
     generators: tuple[GeneratorInitializationReceipt, ...] = Field(
@@ -614,12 +649,28 @@ class NumericalRuntimeContext(ProtocolModel):
     """Record language, framework, and numerical-library versions."""
 
     python_version: NonEmptyStr
-    pytorch_version: NonEmptyStr
+    pytorch_version: NonEmptyStr | None
     numpy_version: NonEmptyStr
 
     blas: NativeLibraryContext
     lapack: NativeLibraryContext
     native_thread_pools: tuple[NativeThreadPoolContext, ...]
+    framework: Literal["torch", "numpy"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def validate_framework(self) -> NumericalRuntimeContext:
+        """Require real Torch evidence only for the Torch runtime."""
+        if self.framework == "numpy":
+            if self.pytorch_version is not None or any(
+                pool.implementation.startswith("pytorch")
+                for pool in self.native_thread_pools
+            ):
+                raise ValueError("NumPy execution cannot claim PyTorch evidence")
+        elif self.pytorch_version is None:
+            raise ValueError("PyTorch execution requires its observed version")
+        return self
 
 
 class ExecutionContext(ProtocolModel):
@@ -650,9 +701,24 @@ def validate_execution_backend(
 
 
 def validate_execution_environment(
-    env: EnvSpec | ResolvedEnv, context: ExecutionContext
+    env: EnvSpec | ResolvedEnv,
+    context: ExecutionContext,
+    reproducibility: RuntimeSpec | None = None,
 ) -> None:
-    """Match observed host and backend facts to a requested or resolved env."""
+    """Match observed host, framework and backend to the frozen execution request."""
+    observed = context.numerical_runtime.framework or "torch"
+    if reproducibility is not None and observed != (
+        reproducibility.framework or "torch"
+    ):
+        raise ValueError("startup.framework: observed another numerical framework")
+    if observed == "numpy":
+        if context.backend.kind != "cpu":
+            raise ValueError("NumPy runtime supports CPU execution only")
+        versions = {item.name: item.version for item in env.python_env.distributions}
+        if versions.get("numpy") != context.numerical_runtime.numpy_version:
+            raise ValueError(
+                "startup.framework: observed NumPy version differs from the plan"
+            )
     host = context.host
     if env.kind != host.provider:
         raise ValueError("env.host: observed another host kind")
@@ -752,22 +818,35 @@ def observe_gce_provisioning(
     return GCEMachineImageRef(project=project, name=name, id=observed_id)
 
 
+_NUMPY_THREAD_VARIABLES: tuple[StartupVariable, ...] = (
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "BLIS_NUM_THREADS",
+)
+
+
 def process_environment(
     seed: RNGSeed,
-    reproducibility: ReproducibilitySpec,
+    reproducibility: RuntimeSpec,
     compute: ComputeSpec,
     *,
     cuda_ordinal: int | None = None,
 ) -> dict[StartupVariable, str]:
     """Return environment variables that must exist when Python starts."""
-    values: dict[StartupVariable, str] = {
-        "PYTHONHASHSEED": str(seed),
-        "OMP_NUM_THREADS": str(reproducibility.parallelism.torch_intraop_threads),
-        "MKL_NUM_THREADS": str(reproducibility.parallelism.torch_intraop_threads),
-    }
-    workspace = reproducibility.determinism.cublas_workspace_config
-    if workspace is not None:
-        values["CUBLAS_WORKSPACE_CONFIG"] = workspace
+    values: dict[StartupVariable, str] = {"PYTHONHASHSEED": str(seed)}
+    if isinstance(reproducibility, NumPyReproducibilitySpec):
+        if compute.kind != "cpu":
+            raise ValueError("NumPy runtime supports CPU execution only")
+        for name in _NUMPY_THREAD_VARIABLES:
+            values[name] = str(reproducibility.threads)
+    else:
+        threads = str(reproducibility.parallelism.torch_intraop_threads)
+        values.update({"OMP_NUM_THREADS": threads, "MKL_NUM_THREADS": threads})
+        workspace = reproducibility.determinism.cublas_workspace_config
+        if workspace is not None:
+            values["CUBLAS_WORKSPACE_CONFIG"] = workspace
     if isinstance(compute, CUDAComputeSpec):
         if compute.count != 1:
             raise ValueError("startup.distributed: CUDA count must equal one")
@@ -781,20 +860,21 @@ def process_environment(
 
 def child_process_environment(
     seed: RNGSeed,
-    reproducibility: ReproducibilitySpec,
+    reproducibility: RuntimeSpec,
     compute: ComputeSpec,
 ) -> dict[str, str]:
     """Prepare fresh startup controls and package precedence for a scientific child."""
-    cuda_ordinal = select_cuda_device(compute.model) if compute.kind == "cuda" else None
+    cuda_ordinal = (
+        select_cuda_device(compute.model, reproducibility)
+        if compute.kind == "cuda"
+        else None
+    )
     env = os.environ.copy()
     env.pop("CUBLAS_WORKSPACE_CONFIG", None)
     env.update(
-        {
-            str(key): value
-            for key, value in process_environment(
-                seed, reproducibility, compute, cuda_ordinal=cuda_ordinal
-            ).items()
-        }
+        process_environment(
+            seed, reproducibility, compute, cuda_ordinal=cuda_ordinal
+        ).items()
     )
     env["PYTHONPATH"] = worker_python_path(env.get("PYTHONPATH"))
     return env
@@ -814,7 +894,7 @@ def _numpy_state_bytes(generator: np.random.Generator) -> bytes:
     ).encode("utf-8")
 
 
-def _startup_environment() -> dict[StartupVariable, str]:
+def _startup_environment(reproducibility: RuntimeSpec) -> dict[StartupVariable, str]:
     """Read the allowlisted startup variables from the active child process."""
     names: tuple[StartupVariable, ...] = (
         "CUBLAS_WORKSPACE_CONFIG",
@@ -823,6 +903,8 @@ def _startup_environment() -> dict[StartupVariable, str]:
         "OMP_NUM_THREADS",
         "PYTHONHASHSEED",
     )
+    if isinstance(reproducibility, NumPyReproducibilitySpec):
+        names = tuple(dict.fromkeys((*names, *_NUMPY_THREAD_VARIABLES)))
     return {
         name: os_value
         for name in names
@@ -895,9 +977,11 @@ def observe_python_env() -> PythonEnvSpec:
 
 def apply_reproducibility(
     seed: RNGSeed,
-    reproducibility: ReproducibilitySpec,
+    reproducibility: RuntimeSpec,
 ) -> RuntimeInitialization:
     """Apply run controls and return the exact initialized generator objects."""
+    framework = runtime_backend(reproducibility)
+
     jax_keys = initialize_jax_keys(seed, reproducibility.jax_keys)
     random.seed(seed)
     receipts = [
@@ -942,42 +1026,8 @@ def apply_reproducibility(
                 state_sha256=_sha256(state.model_dump_json().encode("utf-8")),
             )
         )
-
-    torch.manual_seed(seed)
-    receipts.append(
-        GeneratorInitializationReceipt(
-            family="torch_cpu",
-            seed=seed,
-            state_sha256=_sha256(torch.get_rng_state().numpy().tobytes()),
-        )
-    )
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
-        receipts.extend(
-            GeneratorInitializationReceipt(
-                family="torch_cuda",
-                seed=seed,
-                device_index=index,
-                state_sha256=_sha256(state.cpu().numpy().tobytes()),
-            )
-            for index, state in enumerate(torch.cuda.get_rng_state_all())
-        )
-
-    determinism = reproducibility.determinism
-    torch.use_deterministic_algorithms(
-        determinism.deterministic_algorithms,
-        warn_only=determinism.deterministic_warn_only,
-    )
-    torch.backends.cudnn.deterministic = determinism.cudnn_deterministic
-    torch.backends.cudnn.benchmark = determinism.cudnn_benchmark
-
-    precision = reproducibility.precision
-    torch.set_float32_matmul_precision(precision.float32_matmul_precision)
-    torch.backends.cudnn.allow_tf32 = precision.cudnn_allow_tf32
-
-    parallelism = reproducibility.parallelism
-    torch.set_num_threads(parallelism.torch_intraop_threads)
-    torch.set_num_interop_threads(parallelism.torch_interop_threads)
+    if framework is not None:
+        receipts.extend(framework.initialize(seed, reproducibility))
     return RuntimeInitialization(
         numpy_generators=named_generators, jax_keys=jax_keys, generators=tuple(receipts)
     )
@@ -985,15 +1035,18 @@ def apply_reproducibility(
 
 def observe_process_startup(
     initialization: RuntimeInitialization,
-    reproducibility: ReproducibilitySpec,
+    reproducibility: RuntimeSpec,
     backend: Literal["cpu", "cuda"],
 ) -> ProcessStartupReceipt:
     """Construct startup evidence inside the context used to invoke user code ."""
+    framework = runtime_backend(reproducibility, backend=backend)
     return ProcessStartupReceipt(
-        env=_startup_environment(),
+        env=_startup_environment(reproducibility),
         reproducibility=reproducibility,
         generators=initialization.generators,
-        observed_controls=observe_runtime_controls(backend),
+        observed_controls=framework.observe_controls(backend)
+        if framework is not None
+        else NumPyRuntimeControlsReceipt(),
     )
 
 
@@ -1027,61 +1080,24 @@ def _instruction_features() -> tuple[str, ...]:
     return tuple(dict.fromkeys(features)) or ("unreported",)
 
 
-def _nvidia_driver_version() -> str:
-    """Read the NVIDIA driver version visible to the active child."""
-    try:
-        output = subprocess.run(
-            (
-                "nvidia-smi",
-                "--query-gpu=driver_version",
-                "--format=csv,noheader",
-            ),
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
-        raise RuntimeError("CUDA backend driver identity is unavailable") from exc
-    version = output.splitlines()[0].strip() if output.splitlines() else ""
-    if not version:
-        raise RuntimeError("CUDA backend driver identity is empty")
-    return version
+def select_cuda_device(
+    model: str,
+    reproducibility: RuntimeSpec | None = None,
+) -> int:
+    """Select a CUDA device supported by the requested runtime."""
+    if isinstance(reproducibility, NumPyReproducibilitySpec):
+        raise ValueError("NumPy runtime supports CPU execution only")
+    return torch_runtime().select_cuda_device(model)
 
 
-def _cuda_backend() -> CUDABackendContext:
-    """Observe the single CUDA device exposed to the active child."""
-    if not torch.cuda.is_available() or torch.cuda.device_count() != 1:
-        raise RuntimeError("the CUDA child must expose exactly one device")
-    properties = torch.cuda.get_device_properties(0)
-    cudnn_version = torch.backends.cudnn.version()
-    return CUDABackendContext(
-        gpu_devices=(
-            CUDADeviceContext(
-                ordinal=0,
-                model=properties.name,
-                compute_capability_major=properties.major,
-                compute_capability_minor=properties.minor,
-                memory_bytes=properties.total_memory,
-            ),
-        ),
-        nvidia_driver_version=_nvidia_driver_version(),
-        pytorch_cuda_version=torch.version.cuda or "unreported",
-        cudnn_version=str(cudnn_version or "unreported"),
-    )
-
-
-def select_cuda_device(model: str) -> int:
-    """Return the first host CUDA ordinal whose model matches the request."""
-    if not torch.cuda.is_available():
-        raise RuntimeError("requested CUDA is unavailable")
-    for ordinal in range(torch.cuda.device_count()):
-        if torch.cuda.get_device_properties(ordinal).name == model:
-            return ordinal
-    raise RuntimeError(f"requested CUDA device model is unavailable: {model}")
-
-
-def _observe_execution(host: HostContext, compute: ComputeSpec) -> ExecutionContext:
+def _observe_execution(
+    host: HostContext,
+    compute: ComputeSpec,
+    reproducibility: RuntimeSpec | None = None,
+) -> ExecutionContext:
     """Capture CPU, backend, and numerical runtime facts for one observed host."""
+    framework = runtime_backend(reproducibility, backend=compute.kind)
+
     architecture = platform.machine() or "unreported"
     processor = (
         architecture
@@ -1095,34 +1111,29 @@ def _observe_execution(host: HostContext, compute: ComputeSpec) -> ExecutionCont
             model=processor,
             instruction_features=_instruction_features(),
         ),
-        backend=(
-            _cuda_backend()
-            if isinstance(compute, CUDAComputeSpec)
-            else CPUBackendContext()
-        ),
+        backend=framework.observe_cuda()
+        if compute.kind == "cuda" and framework is not None
+        else CPUBackendContext(),
         numerical_runtime=NumericalRuntimeContext(
             python_version=platform.python_version(),
-            pytorch_version=torch.__version__,
+            pytorch_version=framework.version if framework is not None else None,
+            framework=reproducibility.framework
+            if reproducibility is not None
+            else None,
             numpy_version=np.__version__,
             blas=_numpy_build_dependency("blas"),
             lapack=_numpy_build_dependency("lapack"),
-            native_thread_pools=(
-                NativeThreadPoolContext(
-                    implementation="pytorch_intraop",
-                    version=torch.__version__,
-                    threads=torch.get_num_threads(),
-                ),
-                NativeThreadPoolContext(
-                    implementation="pytorch_interop",
-                    version=torch.__version__,
-                    threads=torch.get_num_interop_threads(),
-                ),
-            ),
+            native_thread_pools=framework.thread_pools()
+            if framework is not None
+            else (),
         ),
     )
 
 
-def observe_local_execution(compute: ComputeSpec) -> ExecutionContext:
+def observe_local_execution(
+    compute: ComputeSpec,
+    reproducibility: RuntimeSpec | None = None,
+) -> ExecutionContext:
     """Capture local host, CPU, backend, and numerical runtime facts."""
     architecture = platform.machine() or "unreported"
     return _observe_execution(
@@ -1132,11 +1143,13 @@ def observe_local_execution(compute: ComputeSpec) -> ExecutionContext:
             architecture=architecture,
         ),
         compute,
+        reproducibility,
     )
 
 
 def observe_gce_execution(
     compute: ComputeSpec,
+    reproducibility: RuntimeSpec | None = None,
     *,
     metadata_get: MetadataGetter = _gce_metadata,
     provisioning_id_get: ProvisioningIdGetter = _gce_provisioning_id,
@@ -1164,26 +1177,29 @@ def observe_gce_execution(
             kernel_release=platform.release() or "unreported",
         ),
         compute,
+        reproducibility,
     )
 
 
-def observe_execution(env: EnvSpec) -> ExecutionContext:
+def observe_execution(
+    env: EnvSpec,
+    reproducibility: RuntimeSpec | None = None,
+) -> ExecutionContext:
     """Observe the host and backend selected by one effective env."""
     if isinstance(env, GCEEnvSpec):
-        return observe_gce_execution(env.compute)
-    return observe_local_execution(env.compute)
+        return observe_gce_execution(env.compute, reproducibility)
+    return observe_local_execution(env.compute, reproducibility)
 
 
 def autocast_context(
-    reproducibility: ReproducibilitySpec,
+    reproducibility: RuntimeSpec,
     *,
     backend: Literal["cpu", "cuda"] | None = None,
 ) -> Any:
     """Apply worker precision with the autocast weight cache disabled."""
-    precision = reproducibility.precision
-    if not precision.autocast_enabled:
-        # A disabled outer autocast still extends the lifetime of nested caches.
-        return nullcontext()
-    device_type = backend or ("cuda" if torch.cuda.is_available() else "cpu")
-    dtype = torch.float16 if precision.autocast_dtype == "float16" else torch.bfloat16
-    return torch.autocast(device_type=device_type, dtype=dtype, cache_enabled=False)
+    framework = runtime_backend(reproducibility, backend=backend)
+    return (
+        framework.autocast(reproducibility, backend=backend)
+        if framework is not None
+        else nullcontext()
+    )

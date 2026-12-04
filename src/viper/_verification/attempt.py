@@ -51,6 +51,7 @@ from ..runtime import (
     EnvSpec,
     ExecutionContext,
     ResolvedEnv,
+    RuntimeSpec,
     validate_execution_environment,
 )
 from ..serialization import (
@@ -88,6 +89,7 @@ def _verify_effective_env(
     requested: EnvSpec,
     resolved: ResolvedEnv,
     context: ExecutionContext,
+    reproducibility: RuntimeSpec | None = None,
 ) -> None:
     """Check that the actual execution environment matches the requested settings."""
     realized = resolved.model_dump()
@@ -100,7 +102,7 @@ def _verify_effective_env(
                 f"{scope}.{label}: stage {stage_id!r} realized another {label}"
             )
     try:
-        validate_execution_environment(requested, context)
+        validate_execution_environment(requested, context, reproducibility)
     except ValueError as exc:
         raise VerificationError(f"stage {stage_id!r} {exc}") from exc
 
@@ -517,6 +519,7 @@ def verify_attempt_stages(
                 stage.env or run.env,
                 execution.env,
                 execution.execution_context,
+                run.reproducibility,
             )
         verified_stages[stage_id] = result
         completed_refs[stage_id] = reference

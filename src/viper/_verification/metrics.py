@@ -102,7 +102,9 @@ def _verify_metric_worker_runtime(
     if receipt.python_env != effective_environment.python_env:
         raise VerificationError("metric worker Python env differs")
     try:
-        validate_execution_environment(effective_environment, receipt.execution_context)
+        validate_execution_environment(
+            effective_environment, receipt.execution_context, run.reproducibility
+        )
     except ValueError as exc:
         raise VerificationError(f"metric worker {exc}") from exc
 

@@ -29,7 +29,7 @@ from .references import (
 from .runtime import (
     EnvSpec,
     ExecutionPolicyRef,
-    ReproducibilitySpec,
+    RuntimeSpec,
     validate_execution_policy,
 )
 
@@ -184,7 +184,7 @@ class RunPlan(ProtocolModel):
     seed: RNGSeed
     source: GitSource
     env: EnvSpec
-    reproducibility: ReproducibilitySpec
+    reproducibility: RuntimeSpec
     execution_policy: ExecutionPolicyRef = Field(
         description="Selected execution policy for the run",
     )

@@ -9,16 +9,18 @@ from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import Literal
 
 from google.api_core.exceptions import GoogleAPIError, NotFound, PreconditionFailed
+from google.auth.compute_engine import Credentials
 from google.cloud import storage
 from google.cloud.storage import transfer_manager
 from google.resumable_media.common import DataCorruption
-from pydantic import Field, ValidationError
+from pydantic import ValidationError
 from requests import RequestException
+from requests.adapters import HTTPAdapter
 
 from ._cloud import (
+    GcsRepository,
     PublicationSource,
     RevisionManifest,
     ViperCloudDestination,
@@ -29,7 +31,14 @@ from ._cloud import (
     resolve_publication_source,
     restore_path,
 )
-from ._schema import SHA256, ProtocolModel, RelPath, validate_repo_rel_path
+from ._gcs_progress import (  # noqa: F401
+    GcsProgressEvent,
+    GcsProgressPhase,
+    GcsProgressSink,
+    format_gcs_progress_event,
+    stderr_gcs_progress,
+)
+from ._schema import SHA256, RelPath, validate_repo_rel_path
 from .ids import HumanId
 from .references import (
     CloudFileRef,
@@ -45,77 +54,6 @@ GCS_SLICED_FETCH_MIN_BYTES: int = 64 * 1024 * 1024
 GCS_SLICED_FETCH_CHUNK_BYTES: int = 16 * 1024 * 1024
 GCS_SLICED_FETCH_MAX_WORKERS: int = GCS_MAX_WORKERS
 GCS_RANGE_FETCH_READ_TIMEOUT_SECONDS: int = 60
-
-GcsProgressPhase = Literal[
-    "manifest_cache_hit",
-    "manifest_load_start",
-    "manifest_load_done",
-    "upload_start",
-    "upload_done",
-    "upload_reuse",
-    "seal_start",
-    "seal_done",
-    "fetch_start",
-    "fetch_done",
-    "stream_fetch_start",
-    "stream_fetch_sliced_start",
-    "stream_fetch_sliced_done",
-    "stream_fetch_python_start",
-    "stream_fetch_python_done",
-    "stream_fetch_done",
-    "verify_start",
-    "verify_done",
-]
-
-
-class GcsProgressEvent(ProtocolModel):
-    """Describe one GCS operation boundary for publication and restore diagnostics."""
-
-    phase: GcsProgressPhase = Field(description="GCS operation phase.")
-    bucket: str = Field(description="GCS bucket used by the operation.")
-    key: str = Field(description="GCS object key used by the operation.")
-    owner: HumanId | None = Field(default=None, description="Logical Viper owner.")
-    workspace: HumanId | None = Field(
-        default=None,
-        description="Logical Viper workspace.",
-    )
-    revision: SHA256 | None = Field(
-        default=None,
-        description="Content-derived Viper revision when known.",
-    )
-    path: RelPath | None = Field(
-        default=None,
-        description="Repository-relative artifact path when known.",
-    )
-    bytes: int | None = Field(default=None, description="Expected object byte count.")
-    file_count: int | None = Field(
-        default=None,
-        description="Number of manifest members when the operation handles a seal.",
-    )
-
-
-GcsProgressSink = Callable[[GcsProgressEvent], None]
-
-
-def format_gcs_progress_event(event: GcsProgressEvent) -> str:
-    """Render one GCS progress event as a compact stderr line."""
-    details = [
-        f"phase={event.phase}",
-        f"bucket={event.bucket}",
-        f"key={event.key}",
-    ]
-    if event.path is not None:
-        details.append(f"path={event.path}")
-    if event.bytes is not None:
-        details.append(f"bytes={event.bytes}")
-    if event.file_count is not None:
-        details.append(f"files={event.file_count}")
-    return "viper gcs " + " ".join(details)
-
-
-def stderr_gcs_progress(event: GcsProgressEvent) -> None:
-    """Write GCS progress events exclusively to stderr."""
-    print(format_gcs_progress_event(event), file=sys.stderr, flush=True)
 
 
 class _DigestWriter:
@@ -183,6 +121,29 @@ class GcsProvider(ViperCloudProvider):
         self._manifest_cache: dict[
             tuple[HumanId, HumanId, SHA256], RevisionManifest
         ] = {}
+
+    @classmethod
+    def for_identity(
+        cls,
+        root: Path,
+        repository: GcsRepository,
+        *,
+        project_id: str | None,
+        service_account: str,
+    ) -> GcsProvider:
+        """Bind a client to the explicitly selected attached service account."""
+        credentials = Credentials(service_account_email=service_account)
+        client = storage.Client(project=project_id, credentials=credentials)
+        return cls(root, repository.bucket, prefix=repository.prefix, client=client)
+
+    def configure_transfer(self, cache_dir: Path, connections: int) -> None:
+        """Limit simultaneous transfers and use the provider's bounded HTTP pool."""
+        self.max_workers = 1
+        self.sliced_fetch_min_bytes = sys.maxsize
+        self.client._http.mount(
+            "https://",
+            HTTPAdapter(pool_connections=2, pool_maxsize=connections, pool_block=True),
+        )
 
     def _emit_progress(
         self,
@@ -596,16 +557,13 @@ class GcsProvider(ViperCloudProvider):
         except (GoogleAPIError, RequestException, DataCorruption) as error:
             raise ViperCloudError("GCS object could not be restored") from error
 
-    def list_files(
-        self,
-        snapshot: CloudStageResultSnapshotRef,
-    ) -> tuple[SnapshotFileRef, ...]:
-        """List the exact files exposed by one GCS snapshot."""
+    def read_manifest(self, snapshot: CloudStageResultSnapshotRef) -> RevisionManifest:
+        """Read the validated manifest of a sealed GCS snapshot."""
         if not isinstance(snapshot, GcsStageResultSnapshotRef):
             raise TypeError("GcsProvider requires a GcsStageResultSnapshotRef")
         return self._load_manifest(
             snapshot.owner, snapshot.workspace, snapshot.revision
-        ).files
+        )
 
     def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> None:
         """Stream and hash a sealed GCS file with bounded memory."""

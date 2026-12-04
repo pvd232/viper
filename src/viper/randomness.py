@@ -9,9 +9,9 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 import numpy as np
-import torch
 from pydantic import Field, model_validator
 
+from ._framework import torch_runtime
 from ._schema import ProtocolModel, RNGSeed
 from .ids import HumanId
 
@@ -147,16 +147,6 @@ class MainProcessRNGState(ProtocolModel):
     )
 
 
-def rng_tensor_to_bytes(state: torch.Tensor) -> bytes:
-    """Convert one PyTorch generator state into its serialized byte sequence."""
-    return bytes(state.cpu().tolist())
-
-
-def rng_bytes_to_tensor(state: bytes) -> torch.Tensor:
-    """Reconstruct one PyTorch generator state from its byte sequence."""
-    return torch.tensor(tuple(state), dtype=torch.uint8)
-
-
 def capture_pcg64_generator(
     generator: np.random.Generator,
 ) -> PCG64GeneratorState:
@@ -220,8 +210,10 @@ def capture_main_process_rng(
     jax_keys: Mapping[str, JaxKey] | None = None,
 ) -> MainProcessRNGState:
     """Capture the main process generator states."""
+    framework = torch_runtime()
     python_version, python_internal, python_gaussian = random.getstate()
 
+    torch_cpu, torch_cuda = framework.capture_rng()
     return MainProcessRNGState(
         python=PythonRNGState(
             version=python_version,
@@ -238,10 +230,8 @@ def capture_main_process_rng(
             ),
         ),
         jax_keys={name: capture_jax_key(key) for name, key in (jax_keys or {}).items()},
-        torch_cpu=rng_tensor_to_bytes(torch.get_rng_state()),
-        torch_cuda=tuple(
-            rng_tensor_to_bytes(state) for state in torch.cuda.get_rng_state_all()
-        ),
+        torch_cpu=torch_cpu,
+        torch_cuda=torch_cuda,
     )
 
 
@@ -252,6 +242,8 @@ def restore_main_process_rng(
     jax_keys: MutableMapping[str, JaxKey] | None = None,
 ) -> None:
     """Restore generators and replace explicit JAX keys in the supplied mapping."""
+    framework = torch_runtime()
+
     if set(state.jax_keys) != set(jax_keys or {}):
         raise ValueError("saved JAX key names do not match the supplied keys")
     restored_keys = {}
@@ -286,16 +278,6 @@ def restore_main_process_rng(
     if state.numpy.legacy_global is not None:
         restore_legacy_numpy_state(state.numpy.legacy_global)
 
-    torch.set_rng_state(rng_bytes_to_tensor(state.torch_cpu))
-
-    if len(state.torch_cuda) != torch.cuda.device_count():
-        raise ValueError(
-            "saved CUDA generator count does not match the available CUDA devices"
-        )
-
-    if state.torch_cuda:
-        torch.cuda.set_rng_state_all(
-            tuple(rng_bytes_to_tensor(cuda_state) for cuda_state in state.torch_cuda)
-        )
+    framework.restore_rng(state.torch_cpu, state.torch_cuda)
     if jax_keys is not None:
         jax_keys.update(restored_keys)

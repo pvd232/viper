@@ -75,7 +75,9 @@ def main(argv: list[str] | None = None) -> int:
         python_env = observe_python_env()
         if python_env != effective_environment.python_env:
             raise ValueError("startup.python: installed Python env differs")
-        execution_context = observe_execution(effective_environment)
+        execution_context = observe_execution(
+            effective_environment, context.run.reproducibility
+        )
         callable_metric = load_metric(
             root / context.metric.implementation.path,
             context.metric.implementation.symbol,

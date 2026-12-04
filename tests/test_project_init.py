@@ -180,4 +180,4 @@ def test_init_generates_importable_python_project(
         assert dependency.endswith(f"viper_provenance-{installed}-py3-none-any.whl")
         assert f"/preview-{installed}/" in dependency
     else:
-        assert dependency == f"viper-provenance=={installed}"
+        assert dependency == f"viper-provenance[torch]=={installed}"

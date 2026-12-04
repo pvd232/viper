@@ -9,9 +9,8 @@ import time
 import traceback
 from pathlib import Path
 
-from huggingface_hub.errors import HfHubHTTPError
-
 from .._cloud import (
+    CloudRateLimitError,
     LocalSource,
     PublicationSource,
     SnapshotCopy,
@@ -36,7 +35,6 @@ from .._offload import (
 from .._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from .._storage_registry import StorageRegistry
 from ..cloud import PublicationTarget, ViperCloud
-from ..huggingface import HuggingFaceProvider
 from ..references import (
     GitFileRef,
     ResolvedFileRef,
@@ -185,9 +183,7 @@ def _publish_snapshot(
             )
             return copy
     cloud = ViperCloud.for_target(operation.root, target)
-    if isinstance(cloud.provider, HuggingFaceProvider):
-        cloud.provider.stream_files = True
-        cloud.provider.wait_for_rate_limit = False
+    cloud.provider.configure_offload()
     request_hash = hashlib.sha256(f"{operation.id}/{target_key}".encode()).hexdigest()
     with WorkflowReaders(PayloadLocks(operation.root, operation.store)) as readers:
         for member in inventory.source_files:
@@ -207,12 +203,11 @@ def _publish_snapshot(
 
 
 def _retry_delay(error: BaseException, attempts: int) -> float:
-    """Leave quota delays in this job's metadata so other uploads can proceed."""
+    """Honor a provider's explicit quota delay or apply bounded backoff."""
     cause: BaseException | None = error
     while cause is not None:
-        if isinstance(cause, HfHubHTTPError) and cause.response.status_code == 429:
-            value = cause.response.headers.get("Retry-After", "").strip()
-            return float(int(value) + 1 if value.isdigit() else 3601)
+        if isinstance(cause, CloudRateLimitError):
+            return cause.retry_after
         cause = cause.__cause__
     return float(min(2**attempts, 8))
 
