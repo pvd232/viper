@@ -10,7 +10,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 import viper.verification as verification
-from tests.fixtures import reproducibility
+from tests.fixtures import http_policy, http_request, reproducibility
 from tests.git_repository import run_git
 from tests.test_storage import InMemoryViperCloudProvider
 from tests.test_verification_acceptance import (
@@ -18,6 +18,7 @@ from tests.test_verification_acceptance import (
     SOURCE_REPOSITORY,
     build_benchmark_fixture,
     fetch_attempt,
+    loader_ref,
 )
 from viper._cloud import (
     GcsRepository,
@@ -56,12 +57,13 @@ from viper.evidence import VerificationError, VerificationPolicy
 from viper.execution._benchmark import benchmark
 from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import BenchmarkExecutionResult, ConfirmationRunResult
-from viper.inputs import StoredInputRef
+from viper.inputs import FutureInputRef, StoredInputRef
 from viper.metrics import (
     FloatComparator,
     MetricExecutionReceipt,
     MetricVerificationReceipt,
 )
+from viper.outputs import OutputSpec
 from viper.references import (
     LocalFileRef,
     ResolvedArtifactPointerRef,
@@ -71,10 +73,11 @@ from viper.references import (
     RunResultRef,
     StageResultSnapshotRef,
 )
-from viper.runs import ResolvedAttemptRef
+from viper.roles import DataRole
+from viper.runs import ResolvedAttemptRef, RunStageRef
 from viper.runtime import JaxReproducibilitySpec, NumPyReproducibilitySpec
 from viper.serialization import document_digest, serialize_document
-from viper.stages import EvalApplication
+from viper.stages import DownloadApplication, EvalApplication
 from viper.storage import ArtifactStore, ViperCloudDestination, snapshot_file
 
 
@@ -445,6 +448,75 @@ def test_benchmark_rejects_unsealed_external_input(changed: bool) -> None:
     )
     with pytest.raises(VerificationError, match="requires immutable input identities"):
         verification.verify_benchmark_result(result, policy=POLICY, fetcher=store.fetch)
+
+
+@pytest.mark.parametrize(
+    "pin_sha,pin_size", [(True, True), (True, False), (False, True), (False, False)]
+)
+def test_benchmark_requires_established_download_identity(
+    pin_sha: bool, pin_size: bool
+) -> None:
+    """Only a previously identified HTTP body can enter a benchmark plan."""
+    _, candidate, store = build_benchmark_fixture()
+    plan = verification.verify_run_result(
+        candidate, policy=POLICY, fetcher=store.fetch
+    ).plan
+    root = plan.run.stages[0].spec.rsplit("/stages/", 1)[0]
+    request = http_request()
+    selected = DownloadApplication(
+        inputs={
+            "dataset": request.model_copy(
+                update={
+                    "expected_body_sha256": request.expected_body_sha256
+                    if pin_sha
+                    else None,
+                    "expected_body_bytes": request.expected_body_bytes
+                    if pin_size
+                    else None,
+                }
+            )
+        },
+        policy=http_policy(),
+        outputs={
+            "dataset": OutputSpec(
+                kind="file",
+                path=f"{root}/artifacts/acquire/dataset/data.bin",
+                relative_path="data.bin",
+                loader=loader_ref("bytes_file"),
+                data_role=DataRole.TRAIN,
+            )
+        },
+    )
+    raw = serialize_document(selected)
+    ref = RunStageRef(
+        stage_id="acquire",
+        spec=f"{root}/stages/acquire/spec.yaml",
+        sha256=hashlib.sha256(raw).hexdigest(),
+        bytes=len(raw),
+    )
+    run = plan.run.model_copy(update={"stages": (ref, *plan.run.stages)})
+    stages = {
+        "acquire": selected,
+        **plan.stages,
+        "build": plan.stages["build"].model_copy(
+            update={
+                "inputs": {
+                    "dataset": FutureInputRef(
+                        kind="future", producer_stage_id="acquire", name="dataset"
+                    )
+                }
+            }
+        ),
+    }
+    if pin_sha and pin_size:
+        verify_run_plan_relationships(
+            run, plan.experiment, plan.variant, plan.benchmark, stages
+        )
+    else:
+        with pytest.raises(VerificationError, match="established download identities"):
+            verify_run_plan_relationships(
+                run, plan.experiment, plan.variant, plan.benchmark, stages
+            )
 
 
 def test_benchmark_numerical_controls_are_not_preset_labels() -> None:

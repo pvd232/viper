@@ -279,13 +279,13 @@ def verify_download_retrieval(
         raise VerificationError(
             f"HTTP retrieval {input_name!r} violates its frozen policy"
         ) from exc
-    if retrieval.body.bytes > stage.policy.max_body_bytes:
-        raise VerificationError(
-            f"HTTP retrieval {input_name!r} exceeds its frozen limit"
-        )
     if retrieval.response.status not in stage.policy.accepted_statuses:
         raise VerificationError(
             f"HTTP retrieval {input_name!r} has an unaccepted status"
+        )
+    if retrieval.body.bytes > stage.policy.max_body_bytes:
+        raise VerificationError(
+            f"HTTP retrieval {input_name!r} exceeds its frozen limit"
         )
     if retrieval.started_at < attempt.started_at:
         raise VerificationError(

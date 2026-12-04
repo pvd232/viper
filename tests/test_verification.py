@@ -553,7 +553,7 @@ class FileVerificationTests(unittest.TestCase):
         spec = base.model_copy(
             update={
                 "metric_ids": ("training_loss",),
-                "outputs": type(base.outputs).model_validate(outputs),
+                "outputs": outputs,
             }
         )
         run, _ = run_spec([("train", spec)])
@@ -683,9 +683,7 @@ class FileVerificationTests(unittest.TestCase):
         outputs[TrainKeys.MODEL] = outputs[TrainKeys.MODEL].model_copy(
             update={"loader": loader_ref("parameters", loader_raw)}
         )
-        spec = base.model_copy(
-            update={"outputs": type(base.outputs).model_validate(outputs)}
-        )
+        spec = base.model_copy(update={"outputs": outputs})
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[TrainKeys.MODEL]
         content = b"model parameters"
@@ -721,9 +719,7 @@ class FileVerificationTests(unittest.TestCase):
         outputs[TrainKeys.RESUME_STATE] = outputs[TrainKeys.RESUME_STATE].model_copy(
             update={"loader": loader_ref("resume_state", loader_raw)}
         )
-        spec = base.model_copy(
-            update={"outputs": type(base.outputs).model_validate(outputs)}
-        )
+        spec = base.model_copy(update={"outputs": outputs})
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[TrainKeys.RESUME_STATE]
         content = b"resume state"
@@ -766,9 +762,7 @@ class FileVerificationTests(unittest.TestCase):
         outputs[TrainKeys.RESUME_STATE] = outputs[TrainKeys.RESUME_STATE].model_copy(
             update={"loader": loader_ref("resume_state", loader_raw)}
         )
-        spec = base.model_copy(
-            update={"outputs": type(base.outputs).model_validate(outputs)}
-        )
+        spec = base.model_copy(update={"outputs": outputs})
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[TrainKeys.RESUME_STATE]
         saved = resume_state()
@@ -1258,9 +1252,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         outputs[TrainKeys.RESUME_STATE] = outputs[TrainKeys.RESUME_STATE].model_copy(
             update={"loader": loader_ref("resume_state", loader_raw)}
         )
-        spec = spec.model_copy(
-            update={"outputs": type(spec.outputs).model_validate(outputs)}
-        )
+        spec = spec.model_copy(update={"outputs": outputs})
         run, _ = run_spec([("train", spec)])
 
         invocation, invocation_raw = invocation_evidence(
@@ -1632,9 +1624,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 "relative_path": "model.pt",
             }
         )
-        build_with_model = build.model_copy(
-            update={"outputs": type(build.outputs).model_validate({"model": model})}
-        )
+        build_with_model = build.model_copy(update={"outputs": {"model": model}})
         run, _ = run_spec(
             [("build", build_with_model)],
             estimator_stage="build",
@@ -1667,9 +1657,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 "relative_path": "model.pt",
             }
         )
-        build = build.model_copy(
-            update={"outputs": type(build.outputs).model_validate({"model": model})}
-        )
+        build = build.model_copy(update={"outputs": {"model": model}})
         run, _ = run_spec([("build", build)], estimator_stage="build")
         run = run.model_copy(
             update={
@@ -1741,12 +1729,10 @@ class RunPlanRelationshipTests(unittest.TestCase):
                         data_role=DataRole.TUNE,
                     ),
                 },
-                "outputs": type(train.outputs).model_validate(
-                    {
-                        name: output.model_copy(update={"data_role": DataRole.TUNE})
-                        for name, output in train.outputs.items()
-                    }
-                ),
+                "outputs": {
+                    name: output.model_copy(update={"data_role": DataRole.TUNE})
+                    for name, output in train.outputs.items()
+                },
             }
         )
         run, _ = run_spec([("train", train)])
@@ -1762,20 +1748,18 @@ class RunPlanRelationshipTests(unittest.TestCase):
             {"train": train},
         )
 
-        # The output container identifies checkpoint roles, not data provenance.
+        # The output mapping identifies checkpoint roles, not data provenance.
         # Keeping model/resume_state names must not permit a tune downgrade.
         for name in ("model", "resume_state"):
             with self.subTest(output=name):
-                outputs = type(train.outputs).model_validate(
-                    {
-                        output_name: declared.model_copy(
-                            update={"data_role": DataRole.TRAIN}
-                        )
-                        if output_name == name
-                        else declared
-                        for output_name, declared in train.outputs.items()
-                    }
-                )
+                outputs = {
+                    output_name: declared.model_copy(
+                        update={"data_role": DataRole.TRAIN}
+                    )
+                    if output_name == name
+                    else declared
+                    for output_name, declared in train.outputs.items()
+                }
                 downgraded = train.model_copy(update={"outputs": outputs})
                 changed_run, _ = run_spec([("train", downgraded)])
                 with self.assertRaisesRegex(VerificationError, "less restricted"):
@@ -1816,9 +1800,9 @@ class RunPlanRelationshipTests(unittest.TestCase):
         prior = build.outputs["prior"]
         build = build.model_copy(
             update={
-                "outputs": type(build.outputs).model_validate(
-                    {"prior": prior.model_copy(update={"data_role": DataRole.TEST})}
-                )
+                "outputs": {
+                    "prior": prior.model_copy(update={"data_role": DataRole.TEST})
+                }
             }
         )
         train = train_spec(future_prior=True)
