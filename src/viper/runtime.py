@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 import numpy as np
-import torch
 from pydantic import Field, model_validator
 
 import viper._subprocess as subprocess
@@ -287,12 +286,16 @@ def resolve_execution_policy(
 
     deterministic = selection == "reproducible"
     if parallelism is None:
+        intraop = interop = 1
+        if not deterministic:
+            import torch  # noqa: PLC0415
+
+            intraop = torch.get_num_threads()
+            interop = torch.get_num_interop_threads()
         parallelism = ParallelismSpec(
             process_count=1,
-            torch_intraop_threads=1 if deterministic else torch.get_num_threads(),
-            torch_interop_threads=(
-                1 if deterministic else torch.get_num_interop_threads()
-            ),
+            torch_intraop_threads=intraop,
+            torch_interop_threads=interop,
             dataloader=DataLoaderConfiguration(workers=0),
         )
     parallelism = ParallelismSpec.model_validate(parallelism.model_dump())
@@ -465,6 +468,8 @@ def observe_runtime_controls(
     backend: Literal["cpu", "cuda"],
 ) -> RuntimeControlsReceipt:
     """Read controls inside the autocast context used for the invocation."""
+    import torch  # noqa: PLC0415
+
     enabled = torch.is_autocast_enabled(backend)
     dtype: Literal["float16", "bfloat16"] | None = None
     if enabled:
@@ -898,6 +903,8 @@ def apply_reproducibility(
     reproducibility: ReproducibilitySpec,
 ) -> RuntimeInitialization:
     """Apply run controls and return the exact initialized generator objects."""
+    import torch  # noqa: PLC0415
+
     jax_keys = initialize_jax_keys(seed, reproducibility.jax_keys)
     random.seed(seed)
     receipts = [
@@ -1050,6 +1057,8 @@ def _nvidia_driver_version() -> str:
 
 def _cuda_backend() -> CUDABackendContext:
     """Observe the single CUDA device exposed to the active child."""
+    import torch  # noqa: PLC0415
+
     if not torch.cuda.is_available() or torch.cuda.device_count() != 1:
         raise RuntimeError("the CUDA child must expose exactly one device")
     properties = torch.cuda.get_device_properties(0)
@@ -1072,6 +1081,8 @@ def _cuda_backend() -> CUDABackendContext:
 
 def select_cuda_device(model: str) -> int:
     """Return the first host CUDA ordinal whose model matches the request."""
+    import torch  # noqa: PLC0415
+
     if not torch.cuda.is_available():
         raise RuntimeError("requested CUDA is unavailable")
     for ordinal in range(torch.cuda.device_count()):
@@ -1082,6 +1093,8 @@ def select_cuda_device(model: str) -> int:
 
 def _observe_execution(host: HostContext, compute: ComputeSpec) -> ExecutionContext:
     """Capture CPU, backend, and numerical runtime facts for one observed host."""
+    import torch  # noqa: PLC0415
+
     architecture = platform.machine() or "unreported"
     processor = (
         architecture
@@ -1184,6 +1197,8 @@ def autocast_context(
     if not precision.autocast_enabled:
         # A disabled outer autocast still extends the lifetime of nested caches.
         return nullcontext()
+    import torch  # noqa: PLC0415
+
     device_type = backend or ("cuda" if torch.cuda.is_available() else "cpu")
     dtype = torch.float16 if precision.autocast_dtype == "float16" else torch.bfloat16
     return torch.autocast(device_type=device_type, dtype=dtype, cache_enabled=False)
