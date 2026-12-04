@@ -695,6 +695,63 @@ def test_plan_compiles_complete_protocol_graph(tmp_path: Path) -> None:
     }
 
 
+def test_plan_pins_inferred_source_during_authoring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Discover the workspace from a nested directory and retain its HEAD."""
+    _, original = _compiled_plan(tmp_path)
+    monkeypatch.chdir(tmp_path / "project")
+    draft = plan(
+        experiment=original.experiment,
+        env=original.env,
+        reproducibility=original.reproducibility,
+    )
+    assert draft.source == original.source
+    _git(tmp_path, "commit", "--allow-empty", "-m", "later commit")
+    assert _git(tmp_path, "rev-parse", "HEAD") != draft.source.commit
+    frozen = freeze_run_plan(tmp_path, draft)
+    assert frozen.run.source == draft.source
+    assert (
+        RunPlan.model_validate(
+            parse_yaml_bytes((tmp_path / frozen.reference.stored_at.path).read_bytes())
+        ).source
+        == original.source
+    )
+
+    # Explicit source selection remains independent of the current HEAD.
+    explicit = plan(
+        experiment=original.experiment,
+        source=original.source,
+        env=original.env,
+        reproducibility=original.reproducibility,
+    )
+    assert explicit.source == original.source
+    assert freeze_run_plan(tmp_path, explicit).run.source == original.source
+
+
+def test_expand_infers_one_source_for_all_selected_pairs() -> None:
+    """Read HEAD once for a batch and preserve explicit source overrides."""
+    baseline, _ = _immutable_plan()
+    study = baseline.experiment.model_copy(
+        update={
+            "replicates": {
+                **baseline.experiment.replicates,
+                "another": replicate("another", seed=43),
+            }
+        }
+    )
+    with patch("viper.authoring.read_source", return_value=baseline.source) as read:
+        drafts = expand(study, env=baseline.env)
+        assert len(drafts) == 2
+        assert all(draft.source == baseline.source for draft in drafts)
+        read.assert_called_once_with()
+        read.reset_mock()
+        explicit = expand(study, source=baseline.source, env=baseline.env)
+        assert all(draft.source == baseline.source for draft in explicit)
+        assert expand(study, env=baseline.env, variants=()) == ()
+        read.assert_not_called()
+
+
 def test_variant_config_identity_is_stable_across_run_plans(tmp_path: Path) -> None:
     """Retain one variant binding while compiling different run-owned paths."""
     first, draft = _compiled_plan(tmp_path)

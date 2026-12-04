@@ -649,7 +649,7 @@ def plan(
     variant: VariantId | None = None,
     replicate: ReplicateId | None = None,
     benchmark: BenchmarkDraft | None = None,
-    source: GitSource,
+    source: GitSource | None = None,
     env: EnvSpec,
     reproducibility: Literal["reproducible", "relaxed"] | RuntimeSpec = (
         "reproducible"
@@ -664,8 +664,8 @@ def plan(
     selection when the experiment contains exactly one of that kind.
     Explicit names must exist in the experiment. Alternatively, stage creates
     a single-stage experiment with the selected output and seed (default 0).
-    Resolve settings once;
-    later execution consumes the frozen settings as its authority.
+    Omit source to capture the current workspace's Git identity. Resolve source
+    and settings during authoring; execution consumes the saved values.
     """
     run_id = _new_run_id()
     if stage is not None:
@@ -717,7 +717,7 @@ def plan(
             replicate=replicate,
             run_id=run_id,
             benchmark=benchmark,
-            source=source,
+            source=read_source() if source is None else source,
             env=env,
             reproducibility=settings,
             execution_policy=execution_policy,
@@ -1650,7 +1650,7 @@ def expand(
     *,
     run_ids: RunIdMap | None = None,
     benchmark: BenchmarkDraft | None = None,
-    source: GitSource,
+    source: GitSource | None = None,
     env: EnvSpec,
     reproducibility: Literal["reproducible", "relaxed"] | RuntimeSpec = (
         "reproducible"
@@ -1666,7 +1666,7 @@ def expand(
     Omitted filters select all declared names. The returned tuple is
     ordered by variant, then replicate, regardless of filter order. Each plan
     is copied as in plan(); file writes occur during freezing.
-    Resolve policy and resource defaults once for the entire selected set.
+    Resolve source, policy, and resource defaults once for the entire selected set.
     """
     if variants is not None and len(variants) != len(set(variants)):
         raise ValueError("variant filter contains duplicates")
@@ -1716,6 +1716,9 @@ def expand(
     execution_policy, settings = resolve_execution_policy(
         reproducibility, parallelism=parallelism
     )
+    if not assigned:
+        return ()
+    source = read_source() if source is None else source
     return tuple(
         deepcopy(
             RunPlanDraft(
