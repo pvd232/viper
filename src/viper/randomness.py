@@ -29,6 +29,17 @@ class PythonRNGState(ProtocolModel):
     internal_state: tuple[int, ...] = Field(min_length=1)
     gaussian_cache: float | None
 
+    @model_validator(mode="after")
+    def validate_restorable(self) -> PythonRNGState:
+        """Require a Python random state accepted by the runtime."""
+        try:
+            random.Random(0).setstate(
+                (self.version, self.internal_state, self.gaussian_cache)
+            )
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValueError("invalid Python RNG state") from exc
+        return self
+
 
 UInt32 = Annotated[int, Field(ge=0, lt=2**32)]
 

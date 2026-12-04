@@ -30,6 +30,7 @@ from viper._workers.objects import local_object
 from viper.artifact_values import FileObject
 from viper.randomness import (
     JaxKeyState,
+    PythonRNGState,
     capture_jax_key,
     capture_main_process_rng,
     restore_jax_key,
@@ -281,6 +282,15 @@ class ResumeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("internal_state", ((1,), (2**64,) * 625))
+def test_python_rng_rejects_unrestorable_state(internal_state: tuple[int, ...]) -> None:
+    """Reject malformed checkpoint RNG state without changing the global generator."""
+    before = random.getstate()
+    with pytest.raises(ValidationError, match="invalid Python RNG state"):
+        PythonRNGState(version=3, internal_state=internal_state, gaussian_cache=None)
+    assert random.getstate() == before
 
 
 def test_resume_state_from_scoped_checkpoint(tmp_path: Path) -> None:

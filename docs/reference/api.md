@@ -133,7 +133,8 @@ For independent JAX execution, install `viper-provenance[jax]` and pass
 settings use highest matmul precision and deterministic GPU compiler options.
 For CUDA, install the matching JAX CUDA dependencies and select one device in
 the environment. Named keys remain available in `ReproducibilitySpec.jax_keys`
-for mixed-framework workloads. Stage workers supply the initialized keys
+for ordinary mixed-framework workloads. Benchmarks with declared JAX keys
+require `JaxReproducibilitySpec`. Stage workers supply the initialized keys
 through `StageContext.jax_keys` and record each key name, implementation, seed,
 and initial-state digest.
 Saved `RunPlan` records require both fields. The verifier checks that the

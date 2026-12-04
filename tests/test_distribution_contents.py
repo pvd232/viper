@@ -202,6 +202,10 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
             else f"v{version}"
         )
         base = f"https://github.com/pvd232/viper/blob/{tag}/"
+        assert set(re.findall(rb"viper-provenance==([0-9][0-9.a-z]*)", metadata)) == {
+            version.encode()
+        }
+        assert set(re.findall(rb"git clone --branch (\S+)", metadata)) == {tag.encode()}
         assert (base + "docs/how-to/journals.md").encode() in metadata
         assert (base + "examples/cpu_quickstart.py").encode() in metadata
         assert (

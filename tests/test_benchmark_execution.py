@@ -525,6 +525,15 @@ def test_benchmark_numerical_controls_are_not_preset_labels() -> None:
         _verify_benchmark_numerics(settings, cuda=False)
     _verify_benchmark_numerics(torch, cuda=True)
     _verify_benchmark_numerics(JaxReproducibilitySpec(enable_x64=True), cuda=True)
+    for settings in (torch, NumPyReproducibilitySpec(framework="numpy")):
+        mixed = settings.model_copy(update={"jax_keys": {"training": "threefry2x32"}})
+        with pytest.raises(VerificationError, match="JAX keys require the JAX runtime"):
+            _verify_benchmark_numerics(mixed, cuda=False)
+    with pytest.raises(VerificationError, match="JAX keys require the JAX runtime"):
+        _verify_benchmark_numerics(
+            torch.model_copy(update={"jax_keys": {"training": "threefry2x32"}}),
+            cuda=True,
+        )
     for settings in (
         torch.model_copy(
             update={

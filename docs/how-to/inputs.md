@@ -288,4 +288,5 @@ The `HttpContext` fields provide the values needed by the client:
 Return `HttpResult(body=context.destination, response=observed_response)` after
 writing the body. `observed_response` must be an `ObservedHttpResponse` populated
 from the actual HTTP response. Its schema in [viper.http](../../src/viper/http.py)
-defines the status, headers, redirect history, and body identity to record.
+records the observed URL, status and selected headers. VIPER computes the body
+identity and records it in the retrieval receipt.

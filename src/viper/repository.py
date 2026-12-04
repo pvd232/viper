@@ -579,7 +579,7 @@ data_study = experiment(
     variants=(
         variant(
             "baseline",
-            stages=(holdout, prepared),
+            stages=(holdout,),
             estimator=holdout.outputs["test_data"],
         ),
     ),
@@ -608,7 +608,7 @@ if __name__ == "__main__":
         python_env=observe_python_env(),
     )
     with workflow(root) as publication:
-        # Reuse the same completed data run for every candidate.
+        # Reuse the fixed holdout; prepare the current training data separately.
         index = catalog(root=root)
         saved = (
             index.runs(
@@ -625,6 +625,9 @@ if __name__ == "__main__":
             )
             data_reference = data_run.reference
         print("Test data run:", data_reference.stored_at.path, flush=True)
+        training_data = execution.run(
+            plan(stage=prepared, seed=7, source=source, env=environment)
+        )
 
         # The benchmark and eval require the immutable completed data reference.
         test_data = run_artifact(
@@ -640,7 +643,7 @@ if __name__ == "__main__":
             stage_id="embed",
             config=EmbedConfig(dimensions=1),
             file_access="declared",
-            inputs=(run_artifact(data_reference, "train_data", "result", root=root),),
+            inputs=(run_artifact(training_data.reference, root=root),),
             outputs={{
                 'embedding': output(
                     path="features.json", loader=load_bytes, data_role=DataRole.TRAIN

@@ -95,6 +95,43 @@ def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
     for attempt in (1, 2):
         assert (run_path.parent / "attempts" / str(attempt) / "resolved.yaml").is_file()
 
+    # The holdout stays fixed while a changed training source yields a different model.
+    (root / "inputs/train.csv").write_text("x,y\n1,5\n2,10\n3,15\n")
+    run_git(root, "add", "inputs/train.csv")
+    run_git(root, "commit", "--quiet", "-m", "change training data")
+    changed = subprocess.run(
+        (sys.executable, "run.py"),
+        cwd=root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    assert changed.returncode != 0
+    assert "starter benchmark failed" in changed.stderr, changed.stdout + changed.stderr
+    changed_path = Path(
+        next(
+            line.removeprefix("Run YAML: ")
+            for line in changed.stdout.splitlines()
+            if line.startswith("Run YAML: ")
+        )
+    )
+    changed_result = BenchmarkResult.model_validate(
+        parse_yaml_bytes(changed_path.with_name("benchmark.result.yaml").read_bytes())
+    )
+    assert changed_result.status == "failed"
+    assert changed_result.benchmark.sha256 == result.benchmark.sha256
+    assert changed_result.artifacts[0].artifact == result.artifacts[0].artifact
+    assert (
+        changed_result.artifacts[0].candidate_digest
+        != result.artifacts[0].candidate_digest
+    )
+    assert changed_result.artifacts[0].passed
+    assert changed_result.metrics[0].matched
+    assert changed_result.metrics[0].candidate_value == pytest.approx(
+        234**0.5, abs=1e-4
+    )
+
 
 def test_numpy_checkpoint_continuation(tmp_path: Path) -> None:
     """Run independent NumPy training workers and compare exact terminal bytes."""

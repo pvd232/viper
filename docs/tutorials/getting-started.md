@@ -9,7 +9,7 @@ which parts VIPER records.
 VIPER requires Python 3.11 or newer.
 
 ```bash
-git clone --branch refactor/protocol-consolidation https://github.com/pvd232/viper.git
+git clone --branch v0.7.1 https://github.com/pvd232/viper.git
 cd viper
 python -m venv .venv
 source .venv/bin/activate

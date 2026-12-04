@@ -66,8 +66,8 @@ materialized and verified before computation, including artifacts stored in
 the cloud. Same-run intermediate artifacts remain permitted.
 
 Deterministic numerical controls and declared file-access evidence are
-current benchmark admission requirements; they do not establish hermetic
-isolation. Future hermetic execution will enforce filesystem isolation and
+current benchmark admission requirements. Declared JAX keys require the JAX
+runtime; these checks do not establish hermetic isolation. Future hermetic execution will enforce filesystem isolation and
 prohibit network access during benchmark computation.
 
 ### Future network-constrained acquisition

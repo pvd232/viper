@@ -25,24 +25,25 @@ verified run evidence
 
 ## Install VIPER
 
-Install VIPER [0.5.0](docs/releases/0.5.0.md) in your project environment:
+Install VIPER [0.7.1](docs/releases/0.7.1.md) in your project environment:
 
 ```bash
-python -m pip install 'viper-provenance==0.5.0'
+python -m pip install 'viper-provenance==0.7.1'
 ```
 
 With uv, add it to your project:
 
 ```bash
-uv add 'viper-provenance==0.5.0'
+uv add 'viper-provenance==0.7.1'
 ```
 
 The base installation supports local artifact management, provenance inspection,
 and explicitly selected CPU NumPy computation
 (`NumPyReproducibilitySpec(framework="numpy")`). The default PyTorch execution
-policy requires `viper-provenance[torch]`. Exact training resumption currently
-uses the PyTorch contract. The `gcs`, `hf`, `journal`, `resume`, and `mcp`
-extras install their respective integrations.
+policy requires `viper-provenance[torch]`. PyTorch training checkpoints require
+the `resume` extra; CPU NumPy and [JAX](docs/how-to/retry-restore-compare.md#jax-training)
+use application-owned checkpoints. The `gcs`, `hf`, `journal`, `jax`, and
+`mcp` extras install their respective integrations.
 
 ## Run the CPU quickstart
 
@@ -50,7 +51,7 @@ VIPER requires Python 3.11 or newer. Clone the repository, create an isolated
 environment, and run the CPU example:
 
 ```bash
-git clone --branch v0.5.0 https://github.com/pvd232/viper.git
+git clone --branch v0.7.1 https://github.com/pvd232/viper.git
 cd viper
 python -m venv .venv
 source .venv/bin/activate
@@ -293,12 +294,12 @@ for later access.
 ## Start your own workspace
 
 Create a dedicated environment outside VIPER's Git repository. Install
-[VIPER 0.5.0](docs/releases/0.5.0.md), then generate a workspace:
+[VIPER 0.7.1](docs/releases/0.7.1.md), then generate a workspace:
 
 ```bash
 python -m venv viper-env
 source viper-env/bin/activate
-python -m pip install 'viper-provenance==0.5.0'
+python -m pip install 'viper-provenance==0.7.1'
 mkdir my-workspace
 cd my-workspace
 viper init
@@ -323,15 +324,14 @@ the generated guide explains the local Python import path and required
 ignore rules. Conflicting scaffold files cause initialization to stop before
 writing new files.
 
-Replace the remote URL with your workspace's repository URL. The 0.5.0
-example above uses HTTPS; VIPER 0.6.0 also accepts
-[supported SSH remotes](docs/reference/api.md#author-and-execute-an-experiment),
+Replace the remote URL with your workspace's HTTPS or
+[supported SSH URL](docs/reference/api.md#author-and-execute-an-experiment),
 such as `git@github.com:YOUR_ACCOUNT/my-workspace.git`.
 Replace the reader's path argument with the actual `Run YAML:` path
 printed by the training driver. The starter prepares fixed held-out data,
 fits a numerical model, saves its checkpoint and predictions, and independently
-confirms the benchmark. The generated `run.py` declares its stages directly;
-the evaluation and benchmark declarations bind the completed data run.
+confirms the benchmark. The generated `run.py` declares its stages directly, seals the holdout once,
+and prepares the current training data for each candidate.
 The scaffold pins the installed VIPER version. The sample journal's learned
 indexing is disabled for offline execution. Replace the stage computations with your model's implementation and
 commit changes before execution.

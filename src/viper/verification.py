@@ -1689,14 +1689,6 @@ def verify_benchmark_evidence(
         )
     )
 
-    verify_download_identities(
-        {
-            name: result
-            for name, result in verified_run.resolved_stages.items()
-            if isinstance(result, DownloadResult)
-        },
-        confirmation_stages,
-    )
     _verify_benchmark_fixed_inputs(
         verified_run, confirmation_stages, confirmation_inputs
     )

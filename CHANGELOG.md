@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-## 0.7.0 — release candidate
+## 0.7.1 — 2026-12-04
+
+- Seal the current training corpus independently of the starter's fixed holdout.
+- Reject uncertified mixed-framework numerical controls and unrestorable Python RNG states.
+- Correct installation instructions and enforce version parity in distribution tests.
+- See the [release notes](docs/releases/0.7.1.md).
+
+## 0.7.0 — 2026-12-04
 
 - Seal HTTP acquisitions using independently optional expected size and digest;
   enforce the established identity across retries.
@@ -11,6 +18,7 @@
 - Require probe-scoped HTTP policies for opt-in aria2 retrievals.
 - Replace output container classes with typed dictionaries. Serialized mappings
   remain unchanged.
+- Support exact CPU NumPy checkpoint continuation without Torch or JAX.
 - See the [release notes](docs/releases/0.7.0.md).
 
 ## 0.6.1 — 2026-12-04

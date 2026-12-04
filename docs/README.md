@@ -50,6 +50,8 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
+[0.7.1](releases/0.7.1.md) fixes starter data selection, benchmark admission and checkpoint validation.
+
 [0.7.0](releases/0.7.0.md) consolidates acquisition identities, benchmark admission and output mappings.
 
 [0.6.1](releases/0.6.1.md) adds independent JAX execution and scientific HTTP retrieval defaults.

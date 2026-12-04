@@ -203,7 +203,7 @@ quickstart's training function and connects it to the sorted CSV output.
 
 An evaluation stage consumes a `model`, a `test` dataset, and at least one named
 split. The test and splits must be artifacts from a completed run with data
-role `eval` or `benchmark`. The model can come from an earlier stage in the
+role `test` or `benchmark`. The model can come from an earlier stage in the
 current run or a completed run.
 
 Run the complete [evaluation example](../../examples/evaluation.py) from the
@@ -213,14 +213,14 @@ repository root:
 python -m examples.evaluation
 ```
 
-It first trains a baseline and publishes test data and split indices in a separate run, then trains
-and evaluates the model, and finally executes the benchmark confirmation.
+It first seals training data, test data and split indices in a separate run, then
+trains and evaluates the model, and finally executes the benchmark confirmation.
 The printed `data`, `result`, and `benchmark` paths identify each saved result.
 
-`evaluation_stage(test_data, test_split)` below accepts two artifacts from a
-completed run: a CSV with an `x,y` header and a JSON list of row indices such
-as `[0, 2]`. It imports `training` from the CPU quickstart. The complete
-[evaluation example](../../examples/evaluation.py) creates the test artifacts
+`evaluation_stage(training, test_data, test_split)` accepts the training stage
+and two artifacts from a completed run: a CSV with an `x,y` header and a JSON
+list of row indices such as `[0, 2]`. The complete
+[evaluation example](../../examples/evaluation.py) creates these declarations
 and calls this function.
 
 The returned stage connects the model to its metric:
@@ -241,7 +241,6 @@ from viper.roles import DataRole
 
 import json
 
-from examples.cpu_quickstart import training
 from examples.workflow_functions import load_text
 from viper.authoring import StageDraft, input, stage
 from viper.benchmark import RunArtifactDraft
@@ -292,7 +291,7 @@ rmse = measure(
 
 
 def evaluation_stage(
-    test_data: RunArtifactDraft, test_split: RunArtifactDraft
+    training: StageDraft, test_data: RunArtifactDraft, test_split: RunArtifactDraft
 ) -> StageDraft:
     """Evaluate the trained model against saved test rows and split indices."""
     return stage(

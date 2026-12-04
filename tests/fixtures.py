@@ -1,6 +1,7 @@
 """Shared protocol objects used by independent test modules."""
 
 import hashlib
+import random
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -373,7 +374,7 @@ def resume_state(
         main_process_rng=MainProcessRNGState(
             python=PythonRNGState(
                 version=3,
-                internal_state=(1,),
+                internal_state=random.Random(0).getstate()[1],
                 gaussian_cache=None,
             ),
             numpy=NumPyRNGState(

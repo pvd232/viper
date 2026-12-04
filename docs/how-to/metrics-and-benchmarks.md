@@ -206,7 +206,8 @@ intermediates and verified cloud artifact materialization remain supported. Benc
 state; PyTorch must enforce deterministic algorithms without warning-only
 fallback or cuDNN benchmarking, with a cuBLAS workspace setting on CUDA.
 NumPy and JAX must use single-thread numerical settings, and JAX must enforce
-deterministic algorithms. Custom configurations qualify based on their controls,
+deterministic algorithms. Declared JAX keys require the JAX runtime in a
+benchmark. Custom configurations qualify based on their controls,
 not their preset label. Set `file_access="declared"` on every computation stage in the
 benchmarked plan. The verifier requires matching file-access evidence for the
 original producing invocations, including reused stages. This cooperative

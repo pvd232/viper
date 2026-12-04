@@ -321,7 +321,7 @@ def execute_stage_process(
             run.run_id,
             attempt_id,
             stage_reference.stage_id,
-            dict(stage_spec.outputs.items()),
+            stage_spec.outputs,
         ),
     )
     command = ("python", "-m", "viper._workers.stages")

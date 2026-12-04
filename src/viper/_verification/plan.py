@@ -409,6 +409,8 @@ def verify_benchmark_spec(
 
 def _verify_benchmark_numerics(settings: RuntimeSpec, *, cuda: bool) -> None:
     """Admit verified deterministic controls, independently of preset labels."""
+    if settings.jax_keys and not isinstance(settings, JaxReproducibilitySpec):
+        raise VerificationError("benchmark JAX keys require the JAX runtime")
     deterministic = settings.numpy_randomness.capture_legacy_global
     if isinstance(settings, ReproducibilitySpec):
         controls = settings.determinism

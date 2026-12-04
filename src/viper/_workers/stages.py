@@ -324,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
                 run.run_id,
                 binding.attempt_id,
                 binding.stage_id,
-                dict(stage.outputs.items()),
+                stage.outputs,
             ).items()
         }
         for output_path in output_paths.values():
