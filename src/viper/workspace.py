@@ -26,6 +26,7 @@ from .references import (
     RunPlanRef,
     SnapshotFileRef,
     mismatch,
+    same_git_repository,
 )
 from .repository import resolve_path
 from .runs import RunPlan, RunStageRef
@@ -222,7 +223,7 @@ def checked_plan_reference(
     fetcher: StorageFetcher,
 ) -> RunPlanRef:
     """Pin the canonical workspace plan and check its exact immutable bytes."""
-    if source.repository != run.source.repository:
+    if not same_git_repository(source.repository, run.source.repository):
         raise WorkspaceError("Git origin differs from RunPlan.source.repository")
     expected = f"{run_root(run)}/spec.yaml"
     if path.resolve() != root / expected:
@@ -242,7 +243,7 @@ def checked_plan_reference(
             )
     if plan.stored_at.path != expected or (
         isinstance(plan.stored_at, GitFileRef)
-        and plan.stored_at.repository != source.repository
+        and not same_git_repository(plan.stored_at.repository, source.repository)
     ):
         raise WorkspaceError("immutable plan reference differs from workspace identity")
     if mismatch(raw, plan.bytes, plan.sha256) is not None:

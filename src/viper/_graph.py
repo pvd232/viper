@@ -44,6 +44,7 @@ from .references import (
     StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
+    same_git_repository,
     snapshot_for,
     snapshot_location,
 )
@@ -458,7 +459,7 @@ def enroll_plan_inputs(
     if current_session() is None:
         return
     repository = str(read_source(root).repository)
-    if repository != str(run.source.repository):
+    if not same_git_repository(repository, run.source.repository):
         raise ValueError("Git origin differs from RunPlan.source.repository")
     fetcher = RunFetcher(root, ArtifactStore(root), repository)
     for stage in run.stages:

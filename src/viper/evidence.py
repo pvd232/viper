@@ -19,6 +19,7 @@ from .references import (
     RunResultRef,
     SnapshotFileRef,
     StorageModel,
+    same_git_repository,
 )
 from .reuse import (
     ReusedStageCompletion,
@@ -52,10 +53,10 @@ class VerificationPolicy:
 
     def permits_source(self, repository: object) -> bool:
         """Check whether the source repository is approved for execution."""
-        normalized = str(repository).rstrip("/")
-        return normalized in {
-            trusted.rstrip("/") for trusted in self.trusted_source_repositories
-        }
+        return any(
+            same_git_repository(repository, trusted)
+            for trusted in self.trusted_source_repositories
+        )
 
 
 @dataclass(frozen=True)

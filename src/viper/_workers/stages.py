@@ -28,7 +28,7 @@ from ..metrics import (
     bind_stage_metric,
     is_recomputed_metric,
 )
-from ..references import mismatch
+from ..references import mismatch, same_git_repository
 from ..repository import read_source, resolve_path
 from ..runs import RunPlan
 from ..runtime import (
@@ -243,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         run_directory = run_root(run)
         if worker_context.run_spec_path.resolve() != root / run_directory / "spec.yaml":
             raise ValueError("startup.plan: run plan path differs")
-        if read_source(root).repository != run.source.repository:
+        if not same_git_repository(read_source(root).repository, run.source.repository):
             raise ValueError("startup.plan: workspace origin differs")
         experiment_raw = (root / experiment_spec_path(run.experiment_id)).read_bytes()
         if mismatch(

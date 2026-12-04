@@ -33,6 +33,7 @@ from .references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
+    same_git_repository,
 )
 from .repository import read_local_git_source, read_source
 from .storage import (
@@ -197,7 +198,8 @@ class RunFetcher:
         """Try this checkout and matching original producer checkouts."""
         roots = (
             [self.repository_root]
-            if authenticate or str(location.repository) == self.source_repository
+            if authenticate
+            or same_git_repository(location.repository, self.source_repository)
             else []
         )
         roots.extend(sorted(self._local_git_roots - {self.repository_root}))
@@ -206,7 +208,9 @@ class RunFetcher:
                 if authenticate:
                     return root, read_local_git_source(root, location)
                 if root != self.repository_root and (
-                    read_source(root).repository != location.repository
+                    not same_git_repository(
+                        read_source(root).repository, location.repository
+                    )
                 ):
                     continue
                 return root, run_git(root, "show", f"{location.commit}:{location.path}")
@@ -221,7 +225,9 @@ class RunFetcher:
         try:
             return self._local_git_file(location, authenticate=authenticate)
         except VerificationError:
-            if not authenticate and str(location.repository) == self.source_repository:
+            if not authenticate and same_git_repository(
+                location.repository, self.source_repository
+            ):
                 raise
         checkout_identity = hashlib.sha256(
             f"{location.repository}\0{location.commit}".encode()

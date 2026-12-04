@@ -32,6 +32,7 @@ from ..references import (
     ResolvedArtifactPointerRef,
     RunPlanRef,
     mismatch,
+    same_git_repository,
     storage_file,
 )
 from ..roles import DataRole
@@ -291,9 +292,8 @@ def verify_run_spec(
         raise VerificationError(
             "resolved run spec reference is outside the canonical run path"
         )
-    if (
-        isinstance(reference.stored_at, GitFileRef)
-        and reference.stored_at.repository != file_run.source.repository
+    if isinstance(reference.stored_at, GitFileRef) and not same_git_repository(
+        reference.stored_at.repository, file_run.source.repository
     ):
         raise VerificationError(
             "resolved run spec and source snapshot must use one Git repository"
@@ -413,7 +413,7 @@ def verify_run_plan_relationships(
 
     def require_source_snapshot(location: GitFileRef, label: str) -> None:
         if (
-            location.repository != run.source.repository
+            not same_git_repository(location.repository, run.source.repository)
             or location.commit != run.source.commit
         ):
             raise VerificationError(f"{label} must belong to the run source snapshot")

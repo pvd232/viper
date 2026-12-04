@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .._graph import enroll_run
 from .._offload import PublicationSession
-from .._source import RunFetcher, run_git
+from .._source import RunFetcher
 from .._terminal import (
     read_local_run_terminal,
     resolve_benchmark_reference,
@@ -29,9 +29,10 @@ from ..evidence import VerificationPolicy
 from ..references import (
     ResolvedBenchmarkResultRef,
     ResolvedBenchmarkSpecRef,
+    same_git_repository,
     storage_file,
 )
-from ..repository import resolve_execution_path, resolve_path
+from ..repository import read_source, resolve_execution_path, resolve_path
 from ..runs import RunAttempt, RunPlan, RunResult
 from ..serialization import parse_yaml_bytes, serialize_document, write_synchronized
 from ..storage import (
@@ -69,12 +70,10 @@ def benchmark(
         candidate_raw = candidate_path.read_bytes()
         candidate = RunResult.model_validate(parse_yaml_bytes(candidate_raw))
         run_spec_path = candidate_path.with_name("spec.yaml")
-        source_repository = (
-            run_git(root, "remote", "get-url", "origin").decode().strip()
-        )
+        source_repository = str(read_source(root).repository)
         fetcher = RunFetcher(root, ArtifactStore(root), source_repository)
         run = RunPlan.model_validate(parse_yaml_bytes(fetcher.read(candidate.spec)))
-        if str(run.source.repository) != source_repository:
+        if not same_git_repository(run.source.repository, source_repository):
             raise BenchmarkExecutionError(
                 "Git origin differs from candidate source repository"
             )

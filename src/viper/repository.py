@@ -17,7 +17,12 @@ from pydantic import Field, ValidationError
 import viper._subprocess as subprocess
 
 from ._schema import ProtocolModel, RelPath
-from .references import GitFileRef, GitSource
+from .references import (
+    GitFileRef,
+    GitSource,
+    git_repository_identity,
+    same_git_repository,
+)
 
 PACKAGE_PATTERN = re.compile(r"[a-z][a-z0-9_]*\Z")
 ROOT_FILES: dict[str, str] = {
@@ -119,7 +124,7 @@ def resolve_execution_path(
 
 
 def read_source(root: Path | None = None, *, remote: str = "origin") -> GitSource:
-    """Read the checked-out commit and HTTP(S) URL of the selected Git remote.
+    """Read the checked-out commit and normalized identity of the selected Git remote.
 
     Return the committed source identity used by plans. Raise RootError when
     the workspace, HEAD, or remote is unavailable. GitSource validates the URL.
@@ -142,13 +147,15 @@ def read_source(root: Path | None = None, *, remote: str = "origin") -> GitSourc
         raise RootError(
             "cannot read the committed source and selected Git remote"
         ) from exc
-    return GitSource.model_validate({"repository": repository, "commit": commit})
+    return GitSource.model_validate(
+        {"repository": git_repository_identity(repository), "commit": commit}
+    )
 
 
 def require_source_history(root: Path, source: GitSource) -> None:
     """Require a pinned commit in HEAD ancestry or the origin-tracking history."""
     origin = read_source(root)
-    if origin.repository != source.repository:
+    if not same_git_repository(origin.repository, source.repository):
         raise RootError("Git origin differs from source repository")
     if origin.commit == source.commit:
         return

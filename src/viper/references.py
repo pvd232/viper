@@ -6,8 +6,16 @@ import builtins
 import hashlib
 import re
 from typing import Annotated, Literal, overload
+from urllib.parse import urlsplit
 
-from pydantic import ConfigDict, Field, HttpUrl, TypeAdapter, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    HttpUrl,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 from ._schema import (
     SHA256,
@@ -22,12 +30,74 @@ from ._schema import (
 from .ids import HumanId, OutputName, StageId
 
 
+def git_repository_identity(repository: object) -> str:
+    """Compare conventional hosted Git URLs without rewriting stored references."""
+    original = str(repository)
+    if re.search(r"[\x00-\x20\x7f\\]", original):
+        return original
+    scp = re.fullmatch(r"git@([a-zA-Z0-9.-]+):([^/].*)", original)
+    candidate = f"ssh://git@{scp[1]}/{scp[2]}" if scp else original
+    try:
+        url = urlsplit(candidate)
+        host = url.hostname
+        if host not in {"github.com", "gitlab.com", "bitbucket.org"}:
+            return original
+        if "?" in candidate or "#" in candidate:
+            return original
+        if url.scheme == "ssh":
+            if (
+                url.username != "git"
+                or url.password is not None
+                or url.port not in (None, 22)
+            ):
+                return original
+        elif url.scheme == "https":
+            if (
+                url.username is not None
+                or url.password is not None
+                or url.port not in (None, 443)
+            ):
+                return original
+        else:
+            return original
+    except ValueError:
+        return original
+    path = url.path.removesuffix("/").removesuffix(".git")
+    parts = path.removeprefix("/").split("/")
+    if (
+        len(parts) < 2
+        or (host != "gitlab.com" and len(parts) != 2)
+        or any(
+            part in {".", ".."} or re.fullmatch(r"[a-zA-Z0-9_.-]+", part) is None
+            for part in parts
+        )
+        or parts[-1].endswith(".git")
+    ):
+        return original
+    return f"https://{host}{path}"
+
+
+def same_git_repository(left: object, right: object) -> bool:
+    """Compare source identities while retaining their exact persisted coordinates."""
+    return str(left) == str(right) or (
+        git_repository_identity(left) == git_repository_identity(right)
+    )
+
+
 class GitSource(ProtocolModel):
     """A repository snapshot identified by an exact Git commit."""
 
     kind: Literal["git"] = "git"
     repository: HttpUrl
     commit: GitCommit
+
+    @field_validator("repository", mode="before")
+    @classmethod
+    def normalize_ssh_repository(cls, value: object) -> object:
+        """Accept hosted SSH remotes as HTTPS identities; preserve saved HTTP URLs."""
+        if isinstance(value, str) and not value.startswith(("http://", "https://")):
+            return git_repository_identity(value)
+        return value
 
 
 class GitFileRef(GitSource):

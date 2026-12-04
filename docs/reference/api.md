@@ -55,6 +55,12 @@ checked-out commit and the HTTP(S) URL of `origin`. Select another remote with
 `execution.run(draft)` uses the same discovery; supply `root=root`
 to execute elsewhere. Missing workspace, commit, or remote information raises
 `RootError`. Invalid source URLs fail `GitSource` validation.
+Standard `git@host:owner/repository.git` and `ssh://git@host/owner/repository.git`
+remotes for GitHub, GitLab, and Bitbucket resolve to the same HTTPS identity as
+their HTTPS counterparts (including an optional `.git` suffix). SSH usernames,
+ports, or hosts outside those conventions require an explicit supported URL.
+VIPER retains existing frozen Git coordinates and leaves Git remote settings
+and authentication unchanged.
 
 The [policy example](../../examples/execution_policies.py) runs the training
 experiment with reproducible, relaxed, or custom settings. Saved plans retain the

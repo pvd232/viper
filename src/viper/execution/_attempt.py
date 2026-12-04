@@ -50,6 +50,7 @@ from ..references import (
     SnapshotFileRef,
     StageResultRef,
     resolve_snapshot_file_ref,
+    same_git_repository,
     storage_file,
 )
 from ..repository import read_source
@@ -401,7 +402,7 @@ def execute_attempt(
         try:
             origin = read_source(root)
             if (
-                origin.repository != run.source.repository
+                not same_git_repository(origin.repository, run.source.repository)
                 or run_path.read_bytes() != run_raw
             ):
                 raise WorkspaceError("workspace origin or selected run plan differs")
