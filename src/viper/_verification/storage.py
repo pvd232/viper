@@ -53,6 +53,7 @@ from ..references import (
     StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
+    same_git_repository,
 )
 from ..repository import read_local_git_source
 from ..roles import DataRole
@@ -210,7 +211,7 @@ def fetch_git_file_bytes(
                 str(location.repository),
             )
             origin = str(location.repository)
-        if origin != str(location.repository):
+        if not same_git_repository(origin, location.repository):
             raise VerificationError("Git checkout repository differs from reference")
         try:
             fetched_commit = (

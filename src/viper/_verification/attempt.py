@@ -43,6 +43,7 @@ from ..references import (
     StageResultSnapshotRef,
     mismatch,
     resolve_snapshot_file_ref,
+    same_git_repository,
 )
 from ..reuse import ExecutedStageCompletion, ReusedStageCompletion
 from ..runs import RunAttempt, RunPlan
@@ -229,7 +230,7 @@ def _verify_invocations(
             )
         source = completion.source.stored_at
         if (
-            source.repository != run.source.repository
+            not same_git_repository(source.repository, run.source.repository)
             or source.commit != run.source.commit
         ):
             raise VerificationError(

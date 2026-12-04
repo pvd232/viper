@@ -29,6 +29,8 @@ from ..evidence import VerificationPolicy
 from ..references import (
     ResolvedBenchmarkResultRef,
     ResolvedBenchmarkSpecRef,
+    git_repository_identity,
+    same_git_repository,
     storage_file,
 )
 from ..repository import resolve_execution_path, resolve_path
@@ -69,12 +71,12 @@ def benchmark(
         candidate_raw = candidate_path.read_bytes()
         candidate = RunResult.model_validate(parse_yaml_bytes(candidate_raw))
         run_spec_path = candidate_path.with_name("spec.yaml")
-        source_repository = (
+        source_repository = git_repository_identity(
             run_git(root, "remote", "get-url", "origin").decode().strip()
         )
         fetcher = RunFetcher(root, ArtifactStore(root), source_repository)
         run = RunPlan.model_validate(parse_yaml_bytes(fetcher.read(candidate.spec)))
-        if str(run.source.repository) != source_repository:
+        if not same_git_repository(run.source.repository, source_repository):
             raise BenchmarkExecutionError(
                 "Git origin differs from candidate source repository"
             )

@@ -1015,6 +1015,26 @@ class FileVerificationTests(unittest.TestCase):
             self.assertEqual(
                 fetch_git_file_bytes(location, checkout=checkout), expected
             )
+            ssh = "git@github.com:example/viper-project.git"
+            subprocess.run(
+                ("git", "-C", checkout, "remote", "set-url", "origin", ssh),
+                check=True,
+            )
+            hosted = git_file("record.txt", commit=commit)
+            config_bytes = (checkout / ".git/config").read_bytes()
+            self.assertEqual(fetch_git_file_bytes(hosted, checkout=checkout), expected)
+            self.assertEqual((checkout / ".git/config").read_bytes(), config_bytes)
+            with self.assertRaisesRegex(
+                VerificationError, "checkout repository differs"
+            ):
+                fetch_git_file_bytes(
+                    hosted.model_copy(
+                        update={
+                            "repository": HttpUrl("https://github.com/example/other")
+                        }
+                    ),
+                    checkout=checkout,
+                )
 
     def test_resolved_file_requires_matching_bytes(self) -> None:
         """Verify that resolved file requires matching bytes."""
@@ -1105,7 +1125,18 @@ class RunAndStageVerificationTests(unittest.TestCase):
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
         raw = yaml_bytes(run)
-        location = git_file(f"{RUN_ROOT}/spec.yaml").model_copy(
+        location = git_file(f"{RUN_ROOT}/spec.yaml")
+        equivalent = location.model_copy(
+            update={"repository": HttpUrl(str(location.repository) + ".git")}
+        )
+        self.assertEqual(
+            verify_run_spec(
+                RunPlanRef(sha256=sha256(raw), bytes=len(raw), stored_at=equivalent),
+                fetcher=lambda _: raw,
+            ),
+            run,
+        )
+        location = location.model_copy(
             update={"repository": "https://github.com/example/other"}
         )
         record = RunResult.model_construct(
@@ -1871,9 +1902,21 @@ class RunPlanRelationshipTests(unittest.TestCase):
         run, _ = run_spec([("train", train)])
         experiment, variant = experiment_and_variant(
             {"train": train},
-            metrics=(metric_spec("pearson_correlation", "evaluation"),),
+            metrics=(metric_spec("training_loss", "training"),),
         )
 
+        equivalent = run.env.lockfile.model_copy(
+            update={"repository": HttpUrl(str(run.source.repository) + ".git")}
+        )
+        verify_run_plan_relationships(
+            run.model_copy(
+                update={"env": run.env.model_copy(update={"lockfile": equivalent})}
+            ),
+            experiment,
+            variant,
+            None,
+            {"train": train},
+        )
         wrong_lockfile = run.model_copy(
             update={
                 "env": run.env.model_copy(

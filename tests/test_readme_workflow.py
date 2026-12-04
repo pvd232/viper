@@ -43,12 +43,19 @@ from viper.inputs import StoredInputRef
 from viper.journals import JournalSettings
 from viper.metrics import MeasurementSink, MetricContext, MetricHandle
 from viper.references import (
+    GitFileRef,
+    GitSource,
     LocalFileRef,
     ResolvedArtifactPointerRef,
     RunResultRef,
     snapshot_for,
 )
-from viper.repository import RootError, read_source
+from viper.repository import (
+    RootError,
+    read_local_git_source,
+    read_source,
+    require_source_history,
+)
 from viper.resume import load_resume_state
 from viper.roles import DataRole
 from viper.runs import RunAttempt, RunPlan, RunResult
@@ -966,6 +973,54 @@ def test_read_source_identifies_commit_and_selected_remote(
     mirror = read_source(policy_workspace, remote="mirror")
     assert mirror.commit == source.commit
     assert str(mirror.repository) == "https://github.com/example/mirror"
+
+
+@pytest.mark.parametrize(
+    "remote",
+    (
+        "git@github.com:example/viper.git",
+        "ssh://git@github.com/example/viper.git",
+        "ssh://git@github.com:22/example/viper",
+        "https://github.com/example/viper.git",
+    ),
+)
+def test_read_source_normalizes_hosted_remote(
+    policy_workspace: Path, remote: str
+) -> None:
+    """Read and verify one Git history without rewriting its transport URL."""
+    root = policy_workspace
+    commit = read_source(root).commit
+    _run(root, "git", "remote", "set-url", "origin", remote)
+    config_bytes = (root / ".git/config").read_bytes()
+    source = read_source(root)
+    assert str(source.repository) == "https://github.com/example/viper"
+    assert source.commit == commit
+
+    saved = GitFileRef.model_validate(
+        {
+            "repository": "https://github.com/example/viper.git",
+            "commit": commit,
+            "path": "viper.toml",
+        }
+    )
+    assert read_local_git_source(root, saved) == (root / "viper.toml").read_bytes()
+    with RunFetcher(root, ArtifactStore(root), remote) as fetcher:
+        assert (
+            fetcher.read_executable_source(
+                saved, VerificationPolicy(frozenset({remote}))
+            )
+            == (root / "viper.toml").read_bytes()
+        )
+    with pytest.raises(RootError, match="Git origin differs"):
+        require_source_history(
+            root,
+            GitSource.model_validate(
+                {"repository": "https://github.com/example/other", "commit": commit}
+            ),
+        )
+    with pytest.raises(RootError, match="outside the checkout's source history"):
+        require_source_history(root, source.model_copy(update={"commit": "f" * 40}))
+    assert (root / ".git/config").read_bytes() == config_bytes
 
 
 def test_read_source_rejects_missing_remote(policy_workspace: Path) -> None:

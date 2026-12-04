@@ -22,7 +22,7 @@ from tests.fixtures import (
 )
 from viper import artifact_loaders, config
 from viper.artifact_values import ResolvedBundleArtifact
-from viper.evidence import build_stage_reuse_key
+from viper.evidence import VerificationPolicy, build_stage_reuse_key
 from viper.experiments import VariantSpec, stage_config_sha256
 from viper.inputs import (
     ExternalInputRef,
@@ -43,6 +43,7 @@ from viper.references import (
     CallableRef,
     FileIdentity,
     GitFileRef,
+    GitSource,
     LocalFileRef,
     ResolvedArtifactPointerRef,
     ResolvedFileRef,
@@ -1625,3 +1626,71 @@ def test_named_single_member_differs_from_unnamed_blob() -> None:
         update={"files": (member.model_copy(update={"relative_path": None}),)}
     )
     assert named != unnamed
+
+
+@pytest.mark.parametrize(
+    ("remote", "canonical"),
+    (
+        ("git@github.com:owner/repo.git", "https://github.com/owner/repo"),
+        ("ssh://git@github.com/owner/repo.git", "https://github.com/owner/repo"),
+        ("ssh://git@GITHUB.COM:22/owner/repo.git", "https://github.com/owner/repo"),
+        (
+            "git@gitlab.com:group/subgroup/repo.git",
+            "https://gitlab.com/group/subgroup/repo",
+        ),
+        ("ssh://git@bitbucket.org/team/repo.git", "https://bitbucket.org/team/repo"),
+    ),
+)
+def test_git_source_accepts_supported_ssh_identities(
+    remote: str, canonical: str
+) -> None:
+    """Freeze an HTTPS source identity and match both supported remote spellings."""
+    source = GitSource.model_validate({"repository": remote, "commit": "a" * 40})
+    assert str(source.repository) == canonical
+    policy = VerificationPolicy(frozenset({remote}))
+    assert policy.permits_source(source.repository)
+    assert policy.permits_source(canonical + ".git")
+    assert not policy.permits_source(canonical + "-other")
+    assert not policy.permits_source(canonical.replace("https://", "http://"))
+    assert not policy.permits_source(canonical.replace("/repo", "/Repo"))
+    assert not policy.permits_source(canonical.replace("https://", "https://other."))
+
+
+@pytest.mark.parametrize(
+    "remote",
+    (
+        "git@unknown.example:owner/repo.git",
+        "ssh://git@github.com:2222/owner/repo.git",
+        "ssh://other@github.com/owner/repo.git",
+        "ssh://git@github.com/owner/../repo.git",
+        "git@github.com:/owner/repo.git",
+        "git@github.com:owner/repo.git?other",
+        "git@github.com:owner/repo.git#other",
+        "ssh://git:secret@github.com/owner/repo.git",
+        "ssh://git@github.com/owner/re\tpo.git",
+        "git@github.com:owner/repo.git.git",
+        "file:///owner/repo.git",
+    ),
+)
+def test_git_source_rejects_ambiguous_ssh_identities(remote: str) -> None:
+    """Keep unsupported transports distinct rather than infer authority."""
+    with pytest.raises(ValidationError):
+        GitSource.model_validate({"repository": remote, "commit": "a" * 40})
+    assert not VerificationPolicy(
+        frozenset({"https://github.com/owner/repo"})
+    ).permits_source(remote)
+
+
+def test_existing_git_reference_keeps_serialized_repository_identity() -> None:
+    """Preserve previously frozen HTTPS coordinates, including their suffix."""
+    payload = {
+        "kind": "git",
+        "repository": "https://github.com/owner/repo.git",
+        "commit": "a" * 40,
+        "path": "record.txt",
+    }
+    reference = GitFileRef.model_validate(payload)
+    assert reference.model_dump(mode="json") == payload
+    assert VerificationPolicy(
+        frozenset({"git@github.com:owner/repo.git"})
+    ).permits_source(reference.repository)
