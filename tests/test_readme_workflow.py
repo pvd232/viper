@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 import viper.artifacts as artifact_access
+from examples.cpu_quickstart import training as quickstart_training
 from tests._documentation import ROOT, python_blocks
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper import _subprocess as subprocess
@@ -832,7 +833,7 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
             data_role=DataRole.BENCHMARK,
         )
     evaluation = namespace["evaluation_stage"](
-        saved_inputs["test_data"], saved_inputs["test_split"]
+        quickstart_training, saved_inputs["test_data"], saved_inputs["test_split"]
     )
     assert set(evaluation.spec.inputs) == {"model", "test", "holdout"}
     model = tmp_path / "model.json"
