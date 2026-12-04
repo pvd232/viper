@@ -1,9 +1,11 @@
 """Test saved HTTP requests, download implementations, and download records."""
 
 import hashlib
+import shutil
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,8 +16,9 @@ from pydantic import ValidationError
 
 from viper import config
 from viper.artifact_values import stream_file_identity
-from viper.authoring import DownloadSpecDraft, download
+from viper.authoring import DownloadSpecDraft, _freeze_stage, download
 from viper.config import ConfigTypeRef
+from viper.execution._materialization import retrieve_download_inputs
 from viper.http import (
     BuiltinHttpImplementationSpec,
     ExternalExecutableSpec,
@@ -27,12 +30,16 @@ from viper.http import (
     ResolvedHttpRetrieval,
     WorkspaceHttpImplementationSpec,
     invoke_http,
+    observe_aria2,
     resolve_http,
 )
 from viper.http import EnvSecretRef as EnvironmentSecretRef
 from viper.outputs import StageOutputs, output
 from viper.references import CallableRef, SnapshotFileRef
 from viper.roles import DataRole
+from viper.serialization import parse_yaml_bytes, serialize_document
+from viper.stages import DownloadApplication
+from viper.workspace import AttemptWorkspace
 
 
 def _policy(*, host: str, port: int) -> HttpRetrievalPolicy:
@@ -57,6 +64,22 @@ def _request(**updates: object) -> HttpRequestSpec:
     }
     values.update(updates)
     return HttpRequestSpec.model_validate(values)
+
+
+@contextmanager
+def _serve(
+    handler: type[BaseHTTPRequestHandler], *, join_handlers: bool = False
+) -> Iterator[ThreadingHTTPServer]:
+    """Own the local server, its serving thread, and optionally its handlers."""
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        server.daemon_threads = not join_handlers
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 @pytest.fixture
@@ -121,25 +144,32 @@ def local_http_server() -> Iterator[tuple[str, int, list[tuple[str, str | None]]
         def log_message(self, format: str, *args: object) -> None:
             """Keep expected local-server requests out of the test output."""
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with _serve(Handler) as server:
         yield "127.0.0.1", server.server_port, received
-    finally:
-        server.shutdown()
-        thread.join()
-        server.server_close()
 
 
 TransportFactory = Callable[[Path], ResolvedHttpImplementation]
+ARIA2_REQUIRED = pytest.mark.skipif(
+    shutil.which("aria2c") is None, reason="aria2c required"
+)
 
 
-@pytest.fixture(params=("builtin", "project"))
+@pytest.fixture(
+    params=(
+        "builtin",
+        "project",
+        pytest.param(
+            "aria2",
+            marks=ARIA2_REQUIRED,
+        ),
+    )
+)
 def conforming_http(request: pytest.FixtureRequest) -> TransportFactory:
     """Return each HTTP implementation subject to the shared contract."""
     if request.param == "builtin":
         return lambda root: resolve_http(root, BuiltinHttpImplementationSpec())
+    if request.param == "aria2":
+        return lambda root: resolve_http(root, observe_aria2())
 
     config_raw = (
         b"from viper import config\n\n"
@@ -223,7 +253,7 @@ def _invoke_conforming_http(
     *,
     destination: Path | None = None,
 ) -> bytes:
-    """Invoke either HTTP implementation through the same contract boundary."""
+    """Invoke each transport through the same integrity boundary."""
     workspace = root / "retrieval"
     selected_destination = workspace / "body" if destination is None else destination
     result = invoke_http(
@@ -314,7 +344,7 @@ def test_http_conformance_rejects_response_contract_violations(
     policy_updates: dict[str, object],
     message: str,
 ) -> None:
-    """Apply every response-boundary rejection to both HTTP implementations."""
+    """Apply every response-boundary rejection to the selected transport."""
     host, port, _ = local_http_server
     values: dict[str, object] = {
         "url": f"http://{host}:{port}/{path}",
@@ -338,7 +368,7 @@ def test_http_conformance_rejects_destination_escape(
     local_http_server: tuple[str, int, list[tuple[str, str | None]]],
     conforming_http: TransportFactory,
 ) -> None:
-    """Keep both HTTP implementations inside the retrieval workspace."""
+    """Keep each HTTP implementation inside the retrieval workspace."""
     host, port, _ = local_http_server
     body = b"verified response"
 
@@ -713,3 +743,187 @@ def test_file_identity_streams_without_read_bytes(
 
     assert identity.bytes == len(payload)
     assert identity.sha256 == hashlib.sha256(payload).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "transport_id",
+    (
+        "httpx",
+        pytest.param(
+            "aria2",
+            marks=ARIA2_REQUIRED,
+        ),
+    ),
+)
+def test_streaming_size_limit_aborts_before_complete_body(
+    tmp_path: Path, transport_id: str
+) -> None:
+    """Exercise a real oversized transfer without a Content-Length header."""
+    chunk = b"x" * (64 * 1024)
+    limit = 2 * len(chunk)
+    total_chunks = 128
+    sent: list[int] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.end_headers()
+            try:
+                for _ in range(total_chunks):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+                    sent.append(len(chunk))
+                    time.sleep(0.015)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with _serve(Handler, join_handlers=True) as server:
+        policy = _policy(host="127.0.0.1", port=server.server_port).model_copy(
+            update={"max_body_bytes": limit, "timeout_seconds": 8}
+        )
+        spec = (
+            observe_aria2()
+            if transport_id == "aria2"
+            else BuiltinHttpImplementationSpec()
+        )
+        with pytest.raises(HttpRetrievalError, match="exceeds|aria2 transfer failed"):
+            invoke_http(
+                tmp_path,
+                resolve_http(tmp_path, spec),
+                _request(
+                    url=f"http://127.0.0.1:{server.server_port}/body",
+                    expected_body_bytes=limit,
+                ),
+                policy,
+                tmp_path,
+                tmp_path / "body",
+            )
+    assert sent and sum(sent) < total_chunks * len(chunk)
+    assert not (tmp_path / "body").exists()
+    partials = [p for p in tmp_path.iterdir() if p.is_file()]
+    assert all(p.stat().st_size <= limit for p in partials)
+    if transport_id == "aria2":
+        assert (tmp_path / ".body.part").stat().st_size == limit
+
+
+def test_pooled_downloads_reuse_connections_without_sharing_cookies(
+    tmp_path: Path,
+) -> None:
+    """Observe concurrent, bounded HTTPX retrievals with isolated request state."""
+    body = b"verified response"
+    active = peak = 0
+    ports: set[int] = set()
+    cookies: list[str | None] = []
+    lock = threading.Lock()
+    barrier = threading.Barrier(2)
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self) -> None:
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                ports.add(self.client_address[1])
+                cookies.append(self.headers.get("Cookie"))
+            try:
+                if self.path in {"/item_0", "/item_1"}:
+                    barrier.wait(timeout=5)
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Set-Cookie", "isolated=1")
+                self.end_headers()
+                self.wfile.write(body)
+            finally:
+                with lock:
+                    active -= 1
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with _serve(Handler) as server:
+        names = [f"item_{i}" for i in range(13)]
+        inputs = {
+            name: _request(
+                url=f"http://127.0.0.1:{server.server_port}/{name}",
+                expected_body_bytes=len(body),
+                expected_body_sha256=hashlib.sha256(body).hexdigest(),
+            )
+            for name in names
+        }
+        declared = download(
+            inputs=inputs,
+            outputs=StageOutputs.model_validate(
+                {
+                    name: output(
+                        path=f"{name}.bin", loader=_load_body, data_role=DataRole.TRAIN
+                    )
+                    for name in names
+                }
+            ),
+        )
+        assert isinstance(declared.spec, DownloadSpecDraft)
+        run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAE"
+        run_root = f"experiments/example/runs/baseline/{run_id}"
+        stage = _freeze_stage(
+            Path(__file__).resolve().parents[1], run_root, "download", {}, declared.spec
+        )
+        assert isinstance(stage, DownloadApplication)
+        workspace = AttemptWorkspace.create(tmp_path / "attempts", run_id, 1)
+        retrievals, artifacts, paths = retrieve_download_inputs(
+            tmp_path, workspace, "download", stage
+        )
+        assert list(retrievals) == list(artifacts) == list(paths) == names
+        assert all(path.read_bytes() == body for path in paths.values())
+        assert all(
+            r.body.sha256 == hashlib.sha256(body).hexdigest()
+            for r in retrievals.values()
+        )
+        assert 2 <= peak <= 12
+        assert len(ports) <= 12
+        assert cookies == [None] * len(names)
+
+
+def _load_body(path: Path) -> bytes:
+    """Read test output bytes."""
+    return path.read_bytes()
+
+
+@ARIA2_REQUIRED
+def test_authoring_pins_and_resolves_aria2(tmp_path: Path) -> None:
+    """Persist the selected executable and reject a changed pin before use."""
+    stage = download(
+        inputs={"body": _request()},
+        outputs=StageOutputs(
+            body=output(path="body", loader=_load_body, data_role=DataRole.TRAIN)
+        ),
+        http="aria2",
+    )
+    assert isinstance(stage.spec, DownloadSpecDraft)
+    spec = stage.spec.http
+    assert isinstance(spec, BuiltinHttpImplementationSpec) and spec.id == "aria2"
+    saved = BuiltinHttpImplementationSpec.model_validate(
+        parse_yaml_bytes(serialize_document(spec))
+    )
+    assert saved == spec
+    resolved = resolve_http(tmp_path, saved)
+    (executable,) = resolved.external_executables
+    with executable.path.open("rb") as stream:
+        assert stream_file_identity(stream).sha256 == executable.spec.sha256
+    changed = saved.model_copy(
+        update={
+            "executables": (executable.spec.model_copy(update={"sha256": "0" * 64}),)
+        }
+    )
+    with pytest.raises(HttpRetrievalError, match="executable identity differs"):
+        resolve_http(tmp_path, changed)
+    assert BuiltinHttpImplementationSpec().model_dump(mode="json") == {
+        "kind": "builtin",
+        "id": "httpx",
+    }
+    with pytest.raises(ValidationError, match="executable selection"):
+        BuiltinHttpImplementationSpec(id="aria2")

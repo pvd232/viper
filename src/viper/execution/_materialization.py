@@ -6,12 +6,15 @@ import hashlib
 import os
 import shutil
 from collections.abc import Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import BinaryIO
+
+import httpx
 
 from .._artifact_selection import artifact_producer
 from .._offload import current_session
@@ -35,6 +38,7 @@ from ..evidence import (
     VerifiedSnapshotFile,
 )
 from ..http import (
+    BuiltinHttpImplementationSpec,
     HttpRetrievalError,
     ResolvedHttpRetrieval,
     invoke_http,
@@ -366,10 +370,13 @@ def retrieve_download_inputs(
     except (HttpRetrievalError, OSError) as exc:
         raise RunError("selected HTTP implementation failed identity checks") from exc
 
-    retrievals: dict[InputName, ResolvedHttpRetrieval] = {}
-    artifacts: dict[str, ResolvedArtifact] = {}
-    paths: dict[str, Path] = {}
-    for input_name, request in stage.inputs.items():
+    def retrieve(
+        input_name: InputName,
+        *,
+        transport: httpx.HTTPTransport | None = None,
+    ) -> tuple[ResolvedHttpRetrieval, ResolvedSingleFileArtifact, Path]:
+        """Retrieve one input through the same verification boundary."""
+        request = stage.inputs[input_name]
         retrieval_workspace = workspace.resolve(
             f"stages/{stage_id}/retrievals/{input_name}"
         )
@@ -384,6 +391,7 @@ def retrieve_download_inputs(
                 stage.policy,
                 retrieval_workspace,
                 destination,
+                _transport=transport,
             )
         except (HttpRetrievalError, OSError) as exc:
             raise RunError(f"HTTP input {input_name!r} failed retrieval") from exc
@@ -396,7 +404,7 @@ def retrieve_download_inputs(
             sha256=request.expected_body_sha256,
             bytes=request.expected_body_bytes,
         )
-        retrievals[input_name] = ResolvedHttpRetrieval(
+        retrieval = ResolvedHttpRetrieval(
             input_name=input_name,
             request=request,
             http=implementation,
@@ -405,12 +413,37 @@ def retrieve_download_inputs(
             started_at=started_at,
             completed_at=completed_at,
         )
-        artifacts[input_name] = ResolvedSingleFileArtifact(
+        artifact = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=body,
         )
-        paths[input_name] = result.body
-    return retrievals, artifacts, paths
+        return retrieval, artifact, result.body
+
+    if (
+        isinstance(stage.http, BuiltinHttpImplementationSpec)
+        and stage.http.id == "httpx"
+        and len(stage.inputs) > 1
+    ):
+        workers = min(12, len(stage.inputs))
+        with (
+            httpx.HTTPTransport(
+                trust_env=False,
+                limits=httpx.Limits(
+                    max_connections=workers, max_keepalive_connections=workers
+                ),
+            ) as transport,
+            ThreadPoolExecutor(max_workers=workers) as executor,
+        ):
+            results = list(
+                executor.map(partial(retrieve, transport=transport), stage.inputs)
+            )
+    else:
+        results = list(map(retrieve, stage.inputs))
+    return (
+        {retrieval.input_name: retrieval for retrieval, _, _ in results},
+        {retrieval.input_name: artifact for retrieval, artifact, _ in results},
+        {retrieval.input_name: path for retrieval, _, path in results},
+    )
 
 
 def capture_external_input(

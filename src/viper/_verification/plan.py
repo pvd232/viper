@@ -133,29 +133,28 @@ def _verify_http_dependencies(
     *,
     fetcher: StorageFetcher | None,
 ) -> None:
-    """Verify every frozen source and host payload of a workspace HTTP stage."""
-    if not isinstance(spec.http, WorkspaceHttpImplementationSpec):
-        return
-    plan_reader = getattr(fetcher, "read_plan_source", None)
-    if plan_reader is None:
-        plan_reader = storage.fetch_storage_bytes if fetcher is None else fetcher
+    """Verify frozen workspace source and declared HTTP executables."""
     http = spec.http
-    implementation_raw = plan_reader(_source_file(run, http.implementation.path))
-    if mismatch(
-        implementation_raw, http.implementation.bytes, http.implementation.sha256
-    ):
-        raise VerificationError(
-            f"HTTP implementation {http.id!r} failed source verification"
+    if isinstance(http, WorkspaceHttpImplementationSpec):
+        plan_reader = getattr(fetcher, "read_plan_source", None)
+        if plan_reader is None:
+            plan_reader = storage.fetch_storage_bytes if fetcher is None else fetcher
+        implementation_raw = plan_reader(_source_file(run, http.implementation.path))
+        if mismatch(
+            implementation_raw, http.implementation.bytes, http.implementation.sha256
+        ):
+            raise VerificationError(
+                f"HTTP implementation {http.id!r} failed source verification"
+            )
+        _verify_symbol(
+            implementation_raw, http.implementation, f"HTTP implementation {http.id!r}"
         )
-    _verify_symbol(
-        implementation_raw, http.implementation, f"HTTP implementation {http.id!r}"
-    )
-    _verify_config_type_reference(
-        run,
-        http.config_type,
-        label=f"config type of HTTP implementation {http.id!r}",
-        fetcher=fetcher,
-    )
+        _verify_config_type_reference(
+            run,
+            http.config_type,
+            label=f"config type of HTTP implementation {http.id!r}",
+            fetcher=fetcher,
+        )
     executable_reader = getattr(fetcher, "read_external_executable_spec", None)
     if executable_reader is None:
         return

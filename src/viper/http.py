@@ -6,10 +6,13 @@ import inspect
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Generic, Literal, Protocol, TypeVar, cast
 from urllib.parse import urljoin
@@ -26,6 +29,7 @@ from pydantic import (
     model_validator,
 )
 
+from . import _subprocess as subprocess
 from ._config.validation import (
     instantiate_config,
     verify_config_type_bytes,
@@ -39,7 +43,7 @@ from ._schema import (
 from .artifact_values import stream_file_identity
 from .config import Config, ConfigTypeRef, HttpConfig
 from .ids import HumanId, InputName
-from .references import CallableRef, SnapshotFileRef, mismatch
+from .references import CallableRef, FileIdentity, SnapshotFileRef, mismatch
 
 HttpHeaderName = Annotated[
     str,
@@ -160,10 +164,23 @@ class ExternalExecutableSpec(ProtocolModel):
 
 
 class BuiltinHttpImplementationSpec(ProtocolModel):
-    """Select the built-in HTTPX implementation."""
+    """Select a built-in transport and pin its external executable, if any."""
 
     kind: Literal["builtin"] = "builtin"
-    id: Literal["httpx"] = "httpx"
+    id: Literal["httpx", "aria2"] = "httpx"
+    executables: tuple[ExternalExecutableSpec, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
+
+    @model_validator(mode="after")
+    def validate_executables(self) -> BuiltinHttpImplementationSpec:
+        """Require the exact executable selection for the chosen transport."""
+        expected = () if self.id == "httpx" else (("aria2c", "aria2c"),)
+        if tuple((e.executable_id, e.command) for e in self.executables) != expected:
+            raise ValueError(
+                "built-in HTTP executable selection differs from transport"
+            )
+        return self
 
 
 class WorkspaceHttpImplementationSpec(ProtocolModel):
@@ -192,7 +209,7 @@ HttpImplementationSpec = Annotated[
 
 
 class ObservedHttpResponse(ProtocolModel):
-    """Persist the terminal status, URL, and representation response fields."""
+    """Persist response metadata (for aria2, the observed retrieval probe)."""
 
     response_url: HttpUrl
     status: int = Field(ge=100, le=599)
@@ -221,13 +238,11 @@ class ResolvedHttpImplementation(ProtocolModel):
 
     @model_validator(mode="after")
     def validate_executable_resolution(self) -> ResolvedHttpImplementation:
-        """Resolve every workspace executable exactly once and none for HTTPX."""
-        expected = (
-            ()
-            if isinstance(self.spec, BuiltinHttpImplementationSpec)
-            else self.spec.executables
-        )
-        if tuple(value.spec for value in self.external_executables) != expected:
+        """Resolve every declared executable exactly once."""
+        if (
+            tuple(value.spec for value in self.external_executables)
+            != self.spec.executables
+        ):
             raise ValueError("resolved HTTP executables differ from the specification")
         return self
 
@@ -445,18 +460,38 @@ def _resolve_credential(
     )
 
 
-def _resolve_executable(spec: ExternalExecutableSpec) -> ResolvedExternalExecutable:
-    """Locate and verify one frozen external transfer executable."""
-    selected = shutil.which(spec.command)
+def _observe_executable(command: str) -> tuple[Path, FileIdentity]:
+    """Locate and fingerprint one external executable."""
+    selected = shutil.which(command)
     if selected is None:
-        raise HttpRetrievalError(
-            f"required HTTP executable {spec.executable_id!r} is unavailable"
-        )
+        raise HttpRetrievalError(f"required HTTP executable {command!r} is unavailable")
     path = Path(selected).resolve()
     if not path.is_file():
         raise HttpRetrievalError("resolved HTTP executable is not a regular file")
-    raw = path.read_bytes()
-    if mismatch(raw, spec.bytes, spec.sha256):
+    with path.open("rb") as stream:
+        return path, stream_file_identity(stream)
+
+
+def observe_aria2() -> BuiltinHttpImplementationSpec:
+    """Pin the local aria2 executable when the author selects that transport."""
+    _, identity = _observe_executable("aria2c")
+    return BuiltinHttpImplementationSpec(
+        id="aria2",
+        executables=(
+            ExternalExecutableSpec(
+                executable_id="aria2c",
+                command="aria2c",
+                sha256=identity.sha256,
+                bytes=identity.bytes,
+            ),
+        ),
+    )
+
+
+def _resolve_executable(spec: ExternalExecutableSpec) -> ResolvedExternalExecutable:
+    """Require the observed executable to match its frozen identity."""
+    path, identity = _observe_executable(spec.command)
+    if identity.bytes != spec.bytes or identity.sha256 != spec.sha256:
         raise HttpRetrievalError("resolved HTTP executable identity differs")
     return ResolvedExternalExecutable(spec=spec, path=path)
 
@@ -466,20 +501,16 @@ def resolve_http(
     spec: HttpImplementationSpec,
 ) -> ResolvedHttpImplementation:
     """Validate source and executable identities before one HTTP call."""
-    if isinstance(spec, BuiltinHttpImplementationSpec):
-        return ResolvedHttpImplementation(spec=spec)
-    root = repository_root.resolve()
-    implementation_path = root / spec.implementation.path
-    _verify_implementation_bytes(spec.implementation, implementation_path.read_bytes())
-    config_path = root / spec.config_type.path
-    verify_config_type_bytes(spec.config_type, config_path.read_bytes())
-    _load_workspace_http(root, spec)
-    instantiate_config(
-        config_path,
-        spec.config_type,
-        spec.config,
-        HttpConfig,
-    )
+    if isinstance(spec, WorkspaceHttpImplementationSpec):
+        root = repository_root.resolve()
+        implementation_path = root / spec.implementation.path
+        _verify_implementation_bytes(
+            spec.implementation, implementation_path.read_bytes()
+        )
+        config_path = root / spec.config_type.path
+        verify_config_type_bytes(spec.config_type, config_path.read_bytes())
+        _load_workspace_http(root, spec)
+        instantiate_config(config_path, spec.config_type, spec.config, HttpConfig)
     executables = tuple(_resolve_executable(value) for value in spec.executables)
     return ResolvedHttpImplementation(spec=spec, external_executables=executables)
 
@@ -498,52 +529,54 @@ def _credential_headers(
     return headers
 
 
-def _persisted_headers(response: httpx.Response) -> dict[str, str]:
-    """Select the terminal representation headers allowed in a receipt."""
-    return {
-        name: value
-        for name, value in response.headers.items()
-        if name.lower() in _PERSISTED_RESPONSE_HEADERS
-    }
+class _BorrowedTransport(httpx.BaseTransport):
+    """Share a connection pool while keeping each retrieval's client state local."""
+
+    def __init__(self, transport: httpx.HTTPTransport) -> None:
+        self.transport = transport
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        """Use the stage-owned pool without taking ownership of it."""
+        return self.transport.handle_request(request)
 
 
-def _httpx_request(
+def _remaining(context: HttpContext[HttpConfig], started: float) -> float:
+    """Return the remaining time in the request's frozen timeout."""
+    remaining = context.policy.timeout_seconds - (time.monotonic() - started)
+    if remaining <= 0:
+        raise HttpRetrievalError("HTTP retrieval exceeded its timeout")
+    return remaining
+
+
+@contextmanager
+def _open_response(
     context: HttpContext[HttpConfig],
-) -> HttpResult:
-    """Retrieve one exact response body through a bounded HTTPX client."""
-    started = time.monotonic()
+    started: float,
+    *,
+    transport: httpx.HTTPTransport | None = None,
+    identity_encoding: bool = False,
+) -> Iterator[httpx.Response]:
+    """Open a policy-checked response, inspecting redirects before contact."""
     current_url = context.request.url
-    redirects = 0
-    context.workspace.mkdir(parents=True, exist_ok=True)
-    destination = context.destination.resolve()
-    if not destination.is_relative_to(context.workspace.resolve()):
-        raise HttpRetrievalError("HTTP destination escapes its retrieval workspace")
-    if destination.is_symlink():
-        raise HttpRetrievalError("HTTP destination must not be a symlink")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
     try:
-        with httpx.Client(follow_redirects=False, trust_env=False) as client:
-            while True:
+        with httpx.Client(
+            follow_redirects=False,
+            trust_env=False,
+            transport=None if transport is None else _BorrowedTransport(transport),
+            headers={"Accept-Encoding": "identity"} if identity_encoding else None,
+        ) as client:
+            for redirects in range(context.policy.max_redirects + 1):
                 validate_request_policy(
                     context.request.model_copy(update={"url": current_url}),
                     context.policy,
                 )
-                remaining = context.policy.timeout_seconds - (
-                    time.monotonic() - started
-                )
-                if remaining <= 0:
-                    raise HttpRetrievalError("HTTP retrieval exceeded its timeout")
-                headers = _credential_headers(
-                    context.request,
-                    context.credential,
-                    current_url,
-                )
                 with client.stream(
                     context.request.method,
                     str(current_url),
-                    headers=headers,
-                    timeout=remaining,
+                    headers=_credential_headers(
+                        context.request, context.credential, current_url
+                    ),
+                    timeout=_remaining(context, started),
                 ) as response:
                     if response.status_code in _REDIRECT_STATUSES:
                         location = response.headers.get("location")
@@ -554,52 +587,140 @@ def _httpx_request(
                         current_url = _HTTP_URL_ADAPTER.validate_python(
                             urljoin(str(current_url), location)
                         )
-                        redirects += 1
                         continue
                     if response.status_code not in context.policy.accepted_statuses:
                         raise HttpRetrievalError("HTTP terminal status is unaccepted")
-                    descriptor, temporary_name = tempfile.mkstemp(
-                        dir=destination.parent,
-                        prefix=f".{destination.name}.",
-                    )
-                    temporary_path = Path(temporary_name)
-                    size = 0
-                    with os.fdopen(descriptor, "wb") as body:
-                        for chunk in response.iter_bytes():
-                            size += len(chunk)
-                            if size > context.policy.max_body_bytes:
-                                raise HttpRetrievalError(
-                                    "HTTP body exceeds the policy limit"
-                                )
-                            if (
-                                time.monotonic() - started
-                                > context.policy.timeout_seconds
-                            ):
-                                raise HttpRetrievalError(
-                                    "HTTP retrieval exceeded its timeout"
-                                )
-                            body.write(chunk)
-                        body.flush()
-                        os.fsync(body.fileno())
-                    os.replace(temporary_path, destination)
-                    temporary_path = None
-                    return HttpResult(
-                        body=destination,
-                        response=ObservedHttpResponse(
-                            response_url=_HTTP_URL_ADAPTER.validate_python(
-                                str(response.url)
-                            ),
-                            status=response.status_code,
-                            response_headers=_persisted_headers(response),
-                        ),
-                    )
+                    yield response
+                    return
     except httpx.TimeoutException as exc:
         raise HttpRetrievalError("HTTP retrieval exceeded its timeout") from exc
     except httpx.HTTPError as exc:
         raise HttpRetrievalError("HTTP request failed") from exc
-    finally:
-        if temporary_path is not None and temporary_path.exists():
-            temporary_path.unlink()
+
+
+def _observed_response(response: httpx.Response) -> ObservedHttpResponse:
+    """Record the metadata of an actually observed response."""
+    return ObservedHttpResponse(
+        response_url=_HTTP_URL_ADAPTER.validate_python(str(response.url)),
+        status=response.status_code,
+        response_headers={
+            name: value
+            for name, value in response.headers.items()
+            if name.lower() in _PERSISTED_RESPONSE_HEADERS
+        },
+    )
+
+
+def _httpx_request(
+    context: HttpContext[HttpConfig],
+    *,
+    transport: httpx.HTTPTransport | None = None,
+) -> HttpResult:
+    """Retrieve one exact response body through a bounded HTTPX client."""
+    started = time.monotonic()
+    destination = context.destination
+    with _open_response(context, started, transport=transport) as response:
+        descriptor, temporary_name = tempfile.mkstemp(
+            dir=destination.parent, prefix=f".{destination.name}."
+        )
+        temporary_path = Path(temporary_name)
+        try:
+            size = 0
+            with os.fdopen(descriptor, "wb") as body:
+                for chunk in response.iter_bytes():
+                    size += len(chunk)
+                    if size > context.policy.max_body_bytes:
+                        raise HttpRetrievalError("HTTP body exceeds the policy limit")
+                    _remaining(context, started)
+                    body.write(chunk)
+                body.flush()
+                os.fsync(body.fileno())
+            os.replace(temporary_path, destination)
+            return HttpResult(body=destination, response=_observed_response(response))
+        finally:
+            temporary_path.unlink(missing_ok=True)
+
+
+def _aria2_request(context: HttpContext[HttpConfig]) -> HttpResult:
+    """Retrieve a trusted source using pinned aria2 and a capped output file."""
+    if context.credential is not None:
+        raise HttpRetrievalError("aria2 requires a credential-free trusted source")
+    if context.request.headers.get("accept-encoding", "identity").lower() != "identity":
+        raise HttpRetrievalError("aria2 requires identity response encoding")
+    started = time.monotonic()
+    with _open_response(context, started, identity_encoding=True) as response:
+        observed = _observed_response(response)
+        if response.headers.get("content-encoding", "identity").lower() != "identity":
+            raise HttpRetrievalError("aria2 requires identity response encoding")
+        length = response.headers.get("content-length")
+        if length is not None and int(length) > context.policy.max_body_bytes:
+            raise HttpRetrievalError("HTTP body exceeds the policy limit")
+
+    # Enforce the file-size limit in the child before exec, including range writes.
+    # aria2 owns its subsequent HTTP requests; the receipt records the probe above.
+    partial_path = context.destination.with_name(f".{context.destination.name}.part")
+    if (
+        partial_path.is_symlink()
+        or partial_path.with_name(partial_path.name + ".aria2").is_symlink()
+    ):
+        raise HttpRetrievalError("aria2 partial files must not be symlinks")
+    if partial_path.exists() and (
+        not partial_path.is_file()
+        or partial_path.stat().st_size > context.policy.max_body_bytes
+    ):
+        raise HttpRetrievalError(
+            "aria2 partial file exceeds the policy limit or is irregular"
+        )
+    headers = {"accept-encoding": "identity", **context.request.headers}
+    command = [
+        sys.executable,
+        "-I",
+        "-c",
+        "import os, resource, sys; n=int(sys.argv[1]); "
+        "resource.setrlimit(resource.RLIMIT_FSIZE,(n,n)); "
+        "os.execv(sys.argv[2],sys.argv[2:])",
+        str(context.policy.max_body_bytes),
+        str(context.executables["aria2c"]),
+        "--no-conf=true",
+        "--no-netrc=true",
+        "--all-proxy=",
+        "--http-proxy=",
+        "--https-proxy=",
+        "--ftp-proxy=",
+        "--check-certificate=true",
+        "--follow-torrent=false",
+        "--follow-metalink=false",
+        "--http-accept-gzip=false",
+        "--use-head=false",
+        "--continue=true",
+        "--allow-overwrite=true",
+        "--auto-file-renaming=false",
+        "--file-allocation=none",
+        "--split=4",
+        "--max-connection-per-server=4",
+        "--min-split-size=16M",
+        "--max-tries=3",
+        "--retry-wait=1",
+        "--summary-interval=0",
+        f"--stop-with-process={os.getpid()}",
+        f"--dir={partial_path.parent}",
+        f"--out={partial_path.name}",
+        *(f"--header={name}: {value}" for name, value in headers.items()),
+        str(observed.response_url),
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            timeout=_remaining(context, started),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        raise HttpRetrievalError("HTTP retrieval exceeded its timeout") from None
+    if completed.returncode:
+        raise HttpRetrievalError(f"aria2 transfer failed (exit {completed.returncode})")
+    os.replace(partial_path, context.destination)
+    return HttpResult(body=context.destination, response=observed)
 
 
 def invoke_http(
@@ -612,6 +733,7 @@ def invoke_http(
     *,
     env: Mapping[str, str] | None = None,
     environment: Mapping[str, str] | None = None,
+    _transport: httpx.HTTPTransport | None = None,
 ) -> HttpResult:
     """Invoke the selected HTTP implementation and verify its result."""
     root = repository_root.resolve()
@@ -628,8 +750,13 @@ def invoke_http(
     if destination.is_symlink():
         raise HttpRetrievalError("HTTP destination must not be a symlink")
     if isinstance(implementation.spec, BuiltinHttpImplementationSpec):
+        resolved_destination.parent.mkdir(parents=True, exist_ok=True)
         values = HttpConfig()
-        function: HttpCallable[Any] = _httpx_request
+        function: HttpCallable[Any] = (
+            _aria2_request
+            if implementation.spec.id == "aria2"
+            else partial(_httpx_request, transport=_transport)
+        )
     else:
         workspace_spec = implementation.spec
         values = cast(
@@ -656,10 +783,8 @@ def invoke_http(
     )
     started = time.monotonic()
     result = function(context)
-    if time.monotonic() - started > policy.timeout_seconds:
-        raise HttpRetrievalError("HTTP retrieval exceeded its timeout")
-    expected_destination = destination.resolve()
-    if result.body.resolve() != expected_destination:
+    _remaining(context, started)
+    if result.body.resolve() != resolved_destination:
         raise HttpRetrievalError("HTTP implementation returned another body path")
     if result.body.is_symlink() or not result.body.is_file():
         raise HttpRetrievalError("HTTP implementation returned no regular body file")

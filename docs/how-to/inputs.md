@@ -224,14 +224,34 @@ VIPER rejects relabeling benchmark data as training data.
 
 ## Customize HTTP retrieval
 
-Use the built-in HTTP implementation for ordinary downloads. To integrate a
-workspace-specific client, decorate a function with `viper.http.http`, then
+The default HTTPX transport streams individual files and pools connections for
+stages with multiple requests (up to 12 in flight). Each request retains its
+own credentials, cookies, timeout, and verification.
+
+For large, trusted, credential-free files, select `download(http="aria2", ...)`.
+Install `aria2c` separately; authoring pins the executable bytes and execution
+checks that pin. This transport uses four segmented connections, bounded
+retries and partial files within the retrieval workspace. It checks redirects
+and response status on a preliminary HTTPX GET, then delegates the transfer to
+aria2. The receipt's URL, status and headers describe that probe, rather than
+every subsequent range request. aria2 controls later redirects and may follow
+origins or statuses outside the probe policy. The child has a hard output-file
+size limit and a timeout, rather than a limit on cumulative network traffic
+including retries. Both transports verify the exact expected byte count and
+SHA-256 before accepting an artifact. Use HTTPX for credentials, encoded
+responses or strict per-request network policy. For multi-gigabyte files, set
+an explicit policy with a suitable timeout. An interrupted transfer can retain
+partial files in its attempt workspace; new attempts have separate workspaces.
+
+To integrate a workspace-specific client, decorate a function with
+`viper.http.http`, then
 pass a `CustomHttpDraft` through `download(http=...)`. The function receives an
 `HttpContext` containing the request, policy, config, and destination, and
 returns an `HttpResult` describing the observed response.
 
-The custom implementation still obeys the declared host, redirect, body-size,
-and digest checks. See the exact callable and draft signatures in
+Custom implementations own their in-transfer network policy enforcement; VIPER
+checks the declared initial and reported terminal origins, status, final size,
+and digest. See the exact callable and draft signatures in
 [`viper.http`](../../src/viper/http.py), and the custom-client cases in
 [HTTP retrieval tests](../../tests/test_http_retrieval.py). Credentials are supplied
 through the execution environment. Keep versioned URLs free of credentials.
