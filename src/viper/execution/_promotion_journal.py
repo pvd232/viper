@@ -11,7 +11,6 @@ from typing import Literal, Self
 from pydantic import Field
 
 from .._cloud import (
-    GcsRepository,
     PublicationSource,
     RevisionManifest,
     SnapshotCopy,
@@ -22,7 +21,7 @@ from .._cloud import (
 )
 from .._schema import SHA256, ProtocolModel
 from .._storage_locks import file_lock
-from ..cloud import ViperCloud, huggingface_provider
+from ..cloud import ViperCloud
 from ..references import (
     CloudStageResultSnapshotRef,
 )
@@ -156,16 +155,11 @@ class PublicationJournal:
         if saved is not None:
             published = saved.published
             if published is None:
-                if (provider := huggingface_provider(self.cloud.provider)) is not None:
-                    if saved.previous_head is None:
-                        raise RunPromotionError("publication journal differs")
-                    published = provider.find_publication(expected, saved.previous_head)
-                elif not isinstance(self.cloud.repository, GcsRepository):
-                    raise RunPromotionError("publication provider cannot resume")
+                published = self.cloud.provider.recover_publication(
+                    expected, saved.previous_head
+                )
         else:
-            previous = None
-            if (provider := huggingface_provider(self.cloud.provider)) is not None:
-                previous = provider.publication_head()
+            previous = self.cloud.provider.publication_head()
             saved = candidate.model_copy(update={"previous_head": previous})
             self.progress.copies[key] = saved
             self._save()

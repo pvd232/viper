@@ -15,6 +15,7 @@ from ._schema import ArtifactName
 from .references import CallableRef, mismatch
 from .resume import ResumeState, resume_state_load_context
 from .runs import RunPlan
+from .runtime import ReproducibilitySpec
 from .worker import ExecutionPolicy, WorkerRequest, execute_worker, worker_python_path
 
 
@@ -114,6 +115,10 @@ def _validate_resume_state(value: object, run: RunPlan) -> None:
             "artifact.semantic.resume_state: loaded value is invalid"
         ) from exc
 
+    if not isinstance(run.reproducibility, ReproducibilitySpec):
+        raise ArtifactLoaderError(
+            "NumPy training requires a separate exact-resume contract"
+        )
     expected_configuration = run.reproducibility.parallelism.dataloader
     if resume_state.dataloader.configuration != expected_configuration:
         raise ArtifactLoaderError(
@@ -142,6 +147,10 @@ def validate_artifact_context(
 ) -> ArtifactValidationResult:
     """Invoke one loader and apply the reserved validator when applicable."""
     if context.artifact_name == keys.Train.RESUME_STATE:
+        if not isinstance(context.run.reproducibility, ReproducibilitySpec):
+            raise ArtifactLoaderError(
+                "NumPy training requires a separate exact-resume contract"
+            )
         with resume_state_load_context():
             value = _load_artifact_value(context)
         _validate_resume_state(value, context.run)

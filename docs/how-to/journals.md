@@ -11,7 +11,7 @@ when a run completes or when you publish its journal explicitly.
 
 ## Run the complete example
 
-With the checkout installed and its source committed, run:
+With the checkout installed (including the `journal` extra) and its source committed, run:
 
 ```bash
 python -m examples.journal_search

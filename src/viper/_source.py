@@ -21,7 +21,7 @@ from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._verification.storage import fetch_git_file_bytes
 from ._verified_cache import verify_resolved_file_bytes
 from .artifact_values import open_file
-from .cloud import CloudReference, ViperCloud, huggingface_provider
+from .cloud import CloudReference, ViperCloud
 from .evidence import VerificationError, VerificationPolicy, VerifiedProducerRun
 from .references import (
     GitFileRef,
@@ -157,11 +157,8 @@ class RunFetcher:
         )
         if self._prepare_cloud is not None:
             self._prepare_cloud(cloud)
-        elif (
-            self.cache_root != self.repository_root / ".viper/cache"
-            and (provider := huggingface_provider(cloud.provider)) is not None
-        ):
-            provider.cache_dir = self.cache_root / "hub"
+        elif self.cache_root != self.repository_root / ".viper/cache":
+            cloud.provider.configure_fetch(cache_dir=self.cache_root / "hub")
         return cloud
 
     def _hold(self, reference: ResolvedFileRef) -> None:

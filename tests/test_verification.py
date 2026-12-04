@@ -126,6 +126,7 @@ from viper.runtime import (
     NativeLibraryContext,
     NativeThreadPoolContext,
     NumericalRuntimeContext,
+    ReproducibilitySpec,
     ResolvedGCEEnv,
 )
 from viper.serialization import document_digest, semantic_document_digest
@@ -1324,6 +1325,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             attempt_ref.stored_at.path: attempt_raw,
         }
 
+        assert isinstance(run.reproducibility, ReproducibilitySpec)
         changed_precision = run.reproducibility.precision.model_copy(
             update={"float32_matmul_precision": "high"}
         )

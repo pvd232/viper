@@ -18,9 +18,9 @@ Use an existing cloud bucket or repository and authenticate before training.
 
 ## Choose a repository and destination
 
-VIPER installs the GCS client as a base dependency. In your activated Python
-environment, install the matching [VIPER checkout](../../README.md#install-viper)
-and authenticate:
+Install the selected cloud integration in your activated environment
+(`viper-provenance[torch,gcs]` or `viper-provenance[torch,hf]`).
+For GCS, authenticate:
 
 ```bash
 gcloud auth application-default login

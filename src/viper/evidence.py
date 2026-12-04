@@ -31,7 +31,7 @@ from .reuse import (
 )
 from .roles import DataRole
 from .runs import RunAttempt, RunPlan, RunResult
-from .runtime import EnvSpec, ReproducibilitySpec
+from .runtime import EnvSpec, RuntimeSpec
 from .stages import (
     ComputationApplication,
     ComputationResult,
@@ -207,7 +207,7 @@ def build_stage_reuse_key(
     inputs: Sequence[ReuseInputIdentity],
     seed: RNGSeed,
     env: EnvSpec,
-    reproducibility: ReproducibilitySpec,
+    reproducibility: RuntimeSpec,
     metrics: Mapping[MetricId, MetricSpec],
     lockfile: FileIdentity | None,
 ) -> StageReuseKey:

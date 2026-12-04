@@ -264,7 +264,7 @@ Install optional CPU JAX support and run the [complete example](../../examples/j
 from a committed checkout:
 
 ```bash
-python -m pip install '.[jax]'
+python -m pip install '.[torch,jax]'
 python -m examples.jax_training
 ```
 

@@ -7,17 +7,26 @@ from ..evidence import VerificationError
 from ..ids import StageId
 from ..runtime import (
     ComputeSpec,
+    NumPyReproducibilitySpec,
+    NumPyRuntimeControlsReceipt,
+    ObservedRuntimeControls,
     ProcessStartupReceipt,
-    ReproducibilitySpec,
     RuntimeControlsReceipt,
+    RuntimeSpec,
     process_environment,
 )
 
 
 def verify_runtime_controls(
-    observed: RuntimeControlsReceipt, reproducibility: ReproducibilitySpec, backend: str
+    observed: ObservedRuntimeControls, reproducibility: RuntimeSpec, backend: str
 ) -> None:
-    """Compare independent worker readings with the saved numerical controls."""
+    """Compare independent worker readings with the selected framework's controls."""
+    if isinstance(reproducibility, NumPyReproducibilitySpec):
+        if backend != "cpu" or not isinstance(observed, NumPyRuntimeControlsReceipt):
+            raise ValueError("startup.framework: expected CPU NumPy runtime evidence")
+        return
+    if not isinstance(observed, RuntimeControlsReceipt):
+        raise ValueError("startup.framework: expected PyTorch runtime evidence")
     expected = {
         "backend": backend,
         **reproducibility.determinism.model_dump(),
@@ -35,7 +44,7 @@ def verify_runtime_controls(
 def verify_process_startup(
     stage_id: StageId,
     seed: RNGSeed,
-    reproducibility: ReproducibilitySpec,
+    reproducibility: RuntimeSpec,
     compute: ComputeSpec,
     startup: ProcessStartupReceipt,
     *,
@@ -76,11 +85,14 @@ def verify_process_startup(
     expected_counts = Counter(
         {
             "python": 1,
-            "torch_cpu": 1,
+            "torch_cpu": int(not isinstance(reproducibility, NumPyReproducibilitySpec)),
             "numpy_generator": len(configured_names),
             "numpy_legacy": int(reproducibility.numpy_randomness.capture_legacy_global),
             "jax_key": len(reproducibility.jax_keys),
-            "torch_cuda": int(compute.kind == "cuda"),
+            "torch_cuda": int(
+                compute.kind == "cuda"
+                and not isinstance(reproducibility, NumPyReproducibilitySpec)
+            ),
         }
     )
     if Counter(generator.family for generator in generators) != expected_counts:

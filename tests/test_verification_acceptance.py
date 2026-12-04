@@ -163,6 +163,7 @@ from viper.runtime import (
     NativeLibraryContext,
     NativeThreadPoolContext,
     NumericalRuntimeContext,
+    RuntimeControlsReceipt,
 )
 from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
 from viper.runtime import ResolvedGCEEnv as ResolvedGCEEnvironment
@@ -3681,6 +3682,7 @@ def _policy_stage_reading_changed(store: DocumentStore, result: RunResult) -> Ru
     assert resolved.kind == "eval"
     assert isinstance(resolved.completion, ExecutedStageCompletion)
     startup = resolved.completion.startup
+    assert isinstance(startup.observed_controls, RuntimeControlsReceipt)
     deterministic = startup.observed_controls.deterministic_algorithms
     changed_controls = startup.observed_controls.model_copy(
         update={"deterministic_algorithms": not deterministic}
@@ -3728,6 +3730,7 @@ def test_policy_rejects_saved_metric_reading(execution: str) -> None:
         receipt.production if execution == "production" else receipt.recomputation
     )
     controls = invocation.startup.observed_controls
+    assert isinstance(controls, RuntimeControlsReceipt)
     changed_controls = controls.model_copy(
         update={"deterministic_algorithms": not controls.deterministic_algorithms}
     )

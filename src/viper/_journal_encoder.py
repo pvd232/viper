@@ -9,9 +9,14 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
-import torch
-from huggingface_hub import snapshot_download
-from transformers import AutoModel, AutoTokenizer
+try:
+    import torch
+    from huggingface_hub import snapshot_download
+    from transformers import AutoModel, AutoTokenizer
+except ModuleNotFoundError as error:
+    if error.name not in {"torch", "huggingface_hub", "transformers"}:
+        raise
+    raise RuntimeError("journal encoding requires viper-provenance[journal]") from error
 
 from .journals import JournalEncodingResult
 from .knowledge import JournalEncoderFile, JournalEncoderSpec, JournalEncoding

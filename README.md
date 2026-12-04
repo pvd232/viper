@@ -37,6 +37,13 @@ With uv, add it to your project:
 uv add 'viper-provenance==0.5.0'
 ```
 
+The base installation supports local artifact management, provenance inspection,
+and explicitly selected CPU NumPy computation
+(`NumPyReproducibilitySpec(framework="numpy")`). The default PyTorch execution
+policy requires `viper-provenance[torch]`. Exact training resumption currently
+uses the PyTorch contract. The `gcs`, `hf`, `journal`, `resume`, and `mcp`
+extras install their respective integrations.
+
 ## Run the CPU quickstart
 
 VIPER requires Python 3.11 or newer. Clone the repository, create an isolated

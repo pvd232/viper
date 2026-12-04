@@ -5,12 +5,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import stat
-import sys
 import time
 import traceback
 from pathlib import Path
 
 from .._cloud import (
+    CloudRateLimitError,
     LocalSource,
     PublicationSource,
     SnapshotCopy,
@@ -34,7 +34,7 @@ from .._offload import (
 )
 from .._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from .._storage_registry import StorageRegistry
-from ..cloud import PublicationTarget, ViperCloud, huggingface_provider
+from ..cloud import PublicationTarget, ViperCloud
 from ..references import (
     GitFileRef,
     ResolvedFileRef,
@@ -183,9 +183,7 @@ def _publish_snapshot(
             )
             return copy
     cloud = ViperCloud.for_target(operation.root, target)
-    if (provider := huggingface_provider(cloud.provider)) is not None:
-        provider.stream_files = True
-        provider.wait_for_rate_limit = False
+    cloud.provider.configure_offload()
     request_hash = hashlib.sha256(f"{operation.id}/{target_key}".encode()).hexdigest()
     with WorkflowReaders(PayloadLocks(operation.root, operation.store)) as readers:
         for member in inventory.source_files:
@@ -205,16 +203,12 @@ def _publish_snapshot(
 
 
 def _retry_delay(error: BaseException, attempts: int) -> float:
-    """Leave quota delays in this job's metadata so other uploads can proceed."""
-    if "huggingface_hub.errors" in sys.modules:
-        from huggingface_hub.errors import HfHubHTTPError  # noqa: PLC0415
-
-        cause: BaseException | None = error
-        while cause is not None:
-            if isinstance(cause, HfHubHTTPError) and cause.response.status_code == 429:
-                value = cause.response.headers.get("Retry-After", "").strip()
-                return float(int(value) + 1 if value.isdigit() else 3601)
-            cause = cause.__cause__
+    """Honor a provider's explicit quota delay or apply bounded backoff."""
+    cause: BaseException | None = error
+    while cause is not None:
+        if isinstance(cause, CloudRateLimitError):
+            return cause.retry_after
+        cause = cause.__cause__
     return float(min(2**attempts, 8))
 
 

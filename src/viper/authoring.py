@@ -138,7 +138,7 @@ from .runtime import (
     EnvSpec,
     ExecutionPolicyRef,
     ParallelismSpec,
-    ReproducibilitySpec,
+    RuntimeSpec,
     resolve_execution_policy,
 )
 from .serialization import (
@@ -465,7 +465,7 @@ class RunPlanDraft(BaseModel):
     benchmark: BenchmarkDraft | None = None
     source: GitSource
     env: EnvSpec
-    reproducibility: ReproducibilitySpec
+    reproducibility: RuntimeSpec
     execution_policy: ExecutionPolicyRef = Field(
         description="Policy selected during authoring",
     )
@@ -649,7 +649,7 @@ def plan(
     benchmark: BenchmarkDraft | None = None,
     source: GitSource,
     env: EnvSpec,
-    reproducibility: Literal["reproducible", "relaxed"] | ReproducibilitySpec = (
+    reproducibility: Literal["reproducible", "relaxed"] | RuntimeSpec = (
         "reproducible"
     ),
     parallelism: ParallelismSpec | None = None,
@@ -1622,7 +1622,7 @@ def expand(
     benchmark: BenchmarkDraft | None = None,
     source: GitSource,
     env: EnvSpec,
-    reproducibility: Literal["reproducible", "relaxed"] | ReproducibilitySpec = (
+    reproducibility: Literal["reproducible", "relaxed"] | RuntimeSpec = (
         "reproducible"
     ),
     parallelism: ParallelismSpec | None = None,

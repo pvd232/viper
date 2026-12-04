@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -10,13 +11,16 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 
 from google.api_core.exceptions import GoogleAPIError, NotFound, PreconditionFailed
+from google.auth.compute_engine import Credentials
 from google.cloud import storage
 from google.cloud.storage import transfer_manager
 from google.resumable_media.common import DataCorruption
 from pydantic import ValidationError
 from requests import RequestException
+from requests.adapters import HTTPAdapter
 
 from ._cloud import (
+    GcsRepository,
     PublicationSource,
     RevisionManifest,
     ViperCloudDestination,
@@ -117,6 +121,29 @@ class GcsProvider(ViperCloudProvider):
         self._manifest_cache: dict[
             tuple[HumanId, HumanId, SHA256], RevisionManifest
         ] = {}
+
+    @classmethod
+    def for_identity(
+        cls,
+        root: Path,
+        repository: GcsRepository,
+        *,
+        project_id: str | None,
+        service_account: str,
+    ) -> GcsProvider:
+        """Bind a client to the explicitly selected attached service account."""
+        credentials = Credentials(service_account_email=service_account)
+        client = storage.Client(project=project_id, credentials=credentials)
+        return cls(root, repository.bucket, prefix=repository.prefix, client=client)
+
+    def configure_transfer(self, cache_dir: Path, connections: int) -> None:
+        """Limit simultaneous transfers and use the provider's bounded HTTP pool."""
+        self.max_workers = 1
+        self.sliced_fetch_min_bytes = sys.maxsize
+        self.client._http.mount(
+            "https://",
+            HTTPAdapter(pool_connections=2, pool_maxsize=connections, pool_block=True),
+        )
 
     def _emit_progress(
         self,
@@ -529,6 +556,17 @@ class GcsProvider(ViperCloudProvider):
             )
         except (GoogleAPIError, RequestException, DataCorruption) as error:
             raise ViperCloudError("GCS object could not be restored") from error
+
+    def manifest_matches(
+        self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
+    ) -> bool:
+        """Compare a content-addressed reference and its exact sealed inventory."""
+        return (
+            isinstance(snapshot, GcsStageResultSnapshotRef)
+            and (snapshot.owner, snapshot.workspace, snapshot.revision)
+            == (expected.owner, expected.workspace, expected.revision)
+            and self.list_files(snapshot) == expected.files
+        )
 
     def list_files(
         self,

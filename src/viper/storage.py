@@ -63,7 +63,7 @@ from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
 from ._verified_cache import VerifiedObjectCache
 from .artifact_values import ResolvedSingleFileArtifact
-from .cloud import PublicationTarget, ViperCloud, huggingface_provider
+from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationError
 from .ids import RunId
 from .references import (
@@ -858,8 +858,7 @@ class ArtifactStore:
         self.hold(reference)
         temporary = cache.temporary_path(reference)
         try:
-            if (provider := huggingface_provider(cloud.provider)) is not None:
-                provider.stream_files = True
+            cloud.provider.configure_fetch(stream=True)
             restored = cloud.fetch_to_path(remote, temporary)
             installed = cache.adopt_verified_path(reference, restored)
         finally:

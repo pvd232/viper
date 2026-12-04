@@ -15,6 +15,7 @@ from tests.test_verification_acceptance import (
 from viper import execution
 from viper._cloud import (
     GcsRepository,
+    RevisionManifest,
     SnapshotInventory,
     SnapshotSources,
     ViperCloudError,
@@ -579,6 +580,9 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         self.rejected_seals = rejected_seals
         self.seal_calls = 0
 
+    def configure_transfer(self, cache_dir: Path, connections: int) -> None:
+        """The simulated provider owns no network connection or cache."""
+
     def write_discovery(
         self, destination: ViperCloudDestination, path: RelPath, raw: bytes
     ) -> None:
@@ -683,6 +687,17 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         assert hashlib.sha256(raw).hexdigest() == identity.sha256
         destination.write_bytes(raw)
         return destination
+
+    def manifest_matches(
+        self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
+    ) -> bool:
+        """Compare a content-addressed reference and its exact sealed inventory."""
+        return (
+            isinstance(snapshot, GcsStageResultSnapshotRef)
+            and (snapshot.owner, snapshot.workspace, snapshot.revision)
+            == (expected.owner, expected.workspace, expected.revision)
+            and self.list_files(snapshot) == expected.files
+        )
 
     def list_files(
         self, snapshot: CloudStageResultSnapshotRef

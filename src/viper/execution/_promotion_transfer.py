@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import os
 import shutil
-import sys
 from pathlib import Path
 
 from .._source import RunFetcher
-from ..cloud import ViperCloud, gcs_provider, huggingface_provider
+from ..cloud import ViperCloud
 from ..storage import TransferLimits
 from .errors import RunPromotionError
 
@@ -66,7 +65,6 @@ class TransferSpace:
         self.peak_bytes = 0
         self.peak_cache_bytes = 0
         self._configured: set[ViperCloud] = set()
-        self._hub_configured = False
 
     def check(
         self,
@@ -97,27 +95,9 @@ class TransferSpace:
         """Use one upload worker and stream files into the copy directory."""
         if cloud in self._configured:
             return
-        if (hub := huggingface_provider(cloud.provider)) is not None:
-            if not self._hub_configured:
-                self.configure_network()
-                self._hub_configured = True
-            hub.stream_files = True
-            hub.upload_threads = 1
-            hub.cache_dir = self.cache / "destination-hub"
-        elif (gcs := gcs_provider(cloud.provider)) is not None:
-            from requests.adapters import HTTPAdapter  # noqa: PLC0415
-
-            gcs.max_workers = 1
-            gcs.sliced_fetch_min_bytes = sys.maxsize
-            gcs.client._http.mount(
-                "https://",
-                HTTPAdapter(
-                    pool_connections=2,
-                    pool_maxsize=self.limits.connections,
-                    pool_block=True,
-                ),
-            )
-
+        cloud.provider.configure_transfer(
+            self.cache / "destination-hub", self.limits.connections
+        )
         self._configured.add(cloud)
 
     def prepare_reader(self, fetcher: RunFetcher) -> None:
@@ -143,13 +123,3 @@ class TransferSpace:
             path.unlink(missing_ok=True)
         for reference in completed:
             del fetcher._verified_paths[reference]
-
-    def configure_network(self) -> None:
-        """Use a small shared HTTP pool in the dedicated copy process."""
-        from huggingface_hub import constants  # noqa: PLC0415
-
-        from ..huggingface import configure_hub_network  # noqa: PLC0415
-
-        if not constants.HF_HUB_DISABLE_XET:
-            raise RunPromotionError("copy process requires HF_HUB_DISABLE_XET=1")
-        configure_hub_network(self.limits.connections)

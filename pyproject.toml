@@ -28,26 +28,44 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "google-cloud-storage>=2.19,<4",
-    "huggingface_hub>=0.34,<3",
     "httpx>=0.28,<1",
     "numpy>=1.26.4,<3",
     "pydantic>=2.12,<3",
     "PyYAML>=6,<7",
-    "torch>=2.6,<3",
-    "torchdata==0.11.0",
-    "transformers>=4.57.1,<6",
 ]
 
 [project.optional-dependencies]
-test = [
-    "jax>=0.4.36,<1",
-    "pyrefly==1.4.0",
-    "pytest>=9,<10",
-    "ruff>=0.12,<1",
+torch = [
+    "torch>=2.6,<3",
+]
+resume = [
+    "viper-provenance[torch]",
+    "torchdata==0.11.0",
+]
+gcs = [
+    "google-cloud-storage>=2.19,<4",
+    "google-auth>=2.26.1,<3",
+    "google-api-core>=2.15,<3",
+    "google-resumable-media>=2.7.2,<3",
+    "requests>=2.22,<3",
+]
+hf = [
+    "huggingface_hub>=0.34,<3",
+    "requests>=2.22,<3",
+]
+journal = [
+    "viper-provenance[torch]",
+    "huggingface_hub>=0.34,<3",
+    "transformers>=4.57.1,<6",
 ]
 jax = [
     "jax>=0.4.36,<1",
+]
+test = [
+    "viper-provenance[gcs,hf,journal,resume,jax]",
+    "pyrefly==1.4.0",
+    "pytest>=9,<10",
+    "ruff>=0.12,<1",
 ]
 release = [
     "build>=1.2,<2",
@@ -55,9 +73,6 @@ release = [
 ]
 mcp = [
     "mcp>=2,<3",
-]
-gcs = [
-    "google-cloud-storage>=2.19,<4",
 ]
 
 [project.urls]

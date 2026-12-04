@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -42,24 +41,30 @@ if TYPE_CHECKING:
 CloudReference = CloudFileRef | CloudStageResultSnapshotRef
 
 
-def huggingface_provider(provider: ViperCloudProvider) -> HuggingFaceProvider | None:
-    """Recognize a concrete Hub provider without importing an unused SDK."""
-    if "viper.huggingface" in sys.modules:
-        from .huggingface import HuggingFaceProvider  # noqa: PLC0415
-
-        if isinstance(provider, HuggingFaceProvider):
-            return provider
-    return None
-
-
-def gcs_provider(provider: ViperCloudProvider) -> GcsProvider | None:
-    """Recognize a concrete GCS provider without importing an unused SDK."""
-    if "viper.gcs" in sys.modules:
+def _gcs_type() -> type[GcsProvider]:
+    """Load the GCS implementation at provider selection."""
+    try:
         from .gcs import GcsProvider  # noqa: PLC0415
+    except ModuleNotFoundError as error:
+        if (error.name or "").split(".")[0] not in {"google", "requests"}:
+            raise
+        raise ViperCloudError(
+            "GCS provider requires the viper-provenance[gcs] extra"
+        ) from error
+    return GcsProvider
 
-        if isinstance(provider, GcsProvider):
-            return provider
-    return None
+
+def _hub_type() -> type[HuggingFaceProvider]:
+    """Load the Hub implementation at provider selection."""
+    try:
+        from .huggingface import HuggingFaceProvider  # noqa: PLC0415
+    except ModuleNotFoundError as error:
+        if (error.name or "").split(".")[0] not in {"huggingface_hub", "requests"}:
+            raise
+        raise ViperCloudError(
+            "Hugging Face provider requires the viper-provenance[hf] extra"
+        ) from error
+    return HuggingFaceProvider
 
 
 class PublicationTarget(ProtocolModel):
@@ -113,26 +118,14 @@ class ViperCloud:
     ) -> ViperCloudProvider:
         """Construct the provider selected by validated workspace settings."""
         if isinstance(repository, GcsRepository):
-            try:
-                from .gcs import GcsProvider  # noqa: PLC0415
-            except ModuleNotFoundError as error:
-                raise ViperCloudError(
-                    "GCS provider requires the viper-provenance[gcs] extra"
-                ) from error
-            return GcsProvider(
+            return _gcs_type()(
                 self.root,
                 repository.bucket,
                 prefix=repository.prefix,
                 progress=self.progress,
             )
         if isinstance(repository, HuggingFaceRepository):
-            try:
-                from .huggingface import HuggingFaceProvider  # noqa: PLC0415
-            except ModuleNotFoundError as error:
-                raise ViperCloudError(
-                    "Hugging Face provider requires the viper-provenance[hf] extra"
-                ) from error
-            return HuggingFaceProvider(
+            return _hub_type()(
                 self.root,
                 repository.repository,
                 repository.repo_type,
@@ -159,21 +152,11 @@ class ViperCloud:
         if target.gcp_service_account is not None:
             if not isinstance(repository, GcsRepository):
                 raise ViperCloudError("attached credentials require GCS")
-            try:
-                from google.auth.compute_engine import Credentials  # noqa: PLC0415
-                from google.cloud import storage as gcs_storage  # noqa: PLC0415
-
-                from .gcs import GcsProvider  # noqa: PLC0415
-            except ModuleNotFoundError as error:
-                raise ViperCloudError(
-                    "GCS provider requires the viper-provenance[gcs] extra"
-                ) from error
-            credentials = Credentials(service_account_email=target.gcp_service_account)
-            client = gcs_storage.Client(
-                project=target.google_project_id, credentials=credentials
-            )
-            provider = GcsProvider(
-                root, repository.bucket, prefix=repository.prefix, client=client
+            provider = _gcs_type().for_identity(
+                root,
+                repository,
+                project_id=target.google_project_id,
+                service_account=target.gcp_service_account,
             )
             return cls(root, repository, provider=provider)
         return cls(root, repository)
@@ -241,15 +224,7 @@ class ViperCloud:
         """Match the destination repository, address, and complete sealed manifest."""
         if ViperCloud._repository_for(snapshot) != self.repository:
             return False
-        if isinstance(snapshot, GcsStageResultSnapshotRef) and (
-            snapshot.owner != expected.owner
-            or snapshot.workspace != expected.workspace
-            or snapshot.revision != expected.revision
-        ):
-            return False
-        if (provider := huggingface_provider(self.provider)) is not None:
-            return provider.read_manifest(snapshot) == expected
-        return self.list_files(snapshot) == expected.files
+        return self.provider.manifest_matches(snapshot, expected)
 
     def verify_copy(self, value: object) -> SnapshotCopy:
         """Validate an exact snapshot copy and independently verify its cloud bytes."""
@@ -260,7 +235,7 @@ class ViperCloud:
         if not self.manifest_matches(snapshot, copy.expected):
             detail = (
                 "manifest"
-                if huggingface_provider(self.provider) is not None
+                if isinstance(snapshot, HuggingFaceStageResultSnapshotRef)
                 else "file inventory"
             )
             raise ViperCloudError(f"snapshot copy {detail} differs")

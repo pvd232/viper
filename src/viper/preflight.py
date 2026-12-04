@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 import viper._subprocess as subprocess
 
 from ._config.validation import config_type_path, instantiate_config
+from ._framework import runtime_backend
 from ._source import RunFetcher
 from ._verification.storage import RecordResolver
 from ._verified_cache import verify_resolved_file_bytes
@@ -32,7 +33,6 @@ from .runtime import (
     GCEHostContext,
     observe_gce_execution,
     observe_python_env,
-    select_cuda_device,
 )
 from .serialization import parse_yaml_bytes
 from .stages import (
@@ -189,7 +189,9 @@ def preflight_plan(
                 raise ValueError("installed Python env differs from the frozen plan")
         if isinstance(environment, GCEEnvSpec):
             with _check(checks, "env.gce", stage_id):
-                host = observe_gce_execution(environment.compute).host
+                host = observe_gce_execution(
+                    environment.compute, run.reproducibility
+                ).host
                 if (
                     not isinstance(host, GCEHostContext)
                     or host.provisioning != environment.provisioning
@@ -200,8 +202,9 @@ def preflight_plan(
             if environment.compute.kind == "cuda" and environment.compute.count > 1:
                 raise ValueError("VIPER supports one CUDA device per stage")
         with _check(checks, "startup.compute", stage_id):
+            backend = runtime_backend(run.reproducibility)
             if environment.compute.kind == "cuda" and environment.compute.count == 1:
-                select_cuda_device(environment.compute.model)
+                backend.select_cuda_device(environment.compute.model)
 
         if verified is None or session is None or fetcher is None:
             continue

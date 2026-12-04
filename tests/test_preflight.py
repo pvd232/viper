@@ -19,7 +19,9 @@ def test_preflight_keeps_host_checks_after_plan_admission_failure(
 ) -> None:
     """Report a source admission cause and independently check the selected host."""
     monkeypatch.setattr(
-        preflight, "observe_gce_execution", lambda compute: SimpleNamespace(host=None)
+        preflight,
+        "observe_gce_execution",
+        lambda compute, reproducibility: SimpleNamespace(host=None),
     )
     _, draft = _compiled_plan(tmp_path)
     frozen = freeze_run_plan(tmp_path, draft)
@@ -57,7 +59,9 @@ def test_preflight_reports_in_process_config_validation(
 ) -> None:
     """Validate admitted frozen values and report constraints without a config child."""
     monkeypatch.setattr(
-        preflight, "observe_gce_execution", lambda compute: SimpleNamespace(host=None)
+        preflight,
+        "observe_gce_execution",
+        lambda compute, reproducibility: SimpleNamespace(host=None),
     )
     _, draft = _compiled_plan(tmp_path)
     frozen = freeze_run_plan(tmp_path, draft)

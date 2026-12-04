@@ -1070,6 +1070,7 @@ def test_execution_policy_plan_defaults_to_reproducible() -> None:
     assert selected.execution_policy is not None
     assert selected.execution_policy.mode == "reproducible"
     assert selected.execution_policy.version == 1
+    assert isinstance(selected.reproducibility, ReproducibilitySpec)
     assert selected.reproducibility.determinism.deterministic_algorithms is True
     with pytest.raises(ValidationError):
         setattr(selected.reproducibility.parallelism, "torch_intraop_threads", 8)
@@ -1095,6 +1096,7 @@ def test_execution_policy_plan_relaxed_with_parallelism() -> None:
     )
     assert selected.execution_policy is not None
     assert selected.execution_policy.mode == "relaxed"
+    assert isinstance(selected.reproducibility, ReproducibilitySpec)
     assert selected.reproducibility.determinism.deterministic_algorithms is False
     assert selected.reproducibility.parallelism == resources
     assert selected.reproducibility.parallelism is not resources

@@ -35,6 +35,15 @@ class ViperCloudError(RuntimeError):
     """Report invalid configuration or a failed cloud-storage operation."""
 
 
+class CloudRateLimitError(ViperCloudError):
+    """Report a rejected provider operation and its retry delay."""
+
+    def __init__(self, message: str, retry_after: float) -> None:
+        """Retain the provider's retry interval in seconds."""
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 @contextmanager
 def restore_path(root: Path, destination: Path) -> Iterator[tuple[Path, Path]]:
     """Stage an immutable file beside its confined destination until verified."""
@@ -318,6 +327,36 @@ class ViperCloudProvider(ABC):
                 if attempt + 1 == attempts:
                     raise ViperCloudError("cloud publication failed") from error
         raise AssertionError("unreachable cloud publication retry state")
+
+    def configure_fetch(
+        self, *, cache_dir: Path | None = None, stream: bool = False
+    ) -> None:
+        """Select scoped caching and streaming when the provider supports them."""
+
+    def configure_offload(self) -> None:
+        """Prepare asynchronous publication without blocking on a quota delay."""
+
+    @abstractmethod
+    def configure_transfer(self, cache_dir: Path, connections: int) -> None:
+        """Configure bounded transfer resources in a dedicated copy process."""
+
+    @abstractmethod
+    def manifest_matches(
+        self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
+    ) -> bool:
+        """Match the provider's immutable snapshot and complete manifest."""
+
+    def publication_head(self) -> str | None:
+        """Capture the pre-publication head of a mutable commit history."""
+        return None
+
+    def recover_publication(
+        self, expected: RevisionManifest, previous_head: str | None
+    ) -> CloudStageResultSnapshotRef | None:
+        """Permit idempotent republishing for an immutable content-addressed store."""
+        if previous_head is not None:
+            raise ViperCloudError("publication journal differs")
+        return None
 
     @abstractmethod
     def write_discovery(

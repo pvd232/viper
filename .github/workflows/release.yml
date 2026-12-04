@@ -114,7 +114,7 @@ jobs:
             test "$ATTEMPT" -lt 12
             sleep 10
           done
-          python -m pip install dist/*.whl
+          python -m pip install "viper-provenance[torch] @ file://$(realpath dist/*.whl)"
           python -m pip uninstall --yes viper-provenance
           python -m pip install \
             --index-url https://test.pypi.org/simple/ \
@@ -182,7 +182,7 @@ jobs:
             --project viper-provenance \
             --version "$VERSION" \
             --dist dist
-          python -m pip install dist/*.whl "pytest>=9,<10" "mcp>=2,<3"
+          python -m pip install "viper-provenance[torch] @ file://$(realpath dist/*.whl)" "pytest>=9,<10" "mcp>=2,<3"
           python -m pip uninstall --yes viper-provenance
           python -m pip install \
             --index-url https://test.pypi.org/simple/ \

@@ -3626,7 +3626,9 @@ def test_copy_worker_resumes_and_restores_a_model(
         return case.hf if reference.kind == "huggingface" else case.cloud
 
     monkeypatch.setattr(ViperCloud, "for_reference", choose_cloud)
-    monkeypatch.setattr(TransferSpace, "configure_network", lambda self: None)
+    monkeypatch.setattr(
+        "viper.huggingface._configure_transfer_network", lambda connections: None
+    )
     client = httpx.Client(transport=httpx.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     original_raw = ArtifactStore(case.root).read(case.selected.stored_at)

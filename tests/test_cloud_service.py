@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 import sys
 from io import BytesIO
 from pathlib import Path
@@ -20,6 +19,7 @@ from huggingface_hub import CommitOperationAdd
 from huggingface_hub.errors import HfHubHTTPError
 from requests.adapters import HTTPAdapter
 
+import viper._subprocess as subprocess
 from tests.fixtures import MemoryHub, hub_http_error
 from tests.test_storage import InMemoryViperCloudProvider
 from viper import execution
