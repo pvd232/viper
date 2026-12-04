@@ -539,7 +539,7 @@ from viper.authoring import (
 from viper.benchmark import at_most, benchmark
 from viper.catalog import RunQuery, catalog
 from viper.metrics import FloatComparator, MetricDependency, measure, min
-from viper.outputs import EvalOutputs, StageOutputs, TrainOutputs, output
+from viper.outputs import output
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
 from viper.roles import DataRole
@@ -554,58 +554,36 @@ holdout = stage(
         input("test", path="inputs/test.csv", data_role=DataRole.BENCHMARK),
         input("split", path="inputs/holdout.json", data_role=DataRole.BENCHMARK),
     ),
-    outputs=StageOutputs(
-        test_data=output(
+    outputs={{
+        'test_data': output(
             path="test.csv", loader=load_bytes, data_role=DataRole.BENCHMARK
         ),
-        test_split=output(
+        'test_split': output(
             path="holdout.json", loader=load_bytes, data_role=DataRole.BENCHMARK
         ),
-    ),
+    }},
+)
+prepared = stage(
+    build,
+    stage_id="train_data",
+    file_access="declared",
+    inputs=(input("dataset", path="inputs/train.csv", data_role=DataRole.TRAIN),),
+    outputs={{
+        "result": output(
+            path="training.csv", loader=load_bytes, data_role=DataRole.TRAIN
+        )
+    }},
 )
 data_study = experiment(
     experiment_id="holdout_data",
     variants=(
-        variant("baseline", stages=(holdout,), estimator=holdout.outputs["test_data"]),
-    ),
-    replicates=(replicate(seed=7),),
-)
-prepared = stage(
-    build,
-    stage_id="build",
-    file_access="declared",
-    inputs=(input("dataset", path="inputs/train.csv", data_role=DataRole.TRAIN),),
-    outputs=StageOutputs(
-        result=output(path="training.csv", loader=load_bytes, data_role=DataRole.TRAIN)
-    ),
-)
-embedded = stage(
-    embed,
-    stage_id="embed",
-    config=EmbedConfig(dimensions=1),
-    file_access="declared",
-    inputs=(prepared.outputs["result"],),
-    outputs=StageOutputs(
-        embedding=output(
-            path="features.json", loader=load_bytes, data_role=DataRole.TRAIN
-        )
-    ),
-)
-loss = measure(training_loss)
-training = stage(
-    train,
-    stage_id="train",
-    config=TrainConfig(epochs=20),
-    file_access="declared",
-    inputs=(embedded.outputs["embedding"],),
-    outputs=TrainOutputs(
-        model=output(path="model.json", loader=load_bytes, data_role=DataRole.TRAIN),
-        resume_state=output(
-            path="resume_state.pt", loader=load_resume_state, data_role=DataRole.TRAIN
+        variant(
+            "baseline",
+            stages=(holdout, prepared),
+            estimator=holdout.outputs["test_data"],
         ),
     ),
-    metrics=(loss,),
-    objective=min(loss),
+    replicates=(replicate(seed=7),),
 )
 error = measure(
     rmse,
@@ -630,7 +608,7 @@ if __name__ == "__main__":
         python_env=observe_python_env(),
     )
     with workflow(root) as publication:
-        # Reuse the same completed test-data run for every candidate.
+        # Reuse the same completed data run for every candidate.
         index = catalog(root=root)
         saved = (
             index.runs(
@@ -657,6 +635,37 @@ if __name__ == "__main__":
             data_reference,
             "build", "test_split", root=root,
         )
+        embedded = stage(
+            embed,
+            stage_id="embed",
+            config=EmbedConfig(dimensions=1),
+            file_access="declared",
+            inputs=(run_artifact(data_reference, "train_data", "result", root=root),),
+            outputs={{
+                'embedding': output(
+                    path="features.json", loader=load_bytes, data_role=DataRole.TRAIN
+                )
+            }},
+        )
+        loss = measure(training_loss)
+        training = stage(
+            train,
+            stage_id="train",
+            config=TrainConfig(epochs=20),
+            file_access="declared",
+            inputs=(embedded.outputs["embedding"],),
+            outputs={{
+                "model": output(
+                    path="model.json", loader=load_bytes, data_role=DataRole.TRAIN
+                ),
+                'resume_state': output(
+                    path="resume_state.pt", loader=load_resume_state,
+                    data_role=DataRole.TRAIN,
+                ),
+            }},
+            metrics=(loss,),
+            objective=min(loss),
+        )
         evaluation = stage(
             eval,
             stage_id="eval",
@@ -668,13 +677,13 @@ if __name__ == "__main__":
                 input("holdout", source=test_split),
             ),
             split_inputs=("holdout",),
-            outputs=EvalOutputs(
-                predictions=output(
+            outputs={{
+                'predictions': output(
                     path="predictions.json",
                     loader=load_bytes,
                     data_role=DataRole.BENCHMARK,
                 )
-            ),
+            }},
             metrics=(error,),
             objective=min(error),
         )
@@ -683,15 +692,15 @@ if __name__ == "__main__":
             stage_id="diagnostic",
             file_access="declared",
             inputs=(evaluation.outputs["predictions"],),
-            outputs=StageOutputs(
-                report=output(
+            outputs={{
+                'report': output(
                     path="report.json", loader=load_bytes, data_role=DataRole.BENCHMARK
                 )
-            ),
+            }},
         )
         baseline = variant(
             "baseline",
-            stages=(prepared, embedded, training, evaluation, report),
+            stages=(embedded, training, evaluation, report),
             estimator=training.outputs["model"],
         )
         study = experiment(

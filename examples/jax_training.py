@@ -28,7 +28,7 @@ from viper.authoring import (
 )
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
-from viper.outputs import TrainOutputs, output
+from viper.outputs import output
 from viper.randomness import capture_main_process_rng, restore_main_process_rng
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
@@ -234,14 +234,14 @@ def training_stage(
         stage_id=name,
         config=JaxTrainConfig(steps=steps),
         inputs=tuple(inputs),
-        outputs=TrainOutputs(
-            model=output(
+        outputs={
+            "model": output(
                 path="model.json", loader=load_model, data_role=DataRole.TRAIN
             ),
-            resume_state=output(
+            "resume_state": output(
                 path="state.json", loader=load_checkpoint, data_role=DataRole.TRAIN
             ),
-        ),
+        },
         metrics=(mse,),
         objective=min(mse),
         reuse="never",

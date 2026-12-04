@@ -99,7 +99,7 @@ from viper.artifact_values import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
-from viper.outputs import TrainOutputs, output
+from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.references import GitFileRef
 from viper.repository import read_source
@@ -194,18 +194,18 @@ training = stage(
     stage_id="train",
     file_access="declared",
     inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
-    outputs=TrainOutputs(
-        model=output(
+    outputs={
+        'model': output(
             path="model.json",
             loader=load_json,
             data_role=DataRole.TRAIN,
         ),
-        resume_state=output(
+        'resume_state': output(
             path="resume_state.pt",
             loader=load_state,
             data_role=DataRole.TRAIN,
         ),
-    ),
+    },
     metrics=(mse,),
     objective=min(mse),
 )

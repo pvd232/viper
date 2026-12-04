@@ -145,7 +145,7 @@ from viper.metrics import (
 from viper.metrics import (
     min as minimize,
 )
-from viper.outputs import OutputDraft, OutputSpec, StageOutputs, output
+from viper.outputs import OutputSpec, output
 from viper.references import (
     CallableRef,
     GcsFileRef,
@@ -477,9 +477,17 @@ def _drain_native_publication(
 
 
 @pytest.fixture
-def http_source(request: pytest.FixtureRequest) -> Iterator[tuple[str, int]]:
+def http_bodies() -> dict[str, bytes]:
+    """Provide a mutable response body for acquisition-replay tests."""
+    return {"/prior": b"prior"}
+
+
+@pytest.fixture
+def http_source(
+    request: pytest.FixtureRequest, http_bodies: dict[str, bytes]
+) -> Iterator[tuple[str, int]]:
     """Serve the deterministic bodies selected by each test."""
-    bodies = getattr(request, "param", {"/prior": b"prior"})
+    bodies = getattr(request, "param", http_bodies)
 
     class Handler(BaseHTTPRequestHandler):
         """Return the deterministic HTTP exchange used by the acceptance run."""
@@ -1449,6 +1457,7 @@ def _freeze_retry_plan(
     numeric_model: bool = False,
     cloud_native: bool = False,
     download_source: tuple[str, int] | None = None,
+    unpinned_download: bool = False,
     stored_prior: RunArtifactDraft | None = None,
 ) -> FrozenPlanFiles:
     """Freeze a retry graph with an optional HTTP Download root."""
@@ -1530,17 +1539,18 @@ def _freeze_retry_plan(
     downloaded = None
     if download_source is not None:
         host, port = download_source
+        request = http_request(url=f"http://{host}:{port}/prior", body=b"prior")
+        if unpinned_download:
+            request = request.model_copy(
+                update={"expected_body_sha256": None, "expected_body_bytes": None}
+            )
         downloaded = download(
-            inputs={
-                "prior": http_request(url=f"http://{host}:{port}/prior", body=b"prior")
+            inputs={"prior": request},
+            outputs={
+                "prior": output(
+                    path="prior.bin", loader=module.load, data_role=DataRole.TRAIN
+                )
             },
-            outputs=StageOutputs.model_validate(
-                {
-                    "prior": output(
-                        path="prior.bin", loader=module.load, data_role=DataRole.TRAIN
-                    )
-                }
-            ),
             policy=http_policy(hosts=frozenset({host}), ports=frozenset({port})),
         )
     prepared = stage(
@@ -1553,28 +1563,24 @@ def _freeze_retry_plan(
             else {"prior": downloaded.outputs["prior"]}
         ),
         input_roots="any" if downloaded is None else "download",
-        outputs=StageOutputs[OutputDraft].model_validate(
-            {
-                "features": output(
-                    path="features.bin",
-                    loader=module.load,
-                    data_role=DataRole.TRAIN,
-                )
-            }
-        ),
+        outputs={
+            "features": output(
+                path="features.bin",
+                loader=module.load,
+                data_role=DataRole.TRAIN,
+            )
+        },
     )
     embedded = stage(
         module.encode,
         inputs={"features": prepared.outputs["features"]},
-        outputs=StageOutputs[OutputDraft].model_validate(
-            {
-                "embedding": output(
-                    path="embedding.bin",
-                    loader=module.load,
-                    data_role=DataRole.TRAIN,
-                )
-            }
-        ),
+        outputs={
+            "embedding": output(
+                path="embedding.bin",
+                loader=module.load,
+                data_role=DataRole.TRAIN,
+            )
+        },
         input_roots="download" if download_rooted or downloaded is not None else "any",
     )
     authored = experiment(
@@ -1747,20 +1753,18 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
                 data_role=DataRole.TRAIN,
             )
         },
-        outputs=StageOutputs[OutputDraft].model_validate(
-            {
-                "model": output(
-                    path="model.bin",
-                    loader=module.load,
-                    data_role=DataRole.TRAIN,
-                ),
-                "resume_state": output(
-                    path="resume_state.bin",
-                    loader=module.load_state,
-                    data_role=DataRole.TRAIN,
-                ),
-            }
-        ),
+        outputs={
+            "model": output(
+                path="model.bin",
+                loader=module.load,
+                data_role=DataRole.TRAIN,
+            ),
+            "resume_state": output(
+                path="resume_state.bin",
+                loader=module.load_state,
+                data_role=DataRole.TRAIN,
+            ),
+        },
         metrics=(model_bytes,),
         objective=minimize(model_bytes),
     )
@@ -1927,7 +1931,9 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
     """Promote a completed graph and its source links without rerunning stages."""
     root = tmp_path / "project"
     frozen = _freeze_retry_plan(
-        root, download_source=http_source if download_rooted else None
+        root,
+        download_source=http_source if download_rooted else None,
+        unpinned_download=True,
     )
     with pytest.raises(RunError, match="attempt 1 failed"):
         execute_run(frozen.files[-1], root=root)
@@ -2560,6 +2566,32 @@ def test_retry_reuses_completed_stage_from_failed_attempt(tmp_path: Path) -> Non
     assert (root / "embed_calls.txt").read_text(encoding="utf-8") == "1\n1\n"
 
 
+def test_unpinned_retry_enforces_sealed_download(
+    tmp_path: Path, http_source: tuple[str, int], http_bodies: dict[str, bytes]
+) -> None:
+    """A downstream failure cannot give a later attempt a new content identity."""
+    root = tmp_path / "project"
+    frozen = _freeze_retry_plan(
+        root, download_source=http_source, unpinned_download=True
+    )
+    original_plan = frozen.files[-1].read_bytes()
+    with pytest.raises(RunError) as failed:
+        execute_run(frozen.files[-1], root=root)
+    assert failed.value.result is not None
+    assert failed.value.result.completed_stage_ids == ("download", "prepare")
+    http_bodies["/prior"] = b"other"
+    with pytest.raises(RunError) as changed:
+        execute_retry(frozen.files[-1], root=root)
+    assert changed.value.result is not None
+    assert changed.value.result.failed_stage_id == "download"
+    assert (root / "embed_calls.txt").read_text() == "1\n"
+    http_bodies["/prior"] = b"prior"
+    successful = execute_retry(frozen.files[-1], root=root)
+    assert successful.status == "succeeded"
+    assert len(successful.record.attempts) == 3
+    assert frozen.files[-1].read_bytes() == original_plan
+
+
 def test_retry_rejects_tampered_prior_attempt_evidence(tmp_path: Path) -> None:
     """Fail a retry whose retained history contains altered artifact bytes."""
     root = tmp_path / "project"
@@ -2751,15 +2783,13 @@ def test_workspace_config_helper_change_invalidates_reuse(
         module = sys.modules["compute"]
         prepared = stage(
             module.prepare,
-            outputs=StageOutputs[OutputDraft].model_validate(
-                {
-                    "model": output(
-                        path="model.bin",
-                        loader=sys.modules["config_test_loader"].load,
-                        data_role=DataRole.TRAIN,
-                    )
-                }
-            ),
+            outputs={
+                "model": output(
+                    path="model.bin",
+                    loader=sys.modules["config_test_loader"].load,
+                    data_role=DataRole.TRAIN,
+                )
+            },
         )
         authored = experiment(
             experiment_id="config_behavior",
@@ -2890,20 +2920,18 @@ def test_verified_reuse_skips_stage_process(
                 data_role=DataRole.TRAIN,
             )
         },
-        outputs=StageOutputs[OutputDraft].model_validate(
-            {
-                "model": output(
-                    path="model.bin",
-                    loader=module.load,
-                    data_role=DataRole.TRAIN,
-                ),
-                "resume_state": output(
-                    path="resume_state.bin",
-                    loader=module.load_state,
-                    data_role=DataRole.TRAIN,
-                ),
-            }
-        ),
+        outputs={
+            "model": output(
+                path="model.bin",
+                loader=module.load,
+                data_role=DataRole.TRAIN,
+            ),
+            "resume_state": output(
+                path="resume_state.bin",
+                loader=module.load_state,
+                data_role=DataRole.TRAIN,
+            ),
+        },
         metrics=(loss,),
         objective=minimize(loss),
     )

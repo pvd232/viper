@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from viper.execution._stage import StageExecutionError, _resolved_output_paths
-from viper.outputs import OutputDraft, OutputSpec, StageOutputs, output, run_output_path
+from viper.outputs import OutputDraft, OutputSpec, output, run_output_path
 from viper.references import output_pointer_path
 from viper.roles import DataRole
 
@@ -43,15 +43,10 @@ def test_output_paths_reject_escape_from_generated_root(path: str) -> None:
 
 def test_two_build_outputs_do_not_require_categories() -> None:
     """Accept unrelated workspace outputs without build-to-priors coupling."""
-
-    class BuildOutputs(StageOutputs[OutputDraft]):
-        features: OutputDraft
-        index: OutputDraft
-
-    declared = BuildOutputs(
-        features=_output("customers.parquet"),
-        index=_output("customers.usearch"),
-    )
+    declared = {
+        "features": _output("customers.parquet"),
+        "index": _output("customers.usearch"),
+    }
     assert set(declared.keys()) == {"features", "index"}
 
 

@@ -5,7 +5,7 @@ from viper import execution
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.execution.errors import RunError
 from viper.metrics import min
-from viper.outputs import TrainOutputs, output
+from viper.outputs import output
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
 from viper.roles import DataRole
@@ -15,12 +15,12 @@ training = stage(
     fit,
     stage_id="train",
     inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
-    outputs=TrainOutputs(
-        model=output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
-        resume_state=output(
+    outputs={
+        "model": output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
+        "resume_state": output(
             path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
-    ),
+    },
     metrics=(mse,),
     objective=min(mse),
     reuse="never",

@@ -8,7 +8,7 @@ from viper import execution
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import BuildConfig, DiagnosticConfig, EmbedConfig
 from viper.metrics import min
-from viper.outputs import StageOutputs, TrainOutputs, output
+from viper.outputs import output
 from viper.references import GitFileRef
 from viper.repository import read_source
 from viper.roles import DataRole
@@ -29,9 +29,9 @@ prepared = stage(
     sort_rows,
     stage_id="prepare",
     inputs=(input("source", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
-    outputs=StageOutputs(
-        dataset=output(path="sorted.csv", loader=load_text, data_role=DataRole.TRAIN)
-    ),
+    outputs={
+        "dataset": output(path="sorted.csv", loader=load_text, data_role=DataRole.TRAIN)
+    },
     file_access="declared",
 )
 
@@ -51,11 +51,11 @@ embedded = stage(
     polynomial_features,
     stage_id="embed",
     inputs=(prepared.outputs["dataset"],),
-    outputs=StageOutputs(
-        features=output(
+    outputs={
+        "features": output(
             path="features.json", loader=load_text, data_role=DataRole.TRAIN
         )
-    ),
+    },
 )
 
 
@@ -72,20 +72,20 @@ report = stage(
     count_rows,
     stage_id="report",
     inputs=(prepared.outputs["dataset"],),
-    outputs=StageOutputs(
-        report=output(path="rows.txt", loader=load_text, data_role=DataRole.TRAIN)
-    ),
+    outputs={
+        "report": output(path="rows.txt", loader=load_text, data_role=DataRole.TRAIN)
+    },
 )
 training = stage(
     fit,
     stage_id="train",
     inputs=(prepared.outputs["dataset"],),
-    outputs=TrainOutputs(
-        model=output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
-        resume_state=output(
+    outputs={
+        "model": output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
+        "resume_state": output(
             path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
-    ),
+    },
     metrics=(mse,),
     objective=min(mse),
 )

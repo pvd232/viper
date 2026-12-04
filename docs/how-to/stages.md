@@ -45,7 +45,7 @@ writable paths. The file value's `identity` holds its SHA-256 and byte count.
 
 The dictionary keys come from your declarations. In the build example below,
 an input named `source` supplies `context.inputs["source"]`, and
-`StageOutputs(dataset=...)` supplies `context.outputs["dataset"]`.
+`{'dataset': ...}` supplies `context.outputs["dataset"]`.
 A lookup using an undeclared name raises `KeyError`.
 
 ## Enforce declared file access
@@ -87,11 +87,11 @@ Metric functions receive a separate `MetricContext`, described in
 | Work | Declaration | Config | Outputs | Objective |
 | --- | --- | --- | --- | --- |
 | Retrieve files over HTTP | `download()` | HTTP policy and optional `HttpConfig` | One output for each request name | Omit |
-| Prepare data or other inputs | `@build` | `BuildConfig` | `StageOutputs` | Omit |
-| Compute representations | `@embed` | `EmbedConfig` | `StageOutputs` | Optional |
-| Fit a model | `@train` | `TrainConfig` | `TrainOutputs`: `model`, `resume_state` | Required |
-| Evaluate a model | `@eval` | `EvalConfig` | `EvalOutputs`: `predictions` | Required |
-| Produce a diagnostic report | `@diagnostic` | `DiagnosticConfig` | `StageOutputs` | Omit |
+| Prepare data or other inputs | `@build` | `BuildConfig` | Output mapping | Omit |
+| Compute representations | `@embed` | `EmbedConfig` | Output mapping | Optional |
+| Fit a model | `@train` | `TrainConfig` | Required: `model`, `resume_state` | Required |
+| Evaluate a model | `@eval` | `EvalConfig` | Required: `predictions` | Required |
+| Produce a diagnostic report | `@diagnostic` | `DiagnosticConfig` | Output mapping | Omit |
 
 The decorators and stage models are defined in
 [`viper.stages`](../../src/viper/stages.py). The constructors are in
@@ -114,7 +114,7 @@ from examples.workflow_functions import load_text
 
 from viper.authoring import input, stage
 from viper.config import BuildConfig
-from viper.outputs import StageOutputs, output
+from viper.outputs import output
 from viper.stages import StageContext, build
 
 
@@ -130,9 +130,9 @@ prepared = stage(
     sort_rows,
     stage_id="prepare",
     inputs=(input("source", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
-    outputs=StageOutputs(
-        dataset=output(path="sorted.csv", loader=load_text, data_role=DataRole.TRAIN)
-    ),
+    outputs={
+        'dataset': output(path="sorted.csv", loader=load_text, data_role=DataRole.TRAIN)
+    },
     file_access="declared",
 )
 ```
@@ -155,7 +155,7 @@ from examples.stages import prepared
 from examples.workflow_functions import load_text
 from viper.authoring import stage
 from viper.config import EmbedConfig
-from viper.outputs import StageOutputs, output
+from viper.outputs import output
 from viper.stages import StageContext, embed
 
 
@@ -173,9 +173,9 @@ embedded = stage(
     polynomial_features,
     stage_id="embed",
     inputs=(prepared.outputs["dataset"],),
-    outputs=StageOutputs(
-        features=output(path="features.json", loader=load_text, data_role=DataRole.TRAIN)
-    ),
+    outputs={
+        'features': output(path="features.json", loader=load_text, data_role=DataRole.TRAIN)
+    },
 )
 ```
 
@@ -187,7 +187,7 @@ it can differ from the producing output's name.
 ## Train and save a checkpoint
 
 The [CPU example](../../examples/cpu_quickstart.py) contains a complete training
-function and its `TrainOutputs` declaration. A training stage must declare a
+function and its output mapping. A training stage must declare a
 metric objective and write both the model and resume state.
 
 The model output stores learned model values. `ResumeState` stores the optimizer,
@@ -228,7 +228,7 @@ The returned stage connects the model to its metric:
 | Declaration | Connection |
 | --- | --- |
 | `training.outputs["model"]` in `inputs` | Supplies the training stage's model to `predict`. |
-| `predictions` in `EvalOutputs` | Names the file where `predict` writes `[prediction, target]` pairs. |
+| `predictions` in the output mapping | Names the file where `predict` writes `[prediction, target]` pairs. |
 | `metrics=(rmse,)` | Attaches RMSE to this evaluation stage. |
 | `name="predictions"` in `MetricDependency` | Selects this stage's output for the metric's `context.artifacts`. |
 
@@ -254,7 +254,7 @@ from viper.metrics import (
     metric,
     min,
 )
-from viper.outputs import EvalOutputs, output
+from viper.outputs import output
 from viper.stages import StageContext, eval
 
 
@@ -306,20 +306,21 @@ def evaluation_stage(
             input("holdout", source=test_split),
         ),
         split_inputs=("holdout",),
-        outputs=EvalOutputs(
-            predictions=output(
+        outputs={
+            'predictions': output(
                 path="predictions.json",
                 loader=load_text,
                 data_role=DataRole.BENCHMARK,
             )
-        ),
+        },
         metrics=(rmse,),
         objective=min(rmse),
     )
 ```
 
-Call `evaluation_stage(test_data, test_split)` and place its result after
-`training` in the variant's stages, as the complete example does. VIPER computes `rmse`
+For a benchmark, first seal the training data and use its artifact reference in
+the training stage, as the complete example does. Then place the evaluation
+after training in the variant's stages. VIPER computes `rmse`
 after `predict` has written the predictions file. The metric reads that saved
 file again during verification.
 The split's data role must match the test dataset's role. Use a predictions
@@ -344,7 +345,7 @@ from examples.stages import prepared
 from examples.workflow_functions import load_text
 from viper.authoring import stage
 from viper.config import DiagnosticConfig
-from viper.outputs import StageOutputs, output
+from viper.outputs import output
 from viper.stages import StageContext, diagnostic
 
 
@@ -360,9 +361,9 @@ report = stage(
     count_rows,
     stage_id="report",
     inputs=(prepared.outputs["dataset"],),
-    outputs=StageOutputs(
-        report=output(path="rows.txt", loader=load_text, data_role=DataRole.TRAIN)
-    ),
+    outputs={
+        'report': output(path="rows.txt", loader=load_text, data_role=DataRole.TRAIN)
+    },
 )
 ```
 

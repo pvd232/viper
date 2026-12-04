@@ -42,7 +42,7 @@ from viper.evidence import VerificationPolicy
 from viper.execution import run as execute_run
 from viper.journal import DurableJournal, parse_journal_bytes
 from viper.metrics import measure, min
-from viper.outputs import OutputDraft, StageOutputs, output
+from viper.outputs import OutputDraft, output
 from viper.preflight import preflight_plan
 from viper.references import (
     GitFileRef,
@@ -225,27 +225,25 @@ def _freeze_signal_plan(
             hosts=frozenset({host}),
             ports=frozenset({port}),
         ),
-        outputs=StageOutputs[OutputDraft].model_validate({"prior": prior_artifact}),  # pyright: ignore[reportArgumentType]
+        outputs={"prior": prior_artifact},  # pyright: ignore[reportArgumentType]
     )
     objective = measure(fixture.signal_objective, config=config.MetricConfig())
     training = stage(
         fixture.train,
         config=config.TrainConfig(),
         inputs={"prior": acquisition.outputs["prior"]},
-        outputs=StageOutputs[OutputDraft].model_validate(
-            {
-                "model": output(
-                    path="model.bin",
-                    loader=fixture.load_bytes,
-                    data_role=DataRole.TRAIN,
-                ),
-                "resume_state": output(
-                    path="resume_state.bin",
-                    loader=fixture.load_resume_state,
-                    data_role=DataRole.TRAIN,
-                ),
-            }
-        ),
+        outputs={
+            "model": output(
+                path="model.bin",
+                loader=fixture.load_bytes,
+                data_role=DataRole.TRAIN,
+            ),
+            "resume_state": output(
+                path="resume_state.bin",
+                loader=fixture.load_resume_state,
+                data_role=DataRole.TRAIN,
+            ),
+        },
         metrics=(objective,),
         objective=min(objective),
     )

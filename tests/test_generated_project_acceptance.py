@@ -90,7 +90,7 @@ def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
     assert result.status == "passed"
     assert result.metrics[0].candidate_value < 0.01
     assert result.metrics[0].matched
-    for stage_id in ("build", "embed", "train", "eval", "diagnostic"):
+    for stage_id in ("embed", "train", "eval", "diagnostic"):
         assert (run_path.parent / "stages" / stage_id / "spec.yaml").is_file()
     for attempt in (1, 2):
         assert (run_path.parent / "attempts" / str(attempt) / "resolved.yaml").is_file()

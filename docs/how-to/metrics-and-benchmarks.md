@@ -199,7 +199,15 @@ criteria = benchmark(
 ```
 
 The experiment must contain one evaluation stage with the same test input and split
-selections. Set `file_access="declared"` on every computation stage in the
+selections. All input roots must already have immutable identities: use stored
+artifact references or fully pinned HTTP requests. Local-file captures and
+downloads lacking either expected digest or size belong in a separate data
+preparation run. Benchmark numerical settings must seed NumPy's legacy global
+state; PyTorch must enforce deterministic algorithms without warning-only
+fallback or cuDNN benchmarking, with a cuBLAS workspace setting on CUDA.
+NumPy and JAX must use single-thread numerical settings, and JAX must enforce
+deterministic algorithms. Custom configurations qualify based on their controls,
+not their preset label. Set `file_access="declared"` on every computation stage in the
 benchmarked plan. The verifier requires matching file-access evidence for the
 original producing invocations, including reused stages. This cooperative
 Python-level check covers observed file opens; hermetic execution requires

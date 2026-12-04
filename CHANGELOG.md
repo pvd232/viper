@@ -2,7 +2,17 @@
 
 ## Unreleased
 
-## 0.6.1 — release candidate
+## 0.7.0 — release candidate
+
+- Seal HTTP acquisitions using independently optional expected size and digest;
+  enforce the established identity across retries.
+- Admit benchmarks only with immutable inputs, deterministic numerical controls
+  and declared file access.
+- Replace output container classes with typed dictionaries. Serialized mappings
+  remain unchanged.
+- See the [release notes](docs/releases/0.7.0.md).
+
+## 0.6.1 — 2026-12-04
 
 - Independent JAX CPU and single-device CUDA execution, verified startup controls, and application-owned checkpoint continuation.
 - Scientific HTTP retrieval defaults allow public HTTPS cross-origin redirects, six-hour transfer deadlines, and 60-second inactivity timeouts.

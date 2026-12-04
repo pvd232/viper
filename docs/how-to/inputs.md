@@ -41,14 +41,14 @@ from viper.roles import DataRole
 
 from viper.authoring import stage
 from viper.metrics import min
-from viper.outputs import TrainOutputs, output
+from viper.outputs import output
 
-training_outputs = TrainOutputs(
-    model=output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
-    resume_state=output(
+training_outputs = {
+    'model': output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
+    'resume_state': output(
         path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
     ),
-)
+}
 
 training = stage(
     fit,
@@ -86,7 +86,7 @@ from viper.roles import DataRole
 
 from examples.workflow_functions import load_text
 from pydantic import HttpUrl
-from viper.outputs import StageOutputs, output
+from viper.outputs import output
 from viper.authoring import download
 from viper.http import HttpRequestSpec
 
@@ -106,13 +106,13 @@ fetch_data = download(
             expected_body_bytes=16,
         )
     },
-    outputs=StageOutputs(
-        dataset=output(
+    outputs={
+        'dataset': output(
             path="train.csv",
             loader=load_text,
             data_role=DataRole.TRAIN,
         )
-    ),
+    },
 )
 ```
 
@@ -122,18 +122,21 @@ may redirect to other HTTPS hosts on the declared port or port 443. Public
 downloads have a six-hour overall transfer deadline and a 60-second
 inactivity timeout. Credentialed requests retain the single-origin, 300-second
 default; explicit policies retain their specified limits and origin-scoped
-credential delivery. Each body is capped at the stage's largest expected
-response size and checked against its own exact size and SHA-256.
+credential delivery. Each body is capped at the stage's largest expected response size, or at a
+16 GiB default when any size is unknown (unless a larger expected size is specified).
+Every supplied size or SHA-256 expectation is enforced.
 The frozen stage records the selected policy. Supply an explicit
 `HttpRetrievalPolicy` for multiple initial origins or different limits.
 HTTPX checks the overall deadline at request and streaming boundaries; an
 in-progress blocking read is bounded by the inactivity timeout. aria2 also
 has a subprocess wall-clock timeout.
 
-Obtain the expected byte count and SHA-256 digest from a trusted dataset release,
-manifest, or one reviewed acquisition before freezing the experiment. VIPER uses those
-values to detect a server response that changed. The expected identity must come from a
-source you trust before the request runs.
+Either expectation can be omitted. VIPER seals the observed digest and byte count
+without changing the frozen request. An unpinned acquisition establishes content
+identity, not independently verified source authenticity. For subsequent experiments,
+select the sealed artifact with `run_artifact()`; retrying the same plan rejects
+a changed response after a prior acquisition was sealed. To independently verify
+source authenticity, obtain the expected digest from a trusted release or manifest.
 
 ## Feed downloaded bytes to another stage
 
@@ -172,8 +175,8 @@ stage named `train` and an output named `model`, the working file is
 `artifacts/train/model/model.json` beneath the run directory. Use `kind="bundle"` for a
 directory whose member files are recorded together.
 
-`TrainOutputs` requires `model` and `resume_state`; `EvalOutputs` requires
-`predictions`. Other stage outputs use `StageOutputs`. An output declaration reserves
+Training requires `model` and `resume_state`; evaluation requires
+`predictions`. All stages declare outputs with typed dictionaries. An output declaration reserves
 the path and loader; your function writes the file. The recorded file then becomes an
 artifact.
 
@@ -184,7 +187,7 @@ the environment. The examples keep shared loaders in
 [workflow_functions.py](../../examples/workflow_functions.py), whose imports
 are satisfied by the installed VIPER environment.
 
-`TrainOutputs` specifies required output names. Set each output’s `data_role`
+Set each output’s `data_role`
 explicitly to preserve the restrictions inherited from input data. If a
 training stage consumes tuning data, its outputs must retain at least the
 `tune` role. Declaring them as `train` would discard that restriction

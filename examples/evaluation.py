@@ -1,6 +1,8 @@
 """Publish held-out data, train a model, and confirm its evaluation benchmark."""
 
-from examples.cpu_quickstart import training
+from examples.cpu_quickstart import fit, mse
+from examples.cpu_quickstart import training as quickstart_training
+from examples.stages import prepared
 from examples.workflow_functions import (
     load_text,
     predict,
@@ -25,7 +27,7 @@ from viper.metrics import (
     measure,
     min,
 )
-from viper.outputs import EvalOutputs, StageOutputs, output
+from viper.outputs import output
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
 from viper.roles import DataRole
@@ -39,24 +41,22 @@ data_stage = stage(
             "source", path="examples/data/held_out.csv", data_role=DataRole.BENCHMARK
         ),
     ),
-    outputs=StageOutputs.model_validate(
-        {
-            "test_data": output(
-                path="test.csv", loader=load_text, data_role=DataRole.BENCHMARK
-            ),
-            "test_split": output(
-                path="holdout.json", loader=load_text, data_role=DataRole.BENCHMARK
-            ),
-        }
-    ),
+    outputs={
+        "test_data": output(
+            path="test.csv", loader=load_text, data_role=DataRole.BENCHMARK
+        ),
+        "test_split": output(
+            path="holdout.json", loader=load_text, data_role=DataRole.BENCHMARK
+        ),
+    },
 )
 data_study = experiment(
     experiment_id="held_out_data",
     variants=(
         variant(
             "baseline",
-            stages=(training, data_stage),
-            estimator=training.outputs["model"],
+            stages=(prepared, data_stage),
+            estimator=data_stage.outputs["test_data"],
         ),
     ),
     replicates=(replicate(seed=7),),
@@ -75,7 +75,7 @@ rmse = measure(
 
 
 def evaluation_stage(
-    test_data: RunArtifactDraft, test_split: RunArtifactDraft
+    training: StageDraft, test_data: RunArtifactDraft, test_split: RunArtifactDraft
 ) -> StageDraft:
     """Evaluate the trained model against saved test rows and split indices."""
     return stage(
@@ -89,11 +89,11 @@ def evaluation_stage(
             input("holdout", source=test_split),
         ),
         split_inputs=("holdout",),
-        outputs=EvalOutputs(
-            predictions=output(
+        outputs={
+            "predictions": output(
                 path="predictions.json", loader=load_text, data_role=DataRole.BENCHMARK
             )
-        ),
+        },
         metrics=(rmse,),
         objective=min(rmse),
     )
@@ -126,7 +126,16 @@ def main() -> None:
         "build",
         "test_split",
     )
-    evaluation = evaluation_stage(test_data, test_split)
+    training = stage(
+        fit,
+        stage_id="train",
+        file_access="declared",
+        inputs={"dataset": run_artifact(data_run.path, "prepare", "dataset")},
+        outputs=quickstart_training.spec.outputs,
+        metrics=(mse,),
+        objective=min(mse),
+    )
+    evaluation = evaluation_stage(training, test_data, test_split)
     study = experiment(
         experiment_id="held_out_evaluation",
         variants=(

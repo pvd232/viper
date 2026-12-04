@@ -64,7 +64,7 @@ from viper.metrics import (
     metric,
     min,
 )
-from viper.outputs import EvalOutputs, OutputDraft, StageOutputs, output
+from viper.outputs import output
 from viper.preflight import preflight_plan
 from viper.references import (
     GitSource,
@@ -252,16 +252,14 @@ def test_python_stage_drafts_replace_yaml_authoring() -> None:
         fit,
         config=config.TrainConfig(),
         inputs={"dataset": dataset},
-        outputs=StageOutputs[OutputDraft].model_validate(
-            {
-                "model": model,
-                "resume_state": output(
-                    path="resume_state.bin",
-                    loader=lambda path: path.read_bytes(),
-                    data_role=DataRole.TRAIN,
-                ),
-            }
-        ),
+        outputs={
+            "model": model,
+            "resume_state": output(
+                path="resume_state.bin",
+                loader=lambda path: path.read_bytes(),
+                data_role=DataRole.TRAIN,
+            ),
+        },
         metrics=(loss,),
         objective=min(loss),
         file_access="declared",
@@ -295,20 +293,18 @@ def _immutable_plan() -> tuple[RunPlanDraft, dict[str, VariantDraft]]:
                 data_role=DataRole.TRAIN,
             )
         },
-        outputs=StageOutputs[OutputDraft].model_validate(
-            {
-                "model": output(
-                    path="model.bin",
-                    loader=lambda path: path.read_bytes(),
-                    data_role=DataRole.TRAIN,
-                ),
-                "resume_state": output(
-                    path="resume_state.bin",
-                    loader=lambda path: path.read_bytes(),
-                    data_role=DataRole.TRAIN,
-                ),
-            }
-        ),
+        outputs={
+            "model": output(
+                path="model.bin",
+                loader=lambda path: path.read_bytes(),
+                data_role=DataRole.TRAIN,
+            ),
+            "resume_state": output(
+                path="resume_state.bin",
+                loader=lambda path: path.read_bytes(),
+                data_role=DataRole.TRAIN,
+            ),
+        },
         metrics=(loss,),
         objective=min(loss),
     )
@@ -360,13 +356,13 @@ def test_workspace_stage_may_derive_outputs_without_input_artifacts() -> None:
     generated = stage(
         generate_from_source,
         config=config.BuildConfig(),
-        outputs=StageOutputs(
-            dataset=output(
+        outputs={
+            "dataset": output(
                 path="generated.txt",
                 loader=load_generated,
                 data_role=DataRole.TRAIN,
             )
-        ),
+        },
     )
 
     assert generated.spec.inputs == {}
@@ -389,7 +385,7 @@ def test_plan_copies_config_and_output_extras(expanded: bool) -> None:
     original = variants["baseline"].stages["train"]
     assert isinstance(original.spec, ComputationDraft)
     extras = original.spec.config.model_extra
-    outputs = original.spec.outputs.model_extra
+    outputs = original.spec.outputs
     assert extras is not None and outputs is not None
     shared = {"nested": ["original"]}
     extras["first"] = shared
@@ -411,7 +407,7 @@ def test_plan_copies_config_and_output_extras(expanded: bool) -> None:
     assert selected.estimator.producer is producer
     assert isinstance(producer.spec, ComputationDraft)
     frozen_extras = producer.spec.config.model_extra
-    frozen_outputs = producer.spec.outputs.model_extra
+    frozen_outputs = producer.spec.outputs
     assert frozen_extras is not None and frozen_outputs is not None
     assert frozen_extras["first"] is frozen_extras["second"]
     assert producer.outputs["report"].producer is producer
@@ -426,7 +422,7 @@ def test_plan_copies_config_and_output_extras(expanded: bool) -> None:
     frozen_extras["first"]["nested"].append("draft edit")
     assert shared["nested"] == ["original", "mutated"]
     frozen_outputs.clear()
-    assert original.spec.outputs.keys() != ()
+    assert original.spec.outputs
 
 
 def test_plan_rejects_cycles_when_serializing_config() -> None:
@@ -505,13 +501,13 @@ def test_workspace_source_freeze_preserves_exact_reference_fields(
         spec.loader.exec_module(module)
         draft = stage(
             module.compute,
-            outputs=StageOutputs[OutputDraft](
-                report=output(
+            outputs={
+                "report": output(
                     path="report.bin",
                     loader=module.load,
                     data_role=DataRole.TRAIN,
                 )
-            ),
+            },
         )
         application = authoring._freeze_stage(
             tmp_path, RUN_ROOT, "build", {}, draft.spec
@@ -620,20 +616,18 @@ def _compiled_plan(
                 data_role=DataRole.TRAIN,
             )
         },
-        outputs=StageOutputs[OutputDraft].model_validate(
-            {
-                "model": output(
-                    path="model.bin",
-                    loader=module.load,
-                    data_role=DataRole.TRAIN,
-                ),
-                "resume_state": output(
-                    path="resume_state.bin",
-                    loader=module.load,
-                    data_role=DataRole.TRAIN,
-                ),
-            }
-        ),
+        outputs={
+            "model": output(
+                path="model.bin",
+                loader=module.load,
+                data_role=DataRole.TRAIN,
+            ),
+            "resume_state": output(
+                path="resume_state.bin",
+                loader=module.load,
+                data_role=DataRole.TRAIN,
+            ),
+        },
         metrics=(loss,),
         objective=min(loss),
         file_access=file_access,
@@ -1043,11 +1037,11 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
         module.evaluate,
         config=config.EvalConfig(),
         inputs={"model": training.outputs["model"], "test": dataset, "holdout": split},
-        outputs=EvalOutputs(
-            predictions=output(
+        outputs={
+            "predictions": output(
                 path="predictions.bin", loader=module.load, data_role=DataRole.BENCHMARK
             )
-        ),
+        },
         metrics=(loss,),
         objective=min(loss),
         eval_id="holdout",
@@ -1450,14 +1444,12 @@ def test_download_only_variant_compiles_without_workspace_stage_config(
         )
         for name, size in (("source", 1), ("other", 16))
     }
-    outputs = StageOutputs.model_validate(
-        {
-            name: output(
-                path=f"{name}.bin", loader=load_generated, data_role=DataRole.TRAIN
-            )
-            for name in inputs
-        }
-    )
+    outputs = {
+        name: output(
+            path=f"{name}.bin", loader=load_generated, data_role=DataRole.TRAIN
+        )
+        for name in inputs
+    }
     expected = HttpRetrievalPolicy.model_validate(
         {
             "allowed_schemes": [scheme],
@@ -1522,14 +1514,12 @@ def test_download_mixed_origins_require_explicit_policy(second_url: str) -> None
         )
         for name, url in (("first", "https://example.com/a"), ("second", second_url))
     }
-    outputs = StageOutputs.model_validate(
-        {
-            name: output(
-                path=f"{name}.bin", loader=load_generated, data_role=DataRole.TRAIN
-            )
-            for name in inputs
-        }
-    )
+    outputs = {
+        name: output(
+            path=f"{name}.bin", loader=load_generated, data_role=DataRole.TRAIN
+        )
+        for name in inputs
+    }
     with pytest.raises(ValueError, match="explicit policy for multiple origins"):
         download(inputs=inputs, outputs=outputs)
     origins = [authoring.http_origin(request.url) for request in inputs.values()]

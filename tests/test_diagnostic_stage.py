@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Generic, TypeVar, get_args
+from typing import get_args
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -17,7 +17,6 @@ from viper.roles import DataRole
 
 PAIR_BLOCK_ID = "P2-PAC-04"
 REQUIREMENT_ID = "PAC-04"
-OutputT = TypeVar("OutputT")
 
 
 def test_diagnostic_has_one_public_identifier() -> None:
@@ -63,9 +62,6 @@ def test_diagnostic_spec_has_no_optimization_objective() -> None:
 def test_diagnostic_output_can_be_terminal_result() -> None:
     """Allow a diagnostic to select the terminal output of an ordinary run."""
 
-    class DiagnosticOutputs(outputs.StageOutputs[OutputT], Generic[OutputT]):
-        report: OutputT
-
     class DiagnosticConfig(config.DiagnosticConfig):
         pass
 
@@ -79,11 +75,11 @@ def test_diagnostic_output_can_be_terminal_result() -> None:
     diagnostic_stage = authoring.stage(
         inspect_model,
         config=DiagnosticConfig(),
-        outputs=DiagnosticOutputs[outputs.OutputDraft](
-            report=outputs.output(
+        outputs={
+            "report": outputs.output(
                 path="report.json", loader=load_bytes, data_role=DataRole.TEST
             )
-        ),
+        },
     )
 
     variant = authoring.variant(
@@ -96,12 +92,6 @@ def test_diagnostic_output_can_be_terminal_result() -> None:
 
 def test_diagnostic_output_cannot_feed_a_later_stage() -> None:
     """Reject downstream computation from a terminal diagnostic output."""
-
-    class DiagnosticOutputs(outputs.StageOutputs[OutputT], Generic[OutputT]):
-        report: OutputT
-
-    class BuildOutputs(outputs.StageOutputs[OutputT], Generic[OutputT]):
-        result: OutputT
 
     class DiagnosticConfig(config.DiagnosticConfig):
         pass
@@ -128,11 +118,11 @@ def test_diagnostic_output_cannot_feed_a_later_stage() -> None:
                 "model", path="model.json", data_role=DataRole.TRAIN
             )
         },
-        outputs=DiagnosticOutputs[outputs.OutputDraft](
-            report=outputs.output(
+        outputs={
+            "report": outputs.output(
                 path="report.json", loader=load_bytes, data_role=DataRole.TEST
             )
-        ),
+        },
     )
 
     report = diagnostic_stage.outputs["report"]
@@ -146,11 +136,11 @@ def test_diagnostic_output_cannot_feed_a_later_stage() -> None:
                 consume_report,
                 config=BuildConfig(),
                 inputs=selected,
-                outputs=BuildOutputs[outputs.OutputDraft](
-                    result=outputs.output(
+                outputs={
+                    "result": outputs.output(
                         path="result.json", loader=load_bytes, data_role=DataRole.TEST
                     )
-                ),
+                },
             )
 
 

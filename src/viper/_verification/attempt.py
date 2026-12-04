@@ -279,6 +279,10 @@ def verify_download_retrieval(
         raise VerificationError(
             f"HTTP retrieval {input_name!r} violates its frozen policy"
         ) from exc
+    if retrieval.body.bytes > stage.policy.max_body_bytes:
+        raise VerificationError(
+            f"HTTP retrieval {input_name!r} exceeds its frozen limit"
+        )
     if retrieval.response.status not in stage.policy.accepted_statuses:
         raise VerificationError(
             f"HTTP retrieval {input_name!r} has an unaccepted status"
@@ -297,6 +301,21 @@ def verify_download_retrieval(
                 raise VerificationError(
                     f"HTTP retrieval {input_name!r} executable identity differs"
                 )
+
+
+def verify_download_identities(
+    established: dict[StageId, DownloadResult],
+    current: Mapping[StageId, StageResult],
+) -> None:
+    """Enforce the first sealed download identity across attempts of one plan."""
+    for stage_id, result in current.items():
+        if not isinstance(result, DownloadResult):
+            continue
+        previous = established.setdefault(stage_id, result)
+        if previous.artifacts != result.artifacts:
+            raise VerificationError(
+                f"download stage {stage_id!r} differs from sealed acquisition"
+            )
 
 
 def verify_input_application(

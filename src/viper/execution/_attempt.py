@@ -76,6 +76,7 @@ from ..stages import (
     ComputationApplication,
     ComputationResult,
     DownloadApplication,
+    DownloadResult,
     StageApplication,
     StageApplicationUnion,
     StageInvocationReceipt,
@@ -158,6 +159,7 @@ class _AttemptAllocation:
     previous_reference: RunResultRef | None
     verified_previous: VerifiedRunResult | None
     previous_attempts: tuple[ResolvedAttemptRef, ...]
+    established_downloads: dict[StageId, DownloadResult]
     attempt_id: int
     workspace: AttemptWorkspace
     journal: DurableJournal
@@ -273,6 +275,7 @@ def _allocate_attempt(
                 run_id=run.run_id,
             ) from error
 
+    verified_history = verified_previous
     known = () if verified_previous is None else verified_previous.attempts
     previous_refs = () if previous_run is None else previous_run.attempts
     try:
@@ -291,7 +294,9 @@ def _allocate_attempt(
                 successful_attempt_id=None,
                 completed_at=datetime.now(UTC),
             )
-            verify_run_result(history, policy=policy, fetcher=fetcher)
+            verified_history = verify_run_result(
+                history, policy=policy, fetcher=fetcher
+            )
     except (WorkspaceError, VerificationError, OSError, ValueError) as error:
         raise RunAdmissionError(
             f"attempt recovery failed: {error}",
@@ -335,6 +340,16 @@ def _allocate_attempt(
         previous_reference=previous_reference,
         verified_previous=verified_previous,
         previous_attempts=previous_refs,
+        established_downloads={
+            stage_id: result
+            for stages in (
+                ()
+                if verified_history is None
+                else verified_history.attempt_stages.values()
+            )
+            for stage_id, result in stages.items()
+            if isinstance(result, DownloadResult)
+        },
         attempt_id=attempt_id,
         workspace=workspace,
         journal=journal,
@@ -669,6 +684,7 @@ def execute_attempt(
                         workspace,
                         stage_reference.stage_id,
                         stage,
+                        allocation.established_downloads.get(stage_reference.stage_id),
                     )
                     stage_completed = datetime.now(UTC)
                     resolved = resolve_download_stage(

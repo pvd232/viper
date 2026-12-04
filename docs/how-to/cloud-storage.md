@@ -72,7 +72,7 @@ with a cloud repository configured.
 ## Execute with cloud publication
 
 The existing [CPU quickstart](../../examples/cpu_quickstart.py) defines a
-training stage named `train`. Its `TrainOutputs.model` declaration saves
+training stage named `train`. Its output mapping's `model` declaration saves
 `model.json`, and its variant selects that output as the estimator.
 The experiment ID is `cpu_quickstart`, the variant ID is `baseline`,
 and VIPER assigns a new run ID when `plan()` is called.

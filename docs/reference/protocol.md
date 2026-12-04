@@ -58,8 +58,11 @@ content identity; producer identity requires the exact receipt. Captured local f
 `ResolvedExternalInputRef` records. Parsing neither retrieves the producer
 nor hydrates its application.
 
-Download stages use `HttpRequestSpec` instead. The request stores the expected response
-size and SHA-256 digest; the resolved retrieval records the observed response.
+Download stages use `HttpRequestSpec` instead. The request may store either expected response size or SHA-256 digest, or both.
+The resolved retrieval always records the observed body identity and response;
+that identity is sealed in its artifact receipt. An observed digest identifies
+content, not independent source authenticity. Subsequent attempts of the same
+plan must enforce the previously sealed identity.
 
 A computation stage may set `input_roots="download"`. Before VIPER reuses or starts that
 stage, `verify_download_source_closure()` follows same-run `FutureInputRef` producers,

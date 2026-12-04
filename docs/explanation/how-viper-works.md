@@ -82,18 +82,18 @@ training = stage(
     fit,
     stage_id="train",
     inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
-    outputs=TrainOutputs(
-        model=output(
+    outputs={
+        'model': output(
             path="model.json",
             loader=load_json,
             data_role=DataRole.TRAIN,
         ),
-        resume_state=output(
+        'resume_state': output(
             path="resume_state.pt",
             loader=load_state,
             data_role=DataRole.TRAIN,
         ),
-    ),
+    },
     metrics=(mse,),
     objective=min(mse),
 )

@@ -16,7 +16,7 @@ import pytest
 from pydantic import HttpUrl, ValidationError
 
 from viper import config
-from viper.artifact_values import stream_file_identity
+from viper.artifact_values import ResolvedSingleFileArtifact, stream_file_identity
 from viper.authoring import DownloadSpecDraft, _freeze_stage, download
 from viper.config import ConfigTypeRef
 from viper.execution._materialization import retrieve_download_inputs
@@ -36,7 +36,7 @@ from viper.http import (
     validate_request_policy,
 )
 from viper.http import EnvSecretRef as EnvironmentSecretRef
-from viper.outputs import StageOutputs, output
+from viper.outputs import output
 from viper.references import CallableRef, SnapshotFileRef
 from viper.roles import DataRole
 from viper.serialization import parse_yaml_bytes, serialize_document
@@ -269,10 +269,15 @@ def _invoke_conforming_http(
     return result.body.read_bytes()
 
 
+@pytest.mark.parametrize(
+    "pin_sha,pin_size", [(True, True), (True, False), (False, True), (False, False)]
+)
 def test_http_conformance_accepts_exact_response_body(
     tmp_path: Path,
     local_http_server: tuple[str, int, list[tuple[str, str | None]]],
     conforming_http: TransportFactory,
+    pin_sha: bool,
+    pin_size: bool,
 ) -> None:
     """Accept one exact body through built-in and project HTTP implementations."""
     host, port, _ = local_http_server
@@ -283,8 +288,8 @@ def test_http_conformance_accepts_exact_response_body(
         conforming_http,
         _request(
             url=f"http://{host}:{port}/body",
-            expected_body_sha256=hashlib.sha256(body).hexdigest(),
-            expected_body_bytes=len(body),
+            expected_body_sha256=hashlib.sha256(body).hexdigest() if pin_sha else None,
+            expected_body_bytes=len(body) if pin_size else None,
         ),
         _policy(host=host, port=port),
     )
@@ -298,13 +303,16 @@ def test_http_conformance_accepts_exact_response_body(
         ("missing", {}, {}, "status"),
         (
             "body",
-            {"expected_body_bytes": len(b"verified response") - 1},
+            {
+                "expected_body_bytes": len(b"verified response") - 1,
+                "expected_body_sha256": None,
+            },
             {},
             "byte count",
         ),
         (
             "body",
-            {"expected_body_sha256": "b" * 64},
+            {"expected_body_sha256": "b" * 64, "expected_body_bytes": None},
             {},
             "SHA-256",
         ),
@@ -456,9 +464,9 @@ def test_inferred_policy_follows_only_same_origin_redirects(
         expected_body_sha256=hashlib.sha256(body).hexdigest(),
         expected_body_bytes=len(body),
     )
-    outputs = StageOutputs(
-        body=output(path="body", loader=Path.read_bytes, data_role=DataRole.TRAIN)
-    )
+    outputs = {
+        "body": output(path="body", loader=Path.read_bytes, data_role=DataRole.TRAIN)
+    }
     transport = resolve_http(tmp_path, BuiltinHttpImplementationSpec())
     workspace = tmp_path / "retrieval"
 
@@ -527,9 +535,11 @@ def test_https_redirect_defaults(
     )
     declared = download(
         inputs={"body": request},
-        outputs=StageOutputs(
-            body=output(path="body", loader=Path.read_bytes, data_role=DataRole.TRAIN)
-        ),
+        outputs={
+            "body": output(
+                path="body", loader=Path.read_bytes, data_role=DataRole.TRAIN
+            )
+        },
         policy=restrictive if explicit else None,
     )
     assert isinstance(declared.spec, DownloadSpecDraft)
@@ -938,7 +948,8 @@ def test_streaming_size_limit_aborts_before_complete_body(
                 resolve_http(tmp_path, spec),
                 _request(
                     url=f"http://127.0.0.1:{server.server_port}/body",
-                    expected_body_bytes=limit,
+                    expected_body_bytes=None,
+                    expected_body_sha256=None,
                 ),
                 policy,
                 tmp_path,
@@ -993,21 +1004,19 @@ def test_pooled_downloads_reuse_connections_without_sharing_cookies(
         inputs = {
             name: _request(
                 url=f"http://127.0.0.1:{server.server_port}/{name}",
-                expected_body_bytes=len(body),
-                expected_body_sha256=hashlib.sha256(body).hexdigest(),
+                expected_body_bytes=None,
+                expected_body_sha256=None,
             )
             for name in names
         }
         declared = download(
             inputs=inputs,
-            outputs=StageOutputs.model_validate(
-                {
-                    name: output(
-                        path=f"{name}.bin", loader=_load_body, data_role=DataRole.TRAIN
-                    )
-                    for name in names
-                }
-            ),
+            outputs={
+                name: output(
+                    path=f"{name}.bin", loader=_load_body, data_role=DataRole.TRAIN
+                )
+                for name in names
+            },
         )
         assert isinstance(declared.spec, DownloadSpecDraft)
         run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAE"
@@ -1026,6 +1035,15 @@ def test_pooled_downloads_reuse_connections_without_sharing_cookies(
             r.body.sha256 == hashlib.sha256(body).hexdigest()
             for r in retrievals.values()
         )
+        assert all(
+            r.body.bytes == len(body) and r.request == inputs[name]
+            for name, r in retrievals.items()
+        )
+        assert all(
+            artifact.file == retrievals[name].body
+            for name, artifact in artifacts.items()
+            if isinstance(artifact, ResolvedSingleFileArtifact)
+        )
         assert 2 <= peak <= 12
         assert len(ports) <= 12
         assert cookies == [None] * len(names)
@@ -1041,9 +1059,9 @@ def test_authoring_pins_and_resolves_aria2(tmp_path: Path) -> None:
     """Persist the selected executable and reject a changed pin before use."""
     stage = download(
         inputs={"body": _request()},
-        outputs=StageOutputs(
-            body=output(path="body", loader=_load_body, data_role=DataRole.TRAIN)
-        ),
+        outputs={
+            "body": output(path="body", loader=_load_body, data_role=DataRole.TRAIN)
+        },
         http="aria2",
     )
     assert isinstance(stage.spec, DownloadSpecDraft)

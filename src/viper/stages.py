@@ -52,7 +52,7 @@ from .inputs import (
     ResolvedInputRef,
 )
 from .metrics import MetricHandle, MetricObjectiveSpec
-from .outputs import OutputDraft, OutputSpec, StageOutputs
+from .outputs import OutputDraft, OutputSpec
 from .randomness import JaxKey
 from .references import CallableRef, ResolvedFileRef, mismatch
 from .reuse import StageCompletion, StageReuseMode
@@ -167,6 +167,19 @@ class StageInvocationReceipt(ProtocolModel):
         return self
 
 
+def validate_required_outputs(kind: str, outputs: Mapping[OutputName, object]) -> None:
+    """Require the canonical named outputs for training and evaluation."""
+    if kind == "train":
+        missing = {keys.Train.MODEL, keys.Train.RESUME_STATE} - outputs.keys()
+        if missing:
+            raise ValueError(
+                "training stages must declare terminal checkpoint artifacts: "
+                + ", ".join(sorted(missing))
+            )
+    elif kind == "eval" and keys.Eval.PREDICTIONS not in outputs:
+        raise ValueError("eval requires a predictions artifact")
+
+
 class StageApplication(ProtocolModel):
     """Execution request recorded before a stage runs."""
 
@@ -176,11 +189,12 @@ class StageApplication(ProtocolModel):
     env: EnvSpec | None = None
     metric_ids: tuple[MetricId, ...] = ()
 
-    outputs: StageOutputs[OutputSpec]
+    outputs: dict[OutputName, OutputSpec] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_output_paths(self) -> StageApplication:
         """Require each output path to belong to its named stage and output."""
+        validate_required_outputs(self.kind, self.outputs)
         if len(set(self.metric_ids)) != len(self.metric_ids):
             raise ValueError("stage metric IDs must be unique")
 
@@ -206,7 +220,7 @@ class StageApplication(ProtocolModel):
 
 def validate_download_outputs(
     inputs: Mapping[InputName, HttpRequestSpec],
-    outputs: StageOutputs[OutputDraft] | StageOutputs[OutputSpec],
+    outputs: Mapping[OutputName, OutputDraft | OutputSpec],
 ) -> None:
     """Require one same-named file output for every HTTP request."""
     if set(inputs) != set(outputs.keys()):
@@ -333,13 +347,6 @@ class TrainApplication(ComputationApplication):
     def validate_training_contract(self) -> TrainApplication:
         """Require a declared objective and matching model and resume-state outputs."""
         _validate_objective(self.objective, self.metric_ids, "training")
-        required_outputs = {keys.Train.MODEL, keys.Train.RESUME_STATE}
-        missing = required_outputs - set(self.outputs.keys())
-        if missing:
-            raise ValueError(
-                "training stages must declare terminal checkpoint artifacts: "
-                + ", ".join(sorted(missing))
-            )
         model_input = self.inputs.get(keys.Train.MODEL)
         state_input = self.inputs.get(keys.Train.RESUME_STATE)
         if (model_input is None) != (state_input is None):
@@ -417,13 +424,6 @@ class EvalApplication(ComputationApplication):
             raise ValueError(
                 "external evaluation model data_role must be training or tuning"
             )
-        predictions = (
-            self.outputs[keys.Eval.PREDICTIONS]
-            if keys.Eval.PREDICTIONS in self.outputs.keys()
-            else None
-        )
-        if predictions is None:
-            raise ValueError("eval requires a predictions artifact")
         return self
 
 

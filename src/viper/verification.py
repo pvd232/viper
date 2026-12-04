@@ -14,6 +14,7 @@ from ._verification.attempt import (
     verify_attempt_files,
     verify_attempt_journal,
     verify_attempt_stages,
+    verify_download_identities,
     verify_download_retrieval,
     verify_external_inputs,
     verify_input_application,
@@ -1074,6 +1075,7 @@ def _verify_pointer_producer_structure(
         records=records,
     )
     resolved_stages: dict[StageId, StageResult] = {}
+    established_downloads: dict[StageId, DownloadResult] = {}
     for attempt in attempts:
         verify_attempt_journal(attempt, plan.run, fetcher=fetcher)
         stages = verify_attempt_stages(
@@ -1095,6 +1097,7 @@ def _verify_pointer_producer_structure(
             session=session,
             verify_payloads=False,
         )
+        verify_download_identities(established_downloads, stages)
         resolved_stages.update(stages)
 
     return VerifiedProducerRun(
@@ -1686,6 +1689,14 @@ def verify_benchmark_evidence(
         )
     )
 
+    verify_download_identities(
+        {
+            name: result
+            for name, result in verified_run.resolved_stages.items()
+            if isinstance(result, DownloadResult)
+        },
+        confirmation_stages,
+    )
     _verify_benchmark_fixed_inputs(
         verified_run, confirmation_stages, confirmation_inputs
     )
@@ -1854,6 +1865,7 @@ def _verify_run_result(
     successful_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
     attempt_stages: dict[int, dict[StageId, StageResult]] = {}
     all_attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = {}
+    established_downloads: dict[StageId, DownloadResult] = {}
 
     for attempt in attempts:
         verified_stages, current_inputs, attempt_measurements = (
@@ -1864,6 +1876,7 @@ def _verify_run_result(
                 measurement_references=measurement_references,
             )
         )
+        verify_download_identities(established_downloads, verified_stages)
         attempt_stages[attempt.attempt_id] = verified_stages
         all_attempt_inputs[attempt.attempt_id] = current_inputs
         all_measurements.extend(attempt_measurements)

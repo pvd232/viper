@@ -4,22 +4,24 @@ from __future__ import annotations
 
 import inspect
 from pathlib import Path
-from typing import Generic, TypeVar, get_type_hints
+from typing import cast, get_type_hints
 
 import pytest
 from pydantic import ValidationError
 
 import viper.artifact_values as artifacts
-from viper.authoring import StageDraftOutputRef, _freeze_stage, download, stage
+from viper.authoring import (
+    BaseSpecDraft,
+    StageDraftOutputRef,
+    _freeze_stage,
+    download,
+    stage,
+)
 from viper.http import HttpRequestSpec, HttpRetrievalPolicy
 from viper.ids import OutputName
 from viper.outputs import (
-    EvalOutputs,
     OutputDraft,
-    StageOutputs,
-    TrainOutputs,
     output,
-    specialize_outputs,
 )
 from viper.roles import DataRole
 from viper.stages import DownloadApplication, DownloadResult, StageApplication
@@ -69,24 +71,31 @@ def test_output_constructor_returns_an_output_draft() -> None:
 
 
 def test_flexible_stage_outputs_accept_workspace_names() -> None:
-    """Allow flexible stages to choose semantic output field names."""
-
-    class BuildOutputs(StageOutputs[OutputDraft]):
-        features: OutputDraft
-        index: OutputDraft
-
-    selected = BuildOutputs(
-        features=_draft("features.parquet"),
-        index=_draft("search.index"),
+    """Return output references through the same mapping interface."""
+    selected = download(
+        inputs={"features": _request(), "index": _request()},
+        outputs={
+            "features": _draft("features.parquet"),
+            "index": _draft("search.index"),
+        },
+        policy=_policy(),
     )
-    assert selected.features.path == "features.parquet"
-    assert selected.index.path == "search.index"
+    assert selected.spec.outputs["features"].path == "features.parquet"
+    assert selected.outputs["index"].output_name == "index"
 
 
-def test_output_names_must_be_identifiers() -> None:
-    """Reject names that cannot become stable Python field access."""
-    with pytest.raises(ValidationError, match="output name"):
-        StageOutputs.model_validate({"not-a-name": _draft("value.bin")})
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        {},
+        {"not-a-name": _draft("value.bin")},
+        {"valid": {"path": "value.bin", "data_role": "train"}},
+    ],
+)
+def test_output_mapping_validates_keys_and_values(outputs: dict) -> None:
+    """Reject missing, invalidly named, and invalidly typed declarations."""
+    with pytest.raises(ValidationError):
+        download(inputs={"valid": _request()}, outputs=outputs, policy=_policy())
 
 
 def test_draft_output_references_use_output_name() -> None:
@@ -96,32 +105,24 @@ def test_draft_output_references_use_output_name() -> None:
     assert "artifact_name" not in annotations
 
 
-@pytest.mark.parametrize("missing", ["model", "resume_state"])
-def test_train_outputs_require_checkpoint_roles(missing: str) -> None:
-    """Require both terminal training results by semantic role."""
+@pytest.mark.parametrize(
+    "kind,missing",
+    [
+        ("train", "model"),
+        ("train", "resume_state"),
+        ("eval", "predictions"),
+    ],
+)
+def test_required_stage_output_names(kind: str, missing: str) -> None:
+    """Enforce canonical training and evaluation names on the authoring draft."""
     values = {
         "model": _draft("model.json"),
-        "resume_state": _draft("resume_state.pt"),
+        "resume_state": _draft("resume.pt"),
+        "predictions": _draft("predictions.json"),
     }
     del values[missing]
     with pytest.raises(ValidationError, match=missing):
-        TrainOutputs.model_validate(values)
-
-
-def test_eval_outputs_require_predictions() -> None:
-    """Require the canonical evaluation result."""
-    with pytest.raises(ValidationError, match="predictions"):
-        EvalOutputs.model_validate({})
-
-
-def test_typed_output_roles_support_attribute_access() -> None:
-    """Expose required roles without a second enum or raw dictionary."""
-    selected = TrainOutputs(
-        model=_draft("model.json"),
-        resume_state=_draft("resume_state.pt"),
-    )
-    assert selected.model.path == "model.json"
-    assert selected.resume_state.path == "resume_state.pt"
+        BaseSpecDraft(kind=kind, outputs=values)
 
 
 def test_stage_authoring_accepts_outputs_not_artifacts() -> None:
@@ -151,7 +152,7 @@ def test_download_requires_matching_input_and_output_names() -> None:
     """Bind each HTTP request to the output that receives its body."""
     selected = download(
         inputs={"dataset": _request()},
-        outputs=StageOutputs.model_validate({"other": _draft("train.csv")}),
+        outputs={"other": _draft("train.csv")},
         policy=_policy(),
     )
     with pytest.raises(ValidationError, match="input and output names must match"):
@@ -174,7 +175,7 @@ def test_download_rejects_bundle_outputs() -> None:
     )
     selected = download(
         inputs={"dataset": _request()},
-        outputs=StageOutputs.model_validate({"dataset": bundle}),
+        outputs={"dataset": bundle},
         policy=_policy(),
     )
     with pytest.raises(ValidationError, match="outputs must be single files"):
@@ -193,35 +194,20 @@ def test_resolved_results_remain_artifacts() -> None:
     assert hasattr(artifacts, "ResolvedSingleFileArtifact")
 
 
-def test_generic_output_extras_deserialize_to_the_declared_value_type() -> None:
-    """Validate workspace-defined output fields during protocol loading."""
-    declared = StageOutputs[OutputDraft].model_validate(
-        {"report": {"path": "report.json", "loader": _load_bytes, "data_role": "test"}}
+def test_mapping_deserializes_to_the_declared_value_type() -> None:
+    """Validate workspace-defined output values at the draft boundary."""
+    selected = download(
+        inputs={"report": _request()},
+        outputs={
+            "report": cast(
+                OutputDraft,
+                {
+                    "path": "report.json",
+                    "loader": _load_bytes,
+                    "data_role": "test",
+                },
+            )
+        },
+        policy=_policy(),
     )
-    assert isinstance(declared["report"], OutputDraft)
-
-
-ValueT = TypeVar("ValueT")
-
-
-class _CustomOutputs(StageOutputs[ValueT], Generic[ValueT]):
-    """Represent a workspace-defined generic output collection."""
-
-    report: ValueT
-
-
-def test_specialized_output_types_preserve_declared_roles_and_extras() -> None:
-    """Reparameterize the generic origin without losing workspace extra names."""
-    declared = _CustomOutputs[OutputDraft](
-        report=_draft("report.json"), extra=_draft("extra.bin")
-    )
-    converted = specialize_outputs(
-        declared, str, {"report": "report-value", "extra": "extra-value"}
-    )
-    assert isinstance(converted, _CustomOutputs)
-    assert type(converted).__pydantic_generic_metadata__["args"] == (str,)
-    assert converted.keys() == ("report", "extra")
-    assert converted["report"] == "report-value"
-    assert converted["extra"] == "extra-value"
-    assert getattr(converted, "report") == "report-value"
-    assert getattr(converted, "extra") == "extra-value"
+    assert isinstance(selected.spec.outputs["report"], OutputDraft)

@@ -11,7 +11,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Generic, Literal, Protocol, TypeVar, cast
@@ -86,15 +86,19 @@ class EnvSecretRef(ProtocolModel):
 
 
 class HttpRequestSpec(ProtocolModel):
-    """Freeze one experimental HTTP request and its expected response body."""
+    """Freeze one experimental HTTP request and optional body expectations."""
 
     kind: Literal["http"] = "http"
     method: Literal["GET"] = "GET"
     url: HttpUrl
     headers: dict[HttpHeaderName, NonEmptyStr] = Field(default_factory=dict)
     version: NonEmptyStr
-    expected_body_sha256: SHA256
-    expected_body_bytes: int = Field(gt=0)
+    expected_body_sha256: SHA256 | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    expected_body_bytes: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
     credentials: EnvSecretRef | None = None
 
     @model_validator(mode="after")
@@ -266,12 +270,18 @@ class ResolvedHttpRetrieval(ProtocolModel):
 
     @model_validator(mode="after")
     def validate_timing_and_content(self) -> ResolvedHttpRetrieval:
-        """Require positive duration and the frozen expected body identity."""
+        """Require positive duration and every supplied body expectation."""
         if self.completed_at <= self.started_at:
             raise ValueError("HTTP retrieval completion must follow its start")
-        if self.body.sha256 != self.request.expected_body_sha256:
+        if (
+            self.request.expected_body_sha256 is not None
+            and self.body.sha256 != self.request.expected_body_sha256
+        ):
             raise ValueError("retrieved body SHA-256 differs from frozen request")
-        if self.body.bytes != self.request.expected_body_bytes:
+        if (
+            self.request.expected_body_bytes is not None
+            and self.body.bytes != self.request.expected_body_bytes
+        ):
             raise ValueError("retrieved body byte count differs from frozen request")
         return self
 
@@ -325,6 +335,7 @@ class HttpResult:
 
     body: Path
     response: ObservedHttpResponse
+    identity: FileIdentity | None = None
 
 
 class CustomHttpDraft(BaseModel, Generic[HttpConfigT]):
@@ -455,7 +466,10 @@ def validate_request_policy(
         raise HttpRetrievalError("HTTP request host is disallowed")
     if origin.port not in policy.allowed_ports:
         raise HttpRetrievalError("HTTP request port is disallowed")
-    if request.expected_body_bytes > policy.max_body_bytes:
+    if (
+        request.expected_body_bytes is not None
+        and request.expected_body_bytes > policy.max_body_bytes
+    ):
         raise HttpRetrievalError("expected HTTP body exceeds the policy limit")
 
 
@@ -821,8 +835,14 @@ def invoke_http(
         identity = stream_file_identity(stream)
     if identity.bytes > policy.max_body_bytes:
         raise HttpRetrievalError("HTTP body exceeds the policy limit")
-    if identity.bytes != request.expected_body_bytes:
+    if (
+        request.expected_body_bytes is not None
+        and identity.bytes != request.expected_body_bytes
+    ):
         raise HttpRetrievalError("HTTP body byte count differs from frozen request")
-    if identity.sha256 != request.expected_body_sha256:
+    if (
+        request.expected_body_sha256 is not None
+        and identity.sha256 != request.expected_body_sha256
+    ):
         raise HttpRetrievalError("HTTP body SHA-256 differs from frozen request")
-    return result
+    return replace(result, identity=identity)

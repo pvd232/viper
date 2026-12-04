@@ -10,6 +10,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 import viper.verification as verification
+from tests.fixtures import reproducibility
 from tests.git_repository import run_git
 from tests.test_storage import InMemoryViperCloudProvider
 from tests.test_verification_acceptance import (
@@ -26,7 +27,10 @@ from viper._cloud import (
 )
 from viper._source import RunFetcher
 from viper._verification.metrics import benchmark_metric_results, benchmark_status
-from viper._verification.plan import verify_run_plan_relationships
+from viper._verification.plan import (
+    _verify_benchmark_numerics,
+    verify_run_plan_relationships,
+)
 from viper._verification.storage import verify_resolved_file_bytes
 from viper.api import (
     CatalogRefreshRequest,
@@ -68,6 +72,7 @@ from viper.references import (
     StageResultSnapshotRef,
 )
 from viper.runs import ResolvedAttemptRef
+from viper.runtime import JaxReproducibilitySpec, NumPyReproducibilitySpec
 from viper.serialization import document_digest, serialize_document
 from viper.stages import EvalApplication
 from viper.storage import ArtifactStore, ViperCloudDestination, snapshot_file
@@ -432,26 +437,47 @@ def test_benchmark_rejects_changed_metric_criterion() -> None:
 
 
 @pytest.mark.parametrize("changed", [False, True])
-def test_benchmark_fixed_external_input_with_equal_outputs(changed: bool) -> None:
-    """Confirm independently captured bytes before accepting equal outputs."""
+def test_benchmark_rejects_unsealed_external_input(changed: bool) -> None:
+    """Even equal independently captured bytes are not pre-established identities."""
     result, _, store = build_benchmark_fixture(
         external_training=b"original",
         confirmation_training=b"changed!" if changed else b"original",
     )
-    if changed:
-        with pytest.raises(
-            VerificationError, match="fixed input build.dataset content differs"
-        ):
-            verification.verify_benchmark_result(
-                result, policy=POLICY, fetcher=store.fetch
-            )
-    else:
-        assert (
-            verification.verify_benchmark_result(
-                result, policy=POLICY, fetcher=store.fetch
-            ).result
-            == result
-        )
+    with pytest.raises(VerificationError, match="requires immutable input identities"):
+        verification.verify_benchmark_result(result, policy=POLICY, fetcher=store.fetch)
+
+
+def test_benchmark_numerical_controls_are_not_preset_labels() -> None:
+    """Custom configurations qualify on enforced numerical controls."""
+    torch = reproducibility()
+    for settings in (
+        torch,
+        NumPyReproducibilitySpec(framework="numpy"),
+        JaxReproducibilitySpec(),
+    ):
+        _verify_benchmark_numerics(settings, cuda=False)
+    _verify_benchmark_numerics(torch, cuda=True)
+    _verify_benchmark_numerics(JaxReproducibilitySpec(enable_x64=True), cuda=True)
+    for settings in (
+        torch.model_copy(
+            update={
+                "determinism": torch.determinism.model_copy(
+                    update={"deterministic_warn_only": True}
+                )
+            }
+        ),
+        torch.model_copy(
+            update={
+                "determinism": torch.determinism.model_copy(
+                    update={"deterministic_algorithms": False}
+                )
+            }
+        ),
+        NumPyReproducibilitySpec(framework="numpy", threads=2),
+        JaxReproducibilitySpec(deterministic_algorithms=False),
+    ):
+        with pytest.raises(VerificationError, match="deterministic numerical settings"):
+            _verify_benchmark_numerics(settings, cuda=False)
 
 
 @pytest.mark.parametrize("name", ["test", "test_split"])

@@ -71,6 +71,7 @@ from ..serialization import parse_yaml_bytes, replace_synchronized
 from ..stages import (
     ComputationApplication,
     DownloadApplication,
+    DownloadResult,
     StageApplication,
     StageResult,
 )
@@ -359,6 +360,7 @@ def retrieve_download_inputs(
     workspace: AttemptWorkspace,
     stage_id: StageId,
     stage: DownloadApplication,
+    established: DownloadResult | None = None,
 ) -> tuple[
     dict[InputName, ResolvedHttpRetrieval],
     dict[str, ResolvedArtifact],
@@ -399,11 +401,14 @@ def retrieve_download_inputs(
         declaration = stage.outputs[input_name]
         if declaration.kind != "file":
             raise RunError("download artifact must be a single file")
+        assert result.identity is not None
         body = SnapshotFileRef(
             path=declaration.path,
-            sha256=request.expected_body_sha256,
-            bytes=request.expected_body_bytes,
+            sha256=result.identity.sha256,
+            bytes=result.identity.bytes,
         )
+        if established is not None and body != established.retrievals[input_name].body:
+            raise RunError(f"HTTP input {input_name!r} differs from sealed acquisition")
         retrieval = ResolvedHttpRetrieval(
             input_name=input_name,
             request=request,

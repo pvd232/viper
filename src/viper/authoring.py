@@ -109,9 +109,7 @@ from .metrics import (
 from .outputs import (
     OutputDraft,
     OutputSpec,
-    StageOutputs,
     run_output_path,
-    specialize_outputs,
 )
 from .references import (
     CallableRef,
@@ -162,6 +160,7 @@ from .stages import (
     StageFileAccessMode,
     StageImplementationRef,
     stage_definition,
+    validate_required_outputs,
 )
 from .storage import (
     ArtifactStore,
@@ -293,8 +292,14 @@ class BaseSpecDraft(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
 
     kind: str
-    outputs: StageOutputs[OutputDraft]
+    outputs: dict[OutputName, OutputDraft] = Field(min_length=1)
     env: EnvSpec | None = None
+
+    @model_validator(mode="after")
+    def validate_output_names(self) -> BaseSpecDraft:
+        """Validate required stage output names at authoring time."""
+        validate_required_outputs(self.kind, self.outputs)
+        return self
 
 
 class DownloadSpecDraft(BaseSpecDraft):
@@ -367,13 +372,12 @@ class StageDraft(BaseModel):
     )
 
     @property
-    def outputs(self) -> StageOutputs[StageDraftOutputRef]:
+    def outputs(self) -> dict[OutputName, StageDraftOutputRef]:
         """Return typed handles for every output promised by this stage."""
-        references = {
+        return {
             name: StageDraftOutputRef(producer=self, output_name=name)
-            for name in self.spec.outputs.keys()
+            for name in self.spec.outputs
         }
-        return specialize_outputs(self.spec.outputs, StageDraftOutputRef, references)
 
 
 class FactorLevel(BaseModel):
@@ -710,7 +714,7 @@ def plan(
                 "a standalone stage cannot select an experiment or benchmark"
             )
         stage_id = stage.stage_id or stage.spec.kind
-        output = _stage_output(stage.spec.kind, stage.spec.outputs.keys(), output)
+        output = _stage_output(stage.spec.kind, tuple(stage.spec.outputs), output)
         experiment = ExperimentDraft(
             experiment_id=f"{stage_id}_{run_id.lower()}",
             variants={
@@ -912,14 +916,10 @@ def _freeze_stage(
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> StageApplicationUnion:
     """Freeze one Python stage draft into its protocol declaration."""
-    outputs = specialize_outputs(
-        draft.outputs,
-        OutputSpec,
-        {
-            name: _freeze_output(root, run_root, stage_id, name, output)
-            for name, output in draft.outputs.items()
-        },
-    )
+    outputs = {
+        name: _freeze_output(root, run_root, stage_id, name, output)
+        for name, output in draft.outputs.items()
+    }
     if isinstance(draft, DownloadSpecDraft):
         return DownloadApplication(
             outputs=outputs,
@@ -1095,7 +1095,7 @@ def download(
     *,
     stage_id: StageId | None = None,
     inputs: dict[InputName, HttpRequestSpec],
-    outputs: StageOutputs[OutputDraft],
+    outputs: dict[OutputName, OutputDraft],
     policy: HttpRetrievalPolicy | None = None,
     http: HttpDraft | Literal["httpx", "aria2"] | None = None,
     env: EnvSpec | None = None,
@@ -1129,7 +1129,10 @@ def download(
             ),
             max_redirects=5,
             max_body_bytes=max(
-                request.expected_body_bytes for request in inputs.values()
+                max(1, request.expected_body_bytes)
+                if request.expected_body_bytes is not None
+                else 16 * 1024**3
+                for request in inputs.values()
             ),
             timeout_seconds=6 * 60 * 60 if public else 300,
             inactivity_timeout_seconds=60 if public else None,
@@ -1161,7 +1164,7 @@ def stage(
     config: Config | None = None,
     inputs: tuple[StageInputDraft | InputBinding, ...]
     | Mapping[InputName, StageInputDraft] = (),
-    outputs: StageOutputs[OutputDraft],
+    outputs: dict[OutputName, OutputDraft],
     metrics: tuple[MetricDraft[Any], ...] = (),
     objective: MetricObjectiveDraft | None = None,
     env: EnvSpec | None = None,
@@ -1594,7 +1597,7 @@ def freeze_stage_plan(
         )
     if output is None and parent.estimator.stage_id == stage_id:
         output = parent.estimator.artifact_name
-    output = _stage_output(selected_stage.kind, selected_stage.outputs.keys(), output)
+    output = _stage_output(selected_stage.kind, tuple(selected_stage.outputs), output)
 
     # The original experiment's variant set is immutable. A derived variant
     # belongs to a separate experiment, stable for the same parent definitions.

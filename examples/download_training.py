@@ -8,7 +8,7 @@ from viper import execution
 from viper.authoring import download, experiment, plan, replicate, stage, variant
 from viper.http import HttpRequestSpec
 from viper.metrics import min
-from viper.outputs import StageOutputs, TrainOutputs, output
+from viper.outputs import output
 from viper.references import GitFileRef
 from viper.repository import read_source
 from viper.roles import DataRole
@@ -29,25 +29,25 @@ fetch_data = download(
             expected_body_bytes=16,
         )
     },
-    outputs=StageOutputs(
-        dataset=output(
+    outputs={
+        "dataset": output(
             path="train.csv",
             loader=load_text,
             data_role=DataRole.TRAIN,
         )
-    ),
+    },
 )
 
 training = stage(
     fit,
     stage_id="train",
     inputs=(fetch_data.outputs["dataset"],),
-    outputs=TrainOutputs(
-        model=output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
-        resume_state=output(
+    outputs={
+        "model": output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
+        "resume_state": output(
             path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
-    ),
+    },
     metrics=(mse,),
     objective=min(mse),
     input_roots="download",

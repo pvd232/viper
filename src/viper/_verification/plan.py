@@ -37,7 +37,12 @@ from ..references import (
 )
 from ..roles import DataRole
 from ..runs import RunPlan
-from ..runtime import NumPyReproducibilitySpec
+from ..runtime import (
+    JaxReproducibilitySpec,
+    NumPyReproducibilitySpec,
+    ReproducibilitySpec,
+    RuntimeSpec,
+)
 from ..serialization import load_stage_document
 from ..stages import (
     ComputationApplication,
@@ -402,6 +407,27 @@ def verify_benchmark_spec(
     return benchmark
 
 
+def _verify_benchmark_numerics(settings: RuntimeSpec, *, cuda: bool) -> None:
+    """Admit verified deterministic controls, independently of preset labels."""
+    deterministic = settings.numpy_randomness.capture_legacy_global
+    if isinstance(settings, ReproducibilitySpec):
+        controls = settings.determinism
+        deterministic = (
+            deterministic
+            and controls.deterministic_algorithms
+            and not controls.deterministic_warn_only
+            and controls.cudnn_deterministic
+            and not controls.cudnn_benchmark
+            and (not cuda or controls.cublas_workspace_config is not None)
+        )
+    else:
+        deterministic = deterministic and settings.threads == 1
+        if isinstance(settings, JaxReproducibilitySpec):
+            deterministic = deterministic and settings.deterministic_algorithms
+    if not deterministic:
+        raise VerificationError("benchmark requires deterministic numerical settings")
+
+
 def verify_run_plan_relationships(
     run: RunPlan,
     experiment: ExperimentSpec,
@@ -518,7 +544,30 @@ def verify_run_plan_relationships(
     if benchmark is None:
         return
 
+    _verify_benchmark_numerics(
+        run.reproducibility,
+        cuda=any(
+            (stage.env or run.env).compute.kind == "cuda" for stage in stages.values()
+        ),
+    )
     for stage_id, stage in stages.items():
+        if isinstance(stage, DownloadApplication):
+            if any(
+                request.expected_body_sha256 is None
+                or request.expected_body_bytes is None
+                for request in stage.inputs.values()
+            ):
+                raise VerificationError(
+                    f"benchmark stage {stage_id!r} requires "
+                    "established download identities"
+                )
+            continue
+        if isinstance(stage, ComputationApplication) and any(
+            isinstance(source, ExternalInputRef) for source in stage.inputs.values()
+        ):
+            raise VerificationError(
+                f"benchmark stage {stage_id!r} requires immutable input identities"
+            )
         if (
             isinstance(stage, ComputationApplication)
             and stage.file_access != "declared"
