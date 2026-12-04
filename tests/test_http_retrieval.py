@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from viper import config
 from viper.artifact_values import stream_file_identity
+from viper.authoring import DownloadSpecDraft, download
 from viper.config import ConfigTypeRef
 from viper.http import (
     BuiltinHttpImplementationSpec,
@@ -29,7 +30,9 @@ from viper.http import (
     resolve_http,
 )
 from viper.http import EnvSecretRef as EnvironmentSecretRef
+from viper.outputs import StageOutputs, output
 from viper.references import CallableRef, SnapshotFileRef
+from viper.roles import DataRole
 
 
 def _policy(*, host: str, port: int) -> HttpRetrievalPolicy:
@@ -73,6 +76,11 @@ def local_http_server() -> Iterator[tuple[str, int, list[tuple[str, str | None]]
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+                return
+            if self.path == "/same-origin":
+                self.send_response(302)
+                self.send_header("Location", "/body")
+                self.end_headers()
                 return
             if self.path == "/redirect":
                 self.send_response(302)
@@ -402,6 +410,48 @@ def test_resolved_retrieval_requires_the_expected_body_identity() -> None:
             started_at=datetime(2026, 8, 23, 12, tzinfo=UTC),
             completed_at=datetime(2026, 8, 23, 12, 1, tzinfo=UTC),
         )
+
+
+def test_inferred_policy_follows_only_same_origin_redirects(
+    tmp_path: Path,
+    local_http_server: tuple[str, int, list[tuple[str, str | None]]],
+) -> None:
+    """Derive the policy from the request and refuse another host before contact."""
+    host, port, received = local_http_server
+    body = b"verified response"
+    request = _request(
+        url=f"http://{host}:{port}/same-origin",
+        expected_body_sha256=hashlib.sha256(body).hexdigest(),
+        expected_body_bytes=len(body),
+    )
+    outputs = StageOutputs(
+        body=output(path="body", loader=Path.read_bytes, data_role=DataRole.TRAIN)
+    )
+    transport = resolve_http(tmp_path, BuiltinHttpImplementationSpec())
+    workspace = tmp_path / "retrieval"
+
+    def fetch(request: HttpRequestSpec) -> bytes:
+        """Exercise the actual built-in client with the authored default."""
+        declared = download(inputs={"body": request}, outputs=outputs)
+        assert isinstance(declared.spec, DownloadSpecDraft)
+        return invoke_http(
+            tmp_path,
+            transport,
+            request,
+            declared.spec.policy,
+            workspace,
+            workspace / "body",
+        ).body.read_bytes()
+
+    assert fetch(request) == body
+    request = _request(
+        url=f"http://{host}:{port}/redirect",
+        expected_body_sha256=hashlib.sha256(body).hexdigest(),
+        expected_body_bytes=len(body),
+    )
+    with pytest.raises(HttpRetrievalError, match="host is disallowed"):
+        fetch(request)
+    assert received == [("/same-origin", None), ("/body", None), ("/redirect", None)]
 
 
 def test_httpx_request_follows_policy_and_strips_cross_origin_secret(

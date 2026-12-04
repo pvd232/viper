@@ -88,7 +88,7 @@ from examples.workflow_functions import load_text
 from pydantic import HttpUrl
 from viper.outputs import StageOutputs, output
 from viper.authoring import download
-from viper.http import HttpRequestSpec, HttpRetrievalPolicy
+from viper.http import HttpRequestSpec
 
 
 fetch_data = download(
@@ -113,16 +113,15 @@ fetch_data = download(
             data_role=DataRole.TRAIN,
         )
     ),
-    policy=HttpRetrievalPolicy(
-        allowed_schemes=frozenset({"https"}),
-        allowed_hosts=frozenset({"raw.githubusercontent.com"}),
-        allowed_ports=frozenset({443}),
-        max_redirects=0,
-        max_body_bytes=20_000,
-        timeout_seconds=30.0,
-    ),
 )
 ```
+
+When omitted, the retrieval policy permits only the request's normalized scheme,
+host, and effective port. It permits up to five same-origin redirects, accepts
+HTTP 200, caps each response at the largest expected body size in the stage,
+and uses a 300-second timeout per request. The frozen stage records this policy.
+Supply an explicit `HttpRetrievalPolicy` for mixed origins, cross-origin redirects
+(such as a redirect to a separate storage host), or different limits.
 
 Obtain the expected byte count and SHA-256 digest from a trusted dataset release,
 manifest, or one reviewed acquisition before freezing the experiment. VIPER uses those

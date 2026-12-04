@@ -84,6 +84,7 @@ from viper.runtime import (
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import (
     BuildApplication,
+    DownloadApplication,
     StageContext,
     StageFileAccessMode,
     TrainApplication,
@@ -1277,44 +1278,119 @@ def test_versioned_experiment_writes_separate_provenance_tree(tmp_path: Path) ->
     assert base_path.read_bytes() != updated_path.read_bytes()
 
 
-def test_download_only_variant_compiles_without_workspace_stage_config() -> None:
-    """Compile a real runner-owned stage without inventing workspace config."""
-    raw = output(
-        path="source.bin",
-        loader=lambda path: path.read_bytes(),
-        data_role=DataRole.TRAIN,
+@pytest.mark.parametrize(
+    ("url", "scheme", "host", "port"),
+    (
+        ("https://EXAMPLE.com./source.bin", "https", "example.com", 443),
+        ("http://127.0.0.1:8080/source.bin", "http", "127.0.0.1", 8080),
+    ),
+)
+@pytest.mark.parametrize("explicit", (False, True))
+def test_download_only_variant_compiles_without_workspace_stage_config(
+    url: str, scheme: str, host: str, port: int, explicit: bool
+) -> None:
+    """Freeze the concrete inferred or explicit policy without a stage config."""
+    inputs = {
+        name: HttpRequestSpec.model_validate(
+            {
+                "url": url,
+                "version": "v1",
+                "expected_body_sha256": "0" * 64,
+                "expected_body_bytes": size,
+            }
+        )
+        for name, size in (("source", 1), ("other", 16))
+    }
+    outputs = StageOutputs.model_validate(
+        {
+            name: output(
+                path=f"{name}.bin", loader=load_generated, data_role=DataRole.TRAIN
+            )
+            for name in inputs
+        }
+    )
+    expected = HttpRetrievalPolicy.model_validate(
+        {
+            "allowed_schemes": [scheme],
+            "allowed_hosts": [host],
+            "allowed_ports": [port],
+            "max_redirects": 0 if explicit else 5,
+            "max_body_bytes": 100 if explicit else 16,
+            "timeout_seconds": 1 if explicit else 300,
+        }
     )
     source = download(
         stage_id="download_source",
-        inputs={
-            "source": HttpRequestSpec.model_validate(
-                {
-                    "url": "https://example.com/source.bin",
-                    "version": "v1",
-                    "expected_body_sha256": "0" * 64,
-                    "expected_body_bytes": 1,
-                }
-            )
-        },
-        outputs=StageOutputs.model_validate({"source": raw}),
-        policy=HttpRetrievalPolicy(
-            allowed_schemes=frozenset({"https"}),
-            allowed_hosts=frozenset({"example.com"}),
-            allowed_ports=frozenset({443}),
-            max_redirects=0,
-            max_body_bytes=1,
-            timeout_seconds=1,
-        ),
+        inputs=inputs,
+        outputs=outputs,
+        policy=expected if explicit else None,
     )
     draft = variant(
-        "source_download",
-        stages=(source,),
-        estimator=source.outputs["source"],
+        "source_download", stages=(source,), estimator=source.outputs["source"]
+    )
+    compiled = _compile_variant("download_only", "source_download", draft)
+    assert compiled.config_digests == {}
+
+    frozen = authoring._freeze_stage(
+        Path(__file__).resolve().parents[1],
+        RUN_ROOT,
+        "download_source",
+        draft.stages,
+        source.spec,
+    )
+    assert isinstance(frozen, DownloadApplication)
+    assert frozen.policy == expected
+    assert (
+        DownloadApplication.model_validate(
+            parse_yaml_bytes(serialize_document(frozen))
+        ).policy
+        == expected
     )
 
-    compiled = _compile_variant("download_only", "source_download", draft)
 
-    assert compiled.config_digests == {}
+@pytest.mark.parametrize(
+    "second_url",
+    (
+        "https://other.example.com/a",
+        "http://example.com/a",
+        "https://example.com:8443/a",
+    ),
+)
+def test_download_mixed_origins_require_explicit_policy(second_url: str) -> None:
+    """Avoid silently authorizing the cross product of distinct origins."""
+    inputs = {
+        name: HttpRequestSpec.model_validate(
+            {
+                "url": url,
+                "version": "v1",
+                "expected_body_sha256": "0" * 64,
+                "expected_body_bytes": 1,
+            }
+        )
+        for name, url in (("first", "https://example.com/a"), ("second", second_url))
+    }
+    outputs = StageOutputs.model_validate(
+        {
+            name: output(
+                path=f"{name}.bin", loader=load_generated, data_role=DataRole.TRAIN
+            )
+            for name in inputs
+        }
+    )
+    with pytest.raises(ValueError, match="explicit policy for multiple origins"):
+        download(inputs=inputs, outputs=outputs)
+    origins = [authoring.http_origin(request.url) for request in inputs.values()]
+    policy = HttpRetrievalPolicy(
+        allowed_schemes=frozenset(origin.scheme for origin in origins),
+        allowed_hosts=frozenset(origin.host for origin in origins),
+        allowed_ports=frozenset(origin.port for origin in origins),
+        max_redirects=0,
+        max_body_bytes=1,
+        timeout_seconds=30,
+    )
+    declared = download(inputs=inputs, outputs=outputs, policy=policy)
+    assert isinstance(declared.spec, authoring.DownloadSpecDraft)
+    assert declared.spec.policy == policy
 
 
 @pytest.mark.parametrize("identity", ("stage", "variant", "replicate"))

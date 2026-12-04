@@ -77,6 +77,7 @@ from .http import (
     HttpRequestSpec,
     HttpRetrievalPolicy,
     WorkspaceHttpImplementationSpec,
+    http_origin,
 )
 from .ids import (
     EvalId,
@@ -1062,16 +1063,37 @@ def download(
     stage_id: StageId | None = None,
     inputs: dict[InputName, HttpRequestSpec],
     outputs: StageOutputs[OutputDraft],
-    policy: HttpRetrievalPolicy,
+    policy: HttpRetrievalPolicy | None = None,
     http: HttpDraft | None = None,
     env: EnvSpec | None = None,
 ) -> StageDraft:
     """Declare HTTP requests and their same-named file outputs.
 
-    Omit http to use VIPER's built-in client, or supply a CustomHttpDraft.
-    The policy constrains retrieval in either case. Requests run during stage
-    execution; declaring the stage leaves the remote server untouched.
+    Omit policy for a single-origin stage with bounded same-origin redirects
+    and a body limit equal to the largest expected response. Supply a policy
+    for other origins or limits. Omit http to use the built-in client.
+    Requests run during stage execution, rather than declaration.
     """
+    if policy is None:
+        origins = {http_origin(request.url) for request in inputs.values()}
+        if not origins:
+            raise ValueError("download requires at least one HTTP request")
+        if len(origins) != 1:
+            raise ValueError(
+                "default download policy requires requests from one HTTP origin; "
+                "supply an explicit policy for multiple origins"
+            )
+        (origin,) = origins
+        policy = HttpRetrievalPolicy(
+            allowed_schemes=frozenset({origin.scheme}),
+            allowed_hosts=frozenset({origin.host}),
+            allowed_ports=frozenset({origin.port}),
+            max_redirects=5,
+            max_body_bytes=max(
+                request.expected_body_bytes for request in inputs.values()
+            ),
+            timeout_seconds=300,
+        )
     selected_http = BuiltinHttpImplementationSpec() if http is None else http
     return StageDraft(
         stage_id=stage_id,
