@@ -135,6 +135,11 @@ class HttpRetrievalPolicy(ProtocolModel):
     max_redirects: int = Field(ge=0)
     max_body_bytes: int = Field(gt=0)
     timeout_seconds: float = Field(gt=0, allow_inf_nan=False)
+    request_scope: Literal["transfer", "probe"] = Field(
+        default="transfer",
+        exclude_if=lambda value: value == "transfer",
+        description="Scope of origin, redirect and status rules (transfer or probe).",
+    )
     allow_https_cross_origin_redirects: bool = Field(
         default=False, exclude_if=lambda value: not value
     )
@@ -442,6 +447,20 @@ def _load_workspace_http(
             raise
         raise HttpRetrievalError("HTTP module raised during import") from exc
     return cast(HttpCallable[Any], value)
+
+
+def validate_transport_policy(
+    http: HttpDraft | HttpImplementationSpec, policy: HttpRetrievalPolicy
+) -> None:
+    """Reject a policy whose HTTP-level scope does not match the transport."""
+    aria2 = isinstance(http, BuiltinHttpImplementationSpec) and http.id == "aria2"
+    if aria2 and policy.request_scope != "probe":
+        raise ValueError(
+            "aria2 cannot enforce transfer-wide HTTP restrictions; "
+            "use HTTPX or explicitly select request_scope='probe' for a trusted source"
+        )
+    if not aria2 and policy.request_scope == "probe":
+        raise ValueError("probe-only HTTP policy requires aria2")
 
 
 def validate_request_policy(
@@ -777,6 +796,10 @@ def invoke_http(
 ) -> HttpResult:
     """Invoke the selected HTTP implementation and verify its result."""
     root = repository_root.resolve()
+    try:
+        validate_transport_policy(implementation.spec, policy)
+    except ValueError as exc:
+        raise HttpRetrievalError(str(exc)) from exc
     validate_request_policy(request, policy)
     selected_env = env if environment is None else environment
     credential = _resolve_credential(

@@ -199,10 +199,10 @@ criteria = benchmark(
 ```
 
 The experiment must contain one evaluation stage with the same test input and split
-selections. All input roots must already have immutable identities: use stored
-artifact references or fully pinned HTTP requests. Local-file captures and
-downloads lacking either expected digest or size belong in a separate data
-preparation run. Benchmark numerical settings must seed NumPy's legacy global
+selections. All external data roots must already have immutable identities:
+use stored artifact references. Live downloads, including hash-pinned downloads,
+and local-file captures belong in a separate data preparation run. Same-run
+intermediates and verified cloud artifact materialization remain supported. Benchmark numerical settings must seed NumPy's legacy global
 state; PyTorch must enforce deterministic algorithms without warning-only
 fallback or cuDNN benchmarking, with a cuBLAS workspace setting on CUDA.
 NumPy and JAX must use single-thread numerical settings, and JAX must enforce

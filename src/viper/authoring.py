@@ -79,6 +79,7 @@ from .http import (
     WorkspaceHttpImplementationSpec,
     http_origin,
     observe_aria2,
+    validate_transport_policy,
 )
 from .ids import (
     EvalId,
@@ -309,6 +310,12 @@ class DownloadSpecDraft(BaseSpecDraft):
     inputs: dict[InputName, HttpRequestSpec] = Field(min_length=1)
     http: HttpDraft = Field(default_factory=BuiltinHttpImplementationSpec)
     policy: HttpRetrievalPolicy
+
+    @model_validator(mode="after")
+    def validate_transport(self) -> DownloadSpecDraft:
+        """Require a policy compatible with the selected HTTP transport."""
+        validate_transport_policy(self.http, self.policy)
+        return self
 
 
 class ComputationDraft(BaseSpecDraft):
@@ -1106,9 +1113,16 @@ def download(
     Public HTTPS requests may redirect to other HTTPS hosts; credentialed
     requests retain same-origin defaults. Supply policy for other limits.
     Omit http to use the built-in client.
-    Use http="aria2" for a trusted large file with a pinned aria2c executable.
+    Use http="aria2" for trusted files; explicit policies must be probe-scoped.
     Requests run during stage execution, rather than declaration.
     """
+    selected_http = (
+        observe_aria2()
+        if http == "aria2"
+        else BuiltinHttpImplementationSpec()
+        if http is None or http == "httpx"
+        else http
+    )
     if policy is None:
         origins = {http_origin(request.url) for request in inputs.values()}
         if not origins:
@@ -1128,6 +1142,12 @@ def download(
                 {origin.port, 443} if cross_origin else {origin.port}
             ),
             max_redirects=5,
+            request_scope=(
+                "probe"
+                if isinstance(selected_http, BuiltinHttpImplementationSpec)
+                and selected_http.id == "aria2"
+                else "transfer"
+            ),
             max_body_bytes=max(
                 max(1, request.expected_body_bytes)
                 if request.expected_body_bytes is not None
@@ -1138,13 +1158,6 @@ def download(
             inactivity_timeout_seconds=60 if public else None,
             allow_https_cross_origin_redirects=cross_origin,
         )
-    selected_http = (
-        observe_aria2()
-        if http == "aria2"
-        else BuiltinHttpImplementationSpec()
-        if http is None or http == "httpx"
-        else http
-    )
     return StageDraft(
         stage_id=stage_id,
         spec=DownloadSpecDraft(

@@ -552,29 +552,21 @@ def verify_run_plan_relationships(
     )
     for stage_id, stage in stages.items():
         if isinstance(stage, DownloadApplication):
+            raise VerificationError(
+                f"benchmark stage {stage_id!r} cannot perform live downloads; "
+                "select a previously sealed artifact"
+            )
+        if isinstance(stage, ComputationApplication):
             if any(
-                request.expected_body_sha256 is None
-                or request.expected_body_bytes is None
-                for request in stage.inputs.values()
+                isinstance(source, ExternalInputRef) for source in stage.inputs.values()
             ):
                 raise VerificationError(
-                    f"benchmark stage {stage_id!r} requires "
-                    "established download identities"
+                    f"benchmark stage {stage_id!r} requires immutable input identities"
                 )
-            continue
-        if isinstance(stage, ComputationApplication) and any(
-            isinstance(source, ExternalInputRef) for source in stage.inputs.values()
-        ):
-            raise VerificationError(
-                f"benchmark stage {stage_id!r} requires immutable input identities"
-            )
-        if (
-            isinstance(stage, ComputationApplication)
-            and stage.file_access != "declared"
-        ):
-            raise VerificationError(
-                f"benchmark stage {stage_id!r} requires file_access='declared'"
-            )
+            if stage.file_access != "declared":
+                raise VerificationError(
+                    f"benchmark stage {stage_id!r} requires file_access='declared'"
+                )
 
     if len(eval_stages) != 1:
         raise VerificationError("benchmark runs require exactly one eval stage")

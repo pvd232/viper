@@ -44,6 +44,7 @@ from .http import (
     HttpRequestSpec,
     HttpRetrievalPolicy,
     ResolvedHttpRetrieval,
+    validate_transport_policy,
 )
 from .ids import EvalId, HumanId, InputName, MetricId, OutputName, RunId, StageId
 from .inputs import (
@@ -241,6 +242,7 @@ class DownloadApplication(StageApplication):
     def validate_download_outputs(self) -> DownloadApplication:
         """Require one same-named file output for every HTTP request."""
         validate_download_outputs(self.inputs, self.outputs)
+        validate_transport_policy(self.http, self.policy)
         return self
 
 

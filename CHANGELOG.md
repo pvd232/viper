@@ -6,8 +6,9 @@
 
 - Seal HTTP acquisitions using independently optional expected size and digest;
   enforce the established identity across retries.
-- Admit benchmarks only with immutable inputs, deterministic numerical controls
-  and declared file access.
+- Admit benchmarks only with previously sealed external inputs, deterministic
+  numerical controls, and declared file access; exclude all live acquisition.
+- Require probe-scoped HTTP policies for opt-in aria2 retrievals.
 - Replace output container classes with typed dictionaries. Serialized mappings
   remain unchanged.
 - See the [release notes](docs/releases/0.7.0.md).

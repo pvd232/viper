@@ -453,7 +453,7 @@ def test_benchmark_rejects_unsealed_external_input(changed: bool) -> None:
 @pytest.mark.parametrize(
     "pin_sha,pin_size", [(True, True), (True, False), (False, True), (False, False)]
 )
-def test_benchmark_requires_established_download_identity(
+def test_benchmark_rejects_live_download_even_when_pinned(
     pin_sha: bool, pin_size: bool
 ) -> None:
     """Only a previously identified HTTP body can enter a benchmark plan."""
@@ -508,15 +508,10 @@ def test_benchmark_requires_established_download_identity(
             }
         ),
     }
-    if pin_sha and pin_size:
+    with pytest.raises(VerificationError, match="cannot perform live downloads"):
         verify_run_plan_relationships(
             run, plan.experiment, plan.variant, plan.benchmark, stages
         )
-    else:
-        with pytest.raises(VerificationError, match="established download identities"):
-            verify_run_plan_relationships(
-                run, plan.experiment, plan.variant, plan.benchmark, stages
-            )
 
 
 def test_benchmark_numerical_controls_are_not_preset_labels() -> None:

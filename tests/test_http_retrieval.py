@@ -258,9 +258,15 @@ def _invoke_conforming_http(
     """Invoke each transport through the same integrity boundary."""
     workspace = root / "retrieval"
     selected_destination = workspace / "body" if destination is None else destination
+    implementation = factory(root)
+    if (
+        isinstance(implementation.spec, BuiltinHttpImplementationSpec)
+        and implementation.spec.id == "aria2"
+    ):
+        policy = policy.model_copy(update={"request_scope": "probe"})
     result = invoke_http(
         root,
-        factory(root),
+        implementation,
         request,
         policy,
         workspace,
@@ -619,6 +625,8 @@ def test_inactivity_timeout_is_independent_of_transfer_deadline(
             if transport_id == "aria2"
             else BuiltinHttpImplementationSpec()
         )
+        if transport_id == "aria2":
+            policy = policy.model_copy(update={"request_scope": "probe"})
         try:
             with pytest.raises(
                 HttpRetrievalError, match="timeout|aria2 transfer failed"
@@ -942,6 +950,8 @@ def test_streaming_size_limit_aborts_before_complete_body(
             if transport_id == "aria2"
             else BuiltinHttpImplementationSpec()
         )
+        if transport_id == "aria2":
+            policy = policy.model_copy(update={"request_scope": "probe"})
         with pytest.raises(HttpRetrievalError, match="exceeds|aria2 transfer failed"):
             invoke_http(
                 tmp_path,
@@ -1065,6 +1075,7 @@ def test_authoring_pins_and_resolves_aria2(tmp_path: Path) -> None:
         http="aria2",
     )
     assert isinstance(stage.spec, DownloadSpecDraft)
+    assert stage.spec.policy.request_scope == "probe"
     spec = stage.spec.http
     assert isinstance(spec, BuiltinHttpImplementationSpec) and spec.id == "aria2"
     saved = BuiltinHttpImplementationSpec.model_validate(
@@ -1088,3 +1099,59 @@ def test_authoring_pins_and_resolves_aria2(tmp_path: Path) -> None:
     }
     with pytest.raises(ValidationError, match="executable selection"):
         BuiltinHttpImplementationSpec(id="aria2")
+
+
+@ARIA2_REQUIRED
+def test_aria2_rejects_transfer_scoped_http_policy_before_contact(
+    tmp_path: Path,
+    local_http_server: tuple[str, int, list[tuple[str, str | None]]],
+) -> None:
+    """Never silently turn explicit transfer-wide restrictions into probe checks."""
+    host, port, received = local_http_server
+    request = _request(
+        url=f"http://{host}:{port}/body",
+        expected_body_sha256=None,
+        expected_body_bytes=None,
+    )
+    outputs = {"body": output(path="body", loader=_load_body, data_role=DataRole.TRAIN)}
+    policy = _policy(host=host, port=port)
+    with pytest.raises(ValidationError, match="cannot enforce transfer-wide"):
+        download(inputs={"body": request}, outputs=outputs, http="aria2", policy=policy)
+
+    with pytest.raises(HttpRetrievalError, match="cannot enforce transfer-wide"):
+        invoke_http(
+            tmp_path,
+            resolve_http(tmp_path, observe_aria2()),
+            request,
+            policy,
+            tmp_path,
+            tmp_path / "body",
+        )
+    assert not received
+    assert not (tmp_path / "body").exists()
+
+    probe = policy.model_copy(update={"request_scope": "probe"})
+    declared = download(
+        inputs={"body": request}, outputs=outputs, http="aria2", policy=probe
+    )
+    assert isinstance(declared.spec, DownloadSpecDraft)
+    assert declared.spec.policy == probe
+    frozen = _freeze_stage(
+        Path(__file__).resolve().parents[1],
+        "experiments/download/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "download",
+        {},
+        declared.spec,
+    )
+    assert isinstance(frozen, DownloadApplication)
+    assert frozen.policy.request_scope == "probe"
+    with pytest.raises(ValidationError, match="cannot enforce transfer-wide"):
+        DownloadApplication.model_validate(
+            {
+                **frozen.model_dump(),
+                "policy": policy,
+            }
+        )
+    with pytest.raises(ValidationError, match="probe-only HTTP policy requires aria2"):
+        download(inputs={"body": request}, outputs=outputs, http="httpx", policy=probe)
+    assert not received

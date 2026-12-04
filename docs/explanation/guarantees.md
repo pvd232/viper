@@ -37,6 +37,30 @@ verification. The stored references continue to identify the expected bytes.
 External Git commits use locked checkouts beneath `.viper/cache/git-checkouts/`.
 VIPER checks the checkout's repository and commit before reading a file.
 
+## Benchmark isolation
+
+Certified benchmark plans consume previously established immutable external
+data identities and may produce and consume intermediate artifacts within the
+run. Live source acquisition is not part of a benchmark, even for hash-pinned
+URLs. Verified cloud materialization can occur before computation. Existing
+declared file-access evidence and deterministic numerical checks are not
+hermetic filesystem or network isolation.
+
+The future hermetic benchmark computation environment will prohibit network
+access during computation. A future network-constrained acquisition extension
+can reuse the underlying isolation infrastructure to restrict outbound access
+by acquisition processes, including aria2. These are separate execution
+boundaries: an outbound network restriction constrains connections, whereas
+HTTP-level redirect enforcement checks each request and its redirect target
+against the declared HTTP policy. The former does not by itself enforce
+HTTP redirect counts, status codes, or URL-level rules.
+
+Neither isolation capability is implemented today. HTTPX enforces its declared
+HTTP request and redirect rules; opt-in aria2 checks those rules on a
+preliminary probe only, then delegates the actual transfer to a trusted
+external client. Transfer size, timeout and body-identity verification remain
+applicable to both. A transfer-wide HTTP policy is incompatible with aria2.
+
 ## Trust and scientific interpretation
 
 Verification depends on the recorded evidence and the source repositories you trust to
