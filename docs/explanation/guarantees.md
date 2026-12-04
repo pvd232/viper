@@ -37,29 +37,56 @@ verification. The stored references continue to identify the expected bytes.
 External Git commits use locked checkouts beneath `.viper/cache/git-checkouts/`.
 VIPER checks the checkout's repository and commit before reading a file.
 
-## Benchmark isolation
+## Network enforcement and future isolation
 
-Certified benchmark plans consume previously established immutable external
-data identities and may produce and consume intermediate artifacts within the
-run. Live source acquisition is not part of a benchmark, even for hash-pinned
-URLs. Verified cloud materialization can occur before computation. Existing
-declared file-access evidence and deterministic numerical checks are not
-hermetic filesystem or network isolation.
+### Acquisition
 
-The future hermetic benchmark computation environment will prohibit network
-access during computation. A future network-constrained acquisition extension
-can reuse the underlying isolation infrastructure to restrict outbound access
-by acquisition processes, including aria2. These are separate execution
-boundaries: an outbound network restriction constrains connections, whereas
-HTTP-level redirect enforcement checks each request and its redirect target
-against the declared HTTP policy. The former does not by itself enforce
-HTTP redirect counts, status codes, or URL-level rules.
+Credential-free HTTPS acquisition permits cross-origin HTTPS redirects by
+default. VIPER freezes the resolved retrieval policy into the acquisition
+specification. HTTPX enforces its supported request, redirect, response and
+transfer constraints.
 
-Neither isolation capability is implemented today. HTTPX enforces its declared
-HTTP request and redirect rules; opt-in aria2 checks those rules on a
-preliminary probe only, then delegates the actual transfer to a trusted
-external client. Transfer size, timeout and body-identity verification remain
-applicable to both. A transfer-wide HTTP policy is incompatible with aria2.
+aria2 is an explicitly selected, trusted-source transport. VIPER checks
+HTTP-level constraints on its preliminary probe, but does not fully control
+subsequent redirects made by aria2. The frozen policy records this limitation
+with `request_scope="probe"`. A transport must not claim enforcement of
+constraints it cannot enforce. VIPER rejects incompatible restrictive
+policies rather than silently weakening them.
+
+All transports share mandatory content-identity verification and immutable
+artifact publication. VIPER records the observed SHA-256 and byte count,
+enforces every supplied expectation, and seals the acquired bytes.
+Content identity does not independently establish source authenticity.
+
+### Benchmark execution
+
+Live source acquisition is prohibited in benchmark plans, including
+hash-pinned downloads. Previously established external artifacts are
+materialized and verified before computation, including artifacts stored in
+the cloud. Same-run intermediate artifacts remain permitted.
+
+Deterministic numerical controls and declared file-access evidence are
+current benchmark admission requirements; they do not establish hermetic
+isolation. Future hermetic execution will enforce filesystem isolation and
+prohibit network access during benchmark computation.
+
+### Future network-constrained acquisition
+
+Design the hermetic execution infrastructure so its underlying isolation
+mechanisms can also support network-enabled acquisition with restricted
+outbound access. Extend that shared infrastructure to constrain external
+transports, including aria2, rather than implementing separate network
+security mechanisms for each transport.
+
+OS-level outbound network restrictions constrain which connections a process
+can establish. Application-level HTTP enforcement checks individual requests,
+redirect targets, redirect counts and response status against the frozen
+policy. Neither mechanism implies the other's guarantees. Do not claim
+equivalent enforcement without verification.
+
+Hermetic computation and network-constrained acquisition are explicit future
+extensions and outstanding enforcement limitations. Neither is implemented
+in the current release.
 
 ## Trust and scientific interpretation
 
