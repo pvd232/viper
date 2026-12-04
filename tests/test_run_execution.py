@@ -3370,6 +3370,9 @@ def test_republication_obeys_resource_limits(
     )
     client = httpx.Client(transport=httpx.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
+    monkeypatch.setattr(
+        "viper.huggingface._configure_transfer_network", lambda connections: None
+    )
     case.hf.provider = Mock()
 
     def choose_cloud(root, reference):
