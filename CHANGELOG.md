@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.0 — release candidate
+
+- Isolate optional runtime and cloud integrations from the base installation.
+- Rename the validation data role to `tune` while preserving its restrictions.
+- See the [release notes](docs/releases/0.6.0.md).
+
 ## 0.5.0 — 2026-11-30
 
 - Discover the storage workspace from its marker or active workflow. Use
