@@ -39,7 +39,6 @@ from ..evidence import (
 )
 from ..http import (
     BuiltinHttpImplementationSpec,
-    HttpRequestSpec,
     HttpRetrievalError,
     ResolvedHttpRetrieval,
     invoke_http,
@@ -372,12 +371,12 @@ def retrieve_download_inputs(
         raise RunError("selected HTTP implementation failed identity checks") from exc
 
     def retrieve(
-        item: tuple[InputName, HttpRequestSpec],
+        input_name: InputName,
         *,
         transport: httpx.HTTPTransport | None = None,
     ) -> tuple[ResolvedHttpRetrieval, ResolvedSingleFileArtifact, Path]:
         """Retrieve one input through the same verification boundary."""
-        input_name, request = item
+        request = stage.inputs[input_name]
         retrieval_workspace = workspace.resolve(
             f"stages/{stage_id}/retrievals/{input_name}"
         )
@@ -436,12 +435,10 @@ def retrieve_download_inputs(
             ThreadPoolExecutor(max_workers=workers) as executor,
         ):
             results = list(
-                executor.map(
-                    partial(retrieve, transport=transport), stage.inputs.items()
-                )
+                executor.map(partial(retrieve, transport=transport), stage.inputs)
             )
     else:
-        results = [retrieve(item) for item in stage.inputs.items()]
+        results = list(map(retrieve, stage.inputs))
     return (
         {retrieval.input_name: retrieval for retrieval, _, _ in results},
         {retrieval.input_name: artifact for retrieval, artifact, _ in results},

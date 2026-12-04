@@ -5,6 +5,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,7 +16,7 @@ from pydantic import ValidationError
 
 from viper import config
 from viper.artifact_values import stream_file_identity
-from viper.authoring import DownloadSpecDraft, download
+from viper.authoring import DownloadSpecDraft, _freeze_stage, download
 from viper.config import ConfigTypeRef
 from viper.execution._materialization import retrieve_download_inputs
 from viper.http import (
@@ -63,6 +64,22 @@ def _request(**updates: object) -> HttpRequestSpec:
     }
     values.update(updates)
     return HttpRequestSpec.model_validate(values)
+
+
+@contextmanager
+def _serve(
+    handler: type[BaseHTTPRequestHandler], *, join_handlers: bool = False
+) -> Iterator[ThreadingHTTPServer]:
+    """Own the local server, its serving thread, and optionally its handlers."""
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        server.daemon_threads = not join_handlers
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 @pytest.fixture
@@ -127,18 +144,14 @@ def local_http_server() -> Iterator[tuple[str, int, list[tuple[str, str | None]]
         def log_message(self, format: str, *args: object) -> None:
             """Keep expected local-server requests out of the test output."""
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with _serve(Handler) as server:
         yield "127.0.0.1", server.server_port, received
-    finally:
-        server.shutdown()
-        thread.join()
-        server.server_close()
 
 
 TransportFactory = Callable[[Path], ResolvedHttpImplementation]
+ARIA2_REQUIRED = pytest.mark.skipif(
+    shutil.which("aria2c") is None, reason="aria2c required"
+)
 
 
 @pytest.fixture(
@@ -147,9 +160,7 @@ TransportFactory = Callable[[Path], ResolvedHttpImplementation]
         "project",
         pytest.param(
             "aria2",
-            marks=pytest.mark.skipif(
-                shutil.which("aria2c") is None, reason="aria2c required"
-            ),
+            marks=ARIA2_REQUIRED,
         ),
     )
 )
@@ -740,9 +751,7 @@ def test_file_identity_streams_without_read_bytes(
         "httpx",
         pytest.param(
             "aria2",
-            marks=pytest.mark.skipif(
-                shutil.which("aria2c") is None, reason="aria2c required"
-            ),
+            marks=ARIA2_REQUIRED,
         ),
     ),
 )
@@ -771,11 +780,7 @@ def test_streaming_size_limit_aborts_before_complete_body(
         def log_message(self, format: str, *args: object) -> None:
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.daemon_threads = False
-    thread = threading.Thread(target=server.serve_forever)
-    thread.start()
-    try:
+    with _serve(Handler, join_handlers=True) as server:
         policy = _policy(host="127.0.0.1", port=server.server_port).model_copy(
             update={"max_body_bytes": limit, "timeout_seconds": 8}
         )
@@ -796,10 +801,6 @@ def test_streaming_size_limit_aborts_before_complete_body(
                 tmp_path,
                 tmp_path / "body",
             )
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
     assert sent and sum(sent) < total_chunks * len(chunk)
     assert not (tmp_path / "body").exists()
     partials = [p for p in tmp_path.iterdir() if p.is_file()]
@@ -844,10 +845,7 @@ def test_pooled_downloads_reuse_connections_without_sharing_cookies(
         def log_message(self, format: str, *args: object) -> None:
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever)
-    thread.start()
-    try:
+    with _serve(Handler) as server:
         names = [f"item_{i}" for i in range(13)]
         inputs = {
             name: _request(
@@ -871,27 +869,10 @@ def test_pooled_downloads_reuse_connections_without_sharing_cookies(
         assert isinstance(declared.spec, DownloadSpecDraft)
         run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAE"
         run_root = f"experiments/example/runs/baseline/{run_id}"
-        stage = DownloadApplication.model_validate(
-            {
-                "inputs": inputs,
-                "http": declared.spec.http,
-                "policy": declared.spec.policy,
-                "outputs": {
-                    name: {
-                        "path": f"{run_root}/artifacts/download/{name}/{name}.bin",
-                        "relative_path": f"{name}.bin",
-                        "loader": {
-                            "path": "loader.py",
-                            "symbol": "load",
-                            "sha256": "a" * 64,
-                            "bytes": 1,
-                        },
-                        "data_role": "train",
-                    }
-                    for name in names
-                },
-            }
+        stage = _freeze_stage(
+            Path(__file__).resolve().parents[1], run_root, "download", {}, declared.spec
         )
+        assert isinstance(stage, DownloadApplication)
         workspace = AttemptWorkspace.create(tmp_path / "attempts", run_id, 1)
         retrievals, artifacts, paths = retrieve_download_inputs(
             tmp_path, workspace, "download", stage
@@ -905,10 +886,6 @@ def test_pooled_downloads_reuse_connections_without_sharing_cookies(
         assert 2 <= peak <= 12
         assert len(ports) <= 12
         assert cookies == [None] * len(names)
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
 
 
 def _load_body(path: Path) -> bytes:
@@ -916,7 +893,7 @@ def _load_body(path: Path) -> bytes:
     return path.read_bytes()
 
 
-@pytest.mark.skipif(shutil.which("aria2c") is None, reason="aria2c required")
+@ARIA2_REQUIRED
 def test_authoring_pins_and_resolves_aria2(tmp_path: Path) -> None:
     """Persist the selected executable and reject a changed pin before use."""
     stage = download(

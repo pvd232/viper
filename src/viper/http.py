@@ -43,7 +43,7 @@ from ._schema import (
 from .artifact_values import stream_file_identity
 from .config import Config, ConfigTypeRef, HttpConfig
 from .ids import HumanId, InputName
-from .references import CallableRef, SnapshotFileRef, mismatch
+from .references import CallableRef, FileIdentity, SnapshotFileRef, mismatch
 
 HttpHeaderName = Annotated[
     str,
@@ -460,21 +460,21 @@ def _resolve_credential(
     )
 
 
-def _executable_path(command: str) -> Path:
-    """Locate one regular external executable."""
+def _observe_executable(command: str) -> tuple[Path, FileIdentity]:
+    """Locate and fingerprint one external executable."""
     selected = shutil.which(command)
     if selected is None:
         raise HttpRetrievalError(f"required HTTP executable {command!r} is unavailable")
     path = Path(selected).resolve()
     if not path.is_file():
         raise HttpRetrievalError("resolved HTTP executable is not a regular file")
-    return path
+    with path.open("rb") as stream:
+        return path, stream_file_identity(stream)
 
 
 def observe_aria2() -> BuiltinHttpImplementationSpec:
     """Pin the local aria2 executable when the author selects that transport."""
-    with _executable_path("aria2c").open("rb") as stream:
-        identity = stream_file_identity(stream)
+    _, identity = _observe_executable("aria2c")
     return BuiltinHttpImplementationSpec(
         id="aria2",
         executables=(
@@ -489,10 +489,8 @@ def observe_aria2() -> BuiltinHttpImplementationSpec:
 
 
 def _resolve_executable(spec: ExternalExecutableSpec) -> ResolvedExternalExecutable:
-    """Locate and verify one frozen external transfer executable."""
-    path = _executable_path(spec.command)
-    with path.open("rb") as stream:
-        identity = stream_file_identity(stream)
+    """Require the observed executable to match its frozen identity."""
+    path, identity = _observe_executable(spec.command)
     if identity.bytes != spec.bytes or identity.sha256 != spec.sha256:
         raise HttpRetrievalError("resolved HTTP executable identity differs")
     return ResolvedExternalExecutable(spec=spec, path=path)
@@ -531,15 +529,6 @@ def _credential_headers(
     return headers
 
 
-def _persisted_headers(response: httpx.Response) -> dict[str, str]:
-    """Select the terminal representation headers allowed in a receipt."""
-    return {
-        name: value
-        for name, value in response.headers.items()
-        if name.lower() in _PERSISTED_RESPONSE_HEADERS
-    }
-
-
 class _BorrowedTransport(httpx.BaseTransport):
     """Share a connection pool while keeping each retrieval's client state local."""
 
@@ -569,7 +558,6 @@ def _open_response(
 ) -> Iterator[httpx.Response]:
     """Open a policy-checked response, inspecting redirects before contact."""
     current_url = context.request.url
-    redirects = 0
     try:
         with httpx.Client(
             follow_redirects=False,
@@ -577,7 +565,7 @@ def _open_response(
             transport=None if transport is None else _BorrowedTransport(transport),
             headers={"Accept-Encoding": "identity"} if identity_encoding else None,
         ) as client:
-            while True:
+            for redirects in range(context.policy.max_redirects + 1):
                 validate_request_policy(
                     context.request.model_copy(update={"url": current_url}),
                     context.policy,
@@ -599,7 +587,6 @@ def _open_response(
                         current_url = _HTTP_URL_ADAPTER.validate_python(
                             urljoin(str(current_url), location)
                         )
-                        redirects += 1
                         continue
                     if response.status_code not in context.policy.accepted_statuses:
                         raise HttpRetrievalError("HTTP terminal status is unaccepted")
@@ -616,7 +603,11 @@ def _observed_response(response: httpx.Response) -> ObservedHttpResponse:
     return ObservedHttpResponse(
         response_url=_HTTP_URL_ADAPTER.validate_python(str(response.url)),
         status=response.status_code,
-        response_headers=_persisted_headers(response),
+        response_headers={
+            name: value
+            for name, value in response.headers.items()
+            if name.lower() in _PERSISTED_RESPONSE_HEADERS
+        },
     )
 
 
@@ -628,13 +619,12 @@ def _httpx_request(
     """Retrieve one exact response body through a bounded HTTPX client."""
     started = time.monotonic()
     destination = context.destination
-    temporary_path: Path | None = None
-    try:
-        with _open_response(context, started, transport=transport) as response:
-            descriptor, temporary_name = tempfile.mkstemp(
-                dir=destination.parent, prefix=f".{destination.name}."
-            )
-            temporary_path = Path(temporary_name)
+    with _open_response(context, started, transport=transport) as response:
+        descriptor, temporary_name = tempfile.mkstemp(
+            dir=destination.parent, prefix=f".{destination.name}."
+        )
+        temporary_path = Path(temporary_name)
+        try:
             size = 0
             with os.fdopen(descriptor, "wb") as body:
                 for chunk in response.iter_bytes():
@@ -647,8 +637,7 @@ def _httpx_request(
                 os.fsync(body.fileno())
             os.replace(temporary_path, destination)
             return HttpResult(body=destination, response=_observed_response(response))
-    finally:
-        if temporary_path is not None:
+        finally:
             temporary_path.unlink(missing_ok=True)
 
 
@@ -794,10 +783,8 @@ def invoke_http(
     )
     started = time.monotonic()
     result = function(context)
-    if time.monotonic() - started > policy.timeout_seconds:
-        raise HttpRetrievalError("HTTP retrieval exceeded its timeout")
-    expected_destination = destination.resolve()
-    if result.body.resolve() != expected_destination:
+    _remaining(context, started)
+    if result.body.resolve() != resolved_destination:
         raise HttpRetrievalError("HTTP implementation returned another body path")
     if result.body.is_symlink() or not result.body.is_file():
         raise HttpRetrievalError("HTTP implementation returned no regular body file")
