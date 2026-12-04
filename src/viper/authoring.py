@@ -1102,9 +1102,10 @@ def download(
 ) -> StageDraft:
     """Declare HTTP requests and their same-named file outputs.
 
-    Omit policy for a single-origin stage with bounded same-origin redirects
-    and a body limit equal to the largest expected response. Supply a policy
-    for other origins or limits. Omit http to use the built-in client.
+    Omit policy for a single-origin stage with a bounded transfer deadline.
+    Public HTTPS requests may redirect to other HTTPS hosts; credentialed
+    requests retain same-origin defaults. Supply policy for other limits.
+    Omit http to use the built-in client.
     Use http="aria2" for a trusted large file with a pinned aria2c executable.
     Requests run during stage execution, rather than declaration.
     """
@@ -1118,15 +1119,21 @@ def download(
                 "supply an explicit policy for multiple origins"
             )
         (origin,) = origins
+        public = all(request.credentials is None for request in inputs.values())
+        cross_origin = public and origin.scheme == "https"
         policy = HttpRetrievalPolicy(
             allowed_schemes=frozenset({origin.scheme}),
             allowed_hosts=frozenset({origin.host}),
-            allowed_ports=frozenset({origin.port}),
+            allowed_ports=frozenset(
+                {origin.port, 443} if cross_origin else {origin.port}
+            ),
             max_redirects=5,
             max_body_bytes=max(
                 request.expected_body_bytes for request in inputs.values()
             ),
-            timeout_seconds=300,
+            timeout_seconds=6 * 60 * 60 if public else 300,
+            inactivity_timeout_seconds=60 if public else None,
+            allow_https_cross_origin_redirects=cross_origin,
         )
     selected_http = (
         observe_aria2()

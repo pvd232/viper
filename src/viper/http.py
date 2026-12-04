@@ -131,6 +131,12 @@ class HttpRetrievalPolicy(ProtocolModel):
     max_redirects: int = Field(ge=0)
     max_body_bytes: int = Field(gt=0)
     timeout_seconds: float = Field(gt=0, allow_inf_nan=False)
+    allow_https_cross_origin_redirects: bool = Field(
+        default=False, exclude_if=lambda value: not value
+    )
+    inactivity_timeout_seconds: int | None = Field(
+        default=None, ge=1, le=600, exclude_if=lambda value: value is None
+    )
 
     @field_validator("allowed_hosts")
     @classmethod
@@ -430,12 +436,22 @@ def _load_workspace_http(
 def validate_request_policy(
     request: HttpRequestSpec,
     policy: HttpRetrievalPolicy,
+    *,
+    redirect_url: HttpUrl | None = None,
 ) -> None:
-    """Require one request origin and expected body to satisfy its stage policy."""
-    origin = http_origin(request.url)
+    """Check an initial request or a redirect against its original request policy."""
+    url = request.url if redirect_url is None else redirect_url
+    origin = http_origin(url)
+    if url.username is not None or url.password is not None:
+        raise HttpRetrievalError("HTTP URL must not contain user information")
     if origin.scheme not in policy.allowed_schemes:
         raise HttpRetrievalError("HTTP request scheme is disallowed")
-    if origin.host not in policy.allowed_hosts:
+    if origin.host not in policy.allowed_hosts and not (
+        redirect_url is not None
+        and policy.allow_https_cross_origin_redirects
+        and request.credentials is None
+        and request.url.scheme == origin.scheme == "https"
+    ):
         raise HttpRetrievalError("HTTP request host is disallowed")
     if origin.port not in policy.allowed_ports:
         raise HttpRetrievalError("HTTP request port is disallowed")
@@ -567,16 +583,21 @@ def _open_response(
         ) as client:
             for redirects in range(context.policy.max_redirects + 1):
                 validate_request_policy(
-                    context.request.model_copy(update={"url": current_url}),
+                    context.request,
                     context.policy,
+                    redirect_url=current_url if redirects else None,
                 )
+                remaining = _remaining(context, started)
                 with client.stream(
                     context.request.method,
                     str(current_url),
                     headers=_credential_headers(
                         context.request, context.credential, current_url
                     ),
-                    timeout=_remaining(context, started),
+                    timeout=min(
+                        remaining,
+                        context.policy.inactivity_timeout_seconds or remaining,
+                    ),
                 ) as response:
                     if response.status_code in _REDIRECT_STATUSES:
                         location = response.headers.get("location")
@@ -702,6 +723,11 @@ def _aria2_request(context: HttpContext[HttpConfig]) -> HttpResult:
         "--max-tries=3",
         "--retry-wait=1",
         "--summary-interval=0",
+        *(
+            (f"--timeout={idle}", f"--connect-timeout={idle}")
+            if (idle := context.policy.inactivity_timeout_seconds) is not None
+            else ()
+        ),
         f"--stop-with-process={os.getpid()}",
         f"--dir={partial_path.parent}",
         f"--out={partial_path.name}",
@@ -790,8 +816,7 @@ def invoke_http(
         raise HttpRetrievalError("HTTP implementation returned no regular body file")
     if result.response.status not in policy.accepted_statuses:
         raise HttpRetrievalError("HTTP terminal status is unaccepted")
-    terminal_request = request.model_copy(update={"url": result.response.response_url})
-    validate_request_policy(terminal_request, policy)
+    validate_request_policy(request, policy, redirect_url=result.response.response_url)
     with result.body.open("rb") as stream:
         identity = stream_file_identity(stream)
     if identity.bytes > policy.max_body_bytes:
