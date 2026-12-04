@@ -689,23 +689,15 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         destination.write_bytes(raw)
         return destination
 
-    def manifest_matches(
-        self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
-    ) -> bool:
-        """Compare a content-addressed reference and its exact sealed inventory."""
-        return (
-            isinstance(snapshot, GcsStageResultSnapshotRef)
-            and (snapshot.owner, snapshot.workspace, snapshot.revision)
-            == (expected.owner, expected.workspace, expected.revision)
-            and self.list_files(snapshot) == expected.files
-        )
-
-    def list_files(
-        self, snapshot: CloudStageResultSnapshotRef
-    ) -> tuple[SnapshotFileRef, ...]:
-        """List the files exposed by a sealed revision."""
+    def read_manifest(self, snapshot: CloudStageResultSnapshotRef) -> RevisionManifest:
+        """Return the manifest of a sealed in-memory revision."""
         assert isinstance(snapshot, GcsStageResultSnapshotRef)
-        return self.sealed[(snapshot.owner, snapshot.workspace, snapshot.revision)]
+        return RevisionManifest(
+            owner=snapshot.owner,
+            workspace=snapshot.workspace,
+            revision=snapshot.revision,
+            files=self.sealed[(snapshot.owner, snapshot.workspace, snapshot.revision)],
+        )
 
     def publish_revision(
         self,

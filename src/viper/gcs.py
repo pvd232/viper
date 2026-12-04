@@ -557,27 +557,13 @@ class GcsProvider(ViperCloudProvider):
         except (GoogleAPIError, RequestException, DataCorruption) as error:
             raise ViperCloudError("GCS object could not be restored") from error
 
-    def manifest_matches(
-        self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
-    ) -> bool:
-        """Compare a content-addressed reference and its exact sealed inventory."""
-        return (
-            isinstance(snapshot, GcsStageResultSnapshotRef)
-            and (snapshot.owner, snapshot.workspace, snapshot.revision)
-            == (expected.owner, expected.workspace, expected.revision)
-            and self.list_files(snapshot) == expected.files
-        )
-
-    def list_files(
-        self,
-        snapshot: CloudStageResultSnapshotRef,
-    ) -> tuple[SnapshotFileRef, ...]:
-        """List the exact files exposed by one GCS snapshot."""
+    def read_manifest(self, snapshot: CloudStageResultSnapshotRef) -> RevisionManifest:
+        """Read the validated manifest of a sealed GCS snapshot."""
         if not isinstance(snapshot, GcsStageResultSnapshotRef):
             raise TypeError("GcsProvider requires a GcsStageResultSnapshotRef")
         return self._load_manifest(
             snapshot.owner, snapshot.workspace, snapshot.revision
-        ).files
+        )
 
     def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> None:
         """Stream and hash a sealed GCS file with bounded memory."""

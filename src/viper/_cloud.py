@@ -340,12 +340,6 @@ class ViperCloudProvider(ABC):
     def configure_transfer(self, cache_dir: Path, connections: int) -> None:
         """Configure bounded transfer resources in a dedicated copy process."""
 
-    @abstractmethod
-    def manifest_matches(
-        self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
-    ) -> bool:
-        """Match the provider's immutable snapshot and complete manifest."""
-
     def publication_head(self) -> str | None:
         """Capture the pre-publication head of a mutable commit history."""
         return None
@@ -401,11 +395,14 @@ class ViperCloudProvider(ABC):
         """Materialize verified bytes atomically at a workspace path."""
 
     @abstractmethod
+    def read_manifest(self, snapshot: CloudStageResultSnapshotRef) -> RevisionManifest:
+        """Read the manifest of one sealed snapshot."""
+
     def list_files(
-        self,
-        snapshot: CloudStageResultSnapshotRef,
+        self, snapshot: CloudStageResultSnapshotRef
     ) -> tuple[SnapshotFileRef, ...]:
         """Return the exact members named by a sealed snapshot."""
+        return self.read_manifest(snapshot).files
 
     def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> None:
         """Verify one referenced file against its declared identity."""

@@ -79,6 +79,12 @@ class MemoryCloud:
         )
         self.repository = GcsRepository(bucket=self.snapshot.bucket)
         self.provider = Mock(spec=ViperCloudProvider)
+        self.provider.read_manifest.return_value = RevisionManifest(
+            owner=self.snapshot.owner,
+            workspace=self.snapshot.workspace,
+            revision=self.snapshot.revision,
+            files=self.members,
+        )
         self.downloads = 0
 
     def list_files(self, snapshot: object) -> tuple[SnapshotFileRef, ...]:

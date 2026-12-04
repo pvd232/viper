@@ -204,12 +204,6 @@ class HuggingFaceProvider(ViperCloudProvider):
         self.configure_fetch(cache_dir=cache_dir, stream=True)
         self.upload_threads = 1
 
-    def manifest_matches(
-        self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
-    ) -> bool:
-        """Compare the complete manifest stored in the immutable Hub commit."""
-        return self.read_manifest(snapshot) == expected
-
     @property
     def _api_repo_type(self) -> Literal["dataset", "space"] | None:
         """Return the repository type expected by huggingface_hub."""
@@ -544,12 +538,6 @@ class HuggingFaceProvider(ViperCloudProvider):
             )
             self._manifest_cache[snapshot.commit] = manifest
         return manifest
-
-    def list_files(
-        self, snapshot: CloudStageResultSnapshotRef
-    ) -> tuple[SnapshotFileRef, ...]:
-        """Return each saved file's path, size, and hash."""
-        return self.read_manifest(snapshot).files
 
 
 __all__ = ["HuggingFaceProvider"]

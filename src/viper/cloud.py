@@ -224,7 +224,13 @@ class ViperCloud:
         """Match the destination repository, address, and complete sealed manifest."""
         if ViperCloud._repository_for(snapshot) != self.repository:
             return False
-        return self.provider.manifest_matches(snapshot, expected)
+        if isinstance(snapshot, GcsStageResultSnapshotRef) and (
+            snapshot.owner,
+            snapshot.workspace,
+            snapshot.revision,
+        ) != (expected.owner, expected.workspace, expected.revision):
+            return False
+        return self.provider.read_manifest(snapshot) == expected
 
     def verify_copy(self, value: object) -> SnapshotCopy:
         """Validate an exact snapshot copy and independently verify its cloud bytes."""
