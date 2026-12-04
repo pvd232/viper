@@ -310,19 +310,22 @@ def resolve_execution_policy(
     defaults retain the authoring process's configured Torch thread counts;
     callers supply DataLoader worker settings for their workload.
     """
-    if isinstance(selection, NumPyReproducibilitySpec):
+    if isinstance(selection, (ReproducibilitySpec, NumPyReproducibilitySpec)):
         if parallelism is not None:
-            raise ValueError("NumPy settings already specify CPU threads")
-        return ExecutionPolicyRef(
-            mode="custom"
-        ), NumPyReproducibilitySpec.model_validate(selection.model_dump())
-    if isinstance(selection, ReproducibilitySpec):
-        if parallelism is not None:
-            raise ValueError("custom settings already include parallelism")
-        settings = ReproducibilitySpec.model_validate(
-            {**selection.model_dump(), "framework": "torch"}
+            raise ValueError(
+                "NumPy settings already specify CPU threads"
+                if isinstance(selection, NumPyReproducibilitySpec)
+                else "custom settings already include parallelism"
+            )
+        values = selection.model_dump()
+        if isinstance(selection, ReproducibilitySpec):
+            values["framework"] = "torch"
+        spec = (
+            ReproducibilitySpec
+            if isinstance(selection, ReproducibilitySpec)
+            else NumPyReproducibilitySpec
         )
-        return ExecutionPolicyRef(mode="custom"), settings
+        return ExecutionPolicyRef(mode="custom"), spec.model_validate(values)
     if selection not in {"reproducible", "relaxed"}:
         raise ValueError("execution policy must be reproducible, relaxed, or a spec")
 
@@ -869,12 +872,9 @@ def child_process_environment(
     env = os.environ.copy()
     env.pop("CUBLAS_WORKSPACE_CONFIG", None)
     env.update(
-        {
-            str(key): value
-            for key, value in process_environment(
-                seed, reproducibility, compute, cuda_ordinal=cuda_ordinal
-            ).items()
-        }
+        process_environment(
+            seed, reproducibility, compute, cuda_ordinal=cuda_ordinal
+        ).items()
     )
     env["PYTHONPATH"] = worker_python_path(env.get("PYTHONPATH"))
     return env
@@ -1111,8 +1111,8 @@ def _observe_execution(
             model=processor,
             instruction_features=_instruction_features(),
         ),
-        backend=framework.observe_backend(compute)
-        if framework is not None
+        backend=framework.observe_cuda()
+        if compute.kind == "cuda" and framework is not None
         else CPUBackendContext(),
         numerical_runtime=NumericalRuntimeContext(
             python_version=platform.python_version(),

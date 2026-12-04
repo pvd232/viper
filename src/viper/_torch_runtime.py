@@ -14,11 +14,7 @@ import viper._subprocess as subprocess
 
 from ._schema import RNGSeed
 from .runtime import (
-    ComputeBackendContext,
-    ComputeSpec,
-    CPUBackendContext,
     CUDABackendContext,
-    CUDAComputeSpec,
     CUDADeviceContext,
     GeneratorInitializationReceipt,
     NativeThreadPoolContext,
@@ -82,14 +78,6 @@ class TorchRuntime:
                 self.thread_counts(),
                 strict=True,
             )
-        )
-
-    def observe_backend(self, compute: ComputeSpec) -> ComputeBackendContext:
-        """Read the actual backend selected for the worker."""
-        return (
-            self._cuda_backend()
-            if isinstance(compute, CUDAComputeSpec)
-            else CPUBackendContext()
         )
 
     def capture_rng(self) -> tuple[bytes, tuple[bytes, ...]]:
@@ -156,9 +144,8 @@ class TorchRuntime:
         """Seed and configure PyTorch; return the observed generator identities."""
         if not isinstance(reproducibility, ReproducibilitySpec):
             raise ValueError("PyTorch runtime requires PyTorch settings")
-        receipts: list[GeneratorInitializationReceipt] = []
         torch.manual_seed(seed)
-        receipts.append(
+        receipts = [
             GeneratorInitializationReceipt(
                 family="torch_cpu",
                 seed=seed,
@@ -166,9 +153,8 @@ class TorchRuntime:
                     _rng_bytes(torch.get_rng_state())
                 ).hexdigest(),
             )
-        )
+        ]
         if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(seed)
             receipts.extend(
                 GeneratorInitializationReceipt(
                     family="torch_cuda",
@@ -196,9 +182,7 @@ class TorchRuntime:
         torch.set_num_interop_threads(parallelism.torch_interop_threads)
         return tuple(receipts)
 
-    def _cuda_backend(
-        self,
-    ) -> CUDABackendContext:
+    def observe_cuda(self) -> CUDABackendContext:
         """Observe the single CUDA device exposed to the active child."""
         if not torch.cuda.is_available() or torch.cuda.device_count() != 1:
             raise RuntimeError("the CUDA child must expose exactly one device")

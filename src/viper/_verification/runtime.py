@@ -89,10 +89,7 @@ def verify_process_startup(
             "numpy_generator": len(configured_names),
             "numpy_legacy": int(reproducibility.numpy_randomness.capture_legacy_global),
             "jax_key": len(reproducibility.jax_keys),
-            "torch_cuda": int(
-                compute.kind == "cuda"
-                and not isinstance(reproducibility, NumPyReproducibilitySpec)
-            ),
+            "torch_cuda": int(compute.kind == "cuda"),
         }
     )
     if Counter(generator.family for generator in generators) != expected_counts:
