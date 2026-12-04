@@ -7,7 +7,7 @@ class DataRole(StrEnum):
     """Classify data by its permitted scientific use."""
 
     TRAIN = "train"
-    VALIDATION = "validation"
+    TUNE = "tune"
     TEST = "test"
     BENCHMARK = "benchmark"
 

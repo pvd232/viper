@@ -232,7 +232,7 @@ See [Define metrics and benchmarks](../how-to/metrics-and-benchmarks.md).
 implementation.
 
 Import `DataRole` from `viper.roles`. Its four values serialize as `train`,
-`validation`, `test`, and `benchmark`. The enum supplies the Python
+`tune`, `test`, and `benchmark`. The enum supplies the Python
 members `TRAIN`, `VALIDATION`, `TEST`, and `BENCHMARK`. The roles form
 an ordered restriction hierarchy; output roles preserve at least the
 restrictions of their inputs.

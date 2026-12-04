@@ -60,7 +60,7 @@ from .paths import (
 
 _DATA_ROLE_RANK: dict[DataRole, int] = {
     DataRole.TRAIN: 0,
-    DataRole.VALIDATION: 1,
+    DataRole.TUNE: 1,
     DataRole.TEST: 2,
     DataRole.BENCHMARK: 3,
 }
@@ -182,7 +182,7 @@ def _verify_stage_data_roles(
         restricted = {
             name: role
             for name, role in input_roles.items()
-            if _DATA_ROLE_RANK[role] > _DATA_ROLE_RANK[DataRole.VALIDATION]
+            if _DATA_ROLE_RANK[role] > _DATA_ROLE_RANK[DataRole.TUNE]
         }
         if restricted:
             names = ", ".join(sorted(restricted))
@@ -193,10 +193,10 @@ def _verify_stage_data_roles(
 
     if isinstance(stage, EvalApplication):
         model_role = input_roles[keys.Eval.MODEL]
-        if _DATA_ROLE_RANK[model_role] > _DATA_ROLE_RANK[DataRole.VALIDATION]:
+        if _DATA_ROLE_RANK[model_role] > _DATA_ROLE_RANK[DataRole.TUNE]:
             raise VerificationError(
                 f"evaluation stage {stage_id!r} model must have training "
-                "or validation data_role"
+                "or tune data_role"
             )
 
         dataset_input = stage.inputs[keys.Eval.TEST]

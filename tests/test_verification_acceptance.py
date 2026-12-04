@@ -2985,7 +2985,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
     def test_stored_input_role_must_match_the_selected_artifact(self) -> None:
         """Reject a stored input whose declared role differs from its source."""
         resolved_run, store, _ = build_complete_fixture(
-            producer_evaluation_role=DataRole.VALIDATION
+            producer_evaluation_role=DataRole.TUNE
         )
 
         with self.assertRaisesRegex(VerificationError, "does not match stored input"):
