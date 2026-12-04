@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 import hashlib
-import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import Literal
 
 from google.api_core.exceptions import GoogleAPIError, NotFound, PreconditionFailed
 from google.cloud import storage
 from google.cloud.storage import transfer_manager
 from google.resumable_media.common import DataCorruption
-from pydantic import Field, ValidationError
+from pydantic import ValidationError
 from requests import RequestException
 
 from ._cloud import (
@@ -29,7 +27,14 @@ from ._cloud import (
     resolve_publication_source,
     restore_path,
 )
-from ._schema import SHA256, ProtocolModel, RelPath, validate_repo_rel_path
+from ._gcs_progress import (  # noqa: F401
+    GcsProgressEvent,
+    GcsProgressPhase,
+    GcsProgressSink,
+    format_gcs_progress_event,
+    stderr_gcs_progress,
+)
+from ._schema import SHA256, RelPath, validate_repo_rel_path
 from .ids import HumanId
 from .references import (
     CloudFileRef,
@@ -45,77 +50,6 @@ GCS_SLICED_FETCH_MIN_BYTES: int = 64 * 1024 * 1024
 GCS_SLICED_FETCH_CHUNK_BYTES: int = 16 * 1024 * 1024
 GCS_SLICED_FETCH_MAX_WORKERS: int = GCS_MAX_WORKERS
 GCS_RANGE_FETCH_READ_TIMEOUT_SECONDS: int = 60
-
-GcsProgressPhase = Literal[
-    "manifest_cache_hit",
-    "manifest_load_start",
-    "manifest_load_done",
-    "upload_start",
-    "upload_done",
-    "upload_reuse",
-    "seal_start",
-    "seal_done",
-    "fetch_start",
-    "fetch_done",
-    "stream_fetch_start",
-    "stream_fetch_sliced_start",
-    "stream_fetch_sliced_done",
-    "stream_fetch_python_start",
-    "stream_fetch_python_done",
-    "stream_fetch_done",
-    "verify_start",
-    "verify_done",
-]
-
-
-class GcsProgressEvent(ProtocolModel):
-    """Describe one GCS operation boundary for publication and restore diagnostics."""
-
-    phase: GcsProgressPhase = Field(description="GCS operation phase.")
-    bucket: str = Field(description="GCS bucket used by the operation.")
-    key: str = Field(description="GCS object key used by the operation.")
-    owner: HumanId | None = Field(default=None, description="Logical Viper owner.")
-    workspace: HumanId | None = Field(
-        default=None,
-        description="Logical Viper workspace.",
-    )
-    revision: SHA256 | None = Field(
-        default=None,
-        description="Content-derived Viper revision when known.",
-    )
-    path: RelPath | None = Field(
-        default=None,
-        description="Repository-relative artifact path when known.",
-    )
-    bytes: int | None = Field(default=None, description="Expected object byte count.")
-    file_count: int | None = Field(
-        default=None,
-        description="Number of manifest members when the operation handles a seal.",
-    )
-
-
-GcsProgressSink = Callable[[GcsProgressEvent], None]
-
-
-def format_gcs_progress_event(event: GcsProgressEvent) -> str:
-    """Render one GCS progress event as a compact stderr line."""
-    details = [
-        f"phase={event.phase}",
-        f"bucket={event.bucket}",
-        f"key={event.key}",
-    ]
-    if event.path is not None:
-        details.append(f"path={event.path}")
-    if event.bytes is not None:
-        details.append(f"bytes={event.bytes}")
-    if event.file_count is not None:
-        details.append(f"files={event.file_count}")
-    return "viper gcs " + " ".join(details)
-
-
-def stderr_gcs_progress(event: GcsProgressEvent) -> None:
-    """Write GCS progress events exclusively to stderr."""
-    print(format_gcs_progress_event(event), file=sys.stderr, flush=True)
 
 
 class _DigestWriter:

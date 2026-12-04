@@ -41,6 +41,7 @@ from ._discovery import (
     register_discovery,
     terminal_type,
 )
+from ._gcs_progress import GcsProgressSink, stderr_gcs_progress
 from ._git_proof import GIT_PROOF_PREFIX, GitFileProof, proof_member_path
 from ._local_scope import local_scope_root
 from ._offload import (
@@ -62,10 +63,8 @@ from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._storage_registry import StorageRegistry
 from ._verified_cache import VerifiedObjectCache
 from .artifact_values import ResolvedSingleFileArtifact
-from .cloud import PublicationTarget, ViperCloud
+from .cloud import PublicationTarget, ViperCloud, huggingface_provider
 from .evidence import VerificationError
-from .gcs import GcsProgressSink, stderr_gcs_progress
-from .huggingface import HuggingFaceProvider
 from .ids import RunId
 from .references import (
     CloudStageResultSnapshotRef,
@@ -859,8 +858,8 @@ class ArtifactStore:
         self.hold(reference)
         temporary = cache.temporary_path(reference)
         try:
-            if isinstance(cloud.provider, HuggingFaceProvider):
-                cloud.provider.stream_files = True
+            if (provider := huggingface_provider(cloud.provider)) is not None:
+                provider.stream_files = True
             restored = cloud.fetch_to_path(remote, temporary)
             installed = cache.adopt_verified_path(reference, restored)
         finally:
