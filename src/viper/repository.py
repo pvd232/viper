@@ -303,9 +303,10 @@ generated this workspace. Install the workspace and its test dependencies:
     python -m pip install -e '.[test]'
     python -m pytest -q
 
-For a new Git repository, initialize Git and select your repository URL.
-For an existing repository, retain its configuration. Commit the generated
-files after reviewing the changes. Replace the example URL with your own:
+For a new Git repository, use HTTPS or a supported SSH remote (for example,
+`git@github.com:YOUR_ACCOUNT/YOUR_REPOSITORY.git`). For an existing repository,
+retain its configuration. Review and commit the generated files, replacing
+the example URL with your own:
 
     git init
     git remote add origin https://github.com/YOUR_ACCOUNT/YOUR_REPOSITORY.git

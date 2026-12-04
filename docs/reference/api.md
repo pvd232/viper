@@ -50,7 +50,8 @@ completed run, and returns `RunExecutionResult`. Read `.status` and `.path` dire
 immutable bytes. See [execution results](../how-to/execution.md).
 
 `read_source()` finds the workspace from the current directory and returns its
-checked-out commit and the HTTP(S) URL of `origin`. Select another remote with
+checked-out commit and normalized repository identity of `origin`. Select
+another remote with
 `read_source(remote="mirror")` or another workspace with `read_source(root)`.
 `execution.run(draft)` uses the same discovery; supply `root=root`
 to execute elsewhere. Missing workspace, commit, or remote information raises

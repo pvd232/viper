@@ -323,7 +323,10 @@ the generated guide explains the local Python import path and required
 ignore rules. Conflicting scaffold files cause initialization to stop before
 writing new files.
 
-Replace the remote URL with your workspace's HTTP(S) repository URL.
+Replace the remote URL with your workspace's repository URL. The 0.5.0
+example above uses HTTPS; VIPER 0.6.0 also accepts
+[supported SSH remotes](docs/reference/api.md#author-and-execute-an-experiment),
+such as `git@github.com:YOUR_ACCOUNT/my-workspace.git`.
 Replace the reader's path argument with the actual `Run YAML:` path
 printed by the training driver. The starter prepares fixed held-out data,
 fits a numerical model, saves its checkpoint and predictions, and independently
