@@ -4,13 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast
 
 import numpy as np
-import torch
 from pydantic import Field, model_validator
-from torch.optim import Optimizer
-from torchdata.stateful_dataloader import StatefulDataLoader
 
 from ._schema import ProtocolModel
 from .randomness import (
@@ -19,6 +16,11 @@ from .randomness import (
     capture_main_process_rng,
     restore_main_process_rng,
 )
+
+if TYPE_CHECKING:
+    import torch
+    from torch.optim import Optimizer
+    from torchdata.stateful_dataloader import StatefulDataLoader
 
 
 class DataLoaderConfiguration(ProtocolModel):
@@ -124,12 +126,16 @@ def save_resume_state(
     resume_state: ResumeState,
 ) -> None:
     """Serialize a resume-state artifact."""
+    import torch  # noqa: PLC0415
+
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(resume_state.model_dump(mode="python"), path)
 
 
 def load_resume_state(path: Path | BinaryIO) -> ResumeState:
     """Validate resume state from a path or scoped seekable binary stream."""
+    import torch  # noqa: PLC0415
+
     with resume_state_load_context():
         loaded = torch.load(
             path,
@@ -145,6 +151,8 @@ def resume_state_load_context() -> torch.serialization.safe_globals:
     DataLoader state may contain NumPy counters. Object, structured and custom
     dtypes remain outside this context, as do arbitrary Python globals.
     """
+    import torch  # noqa: PLC0415
+
     multiarray = getattr(getattr(np, "_core", None), "multiarray", None)
     if multiarray is None:
         multiarray = getattr(np, "core").multiarray
