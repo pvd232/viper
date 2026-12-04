@@ -106,7 +106,7 @@ def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
         ) from exc
 
 
-def _validate_resume_state(value: object, run: RunPlan) -> None:
+def _validate_resume_state(value: object, settings: ReproducibilitySpec) -> None:
     """Validate one loaded resume state against its run-wide controls."""
     try:
         resume_state = ResumeState.model_validate(value)
@@ -115,17 +115,13 @@ def _validate_resume_state(value: object, run: RunPlan) -> None:
             "artifact.semantic.resume_state: loaded value is invalid"
         ) from exc
 
-    if not isinstance(run.reproducibility, ReproducibilitySpec):
-        raise ArtifactLoaderError(
-            "NumPy training requires a separate exact-resume contract"
-        )
-    expected_configuration = run.reproducibility.parallelism.dataloader
+    expected_configuration = settings.parallelism.dataloader
     if resume_state.dataloader.configuration != expected_configuration:
         raise ArtifactLoaderError(
             "artifact.semantic.resume_state: DataLoader configuration differs"
         )
 
-    expected_numpy = run.reproducibility.numpy_randomness
+    expected_numpy = settings.numpy_randomness
     saved_numpy = resume_state.main_process_rng.numpy
     if set(saved_numpy.generators) != set(expected_numpy.generators):
         raise ArtifactLoaderError(
@@ -138,7 +134,7 @@ def _validate_resume_state(value: object, run: RunPlan) -> None:
     if {
         name: key.implementation
         for name, key in resume_state.main_process_rng.jax_keys.items()
-    } != run.reproducibility.jax_keys:
+    } != settings.jax_keys:
         raise ArtifactLoaderError("artifact.semantic.resume_state: JAX keys differ")
 
 
@@ -153,7 +149,7 @@ def validate_artifact_context(
             )
         with resume_state_load_context():
             value = _load_artifact_value(context)
-        _validate_resume_state(value, context.run)
+        _validate_resume_state(value, context.run.reproducibility)
         return ArtifactValidationResult(guarantee="artifact.semantic.resume_state")
     _load_artifact_value(context)
     return ArtifactValidationResult(guarantee="artifact.loadability")

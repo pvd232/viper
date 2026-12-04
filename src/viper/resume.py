@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, MutableMapping
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast
 
 import numpy as np
 from pydantic import Field, model_validator
@@ -21,32 +21,7 @@ from .randomness import (
 
 if TYPE_CHECKING:
     from torch.optim import Optimizer
-
-
-class _StatefulLoader(Protocol):
-    """The checkpoint operations required of a stateful data loader."""
-
-    @property
-    def num_workers(self) -> int:
-        """Return the worker count."""
-
-    @property
-    def prefetch_factor(self) -> int | None:
-        """Return the prefetch depth."""
-
-    @property
-    def persistent_workers(self) -> bool:
-        """Return whether worker processes persist."""
-
-    @property
-    def in_order(self) -> bool:
-        """Return whether batches preserve order."""
-
-    def state_dict(self) -> dict[str, Any]:
-        """Capture the loader's exact continuation state."""
-
-    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
-        """Restore the captured continuation state."""
+    from torchdata.stateful_dataloader import StatefulDataLoader
 
 
 class DataLoaderConfiguration(ProtocolModel):
@@ -88,7 +63,7 @@ class ResumeState(ProtocolModel):
 
 
 def dataloader_configuration(
-    dataloader: _StatefulLoader,
+    dataloader: StatefulDataLoader,
 ) -> DataLoaderConfiguration:
     """Return the resume-relevant configuration of a DataLoader."""
     if not dataloader.in_order:
@@ -104,7 +79,7 @@ def dataloader_configuration(
 
 def capture_resume_state(
     optimizer: Optimizer,
-    dataloader: _StatefulLoader,
+    dataloader: StatefulDataLoader,
     numpy_generators: Mapping[str, np.random.Generator],
     *,
     capture_legacy_global: bool,
@@ -128,7 +103,7 @@ def capture_resume_state(
 def restore_resume_state(
     resume_state: ResumeState,
     optimizer: Optimizer,
-    dataloader: _StatefulLoader,
+    dataloader: StatefulDataLoader,
     numpy_generators: Mapping[str, np.random.Generator],
     *,
     jax_keys: MutableMapping[str, JaxKey] | None = None,
