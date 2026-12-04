@@ -210,14 +210,6 @@ class HuggingFaceProvider(ViperCloudProvider):
         """Compare the complete manifest stored in the immutable Hub commit."""
         return self.read_manifest(snapshot) == expected
 
-    def recover_publication(
-        self, expected: RevisionManifest, previous_head: str | None
-    ) -> HuggingFaceStageResultSnapshotRef | None:
-        """Resolve an uncertain commit relative to its saved pre-publication head."""
-        if previous_head is None:
-            raise ViperCloudError("publication journal differs")
-        return self.find_publication(expected, previous_head)
-
     @property
     def _api_repo_type(self) -> Literal["dataset", "space"] | None:
         """Return the repository type expected by huggingface_hub."""
@@ -393,10 +385,12 @@ class HuggingFaceProvider(ViperCloudProvider):
                     yield validate_repo_rel_path(entry.path.removeprefix(root))
 
     @_translate_rate_limits()
-    def find_publication(
-        self, expected: RevisionManifest, previous_head: str
+    def recover_publication(
+        self, expected: RevisionManifest, previous_head: str | None
     ) -> HuggingFaceStageResultSnapshotRef | None:
         """Find the exact committed files after a lost upload response."""
+        if previous_head is None:
+            raise ViperCloudError("publication journal differs")
         found = []
         reached_previous = False
         for commit in self.api.list_repo_commits(

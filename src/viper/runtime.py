@@ -14,6 +14,7 @@ import sys
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast, overload
@@ -517,7 +518,7 @@ def observe_runtime_controls(
 class NumPyRuntimeControlsReceipt(ProtocolModel):
     """Identify CPU NumPy execution without claiming Torch or unsupported controls."""
 
-    framework: Literal["numpy"]
+    framework: Literal["numpy"] = "numpy"
     backend: Literal["cpu"] = "cpu"
 
 
@@ -861,7 +862,7 @@ def child_process_environment(
 ) -> dict[str, str]:
     """Prepare fresh startup controls and package precedence for a scientific child."""
     cuda_ordinal = (
-        runtime_backend(reproducibility).select_cuda_device(compute.model)
+        select_cuda_device(compute.model, reproducibility)
         if compute.kind == "cuda"
         else None
     )
@@ -1025,8 +1026,8 @@ def apply_reproducibility(
                 state_sha256=_sha256(state.model_dump_json().encode("utf-8")),
             )
         )
-
-    receipts.extend(framework.initialize(seed, reproducibility))
+    if framework is not None:
+        receipts.extend(framework.initialize(seed, reproducibility))
     return RuntimeInitialization(
         numpy_generators=named_generators, jax_keys=jax_keys, generators=tuple(receipts)
     )
@@ -1038,11 +1039,14 @@ def observe_process_startup(
     backend: Literal["cpu", "cuda"],
 ) -> ProcessStartupReceipt:
     """Construct startup evidence inside the context used to invoke user code ."""
+    framework = runtime_backend(reproducibility, backend=backend)
     return ProcessStartupReceipt(
         env=_startup_environment(reproducibility),
         reproducibility=reproducibility,
         generators=initialization.generators,
-        observed_controls=runtime_backend(reproducibility).observe_controls(backend),
+        observed_controls=framework.observe_controls(backend)
+        if framework is not None
+        else NumPyRuntimeControlsReceipt(),
     )
 
 
@@ -1076,8 +1080,13 @@ def _instruction_features() -> tuple[str, ...]:
     return tuple(dict.fromkeys(features)) or ("unreported",)
 
 
-def select_cuda_device(model: str) -> int:
-    """Return the matching CUDA ordinal through the selected framework."""
+def select_cuda_device(
+    model: str,
+    reproducibility: RuntimeSpec | None = None,
+) -> int:
+    """Select a CUDA device supported by the requested runtime."""
+    if isinstance(reproducibility, NumPyReproducibilitySpec):
+        raise ValueError("NumPy runtime supports CPU execution only")
     return torch_runtime().select_cuda_device(model)
 
 
@@ -1087,7 +1096,7 @@ def _observe_execution(
     reproducibility: RuntimeSpec | None = None,
 ) -> ExecutionContext:
     """Capture CPU, backend, and numerical runtime facts for one observed host."""
-    framework = runtime_backend(reproducibility)
+    framework = runtime_backend(reproducibility, backend=compute.kind)
 
     architecture = platform.machine() or "unreported"
     processor = (
@@ -1102,17 +1111,21 @@ def _observe_execution(
             model=processor,
             instruction_features=_instruction_features(),
         ),
-        backend=framework.observe_backend(compute),
+        backend=framework.observe_backend(compute)
+        if framework is not None
+        else CPUBackendContext(),
         numerical_runtime=NumericalRuntimeContext(
             python_version=platform.python_version(),
-            pytorch_version=framework.version if framework.name == "torch" else None,
-            framework=framework.name
-            if reproducibility is not None and reproducibility.framework is not None
+            pytorch_version=framework.version if framework is not None else None,
+            framework=reproducibility.framework
+            if reproducibility is not None
             else None,
             numpy_version=np.__version__,
             blas=_numpy_build_dependency("blas"),
             lapack=_numpy_build_dependency("lapack"),
-            native_thread_pools=framework.thread_pools(),
+            native_thread_pools=framework.thread_pools()
+            if framework is not None
+            else (),
         ),
     )
 
@@ -1184,4 +1197,9 @@ def autocast_context(
     backend: Literal["cpu", "cuda"] | None = None,
 ) -> Any:
     """Apply worker precision with the autocast weight cache disabled."""
-    return runtime_backend(reproducibility).autocast(reproducibility, backend=backend)
+    framework = runtime_backend(reproducibility, backend=backend)
+    return (
+        framework.autocast(reproducibility, backend=backend)
+        if framework is not None
+        else nullcontext()
+    )

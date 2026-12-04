@@ -66,6 +66,7 @@ test = [
     "pyrefly==1.4.0",
     "pytest>=9,<10",
     "ruff>=0.12,<1",
+    "types-pyyaml>=6.0.12.20261122",
 ]
 release = [
     "build>=1.2,<2",

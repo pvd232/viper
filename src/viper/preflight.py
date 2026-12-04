@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
@@ -33,6 +33,7 @@ from .runtime import (
     GCEHostContext,
     observe_gce_execution,
     observe_python_env,
+    select_cuda_device,
 )
 from .serialization import parse_yaml_bytes
 from .stages import (
@@ -104,7 +105,7 @@ class PreflightReport(BaseModel):
 @contextmanager
 def _check(
     checks: list[PreflightCheck], code: PreflightCheckCode, target: str
-) -> Iterator[None]:
+) -> Generator[None]:
     """Record a check's actionable failure while allowing independent checks to run."""
     try:
         yield
@@ -178,7 +179,7 @@ def preflight_plan(
             RecordResolver(fetcher),
         )
     if session is not None and plan is not None:
-        with _check(checks, "plan.records", str(run.run_id)):
+        with _check(checks, "plan.records", run.run_id):
             verified = session.verify_plan(plan)
 
     active_python_env = observe_python_env()
@@ -202,9 +203,9 @@ def preflight_plan(
             if environment.compute.kind == "cuda" and environment.compute.count > 1:
                 raise ValueError("VIPER supports one CUDA device per stage")
         with _check(checks, "startup.compute", stage_id):
-            backend = runtime_backend(run.reproducibility)
+            runtime_backend(run.reproducibility)
             if environment.compute.kind == "cuda" and environment.compute.count == 1:
-                backend.select_cuda_device(environment.compute.model)
+                select_cuda_device(environment.compute.model, run.reproducibility)
 
         if verified is None or session is None or fetcher is None:
             continue
@@ -287,7 +288,7 @@ def preflight_plan(
                 resolve_http(root, stage.http)
 
     if verified is not None:
-        with _check(checks, "metric.implementation", str(run.run_id)):
+        with _check(checks, "metric.implementation", run.run_id):
             selected = {
                 metric_id
                 for stage in documents.values()

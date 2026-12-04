@@ -564,7 +564,7 @@ def test_republication_keeps_an_uncertain_write_pending(
     # The provider cannot establish the old head or an exact committed result.
     monkeypatch.setattr(
         provider,
-        "find_publication",
+        "recover_publication",
         Mock(side_effect=ViperCloudError("remote publication outcome is unresolved")),
     )
     for _ in range(2):

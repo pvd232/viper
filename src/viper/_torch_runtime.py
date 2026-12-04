@@ -63,11 +63,6 @@ class TorchRuntime:
     """Own the concrete PyTorch implementation of the current runtime contract."""
 
     @property
-    def name(self) -> Literal["torch"]:
-        """Identify the PyTorch runtime."""
-        return "torch"
-
-    @property
     def version(self) -> str:
         """Return the observed framework version."""
         return torch.__version__

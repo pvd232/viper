@@ -22,10 +22,6 @@ class RuntimeBackend(Protocol):
     """Concrete execution operations selected from a frozen runtime specification."""
 
     @property
-    def name(self) -> Literal["torch", "numpy"]:
-        """Identify the selected framework."""
-
-    @property
     def version(self) -> str:
         """Return its installed version."""
 
@@ -44,9 +40,6 @@ class RuntimeBackend(Protocol):
 
     def thread_pools(self) -> tuple[NativeThreadPoolContext, ...]:
         """Return independently observed framework-owned thread pools."""
-
-    def select_cuda_device(self, model: str) -> int:
-        """Resolve an explicitly requested CUDA device or reject it."""
 
     def autocast(
         self,
@@ -71,10 +64,14 @@ def torch_runtime() -> TorchRuntime:
     return TorchRuntime()
 
 
-def runtime_backend(reproducibility: RuntimeSpec | None = None) -> RuntimeBackend:
-    """Select the explicit backend; legacy Torch records retain their meaning."""
+def runtime_backend(
+    reproducibility: RuntimeSpec | None = None,
+    *,
+    backend: Literal["cpu", "cuda"] | None = None,
+) -> RuntimeBackend | None:
+    """Select an optional framework integration."""
     if reproducibility is not None and reproducibility.framework == "numpy":
-        from ._numpy_runtime import NumPyRuntime  # noqa: PLC0415
-
-        return NumPyRuntime()
+        if backend == "cuda":
+            raise ValueError("NumPy runtime supports CPU execution only")
+        return None
     return torch_runtime()
