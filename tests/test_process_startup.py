@@ -12,7 +12,7 @@ import pytest
 
 import viper.runtime as runtime
 from tests.jax_acceptance import acceptance
-from viper import _framework, _subprocess
+from viper import _subprocess
 from viper._verification.runtime import verify_process_startup
 from viper.evidence import VerificationError
 from viper.preflight import _git_bytes
@@ -242,7 +242,7 @@ def test_explicit_numpy_runtime_records_and_verifies_only_its_own_controls(
         ),
     )
     monkeypatch.setattr(
-        _framework, "torch_runtime", lambda: pytest.fail("selected NumPy loaded Torch")
+        runtime, "torch_runtime", lambda: pytest.fail("selected NumPy loaded Torch")
     )
     monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
     compute = CPUComputeSpec()

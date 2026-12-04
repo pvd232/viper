@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import importlib.metadata
 import json
@@ -23,8 +22,8 @@ from typing import Annotated, Any, Literal, cast, overload
 import numpy as np
 from pydantic import Field, model_validator
 
-from . import _subprocess as subprocess
-from ._framework import jax_module, runtime_backend, torch_runtime
+from . import _jax_runtime
+from ._framework import jax_module, torch_runtime
 from ._schema import (
     SHA256,
     NonEmptyStr,
@@ -948,31 +947,7 @@ def process_environment(
         for name in _NUMPY_THREAD_VARIABLES:
             values[name] = str(reproducibility.threads)
         if isinstance(reproducibility, JaxReproducibilitySpec):
-            flags = [
-                "--xla_cpu_enable_fast_math=false",
-                "--xla_cpu_multi_thread_eigen=false",
-            ]
-            if compute.kind == "cuda" and reproducibility.deterministic_algorithms:
-                flags += [
-                    "--xla_gpu_exclude_nondeterministic_ops=true",
-                    "--xla_gpu_autotune_level=0",
-                ]
-            values.update(
-                {
-                    "JAX_PLATFORMS": compute.kind,
-                    "JAX_DEFAULT_MATMUL_PRECISION": reproducibility.matmul_precision,
-                    "JAX_ENABLE_X64": str(reproducibility.enable_x64).lower(),
-                    "JAX_THREEFRY_PARTITIONABLE": str(
-                        reproducibility.threefry_partitionable
-                    ).lower(),
-                    "JAX_DEFAULT_PRNG_IMPL": "threefry2x32",
-                    "JAX_RANDOM_SEED_OFFSET": "0",
-                    "JAX_DISABLE_JIT": "false",
-                    "JAX_ENABLE_COMPILATION_CACHE": "false",
-                    "XLA_FLAGS": " ".join(flags),
-                    "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
-                }
-            )
+            values.update(_jax_runtime.process_environment(reproducibility, compute))
     else:
         threads = str(reproducibility.parallelism.torch_intraop_threads)
         values.update({"OMP_NUM_THREADS": threads, "MKL_NUM_THREADS": threads})
@@ -1038,18 +1013,7 @@ def _startup_environment(reproducibility: RuntimeSpec) -> dict[StartupVariable, 
     if isinstance(reproducibility, (NumPyReproducibilitySpec, JaxReproducibilitySpec)):
         names = tuple(dict.fromkeys((*names, *_NUMPY_THREAD_VARIABLES)))
     if isinstance(reproducibility, JaxReproducibilitySpec):
-        names += (
-            "JAX_PLATFORMS",
-            "JAX_DEFAULT_MATMUL_PRECISION",
-            "JAX_ENABLE_X64",
-            "JAX_THREEFRY_PARTITIONABLE",
-            "JAX_DEFAULT_PRNG_IMPL",
-            "JAX_RANDOM_SEED_OFFSET",
-            "JAX_DISABLE_JIT",
-            "JAX_ENABLE_COMPILATION_CACHE",
-            "XLA_FLAGS",
-            "CUDA_DEVICE_ORDER",
-        )
+        names += _jax_runtime.STARTUP_VARIABLES
     return {
         name: os_value
         for name in names
@@ -1125,20 +1089,11 @@ def apply_reproducibility(
     reproducibility: RuntimeSpec,
 ) -> RuntimeInitialization:
     """Apply run controls and return the exact initialized generator objects."""
-    framework = runtime_backend(reproducibility)
+    torch = (
+        torch_runtime() if isinstance(reproducibility, ReproducibilitySpec) else None
+    )
     if isinstance(reproducibility, JaxReproducibilitySpec):
-        jax = jax_module()
-        # Compiler flags must be fixed by the launcher, not changed after import.
-        for name, value in (
-            ("jax_default_matmul_precision", reproducibility.matmul_precision),
-            ("jax_enable_x64", reproducibility.enable_x64),
-            ("jax_threefry_partitionable", reproducibility.threefry_partitionable),
-            ("jax_default_prng_impl", "threefry2x32"),
-            ("jax_random_seed_offset", 0),
-            ("jax_disable_jit", False),
-            ("jax_enable_compilation_cache", False),
-        ):
-            jax.config.update(name, value)
+        _jax_runtime.apply_controls(reproducibility)
 
     jax_keys = initialize_jax_keys(seed, reproducibility.jax_keys)
     random.seed(seed)
@@ -1184,8 +1139,8 @@ def apply_reproducibility(
                 state_sha256=_sha256(state.model_dump_json().encode("utf-8")),
             )
         )
-    if framework is not None:
-        receipts.extend(framework.initialize(seed, reproducibility))
+    if torch is not None:
+        receipts.extend(torch.initialize(seed, reproducibility))
     return RuntimeInitialization(
         numpy_generators=named_generators, jax_keys=jax_keys, generators=tuple(receipts)
     )
@@ -1197,30 +1152,15 @@ def observe_process_startup(
     backend: Literal["cpu", "cuda"],
 ) -> ProcessStartupReceipt:
     """Construct startup evidence inside the context used to invoke user code ."""
-    framework = runtime_backend(reproducibility, backend=backend)
     controls: ObservedRuntimeControls
     if isinstance(reproducibility, JaxReproducibilitySpec):
-        jax = jax_module()
-        config = jax.config
-        platform = jax.default_backend()
-        if platform not in ("cpu", "gpu", "cuda"):
-            raise ValueError("startup.backend: unsupported JAX platform")
-        controls = JaxRuntimeControlsReceipt(
-            backend="cpu" if platform == "cpu" else "cuda",
-            matmul_precision=config.jax_default_matmul_precision,
-            enable_x64=config.jax_enable_x64,
-            threefry_partitionable=config.jax_threefry_partitionable,
-            default_prng_impl=config.jax_default_prng_impl,
-            random_seed_offset=config.jax_random_seed_offset,
-            disable_jit=config.jax_disable_jit,
-            enable_compilation_cache=config.jax_enable_compilation_cache,
-        )
+        controls = _jax_runtime.observe_controls()
+    elif isinstance(reproducibility, NumPyReproducibilitySpec):
+        if backend == "cuda":
+            raise ValueError("NumPy runtime supports CPU execution only")
+        controls = NumPyRuntimeControlsReceipt()
     else:
-        controls = (
-            framework.observe_controls(backend)
-            if framework is not None
-            else NumPyRuntimeControlsReceipt()
-        )
+        controls = torch_runtime().observe_controls(backend)
     return ProcessStartupReceipt(
         env=_startup_environment(reproducibility),
         reproducibility=reproducibility,
@@ -1267,59 +1207,8 @@ def select_cuda_device(
     if isinstance(reproducibility, NumPyReproducibilitySpec):
         raise ValueError("NumPy runtime supports CPU execution only")
     if isinstance(reproducibility, JaxReproducibilitySpec):
-        visible = os.environ.get("CUDA_VISIBLE_DEVICES")
-        allowed = None if visible is None else visible.split(",")
-        for index, device_model, *_ in _nvidia_devices():
-            if device_model == model and (allowed is None or index in allowed):
-                return int(index)
-        raise RuntimeError(f"requested CUDA device model is unavailable: {model}")
+        return _jax_runtime.select_cuda_device(model)
     return torch_runtime().select_cuda_device(model)
-
-
-def _nvidia_devices() -> list[list[str]]:
-    """Read hardware facts without initializing a numerical backend in the parent."""
-    raw = subprocess.run(
-        (
-            "nvidia-smi",
-            "--query-gpu=index,name,compute_cap,memory.total,driver_version",
-            "--format=csv,noheader,nounits",
-        ),
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    return list(csv.reader(raw.splitlines(), skipinitialspace=True))
-
-
-def _observe_jax_cuda() -> CUDABackendContext:
-    """Observe one actual JAX CUDA device and its matching hardware record."""
-    devices = jax_module().devices("cuda")
-    if len(devices) != 1:
-        raise RuntimeError("the JAX CUDA child must expose exactly one device")
-    device = devices[0]
-    index = os.environ.get("CUDA_VISIBLE_DEVICES")
-    matches = [
-        row
-        for row in _nvidia_devices()
-        if row[1] == device.device_kind and (index is None or row[0] == index)
-    ]
-    if len(matches) != 1:
-        raise RuntimeError("cannot identify the observed JAX CUDA device")
-    _, model, capability, memory, driver = matches[0]
-    major, minor = capability.split(".")
-    return CUDABackendContext(
-        gpu_devices=(
-            CUDADeviceContext(
-                ordinal=0,
-                model=model,
-                compute_capability_major=int(major),
-                compute_capability_minor=int(minor),
-                memory_bytes=int(memory) * 1024**2,
-            ),
-        ),
-        nvidia_driver_version=driver,
-        jax_platform_version=device.client.platform_version,
-    )
 
 
 def _observe_execution(
@@ -1328,17 +1217,22 @@ def _observe_execution(
     reproducibility: RuntimeSpec | None = None,
 ) -> ExecutionContext:
     """Capture CPU, backend, and numerical runtime facts for one observed host."""
-    framework = runtime_backend(reproducibility, backend=compute.kind)
-
-    jax = jax_module() if isinstance(reproducibility, JaxReproducibilitySpec) else None
-    if jax is not None and compute.kind == "cpu" and not jax.devices("cpu"):
-        raise RuntimeError("JAX CPU backend is unavailable")
     backend: ComputeBackendContext = CPUBackendContext()
-    if compute.kind == "cuda":
-        if jax is not None:
-            backend = _observe_jax_cuda()
-        elif framework is not None:
-            backend = framework.observe_cuda()
+    pytorch_version = jax_version = jaxlib_version = None
+    native_thread_pools: tuple[NativeThreadPoolContext, ...] = ()
+    if isinstance(reproducibility, JaxReproducibilitySpec):
+        jax_version, jaxlib_version = _jax_runtime.observe_versions(compute)
+        if compute.kind == "cuda":
+            backend = _jax_runtime.observe_cuda()
+    elif isinstance(reproducibility, NumPyReproducibilitySpec):
+        if compute.kind == "cuda":
+            raise ValueError("NumPy runtime supports CPU execution only")
+    else:
+        torch = torch_runtime()
+        if compute.kind == "cuda":
+            backend = torch.observe_cuda()
+        pytorch_version = torch.version
+        native_thread_pools = torch.thread_pools()
 
     architecture = platform.machine() or "unreported"
     processor = (
@@ -1356,20 +1250,16 @@ def _observe_execution(
         backend=backend,
         numerical_runtime=NumericalRuntimeContext(
             python_version=platform.python_version(),
-            pytorch_version=framework.version if framework is not None else None,
+            pytorch_version=pytorch_version,
             framework=reproducibility.framework
             if reproducibility is not None
             else None,
             numpy_version=np.__version__,
-            jax_version=jax.__version__ if jax is not None else None,
-            jaxlib_version=importlib.metadata.version("jaxlib")
-            if jax is not None
-            else None,
+            jax_version=jax_version,
+            jaxlib_version=jaxlib_version,
             blas=_numpy_build_dependency("blas"),
             lapack=_numpy_build_dependency("lapack"),
-            native_thread_pools=framework.thread_pools()
-            if framework is not None
-            else (),
+            native_thread_pools=native_thread_pools,
         ),
     )
 
@@ -1441,9 +1331,10 @@ def autocast_context(
     backend: Literal["cpu", "cuda"] | None = None,
 ) -> Any:
     """Apply worker precision with the autocast weight cache disabled."""
-    framework = runtime_backend(reproducibility, backend=backend)
-    return (
-        framework.autocast(reproducibility, backend=backend)
-        if framework is not None
-        else nullcontext()
-    )
+    if isinstance(reproducibility, ReproducibilitySpec):
+        return torch_runtime().autocast(reproducibility, backend=backend)
+    if isinstance(reproducibility, JaxReproducibilitySpec):
+        jax_module()
+    elif backend == "cuda":
+        raise ValueError("NumPy runtime supports CPU execution only")
+    return nullcontext()

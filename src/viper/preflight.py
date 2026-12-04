@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict
 import viper._subprocess as subprocess
 
 from ._config.validation import config_type_path, instantiate_config
-from ._framework import runtime_backend
+from ._framework import jax_module, torch_runtime
 from ._source import RunFetcher
 from ._verification.storage import RecordResolver
 from ._verified_cache import verify_resolved_file_bytes
@@ -31,6 +31,8 @@ from .runs import RunPlan
 from .runtime import (
     GCEEnvSpec,
     GCEHostContext,
+    JaxReproducibilitySpec,
+    ReproducibilitySpec,
     observe_gce_execution,
     observe_python_env,
     select_cuda_device,
@@ -203,7 +205,10 @@ def preflight_plan(
             if environment.compute.kind == "cuda" and environment.compute.count > 1:
                 raise ValueError("VIPER supports one CUDA device per stage")
         with _check(checks, "startup.compute", stage_id):
-            runtime_backend(run.reproducibility)
+            if isinstance(run.reproducibility, JaxReproducibilitySpec):
+                jax_module()
+            elif isinstance(run.reproducibility, ReproducibilitySpec):
+                torch_runtime()
             if environment.compute.kind == "cuda" and environment.compute.count == 1:
                 select_cuda_device(environment.compute.model, run.reproducibility)
 
