@@ -450,13 +450,6 @@ def verify_run_plan_relationships(
         if isinstance(run.reproducibility, NumPyReproducibilitySpec):
             if (stage.env or run.env).compute.kind != "cpu":
                 raise VerificationError("NumPy runtime supports CPU execution only")
-            if (
-                isinstance(stage, TrainApplication)
-                or keys.Train.RESUME_STATE in stage.outputs
-            ):
-                raise VerificationError(
-                    "NumPy training requires a separate exact-resume contract"
-                )
         if stage.env is not None:
             require_source_snapshot(
                 stage.env.lockfile,

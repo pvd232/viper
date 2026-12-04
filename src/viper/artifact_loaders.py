@@ -16,7 +16,7 @@ from ._schema import ArtifactName
 from .references import CallableRef, mismatch
 from .resume import ResumeState, resume_state_load_context
 from .runs import RunPlan
-from .runtime import JaxReproducibilitySpec, ReproducibilitySpec
+from .runtime import ReproducibilitySpec, RuntimeSpec
 from .worker import ExecutionPolicy, WorkerRequest, execute_worker, worker_python_path
 
 
@@ -107,9 +107,7 @@ def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
         ) from exc
 
 
-def _validate_resume_state(
-    value: object, settings: ReproducibilitySpec | JaxReproducibilitySpec
-) -> None:
+def _validate_resume_state(value: object, settings: RuntimeSpec) -> None:
     """Validate one loaded resume state against its run-wide controls."""
     try:
         resume_state = ResumeState.model_validate(value)
@@ -131,7 +129,7 @@ def _validate_resume_state(
         or resume_state.main_process_rng.torch_cpu is not None
     ):
         raise ArtifactLoaderError(
-            "artifact.semantic.resume_state: JAX requires application data state "
+            "artifact.semantic.resume_state: non-Torch checkpoints require data state "
             "and no Torch RNG"
         )
 
@@ -158,10 +156,6 @@ def validate_artifact_context(
     """Invoke one loader and apply the reserved validator when applicable."""
     if context.artifact_name == keys.Train.RESUME_STATE:
         settings = context.run.reproducibility
-        if not isinstance(settings, (ReproducibilitySpec, JaxReproducibilitySpec)):
-            raise ArtifactLoaderError(
-                "NumPy training requires a separate exact-resume contract"
-            )
         with (
             resume_state_load_context()
             if isinstance(settings, ReproducibilitySpec)

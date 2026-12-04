@@ -94,3 +94,161 @@ def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
         assert (run_path.parent / "stages" / stage_id / "spec.yaml").is_file()
     for attempt in (1, 2):
         assert (run_path.parent / "attempts" / str(attempt) / "resolved.yaml").is_file()
+
+
+def test_numpy_checkpoint_continuation(tmp_path: Path) -> None:
+    """Run independent NumPy training workers and compare exact terminal bytes."""
+    root = tmp_path / "numpy_training"
+    root.mkdir()
+    (root / "viper.toml").write_text(
+        "[workspace]\nschema_version = 2\n[journals]\nenabled = false\n"
+    )
+    (root / "pyproject.toml").write_text('[project]\nname = "numpy-training"\n')
+    (root / "run.py").write_text(
+        """import json
+import random
+import sys
+import numpy as np
+from viper import execution
+from viper.artifacts import artifact_path
+from viper.artifact_values import StageArtifactRef
+from viper.authoring import experiment, plan, replicate, stage, variant
+from viper.config import TrainConfig, MetricConfig
+from viper.metrics import metric, measure, min, MetricContext
+from viper.outputs import output
+from viper.randomness import capture_main_process_rng, restore_main_process_rng
+from viper.resume import ResumeState
+from viper.roles import DataRole
+from viper.references import GitFileRef
+from viper.repository import read_source
+from viper.runtime import (
+    LocalEnvSpec, NumPyReproducibilitySpec, NumPyRandomnessSpec, observe_python_env,
+)
+from viper.stages import train, StageContext
+from viper.storage import workflow
+
+class Settings(TrainConfig):
+    steps: int
+
+def load_model(path):
+    return json.loads(path.read_bytes())
+
+def load_checkpoint(path):
+    return ResumeState.model_validate_json(path.read_bytes())
+
+@metric(metric_id="loss", mode="stateless")
+def loss(context: MetricContext[MetricConfig], value: float) -> float:
+    return value
+
+@train(config=Settings)
+def fit(context: StageContext[Settings]) -> None:
+    assert "torch" not in sys.modules and "jax" not in sys.modules
+    rng = context.numpy_generators["sampling"]
+    weight = np.zeros(3)
+    momentum = np.zeros_like(weight)
+    position = 0
+    if "model" in context.inputs:
+        weight = np.asarray(load_model(context.inputs["model"]))
+        saved = load_checkpoint(context.inputs["resume_state"])
+        momentum = np.asarray(saved.optimizer_state["momentum"])
+        position = saved.data_state["position"]
+        restore_main_process_rng(saved.main_process_rng, context.numpy_generators)
+    rows = np.arange(24, dtype=np.float64).reshape(8, 3) / 24
+    for _ in range(context.config.steps):
+        x = rows[(position + rng.integers(8)) % len(rows)]
+        gradient = x * (weight @ x - 1)
+        momentum = 0.9 * momentum + gradient
+        weight -= (0.01 + 0.001 * (random.random() + np.random.random())) * momentum
+        position += 1
+    context.metrics["loss"].record(float(np.sum(weight ** 2)), step=position)
+    context.outputs["model"].write_text(json.dumps(weight.tolist()))
+    saved = ResumeState(
+        optimizer_state={"momentum": momentum.tolist()},
+        data_state={"position": position},
+        main_process_rng=capture_main_process_rng(
+            context.numpy_generators,
+            capture_legacy_global=True,
+            capture_torch=False,
+        ),
+    )
+    context.outputs["resume_state"].write_text(saved.model_dump_json())
+    assert "torch" not in sys.modules and "jax" not in sys.modules
+
+def training(name, steps, previous=None):
+    measured = measure(loss)
+    return stage(
+        fit, stage_id=name, config=Settings(steps=steps),
+        inputs={} if previous is None else previous.outputs,
+        outputs={
+            "model": output(
+                path="model.json", loader=load_model, data_role=DataRole.TRAIN
+            ),
+            "resume_state": output(
+                path="state.json", loader=load_checkpoint, data_role=DataRole.TRAIN
+            ),
+        },
+        metrics=(measured,), objective=min(measured), reuse="never",
+        file_access="declared",
+    )
+
+if __name__ == "__main__":
+    whole = training("whole", 8)
+    first = training("first", 3)
+    resumed = training("resumed", 5, first)
+    study = experiment(
+        experiment_id="numpy_resume",
+        variants=(variant(
+            "checkpoint", stages=(whole, first, resumed),
+            estimator=resumed.outputs["model"],
+        ),),
+        replicates=(replicate(seed=7),),
+    )
+    source = read_source()
+    env = LocalEnvSpec(
+        lockfile=GitFileRef(
+            repository=source.repository, commit=source.commit, path="pyproject.toml"
+        ),
+        python_env=observe_python_env(),
+    )
+    result = execution.run(plan(
+        experiment=study, source=source, env=env,
+        reproducibility=NumPyReproducibilitySpec(
+            framework="numpy",
+            numpy_randomness=NumPyRandomnessSpec(
+                generators={"sampling": "PCG64"}, capture_legacy_global=True,
+            ),
+        ),
+    ))
+    assert result.status == "succeeded"
+    with workflow():
+        for name in ("model", "resume_state"):
+            def read(stage_id):
+                return artifact_path(
+                    result.reference,
+                    StageArtifactRef(stage_id=stage_id, artifact_name=name),
+                ).read_bytes()
+            assert read("whole") == read("resumed")
+            assert read("first") != read("whole")
+    assert "torch" not in sys.modules and "jax" not in sys.modules
+    print("NumPy model, optimizer, data position and RNG state match exactly.")
+""",
+        encoding="utf-8",
+    )
+    run_git(root, "init", "--quiet")
+    run_git(root, "config", "user.email", "viper@example.com")
+    run_git(root, "config", "user.name", "VIPER Test")
+    run_git(root, "remote", "add", "origin", REPOSITORY)
+    run_git(root, "add", ".")
+    run_git(root, "commit", "--quiet", "-m", "NumPy resume fixture")
+    completed = subprocess.run(
+        (sys.executable, "run.py"),
+        cwd=root,
+        env=_child_environment(root),
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert "NumPy model, optimizer, data position and RNG state match exactly." in (
+        completed.stdout
+    )
