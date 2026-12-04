@@ -2,10 +2,13 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
+from tests import sharding
 from tests.conftest import DOMAIN_BY_MODULE, TIER_BY_MODULE
 from tests.sharding import parse_shard, shard_nodeids, verify_manifests
 from viper import _subprocess as subprocess
@@ -121,3 +124,71 @@ def test_shards_cover_the_selected_collection(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="collected different"):
         verify_manifests(paths, count)
+
+
+def test_worker_slots_respects_host_and_ancestor_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bound concurrent process trees by both host and inherited slice limits."""
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(8)), raising=False)
+    proc = tmp_path / "proc"
+    (proc / "self").mkdir(parents=True)
+    (proc / "self/cgroup").write_text("0::/project/worker\n")
+    (proc / "meminfo").write_text(f"MemAvailable: {11 * 1024**2} kB\n")
+    cgroups = tmp_path / "cgroups"
+    project = cgroups / "project"
+    (project / "worker").mkdir(parents=True)
+
+    def slots() -> int:
+        return sharding.worker_slots(proc=proc, cgroups=cgroups)
+
+    assert slots() == 4
+    (project / "cpu.max").write_text("250000 100000")
+    assert slots() == 2
+    (project / "memory.max").write_text(str(3 * 1024**3))
+    (project / "memory.current").write_text(str(2 * 1024**3))
+    assert slots() == 1
+    (project / "memory.max").write_text("max")
+    (project / "memory.high").write_text(str(4 * 1024**3))
+    assert slots() == 1
+    (proc / "meminfo").unlink()
+    assert slots() == 1
+
+
+@pytest.mark.parametrize("failed", [None, 3])
+def test_run_gate_retains_and_checks_all_shards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed: int | None
+) -> None:
+    """Queue every shard, preserve distinct paths, and propagate test failures."""
+    nodes = [f"tests/test_case.py::test_{i}" for i in range(12)]
+
+    def run(command: tuple[str, ...], **kwargs: object) -> CompletedProcess:
+        def option(name: str) -> str:
+            return next(
+                arg.split("=", 1)[1] for arg in command if arg.startswith(name + "=")
+            )
+
+        assert command[1:7] == ("-m", "pytest", "tests", "-q", "-m", "not live_cuda")
+        index, count = parse_shard(option("--viper-shard"))
+        path = Path(option("--viper-shard-manifest"))
+        assert Path(option("--basetemp")) == tmp_path / "work" / f"shard-{index}"
+        assert Path(option("--junitxml")) == tmp_path / "results" / f"shard-{index}.xml"
+        path.parent.mkdir()
+        path.write_text(
+            json.dumps(
+                {
+                    "index": index,
+                    "count": count,
+                    "collected": sorted(nodes),
+                    "selected": sorted(shard_nodeids(nodes, index, count)),
+                }
+            )
+        )
+        return CompletedProcess(command, int(index == failed))
+
+    monkeypatch.setattr(sharding.subprocess, "run", run)
+    assert sharding.run_gate("not live_cuda", tmp_path, 2) == int(failed is not None)
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["selected_tests"] == len(nodes)
+    assert summary["exit_codes"] == [0, 0, int(failed == 3), 0]
+    assert len(list((tmp_path / "logs").glob("*.log"))) == 4

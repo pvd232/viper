@@ -64,33 +64,33 @@ make check-live
 
 ## Parallel gates on Columbia
 
-Run broad host-independent gates on the 16 GB Columbia-VM by default. Inspect
-available CPU cores and RAM before choosing worker concurrency; use as many cores
-as the current memory budget supports, allowing for test-launched child
-processes. Keep host-specific macOS checks on the Mac and live CUDA checks on the
-designated GPU host.
+Run broad host-independent gates on the 16 GB Columbia-VM by default.
+The three host-independent make gates now invoke the same shard launcher:
 
-Use one frozen source revision and dependency environment for the entire gate.
-Run Ruff, formatting and Pyrefly once, then distribute each gate's complete pytest
-selection with the existing `--viper-shard` and `--viper-shard-manifest` options.
-Save shard reports in a dedicated manifest-only tree, such as
-`/tmp/viper-gate/manifests/shard-1/manifest.json`. Give concurrent shards separate
-`--basetemp` directories and temporary workspaces under `/tmp/viper-gate/work`.
-Keep logs and JUnit reports outside the manifest tree as well.
+```bash
+make check-fast
+make check-integration
+make check-release
+```
 
-Queue enough shards to keep worker slots busy and start the next shard whenever
-a slot finishes. Use recorded durations to choose shard count and scheduling
-order when available. Reduce concurrency if memory pressure outweighs the
-parallel speedup; reuse the existing executor and shard tooling.
+On Linux with cgroup v2, the launcher uses the current CPU affinity and
+ancestor CPU quotas, available host memory and remaining cgroup memory.
+It budgets 2.5 GiB per concurrent pytest process tree plus 1 GiB of headroom,
+using two shards per worker when parallelism is available. Unknown capacity
+falls back to one worker. This budget is a planning heuristic, not a memory
+guarantee; use a smaller cap for unusually heavy tests:
 
-Audit only the report tree with `python tests/sharding.py
-/tmp/viper-gate/manifests --count <shard-count>`. The auditor recursively discovers
-`manifest.json`, so passing the whole results or workspace root also collects
-unrelated fixture manifests. A gate passes only when all shards report the same
-selected collection, their assignments cover every selected test exactly once,
-and every shard exits successfully. Retain aggregate coverage, exit statuses and slow-test
-durations with the result. Parallel execution must cover the same marker-filtered
-selection and checks as the make target.
+```bash
+python tests/sharding.py --run "integration and not live_cuda" --jobs 2
+```
+
+Use a single frozen revision and dependency environment. The launcher prints
+and retains a unique results directory with isolated basetemp paths, logs,
+JUnit reports, exit codes and shard manifests. A gate succeeds only when all
+shards succeed and the existing manifest auditor verifies exact disjoint
+coverage. Host-specific macOS and live CUDA checks remain on their designated
+hosts; live CUDA stays serial. GitHub uses its existing eight-job matrix.
+
 
 ## Documentation coverage
 
@@ -221,8 +221,7 @@ Each integration job selects its share of the same marker-filtered collection.
 The coverage job requires all eight successful jobs, identical collected test
 IDs and the exact disjoint assignment. JUnit reports and slow-test durations
 are retained for measuring and improving shard balance. Columbia uses the same
-shard options for broad interactive gates; choose its shard count and concurrency
-from the available resources. For example, one of eight integration shards is:
+shard options through its automatic gate launcher. For example, one of eight integration shards is:
 
 ```bash
 python -m pytest tests -q -m "integration and not live_cuda" \

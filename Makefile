@@ -8,13 +8,13 @@ check-fast:
 	ruff check setup.py src/viper tests
 	ruff format --check setup.py src/viper tests
 	pyrefly check --python-interpreter-path "$$($(PYTHON) -c 'import sys; print(sys.executable)')"
-	$(PYTHON) -m pytest tests -q -m "unit or contract"
+	$(PYTHON) tests/sharding.py --run "unit or contract"
 
 check-integration:
-	$(PYTHON) -m pytest tests -q -m "integration and not live_cuda"
+	$(PYTHON) tests/sharding.py --run "integration and not live_cuda"
 
 check-release:
-	$(PYTHON) -m pytest tests -q -m "not live_cuda"
+	$(PYTHON) tests/sharding.py --run "not live_cuda"
 
 check-live:
 	VIPER_LIVE_CUDA=1 $(PYTHON) -m pytest tests -q -m live_cuda
