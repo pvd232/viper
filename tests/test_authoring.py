@@ -1160,11 +1160,11 @@ def test_policy_persistence_replay(tmp_path: Path) -> None:
     saved = serialize_document(RunPlan.model_validate(payload))
     with (
         patch(
-            "viper.runtime.torch.get_num_threads",
+            "torch.get_num_threads",
             side_effect=AssertionError("saved runs must not consult thread defaults"),
         ),
         patch(
-            "viper.runtime.torch.get_num_interop_threads",
+            "torch.get_num_interop_threads",
             side_effect=AssertionError("saved runs must not consult thread defaults"),
         ),
     ):

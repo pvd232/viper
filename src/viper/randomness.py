@@ -9,13 +9,13 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 import numpy as np
-import torch
 from pydantic import Field, model_validator
 
 from ._schema import ProtocolModel, RNGSeed
 from .ids import HumanId
 
 if TYPE_CHECKING:
+    import torch
     from jax import Array as JaxKey
     from numpy.random._pcg64 import _PCG64State
 else:
@@ -154,6 +154,8 @@ def rng_tensor_to_bytes(state: torch.Tensor) -> bytes:
 
 def rng_bytes_to_tensor(state: bytes) -> torch.Tensor:
     """Reconstruct one PyTorch generator state from its byte sequence."""
+    import torch  # noqa: PLC0415
+
     return torch.tensor(tuple(state), dtype=torch.uint8)
 
 
@@ -220,6 +222,8 @@ def capture_main_process_rng(
     jax_keys: Mapping[str, JaxKey] | None = None,
 ) -> MainProcessRNGState:
     """Capture the main process generator states."""
+    import torch  # noqa: PLC0415
+
     python_version, python_internal, python_gaussian = random.getstate()
 
     return MainProcessRNGState(
@@ -252,6 +256,8 @@ def restore_main_process_rng(
     jax_keys: MutableMapping[str, JaxKey] | None = None,
 ) -> None:
     """Restore generators and replace explicit JAX keys in the supplied mapping."""
+    import torch  # noqa: PLC0415
+
     if set(state.jax_keys) != set(jax_keys or {}):
         raise ValueError("saved JAX key names do not match the supplied keys")
     restored_keys = {}
