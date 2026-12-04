@@ -6,7 +6,7 @@ from examples.cpu_quickstart import fit, load_json, load_state, mse
 from examples.workflow_functions import load_text
 from viper import execution
 from viper.authoring import download, experiment, plan, replicate, stage, variant
-from viper.http import HttpRequestSpec, HttpRetrievalPolicy
+from viper.http import HttpRequestSpec
 from viper.metrics import min
 from viper.outputs import StageOutputs, TrainOutputs, output
 from viper.references import GitFileRef
@@ -35,14 +35,6 @@ fetch_data = download(
             loader=load_text,
             data_role=DataRole.TRAIN,
         )
-    ),
-    policy=HttpRetrievalPolicy(
-        allowed_schemes=frozenset({"https"}),
-        allowed_hosts=frozenset({"raw.githubusercontent.com"}),
-        allowed_ports=frozenset({443}),
-        max_redirects=0,
-        max_body_bytes=20_000,
-        timeout_seconds=30.0,
     ),
 )
 

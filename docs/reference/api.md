@@ -228,8 +228,9 @@ See [Define metrics and benchmarks](../how-to/metrics-and-benchmarks.md).
 
 `viper.outputs.output()` declares an output path, loader, role, and file or bundle kind.
 `viper.authoring.input()` selects local bytes. `viper.authoring.download()` combines
-`HttpRequestSpec`, `HttpRetrievalPolicy`, outputs, and an optional workspace HTTP
-implementation.
+`HttpRequestSpec`, outputs, and an optional workspace HTTP implementation.
+Omit `policy` to derive a frozen, single-origin `HttpRetrievalPolicy` from the
+requests. Supply a policy explicitly for multiple origins or different limits.
 
 Import `DataRole` from `viper.roles`. Its four values serialize as `train`,
 `tune`, `test`, and `benchmark`. The enum supplies the Python

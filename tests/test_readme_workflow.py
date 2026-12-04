@@ -207,7 +207,7 @@ def test_extended_examples_execute_complete_workflows(
         (root / "examples" / example).write_text(program + "\n")
     if example == "download_training.py":
         # Exercise the real HTTP client against a controlled server. Only the
-        # endpoint and allowlist change; the declared dataset digest is retained.
+        # endpoint changes; the declared dataset digest is retained.
         script = root / "examples" / example
         program = script.read_text()
         start = program.index("            url=(")
@@ -217,11 +217,6 @@ def test_extended_examples_execute_complete_workflows(
             + f'            url="http://{host}:{port}/tiny.csv",\n'
             + program[end:]
         )
-        program = program.replace('frozenset({"https"})', 'frozenset({"http"})')
-        program = program.replace(
-            'frozenset({"raw.githubusercontent.com"})', f'frozenset({{ "{host}" }})'
-        )
-        program = program.replace("frozenset({443})", f"frozenset({{{port}}})")
         script.write_text(program)
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     _run(root, "git", "init", "--quiet")
