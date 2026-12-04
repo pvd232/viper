@@ -6,6 +6,8 @@
 
 - Isolate optional runtime and cloud integrations from the base installation.
 - Rename the validation data role to `tune` while preserving its restrictions.
+- Infer frozen HTTP retrieval policies from single-origin requests.
+- Pool HTTPX connections across downloads and offer pinned aria2 for trusted files.
 - See the [release notes](docs/releases/0.6.0.md).
 
 ## 0.5.0 — 2026-11-30
