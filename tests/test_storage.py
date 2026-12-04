@@ -21,6 +21,7 @@ from viper._cloud import (
     SnapshotSources,
     ViperCloudError,
     ViperCloudProvider,
+    manifest_revision,
 )
 from viper._schema import SHA256, RelPath
 from viper._source import RunFetcher, run_git
@@ -805,13 +806,18 @@ def test_cloud_fetcher_retrieves_the_selected_sealed_file(
     client = InMemoryViperCloudProvider(tmp_path)
     install_in_memory_cloud(monkeypatch, tmp_path, client)
     raw = b"evidence"
+    member = SnapshotFileRef(
+        path="runs/example/evidence.yaml",
+        sha256=hashlib.sha256(raw).hexdigest(),
+        bytes=len(raw),
+    )
     location = GcsFileRef(
         bucket=client.bucket,
         prefix=client.prefix,
         owner="machina",
         workspace="weekend_models",
-        revision="0" * 64,
-        path="runs/example/evidence.yaml",
+        revision=manifest_revision((member,)),
+        path=member.path,
     )
     client.upload(
         owner=location.owner,
@@ -819,20 +825,14 @@ def test_cloud_fetcher_retrieves_the_selected_sealed_file(
         revision=location.revision,
         path=location.path,
         source=raw,
-        sha256=hashlib.sha256(raw).hexdigest(),
-        bytes=len(raw),
+        sha256=member.sha256,
+        bytes=member.bytes,
     )
     client.seal(
         owner=location.owner,
         workspace=location.workspace,
         revision=location.revision,
-        files=(
-            SnapshotFileRef(
-                path=location.path,
-                sha256=hashlib.sha256(raw).hexdigest(),
-                bytes=len(raw),
-            ),
-        ),
+        files=(member,),
     )
     fetcher = RunFetcher(
         tmp_path,

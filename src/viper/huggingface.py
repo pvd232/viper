@@ -129,9 +129,7 @@ def _translate_rate_limits() -> Iterator[None]:
     except HfHubHTTPError as error:
         if error.response.status_code != 429:
             raise
-        raise CloudRateLimitError(
-            "Hugging Face rate limit", _retry_after(error)
-        ) from error
+        raise _hub_failure("Hugging Face rate limit", error) from error
 
 
 @contextmanager
@@ -286,7 +284,6 @@ class HuggingFaceProvider(ViperCloudProvider):
         )
         return self._head()
 
-    @_translate_rate_limits()
     def _head(self) -> str:
         """Return the repository's current commit."""
         head = self.api.repo_info(self.repository, repo_type=self._api_repo_type).sha
@@ -294,7 +291,6 @@ class HuggingFaceProvider(ViperCloudProvider):
             raise ViperCloudError("destination commit is unavailable")
         return head
 
-    @_translate_rate_limits()
     def _read_discovery_at(self, key: RelPath, head: str) -> bytes | None:
         """Read a discovery record at the specified commit."""
         entries = self.api.get_paths_info(
@@ -344,6 +340,7 @@ class HuggingFaceProvider(ViperCloudProvider):
                     raise
                 head = self._head()
 
+    @_translate_rate_limits()
     def read_discovery(
         self, destination: ViperCloudDestination, path: RelPath
     ) -> bytes | None:
