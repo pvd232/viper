@@ -270,10 +270,11 @@ def verify_download_retrieval(
     retrieval = resolved.retrievals[input_name]
     try:
         validate_request_policy(retrieval.request, stage.policy)
-        terminal_request = retrieval.request.model_copy(
-            update={"url": retrieval.response.response_url}
+        validate_request_policy(
+            retrieval.request,
+            stage.policy,
+            redirect_url=retrieval.response.response_url,
         )
-        validate_request_policy(terminal_request, stage.policy)
     except HttpRetrievalError as exc:
         raise VerificationError(
             f"HTTP retrieval {input_name!r} violates its frozen policy"

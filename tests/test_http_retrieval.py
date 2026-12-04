@@ -11,8 +11,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import cast
 
+import httpx
 import pytest
-from pydantic import ValidationError
+from pydantic import HttpUrl, ValidationError
 
 from viper import config
 from viper.artifact_values import stream_file_identity
@@ -32,6 +33,7 @@ from viper.http import (
     invoke_http,
     observe_aria2,
     resolve_http,
+    validate_request_policy,
 )
 from viper.http import EnvSecretRef as EnvironmentSecretRef
 from viper.outputs import StageOutputs, output
@@ -482,6 +484,141 @@ def test_inferred_policy_follows_only_same_origin_redirects(
     with pytest.raises(HttpRetrievalError, match="host is disallowed"):
         fetch(request)
     assert received == [("/same-origin", None), ("/body", None), ("/redirect", None)]
+
+
+@pytest.mark.parametrize(
+    ("redirect", "explicit", "credentialed", "allowed"),
+    (
+        ("https://storage.example.test/body", False, False, True),
+        ("http://storage.example.test/body", False, False, False),
+        ("https://storage.example.test:8443/body", False, False, False),
+        ("https://user@storage.example.test/body", False, False, False),
+        ("https://storage.example.test/body", True, False, False),
+        ("https://storage.example.test/body", False, True, False),
+    ),
+)
+def test_https_redirect_defaults(
+    tmp_path: Path, redirect: str, explicit: bool, credentialed: bool, allowed: bool
+) -> None:
+    """Exercise the shared initial/redirect policy without external network calls."""
+    body = b"verified response"
+    request = _request(
+        expected_body_bytes=len(body),
+        expected_body_sha256=hashlib.sha256(body).hexdigest(),
+        credentials=EnvironmentSecretRef.model_validate(
+            {
+                "variable": "DATA_TOKEN",
+                "header": "authorization",
+                "authorized_origins": [
+                    {"scheme": "https", "host": "data.example.test", "port": 443}
+                ],
+            }
+        )
+        if credentialed
+        else None,
+    )
+    restrictive = HttpRetrievalPolicy(
+        allowed_schemes=frozenset({"https"}),
+        allowed_hosts=frozenset({"data.example.test"}),
+        allowed_ports=frozenset({443}),
+        max_redirects=5,
+        max_body_bytes=len(body),
+        timeout_seconds=5,
+    )
+    declared = download(
+        inputs={"body": request},
+        outputs=StageOutputs(
+            body=output(path="body", loader=Path.read_bytes, data_role=DataRole.TRAIN)
+        ),
+        policy=restrictive if explicit else None,
+    )
+    assert isinstance(declared.spec, DownloadSpecDraft)
+    policy = declared.spec.policy
+    # Explicit and historical policies retain their original serialized fields.
+    assert "allow_https_cross_origin_redirects" not in restrictive.model_dump()
+    assert "inactivity_timeout_seconds" not in restrictive.model_dump()
+    seen: list[str] = []
+
+    def response(http_request: httpx.Request) -> httpx.Response:
+        seen.append(str(http_request.url))
+        if len(seen) == 1:
+            return httpx.Response(302, headers={"location": redirect})
+        assert http_request.headers.get("authorization") is None
+        return httpx.Response(200, content=body)
+
+    with httpx.MockTransport(response) as transport:
+
+        def fetch() -> bytes:
+            return invoke_http(
+                tmp_path,
+                resolve_http(tmp_path, BuiltinHttpImplementationSpec()),
+                request,
+                policy,
+                tmp_path,
+                tmp_path / "body",
+                environment={"DATA_TOKEN": "secret"},
+                _transport=cast(httpx.HTTPTransport, transport),
+            ).body.read_bytes()
+
+        if allowed:
+            assert fetch() == body
+            assert seen == [str(request.url), redirect]
+            # A redirect allowance must not authorize a different initial request.
+            with pytest.raises(HttpRetrievalError, match="host is disallowed"):
+                validate_request_policy(
+                    request.model_copy(update={"url": HttpUrl(redirect)}), policy
+                )
+        else:
+            with pytest.raises(HttpRetrievalError, match="disallowed|user information"):
+                fetch()
+            assert seen == [str(request.url)]
+
+
+@pytest.mark.parametrize(
+    "transport_id", ("httpx", pytest.param("aria2", marks=ARIA2_REQUIRED))
+)
+def test_inactivity_timeout_is_independent_of_transfer_deadline(
+    tmp_path: Path, transport_id: str
+) -> None:
+    """Abort a stalled body well before the generous transfer deadline."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"x")
+            self.wfile.flush()
+            time.sleep(1.5)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with _serve(Handler, join_handlers=True) as server:
+        request = _request(
+            url=f"http://127.0.0.1:{server.server_port}/body",
+            expected_body_bytes=2,
+        )
+        policy = _policy(host="127.0.0.1", port=server.server_port).model_copy(
+            update={"timeout_seconds": 30, "inactivity_timeout_seconds": 1}
+        )
+        started = time.monotonic()
+        spec = (
+            observe_aria2()
+            if transport_id == "aria2"
+            else BuiltinHttpImplementationSpec()
+        )
+        with pytest.raises(HttpRetrievalError, match="timeout|aria2 transfer failed"):
+            invoke_http(
+                tmp_path,
+                resolve_http(tmp_path, spec),
+                request,
+                policy,
+                tmp_path,
+                tmp_path / "body",
+            )
+        assert time.monotonic() - started < 15
+        assert not (tmp_path / "body").exists()
 
 
 def test_httpx_request_follows_policy_and_strips_cross_origin_secret(

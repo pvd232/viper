@@ -905,6 +905,8 @@ def publish_producer_run(
     evaluation_role: DataRole = DataRole.TEST,
     download_rooted: bool = False,
     forged_closure: bool = False,
+    redirect: str | None = None,
+    allow_cross_origin: bool = False,
 ) -> tuple[RunResultRef, dict[str, Any]]:
     """Publish a complete upstream run for stored-input verification."""
     run_root = "experiments/source_data/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAA"
@@ -927,7 +929,9 @@ def publish_producer_run(
             ),
         },
         http=builtin_http(),
-        policy=http_policy(),
+        policy=http_policy().model_copy(
+            update={"allow_https_cross_origin_redirects": allow_cross_origin}
+        ),
         outputs={  # pyright: ignore[reportArgumentType]
             "dataset": OutputSpec(
                 kind="file",
@@ -1074,7 +1078,11 @@ def publish_producer_run(
             request=download.inputs[name],
             http=ResolvedHttpImplementation(spec=download.http),
             response=ObservedHttpResponse(
-                response_url=download.inputs[name].url,
+                response_url=(
+                    HttpUrl(redirect)
+                    if redirect is not None
+                    else download.inputs[name].url
+                ),
                 status=200,
                 response_headers={"content-length": str(artifact.file.bytes)},
             ),
@@ -2072,10 +2080,27 @@ def build_benchmark_fixture(
     return result, resolved_run, store
 
 
-def test_download_verification_binds_receipt_to_artifact() -> None:
+@pytest.mark.parametrize(
+    ("redirect", "allow_cross_origin", "accepted"),
+    (
+        (None, False, True),
+        ("https://storage.example.com/data", True, True),
+        ("https://storage.example.com/data", False, False),
+        ("http://storage.example.com/data", True, False),
+    ),
+)
+def test_download_verification_binds_receipt_to_artifact(
+    redirect: str | None, allow_cross_origin: bool, accepted: bool
+) -> None:
     """Verify one runner-owned response and artifact through the public boundary."""
     store = DocumentStore()
-    _, records = publish_producer_run(store)
+    _, records = publish_producer_run(
+        store, redirect=redirect, allow_cross_origin=allow_cross_origin
+    )
+    if not accepted:
+        with pytest.raises(VerificationError, match="violates its frozen policy"):
+            verify_run_result(records["run"], policy=POLICY, fetcher=store.fetch)
+        return
 
     verified = verify_run_result(
         records["run"],

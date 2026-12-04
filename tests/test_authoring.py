@@ -1425,8 +1425,9 @@ def test_versioned_experiment_writes_separate_provenance_tree(tmp_path: Path) ->
     ),
 )
 @pytest.mark.parametrize("explicit", (False, True))
+@pytest.mark.parametrize("credentialed", (False, True))
 def test_download_only_variant_compiles_without_workspace_stage_config(
-    url: str, scheme: str, host: str, port: int, explicit: bool
+    url: str, scheme: str, host: str, port: int, explicit: bool, credentialed: bool
 ) -> None:
     """Freeze the concrete inferred or explicit policy without a stage config."""
     inputs = {
@@ -1436,6 +1437,15 @@ def test_download_only_variant_compiles_without_workspace_stage_config(
                 "version": "v1",
                 "expected_body_sha256": "0" * 64,
                 "expected_body_bytes": size,
+                "credentials": {
+                    "variable": "DATA_TOKEN",
+                    "header": "authorization",
+                    "authorized_origins": [
+                        {"scheme": scheme, "host": host, "port": port}
+                    ],
+                }
+                if credentialed
+                else None,
             }
         )
         for name, size in (("source", 1), ("other", 16))
@@ -1455,7 +1465,11 @@ def test_download_only_variant_compiles_without_workspace_stage_config(
             "allowed_ports": [port],
             "max_redirects": 0 if explicit else 5,
             "max_body_bytes": 100 if explicit else 16,
-            "timeout_seconds": 1 if explicit else 300,
+            "timeout_seconds": 1 if explicit else 300 if credentialed else 21600,
+            "inactivity_timeout_seconds": None if explicit or credentialed else 60,
+            "allow_https_cross_origin_redirects": not explicit
+            and not credentialed
+            and scheme == "https",
         }
     )
     source = download(

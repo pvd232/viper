@@ -116,12 +116,19 @@ fetch_data = download(
 )
 ```
 
-When omitted, the retrieval policy permits only the request's normalized scheme,
-host, and effective port. It permits up to five same-origin redirects, accepts
-HTTP 200, caps each response at the largest expected body size in the stage,
-and uses a 300-second timeout per request. The frozen stage records this policy.
-Supply an explicit `HttpRetrievalPolicy` for mixed origins, cross-origin redirects
-(such as a redirect to a separate storage host), or different limits.
+When omitted, the retrieval policy binds the initial request's origin and
+accepts HTTP 200 with at most five redirects. Credential-free HTTPS requests
+may redirect to other HTTPS hosts on the declared port or port 443. Public
+downloads have a six-hour overall transfer deadline and a 60-second
+inactivity timeout. Credentialed requests retain the single-origin, 300-second
+default; explicit policies retain their specified limits and origin-scoped
+credential delivery. Each body is capped at the stage's largest expected
+response size and checked against its own exact size and SHA-256.
+The frozen stage records the selected policy. Supply an explicit
+`HttpRetrievalPolicy` for multiple initial origins or different limits.
+HTTPX checks the overall deadline at request and streaming boundaries; an
+in-progress blocking read is bounded by the inactivity timeout. aria2 also
+has a subprocess wall-clock timeout.
 
 Obtain the expected byte count and SHA-256 digest from a trusted dataset release,
 manifest, or one reviewed acquisition before freezing the experiment. VIPER uses those
@@ -239,8 +246,8 @@ origins or statuses outside the probe policy. The child has a hard output-file
 size limit and a timeout, rather than a limit on cumulative network traffic
 including retries. Both transports verify the exact expected byte count and
 SHA-256 before accepting an artifact. Use HTTPX for credentials, encoded
-responses or strict per-request network policy. For multi-gigabyte files, set
-an explicit policy with a suitable timeout. An interrupted transfer can retain
+responses or strict per-request network policy. Override the transfer timeout
+for downloads requiring more time. An interrupted transfer can retain
 partial files in its attempt workspace; new attempts have separate workspaces.
 
 To integrate a workspace-specific client, decorate a function with
