@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+import sys
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -205,6 +207,98 @@ def test_hub_commit_retry_is_bounded_and_only_handles_quota_rejection(
     assert wait.call_count == delays
 
 
+@pytest.mark.parametrize(
+    "blocked",
+    [("google",), ("huggingface_hub",), ("google", "huggingface_hub", "requests")],
+)
+def test_cloud_sdks_are_optional(blocked: tuple[str, ...], tmp_path: Path) -> None:
+    """Import local execution and verify missing providers in a fresh interpreter."""
+    script = """
+import importlib.abc
+import os
+import sys
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+os.environ["HF_HUB_DISABLE_XET"] = "1"
+blocked = set(sys.argv[1:])
+class Missing(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split(".")[0] in blocked:
+            raise ModuleNotFoundError(f"No module named {fullname!r}", name=fullname)
+
+sys.meta_path.insert(0, Missing())
+from viper import execution, storage, verification
+from viper._cloud import GcsRepository, HuggingFaceRepository, ViperCloudError
+from viper.cloud import PublicationTarget, ViperCloud
+from viper.execution._offload_worker import _retry_delay
+from viper.execution._promotion_transfer import TransferSpace
+
+assert "google.cloud.storage" not in sys.modules
+assert "huggingface_hub" not in sys.modules
+store = storage.ArtifactStore(Path.cwd())
+ref = store.resolved_files({"evidence.bin": b"evidence"})[0]
+assert store.read(ref.stored_at) == b"evidence"
+assert _retry_delay(RuntimeError("local error"), 1) == 2
+for sdk, repo, extra in (
+    ("google", GcsRepository(bucket="unused"), "gcs"),
+    ("huggingface_hub",
+     HuggingFaceRepository(repository="owner/unused", repo_type="dataset"), "hf"),
+):
+    if sdk not in blocked:
+        continue
+    try:
+        ViperCloud(Path.cwd(), repo)
+    except ViperCloudError as error:
+        assert f"viper-provenance[{extra}]" in str(error)
+        assert isinstance(error.__cause__, ModuleNotFoundError)
+    else:
+        raise AssertionError(f"{sdk} unexpectedly available")
+
+space = TransferSpace(
+    Path.cwd() / "transfer",
+    storage.TransferLimits(staging_bytes=1024, cache_bytes=1024, connections=1),
+)
+if "google" not in blocked:
+    from viper.gcs import GcsProvider
+    with patch("viper.gcs.storage.Client", return_value=Mock()):
+        cloud = ViperCloud(Path.cwd(), GcsRepository(bucket="unused"))
+    assert isinstance(cloud.provider, GcsProvider)
+    space.configure_cloud(cloud)
+    assert cloud.provider.max_workers == 1
+    assert "huggingface_hub" not in sys.modules
+elif "huggingface_hub" not in blocked:
+    from viper.huggingface import HuggingFaceProvider
+    with patch("viper.huggingface.HfApi", return_value=Mock()):
+        cloud = ViperCloud(Path.cwd(), HuggingFaceRepository(
+            repository="owner/unused", repo_type="dataset"))
+    assert isinstance(cloud.provider, HuggingFaceProvider)
+    space.configure_cloud(cloud)
+    assert cloud.provider.upload_threads == 1
+    assert "google.cloud.storage" not in sys.modules
+if "google" in blocked:
+    target = PublicationTarget(
+        repository=GcsRepository(bucket="unused"),
+        destination=storage.ViperCloudDestination(owner="owner", workspace="unused"),
+        google_project_id="unused", gcp_service_account="unused@example.com",
+    )
+    try:
+        ViperCloud.for_target(Path.cwd(), target)
+    except ViperCloudError as error:
+        assert "viper-provenance[gcs]" in str(error)
+    else:
+        raise AssertionError("GCS attached identity unexpectedly available")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, *blocked],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_gcs_repository_receives_progress_sink(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -227,7 +321,7 @@ def test_gcs_repository_receives_progress_sink(
             captured["progress"] = progress
             super().__init__(root)
 
-    monkeypatch.setattr("viper.cloud.GcsProvider", _Provider)
+    monkeypatch.setattr("viper.gcs.GcsProvider", _Provider)
     events: list[Any] = []
 
     cloud = ViperCloud(
