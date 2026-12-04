@@ -26,6 +26,7 @@ from viper._cloud import (
     SnapshotInventory,
     SnapshotSources,
     ViperCloudDestination,
+    ViperCloudProvider,
     manifest_revision,
 )
 from viper._source import RunFetcher
@@ -77,7 +78,7 @@ class MemoryCloud:
             revision=manifest_revision(self.members),
         )
         self.repository = GcsRepository(bucket=self.snapshot.bucket)
-        self.provider = object()
+        self.provider = Mock(spec=ViperCloudProvider)
         self.downloads = 0
 
     def list_files(self, snapshot: object) -> tuple[SnapshotFileRef, ...]:

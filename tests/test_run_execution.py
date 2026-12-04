@@ -50,6 +50,7 @@ from viper._cloud import (
     PublicationSource,
     RevisionManifest,
     SnapshotInventory,
+    ViperCloudProvider,
     canonical_json_bytes,
     manifest_revision,
     resolve_publication_source,
@@ -529,7 +530,7 @@ def test_local_fetcher_dispatches_hugging_face_inputs(
     class _Remote:
         """Expose the cloud listing and verified streamed-download interfaces."""
 
-        provider = object()
+        provider = Mock(spec=ViperCloudProvider)
 
         def list_files(
             self, snapshot: HuggingFaceStageResultSnapshotRef
@@ -3115,7 +3116,7 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
     (local,) = ArtifactStore(root).resolved_files({"selected/run.yaml": raw})
     selected = RunResultRef(**local.model_dump(exclude={"kind"}))
     hf = Mock(spec=ViperCloud)
-    hf.provider = None
+    hf.provider = Mock(spec=ViperCloudProvider)
     hf.fetch.side_effect = lambda location: (
         attempt_raw if location == hf_location else b"missing"
     )

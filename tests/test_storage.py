@@ -4,6 +4,7 @@ import hashlib
 import shutil
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from pydantic import HttpUrl, ValidationError
@@ -105,7 +106,7 @@ def _install_remote_bytes(
     class _Remote:
         """Implement the inventory and verified-path facade used by storage."""
 
-        provider = object()
+        provider = Mock(spec=ViperCloudProvider)
 
         def fetch(self, location: HuggingFaceFileRef) -> bytes:
             """Return the selected payload and record its transport request."""
