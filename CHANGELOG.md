@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.0b3 — beta
+
+- Normalize supported hosted SSH source identities.
+- Infer Git source and local CPU environment during plan authoring.
+
 ## 0.6.0 — release candidate
 
 - Normalize conventional hosted SSH remotes to HTTPS source identities.
