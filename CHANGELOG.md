@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.0b2 — beta
+
+- Infer default retrieval policies from HTTP requests.
+- Pool HTTPX connections and offer opt-in pinned aria2 transfers.
+
 ## 0.6.0 — release candidate
 
 - Isolate optional runtime and cloud integrations from the base installation.
