@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import importlib
 import random
 from collections.abc import Mapping, MutableMapping
-from types import ModuleType
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 import numpy as np
 from pydantic import Field, model_validator
 
-from ._framework import torch_runtime
+from ._framework import jax_module, torch_runtime
 from ._schema import ProtocolModel, RNGSeed
 from .ids import HumanId
 
@@ -86,25 +84,13 @@ class JaxKeyState(ProtocolModel):
         return self
 
 
-def _jax() -> ModuleType:
-    """Load JAX only when an explicit JAX key requires it."""
-    try:
-        return importlib.import_module("jax")
-    except ModuleNotFoundError as exc:
-        if exc.name != "jax":
-            raise
-        raise ValueError(
-            "JAX keys require the optional viper-provenance[jax] dependency"
-        ) from exc
-
-
 def initialize_jax_keys(
     seed: RNGSeed, implementations: Mapping[str, JaxPRNGImplementation]
 ) -> dict[str, JaxKey]:
     """Initialize the named scalar keys declared by a run."""
     if not implementations:
         return {}
-    jax = _jax()
+    jax = jax_module()
     return {
         name: jax.random.key(seed, impl=implementation)
         for name, implementation in sorted(implementations.items())
@@ -113,7 +99,7 @@ def initialize_jax_keys(
 
 def capture_jax_key(key: JaxKey) -> JaxKeyState:
     """Record a scalar typed key's implementation and unsigned words."""
-    jax = _jax()
+    jax = jax_module()
     if key.shape != () or not jax.dtypes.issubdtype(key.dtype, jax.dtypes.prng_key):
         raise ValueError("JAX randomness requires a scalar typed key")
     implementation = str(jax.random.key_impl(key))
@@ -130,7 +116,7 @@ def capture_jax_key(key: JaxKey) -> JaxKeyState:
 
 def restore_jax_key(state: JaxKeyState) -> JaxKey:
     """Reconstruct a typed key at its saved position in the random sequence."""
-    return _jax().random.wrap_key_data(
+    return jax_module().random.wrap_key_data(
         np.asarray(state.words, dtype=np.uint32), impl=state.implementation
     )
 
@@ -140,11 +126,20 @@ class MainProcessRNGState(ProtocolModel):
 
     python: PythonRNGState
     numpy: NumPyRNGState
-    torch_cpu: bytes = Field(min_length=1)
+    torch_cpu: bytes | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
     torch_cuda: tuple[bytes, ...]
     jax_keys: dict[HumanId, JaxKeyState] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
+
+    @model_validator(mode="after")
+    def validate_torch_state(self) -> MainProcessRNGState:
+        """Reject CUDA RNG state without a CPU Torch generator."""
+        if self.torch_cpu is None and self.torch_cuda:
+            raise ValueError("Torch CUDA state requires Torch CPU state")
+        return self
 
 
 def capture_pcg64_generator(
@@ -207,13 +202,15 @@ def capture_main_process_rng(
     numpy_generators: Mapping[str, np.random.Generator],
     *,
     capture_legacy_global: bool,
+    capture_torch: bool = True,
     jax_keys: Mapping[str, JaxKey] | None = None,
 ) -> MainProcessRNGState:
     """Capture the main process generator states."""
-    framework = torch_runtime()
     python_version, python_internal, python_gaussian = random.getstate()
 
-    torch_cpu, torch_cuda = framework.capture_rng()
+    torch_cpu, torch_cuda = (
+        torch_runtime().capture_rng() if capture_torch else (None, ())
+    )
     return MainProcessRNGState(
         python=PythonRNGState(
             version=python_version,
@@ -242,7 +239,7 @@ def restore_main_process_rng(
     jax_keys: MutableMapping[str, JaxKey] | None = None,
 ) -> None:
     """Restore generators and replace explicit JAX keys in the supplied mapping."""
-    framework = torch_runtime()
+    framework = torch_runtime() if state.torch_cpu is not None else None
 
     if set(state.jax_keys) != set(jax_keys or {}):
         raise ValueError("saved JAX key names do not match the supplied keys")
@@ -278,6 +275,7 @@ def restore_main_process_rng(
     if state.numpy.legacy_global is not None:
         restore_legacy_numpy_state(state.numpy.legacy_global)
 
-    framework.restore_rng(state.torch_cpu, state.torch_cuda)
+    if framework is not None and state.torch_cpu is not None:
+        framework.restore_rng(state.torch_cpu, state.torch_cuda)
     if jax_keys is not None:
         jax_keys.update(restored_keys)

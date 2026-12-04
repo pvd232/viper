@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import importlib
 from functools import cache
+from types import ModuleType
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from ._torch_runtime import TorchRuntime
     from .runtime import RuntimeSpec
+
+
+@cache
+def jax_module() -> ModuleType:
+    """Load JAX only when its runtime or named keys are requested."""
+    try:
+        return importlib.import_module("jax")
+    except ModuleNotFoundError as error:
+        if error.name != "jax":
+            raise
+        raise ValueError("JAX execution requires viper-provenance[jax]") from error
 
 
 @cache
@@ -30,8 +43,12 @@ def runtime_backend(
     backend: Literal["cpu", "cuda"] | None = None,
 ) -> TorchRuntime | None:
     """Select an optional framework integration."""
-    if reproducibility is not None and reproducibility.framework == "numpy":
-        if backend == "cuda":
-            raise ValueError("NumPy runtime supports CPU execution only")
-        return None
+    if reproducibility is not None:
+        if reproducibility.framework == "numpy":
+            if backend == "cuda":
+                raise ValueError("NumPy runtime supports CPU execution only")
+            return None
+        if reproducibility.framework == "jax":
+            jax_module()
+            return None
     return torch_runtime()

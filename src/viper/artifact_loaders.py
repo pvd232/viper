@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Literal, cast
 
@@ -15,7 +16,7 @@ from ._schema import ArtifactName
 from .references import CallableRef, mismatch
 from .resume import ResumeState, resume_state_load_context
 from .runs import RunPlan
-from .runtime import ReproducibilitySpec
+from .runtime import JaxReproducibilitySpec, ReproducibilitySpec
 from .worker import ExecutionPolicy, WorkerRequest, execute_worker, worker_python_path
 
 
@@ -106,7 +107,9 @@ def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
         ) from exc
 
 
-def _validate_resume_state(value: object, settings: ReproducibilitySpec) -> None:
+def _validate_resume_state(
+    value: object, settings: ReproducibilitySpec | JaxReproducibilitySpec
+) -> None:
     """Validate one loaded resume state against its run-wide controls."""
     try:
         resume_state = ResumeState.model_validate(value)
@@ -115,10 +118,21 @@ def _validate_resume_state(value: object, settings: ReproducibilitySpec) -> None
             "artifact.semantic.resume_state: loaded value is invalid"
         ) from exc
 
-    expected_configuration = settings.parallelism.dataloader
-    if resume_state.dataloader.configuration != expected_configuration:
+    if isinstance(settings, ReproducibilitySpec):
+        if (
+            resume_state.dataloader is None
+            or resume_state.dataloader.configuration != settings.parallelism.dataloader
+        ):
+            raise ArtifactLoaderError(
+                "artifact.semantic.resume_state: DataLoader configuration differs"
+            )
+    elif (
+        resume_state.data_state is None
+        or resume_state.main_process_rng.torch_cpu is not None
+    ):
         raise ArtifactLoaderError(
-            "artifact.semantic.resume_state: DataLoader configuration differs"
+            "artifact.semantic.resume_state: JAX requires application data state "
+            "and no Torch RNG"
         )
 
     expected_numpy = settings.numpy_randomness
@@ -143,13 +157,18 @@ def validate_artifact_context(
 ) -> ArtifactValidationResult:
     """Invoke one loader and apply the reserved validator when applicable."""
     if context.artifact_name == keys.Train.RESUME_STATE:
-        if not isinstance(context.run.reproducibility, ReproducibilitySpec):
+        settings = context.run.reproducibility
+        if not isinstance(settings, (ReproducibilitySpec, JaxReproducibilitySpec)):
             raise ArtifactLoaderError(
                 "NumPy training requires a separate exact-resume contract"
             )
-        with resume_state_load_context():
+        with (
+            resume_state_load_context()
+            if isinstance(settings, ReproducibilitySpec)
+            else nullcontext()
+        ):
             value = _load_artifact_value(context)
-        _validate_resume_state(value, context.run.reproducibility)
+        _validate_resume_state(value, settings)
         return ArtifactValidationResult(guarantee="artifact.semantic.resume_state")
     _load_artifact_value(context)
     return ArtifactValidationResult(guarantee="artifact.loadability")

@@ -772,6 +772,7 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[TrainKeys.RESUME_STATE]
         saved = resume_state()
+        assert saved.dataloader is not None
         saved.dataloader.state_dict["pool_seen"] = np.array([1, 0], dtype=np.int32)
         buffer = BytesIO()
         torch.save(saved.model_dump(mode="python"), buffer)

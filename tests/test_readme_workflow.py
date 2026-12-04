@@ -284,6 +284,7 @@ def test_extended_examples_execute_complete_workflows(
         if example == "jax_training.py":
             assert "status: succeeded" in completed.stdout
             assert "next key match after checkpoint resume" in completed.stdout
+            assert "fresh-process replay matches" in completed.stdout
         elif example == "reuse.py":
             assert "first: succeeded; reused stages: 0" in completed.stdout
             assert "default: succeeded; reused stages: 1" in completed.stdout

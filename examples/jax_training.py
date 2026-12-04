@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
@@ -31,15 +32,15 @@ from viper.outputs import TrainOutputs, output
 from viper.randomness import capture_main_process_rng, restore_main_process_rng
 from viper.references import GitFileRef
 from viper.repository import read_source, resolve_root
-from viper.resume import (
-    DataLoaderConfiguration,
-    DataLoaderResumeState,
-    ResumeState,
-    load_resume_state,
-    save_resume_state,
-)
+from viper.resume import ResumeState
 from viper.roles import DataRole
-from viper.runtime import LocalEnvSpec, observe_python_env, resolve_execution_policy
+from viper.runtime import (
+    CPUComputeSpec,
+    CUDAComputeSpec,
+    JaxReproducibilitySpec,
+    LocalEnvSpec,
+    observe_python_env,
+)
 from viper.stages import StageContext, train
 from viper.storage import workflow
 
@@ -92,13 +93,9 @@ def load_model(value: Path | FileObject) -> Model:
 
 def load_checkpoint(value: Path | FileObject) -> ResumeState:
     """Validate optimizer, sampler, and shared JAX key state."""
-    if isinstance(value, FileObject):
-        with value.open() as stream:
-            state = load_resume_state(stream)
-    else:
-        state = load_resume_state(value)
+    state = ResumeState.model_validate_json(value.read_bytes())
     saved = Checkpoint.model_validate(state.optimizer_state)
-    if state.dataloader.state_dict.get("step") != saved.step:
+    if state.data_state is None or state.data_state.get("step") != saved.step:
         raise ValueError("saved sampler position differs from the optimizer step")
     if set(state.main_process_rng.jax_keys) != {"training"}:
         raise ValueError("checkpoint must contain the training JAX key")
@@ -142,21 +139,17 @@ def save_state(
     model_path.parent.mkdir(parents=True, exist_ok=True)
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
     model_path.write_text(model.model_dump_json() + "\n", encoding="utf-8")
-    save_resume_state(
-        checkpoint_path,
-        ResumeState(
-            optimizer_state=checkpoint.model_dump(),
-            main_process_rng=capture_main_process_rng(
-                numpy_generators or {},
-                capture_legacy_global=True,
-                jax_keys={"training": state.key},
-            ),
-            dataloader=DataLoaderResumeState(
-                configuration=DataLoaderConfiguration(workers=0),
-                state_dict={"step": int(state.step)},
-            ),
+    saved = ResumeState(
+        optimizer_state=checkpoint.model_dump(),
+        main_process_rng=capture_main_process_rng(
+            numpy_generators or {},
+            capture_legacy_global=True,
+            capture_torch=False,
+            jax_keys={"training": state.key},
         ),
+        data_state={"step": int(state.step)},
     )
+    checkpoint_path.write_text(saved.model_dump_json() + "\n", encoding="utf-8")
 
 
 def squared_error(weight: jax.Array, x: jax.Array, y: jax.Array) -> jax.Array:
@@ -246,7 +239,7 @@ def training_stage(
                 path="model.json", loader=load_model, data_role=DataRole.TRAIN
             ),
             resume_state=output(
-                path="state.pt", loader=load_checkpoint, data_role=DataRole.TRAIN
+                path="state.json", loader=load_checkpoint, data_role=DataRole.TRAIN
             ),
         ),
         metrics=(mse,),
@@ -256,6 +249,7 @@ def training_stage(
 
 
 whole = training_stage("whole", 8)
+replay = training_stage("replay", 8)
 first = training_stage("first", 3)
 resumed = training_stage("resumed", 5, first)
 study = experiment(
@@ -263,7 +257,7 @@ study = experiment(
     variants=(
         variant(
             "checkpoint",
-            stages=(whole, first, resumed),
+            stages=(whole, replay, first, resumed),
             estimator=resumed.outputs["model"],
         ),
     ),
@@ -280,11 +274,11 @@ def main() -> None:
             repository=source.repository, commit=source.commit, path="pyproject.toml"
         ),
         python_env=observe_python_env(),
+        compute=CUDAComputeSpec(model=os.environ["VIPER_JAX_CUDA_MODEL"], count=1)
+        if "VIPER_JAX_CUDA_MODEL" in os.environ
+        else CPUComputeSpec(),
     )
-    _, reproducibility = resolve_execution_policy()
-    reproducibility = reproducibility.model_copy(
-        update={"jax_keys": {"training": "threefry2x32"}}
-    )
+    reproducibility = JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})
     result = execution.run(
         plan(
             experiment=study,
@@ -302,17 +296,19 @@ def main() -> None:
                     root=root,
                 )
             )
-            actual = loader(
-                artifact_access.artifact_path(
-                    result.reference,
-                    StageArtifactRef(stage_id="resumed", artifact_name=name),
-                    root=root,
+            for stage_id in ("replay", "resumed"):
+                actual = loader(
+                    artifact_access.artifact_path(
+                        result.reference,
+                        StageArtifactRef(stage_id=stage_id, artifact_name=name),
+                        root=root,
+                    )
                 )
-            )
-            if expected != actual:
-                raise AssertionError(f"JAX continuation differs for {name}")
+                if expected != actual:
+                    raise AssertionError(f"JAX {stage_id} differs for {name}")
     print(f"status: {result.status}")
     print("JAX parameters, momentum, step and next key match after checkpoint resume.")
+    print("JAX fresh-process replay matches.")
 
 
 if __name__ == "__main__":

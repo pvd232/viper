@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import viper.runtime as runtime
+from tests.jax_acceptance import acceptance
 from viper import _framework, _subprocess
 from viper._verification.runtime import verify_process_startup
 from viper.evidence import VerificationError
@@ -434,3 +435,8 @@ assert "jax" not in sys.modules
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
+
+
+def test_independent_jax_compiled_replay_and_resume(tmp_path: Path) -> None:
+    """Exercise the JAX-only runtime contract even with Torch installed in CI."""
+    acceptance(tmp_path, "cpu", require_no_torch=False)

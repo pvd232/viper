@@ -95,12 +95,14 @@ class ResumeTests(unittest.TestCase):
             with self.subTest(dtype=dtype), tempfile.TemporaryDirectory() as directory:
                 saved = resume_state()
                 counters = np.array([0, 1, 1], dtype=dtype)
+                assert saved.dataloader is not None
                 saved.dataloader.state_dict["pool_seen"] = counters
                 saved.optimizer_state["scalar"] = counters[0]
                 path = Path(directory) / "resume.pt"
                 globals_before = torch.serialization.get_safe_globals()
                 save_resume_state(path, saved)
                 loaded = load_resume_state(path)
+                assert loaded.dataloader is not None
                 np.testing.assert_array_equal(
                     loaded.dataloader.state_dict["pool_seen"], counters
                 )
@@ -115,6 +117,7 @@ class ResumeTests(unittest.TestCase):
         """Keep arbitrary object state outside restricted resume deserialization."""
         with tempfile.TemporaryDirectory() as directory:
             saved = resume_state()
+            assert saved.dataloader is not None
             saved.dataloader.state_dict["objects"] = np.array([1], dtype=object)
             path = Path(directory) / "resume.pt"
             save_resume_state(path, saved)
@@ -302,6 +305,7 @@ def test_resume_state_from_scoped_checkpoint(tmp_path: Path) -> None:
     ):
         load_resume_state(stream)
 
+    assert saved.dataloader is not None
     saved.dataloader.state_dict["objects"] = np.array([1], dtype=object)
     save_resume_state(path, saved)
     unsafe = local_object(path, input_identity("state", DataRole.TRAIN, path).files)
@@ -397,11 +401,10 @@ def test_jax_checkpoint_rejects_sampler_position_mismatch(tmp_path: Path) -> Non
     model, path = tmp_path / "model.json", tmp_path / "state.pt"
     save_state(state, model, path)
     saved = load_checkpoint(path)
-    save_resume_state(
-        path,
+    path.write_text(
         saved.model_copy(
             update={"optimizer_state": saved.optimizer_state | {"step": 123}}
-        ),
+        ).model_dump_json()
     )
     with pytest.raises(ValueError, match="sampler position"):
         load_checkpoint(path)

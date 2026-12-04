@@ -59,7 +59,21 @@ class ResumeState(ProtocolModel):
     schema_version: Literal[1] = 1
     optimizer_state: dict[str, object] = Field(min_length=1)
     main_process_rng: MainProcessRNGState
-    dataloader: DataLoaderResumeState
+    dataloader: DataLoaderResumeState | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    data_state: dict[str, object] | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def validate_resume_state(self) -> ResumeState:
+        """Require Torch's loader or application-owned data position, not both."""
+        if (self.dataloader is None) == (self.data_state is None):
+            raise ValueError("resume requires exactly one data state")
+        if (self.dataloader is None) != (self.main_process_rng.torch_cpu is None):
+            raise ValueError("resume data state differs from the RNG framework")
+        return self
 
 
 def dataloader_configuration(
@@ -110,7 +124,10 @@ def restore_resume_state(
 ) -> None:
     """Restore a checkpoint after model parameters have been restored."""
     current_configuration = dataloader_configuration(dataloader)
-    if resume_state.dataloader.configuration != current_configuration:
+    if (
+        resume_state.dataloader is None
+        or resume_state.dataloader.configuration != current_configuration
+    ):
         raise ValueError(
             "saved DataLoader configuration does not match the current DataLoader"
         )
@@ -127,6 +144,10 @@ def save_resume_state(
     resume_state: ResumeState,
 ) -> None:
     """Serialize a resume-state artifact with the framework checkpoint format."""
+    if resume_state.dataloader is None:
+        raise ValueError(
+            "serialize application-owned checkpoints with the application loader"
+        )
     torch_runtime().save_checkpoint(path, resume_state.model_dump(mode="python"))
 
 

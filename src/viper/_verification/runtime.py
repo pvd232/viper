@@ -7,10 +7,13 @@ from ..evidence import VerificationError
 from ..ids import StageId
 from ..runtime import (
     ComputeSpec,
+    JaxReproducibilitySpec,
+    JaxRuntimeControlsReceipt,
     NumPyReproducibilitySpec,
     NumPyRuntimeControlsReceipt,
     ObservedRuntimeControls,
     ProcessStartupReceipt,
+    ReproducibilitySpec,
     RuntimeControlsReceipt,
     RuntimeSpec,
     process_environment,
@@ -24,6 +27,25 @@ def verify_runtime_controls(
     if isinstance(reproducibility, NumPyReproducibilitySpec):
         if backend != "cpu" or not isinstance(observed, NumPyRuntimeControlsReceipt):
             raise ValueError("startup.framework: expected CPU NumPy runtime evidence")
+        return
+    if isinstance(reproducibility, JaxReproducibilitySpec):
+        if not isinstance(observed, JaxRuntimeControlsReceipt):
+            raise ValueError("startup.framework: expected JAX runtime evidence")
+        expected_jax = {
+            "framework": "jax",
+            "backend": backend,
+            "matmul_precision": reproducibility.matmul_precision,
+            "enable_x64": reproducibility.enable_x64,
+            "threefry_partitionable": reproducibility.threefry_partitionable,
+            "default_prng_impl": "threefry2x32",
+            "random_seed_offset": 0,
+            "disable_jit": False,
+            "enable_compilation_cache": False,
+        }
+        if observed.model_dump() != expected_jax:
+            raise ValueError(
+                "startup.controls: JAX configuration differs from the plan"
+            )
         return
     if not isinstance(observed, RuntimeControlsReceipt):
         raise ValueError("startup.framework: expected PyTorch runtime evidence")
@@ -85,11 +107,14 @@ def verify_process_startup(
     expected_counts = Counter(
         {
             "python": 1,
-            "torch_cpu": int(not isinstance(reproducibility, NumPyReproducibilitySpec)),
+            "torch_cpu": int(isinstance(reproducibility, ReproducibilitySpec)),
             "numpy_generator": len(configured_names),
             "numpy_legacy": int(reproducibility.numpy_randomness.capture_legacy_global),
             "jax_key": len(reproducibility.jax_keys),
-            "torch_cuda": int(compute.kind == "cuda"),
+            "torch_cuda": int(
+                compute.kind == "cuda"
+                and isinstance(reproducibility, ReproducibilitySpec)
+            ),
         }
     )
     if Counter(generator.family for generator in generators) != expected_counts:
