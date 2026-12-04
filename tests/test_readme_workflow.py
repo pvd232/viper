@@ -952,6 +952,53 @@ def policy_workspace(tmp_path: Path) -> Path:
     return root
 
 
+def test_standalone_download_infers_local_environment(
+    policy_workspace: Path,
+    local_http_server: tuple[str, int, list[tuple[str, str | None]]],
+) -> None:
+    """Execute the minimal public download driver with no source or env arguments."""
+    root = policy_workspace
+    host, port, _ = local_http_server
+    body = b"verified response"
+    (root / "uv.lock").write_text("version = 1\n")
+    (root / "loader.py").write_text("def load(path):\n    return path.read_bytes()\n")
+    (root / "retrieve.py").write_text(
+        "from loader import load\n"
+        "from viper import execution\n"
+        "from viper.authoring import download, plan\n"
+        "from viper.http import HttpRequestSpec\n"
+        "from viper.outputs import StageOutputs, output\n"
+        "from viper.roles import DataRole\n"
+        "selected = download(\n"
+        "    inputs={'dataset': HttpRequestSpec.model_validate({\n"
+        f"        'url': 'http://{host}:{port}/body',\n"
+        "        'version': 'test',\n"
+        f"        'expected_body_sha256': '{hashlib.sha256(body).hexdigest()}',\n"
+        f"        'expected_body_bytes': {len(body)},\n"
+        "    })},\n"
+        "    outputs=StageOutputs(dataset=output(\n"
+        "        path='data.bin', loader=load, data_role=DataRole.TRAIN)),\n"
+        ")\n"
+        "result = execution.run(plan(stage=selected))\n"
+        "assert result.status == 'succeeded'\n"
+        "print(result.path)\n"
+    )
+    _run(root, "git", "add", "uv.lock", "loader.py", "retrieve.py")
+    _run(root, "git", "commit", "--quiet", "-m", "standalone download")
+    completed = _run(root, sys.executable, "retrieve.py")
+    path = Path(completed.stdout.strip().splitlines()[-1])
+    frozen = RunPlan.model_validate(
+        parse_yaml_bytes(path.with_name("spec.yaml").read_bytes())
+    )
+    assert frozen.source == read_source(root)
+    assert frozen.env.kind == "local"
+    assert frozen.env.compute.kind == "cpu"
+    assert frozen.env.lockfile.path == "uv.lock"
+    assert frozen.env.lockfile.commit == frozen.source.commit
+    with workflow(root):
+        assert _artifact(root, path, "download", "dataset").read_bytes() == body
+
+
 def test_read_source_identifies_commit_and_selected_remote(
     policy_workspace: Path,
 ) -> None:

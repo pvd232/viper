@@ -53,6 +53,13 @@ Omit `source=` in `plan()` or `expand()` to capture the current workspace's
 Git repository and HEAD during authoring. An explicit `GitSource` overrides
 this default; execution still verifies the pinned source history. Expansion
 uses one source identity for the entire batch.
+Omit `env=` for a local CPU run using the selected commit's root `uv.lock` and
+the observed Python environment. The lockfile must be a committed regular file;
+VIPER does not guess another dependency file. Supply `env=` explicitly for
+other lockfile paths, GPU or remote environments. All inferred values are saved
+in the existing plan schema. With a committed `uv.lock` and the dependencies
+required by the selected execution policy, run a standalone download with
+`execution.run(plan(stage=download_stage))`.
 
 `read_source()` finds the workspace from the current directory and returns its
 checked-out commit and the HTTP(S) URL of `origin`. Select another remote with

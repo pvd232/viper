@@ -72,13 +72,17 @@ from viper.references import (
     RunPlanRef,
     RunResultRef,
 )
+from viper.repository import read_local_git_source, read_source
 from viper.resume import DataLoaderConfiguration
 from viper.roles import DataRole
 from viper.runs import RunPlan
 from viper.runtime import (
+    CPUComputeSpec,
     EnvSpec,
+    LocalEnvSpec,
     ParallelismSpec,
     ReproducibilitySpec,
+    observe_python_env,
     resolve_execution_policy,
 )
 from viper.serialization import parse_yaml_bytes, serialize_document
@@ -750,6 +754,84 @@ def test_expand_infers_one_source_for_all_selected_pairs() -> None:
         assert all(draft.source == baseline.source for draft in explicit)
         assert expand(study, env=baseline.env, variants=()) == ()
         read.assert_not_called()
+
+
+def test_plan_pins_inferred_local_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bind the default environment to the selected commit and current interpreter."""
+    _, original = _compiled_plan(tmp_path)
+    monkeypatch.chdir(tmp_path / "project")
+    training = original.experiment.variants["baseline"].stages["train"]
+    lockfile = tmp_path / "uv.lock"
+    initial = b"version = 1\nrevision = 1\n"
+    lockfile.write_bytes(initial)
+    with pytest.raises(ValueError, match="regular workspace-root uv.lock"):
+        plan(stage=training)
+    _git(tmp_path, "add", "uv.lock")
+    _git(tmp_path, "commit", "--quiet", "-m", "dependencies")
+    source = read_source()
+    draft = plan(stage=training)
+    assert draft.source == source
+    assert isinstance(draft.env, LocalEnvSpec)
+    assert draft.env.compute == CPUComputeSpec()
+    assert draft.env.python_env == observe_python_env()
+    assert draft.env.lockfile.repository == source.repository
+    assert draft.env.lockfile.commit == source.commit
+    assert draft.env.lockfile.path == "uv.lock"
+
+    lockfile.write_bytes(b"version = 1\nrevision = 2\n")
+    _git(tmp_path, "add", "uv.lock")
+    _git(tmp_path, "commit", "--quiet", "-m", "new dependencies")
+    frozen = freeze_run_plan(tmp_path, draft)
+    assert frozen.run.source == source
+    assert frozen.run.env == draft.env
+    assert read_local_git_source(tmp_path, draft.env.lockfile) == initial
+    assert plan(stage=training, source=source).env == draft.env
+    with pytest.raises(ValueError, match="regular workspace-root uv.lock"):
+        plan(stage=training, source=original.source)
+    assert (
+        plan(stage=training, source=original.source, env=original.env).env
+        == original.env
+    )
+
+    lockfile.unlink()
+    lockfile.symlink_to("environment.yml")
+    _git(tmp_path, "add", "uv.lock")
+    _git(tmp_path, "commit", "--quiet", "-m", "invalid dependency link")
+    with pytest.raises(ValueError, match="regular workspace-root uv.lock"):
+        plan(stage=training)
+
+
+def test_expand_observes_default_environment_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Capture one local environment for all variants and replicates."""
+    _, original = _compiled_plan(tmp_path)
+    (tmp_path / "uv.lock").write_text("version = 1\n")
+    _git(tmp_path, "add", "uv.lock")
+    _git(tmp_path, "commit", "--quiet", "-m", "dependencies")
+    monkeypatch.chdir(tmp_path)
+    study = original.experiment.model_copy(
+        update={
+            "replicates": {
+                **original.experiment.replicates,
+                "another": replicate("another", seed=43),
+            }
+        }
+    )
+    with patch(
+        "viper.authoring.observe_python_env", wraps=observe_python_env
+    ) as observe:
+        first, second = expand(study)
+        observe.assert_called_once_with()
+        assert first.env == second.env
+        assert first.source == second.source == read_source()
+        observe.reset_mock()
+        explicit = expand(study, env=original.env, source=original.source)
+        assert all(draft.env == original.env for draft in explicit)
+        assert expand(study, variants=()) == ()
+        observe.assert_not_called()
 
 
 def test_variant_config_identity_is_stable_across_run_plans(tmp_path: Path) -> None:

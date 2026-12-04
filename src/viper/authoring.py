@@ -30,7 +30,7 @@ from ._artifact_selection import artifact_producer, saved_artifact_selection
 from ._graph import enroll_run
 from ._offload import current_session
 from ._schema import RelPath, RNGSeed
-from ._source import RunFetcher
+from ._source import RunFetcher, run_git
 from ._source_closure import workspace_dependency_refs
 from ._storage_registry import StorageRegistry
 from ._verification.paths import (
@@ -116,6 +116,7 @@ from .outputs import (
 from .references import (
     CallableRef,
     FileIdentity,
+    GitFileRef,
     GitSource,
     LocalFileRef,
     ResolvedArtifactPointerRef,
@@ -139,8 +140,10 @@ from .runs import (
 from .runtime import (
     EnvSpec,
     ExecutionPolicyRef,
+    LocalEnvSpec,
     ParallelismSpec,
     RuntimeSpec,
+    observe_python_env,
     resolve_execution_policy,
 )
 from .serialization import (
@@ -640,6 +643,33 @@ def experiment(
 RunIdMap = dict[VariantId, dict[ReplicateId, RunId]]
 
 
+def _resolve_plan_environment(
+    source: GitSource | None, env: EnvSpec | None
+) -> tuple[GitSource, EnvSpec]:
+    """Capture authoring defaults without changing explicit declarations."""
+    if env is not None:
+        return (read_source() if source is None else source), env
+    root = resolve_root()
+    if source is None:
+        source = read_source(root)
+    else:
+        require_source_history(root, source)
+    entries = run_git(root, "ls-tree", source.commit, "--", "uv.lock").splitlines()
+    if len(entries) != 1 or not entries[0].startswith(
+        (b"100644 blob ", b"100755 blob ")
+    ):
+        raise ValueError(
+            "cannot infer local environment: the selected Git commit must contain "
+            "a regular workspace-root uv.lock; commit it or supply env explicitly"
+        )
+    return source, LocalEnvSpec(
+        lockfile=GitFileRef(
+            repository=source.repository, commit=source.commit, path="uv.lock"
+        ),
+        python_env=observe_python_env(),
+    )
+
+
 def plan(
     *,
     experiment: ExperimentDraft | None = None,
@@ -650,7 +680,7 @@ def plan(
     replicate: ReplicateId | None = None,
     benchmark: BenchmarkDraft | None = None,
     source: GitSource | None = None,
-    env: EnvSpec,
+    env: EnvSpec | None = None,
     reproducibility: Literal["reproducible", "relaxed"] | RuntimeSpec = (
         "reproducible"
     ),
@@ -664,8 +694,9 @@ def plan(
     selection when the experiment contains exactly one of that kind.
     Explicit names must exist in the experiment. Alternatively, stage creates
     a single-stage experiment with the selected output and seed (default 0).
-    Omit source to capture the current workspace's Git identity. Resolve source
-    and settings during authoring; execution consumes the saved values.
+    Omit source for the current Git identity and env for local CPU execution
+    with the pinned root uv.lock and observed Python environment.
+    Resolve these values during authoring, not execution.
     """
     run_id = _new_run_id()
     if stage is not None:
@@ -710,6 +741,7 @@ def plan(
         raise ValueError("variant is absent from the experiment")
     if replicate not in experiment.replicates:
         raise ValueError("replicate is absent from the experiment")
+    source, env = _resolve_plan_environment(source, env)
     return deepcopy(
         RunPlanDraft(
             experiment=experiment,
@@ -717,7 +749,7 @@ def plan(
             replicate=replicate,
             run_id=run_id,
             benchmark=benchmark,
-            source=read_source() if source is None else source,
+            source=source,
             env=env,
             reproducibility=settings,
             execution_policy=execution_policy,
@@ -1651,7 +1683,7 @@ def expand(
     run_ids: RunIdMap | None = None,
     benchmark: BenchmarkDraft | None = None,
     source: GitSource | None = None,
-    env: EnvSpec,
+    env: EnvSpec | None = None,
     reproducibility: Literal["reproducible", "relaxed"] | RuntimeSpec = (
         "reproducible"
     ),
@@ -1666,7 +1698,7 @@ def expand(
     Omitted filters select all declared names. The returned tuple is
     ordered by variant, then replicate, regardless of filter order. Each plan
     is copied as in plan(); file writes occur during freezing.
-    Resolve source, policy, and resource defaults once for the entire selected set.
+    Resolve source, environment, and policy defaults once for the selected set.
     """
     if variants is not None and len(variants) != len(set(variants)):
         raise ValueError("variant filter contains duplicates")
@@ -1718,7 +1750,7 @@ def expand(
     )
     if not assigned:
         return ()
-    source = read_source() if source is None else source
+    source, env = _resolve_plan_environment(source, env)
     return tuple(
         deepcopy(
             RunPlanDraft(
