@@ -581,6 +581,7 @@ def test_inactivity_timeout_is_independent_of_transfer_deadline(
     tmp_path: Path, transport_id: str
 ) -> None:
     """Abort a stalled body well before the generous transfer deadline."""
+    release = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -589,7 +590,7 @@ def test_inactivity_timeout_is_independent_of_transfer_deadline(
             self.end_headers()
             self.wfile.write(b"x")
             self.wfile.flush()
-            time.sleep(1.5)
+            release.wait(timeout=35)
 
         def log_message(self, format: str, *args: object) -> None:
             pass
@@ -608,15 +609,20 @@ def test_inactivity_timeout_is_independent_of_transfer_deadline(
             if transport_id == "aria2"
             else BuiltinHttpImplementationSpec()
         )
-        with pytest.raises(HttpRetrievalError, match="timeout|aria2 transfer failed"):
-            invoke_http(
-                tmp_path,
-                resolve_http(tmp_path, spec),
-                request,
-                policy,
-                tmp_path,
-                tmp_path / "body",
-            )
+        try:
+            with pytest.raises(
+                HttpRetrievalError, match="timeout|aria2 transfer failed"
+            ):
+                invoke_http(
+                    tmp_path,
+                    resolve_http(tmp_path, spec),
+                    request,
+                    policy,
+                    tmp_path,
+                    tmp_path / "body",
+                )
+        finally:
+            release.set()
         assert time.monotonic() - started < 15
         assert not (tmp_path / "body").exists()
 
