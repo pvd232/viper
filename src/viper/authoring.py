@@ -78,6 +78,7 @@ from .http import (
     HttpRetrievalPolicy,
     WorkspaceHttpImplementationSpec,
     http_origin,
+    observe_aria2,
 )
 from .ids import (
     EvalId,
@@ -1064,7 +1065,7 @@ def download(
     inputs: dict[InputName, HttpRequestSpec],
     outputs: StageOutputs[OutputDraft],
     policy: HttpRetrievalPolicy | None = None,
-    http: HttpDraft | None = None,
+    http: HttpDraft | Literal["httpx", "aria2"] | None = None,
     env: EnvSpec | None = None,
 ) -> StageDraft:
     """Declare HTTP requests and their same-named file outputs.
@@ -1072,6 +1073,7 @@ def download(
     Omit policy for a single-origin stage with bounded same-origin redirects
     and a body limit equal to the largest expected response. Supply a policy
     for other origins or limits. Omit http to use the built-in client.
+    Use http="aria2" for a trusted large file with a pinned aria2c executable.
     Requests run during stage execution, rather than declaration.
     """
     if policy is None:
@@ -1094,7 +1096,13 @@ def download(
             ),
             timeout_seconds=300,
         )
-    selected_http = BuiltinHttpImplementationSpec() if http is None else http
+    selected_http = (
+        observe_aria2()
+        if http == "aria2"
+        else BuiltinHttpImplementationSpec()
+        if http is None or http == "httpx"
+        else http
+    )
     return StageDraft(
         stage_id=stage_id,
         spec=DownloadSpecDraft(

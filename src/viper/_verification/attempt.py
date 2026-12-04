@@ -18,7 +18,6 @@ from ..evidence import (
 from ..experiments import ExperimentSpec
 from ..http import (
     HttpRetrievalError,
-    WorkspaceHttpImplementationSpec,
     validate_request_policy,
 )
 from ..ids import InputName, OutputName, StageId
@@ -288,10 +287,8 @@ def verify_download_retrieval(
         )
 
     http = retrieval.http
-    if isinstance(http.spec, WorkspaceHttpImplementationSpec):
-        bundle_reader = getattr(fetcher, "read_external_executable", None)
-        if bundle_reader is None:
-            return
+    bundle_reader = getattr(fetcher, "read_external_executable", None)
+    if bundle_reader is not None:
         for executable in http.external_executables:
             executable_raw = bundle_reader(executable)
             if mismatch(executable_raw, executable.spec.bytes, executable.spec.sha256):
