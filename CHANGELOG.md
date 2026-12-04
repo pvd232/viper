@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-## 0.6.0 — release candidate
+## 0.6.1 — release candidate
+
+- Independent JAX CPU and single-device CUDA execution, verified startup controls, and application-owned checkpoint continuation.
+- Scientific HTTP retrieval defaults allow public HTTPS cross-origin redirects, six-hour transfer deadlines, and 60-second inactivity timeouts.
+- See the [release notes](docs/releases/0.6.1.md).
+
+## 0.6.0 — 2026-12-04
 
 - Normalize conventional hosted SSH remotes to HTTPS source identities.
 - Infer Git source and local CPU environment during plan authoring.

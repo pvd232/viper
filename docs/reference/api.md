@@ -127,10 +127,15 @@ contain their parallelism. Both types are defined in
 
 The returned draft stores the selected mode in `execution_policy` and concrete
 settings in `reproducibility`. Expansion resolves defaults once for the batch.
-For optional JAX randomness, install `viper-provenance[jax]` and declare
-named PRNG implementations in `ReproducibilitySpec.jax_keys`. Stage workers
-supply the initialized keys through `StageContext.jax_keys` and record each
-key name, implementation, seed, and initial-state digest.
+For independent JAX execution, install `viper-provenance[jax]` and pass
+`JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})` as
+`reproducibility`. This selects JAX without importing PyTorch. The default
+settings use highest matmul precision and deterministic GPU compiler options.
+For CUDA, install the matching JAX CUDA dependencies and select one device in
+the environment. Named keys remain available in `ReproducibilitySpec.jax_keys`
+for mixed-framework workloads. Stage workers supply the initialized keys
+through `StageContext.jax_keys` and record each key name, implementation, seed,
+and initial-state digest.
 Saved `RunPlan` records require both fields. The verifier checks that the
 selected policy agrees with the saved settings and the worker observations.
 

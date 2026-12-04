@@ -50,6 +50,10 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
+[0.6.1](releases/0.6.1.md) adds independent JAX execution and scientific HTTP retrieval defaults.
+
+[0.6.0](releases/0.6.0.md) isolates optional dependencies and simplifies local authoring.
+
 [0.5.0](releases/0.5.0.md) adds cross-workspace discovery, independent stage execution, and simpler storage calls.
 
 [0.5.0b5 beta](releases/0.5.0b5.md) runs the complete numerical starter and unifies benchmark and variant specification paths.

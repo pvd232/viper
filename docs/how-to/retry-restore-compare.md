@@ -260,38 +260,35 @@ The loader-configuration checks are defined in
 
 ### JAX training
 
-Install optional CPU JAX support and run the [complete example](../../examples/jax_training.py)
-from a committed checkout:
+Install the JAX extra and run the [complete example](../../examples/jax_training.py)
+from a committed checkout. PyTorch is not required.
 
 ```bash
-python -m pip install '.[torch,jax]'
+python -m pip install '.[jax]'
 python -m examples.jax_training
 ```
 
-Use the same training-stage and artifact interfaces as PyTorch. Select named
-keys in `ReproducibilitySpec.jax_keys`, for example
-`{"training": "threefry2x32"}`. The worker initializes the keys from the
-replicate seed and binds their implementation and initial-state digest to the
-startup receipt.
+Select `JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})`
+as the plan's `reproducibility`. Workers initialize named keys from the
+replicate seed and record their identities, along with JAX configuration,
+compiler startup flags and runtime versions. Highest matmul precision is
+the default. For CUDA, install compatible JAX CUDA dependencies, specify
+a single CUDA device in the environment, and run with the matching hardware.
 
-Read the initialized keys from `context.jax_keys`. JAX uses explicit keys;
-retain the next unused key after splitting. Pass the advanced key mapping to
-`capture_main_process_rng(..., jax_keys=keys)`. Restore with
-`restore_main_process_rng(..., jax_keys=keys)`, using a mutable copy of the
-context mapping. The helper restores the saved keys alongside Python, NumPy,
-and PyTorch generators. It checks the saved names and PRNG implementations.
-Both `capture_resume_state()` and `restore_resume_state()` also accept the
-`jax_keys` keyword for mixed-framework training.
+Read keys from `context.jax_keys`. Retain the next unused key after splitting
+and capture it with `capture_main_process_rng(..., capture_torch=False,
+jax_keys=keys)`. Restore with `restore_main_process_rng(..., jax_keys=keys)`
+using a mutable key mapping. VIPER checks the saved names and implementations.
+Mixed-framework PyTorch training retains its existing resume helpers.
 
-The example stores application-owned parameters, momentum, and sampler position
-using the existing `ResumeState` and compares eight uninterrupted stochastic
-updates with three updates followed by a checkpoint and five further updates
-in another worker process. The comparison requires equal model and checkpoint
-values, including the next unused key. The checkpoint loader validates the
-sampler position, and VIPER verifies that the saved key declarations match the
-run plan.
+The example serializes application-owned parameters, momentum, sampler
+position and a `ResumeState` in JSON, with `data_state` instead of a
+PyTorch DataLoader. VIPER validates the resume record; the application
+owns serialization and restoration of its numerical state. The example
+compares eight uninterrupted updates, a fresh-process replay and a
+three-plus-five-update checkpoint continuation.
 
-JAX compiler settings and accelerator determinism remain application-owned.
-The validated example covers CPU continuation. JAX-specific GPU validation
-remains future work. The PyTorch optimizer and DataLoader helpers remain
-PyTorch-specific.
+CPU and single-device NVIDIA CUDA acceptance compare these outcomes
+and compiled matrix training exactly under matching execution conditions.
+The runtime captures startup controls; it does not promise identical
+results across different hardware or arbitrary user-defined kernels.
