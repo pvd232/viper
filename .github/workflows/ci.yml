@@ -154,6 +154,13 @@ jobs:
           viper init --help
           viper status --help
           viper compare-runs --help
+      - name: Verify exact NumPy checkpoint continuation without optional frameworks
+        run: |
+          python -m venv "$RUNNER_TEMP/numpy-only"
+          NUMPY_PYTHON="$RUNNER_TEMP/numpy-only/bin/python"
+          "$NUMPY_PYTHON" -m pip install dist/*.whl "pytest>=9,<10"
+          "$NUMPY_PYTHON" -I -c 'import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ("torch", "torchdata", "jax", "jaxlib")), "Unexpected optional framework installed"'
+          "$NUMPY_PYTHON" -I -m pytest tests/test_generated_project_acceptance.py::test_numpy_checkpoint_continuation -q -o pythonpath=
       - name: Retain candidate distributions
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
