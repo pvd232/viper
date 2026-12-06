@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import multiprocessing
 import os
 from multiprocessing.synchronize import Event
@@ -12,8 +13,9 @@ import pytest
 from viper._source import RunFetcher
 from viper._storage_locks import PayloadLocks, WorkflowReaders
 from viper._verified_cache import VerifiedObjectCache
+from viper.artifact_values import open_file
 from viper.evidence import VerificationError
-from viper.references import FileIdentity, ResolvedFileRef
+from viper.references import FileIdentity
 from viper.storage import ArtifactStore, workflow
 
 
@@ -118,15 +120,16 @@ def test_workflow_reuses_checked_payload_but_rehashes_changed_bytes(
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     store = ArtifactStore(tmp_path)
     reference = store.resolved_files({"atlas.bin": b"original"})[0]
-    original_hash = VerifiedObjectCache.verify_path
+    original_hash = hashlib.file_digest
     checked = []
 
-    def count(reference: ResolvedFileRef, path: Path) -> Path:
+    def count(stream, *args, **kwargs):
         """Count complete SHA-256 verification calls."""
-        checked.append(path)
-        return original_hash(reference, path)
+        if os.fstat(stream.fileno()).st_size == reference.bytes:
+            checked.append(stream.name)
+        return original_hash(stream, *args, **kwargs)
 
-    monkeypatch.setattr(VerifiedObjectCache, "verify_path", staticmethod(count))
+    monkeypatch.setattr(hashlib, "file_digest", count)
     with workflow(tmp_path):
         with RunFetcher(tmp_path, store, "") as first:
             path = first.path(reference)
@@ -141,3 +144,44 @@ def test_workflow_reuses_checked_payload_but_rehashes_changed_bytes(
         with pytest.raises(VerificationError, match="SHA-256 mismatch"):
             ArtifactStore(tmp_path).resolve(reference)
         assert len(checked) > 1
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_checked_observation_rejects_changed_file_at_worker_open(
+    tmp_path: Path, replace: bool
+) -> None:
+    """Neither overwrites nor replacements can consume a stale checked identity."""
+    path = tmp_path / "payload"
+    path.write_bytes(b"original")
+    identity = FileIdentity(sha256=hashlib.sha256(b"original").hexdigest(), bytes=8)
+    observation = VerifiedObjectCache.observe_path(identity, path)
+    if replace:
+        path.unlink()
+    path.write_bytes(b"modified")
+    with pytest.raises(ValueError, match="changed before opening"):
+        with open_file(path, expected=identity, observation=observation):
+            pytest.fail("changed bytes must not reach a consumer")
+
+
+def test_post_hash_mutation_never_becomes_verified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An observation must come from the same stable descriptor that was hashed."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    path = tmp_path / "payload"
+    path.write_bytes(b"original")
+    identity = FileIdentity(sha256=hashlib.sha256(b"original").hexdigest(), bytes=8)
+    digest = hashlib.file_digest
+
+    def mutate(stream, *args, **kwargs):
+        result = digest(stream, *args, **kwargs)
+        path.write_bytes(b"modified")
+        return result
+
+    with workflow(tmp_path):
+        monkeypatch.setattr(hashlib, "file_digest", mutate)
+        with pytest.raises(VerificationError, match="changed during verification"):
+            VerifiedObjectCache.observe_path(identity, path)
+        monkeypatch.setattr(hashlib, "file_digest", digest)
+        with pytest.raises(VerificationError, match="SHA-256 mismatch"):
+            VerifiedObjectCache.observe_path(identity, path)

@@ -414,14 +414,12 @@ class DiagnosticConfig(ViperDiagnosticConfig):
         f"src/{package}/artifact_loaders/bytes_file.py": (
             '''"""Load one file artifact as exact bytes."""
 
-from pathlib import Path
-
 from viper.artifact_values import ArtifactObject, FileObject
 
 
-def load(value: Path | ArtifactObject) -> bytes:
+def load(value: ArtifactObject) -> bytes:
     """Read the bytes of a single-file artifact."""
-    if isinstance(value, (Path, FileObject)):
+    if isinstance(value, FileObject):
         return value.read_bytes()
     raise TypeError("expected a single file")
 '''
@@ -429,14 +427,14 @@ def load(value: Path | ArtifactObject) -> bytes:
         f"src/{package}/artifact_loaders/resume_state.py": (
             '''"""Reconstruct the example terminal training state."""
 
-from pathlib import Path
-
+from viper.artifact_values import FileObject
 from viper.resume import ResumeState, load_resume_state
 
 
-def load(path: Path) -> ResumeState:
+def load(path: FileObject) -> ResumeState:
     """Reconstruct the saved optimizer, RNG, and loader state from exact bytes."""
-    return load_resume_state(path)
+    with path.open() as stream:
+        return load_resume_state(stream)
 '''
         ),
         f"src/{package}/metrics/__init__.py": (

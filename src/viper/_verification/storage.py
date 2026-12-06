@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -16,12 +15,12 @@ import viper._subprocess as subprocess
 from .._schema import ArtifactName, RelPath
 from .._storage_locks import file_lock
 from .._storage_registry import StorageRegistryError
-from .._verified_cache import verify_resolved_file_bytes
+from .._verified_cache import VerifiedObjectCache, verify_resolved_file_bytes
 from ..artifact_loaders import (
     ArtifactLoaderError,
+    ArtifactLoaderWorkerContext,
     ArtifactValidationResult,
     execute_artifact_loader,
-    materialized_loader_context,
     verify_artifact_loader_bytes,
 )
 from ..artifact_values import (
@@ -56,6 +55,7 @@ from ..references import (
     same_git_repository,
 )
 from ..repository import read_local_git_source
+from ..reuse import ReuseFileIdentity
 from ..roles import DataRole
 from ..runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes
@@ -545,10 +545,9 @@ def load_verified_artifact(
     artifact: VerifiedArtifact,
     *,
     policy: VerificationPolicy,
-    materialization_path: RelPath | None = None,
     fetcher: StorageFetcher | None = None,
 ) -> ArtifactValidationResult:
-    """Restore verified files temporarily and run the trusted artifact loader."""
+    """Run the trusted loader over read-only verified artifact values."""
     if not policy.permits_source(run.source.repository):
         raise VerificationError(
             "artifact-loader execution requires an explicitly trusted source repository"
@@ -574,13 +573,10 @@ def load_verified_artifact(
     except ArtifactLoaderError as exc:
         raise VerificationError(str(exc)) from exc
 
-    target_path = (
-        declaration.path if materialization_path is None else materialization_path
-    )
     cache_key = (
         document_digest(run),
         document_digest(loader_reference),
-        f"{artifact_name}:{target_path}",
+        artifact_name,
         tuple(
             (
                 verified_file.reference.path,
@@ -596,35 +592,37 @@ def load_verified_artifact(
 
     with tempfile.TemporaryDirectory(prefix="viper-artifact-") as directory:
         root = Path(directory)
-        materialized_files = (
-            (target_path if member is None else f"{target_path}/{member}", file)
-            for member, file in zip(
-                artifact_members(artifact.artifact), artifact.files, strict=True
+        members = []
+        for index, (name, file) in enumerate(
+            zip(artifact_members(artifact.artifact), artifact.files, strict=True)
+        ):
+            path = file.local_path
+            if path is None:
+                assert file.content is not None
+                path = root / f"member-{index}"
+                path.write_bytes(file.content)
+            identity = ReuseFileIdentity(
+                relative_path=name,
+                sha256=file.reference.sha256,
+                bytes=file.reference.bytes,
             )
-        )
-
-        for path, verified_file in materialized_files:
-            materialized = root / path
-            materialized.parent.mkdir(parents=True, exist_ok=True)
-            if verified_file.content is not None:
-                materialized.write_bytes(verified_file.content)
-            else:
-                assert verified_file.local_path is not None
-                shutil.copyfile(verified_file.local_path, materialized)
+            observed = VerifiedObjectCache.observe_path(identity, path)
+            members.append((identity, path, observed))
 
         materialized_loader = root / loader_reference.path
         materialized_loader.parent.mkdir(parents=True, exist_ok=True)
         materialized_loader.write_bytes(loader_raw)
-        artifact_path = root / target_path
         try:
             result = execute_artifact_loader(
                 root,
-                materialized_loader_context(
-                    root,
-                    loader_reference,
-                    artifact_name,
-                    artifact_path,
-                    run,
+                ArtifactLoaderWorkerContext(
+                    workspace_root=root,
+                    loader=loader_reference,
+                    loader_path=materialized_loader,
+                    artifact_name=artifact_name,
+                    members=tuple(members),
+                    run=run,
+                    result_path=root / ".viper" / "artifact-loader-result.json",
                 ),
             )
         except ArtifactLoaderError as exc:

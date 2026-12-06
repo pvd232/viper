@@ -1,7 +1,6 @@
 """CSV preparation and evaluation functions used by the extended examples."""
 
 import json
-from pathlib import Path
 
 from pydantic import Field
 
@@ -11,9 +10,9 @@ from viper.metrics import MetricContext, metric
 from viper.stages import StageContext, build, eval
 
 
-def load_text(value: Path | ArtifactObject) -> str:
-    """Read a single-file artifact or the path supplied to its loader."""
-    if isinstance(value, (Path, FileObject)):
+def load_text(value: ArtifactObject) -> str:
+    """Read a single-file artifact."""
+    if isinstance(value, FileObject):
         return value.read_text(encoding="utf-8")
     raise TypeError("expected a single-file artifact")
 

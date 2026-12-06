@@ -43,7 +43,7 @@ from ._verification.plan import (
     verify_benchmark_inputs,
     verify_run_plan,
     verify_run_plan_relationships,
-    verify_stage_source,
+    verify_workspace_sources,
 )
 from .artifact_values import ArtifactPointer, StageArtifactRef
 from .benchmark import (
@@ -1509,18 +1509,16 @@ def _save_compiled_plan(
             )
             for stage in compiled.run.stages
         }
-        with RunFetcher(
-            root, ArtifactStore(root), str(compiled.run.source.repository)
-        ) as fetcher:
-            for stage_id, spec in stages.items():
-                if isinstance(spec, ComputationApplication):
-                    verify_stage_source(
-                        compiled.run,
-                        stage_id,
-                        spec.implementation,
-                        fetcher=fetcher,
-                        root=root,
-                    )
+        verify_workspace_sources(
+            root,
+            compiled.run,
+            stages,
+            ExperimentSpec.model_validate(
+                parse_yaml_bytes(
+                    compiled.files[experiment_spec_path(compiled.run.experiment_id)]
+                )
+            ),
+        )
         enroll_plan_inputs(
             root,
             compiled.run,

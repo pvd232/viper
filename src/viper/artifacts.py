@@ -106,7 +106,6 @@ def artifact_path(
         verified_run=producer,
         policy=policy,
         expected_data_role=None,
-        materialization_path=None,
         fetcher=fetcher,
     )
     if verified.artifact.kind == "bundle" and member is not None:

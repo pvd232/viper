@@ -61,7 +61,6 @@ from viper._graph import PromotionInventory, RunGraphReader
 from viper._modules import load_module
 from viper._source import RunFetcher
 from viper._verification.storage import read_attempt_reference
-from viper._verified_cache import VerifiedObjectCache
 from viper._workers.objects import reference_object
 from viper.artifact_values import (
     ArtifactPointer,
@@ -2300,12 +2299,12 @@ def test_transitive_source_admission_precedes_payload_access(
         "from viper.config import BuildConfig\n"
         "from viper.stages import build\n"
         "from producer import load\n"
-        "from bridge import transform\n"
+        "import bridge\n"
         "@build(config=BuildConfig)\n"
         "def consume(context):\n"
         "    Path('stage-called').touch()\n"
         "    context.outputs['qc'].write_bytes("
-        "transform(context.inputs['atlas'].read_bytes()))\n"
+        "bridge.transform(context.inputs['atlas'].read_bytes()))\n"
     )
     (root / "bridge.py").write_text(
         "from leaf import suffix\ndef transform(data):\n    return data + suffix()\n"
@@ -2378,7 +2377,7 @@ def test_transitive_source_admission_precedes_payload_access(
     payload_reads: list[str] = []
     hashes: list[int] = []
     original_path = RunFetcher.path
-    original_hash = VerifiedObjectCache.verify_path
+    original_hash = hashlib.file_digest
 
     def observe_payload(fetcher: RunFetcher, reference: ResolvedFileRef) -> Path:
         """Observe actual payload resolution, not metadata."""
@@ -2386,14 +2385,14 @@ def test_transitive_source_admission_precedes_payload_access(
             payload_reads.append(reference.stored_at.path)
         return original_path(fetcher, reference)
 
-    def observe_hash(reference: ResolvedFileRef, path: Path) -> Path:
+    def observe_hash(stream, *args, **kwargs):
         """Count full verification passes over the selected artifact."""
-        if reference.stored_at.path.endswith("/atlas.bin"):
-            hashes.append(reference.bytes)
-        return original_hash(reference, path)
+        if os.fstat(stream.fileno()).st_size == 5:
+            hashes.append(5)
+        return original_hash(stream, *args, **kwargs)
 
     monkeypatch.setattr(RunFetcher, "path", observe_payload)
-    monkeypatch.setattr(VerifiedObjectCache, "verify_path", staticmethod(observe_hash))
+    monkeypatch.setattr(hashlib, "file_digest", observe_hash)
     invoke = Mock(wraps=_attempt.execute_stage_process)
     monkeypatch.setattr(_attempt, "execute_stage_process", invoke)
 
@@ -2453,6 +2452,7 @@ def test_transitive_source_admission_precedes_payload_access(
             )
         }
     )
+    (root / ".git/info/exclude").write_text("leaf.py\n")
     leaf.write_text(committed)
     with consumer_draft() as draft:
         with pytest.raises(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -17,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from ._cloud import LocalSource
 from ._schema import (
     ArtifactName,
     ProtocolModel,
@@ -156,19 +158,47 @@ def stream_file_identity(stream: BinaryIO) -> FileIdentity:
 
 @contextmanager
 def open_file(
-    path: Path, *, expected: FileIdentity | None = None
+    path: Path,
+    *,
+    expected: FileIdentity | None = None,
+    observation: tuple[int, int, int, int] | None = None,
 ) -> Iterator[BinaryIO]:
     """Open read-only bytes and check mutable content when an identity is supplied."""
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         stream = os.fdopen(descriptor, "rb")
     except BaseException:
         os.close(descriptor)
         raise
     with stream:
-        if expected is not None and stream_file_identity(stream) != expected:
-            raise ValueError("live output bytes differ from the selected identity")
-        yield stream
+        status = os.fstat(stream.fileno())
+        observed = LocalSource.observation(status)
+        if not stat.S_ISREG(status.st_mode):
+            raise ValueError("artifact payload is not a regular file")
+        if observation is not None and (
+            observed != observation
+            or expected is None
+            or status.st_size != expected.bytes
+            or LocalSource.observation(path.lstat()) != observed
+        ):
+            raise ValueError("verified payload changed before opening")
+        if observation is None and expected is not None:
+            identity = stream_file_identity(stream)
+            if (identity.sha256, identity.bytes) != (expected.sha256, expected.bytes):
+                raise ValueError("live output bytes differ from the selected identity")
+            if (
+                LocalSource.observation(os.fstat(stream.fileno())) != observed
+                or LocalSource.observation(path.lstat()) != observed
+            ):
+                raise ValueError("verified payload changed during hashing")
+        try:
+            yield stream
+        finally:
+            if expected is not None and (
+                LocalSource.observation(os.fstat(stream.fileno())) != observed
+                or LocalSource.observation(path.lstat()) != observed
+            ):
+                raise ValueError("verified payload changed while open")
 
 
 ArtifactObject = FileObject | Mapping[RelPath, FileObject]

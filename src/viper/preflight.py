@@ -16,12 +16,12 @@ import viper._subprocess as subprocess
 from ._config.validation import config_type_path, instantiate_config
 from ._framework import jax_module, torch_runtime
 from ._source import RunFetcher
+from ._verification.plan import verify_workspace_sources
 from ._verification.storage import RecordResolver
 from ._verified_cache import verify_resolved_file_bytes
-from .artifact_loaders import verify_artifact_loader_bytes
 from .artifact_values import ArtifactPointer
 from .evidence import StorageFetcher, VerificationError
-from .http import WorkspaceHttpImplementationSpec, resolve_http, validate_request_policy
+from .http import resolve_http, validate_request_policy
 from .ids import InputName, StageId
 from .inputs import StoredInputRef, pointer_location
 from .metrics import validate_metric_definition
@@ -43,8 +43,6 @@ from .stages import (
     DownloadApplication,
     StageApplicationUnion,
     validate_stage_definition,
-    verify_stage_dependency_bytes,
-    verify_stage_implementation_bytes,
 )
 from .storage import ArtifactStore
 from .verification import (
@@ -133,15 +131,6 @@ def _check(
         )
 
 
-def _git_bytes(repository_root: Path, commit: str, path: str) -> bytes:
-    """Read one exact file from the selected local Git commit."""
-    return subprocess.run(
-        ("git", "-C", str(repository_root), "show", f"{commit}:{path}"),
-        check=True,
-        capture_output=True,
-    ).stdout
-
-
 def preflight_plan(
     repository_root: Path,
     run_spec_path: Path,
@@ -184,15 +173,9 @@ def preflight_plan(
         )
     if session is not None and plan is not None:
         with _check(checks, "plan.records", run.run_id):
-            for stage in documents.values():
-                if isinstance(stage, ComputationApplication):
-                    verify_stage_implementation_bytes(
-                        stage.implementation,
-                        (root / stage.implementation.path).read_bytes(),
-                    )
-                    for dependency in stage.implementation.dependencies:
-                        verify_stage_dependency_bytes(root, dependency)
-            verified = session.verify_plan(plan)
+            records = session.verify_plan(plan)
+            verify_workspace_sources(root, run, documents, records.experiment)
+            verified = records
 
     active_python_env = observe_python_env()
     for stage_id, stage in documents.items():
@@ -224,16 +207,6 @@ def preflight_plan(
 
         if verified is None or session is None or fetcher is None:
             continue
-        with _check(checks, "artifact.loader", stage_id):
-            for artifact in stage.outputs.values():
-                loader = artifact.loader
-                raw = (root / loader.path).read_bytes()
-                verify_artifact_loader_bytes(loader, raw)
-                if raw != _git_bytes(root, run.source.commit, loader.path):
-                    raise ValueError(
-                        f"artifact loader {loader.path!r} differs from Git"
-                    )
-
         if isinstance(stage, ComputationApplication):
             config_ready = False
             with _check(checks, "config_type.validation", stage_id):
@@ -268,7 +241,6 @@ def preflight_plan(
                         verified_run=producer,
                         policy=session.policy,
                         expected_data_role=input_ref.data_role,
-                        materialization_path=None,
                         fetcher=fetcher,
                         session=session,
                     )
@@ -289,17 +261,6 @@ def preflight_plan(
                             "is unavailable"
                         )
             with _check(checks, "http.implementation", stage_id):
-                if isinstance(stage.http, WorkspaceHttpImplementationSpec):
-                    for dependency in (
-                        stage.http.implementation,
-                        stage.http.config_type,
-                    ):
-                        if (root / dependency.path).read_bytes() != _git_bytes(
-                            root, run.source.commit, dependency.path
-                        ):
-                            raise ValueError(
-                                f"HTTP source {dependency.path!r} differs from Git"
-                            )
                 resolve_http(root, stage.http)
 
     if verified is not None:

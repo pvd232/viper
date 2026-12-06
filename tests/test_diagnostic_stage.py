@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import get_args
 
 import pytest
@@ -13,6 +12,7 @@ import viper.config as config
 import viper.metrics as metrics
 import viper.outputs as outputs
 import viper.stages as stages
+from viper.artifact_values import FileObject
 from viper.roles import DataRole
 
 PAIR_BLOCK_ID = "P2-PAC-04"
@@ -69,7 +69,7 @@ def test_diagnostic_output_can_be_terminal_result() -> None:
     def inspect_model(context: object) -> None:
         del context
 
-    def load_bytes(path: Path) -> bytes:
+    def load_bytes(path: FileObject) -> bytes:
         return path.read_bytes()
 
     diagnostic_stage = authoring.stage(
@@ -107,7 +107,7 @@ def test_diagnostic_output_cannot_feed_a_later_stage() -> None:
     def consume_report(context: object) -> None:
         del context
 
-    def load_bytes(path: Path) -> bytes:
+    def load_bytes(path: FileObject) -> bytes:
         return path.read_bytes()
 
     diagnostic_stage = authoring.stage(

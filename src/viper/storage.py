@@ -589,23 +589,15 @@ class ArtifactStore:
             if candidate.is_symlink():
                 raise LocalStoreError("adopted file is a symlink")
             original_path = candidate.resolve(strict=True)
+        VerifiedObjectCache.verify_path(reference, original_path)
         if original_path.is_relative_to(self.repository_root):
             relative = original_path.relative_to(self.repository_root).as_posix()
-            for alias in record.locations.get(member.path, ()):
-                if alias.path != relative or alias.retired:
-                    continue
-                session = current_session()
-                if session is None or not session.verified_location(
-                    reference,
-                    alias,
-                    original_path.stat(),
-                    repository_root=self.repository_root,
-                    store=self.store,
-                ):
-                    VerifiedObjectCache.verify_path(reference, original_path)
+            if any(
+                alias.path == relative and not alias.retired
+                for alias in record.locations.get(member.path, ())
+            ):
                 self.record_path(reference, original_path)
                 return original_path
-        VerifiedObjectCache.verify_path(reference, original_path)
         installed = self._objects.verified_path(reference)
         if installed is None:
             temporary = self._objects.temporary_path(reference)
@@ -923,19 +915,11 @@ class ArtifactStore:
                 if (status.st_dev, status.st_ino) != alias.observed_stat[:2]:
                     continue
                 observed = LocalSource.observation(status)
-                session = current_session()
-                if as_bytes:
-                    result = (VerifiedObjectCache.read_path(reference, path), path)
-                elif session is not None and session.verified_location(
-                    reference,
-                    alias,
-                    status,
-                    repository_root=self.repository_root,
-                    store=self.store,
-                ):
-                    result = path
-                else:
-                    result = VerifiedObjectCache.verify_path(reference, path)
+                result = (
+                    (VerifiedObjectCache.read_path(reference, path), path)
+                    if as_bytes
+                    else VerifiedObjectCache.verify_path(reference, path)
+                )
                 if observed != alias.observed_stat and record is not None:
                     self.registry.record_materialization(
                         member, path, custody=alias.custody

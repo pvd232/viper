@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from pathlib import Path
+from collections.abc import Callable, Mapping
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from ._schema import ProtocolModel, RelPath
+from .artifact_values import FileObject
 from .ids import OutputName, StageId
 from .references import CallableRef
 from .roles import DataRole
@@ -27,7 +27,7 @@ class OutputDraft(BaseModel):
 
     kind: Literal["file", "bundle"] = "file"
     path: RelPath
-    loader: Callable[[Path], Any]
+    loader: Callable[[FileObject], Any] | Callable[[Mapping[RelPath, FileObject]], Any]
     data_role: DataRole
 
 
@@ -55,7 +55,7 @@ class OutputSpec(ProtocolModel):
 def output(
     *,
     path: RelPath,
-    loader: Callable[[Path], Any],
+    loader: Callable[[FileObject], Any] | Callable[[Mapping[RelPath, FileObject]], Any],
     data_role: DataRole,
     kind: Literal["file", "bundle"] = "file",
 ) -> OutputDraft:

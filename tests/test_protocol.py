@@ -1312,7 +1312,7 @@ def test_artifact_loader_wraps_malformed_worker_json(
         loader=artifact_loader_ref("project/loaders/parameters.py"),
         loader_path=tmp_path / "loader.py",
         artifact_name="model",
-        artifact_path=tmp_path / "model.bin",
+        members=(),
         run=RunPlan.model_validate(run_payload()),
         result_path=result,
     )

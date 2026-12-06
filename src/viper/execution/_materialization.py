@@ -302,7 +302,6 @@ def resolve_inputs(
                 verified_run=verified_run,
                 policy=policy,
                 expected_data_role=input_ref.data_role,
-                materialization_path=None,
                 fetcher=fetcher,
             )
             materialized_path = stored_input_path(

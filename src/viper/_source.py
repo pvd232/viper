@@ -19,7 +19,12 @@ from ._offload import current_session
 from ._schema import RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._verification.storage import fetch_git_file_bytes
-from ._verified_cache import verify_resolved_file_bytes
+from ._verified_cache import (
+    VerifiedFiles,
+    VerifiedObjectCache,
+    verification_scope,
+    verify_resolved_file_bytes,
+)
 from .artifact_values import open_file
 from .cloud import CloudReference, ViperCloud
 from .evidence import VerificationError, VerificationPolicy, VerifiedProducerRun
@@ -98,6 +103,7 @@ class RunFetcher:
                 allow_foreign_local=store.allow_foreign_local,
             )
         self._verified_paths: dict[ResolvedFileRef, Path] = {}
+        self._checked_files: VerifiedFiles = {}
         self._verified_producers: dict[
             tuple[RunResultRef, VerificationPolicy],
             VerifiedProducerRun,
@@ -115,6 +121,7 @@ class RunFetcher:
             self._reader_closed = True
             self._reader_finalizer()
             self._reader_holds.clear()
+            self._checked_files.clear()
 
     def __enter__(self) -> Self:
         """Use this fetcher until the surrounding verification finishes."""
@@ -348,15 +355,20 @@ class RunFetcher:
     def _access(self, reference: ResolvedFileRef, *, as_bytes: bool) -> bytes | Path:
         """Hold a checked file before reading or returning its materialized path."""
         self._hold(reference)
-        path = self._verified_paths.get(reference)
-        if path is not None:
-            result = path.read_bytes() if as_bytes else path
-        else:
-            store, cloud = self._route(reference.stored_at)
-            if as_bytes:
-                result, path = store.read_resolved(reference, cloud=cloud)
+        with verification_scope(self._checked_files):
+            path = self._verified_paths.get(reference)
+            if path is not None:
+                result = (
+                    VerifiedObjectCache.read_path(reference, path)
+                    if as_bytes
+                    else VerifiedObjectCache.verify_path(reference, path)
+                )
             else:
-                result = path = store.resolve(reference, cloud=cloud)
+                store, cloud = self._route(reference.stored_at)
+                if as_bytes:
+                    result, path = store.read_resolved(reference, cloud=cloud)
+                else:
+                    result = path = store.resolve(reference, cloud=cloud)
         self._record_path(reference, path)
         self._verified_paths[reference] = path
         return result
@@ -386,8 +398,11 @@ class RunFetcher:
         """Open checked bytes while this fetcher's reader protection is active."""
         # path() acquires the existing workflow/standalone reader hold before
         # materializing anything. Do not expose a filename through the stream.
-        with open_file(self.path(reference)) as stream:
-            yield stream
+        with verification_scope(self._checked_files):
+            path = self.path(reference)
+            observed = VerifiedObjectCache.observe_path(reference, path)
+            with open_file(path, expected=reference, observation=observed) as stream:
+                yield stream
 
     def remember_path(self, reference: ResolvedFileRef, path: Path) -> None:
         """Remember a file whose byte count and SHA-256 were checked during publication.
@@ -403,11 +418,8 @@ class RunFetcher:
             self.path(reference)
             return
         self._hold(reference)
-        if path.stat().st_size != reference.bytes:
-            raise VerificationError(
-                f"byte-count mismatch: expected {reference.bytes}, "
-                f"received {path.stat().st_size}"
-            )
+        with verification_scope(self._checked_files):
+            VerifiedObjectCache.verify_path(reference, path)
         self._record_path(reference, path)
         self._verified_paths[reference] = path
 

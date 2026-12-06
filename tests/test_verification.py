@@ -537,13 +537,30 @@ def invocation_evidence(
 class FileVerificationTests(unittest.TestCase):
     """Verify byte identity, artifact loading, and resume records."""
 
-    def test_artifact_loader_uses_the_consumer_materialization_path(self) -> None:
-        """Verify that artifact loader uses the consumer materialization path."""
+    def test_artifact_loader_receives_read_only_file(self) -> None:
+        """Verify that artifact loaders receive immutable file values."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        original = Path(directory.name) / "original.bin"
+        content = b"model parameters"
+        original.write_bytes(content)
+        status = original.stat()
         loader_raw = (
+            b"import os\n"
             b"def load(path):\n"
-            b"    assert path.as_posix().endswith("
-            b"'/inputs/models/strand/selected.bin')\n"
-            b"    return path.read_bytes()\n"
+            b"    assert not hasattr(path, '__fspath__')\n"
+            b"    with path.open() as stream:\n"
+            b"        assert not stream.writable()\n"
+            b"        status = os.fstat(stream.fileno())\n"
+            + f"        assert status.st_dev == {status.st_dev}\n".encode()
+            + f"        assert status.st_ino == {status.st_ino}\n".encode()
+            + b"        try:\n"
+            + b"            stream.write(b'x')\n"
+            + b"        except OSError:\n"
+            + b"            pass\n"
+            + b"        else:\n"
+            + b"            raise AssertionError('writable artifact')\n"
+            + b"    return path.read_bytes()\n"
         )
         base = train_spec()
         outputs = dict(base.outputs)
@@ -558,7 +575,6 @@ class FileVerificationTests(unittest.TestCase):
         )
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[TrainKeys.MODEL]
-        content = b"model parameters"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
@@ -573,11 +589,10 @@ class FileVerificationTests(unittest.TestCase):
             files=(
                 VerifiedSnapshotFile(
                     reference=resolved.file,
-                    content=content,
+                    local_path=original,
                 ),
             ),
         )
-        consumer_path = "inputs/models/strand/selected.bin"
 
         validation = load_verified_artifact(
             run,
@@ -585,11 +600,11 @@ class FileVerificationTests(unittest.TestCase):
             TrainKeys.MODEL,
             verified,
             policy=POLICY,
-            materialization_path=consumer_path,
             fetcher=SyntheticSourceReader(lambda _: loader_raw),
         )
 
         self.assertEqual(validation.guarantee, "artifact.loadability")
+        self.assertEqual(original.read_bytes(), content)
 
         with (
             unittest.mock.patch(
@@ -604,7 +619,6 @@ class FileVerificationTests(unittest.TestCase):
                 TrainKeys.MODEL,
                 verified,
                 policy=POLICY,
-                materialization_path=consumer_path,
                 fetcher=lambda _: loader_raw,
             )
 
@@ -755,7 +769,9 @@ class FileVerificationTests(unittest.TestCase):
         loader_raw = (
             b"import torch\n"
             b"def load(path):\n"
-            b"    return torch.load(path, map_location='cpu', weights_only=True)\n"
+            b"    with path.open() as stream:\n"
+            b"        return torch.load(stream, map_location='cpu', "
+            b"weights_only=True)\n"
         )
         base = train_spec()
         outputs = dict(base.outputs)
@@ -2589,7 +2605,6 @@ def test_selected_download_retrieval_rejects_unaccepted_status(
             verified_run=producer,
             policy=POLICY,
             expected_data_role=None,
-            materialization_path=None,
             fetcher=None,
         )
 

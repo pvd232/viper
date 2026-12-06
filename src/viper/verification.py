@@ -8,7 +8,6 @@ from functools import cache
 from typing import Generic, Literal, Protocol, TypeVar, runtime_checkable
 
 from . import keys
-from ._schema import RelPath
 from ._verification.attempt import (
     interrupted_metric_stage,
     verify_attempt_files,
@@ -906,7 +905,6 @@ def verify_promoted_artifact(
     *,
     policy: VerificationPolicy,
     expected_data_role: DataRole | None = None,
-    materialization_path: RelPath | None = None,
     fetcher: StorageFetcher | None = None,
 ) -> VerifiedArtifact:
     """Follow a promoted artifact pointer through its completed producer run."""
@@ -917,7 +915,6 @@ def verify_promoted_artifact(
         verified_run=verified_run,
         policy=policy,
         expected_data_role=expected_data_role,
-        materialization_path=materialization_path,
         fetcher=fetcher,
         session=session,
     )
@@ -1128,7 +1125,6 @@ def _verify_benchmark_plan_pointers(
             verified_run=session.verify_producer(pointer.run),
             policy=policy,
             expected_data_role=None,
-            materialization_path=None,
             fetcher=fetcher,
             session=session,
         )
@@ -1278,7 +1274,7 @@ def verify_producer_artifact(
     verified_run: VerifiedRunResult | VerifiedProducerRun,
     policy: VerificationPolicy,
     expected_data_role: DataRole | None,
-    materialization_path: RelPath | None,
+    validate_loader: bool = False,
     fetcher: StorageFetcher | None,
     binding: ResolvedProducerInputRef | None = None,
     session: VerificationSession | None = None,
@@ -1311,14 +1307,13 @@ def verify_producer_artifact(
         data_role=declaration.data_role,
         fetcher=fetcher,
     )
-    if materialization_path is not None:
+    if validate_loader:
         load_verified_artifact(
             verified_run.plan.run,
             declaration,
             pointer.artifact.artifact_name,
             verified_artifact,
             policy=policy,
-            materialization_path=materialization_path,
             fetcher=fetcher,
         )
     return producer_stage, verified_artifact
@@ -1446,7 +1441,7 @@ def _verify_producer_inputs(
                     verified_run=source,
                     policy=session.policy,
                     expected_data_role=declared.data_role,
-                    materialization_path=declared.path,
+                    validate_loader=True,
                     fetcher=fetcher,
                     binding=binding,
                     session=session,

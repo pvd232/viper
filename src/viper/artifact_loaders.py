@@ -5,16 +5,18 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
-from typing import Literal, cast
+from typing import BinaryIO, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from . import keys
 from ._schema import ArtifactName
+from .artifact_values import artifact_value, open_file
 from .references import CallableRef, mismatch
 from .resume import ResumeState, resume_state_load_context
+from .reuse import ReuseFileIdentity
 from .runs import RunPlan
 from .runtime import ReproducibilitySpec, RuntimeSpec
 from .worker import ExecutionPolicy, WorkerRequest, execute_worker, worker_python_path
@@ -33,7 +35,7 @@ class ArtifactLoaderWorkerContext(BaseModel):
     loader: CallableRef
     loader_path: Path
     artifact_name: ArtifactName
-    artifact_path: Path
+    members: tuple[tuple[ReuseFileIdentity, Path, tuple[int, int, int, int]], ...]
     run: RunPlan
     result_path: Path
 
@@ -41,7 +43,7 @@ class ArtifactLoaderWorkerContext(BaseModel):
     def validate_paths(self) -> ArtifactLoaderWorkerContext:
         """Keep every worker path beneath its disposable workspace."""
         root = self.workspace_root.resolve()
-        for path in (self.loader_path, self.artifact_path, self.result_path):
+        for path in (self.loader_path, self.result_path):
             if not path.resolve().is_relative_to(root):
                 raise ValueError("artifact loader path escapes its workspace")
         return self
@@ -78,7 +80,7 @@ def verify_artifact_loader_bytes(reference: CallableRef, raw: bytes) -> None:
 
 
 def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
-    """Load one exact top-level callable and invoke it on the artifact path."""
+    """Invoke the exact loader on immutable values, never a writable path."""
     raw = context.loader_path.read_bytes()
     verify_artifact_loader_bytes(context.loader, raw)
     module_name = f"_viper_artifact_loader_{context.loader.sha256}"
@@ -100,7 +102,15 @@ def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
             f"artifact.loader: symbol {context.loader.symbol!r} is not callable"
         )
     try:
-        return load(context.artifact_path)
+        paths = {member: (path, observed) for member, path, observed in context.members}
+
+        def opener(member: ReuseFileIdentity) -> AbstractContextManager[BinaryIO]:
+            path, observed = paths[member]
+            return open_file(path, expected=member, observation=observed)
+
+        return load(
+            artifact_value({member.relative_path: member for member in paths}, opener)
+        )
     except Exception as exc:
         raise ArtifactLoaderError(
             "artifact.loadability: loader invocation failed"
@@ -207,22 +217,3 @@ def execute_artifact_loader(
     if result.error is not None:
         raise ArtifactLoaderError(result.error)
     return cast(ArtifactValidationResult, result.validation)
-
-
-def materialized_loader_context(
-    root: Path,
-    loader: CallableRef,
-    artifact_name: ArtifactName,
-    artifact_path: Path,
-    run: RunPlan,
-) -> ArtifactLoaderWorkerContext:
-    """Construct the bounded worker context used by verifier materialization."""
-    return ArtifactLoaderWorkerContext(
-        workspace_root=root,
-        loader=loader,
-        loader_path=root / loader.path,
-        artifact_name=artifact_name,
-        artifact_path=artifact_path,
-        run=run,
-        result_path=root / ".viper" / "artifact-loader-result.json",
-    )

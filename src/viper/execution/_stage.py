@@ -20,6 +20,7 @@ import viper._subprocess as subprocess
 from .._cloud import source_file
 from .._schema import ArtifactName, RelPath
 from .._verification.paths import run_root
+from .._verified_cache import VerifiedObjectCache
 from ..artifact_values import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
@@ -101,6 +102,9 @@ class StageWorkerContext(BaseModel):
     result_path: Path
     physical_inputs: dict[str, RelPath] = Field(default_factory=dict)
     input_identities: tuple[ReuseInputIdentity, ...] = ()
+    input_observations: dict[str, tuple[tuple[int, int, int, int], ...]] = Field(
+        default_factory=dict
+    )
     producer_inputs: dict[str, tuple[ResolvedFileRef, ...]] = Field(
         default_factory=dict
     )
@@ -312,6 +316,20 @@ def execute_stage_process(
         for name, references in (producer_inputs or {}).items()
         if name not in supplied_inputs
     }
+    observations = {
+        identity.input_name: tuple(
+            VerifiedObjectCache.observe_path(
+                file,
+                supplied_inputs[identity.input_name]
+                if file.relative_path is None
+                else supplied_inputs[identity.input_name] / file.relative_path,
+            )
+            for file in identity.files
+        )
+        for identity in input_identities
+        if identity.input_name in supplied_inputs
+        and identity.input_name in (producer_inputs or {})
+    }
     attempt_root = (
         root / ".viper/workspaces" / str(run.run_id) / f"attempt-{attempt_id}"
     )
@@ -351,6 +369,7 @@ def execute_stage_process(
             experiment_identity=experiment_identity,
             result_path=result_path,
             input_identities=input_identities,
+            input_observations=observations,
             producer_inputs=lazy_inputs,
             targets=targets,
             reader_store=reader_store,

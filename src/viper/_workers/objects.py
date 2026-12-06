@@ -12,13 +12,22 @@ from ..roles import DataRole
 
 
 def local_object(
-    path: Path, files: tuple[ReuseFileIdentity, ...], *, live: bool = False
+    path: Path,
+    files: tuple[ReuseFileIdentity, ...],
+    *,
+    live: bool = False,
+    observations: tuple[tuple[int, int, int, int], ...] | None = None,
 ) -> ArtifactObject:
     """Bind local values; recheck mutable output bytes on each live access."""
+    checked = (
+        {} if observations is None else dict(zip(files, observations, strict=True))
+    )
 
     def opener(file: ReuseFileIdentity) -> AbstractContextManager[BinaryIO]:
         """Open a member, checking its live identity on the opened descriptor."""
         member = path if file.relative_path is None else path / file.relative_path
+        if file in checked:
+            return open_file(member, expected=file, observation=checked[file])
         if not live:
             return open_file(member)
         for part in (member, *member.parents):

@@ -27,14 +27,15 @@ from viper.runtime import LocalEnvSpec, observe_python_env
 from viper.stages import StageContext, train
 
 
-def load_json(path: Path) -> dict[str, float | int]:
+def load_json(path: FileObject) -> dict[str, float | int]:
     """Load one model or checkpoint written by the training stage."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_state(path: Path) -> ResumeState:
+def load_state(path: FileObject) -> ResumeState:
     """Load and validate the terminal training state."""
-    return load_resume_state(path)
+    with path.open() as stream:
+        return load_resume_state(stream)
 
 
 @metric(metric_id="mean_squared_error", mode="stateless")

@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 import viper.artifact_values as artifacts
+from viper.artifact_values import FileObject
 from viper.authoring import (
     BaseSpecDraft,
     StageDraftOutputRef,
@@ -31,7 +32,7 @@ REQUIREMENT_ID = "PAC-02"
 PLANNED_DESTINATION = "tests/test_output_contract.py"
 
 
-def _load_bytes(path: Path) -> bytes:
+def _load_bytes(path: FileObject) -> bytes:
     """Load one completed output for acceptance assertions."""
     return path.read_bytes()
 

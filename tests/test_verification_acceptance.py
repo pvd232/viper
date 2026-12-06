@@ -226,13 +226,13 @@ def loader_source(loader_id: str, *, bundle: bool = False) -> bytes:
             b"from viper.resume "
             b"import load_resume_state\n\n"
             b"def load(path):\n"
-            b"    return load_resume_state(path)\n"
+            b"    with path.open() as stream:\n"
+            b"        return load_resume_state(stream)\n"
         )
     if bundle:
         return (
             b"def load(path):\n"
-            b"    return tuple(p.read_bytes() for p in sorted(path.rglob('*')) "
-            b"if p.is_file())\n"
+            b"    return tuple(p.read_bytes() for p in path.values())\n"
         )
     return b"def load(path):\n    return path.read_bytes()\n"
 

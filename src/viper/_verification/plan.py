@@ -35,6 +35,7 @@ from ..references import (
     same_git_repository,
     storage_file,
 )
+from ..repository import read_local_git_source, resolve_path
 from ..roles import DataRole
 from ..runs import RunPlan
 from ..runtime import (
@@ -52,6 +53,7 @@ from ..stages import (
     EvalApplication,
     StageApplication,
     StageDefinitionError,
+    StageDependencyRef,
     StageImplementationRef,
     TrainApplication,
     verify_stage_implementation_bytes,
@@ -650,7 +652,6 @@ def verify_stage_source(
     implementation: StageImplementationRef,
     *,
     fetcher: StorageFetcher | None = None,
-    root: Path | None = None,
 ) -> None:
     """Verify the callable and every recorded dependency at the frozen Git commit."""
     retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
@@ -662,10 +663,6 @@ def verify_stage_source(
             f"implementation of stage {stage_id!r} failed source verification"
         ) from exc
     _verify_symbol(raw, implementation, f"implementation of stage {stage_id!r}")
-    if root is not None and (root / implementation.path).read_bytes() != raw:
-        raise VerificationError(
-            f"stage {stage_id!r} implementation differs from frozen Git"
-        )
     for dependency in implementation.dependencies:
         label = f"stage {stage_id!r} dependency {dependency.path!r}"
         try:
@@ -674,8 +671,50 @@ def verify_stage_source(
             raise VerificationError(f"{label} is unavailable in frozen Git") from exc
         if mismatch(raw, dependency.bytes, dependency.sha256):
             raise VerificationError(f"{label} differs from frozen Git")
-        if root is not None and (root / dependency.path).read_bytes() != raw:
-            raise VerificationError(f"{label} differs from frozen Git")
+
+
+def verify_workspace_sources(
+    root: Path,
+    run: RunPlan,
+    stages: Mapping[StageId, StageApplication],
+    experiment: ExperimentSpec,
+) -> None:
+    """Admit all pinned workspace source bytes before any payload is resolved."""
+    references: set[CallableRef | ConfigTypeRef | StageDependencyRef] = set()
+    for spec in stages.values():
+        references.update(output.loader for output in spec.outputs.values())
+        if isinstance(spec, ComputationApplication):
+            references.add(spec.implementation)
+            references.update(spec.implementation.dependencies)
+            if spec.config_type.owner == "workspace":
+                references.add(spec.config_type)
+        elif isinstance(spec, DownloadApplication) and isinstance(
+            spec.http, WorkspaceHttpImplementationSpec
+        ):
+            references.add(spec.http.implementation)
+            if spec.http.config_type.owner == "workspace":
+                references.add(spec.http.config_type)
+    for metric in experiment.metrics:
+        references.add(metric.implementation)
+        if metric.config_type.owner == "workspace":
+            references.add(metric.config_type)
+
+    for path, sha256, size in sorted(
+        {(ref.path, ref.sha256, ref.bytes) for ref in references}
+    ):
+        try:
+            raw = read_local_git_source(root, _source_file(run, path))
+        except (OSError, ValueError) as exc:
+            raise VerificationError(
+                f"source dependency {path!r} is unavailable in frozen Git"
+            ) from exc
+        if (
+            mismatch(raw, size, sha256)
+            or resolve_path(root, path, operation="read").read_bytes() != raw
+        ):
+            raise VerificationError(
+                f"source dependency {path!r} differs from frozen Git"
+            )
 
 
 def verify_stage_plan(

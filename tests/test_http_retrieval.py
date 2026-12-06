@@ -16,7 +16,11 @@ import pytest
 from pydantic import HttpUrl, ValidationError
 
 from viper import config
-from viper.artifact_values import ResolvedSingleFileArtifact, stream_file_identity
+from viper.artifact_values import (
+    FileObject,
+    ResolvedSingleFileArtifact,
+    stream_file_identity,
+)
 from viper.authoring import DownloadSpecDraft, _freeze_stage, download
 from viper.config import ConfigTypeRef
 from viper.execution._materialization import retrieve_download_inputs
@@ -471,7 +475,9 @@ def test_inferred_policy_follows_only_same_origin_redirects(
         expected_body_bytes=len(body),
     )
     outputs = {
-        "body": output(path="body", loader=Path.read_bytes, data_role=DataRole.TRAIN)
+        "body": output(
+            path="body", loader=FileObject.read_bytes, data_role=DataRole.TRAIN
+        )
     }
     transport = resolve_http(tmp_path, BuiltinHttpImplementationSpec())
     workspace = tmp_path / "retrieval"
@@ -543,7 +549,7 @@ def test_https_redirect_defaults(
         inputs={"body": request},
         outputs={
             "body": output(
-                path="body", loader=Path.read_bytes, data_role=DataRole.TRAIN
+                path="body", loader=FileObject.read_bytes, data_role=DataRole.TRAIN
             )
         },
         policy=restrictive if explicit else None,
@@ -1059,7 +1065,7 @@ def test_pooled_downloads_reuse_connections_without_sharing_cookies(
         assert cookies == [None] * len(names)
 
 
-def _load_body(path: Path) -> bytes:
+def _load_body(path: FileObject) -> bytes:
     """Read test output bytes."""
     return path.read_bytes()
 

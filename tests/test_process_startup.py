@@ -15,7 +15,8 @@ from tests.jax_acceptance import acceptance
 from viper import _subprocess
 from viper._verification.runtime import verify_process_startup
 from viper.evidence import VerificationError
-from viper.preflight import _git_bytes
+from viper.references import GitFileRef
+from viper.repository import read_local_git_source, read_source
 from viper.resume import DataLoaderConfiguration
 from viper.runtime import (
     CPUBackendContext,
@@ -124,6 +125,8 @@ def test_preflight_git_read_executes_without_fork(
     _run_git(tmp_path, "init", "--quiet")
     _run_git(tmp_path, "config", "user.name", "VIPER test")
     _run_git(tmp_path, "config", "user.email", "test@example.com")
+    _run_git(tmp_path, "remote", "add", "origin", "https://github.com/example/source")
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     (tmp_path / "value.txt").write_text("committed\n", encoding="utf-8")
     _run_git(tmp_path, "add", "value.txt")
     _run_git(tmp_path, "commit", "--quiet", "-m", "fixture")
@@ -134,7 +137,11 @@ def test_preflight_git_read_executes_without_fork(
 
     monkeypatch.setattr(subprocess, "_fork_exec", reject_fork)
 
-    assert _git_bytes(tmp_path, "HEAD", "value.txt") == b"committed\n"
+    source = read_source(tmp_path)
+    reference = GitFileRef(
+        repository=source.repository, commit=source.commit, path="value.txt"
+    )
+    assert read_local_git_source(tmp_path, reference) == b"committed\n"
 
 
 def test_runtime_observation_does_not_invoke_platform_processor(

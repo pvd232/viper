@@ -300,7 +300,11 @@ def main(argv: list[str] | None = None) -> int:
                 "startup.context: declared file access requires local inputs"
             )
         values = {
-            name: local_object(path, identities[name].files)
+            name: local_object(
+                path,
+                identities[name].files,
+                observations=worker_context.input_observations.get(name),
+            )
             for name, path in input_paths.items()
         }
         if lazy:

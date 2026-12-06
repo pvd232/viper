@@ -29,6 +29,7 @@ from ._cloud import (
 from ._schema import SHA256, AbsolutePath, ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from ._storage_registry import StorageRegistry
+from ._verified_cache import verification_scope
 from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationPolicy
 from .references import (
@@ -125,7 +126,8 @@ def bind_session(session: PublicationSession) -> Generator[None, None, None]:
     """Share an existing workflow explicitly with a managed child thread."""
     token = _CURRENT.set(session)
     try:
-        yield
+        with verification_scope(session.verified_files):
+            yield
     finally:
         _CURRENT.reset(token)
 
@@ -307,6 +309,7 @@ class PublicationSession:
         self._refs: dict[str, ResolvedFileRef] = {}
         self._terminals: dict[RelPath, RunResultRef | ResolvedBenchmarkResultRef] = {}
         self._locations: dict[str, Location] = {}
+        self.verified_files: dict[tuple[Path, str, int], tuple[int, int, int, int]] = {}
         self.enrolled_runs: dict[
             tuple[RunResultRef, ResolvedBenchmarkResultRef | None, VerificationPolicy],
             tuple[StageResultSnapshotRef, ...],
@@ -400,34 +403,6 @@ class PublicationSession:
             if not self._started:
                 self._started = True
                 start_publication_worker(self.root)
-
-    def verified_location(
-        self,
-        reference: ResolvedFileRef,
-        location: LocalSource,
-        status: os.stat_result,
-        *,
-        repository_root: Path,
-        store: RelPath,
-    ) -> bool:
-        """Reuse a checked, unchanged location only within its owning workflow."""
-        if (
-            repository_root != self.root
-            or store != self.store
-            or location.retired
-            or status.st_size != reference.bytes
-            or LocalSource.observation(status) != location.observed_stat
-        ):
-            return False
-        base = ResolvedFileRef(
-            sha256=reference.sha256,
-            bytes=reference.bytes,
-            stored_at=reference.stored_at,
-        )
-        with self._mutex:
-            return document_digest(Location(reference=base, location=location)) in (
-                self._locations
-            )
 
     def record_path(
         self,

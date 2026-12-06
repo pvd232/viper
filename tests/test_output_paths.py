@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from viper.artifact_values import FileObject
 from viper.execution._stage import StageExecutionError, _resolved_output_paths
 from viper.outputs import OutputDraft, OutputSpec, output, run_output_path
 from viper.references import output_pointer_path
@@ -18,7 +19,7 @@ REQUIREMENT_ID = "PAC-03"
 PLANNED_DESTINATION = "tests/test_output_paths.py"
 
 
-def _load_bytes(path: Path) -> bytes:
+def _load_bytes(path: FileObject) -> bytes:
     """Load output bytes for a planned declaration."""
     return path.read_bytes()
 
