@@ -9,8 +9,12 @@ from pathlib import Path
 
 import pytest
 
+from viper._source import RunFetcher
 from viper._storage_locks import PayloadLocks, WorkflowReaders
-from viper.references import FileIdentity
+from viper._verified_cache import VerifiedObjectCache
+from viper.evidence import VerificationError
+from viper.references import FileIdentity, ResolvedFileRef
+from viper.storage import ArtifactStore, workflow
 
 
 def _identity() -> FileIdentity:
@@ -105,3 +109,35 @@ def test_closed_workflow_rejects_new_readers(tmp_path: Path) -> None:
     readers.close()
     with pytest.raises(RuntimeError, match="already closed"):
         readers.hold(_identity())
+
+
+def test_workflow_reuses_checked_payload_but_rehashes_changed_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reuse a live observation, never a persisted stat-only trust decision."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    store = ArtifactStore(tmp_path)
+    reference = store.resolved_files({"atlas.bin": b"original"})[0]
+    original_hash = VerifiedObjectCache.verify_path
+    checked = []
+
+    def count(reference: ResolvedFileRef, path: Path) -> Path:
+        """Count complete SHA-256 verification calls."""
+        checked.append(path)
+        return original_hash(reference, path)
+
+    monkeypatch.setattr(VerifiedObjectCache, "verify_path", staticmethod(count))
+    with workflow(tmp_path):
+        with RunFetcher(tmp_path, store, "") as first:
+            path = first.path(reference)
+        assert len(checked) == 1
+        assert store.adopt_verified_reference(reference, path) == path
+        with RunFetcher(tmp_path, ArtifactStore(tmp_path), "") as second:
+            assert second.path(reference) == path
+        assert len(checked) == 1
+        with PayloadLocks(tmp_path).exclusive(reference) as acquired:
+            assert not acquired
+        path.write_bytes(b"modified")
+        with pytest.raises(VerificationError, match="SHA-256 mismatch"):
+            ArtifactStore(tmp_path).resolve(reference)
+        assert len(checked) > 1

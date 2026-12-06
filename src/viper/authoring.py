@@ -27,7 +27,7 @@ from pydantic import (
 
 from . import keys
 from ._artifact_selection import artifact_producer, saved_artifact_selection
-from ._graph import enroll_run
+from ._graph import enroll_plan_inputs
 from ._offload import current_session
 from ._schema import RelPath, RNGSeed
 from ._source import RunFetcher, run_git
@@ -43,6 +43,7 @@ from ._verification.plan import (
     verify_benchmark_inputs,
     verify_run_plan,
     verify_run_plan_relationships,
+    verify_stage_source,
 )
 from .artifact_values import ArtifactPointer, StageArtifactRef
 from .benchmark import (
@@ -819,7 +820,6 @@ def _freeze_input(
     cache: dict[int, InputRef] | None = None,
     *,
     destination: StorageDestination | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> InputRef:
     """Compile one input draft into its frozen reference."""
     selected_destination = destination or LocalStorageDestination()
@@ -849,14 +849,7 @@ def _freeze_input(
         and current_session() is None
     ):
         raise ValueError("storage_graph_unreachable")
-    if current_session() is not None:
-        enroll_run(
-            root,
-            draft.run,
-            benchmark_result=draft.benchmark_result,
-            trusted_source_repositories=trusted_source_repositories,
-        )
-    elif isinstance(draft.run.stored_at, LocalFileRef):
+    if current_session() is None and isinstance(draft.run.stored_at, LocalFileRef):
         try:
             local_artifact_store(draft.run.stored_at).read(draft.run)
         except (OSError, LocalStoreError, VerificationError) as error:
@@ -920,7 +913,6 @@ def _freeze_stage(
     input_cache: dict[int, InputRef] | None = None,
     *,
     destination: StorageDestination | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> StageApplicationUnion:
     """Freeze one Python stage draft into its protocol declaration."""
     outputs = {
@@ -968,7 +960,6 @@ def _freeze_stage(
                 value,
                 input_cache,
                 destination=destination,
-                trusted_source_repositories=trusted_source_repositories,
             )
             for name, value in draft.inputs.items()
         },
@@ -1309,7 +1300,6 @@ def _compile_plan(
     draft: RunPlanDraft,
     *,
     destination: StorageDestination | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> _CompiledPlan:
     """Compile one draft into a complete in-memory protocol graph."""
     repository_root = resolve_root(root)
@@ -1353,7 +1343,6 @@ def _compile_plan(
             stage_draft.spec,
             input_cache,
             destination=destination,
-            trusted_source_repositories=trusted_source_repositories,
         )
         for stage_id, stage_draft in variant_draft.stages.items()
     }
@@ -1381,7 +1370,6 @@ def _compile_plan(
                 value,
                 input_cache,
                 destination=destination,
-                trusted_source_repositories=trusted_source_repositories,
             )
             if not isinstance(selected, StoredInputRef) or not isinstance(
                 selected.pointer, ResolvedArtifactPointerRef
@@ -1497,10 +1485,12 @@ def freeze_run_plan(
             repository_root,
             draft,
             destination=destination,
-            trusted_source_repositories=trusted_source_repositories,
         )
         return _save_compiled_plan(
-            repository_root, compiled, publication.operation_path
+            repository_root,
+            compiled,
+            publication.operation_path,
+            trusted_source_repositories=trusted_source_repositories,
         )
 
 
@@ -1508,8 +1498,35 @@ def _save_compiled_plan(
     root: Path,
     compiled: _CompiledPlan,
     publication_path: Path | None,
+    *,
+    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> FrozenPlanFiles:
-    """Write and publish the complete frozen graph."""
+    """Admit source and inputs before writing and publishing the frozen graph."""
+    if current_session() is not None:
+        stages = {
+            stage.stage_id: load_stage_document(
+                parse_yaml_bytes(compiled.files[stage.spec])
+            )
+            for stage in compiled.run.stages
+        }
+        with RunFetcher(
+            root, ArtifactStore(root), str(compiled.run.source.repository)
+        ) as fetcher:
+            for stage_id, spec in stages.items():
+                if isinstance(spec, ComputationApplication):
+                    verify_stage_source(
+                        compiled.run,
+                        stage_id,
+                        spec.implementation,
+                        fetcher=fetcher,
+                        root=root,
+                    )
+        enroll_plan_inputs(
+            root,
+            compiled.run,
+            stages=stages,
+            trusted_source_repositories=trusted_source_repositories,
+        )
     paths = tuple(
         resolve_path(root, path, operation="write") for path in compiled.files
     )
@@ -1666,7 +1683,6 @@ def freeze_stage_plan(
                 {},
                 draft,
                 destination=destination,
-                trusted_source_repositories=trusted_source_repositories,
             ).model_dump(mode="python")
         for name, declaration in selected_stage.outputs.items():
             stage_payload["outputs"][name]["path"] = (
@@ -1697,7 +1713,12 @@ def freeze_stage_plan(
             None,
             {stage_id: derived_stage},
         )
-        return _save_compiled_plan(root, compiled, publication.operation_path)
+        return _save_compiled_plan(
+            root,
+            compiled,
+            publication.operation_path,
+            trusted_source_repositories=trusted_source_repositories,
+        )
 
 
 def expand(

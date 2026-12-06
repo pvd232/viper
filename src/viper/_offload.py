@@ -401,6 +401,34 @@ class PublicationSession:
                 self._started = True
                 start_publication_worker(self.root)
 
+    def verified_location(
+        self,
+        reference: ResolvedFileRef,
+        location: LocalSource,
+        status: os.stat_result,
+        *,
+        repository_root: Path,
+        store: RelPath,
+    ) -> bool:
+        """Reuse a checked, unchanged location only within its owning workflow."""
+        if (
+            repository_root != self.root
+            or store != self.store
+            or location.retired
+            or status.st_size != reference.bytes
+            or LocalSource.observation(status) != location.observed_stat
+        ):
+            return False
+        base = ResolvedFileRef(
+            sha256=reference.sha256,
+            bytes=reference.bytes,
+            stored_at=reference.stored_at,
+        )
+        with self._mutex:
+            return document_digest(Location(reference=base, location=location)) in (
+                self._locations
+            )
+
     def record_path(
         self,
         reference: ResolvedFileRef,

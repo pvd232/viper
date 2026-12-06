@@ -38,10 +38,21 @@ def workspace_dependency_refs(
 ) -> tuple[StageDependencyRef, ...]:
     """Identify workspace source files referenced by a callable's global closure."""
     repository = root.resolve()
-    tracked = {
+    workspace_files = {
         (repository / relative.decode("utf-8")).resolve()
         for relative in subprocess.run(
-            ("git", "-C", str(repository), "ls-files", "-z"),
+            (
+                "git",
+                "-C",
+                str(repository),
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+                "--",
+                "*.py",
+            ),
             check=True,
             capture_output=True,
         ).stdout.split(b"\0")
@@ -60,7 +71,7 @@ def workspace_dependency_refs(
         visited_objects.add(identity)
         path = _source_file(value)
         if path is not None:
-            if path in tracked and path not in excluded:
+            if path in workspace_files and path not in excluded:
                 raw = path.read_bytes()
                 files[path] = StageDependencyRef(
                     path=path.relative_to(repository).as_posix(),

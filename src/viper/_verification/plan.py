@@ -52,6 +52,7 @@ from ..stages import (
     EvalApplication,
     StageApplication,
     StageDefinitionError,
+    StageImplementationRef,
     TrainApplication,
     verify_stage_implementation_bytes,
 )
@@ -643,6 +644,40 @@ def verify_config_type_references(
         )
 
 
+def verify_stage_source(
+    run: RunPlan,
+    stage_id: StageId,
+    implementation: StageImplementationRef,
+    *,
+    fetcher: StorageFetcher | None = None,
+    root: Path | None = None,
+) -> None:
+    """Verify the callable and every recorded dependency at the frozen Git commit."""
+    retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
+    try:
+        raw = retrieve(_source_file(run, implementation.path))
+        verify_stage_implementation_bytes(implementation, raw)
+    except (KeyError, OSError, StageDefinitionError) as exc:
+        raise VerificationError(
+            f"implementation of stage {stage_id!r} failed source verification"
+        ) from exc
+    _verify_symbol(raw, implementation, f"implementation of stage {stage_id!r}")
+    if root is not None and (root / implementation.path).read_bytes() != raw:
+        raise VerificationError(
+            f"stage {stage_id!r} implementation differs from frozen Git"
+        )
+    for dependency in implementation.dependencies:
+        label = f"stage {stage_id!r} dependency {dependency.path!r}"
+        try:
+            raw = retrieve(_source_file(run, dependency.path))
+        except (KeyError, OSError, VerificationError) as exc:
+            raise VerificationError(f"{label} is unavailable in frozen Git") from exc
+        if mismatch(raw, dependency.bytes, dependency.sha256):
+            raise VerificationError(f"{label} differs from frozen Git")
+        if root is not None and (root / dependency.path).read_bytes() != raw:
+            raise VerificationError(f"{label} differs from frozen Git")
+
+
 def verify_stage_plan(
     run: RunPlan,
     run_spec_reference: RunPlanRef,
@@ -684,20 +719,8 @@ def verify_stage_plan(
             _verify_http_dependencies(run, spec, fetcher=fetcher)
 
         if isinstance(spec, ComputationApplication):
-            implementation = spec.implementation
-            try:
-                retrieve = storage.fetch_storage_bytes if fetcher is None else fetcher
-                implementation_raw = retrieve(_source_file(run, implementation.path))
-                verify_stage_implementation_bytes(implementation, implementation_raw)
-            except (KeyError, OSError, StageDefinitionError) as exc:
-                raise VerificationError(
-                    f"implementation of stage {stage.stage_id!r} "
-                    "failed source verification"
-                ) from exc
-            _verify_symbol(
-                implementation_raw,
-                implementation,
-                f"implementation of stage {stage.stage_id!r}",
+            verify_stage_source(
+                run, stage.stage_id, spec.implementation, fetcher=fetcher
             )
 
         artifact_root = f"{run_root(run)}/artifacts/"

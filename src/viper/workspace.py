@@ -16,6 +16,7 @@ from ._storage_registry import StorageRegistry
 from ._verification.paths import (
     run_root,
 )
+from ._verification.plan import verify_stage_source
 from .evidence import StorageFetcher, VerificationPolicy
 from .ids import InputName, RunId, StageId
 from .inputs import ExternalInputRef, FutureInputRef
@@ -270,6 +271,14 @@ def checked_plan_stages(
         stage = checked_stage_document(reference, raw)
         if fetcher(reference.resolve(plan.stored_at).stored_at) != raw:
             raise WorkspaceError(f"stage {reference.stage_id} differs from frozen plan")
+        if isinstance(stage, ComputationApplication):
+            verify_stage_source(
+                run,
+                reference.stage_id,
+                stage.implementation,
+                fetcher=fetcher,
+                root=root,
+            )
         stages[reference.stage_id] = stage
     return stages
 

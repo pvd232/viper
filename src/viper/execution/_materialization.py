@@ -327,6 +327,12 @@ def resolve_inputs(
                 paths[name] = materialize_verified_artifact(
                     root, materialized_path, verified
                 )
+            elif isinstance(artifact, ResolvedSingleFileArtifact):
+                # Stored inputs were already checked by the coordinator, which
+                # keeps its reader hold until the child finishes.
+                local = verified.files[0].local_path
+                if local is not None and local.is_relative_to(root):
+                    paths[name] = local
         identities.append(artifact_input_identity(name, data_role, artifact))
     return (
         resolved,

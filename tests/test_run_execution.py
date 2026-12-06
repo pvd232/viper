@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -57,8 +58,10 @@ from viper._cloud import (
 )
 from viper._git_proof import capture_git_file_proof, proof_member_path
 from viper._graph import PromotionInventory, RunGraphReader
+from viper._modules import load_module
 from viper._source import RunFetcher
 from viper._verification.storage import read_attempt_reference
+from viper._verified_cache import VerifiedObjectCache
 from viper._workers.objects import reference_object
 from viper.artifact_values import (
     ArtifactPointer,
@@ -70,6 +73,9 @@ from viper.authoring import (
     ComputationDraft,
     FrozenPlanFiles,
     RunArtifactDraft,
+    RunPlanDraft,
+    _compile_plan,
+    _save_compiled_plan,
     download,
     experiment,
     freeze_run_plan,
@@ -146,6 +152,7 @@ from viper.metrics import (
     min as minimize,
 )
 from viper.outputs import OutputSpec, output
+from viper.preflight import preflight_plan
 from viper.references import (
     CallableRef,
     GcsFileRef,
@@ -181,11 +188,16 @@ from viper.runtime import (
     CUDAComputeSpec,
     ExecutionPolicyRef,
     LocalEnvSpec,
+    NumPyReproducibilitySpec,
     observe_gce_provisioning,
 )
 from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
 from viper.runtime import LocalEnvSpec as LocalEnvironmentSpec
-from viper.serialization import parse_yaml_bytes, serialize_document
+from viper.serialization import (
+    load_stage_document,
+    parse_yaml_bytes,
+    serialize_document,
+)
 from viper.stages import (
     ComputationApplication,
     ComputationResult,
@@ -2261,6 +2273,204 @@ def test_post_stage_metric_failure_preserves_successful_process_logs(
         item.stored_at.path.endswith("prepare.stderr.log")
         for item in result.latest_attempt.log_files
     )
+
+
+def test_transitive_source_admission_precedes_payload_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject dirty and absent transitive source before touching stored payloads."""
+    root = tmp_path
+    run_git(root, "init", "--quiet")
+    run_git(root, "config", "user.email", "viper@example.com")
+    run_git(root, "config", "user.name", "VIPER Test")
+    run_git(root, "remote", "add", "origin", REPOSITORY)
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "environment.yml").write_text("name: test\n")
+    (root / "producer.py").write_text(
+        "from viper.config import BuildConfig\n"
+        "from viper.stages import build\n"
+        "@build(config=BuildConfig)\n"
+        "def produce(context):\n"
+        "    context.outputs['atlas'].write_bytes(b'atlas')\n"
+        "def load(path):\n"
+        "    return path.read_bytes()\n"
+    )
+    (root / "consumer.py").write_text(
+        "from pathlib import Path\n"
+        "from viper.config import BuildConfig\n"
+        "from viper.stages import build\n"
+        "from producer import load\n"
+        "from bridge import transform\n"
+        "@build(config=BuildConfig)\n"
+        "def consume(context):\n"
+        "    Path('stage-called').touch()\n"
+        "    context.outputs['qc'].write_bytes("
+        "transform(context.inputs['atlas'].read_bytes()))\n"
+    )
+    (root / "bridge.py").write_text(
+        "from leaf import suffix\ndef transform(data):\n    return data + suffix()\n"
+    )
+    leaf = root / "leaf.py"
+    committed = "def suffix():\n    return b'1'\n"
+    dirty = "def suffix():\n    return b'2'\n"
+    leaf.write_text(committed)
+    run_git(root, "add", ".")
+    run_git(root, "commit", "--quiet", "-m", "source")
+    commit = run_git(root, "rev-parse", "HEAD")
+    source = GitSource(repository=REPOSITORY, commit=commit)
+    environment = LocalEnvSpec(
+        lockfile=GitFileRef(
+            repository=source.repository, commit=commit, path="environment.yml"
+        ),
+        python_env=python_environment(),
+    )
+    settings = NumPyReproducibilitySpec(framework="numpy")
+    with load_module(root / "producer.py", root=root) as (module, _):
+        producer_plan = freeze_run_plan(
+            root,
+            plan(
+                stage=stage(
+                    module.produce,
+                    outputs={
+                        "atlas": output(
+                            path="atlas.bin",
+                            loader=module.load,
+                            data_role=DataRole.TRAIN,
+                        )
+                    },
+                ),
+                source=source,
+                env=environment,
+                reproducibility=settings,
+            ),
+        )
+    producer = execute_attempt(
+        root, producer_plan.files[-1], plan=producer_plan.reference
+    )
+
+    @contextmanager
+    def consumer_draft() -> Iterator[RunPlanDraft]:
+        """Freeze the currently imported two-hop dependency closure."""
+        with load_module(root / "consumer.py", root=root) as (module, _):
+            yield plan(
+                stage=stage(
+                    module.consume,
+                    inputs={
+                        "atlas": run_artifact(
+                            producer.path,
+                            "build",
+                            "atlas",
+                            path="inputs/atlas.bin",
+                            data_role=DataRole.TRAIN,
+                        )
+                    },
+                    outputs={
+                        "qc": output(
+                            path="qc.bin", loader=module.load, data_role=DataRole.TRAIN
+                        )
+                    },
+                ),
+                source=source,
+                env=environment,
+                reproducibility=settings,
+            )
+
+    payload_reads: list[str] = []
+    hashes: list[int] = []
+    original_path = RunFetcher.path
+    original_hash = VerifiedObjectCache.verify_path
+
+    def observe_payload(fetcher: RunFetcher, reference: ResolvedFileRef) -> Path:
+        """Observe actual payload resolution, not metadata."""
+        if reference.stored_at.path.endswith("/atlas.bin"):
+            payload_reads.append(reference.stored_at.path)
+        return original_path(fetcher, reference)
+
+    def observe_hash(reference: ResolvedFileRef, path: Path) -> Path:
+        """Count full verification passes over the selected artifact."""
+        if reference.stored_at.path.endswith("/atlas.bin"):
+            hashes.append(reference.bytes)
+        return original_hash(reference, path)
+
+    monkeypatch.setattr(RunFetcher, "path", observe_payload)
+    monkeypatch.setattr(VerifiedObjectCache, "verify_path", staticmethod(observe_hash))
+    invoke = Mock(wraps=_attempt.execute_stage_process)
+    monkeypatch.setattr(_attempt, "execute_stage_process", invoke)
+
+    leaf.write_text(dirty)
+    # Preserve the import scope while compiling its live callable.
+    with consumer_draft() as draft:
+        compiled = _compile_plan(root, draft)
+        spec = load_stage_document(
+            parse_yaml_bytes(compiled.files[compiled.run.stages[0].spec])
+        )
+        assert isinstance(spec, ComputationApplication)
+        dependencies = {dep.path: dep for dep in spec.implementation.dependencies}
+        assert set(dependencies) == {"bridge.py", "leaf.py"}
+        assert (
+            dependencies["leaf.py"].sha256
+            == hashlib.sha256(leaf.read_bytes()).hexdigest()
+        )
+        assert compiled.run.source.commit == commit
+        with pytest.raises(VerificationError, match="leaf.py.*differs from frozen Git"):
+            freeze_run_plan(root, draft)
+        # A saved malformed plan from an older version must also be rejected.
+        malformed = _save_compiled_plan(root, compiled, None)
+    report = preflight_plan(root, malformed.files[-1], plan=malformed.reference)
+    assert not report.ready
+    assert any("leaf.py" in check.message for check in report.checks)
+    with pytest.raises(RunAdmissionError, match="leaf.py.*differs from frozen Git"):
+        execute_attempt(root, malformed.files[-1], plan=malformed.reference)
+    assert not payload_reads
+    assert not hashes
+    invoke.assert_not_called()
+    assert not (root / "stage-called").exists()
+
+    leaf.write_text(committed)
+    with consumer_draft() as draft:
+        matching = freeze_run_plan(root, draft)
+    payload_reads.clear()
+    hashes.clear()
+    leaf.unlink()
+    report = preflight_plan(root, matching.files[-1], plan=matching.reference)
+    assert not report.ready
+    assert any("leaf.py" in check.message for check in report.checks)
+    with pytest.raises(RunAdmissionError, match="leaf.py"):
+        execute_attempt(root, matching.files[-1], plan=matching.reference)
+    assert not payload_reads and not hashes
+    invoke.assert_not_called()
+    leaf.write_text(committed)
+
+    # A newly created source absent from the frozen commit is also rejected.
+    run_git(root, "rm", "--quiet", "leaf.py")
+    run_git(root, "commit", "--quiet", "-m", "remove leaf")
+    missing_commit = run_git(root, "rev-parse", "HEAD")
+    source = GitSource(repository=REPOSITORY, commit=missing_commit)
+    environment = environment.model_copy(
+        update={
+            "lockfile": environment.lockfile.model_copy(
+                update={"commit": missing_commit}
+            )
+        }
+    )
+    leaf.write_text(committed)
+    with consumer_draft() as draft:
+        with pytest.raises(
+            VerificationError, match="leaf.py.*unavailable in frozen Git"
+        ):
+            freeze_run_plan(root, draft)
+    assert not payload_reads and not hashes
+    invoke.assert_not_called()
+
+    # The original committed dependency is available and executes normally.
+    with workflow(root):
+        result = execute_attempt(root, matching.files[-1], plan=matching.reference)
+    assert result.status == "succeeded"
+    assert payload_reads
+    assert len(hashes) == 1, hashes
+    assert invoke.call_count == 1
+    assert "atlas" in invoke.call_args.kwargs["input_paths"]
+    assert (root / "stage-called").exists()
 
 
 def test_preflight_failure_exposes_no_completed_stage(
