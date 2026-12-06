@@ -25,16 +25,16 @@ verified run evidence
 
 ## Install VIPER
 
-Install VIPER [0.7.2b1 developer preview](https://github.com/pvd232/viper/releases/tag/preview-0.7.2b1) in your project environment:
+Install VIPER [0.7.2b2 developer preview](https://github.com/pvd232/viper/releases/tag/preview-0.7.2b2) in your project environment:
 
 ```bash
-python -m pip install 'viper-provenance==0.7.2b1' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b1
+python -m pip install 'viper-provenance==0.7.2b2' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b2
 ```
 
 With uv, add it to your project:
 
 ```bash
-uv add 'viper-provenance==0.7.2b1' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b1
+uv add 'viper-provenance==0.7.2b2' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b2
 ```
 
 The base installation supports local artifact management, provenance inspection,
@@ -51,7 +51,7 @@ VIPER requires Python 3.11 or newer. Clone the repository, create an isolated
 environment, and run the CPU example:
 
 ```bash
-git clone --branch preview-0.7.2b1 https://github.com/pvd232/viper.git
+git clone --branch preview-0.7.2b2 https://github.com/pvd232/viper.git
 cd viper
 python -m venv .venv
 source .venv/bin/activate
@@ -96,6 +96,7 @@ import json
 from pathlib import Path
 
 from viper import execution
+from viper.artifact_values import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
@@ -298,7 +299,7 @@ Create a dedicated environment outside VIPER's Git repository. Install
 ```bash
 python -m venv viper-env
 source viper-env/bin/activate
-python -m pip install 'viper-provenance==0.7.2b1' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b1
+python -m pip install 'viper-provenance==0.7.2b2' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b2
 mkdir my-workspace
 cd my-workspace
 viper init

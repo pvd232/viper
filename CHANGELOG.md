@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.7.2b2 — beta
+
+- Verify frozen workspace source dependencies before admitting artifact payloads.
+- Reuse descriptor-checked file observations across the coordinator and stage workers.
+- Replace path-based artifact loaders with read-only file values and immutable directory mappings, eliminating full temporary payload copies.
+- Retain the typed input accessors and NumPy default introduced in 0.7.2b1.
+
 ## 0.7.2b1 — beta
 
 - Add typed file and directory accessors to stage contexts.

@@ -57,6 +57,7 @@ import json
 from pathlib import Path
 
 from viper import execution
+from viper.artifact_values import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
