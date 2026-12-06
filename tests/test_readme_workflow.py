@@ -792,7 +792,9 @@ def test_documented_http_request_identifies_the_example_file() -> None:
         request.expected_body_sha256 == hashlib.sha256(source.read_bytes()).hexdigest()
     )
     assert request.expected_body_bytes == source.stat().st_size
-    assert namespace["load_text"](source) == source.read_text(encoding="utf-8")
+    assert namespace["load_text"](
+        LiveOutputObjects({"dataset": source})["dataset"]
+    ) == source.read_text(encoding="utf-8")
 
 
 def test_documented_checkpoint_round_trip(capsys: pytest.CaptureFixture[str]) -> None:

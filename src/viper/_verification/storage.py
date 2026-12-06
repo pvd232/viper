@@ -590,6 +590,7 @@ def load_verified_artifact(
     if cached is not None:
         return cached
 
+    observe = getattr(owner, "observe_path", VerifiedObjectCache.observe_path)
     with tempfile.TemporaryDirectory(prefix="viper-artifact-") as directory:
         root = Path(directory)
         members = []
@@ -606,8 +607,8 @@ def load_verified_artifact(
                 sha256=file.reference.sha256,
                 bytes=file.reference.bytes,
             )
-            observed = VerifiedObjectCache.observe_path(identity, path)
-            members.append((identity, path, observed))
+            observed = observe(identity, path)
+            members.append((identity, (path, observed)))
 
         materialized_loader = root / loader_reference.path
         materialized_loader.parent.mkdir(parents=True, exist_ok=True)

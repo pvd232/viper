@@ -19,9 +19,10 @@ import viper._subprocess as subprocess
 
 from .._cloud import source_file
 from .._schema import ArtifactName, RelPath
+from .._source import RunFetcher
 from .._verification.paths import run_root
-from .._verified_cache import VerifiedObjectCache
 from ..artifact_values import (
+    ObservedPath,
     ResolvedArtifact,
     ResolvedBundleArtifact,
     ResolvedBundleMember,
@@ -102,12 +103,9 @@ class StageWorkerContext(BaseModel):
     result_path: Path
     physical_inputs: dict[str, RelPath] = Field(default_factory=dict)
     input_identities: tuple[ReuseInputIdentity, ...] = ()
-    input_observations: dict[str, tuple[tuple[int, int, int, int], ...]] = Field(
-        default_factory=dict
-    )
-    producer_inputs: dict[str, tuple[ResolvedFileRef, ...]] = Field(
-        default_factory=dict
-    )
+    producer_inputs: dict[
+        str, tuple[tuple[ResolvedFileRef, ObservedPath | None], ...]
+    ] = Field(default_factory=dict)
     targets: tuple[PublicationTarget, ...] = ()
     reader_store: RelPath = ".viper/store"
 
@@ -288,6 +286,7 @@ def execute_stage_process(
     *,
     plan_identity: FileIdentity,
     experiment_identity: FileIdentity,
+    fetcher: RunFetcher,
     attempt_id: int = 1,
     input_paths: dict[str, Path] | None = None,
     timeout_seconds: float | None = None,
@@ -306,30 +305,31 @@ def execute_stage_process(
     except (WorkspaceError, OSError, ValueError) as exc:
         raise StageExecutionError(str(exc)) from exc
 
-    supplied_inputs = {} if input_paths is None else input_paths
-    physical_inputs: dict[str, str] = {}
-    for name, path in supplied_inputs.items():
-        resolved_path = path.resolve()
-        physical_inputs[name] = resolved_path.relative_to(root).as_posix()
-    lazy_inputs = {
-        name: references
-        for name, references in (producer_inputs or {}).items()
-        if name not in supplied_inputs
+    supplied_inputs = input_paths or {}
+    physical_inputs = {
+        name: path.resolve().relative_to(root).as_posix()
+        for name, path in supplied_inputs.items()
     }
-    observations = {
-        identity.input_name: tuple(
-            VerifiedObjectCache.observe_path(
-                file,
-                supplied_inputs[identity.input_name]
-                if file.relative_path is None
-                else supplied_inputs[identity.input_name] / file.relative_path,
+    producers = producer_inputs or {}
+    bound = {}
+    for identity in input_identities:
+        name = identity.input_name
+        if name not in producers:
+            continue
+        members = []
+        for file, reference in zip(identity.files, producers[name], strict=True):
+            path = supplied_inputs.get(name)
+            if path is None:
+                path = fetcher._verified_paths.get(reference)
+            elif file.relative_path is not None:
+                path /= file.relative_path
+            members.append(
+                (
+                    reference,
+                    None if path is None else (path, fetcher.observe_path(file, path)),
+                )
             )
-            for file in identity.files
-        )
-        for identity in input_identities
-        if identity.input_name in supplied_inputs
-        and identity.input_name in (producer_inputs or {})
-    }
+        bound[name] = tuple(members)
     attempt_root = (
         root / ".viper/workspaces" / str(run.run_id) / f"attempt-{attempt_id}"
     )
@@ -369,8 +369,7 @@ def execute_stage_process(
             experiment_identity=experiment_identity,
             result_path=result_path,
             input_identities=input_identities,
-            input_observations=observations,
-            producer_inputs=lazy_inputs,
+            producer_inputs=bound,
             targets=targets,
             reader_store=reader_store,
             physical_inputs=physical_inputs,

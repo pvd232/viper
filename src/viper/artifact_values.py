@@ -156,12 +156,16 @@ def stream_file_identity(stream: BinaryIO) -> FileIdentity:
     return FileIdentity(sha256=digest.hexdigest(), bytes=size)
 
 
+FileObservation = tuple[int, int, int, int]
+ObservedPath = tuple[Path, FileObservation]
+
+
 @contextmanager
 def open_file(
     path: Path,
     *,
     expected: FileIdentity | None = None,
-    observation: tuple[int, int, int, int] | None = None,
+    observation: FileObservation | None = None,
 ) -> Iterator[BinaryIO]:
     """Open read-only bytes and check mutable content when an identity is supplied."""
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -175,22 +179,21 @@ def open_file(
         observed = LocalSource.observation(status)
         if not stat.S_ISREG(status.st_mode):
             raise ValueError("artifact payload is not a regular file")
-        if observation is not None and (
-            observed != observation
-            or expected is None
-            or status.st_size != expected.bytes
-            or LocalSource.observation(path.lstat()) != observed
-        ):
+        if observation is not None and (expected is None or observed != observation):
             raise ValueError("verified payload changed before opening")
-        if observation is None and expected is not None:
-            identity = stream_file_identity(stream)
-            if (identity.sha256, identity.bytes) != (expected.sha256, expected.bytes):
-                raise ValueError("live output bytes differ from the selected identity")
+        if expected is not None:
+            if status.st_size != expected.bytes:
+                raise ValueError("live output bytes differ: byte-count mismatch")
+            if observation is None:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()  # type: ignore[arg-type]
+                stream.seek(0)
+                if digest != expected.sha256:
+                    raise ValueError("live output bytes differ: SHA-256 mismatch")
             if (
                 LocalSource.observation(os.fstat(stream.fileno())) != observed
                 or LocalSource.observation(path.lstat()) != observed
             ):
-                raise ValueError("verified payload changed during hashing")
+                raise ValueError("payload changed during verification")
         try:
             yield stream
         finally:

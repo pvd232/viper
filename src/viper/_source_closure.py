@@ -26,7 +26,7 @@ def _source_file(value: object) -> Path | None:
         source = inspect.getsourcefile(value)
     except TypeError:
         return None
-    return None if source is None else Path(source).resolve()
+    return None if source is None or source.startswith("<") else Path(source).resolve()
 
 
 def workspace_dependency_refs(

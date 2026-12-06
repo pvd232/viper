@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
-import stat
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -13,11 +11,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ._cloud import LocalSource
-from .artifact_values import open_file
+from .artifact_values import FileObservation, open_file
 from .evidence import VerificationError
 from .references import FileIdentity, ResolvedFileRef, mismatch
 
-VerifiedFiles = dict[tuple[Path, str, int], tuple[int, int, int, int]]
+VerifiedFiles = dict[tuple[Path, str, int], FileObservation]
 _CHECKED_FILES: ContextVar[VerifiedFiles | None] = ContextVar(
     "viper_checked_files", default=None
 )
@@ -69,27 +67,19 @@ class VerifiedObjectCache:
         return verify_resolved_file_bytes(reference, path.read_bytes())
 
     @staticmethod
-    def observe_path(reference: FileIdentity, path: Path) -> tuple[int, int, int, int]:
-        """Bind one full hash to the exact, stable opened file observation."""
+    def observe_path(reference: FileIdentity, path: Path) -> FileObservation:
+        """Bind verification to an unchanged opened descriptor."""
         checked = _CHECKED_FILES.get()
         key = (path, reference.sha256, reference.bytes)
-        with open_file(path) as stream:
-            status = os.fstat(stream.fileno())
-            observed = LocalSource.observation(status)
-            if not stat.S_ISREG(status.st_mode) or status.st_size != reference.bytes:
-                raise VerificationError("byte-count mismatch or nonregular payload")
-            if checked is None or checked.get(key) != observed:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()  # type: ignore[arg-type]
-                if digest != reference.sha256:
-                    raise VerificationError(
-                        f"SHA-256 mismatch: expected {reference.sha256}, "
-                        f"received {digest}"
-                    )
-            if (
-                LocalSource.observation(os.fstat(stream.fileno())) != observed
-                or LocalSource.observation(path.lstat()) != observed
-            ):
-                raise VerificationError("payload changed during verification")
+        observed = LocalSource.observation(path.lstat())
+        cached = checked is not None and checked.get(key) == observed
+        try:
+            with open_file(
+                path, expected=reference, observation=observed if cached else None
+            ) as stream:
+                observed = LocalSource.observation(os.fstat(stream.fileno()))
+        except ValueError as exc:
+            raise VerificationError(str(exc)) from exc
         if checked is not None:
             checked[key] = observed
         return observed

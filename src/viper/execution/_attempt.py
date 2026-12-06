@@ -831,6 +831,7 @@ def execute_attempt(
                             input_paths=input_paths,
                             input_identities=reuse_input_identities,
                             producer_inputs=producer_input_references,
+                            fetcher=fetcher,
                             targets=publication.targets,
                             reader_store=store.store,
                             timeout_seconds=timeout_seconds,

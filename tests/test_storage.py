@@ -848,7 +848,7 @@ def test_new_execution_checks_a_previously_read_local_file(
     tmp_path: Path,
     method: str,
 ) -> None:
-    """Reuse a check within one execution and detect changes in the next."""
+    """Reject changed bytes even in a previously verified reader."""
     store = ArtifactStore(tmp_path)
     raw = b"large artifact"
     reference = store.resolved_files({"runs/example/large.bin": raw})[0]
@@ -858,7 +858,8 @@ def test_new_execution_checks_a_previously_read_local_file(
     path = trusted.path(reference)
     path.write_bytes(b"other artifact")
 
-    assert trusted.path(reference) == path
+    with pytest.raises(VerificationError, match="SHA-256 mismatch"):
+        getattr(trusted, method)(reference)
     with pytest.raises(VerificationError, match="SHA-256 mismatch"):
         fetcher = RunFetcher(tmp_path, store, CONSUMER_REPOSITORY)
         getattr(fetcher, method)(reference)

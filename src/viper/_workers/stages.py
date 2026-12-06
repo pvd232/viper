@@ -287,27 +287,28 @@ def main(argv: list[str] | None = None) -> int:
 
         input_paths = _workspace_paths(root, worker_context.physical_inputs)
         identities = {item.input_name: item for item in worker_context.input_identities}
-        lazy = worker_context.producer_inputs
+        producers = worker_context.producer_inputs
         if (
             len(identities) != len(worker_context.input_identities)
             or set(identities) != set(binding.inputs)
-            or set(identities) != set(input_paths) | set(lazy)
-            or set(input_paths) & set(lazy)
+            or set(identities) != set(input_paths) | set(producers)
         ):
             raise ValueError("startup.context: input identities differ")
-        if lazy and stage.file_access == "declared":
+        if stage.file_access == "declared" and (
+            set(producers) - set(input_paths)
+            or any(
+                observed is None for refs in producers.values() for _, observed in refs
+            )
+        ):
             raise ValueError(
                 "startup.context: declared file access requires local inputs"
             )
         values = {
-            name: local_object(
-                path,
-                identities[name].files,
-                observations=worker_context.input_observations.get(name),
-            )
+            name: local_object(path, identities[name].files)
             for name, path in input_paths.items()
+            if name not in producers
         }
-        if lazy:
+        if producers:
             fetcher = RunFetcher(
                 root,
                 ArtifactStore(
@@ -317,8 +318,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             values.update(
                 {
-                    name: reference_object(identities[name].files, refs, fetcher.open)
-                    for name, refs in lazy.items()
+                    name: reference_object(
+                        identities[name].files,
+                        refs,
+                        fetcher.open,
+                    )
+                    for name, refs in producers.items()
                 }
             )
         input_objects = MappingProxyType(values)

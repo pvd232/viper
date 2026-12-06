@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from . import keys
 from ._schema import ArtifactName
-from .artifact_values import artifact_value, open_file
+from .artifact_values import ObservedPath, artifact_value, open_file
 from .references import CallableRef, mismatch
 from .resume import ResumeState, resume_state_load_context
 from .reuse import ReuseFileIdentity
@@ -35,7 +35,7 @@ class ArtifactLoaderWorkerContext(BaseModel):
     loader: CallableRef
     loader_path: Path
     artifact_name: ArtifactName
-    members: tuple[tuple[ReuseFileIdentity, Path, tuple[int, int, int, int]], ...]
+    members: tuple[tuple[ReuseFileIdentity, ObservedPath], ...]
     run: RunPlan
     result_path: Path
 
@@ -102,7 +102,7 @@ def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
             f"artifact.loader: symbol {context.loader.symbol!r} is not callable"
         )
     try:
-        paths = {member: (path, observed) for member, path, observed in context.members}
+        paths = dict(context.members)
 
         def opener(member: ReuseFileIdentity) -> AbstractContextManager[BinaryIO]:
             path, observed = paths[member]

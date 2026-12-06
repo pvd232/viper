@@ -39,8 +39,8 @@ class RowLimit(BuildConfig):
     rows: int = Field(default=2, ge=1)
 
 
-def load_text(value: Path | ArtifactObject) -> str:
-    if isinstance(value, (Path, FileObject)):
+def load_text(value: ArtifactObject) -> str:
+    if isinstance(value, FileObject):
         return value.read_text(encoding="utf-8")
     raise TypeError("expected a single-file artifact")
 

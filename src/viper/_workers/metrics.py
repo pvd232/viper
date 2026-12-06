@@ -105,7 +105,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             values = inputs if dependency.source == "input" else artifacts
             values[dependency.name] = reference_object(
-                identity.files, binding.files, fetcher.open
+                identity.files,
+                tuple((ref, None) for ref in binding.files),
+                fetcher.open,
             )
             # Each independent measurement still verifies every dependency.
             for ref in binding.files:

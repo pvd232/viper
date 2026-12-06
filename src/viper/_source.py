@@ -25,10 +25,11 @@ from ._verified_cache import (
     verification_scope,
     verify_resolved_file_bytes,
 )
-from .artifact_values import open_file
+from .artifact_values import FileObservation, open_file
 from .cloud import CloudReference, ViperCloud
 from .evidence import VerificationError, VerificationPolicy, VerifiedProducerRun
 from .references import (
+    FileIdentity,
     GitFileRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
@@ -393,16 +394,21 @@ class RunFetcher:
         assert isinstance(path, Path)
         return path
 
+    def observe_path(self, reference: FileIdentity, path: Path) -> FileObservation:
+        """Reuse verification within this fetcher's active reader lifetime."""
+        with verification_scope(self._checked_files):
+            return VerifiedObjectCache.observe_path(reference, path)
+
     @contextmanager
     def open(self, reference: ResolvedFileRef) -> Iterator[BinaryIO]:
         """Open checked bytes while this fetcher's reader protection is active."""
         # path() acquires the existing workflow/standalone reader hold before
         # materializing anything. Do not expose a filename through the stream.
-        with verification_scope(self._checked_files):
-            path = self.path(reference)
-            observed = VerifiedObjectCache.observe_path(reference, path)
-            with open_file(path, expected=reference, observation=observed) as stream:
-                yield stream
+        path = self.path(reference)
+        with open_file(
+            path, expected=reference, observation=self.observe_path(reference, path)
+        ) as stream:
+            yield stream
 
     def remember_path(self, reference: ResolvedFileRef, path: Path) -> None:
         """Remember a file whose byte count and SHA-256 were checked during publication.
@@ -418,8 +424,7 @@ class RunFetcher:
             self.path(reference)
             return
         self._hold(reference)
-        with verification_scope(self._checked_files):
-            VerifiedObjectCache.verify_path(reference, path)
+        self.observe_path(reference, path)
         self._record_path(reference, path)
         self._verified_paths[reference] = path
 

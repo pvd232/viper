@@ -541,9 +541,17 @@ class FileVerificationTests(unittest.TestCase):
         """Verify that artifact loaders receive immutable file values."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        original = Path(directory.name) / "original.bin"
+        root = Path(directory.name)
         content = b"model parameters"
-        original.write_bytes(content)
+        store = ArtifactStore(root)
+        reference = store.resolved_files({"original.bin": content})[0]
+        reader = RunFetcher(root, store, "")
+        self.addCleanup(reader.close)
+        with unittest.mock.patch(
+            "hashlib.file_digest", wraps=hashlib.file_digest
+        ) as hashes:
+            original = reader.path(reference)
+        self.assertEqual(hashes.call_count, 1)
         status = original.stat()
         loader_raw = (
             b"import os\n"
@@ -594,14 +602,23 @@ class FileVerificationTests(unittest.TestCase):
             ),
         )
 
-        validation = load_verified_artifact(
-            run,
-            declaration,
-            TrainKeys.MODEL,
-            verified,
-            policy=POLICY,
-            fetcher=SyntheticSourceReader(lambda _: loader_raw),
-        )
+        with (
+            unittest.mock.patch.object(
+                reader, "read_executable_source", return_value=loader_raw
+            ),
+            unittest.mock.patch(
+                "hashlib.file_digest", wraps=hashlib.file_digest
+            ) as hashes,
+        ):
+            validation = load_verified_artifact(
+                run,
+                declaration,
+                TrainKeys.MODEL,
+                verified,
+                policy=POLICY,
+                fetcher=reader,
+            )
+        self.assertEqual(hashes.call_count, 0)
 
         self.assertEqual(validation.guarantee, "artifact.loadability")
         self.assertEqual(original.read_bytes(), content)

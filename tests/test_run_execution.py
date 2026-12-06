@@ -1249,7 +1249,9 @@ def test_stage_does_not_materialize_unused_bound_input(
         assert set(references) == set(names)
         values = {
             identity.input_name: reference_object(
-                identity.files, references[identity.input_name], fetcher.open
+                identity.files,
+                tuple((ref, None) for ref in references[identity.input_name]),
+                fetcher.open,
             )
             for identity in identities
         }
@@ -2278,7 +2280,8 @@ def test_transitive_source_admission_precedes_payload_access(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reject dirty and absent transitive source before touching stored payloads."""
-    root = tmp_path
+    root = tmp_path / "workspace"
+    root.mkdir()
     run_git(root, "init", "--quiet")
     run_git(root, "config", "user.email", "viper@example.com")
     run_git(root, "config", "user.name", "VIPER Test")
@@ -2291,8 +2294,15 @@ def test_transitive_source_admission_precedes_payload_access(
         "@build(config=BuildConfig)\n"
         "def produce(context):\n"
         "    context.outputs['atlas'].write_bytes(b'atlas')\n"
+        "    bundle = context.outputs['bundle']\n"
+        "    (bundle / 'nested').mkdir(parents=True)\n"
+        "    (bundle / 'a.bin').write_bytes(b'a' * 4096)\n"
+        "    (bundle / 'nested/b.bin').write_bytes(b'b' * 8192)\n"
         "def load(path):\n"
         "    return path.read_bytes()\n"
+        "def load_bundle(files):\n"
+        "    assert tuple(files) == ('a.bin', 'nested/b.bin')\n"
+        "    return tuple(f.read_bytes() for f in files.values())\n"
     )
     (root / "consumer.py").write_text(
         "from pathlib import Path\n"
@@ -2303,6 +2313,9 @@ def test_transitive_source_admission_precedes_payload_access(
         "@build(config=BuildConfig)\n"
         "def consume(context):\n"
         "    Path('stage-called').touch()\n"
+        "    files = context.inputs['bundle']\n"
+        "    assert files['a.bin'].read_bytes() == b'a' * 4096\n"
+        "    assert files['nested/b.bin'].read_bytes() == b'b' * 8192\n"
         "    context.outputs['qc'].write_bytes("
         "bridge.transform(context.inputs['atlas'].read_bytes()))\n"
     )
@@ -2335,9 +2348,16 @@ def test_transitive_source_admission_precedes_payload_access(
                             path="atlas.bin",
                             loader=module.load,
                             data_role=DataRole.TRAIN,
-                        )
+                        ),
+                        "bundle": output(
+                            path="bundle",
+                            kind="bundle",
+                            loader=module.load_bundle,
+                            data_role=DataRole.TRAIN,
+                        ),
                     },
                 ),
+                output="atlas",
                 source=source,
                 env=environment,
                 reproducibility=settings,
@@ -2346,6 +2366,16 @@ def test_transitive_source_admission_precedes_payload_access(
     producer = execute_attempt(
         root, producer_plan.files[-1], plan=producer_plan.reference
     )
+
+    # Force the two bundle members to live at independent content-cache paths.
+    store = ArtifactStore(root)
+    snapshot = producer.latest_attempt.resolved_stages[0].snapshot
+    for member in store.snapshot_files(snapshot):
+        if "/artifacts/build/bundle/" in member.path:
+            reference = resolve_snapshot_file_ref(snapshot, member)
+            path = store.resolve(reference)
+            store._objects.write(reference, path.read_bytes())
+            path.unlink()
 
     @contextmanager
     def consumer_draft() -> Iterator[RunPlanDraft]:
@@ -2361,7 +2391,14 @@ def test_transitive_source_admission_precedes_payload_access(
                             "atlas",
                             path="inputs/atlas.bin",
                             data_role=DataRole.TRAIN,
-                        )
+                        ),
+                        "bundle": run_artifact(
+                            producer.path,
+                            "build",
+                            "bundle",
+                            path="inputs/bundle",
+                            data_role=DataRole.TRAIN,
+                        ),
                     },
                     outputs={
                         "qc": output(
@@ -2381,18 +2418,37 @@ def test_transitive_source_admission_precedes_payload_access(
 
     def observe_payload(fetcher: RunFetcher, reference: ResolvedFileRef) -> Path:
         """Observe actual payload resolution, not metadata."""
-        if reference.stored_at.path.endswith("/atlas.bin"):
+        if reference.bytes in (5, 4096, 8192):
             payload_reads.append(reference.stored_at.path)
         return original_path(fetcher, reference)
 
     def observe_hash(stream, *args, **kwargs):
         """Count full verification passes over the selected artifact."""
-        if os.fstat(stream.fileno()).st_size == 5:
-            hashes.append(5)
+        size = os.fstat(stream.fileno()).st_size
+        if size in (5, 4096, 8192):
+            hashes.append(size)
         return original_hash(stream, *args, **kwargs)
 
     monkeypatch.setattr(RunFetcher, "path", observe_payload)
     monkeypatch.setattr(hashlib, "file_digest", observe_hash)
+    child_hashes = tmp_path / "child-hashes"
+    instrumentation = tmp_path / "sitecustomize.py"
+    instrumentation.write_text(
+        "import hashlib, os\n"
+        f"with open({str(child_hashes)!r}, 'a') as log:\n"
+        "    log.write('start:' + os.environ.get('VIPER_CONTEXT_PATH', '') + '\\n')\n"
+        "original = hashlib.file_digest\n"
+        "def digest(stream, *args, **kwargs):\n"
+        "    size = os.fstat(stream.fileno()).st_size\n"
+        "    if size in (5, 4096, 8192):\n"
+        f"        with open({str(child_hashes)!r}, 'a') as log:\n"
+        "            log.write(str(size) + '\\n')\n"
+        "    return original(stream, *args, **kwargs)\n"
+        "hashlib.file_digest = digest\n"
+    )
+    monkeypatch.setenv(
+        "PYTHONPATH", str(tmp_path) + os.pathsep + os.environ.get("PYTHONPATH", "")
+    )
     invoke = Mock(wraps=_attempt.execute_stage_process)
     monkeypatch.setattr(_attempt, "execute_stage_process", invoke)
 
@@ -2467,9 +2523,12 @@ def test_transitive_source_admission_precedes_payload_access(
         result = execute_attempt(root, matching.files[-1], plan=matching.reference)
     assert result.status == "succeeded"
     assert payload_reads
-    assert len(hashes) == 1, hashes
+    assert sorted(hashes) == [5, 4096, 8192], hashes
+    child_events = child_hashes.read_text().splitlines()
+    assert any(event.endswith(".build.context.json") for event in child_events)
+    assert all(event.startswith("start:") for event in child_events), child_events
     assert invoke.call_count == 1
-    assert "atlas" in invoke.call_args.kwargs["input_paths"]
+    assert not invoke.call_args.kwargs["input_paths"]
     assert (root / "stage-called").exists()
 
 
