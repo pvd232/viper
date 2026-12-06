@@ -228,7 +228,7 @@ class ReproducibilitySpec(ProtocolModel):
 class NumPyReproducibilitySpec(ProtocolModel):
     """CPU execution with explicit Python and NumPy startup controls."""
 
-    framework: Literal["numpy"]
+    framework: Literal["numpy"] = "numpy"
     threads: int = Field(default=1, ge=1)
     numpy_randomness: NumPyRandomnessSpec = Field(
         default_factory=lambda: NumPyRandomnessSpec(capture_legacy_global=True)

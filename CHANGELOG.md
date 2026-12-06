@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.7.2b1 — beta
+
+- Add typed file and directory accessors to stage contexts.
+- Default the NumPy reproducibility framework to NumPy.
+
 ## 0.7.1 — 2026-12-04
 
 - Seal the current training corpus independently of the starter's fixed holdout.

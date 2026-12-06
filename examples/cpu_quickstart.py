@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 from viper import execution
-from viper.artifact_values import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
@@ -55,8 +54,7 @@ def mean_squared_error(
 @train(config=TrainConfig)
 def fit(context: StageContext[TrainConfig]) -> None:
     """Fit ``y = weight * x`` with gradient descent on the local CPU."""
-    dataset = context.inputs["dataset"]
-    assert isinstance(dataset, FileObject)
+    dataset = context.input_file("dataset")
     rows = [
         tuple(float(value) for value in line.split(","))
         for line in dataset.read_text(encoding="utf-8").splitlines()[1:]

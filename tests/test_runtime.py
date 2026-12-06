@@ -5,8 +5,29 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter, ValidationError
 
 import viper.runtime as runtime
+
+
+def test_numpy_framework_defaults_without_changing_serialized_identity() -> None:
+    """Default construction retains the explicit canonical framework discriminator."""
+    implicit = runtime.NumPyReproducibilitySpec()
+    explicit = runtime.NumPyReproducibilitySpec(framework="numpy")
+    assert implicit == explicit
+    assert implicit.model_dump_json() == explicit.model_dump_json()
+    assert implicit.model_dump()["framework"] == "numpy"
+    adapter = TypeAdapter(runtime.RuntimeSpec)
+    assert isinstance(
+        adapter.validate_json(implicit.model_dump_json()),
+        runtime.NumPyReproducibilitySpec,
+    )
+    assert isinstance(
+        adapter.validate_json(runtime.JaxReproducibilitySpec().model_dump_json()),
+        runtime.JaxReproducibilitySpec,
+    )
+    with pytest.raises(ValidationError):
+        runtime.NumPyReproducibilitySpec.model_validate({"framework": "jax"})
 
 
 class _Distribution:

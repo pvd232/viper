@@ -57,7 +57,6 @@ import json
 from pathlib import Path
 
 from viper import execution
-from viper.artifact_values import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
@@ -108,7 +107,7 @@ def mean_squared_error(
 VIPER constructs a `StageContext[TrainConfig]` and passes it to `fit` when the
 stage runs. The declaration in step 3 supplies the names used here:
 
-- `context.inputs["dataset"]` is the immutable value of the declared CSV input.
+- `context.input_file("dataset")` is the immutable value of the declared CSV input.
 - `context.outputs["model"]` and `context.outputs["resume_state"]` are the
   destinations for the two output files.
 - `context.metrics["mean_squared_error"]` is the handle for the attached
@@ -126,8 +125,7 @@ all attributes and their declaration sources.
 @train(config=TrainConfig)
 def fit(context: StageContext[TrainConfig]) -> None:
     """Fit ``y = weight * x`` with gradient descent on the local CPU."""
-    dataset = context.inputs["dataset"]
-    assert isinstance(dataset, FileObject)
+    dataset = context.input_file("dataset")
     rows = [
         tuple(float(value) for value in line.split(","))
         for line in dataset.read_text(encoding="utf-8").splitlines()[1:]

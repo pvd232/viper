@@ -181,8 +181,7 @@ def mean_squared_error(_context: MetricContext[MetricConfig], value: float) -> f
 @train(config=JaxTrainConfig)
 def fit(context: StageContext[JaxTrainConfig]) -> None:
     """Perform JAX training with explicit keys inside VIPER's checkpoint schema."""
-    dataset = context.inputs["dataset"]
-    assert isinstance(dataset, FileObject)
+    dataset = context.input_file("dataset")
     rows = [
         tuple(float(value) for value in line.split(","))
         for line in dataset.read_text().splitlines()[1:]
@@ -190,9 +189,8 @@ def fit(context: StageContext[JaxTrainConfig]) -> None:
     x = jnp.asarray([row[0] for row in rows], dtype=jnp.float32)
     y = jnp.asarray([row[1] for row in rows], dtype=jnp.float32)
     if "model" in context.inputs:
-        model = context.inputs["model"]
-        checkpoint = context.inputs["resume_state"]
-        assert isinstance(model, FileObject) and isinstance(checkpoint, FileObject)
+        model = context.input_file("model")
+        checkpoint = context.input_file("resume_state")
         state = restore_state(
             model, checkpoint, context.jax_keys, context.numpy_generators
         )

@@ -32,19 +32,19 @@ config values when a setting must affect computation.
 For a single-file input named `dataset`, read through its file value:
 
 ```text
-value = context.inputs["dataset"]
-assert isinstance(value, FileObject)
+value = context.input_file("dataset")
 with value.open() as stream:
     dataset = stream.read()
 ```
 
-Import `FileObject` from `viper.artifact_values`. For a bundle input, select the
-relative member name from the mapping and open that file value. The resolver
+For a directory input, use `context.input_dir("dataset")` to obtain the
+read-only mapping of relative member names to file values. Both accessors
+raise `TypeError` if the declared input has the other kind. The resolver
 checks the bytes and supplies a seekable, read-only stream. Output sinks remain
 writable paths. The file value's `identity` holds its SHA-256 and byte count.
 
 The dictionary keys come from your declarations. In the build example below,
-an input named `source` supplies `context.inputs["source"]`, and
+a file input named `source` supplies `context.input_file("source")`, and
 `{'dataset': ...}` supplies `context.outputs["dataset"]`.
 A lookup using an undeclared name raises `KeyError`.
 
