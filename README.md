@@ -25,21 +25,21 @@ verified run evidence
 
 ## Install VIPER
 
-Install VIPER [0.7.1](docs/releases/0.7.1.md) in your project environment:
+Install VIPER [0.7.2b1 developer preview](https://github.com/pvd232/viper/releases/tag/preview-0.7.2b1) in your project environment:
 
 ```bash
-python -m pip install 'viper-provenance==0.7.1'
+python -m pip install 'viper-provenance==0.7.2b1' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b1
 ```
 
 With uv, add it to your project:
 
 ```bash
-uv add 'viper-provenance==0.7.1'
+uv add 'viper-provenance==0.7.2b1' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b1
 ```
 
 The base installation supports local artifact management, provenance inspection,
 and explicitly selected CPU NumPy computation
-(`NumPyReproducibilitySpec(framework="numpy")`). The default PyTorch execution
+(`NumPyReproducibilitySpec()`). The default PyTorch execution
 policy requires `viper-provenance[torch]`. PyTorch training checkpoints require
 the `resume` extra; CPU NumPy and [JAX](docs/how-to/retry-restore-compare.md#jax-training)
 use application-owned checkpoints. The `gcs`, `hf`, `journal`, `jax`, and
@@ -51,7 +51,7 @@ VIPER requires Python 3.11 or newer. Clone the repository, create an isolated
 environment, and run the CPU example:
 
 ```bash
-git clone --branch v0.7.1 https://github.com/pvd232/viper.git
+git clone --branch preview-0.7.2b1 https://github.com/pvd232/viper.git
 cd viper
 python -m venv .venv
 source .venv/bin/activate
@@ -96,7 +96,6 @@ import json
 from pathlib import Path
 
 from viper import execution
-from viper.artifact_values import FileObject
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
@@ -146,8 +145,7 @@ def mean_squared_error(
 @train(config=TrainConfig)
 def fit(context: StageContext[TrainConfig]) -> None:
     """Fit ``y = weight * x`` with gradient descent on the local CPU."""
-    dataset = context.inputs["dataset"]
-    assert isinstance(dataset, FileObject)
+    dataset = context.input_file("dataset")
     rows = [
         tuple(float(value) for value in line.split(","))
         for line in dataset.read_text(encoding="utf-8").splitlines()[1:]
@@ -300,7 +298,7 @@ Create a dedicated environment outside VIPER's Git repository. Install
 ```bash
 python -m venv viper-env
 source viper-env/bin/activate
-python -m pip install 'viper-provenance==0.7.1'
+python -m pip install 'viper-provenance==0.7.2b1' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b1
 mkdir my-workspace
 cd my-workspace
 viper init

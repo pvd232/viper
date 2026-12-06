@@ -14,6 +14,7 @@ from viper import config
 from viper._workers.file_access import StageFileAccessObserver
 from viper._workers.objects import local_object
 from viper._workers.stages import _activate_workspace_modules
+from viper.artifact_values import FileObject
 from viper.reuse import ReuseFileIdentity
 from viper.stages import (
     StageContext,
@@ -82,6 +83,35 @@ def test_stage_context_keeps_live_values_outside_pydantic() -> None:
     assert not any(
         hasattr(context, name) for name in ("run_id", "attempt_id", "stage_id")
     )
+
+
+def test_stage_context_typed_input_accessors() -> None:
+    """Return the original immutable values and reject the wrong input kind."""
+    file = local_object(
+        Path("inputs/data.bin"),
+        (ReuseFileIdentity(sha256="a" * 64, bytes=0),),
+    )
+    assert isinstance(file, FileObject)
+    members = MappingProxyType({"nested/data.bin": file})
+    context = StageContext(
+        config=ExampleTrainConfig(epochs=3),
+        inputs=MappingProxyType({"file": file, "directory": members}),
+        outputs={},
+        metrics={},
+        numpy_generators={},
+    )
+
+    assert context.input_file("file") is file
+    assert context.input_dir("directory") is members
+    assert context.input_dir("directory")["nested/data.bin"] is file
+    with pytest.raises(TypeError, match="directory.*not a file"):
+        context.input_file("directory")
+    with pytest.raises(TypeError, match="file.*not a directory"):
+        context.input_dir("file")
+    with pytest.raises(KeyError, match="missing"):
+        context.input_file("missing")
+    with pytest.raises(KeyError, match="missing"):
+        context.input_dir("missing")
 
 
 def test_stage_loader_requires_exact_decorated_top_level_callable(

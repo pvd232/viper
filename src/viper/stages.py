@@ -24,6 +24,7 @@ from ._schema import (
 )
 from .artifact_values import (
     ArtifactObject,
+    FileObject,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
 )
@@ -83,6 +84,20 @@ class StageContext(Generic[ConfigT]):
     metrics: Mapping[MetricId, MetricHandle]
     numpy_generators: Mapping[HumanId, np.random.Generator]
     jax_keys: Mapping[HumanId, JaxKey] = field(default_factory=dict)
+
+    def input_file(self, name: InputName) -> FileObject:
+        """Return the declared single-file input, rejecting directory inputs."""
+        value = self.inputs[name]
+        if not isinstance(value, FileObject):
+            raise TypeError(f"input {name!r} is a directory, not a file")
+        return value
+
+    def input_dir(self, name: InputName) -> Mapping[RelPath, FileObject]:
+        """Return the declared directory's immutable relative-member mapping."""
+        value = self.inputs[name]
+        if isinstance(value, FileObject):
+            raise TypeError(f"input {name!r} is a file, not a directory")
+        return value
 
 
 class StageDependencyRef(ProtocolModel):

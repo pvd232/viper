@@ -243,7 +243,6 @@ def test_explicit_numpy_runtime_records_and_verifies_only_its_own_controls(
 ) -> None:
     """Verify genuine CPU NumPy evidence without using the Torch implementation."""
     settings = runtime.NumPyReproducibilitySpec(
-        framework="numpy",
         numpy_randomness=NumPyRandomnessSpec(
             generators={"sampling": "PCG64"}, capture_legacy_global=True
         ),
