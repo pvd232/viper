@@ -502,7 +502,7 @@ draft = plan(
         python_env=observe_python_env(),
     ),
 )
-frozen = freeze_run_plan(Path.cwd(), draft)
+frozen = freeze_run_plan(draft)
 print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_id}))
 """,
         ),

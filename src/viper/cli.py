@@ -95,6 +95,14 @@ class _StageInputAction(argparse.Action):
         setattr(namespace, self.dest, [*getattr(namespace, self.dest), selection])
 
 
+def parse_retention_selector(value: str) -> str | dict[str, str]:
+    """Parse a bare artifact name or an exact stage/output pair."""
+    if "." not in value:
+        return value
+    stage_id, artifact_name = parse_artifact_selector(value)
+    return {"stage_id": stage_id, "artifact_name": artifact_name}
+
+
 def parse_query(value: str) -> dict[str, Any]:
     """Parse one catalog query object from the command line."""
     try:
@@ -312,6 +320,7 @@ def build_parser() -> ArgumentParser:
     catalog_refresh = rooted(
         "catalog-refresh",
         "verify terminal runs and rebuild the local catalog",
+        infer=True,
         trust="required",
     )
     catalog_refresh.add_argument("run_paths", nargs="+", type=Path)
@@ -345,7 +354,7 @@ def build_parser() -> ArgumentParser:
         "journal",
         help="parse and encode a saved run's current journal",
     )
-    add_root(journal_publish)
+    add_root(journal_publish, infer_from_path=True)
     _add_source_trust(journal_publish, required=True)
     journal_publish.add_argument("resolved_run", type=Path)
     knowledge_refresh = knowledge_commands.add_parser(
@@ -380,6 +389,7 @@ def build_parser() -> ArgumentParser:
         "export-run",
         "write one terminal run as a portable verified evidence bundle",
         "resolved_run",
+        infer=True,
         trust="required",
     )
     export.add_argument("--output", type=Path, required=True)
@@ -397,7 +407,9 @@ def build_parser() -> ArgumentParser:
         help="diagnose strict Python-environment violations",
     )
 
-    restore = rooted("restore", "restore verified artifacts from one successful run")
+    restore = rooted(
+        "restore", "restore verified artifacts from one successful run", infer=True
+    )
     restore.add_argument("run_reference")
     restore.add_argument(
         "--artifacts",
@@ -408,12 +420,26 @@ def build_parser() -> ArgumentParser:
     )
     restore.add_argument("--output", type=Path)
 
+    retain = rooted("retain", "set local artifact retention", "path", infer=True)
+    retain.add_argument(
+        "--artifact",
+        type=parse_retention_selector,
+        metavar="STAGE.ARTIFACT|NAME",
+        help="artifact selector; defaults to the run estimator",
+    )
+    preferences = retain.add_mutually_exclusive_group(required=True)
+    for preference in ("keep", "offload", "inherit"):
+        preferences.add_argument(
+            f"--{preference}", dest="preference", action="store_const", const=preference
+        )
+
     rooted(
         "plan-diff",
         "compare two complete frozen run plans",
         "left_run_spec",
         "right_run_spec",
         roots=("left_root", "right_root"),
+        infer=True,
     )
 
     status = rooted("status", "read the latest durable state of one local attempt")
@@ -425,7 +451,7 @@ def build_parser() -> ArgumentParser:
         ("publication-status", "inspect saved background publication work"),
         ("retry-publication", "retry a failed publication operation"),
     ):
-        rooted(name, help_text, "operation_path")
+        rooted(name, help_text, "operation_path", infer=True)
 
     compare_runs = rooted(
         "compare-runs",
@@ -433,6 +459,7 @@ def build_parser() -> ArgumentParser:
         "left_path",
         "right_path",
         roots=("left_root", "right_root"),
+        infer=True,
         trust="required",
     )
     compare_runs.add_argument(
@@ -447,7 +474,7 @@ def build_parser() -> ArgumentParser:
         ("verify-pointer", "verify one promoted artifact pointer"),
         ("lineage", "return the verified upstream lineage of one run"),
     ):
-        rooted(name, help_text, "path", trust="required")
+        rooted(name, help_text, "path", infer=True, trust="required")
 
     schema = commands.add_parser("schema", help="return one public JSON Schema")
     schema.add_argument("name")

@@ -956,9 +956,9 @@ def test_additional_publication_uses_a_separate_process(
     monkeypatch.setattr(execution.subprocess, "run", run)
     if reply == "valid":
         assert execution.promote_run_to_cloud(
-            tmp_path,
             original,
             ViperCloudDestination(owner="owner", workspace="runs"),
+            root=tmp_path,
             policy=RunPromotionPolicy(hosts=(host,)),
             limits=limits,
         ) == (copied,)
@@ -968,9 +968,9 @@ def test_additional_publication_uses_a_separate_process(
         )
         with pytest.raises(RunPromotionError, match=message):
             execution.promote_run_to_cloud(
-                tmp_path,
                 original,
                 ViperCloudDestination(owner="owner", workspace="runs"),
+                root=tmp_path,
                 policy=RunPromotionPolicy(hosts=(host,)),
                 limits=limits,
             )

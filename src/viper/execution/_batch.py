@@ -120,7 +120,9 @@ def run_many(
         for item in run_spec_paths:
             if isinstance(item, RunPlanDraft):
                 frozen = freeze_run_plan(
-                    root, item, trusted_source_repositories=trusted_source_repositories
+                    item,
+                    root=root,
+                    trusted_source_repositories=trusted_source_repositories,
                 )
                 inputs.append(
                     (

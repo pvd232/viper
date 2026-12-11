@@ -182,8 +182,8 @@ def content_revision(
     return manifest_revision(files)
 
 
-def _storage_root(
-    root: Path | None, *, session: PublicationSession | None = None
+def storage_root(
+    root: Path | None = None, *, session: PublicationSession | None = None
 ) -> Path:
     """Select the explicit root, active workspace, or nearest workspace marker."""
     owner = session or current_session()
@@ -215,7 +215,7 @@ class ArtifactStore:
         allow_foreign_local: bool = True,
     ) -> None:
         """Choose the store, transfer cache, and original local access policy."""
-        self.repository_root = _storage_root(root)
+        self.repository_root = storage_root(root)
         self.store = store
         self.targets = targets
         scope = local_scope_root()
@@ -1113,7 +1113,7 @@ def _parse_storage_destination(value: object) -> StorageDestination:
 
 def load_storage_settings(root: Path | None = None) -> StorageSettings:
     """Read storage settings from the selected workspace's viper.toml."""
-    root = _storage_root(root)
+    root = storage_root(root)
     try:
         marker = resolve_path(root, "viper.toml", operation="read")
         document = tomllib.loads(marker.read_text(encoding="utf-8"))
@@ -1161,7 +1161,7 @@ def workflow(
     owning workspace and its complete target set.
     """
     owner = session or current_session()
-    root = _storage_root(root, session=owner)
+    root = storage_root(root, session=owner)
     if destination is not None and targets is not None:
         raise PublicationError("select a destination or explicit targets, not both")
     if owner is not None:
@@ -1243,9 +1243,9 @@ def _restore_holds(
 
 
 def import_publication_copies(
-    root: Path,
     copies: Sequence[SnapshotCopy | Mapping[str, object]],
     *,
+    root: Path | None = None,
     targets: tuple[PublicationTarget, ...] = (),
     check_space: Callable[[int], None] | None = None,
     prepare_cloud: Callable[[ViperCloud], None] | None = None,
@@ -1257,7 +1257,7 @@ def import_publication_copies(
     Optional transfer hooks enforce a dedicated budget. Workflow completion
     remains a separate operation.
     """
-    root = root.resolve(strict=True)
+    root = storage_root(root)
     normalized = tuple(
         validate_snapshot_copy(SnapshotCopy.model_validate(value)) for value in copies
     )
@@ -1378,7 +1378,7 @@ def read_publication_source(root: Path, source: PublicationSource) -> bytes:
 
 def viper_cloud(root: Path | None = None) -> ViperCloud:
     """Create the cloud service configured for this workspace."""
-    root = _storage_root(root)
+    root = storage_root(root)
     settings = load_storage_settings(root)
     if settings.repository is None:
         raise StorageConfigurationError("viper_cloud repository is required")

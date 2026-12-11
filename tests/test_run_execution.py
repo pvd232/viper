@@ -86,6 +86,7 @@ from viper.authoring import (
 )
 from viper.authoring import input as external_input
 from viper.catalog import Catalog, CatalogRunSource
+from viper.cli import main as cli_main
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.config import ConfigTypeRef
 from viper.evidence import (
@@ -1623,7 +1624,6 @@ def _freeze_retry_plan(
         python_env=python_environment(),
     )
     frozen = freeze_run_plan(
-        root,
         plan(
             experiment=authored,
             variant="baseline",
@@ -1632,6 +1632,7 @@ def _freeze_retry_plan(
             env=environment,
             reproducibility=reproducibility(),
         ),
+        root=root,
     )
     run_git(root, "add", "experiments/retry")
     run_git(root, "commit", "--quiet", "-m", "plan")
@@ -1680,7 +1681,10 @@ def test_cloud_native_run_returns_and_persists_one_terminal_reference(
         for path in uploaded_paths
     )
     assert not result.path.with_name("resolved.ref.yaml").exists()
-    assert execution_module.resolve_run_reference(root, result.path) == result.reference
+    assert (
+        execution_module.resolve_run_reference(result.path, root=root)
+        == result.reference
+    )
 
 
 @pytest.mark.parametrize("interrupt_metric", [False, True])
@@ -1804,7 +1808,6 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
         python_env=python_environment(),
     )
     frozen = freeze_run_plan(
-        root,
         plan(
             experiment=authored,
             variant="baseline",
@@ -1813,6 +1816,7 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
             env=environment,
             reproducibility=reproducibility(),
         ),
+        root=root,
     )
     run_git(root, "add", "experiments/metric_paths")
     run_git(root, "commit", "--quiet", "-m", "plan")
@@ -1888,7 +1892,10 @@ def test_cloud_native_retry_replaces_the_verified_terminal_reference(
     )
     assert ArtifactStore(root).read(failed.reference) == failed_raw
     assert not result.path.with_name("resolved.ref.yaml").exists()
-    assert execution_module.resolve_run_reference(root, result.path) == result.reference
+    assert (
+        execution_module.resolve_run_reference(result.path, root=root)
+        == result.reference
+    )
 
 
 def test_promotion_inventory_preserves_supporting_root_types(tmp_path: Path) -> None:
@@ -1972,15 +1979,13 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
     destination = ViperCloudDestination(owner="machina", workspace="models")
 
     promoted = execution_module.promote_run_to_cloud(
-        root,
-        result.path,
-        destination,
+        result.path, destination, root=root
     )
 
     assert isinstance(promoted.stored_at, GcsFileRef)
     assert promoted.stored_at.owner == destination.owner
     assert promoted.stored_at.workspace == destination.workspace
-    assert execution_module.resolve_run_reference(root, promoted) == promoted
+    assert execution_module.resolve_run_reference(promoted, root=root) == promoted
     assert (promoted.sha256, promoted.bytes) == (
         result.reference.sha256,
         result.reference.bytes,
@@ -2004,7 +2009,7 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
     shutil.copytree(offline / ".git", fresh / ".git")
     (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     try:
-        import_publication_copies(fresh, copies)
+        import_publication_copies(copies, root=fresh)
         with RunFetcher(fresh, ArtifactStore(fresh), REPOSITORY) as fetcher:
             raw = fetcher.read(result.reference)
             assert raw == original_bytes
@@ -2066,9 +2071,9 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
         "viper.execution._promotion.ViperCloud", lambda selected_root, repository: cloud
     )
     promoted = execution_module.promote_run_to_cloud(
-        root,
         result.reference,
         ViperCloudDestination(owner="machina", workspace="models"),
+        root=root,
     )
     assert isinstance(promoted.stored_at, GcsFileRef)
     record = RunResult.model_validate(parse_yaml_bytes(cloud.fetch(promoted.stored_at)))
@@ -2114,9 +2119,9 @@ def test_explicit_cloud_promotion_rejects_missing_source_bytes(
 
     with pytest.raises(RunPromotionError, match="source run graph is unavailable"):
         execution_module.promote_run_to_cloud(
-            root,
             result.reference,
             ViperCloudDestination(owner="machina", workspace="models"),
+            root=root,
         )
 
     assert provider.upload_calls == []
@@ -2339,7 +2344,6 @@ def test_transitive_source_admission_precedes_payload_access(
     settings = NumPyReproducibilitySpec(framework="numpy")
     with load_module(root / "producer.py", root=root) as (module, _):
         producer_plan = freeze_run_plan(
-            root,
             plan(
                 stage=stage(
                     module.produce,
@@ -2362,6 +2366,7 @@ def test_transitive_source_admission_precedes_payload_access(
                 env=environment,
                 reproducibility=settings,
             ),
+            root=root,
         )
     producer = execute_attempt(
         root, producer_plan.files[-1], plan=producer_plan.reference
@@ -2468,10 +2473,10 @@ def test_transitive_source_admission_precedes_payload_access(
         )
         assert compiled.run.source.commit == commit
         with pytest.raises(VerificationError, match="leaf.py.*differs from frozen Git"):
-            freeze_run_plan(root, draft)
+            freeze_run_plan(draft, root=root)
         # A saved malformed plan from an older version must also be rejected.
         malformed = _save_compiled_plan(root, compiled, None)
-    report = preflight_plan(root, malformed.files[-1], plan=malformed.reference)
+    report = preflight_plan(malformed.files[-1], root=root, plan=malformed.reference)
     assert not report.ready
     assert any("leaf.py" in check.message for check in report.checks)
     with pytest.raises(RunAdmissionError, match="leaf.py.*differs from frozen Git"):
@@ -2483,11 +2488,11 @@ def test_transitive_source_admission_precedes_payload_access(
 
     leaf.write_text(committed)
     with consumer_draft() as draft:
-        matching = freeze_run_plan(root, draft)
+        matching = freeze_run_plan(draft, root=root)
     payload_reads.clear()
     hashes.clear()
     leaf.unlink()
-    report = preflight_plan(root, matching.files[-1], plan=matching.reference)
+    report = preflight_plan(matching.files[-1], root=root, plan=matching.reference)
     assert not report.ready
     assert any("leaf.py" in check.message for check in report.checks)
     with pytest.raises(RunAdmissionError, match="leaf.py"):
@@ -2514,7 +2519,7 @@ def test_transitive_source_admission_precedes_payload_access(
         with pytest.raises(
             VerificationError, match="leaf.py.*unavailable in frozen Git"
         ):
-            freeze_run_plan(root, draft)
+            freeze_run_plan(draft, root=root)
     assert not payload_reads and not hashes
     invoke.assert_not_called()
 
@@ -2748,6 +2753,25 @@ def test_stage_runs_are_complete_independent_runs(
     selected = run_artifact(build.path)
     assert selected.run == build.reference
     assert selected.artifact.artifact_name == "features"
+    selector = StageArtifactRef(stage_id="prepare", artifact_name="features")
+    snapshot = build.record.attempts[-1]
+    with RunFetcher(root, ArtifactStore(root), REPOSITORY) as fetcher:
+        attempt = RunAttempt.model_validate(parse_yaml_bytes(fetcher.read(snapshot)))
+    source = attempt.resolved_stages[0].snapshot
+    registry = ArtifactStore(root).registry
+    assert (
+        cli_main(["retain", str(build.path), "--artifact", "features", "--keep"]) == 0
+    )
+    assert registry.retention(source, selector) == "keep"
+    assert (
+        cli_main(
+            ["retain", str(build.path), "--artifact", "prepare.features", "--inherit"]
+        )
+        == 0
+    )
+    assert registry.retention(source, selector) == "inherit"
+    assert cli_main(["retain", str(build.path), "--artifact", "missing", "--keep"]) != 0
+    assert registry.retention(source, selector) == "inherit"
     authored = call_tool(
         root,
         "execute",
@@ -3075,7 +3099,6 @@ def test_workspace_config_helper_change_invalidates_reuse(
             {"repository": REPOSITORY, "commit": commit}
         )
         frozen = freeze_run_plan(
-            root,
             plan(
                 experiment=authored,
                 variant="baseline",
@@ -3091,6 +3114,7 @@ def test_workspace_config_helper_change_invalidates_reuse(
                 ),
                 reproducibility=reproducibility(),
             ),
+            root=root,
         )
         result = execute_attempt(root, frozen.files[-1], plan=frozen.reference)
         assert isinstance(result, RunExecutionResult)
@@ -3241,7 +3265,7 @@ def test_verified_reuse_skips_stage_process(
         env=environment,
         reproducibility=reproducibility(),
     )
-    first_frozen = freeze_run_plan(root, first_plan)
+    first_frozen = freeze_run_plan(first_plan, root=root)
     assert not Catalog(root).path.exists()
     if scenario in ("index_failure", "index_interrupt"):
 
@@ -3306,7 +3330,7 @@ def test_verified_reuse_skips_stage_process(
         env=environment,
         reproducibility=reproducibility(),
     )
-    second_frozen = freeze_run_plan(root, second_plan)
+    second_frozen = freeze_run_plan(second_plan, root=root)
     second = execute_attempt(
         root,
         second_frozen.files[-1],
@@ -3358,7 +3382,6 @@ def test_verified_reuse_skips_stage_process(
         }
     if scenario == "automatic":
         third_frozen = freeze_run_plan(
-            root,
             plan(
                 experiment=authored,
                 variant="baseline",
@@ -3367,6 +3390,7 @@ def test_verified_reuse_skips_stage_process(
                 env=environment,
                 reproducibility=reproducibility(),
             ),
+            root=root,
         )
         third = execute_attempt(
             root, third_frozen.files[-1], plan=third_frozen.reference
@@ -3623,7 +3647,7 @@ def test_republication_preserves_files_and_follows_new_references(
         shutil.copytree(offline / ".git", fresh / ".git")
         (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
         try:
-            import_publication_copies(fresh, copies)
+            import_publication_copies(copies, root=fresh)
             with RunFetcher(fresh, ArtifactStore(fresh), REPOSITORY) as fetcher:
                 raw = fetcher.read(case.selected)
                 assert hashlib.sha256(raw).hexdigest() == published.sha256
@@ -3745,7 +3769,7 @@ def test_republication_rejects_changed_snapshot(
             copy = journal.publish(inventory, changed)
             fresh = root / "fresh"
             fresh.mkdir()
-            import_publication_copies(fresh, (copy,))
+            import_publication_copies((copy,), root=fresh)
             for member in members:
                 assert (
                     ArtifactStore(fresh).read(resolve_snapshot_file_ref(source, member))
@@ -3773,7 +3797,7 @@ def test_republication_rejects_changed_snapshot(
             fresh = root / "fresh"
             fresh.mkdir()
             with pytest.raises(ValueError, match="cloud copy contains different files"):
-                import_publication_copies(fresh, (forged,))
+                import_publication_copies((forged,), root=fresh)
             assert ArtifactStore(fresh).registry.snapshot(source) is None
 
 
@@ -3832,7 +3856,7 @@ def test_republication_rejects_changed_manifest_identity(
                 "snapshot copy manifest differs",
             ),
             (
-                lambda: import_publication_copies(fresh, (copy,)),
+                lambda: import_publication_copies((copy,), root=fresh),
                 VerificationError,
                 "cloud inventory differs",
             ),
@@ -3865,9 +3889,9 @@ def test_copy_worker_preserves_failure_diagnostics(
 
     with pytest.raises(RunPromotionError) as raised:
         execution_module.promote_run_to_cloud(
-            tmp_path,
             roots,
             ViperCloudDestination(owner="owner", workspace="models"),
+            root=tmp_path,
             policy=RunPromotionPolicy(
                 hosts=(
                     HuggingFaceRepository(
@@ -4186,7 +4210,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     assert (fresh / "restored-model.bin").read_bytes() == b"features"
     assert restored_mcp.structured_content["result"]["run"] == original_reference
     assert (
-        execution_module.resolve_run_reference(fresh, Path(relative))
+        execution_module.resolve_run_reference(Path(relative), root=fresh)
         == produced.reference
     )
     for selected in (relative, produced.reference):

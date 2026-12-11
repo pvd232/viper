@@ -171,7 +171,7 @@ def test_resolve_run_reference_identifies_local_terminal_bytes(tmp_path: Path) -
     store = ArtifactStore(tmp_path)
     relative = terminal.relative_to(tmp_path).as_posix()
     (published,) = store.resolved_files({relative: terminal.read_bytes()})
-    reference = execution.resolve_run_reference(tmp_path, terminal)
+    reference = execution.resolve_run_reference(terminal, root=tmp_path)
     assert reference == RunResultRef(
         sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
     )
@@ -185,13 +185,13 @@ def test_resolve_run_reference_rejects_unregistered_or_relocated_terminal(
     terminal = _saved_terminal(tmp_path)
     store = ArtifactStore(tmp_path)
     with pytest.raises(RestoreError, match="no exact registered inventory"):
-        execution.resolve_run_reference(tmp_path, terminal)
+        execution.resolve_run_reference(terminal, root=tmp_path)
     other = tmp_path / "other/resolved.yaml"
     other.parent.mkdir()
     other.write_bytes(terminal.read_bytes())
     store.resolved_files({other.relative_to(tmp_path).as_posix(): other.read_bytes()})
     with pytest.raises(RestoreError, match="path is not canonical"):
-        execution.resolve_run_reference(tmp_path, other)
+        execution.resolve_run_reference(other, root=tmp_path)
 
 
 def test_benchmark_requires_canonical_registered_original(tmp_path: Path) -> None:
@@ -273,7 +273,7 @@ def test_resolve_run_reference_prefers_adjacent_cloud_pointer(tmp_path: Path) ->
     reference = _cloud_terminal(tmp_path, terminal)
     sidecar = persist_terminal_reference(terminal, reference)
     assert sidecar == terminal.with_name("resolved.ref.yaml")
-    assert execution.resolve_run_reference(tmp_path, terminal) == reference
+    assert execution.resolve_run_reference(terminal, root=tmp_path) == reference
 
 
 def test_resolve_run_reference_rejects_stale_cloud_pointer(tmp_path: Path) -> None:
@@ -287,7 +287,7 @@ def test_resolve_run_reference_rejects_stale_cloud_pointer(tmp_path: Path) -> No
     )
     persist_terminal_reference(terminal, reference)
     with pytest.raises(RestoreError, match="no exact registered inventory"):
-        execution.resolve_run_reference(tmp_path, terminal)
+        execution.resolve_run_reference(terminal, root=tmp_path)
 
 
 def test_resolve_run_reference_rejects_symlink_sidecar(tmp_path: Path) -> None:
@@ -298,7 +298,7 @@ def test_resolve_run_reference_rejects_symlink_sidecar(tmp_path: Path) -> None:
     other.write_bytes(serialize_document(reference))
     terminal.with_name("resolved.ref.yaml").symlink_to(other)
     with pytest.raises(RestoreError, match="invalid"):
-        execution.resolve_run_reference(tmp_path, terminal)
+        execution.resolve_run_reference(terminal, root=tmp_path)
 
 
 def test_terminal_reference_rejects_an_unverified_replacement(tmp_path: Path) -> None:

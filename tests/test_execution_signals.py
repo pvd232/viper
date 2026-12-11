@@ -274,7 +274,6 @@ def _freeze_signal_plan(
             python_env=python_environment(),
         )
         return freeze_run_plan(
-            root,
             RunPlanDraft(
                 run_id=RUN_ID,
                 experiment=study,
@@ -285,6 +284,7 @@ def _freeze_signal_plan(
                 reproducibility=reproducibility(),
                 execution_policy=ExecutionPolicyRef(mode="custom"),
             ),
+            root=root,
         )
 
     # The original frozen plan owns its source commit. Committing the saved
@@ -579,7 +579,7 @@ def test_preflight_rejects_unsupported_cuda_requests(
         compute=compute,
     )
 
-    report = preflight_plan(root, run_path)
+    report = preflight_plan(run_path, root=root)
 
     failures = {check.code for check in report.checks if check.status == "failure"}
     assert expected_code in failures

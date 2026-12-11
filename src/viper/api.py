@@ -21,11 +21,11 @@ from pydantic import (
 )
 
 from ._offload import PublicationError, PublicationRetryError
+from ._schema import ArtifactName
 from ._source import RunFetcher, run_git
+from ._storage_registry import StorageRegistryError
 from ._terminal import read_local_benchmark_terminal, read_local_run_terminal
-from .artifact_values import (
-    ArtifactPointer,
-)
+from .artifact_values import ArtifactPointer, StageArtifactRef
 from .authoring import StageSelectionError, run_artifact
 from .authoring import freeze_stage_plan as freeze_saved_stage
 from .authoring import input as author_input
@@ -115,6 +115,8 @@ from .restoration import (
     RestoreResult,
     ViperCloudRunUri,
 )
+from .retention import RetentionPreference
+from .retention import retain as retain_saved_artifact
 from .runs import (
     RunPlan,
     RunResult,
@@ -161,6 +163,7 @@ OperationName = Literal[
     "export_run",
     "env_doctor",
     "restore",
+    "retain",
     "plan_diff",
     "lineage",
     "status",
@@ -474,7 +477,7 @@ class ExportRunRequest(APIModel):
 
     resolved_run: Path
     output: Path
-    root: Path
+    root: Path | None = None
     trusted_source_repositories: frozenset[str] = Field(min_length=1)
 
 
@@ -490,8 +493,8 @@ class PlanDiffRequest(APIModel):
 
     left_run_spec: Path
     right_run_spec: Path
-    left_root: Path
-    right_root: Path
+    left_root: Path | None = None
+    right_root: Path | None = None
 
 
 class PlanDiffSuccess(PlanDiff, SuccessModel):
@@ -514,8 +517,6 @@ class StatusRequest(APIModel):
         """Require exactly one journal or run selector."""
         if (self.path is None) == (self.run_id is None):
             raise ValueError("select exactly one path or run_id")
-        if self.run_id is not None and self.root is None:
-            raise ValueError("run_id selection requires a workspace root")
         return self
 
 
@@ -536,7 +537,7 @@ class StatusSuccess(SuccessModel):
 class PublicationRequest(APIModel):
     """Select an existing durable background publication operation."""
 
-    root: Path
+    root: Path | None = None
     operation_path: Path = Field(
         description="Publication operation path returned by execution."
     )
@@ -559,7 +560,7 @@ class RetryPublicationSuccess(SuccessModel):
 class VerificationRequest(PathRequest):
     """Select a document and source repositories trusted to supply code."""
 
-    root: Path
+    root: Path | None = None
     trusted_source_repositories: frozenset[str] = Field(min_length=1)
 
 
@@ -593,8 +594,8 @@ class CompareRunsRequest(APIModel):
 
     left_path: Path
     right_path: Path
-    left_root: Path
-    right_root: Path
+    left_root: Path | None = None
+    right_root: Path | None = None
     trusted_source_repositories: frozenset[str] = Field(min_length=1)
 
 
@@ -722,7 +723,7 @@ class RestoreRequest(APIModel):
     """Select a successful run and the artifacts to restore from it."""
 
     run_reference: RestoreRequestReference
-    repository_root: Path
+    repository_root: Path | None = None
     artifacts: tuple[ArtifactRestoreSelector, ...] = ()
     output: Path | None = None
 
@@ -732,6 +733,23 @@ class RestoreSuccess(SuccessModel):
 
     operation: Literal["restore"] = "restore"  # pyright: ignore[reportIncompatibleVariableOverride]
     result: RestoreResult
+
+
+class RetainRequest(APIModel):
+    """Select an artifact and its desired local retention policy."""
+
+    path: Path
+    preference: RetentionPreference
+    artifact: StageArtifactRef | ArtifactName | None = None
+    root: Path | None = None
+
+
+class RetainSuccess(SuccessModel):
+    """Report the exact artifact whose local policy was updated."""
+
+    operation: Literal["retain"] = "retain"
+    artifact: StageArtifactRef
+    preference: RetentionPreference
 
 
 class RunManyRequest(_OptionalSourceTrust):
@@ -754,7 +772,7 @@ class RunManySuccess(SuccessModel):
 class CatalogRefreshRequest(APIModel):
     """Select terminal run files for one complete catalog rebuild."""
 
-    root: Path
+    root: Path | None = None
     run_paths: tuple[Path, ...]
     benchmark_paths: tuple[Path, ...] = Field(
         default=(),
@@ -773,7 +791,7 @@ class CatalogRefreshSuccess(SuccessModel):
 class CatalogSyncRequest(APIModel):
     """Discover results in the configured cloud workspace."""
 
-    root: Path
+    root: Path | None = None
     trusted_source_repositories: frozenset[str] = frozenset()
 
 
@@ -787,7 +805,7 @@ class CatalogSyncSuccess(SuccessModel):
 class SearchRunsRequest(APIModel):
     """Select one workspace catalog and exact run query."""
 
-    root: Path
+    root: Path | None = None
     query: RunQuery = RunQuery()
 
 
@@ -801,7 +819,7 @@ class SearchRunsSuccess(SuccessModel):
 class SearchArtifactsRequest(APIModel):
     """Select one workspace catalog and exact artifact query."""
 
-    root: Path
+    root: Path | None = None
     query: ArtifactQuery = ArtifactQuery()
 
 
@@ -815,7 +833,7 @@ class SearchArtifactsSuccess(SuccessModel):
 class SearchMeasurementsRequest(APIModel):
     """Select one workspace catalog and exact measurement query."""
 
-    root: Path
+    root: Path | None = None
     query: MeasurementQuery = MeasurementQuery()
 
 
@@ -829,7 +847,7 @@ class SearchMeasurementsSuccess(SuccessModel):
 class SearchBenchmarksRequest(APIModel):
     """Select one workspace catalog and exact benchmark query."""
 
-    root: Path
+    root: Path | None = None
     query: BenchmarkQuery = BenchmarkQuery()
 
 
@@ -843,14 +861,14 @@ class SearchBenchmarksSuccess(SuccessModel):
 class KnowledgeRefreshRequest(APIModel):
     """Specify which saved manifests to use when rebuilding the knowledge catalog."""
 
-    root: Path
+    root: Path | None = None
     heads: tuple[ResolvedFileRef, ...] = ()
 
 
 class PublishRunJournalRequest(APIModel):
     """Select a saved run whose current journal should be parsed and encoded."""
 
-    root: Path = Field(description="Workspace containing the saved run and journal.")
+    root: Path | None = None
     resolved_run: Path = Field(
         description="Saved terminal result, absolute or relative to the workspace."
     )
@@ -879,7 +897,7 @@ class KnowledgeRefreshSuccess(SuccessModel):
 class KnowledgeSearchRequest(APIModel):
     """Select one workspace and one exact knowledge query payload."""
 
-    root: Path
+    root: Path | None = None
     query: KnowledgeQuery
 
 
@@ -893,7 +911,7 @@ class KnowledgeSearchSuccess(SuccessModel):
 class PublishKnowledgeRequest(APIModel):
     """Select one workspace and one typed knowledge record."""
 
-    root: Path
+    root: Path | None = None
     record: KnowledgeRecordEnvelope
 
 
@@ -964,6 +982,7 @@ _ERROR_CATEGORIES: tuple[tuple[tuple[type[Exception], ...], ErrorCode, str], ...
             InspectionError,
             WorkspaceError,
             LocalStoreError,
+            StorageRegistryError,
             StorageConfigurationError,
         ),
         "invalid_document",
@@ -994,12 +1013,15 @@ def _errors(operation: OperationName, **details: Any) -> Iterator[None]:
 
 def requires_git_root(operation: OperationName) -> bool:
     """Allow catalog queries and sync in configuration-only workspaces."""
-    return operation not in {"catalog_sync", "get_schema", "get_capabilities"} and not (
-        operation.startswith("search_")
-    )
+    return operation not in {
+        "retain",
+        "catalog_sync",
+        "get_schema",
+        "get_capabilities",
+    } and not (operation.startswith("search_"))
 
 
-def _root(root: Path, operation: OperationName) -> Path:
+def _root(root: Path | None, operation: OperationName) -> Path:
     """Resolve one operation root or raise its typed API failure."""
     with _errors(operation, root=root):
         return resolve_root(root, require_git=requires_git_root(operation))
@@ -1056,10 +1078,10 @@ def preflight(request: PreflightRequest) -> PreflightSuccess:
     """
     repository_root = _root(request.root or request.run_spec.absolute(), "preflight")
     report = preflight_plan(
-        repository_root,
         repository_root / request.run_spec
         if request.root is not None
         else request.run_spec.absolute(),
+        root=repository_root,
         trusted_source_repositories=request.trusted_source_repositories,
     )
     return PreflightSuccess(
@@ -1330,18 +1352,26 @@ def execute_benchmark(
 
 def plan_diff(request: PlanDiffRequest) -> PlanDiffSuccess:
     """Compare two frozen plans, including their referenced stage specs."""
-    left_root = _root(request.left_root, "plan_diff")
-    right_root = _root(request.right_root, "plan_diff")
+    left_root = _root(
+        request.left_root or request.left_run_spec.absolute(), "plan_diff"
+    )
+    right_root = _root(
+        request.right_root or request.right_run_spec.absolute(), "plan_diff"
+    )
     with _errors(
         "plan_diff",
         left_run_spec=request.left_run_spec,
         right_run_spec=request.right_run_spec,
     ):
         result = compare_frozen_plans(
-            left_root,
-            request.left_run_spec,
-            right_root,
-            request.right_run_spec,
+            request.left_run_spec.absolute()
+            if request.left_root is None
+            else request.left_run_spec,
+            request.right_run_spec.absolute()
+            if request.right_root is None
+            else request.right_run_spec,
+            left_root=left_root,
+            right_root=right_root,
         )
     return PlanDiffSuccess.model_validate(result, from_attributes=True)
 
@@ -1354,7 +1384,6 @@ def status(request: StatusRequest) -> StatusSuccess:
     """
     path = request.path
     if request.run_id is not None:
-        assert request.root is not None
         root = _root(request.root, "status")
         directory = root / ".viper/workspaces" / request.run_id
         try:
@@ -1407,10 +1436,12 @@ def status(request: StatusRequest) -> StatusSuccess:
 
 def _publication_path(request: PublicationRequest, operation: OperationName) -> Path:
     """Confine the selected publication operand to its workspace."""
-    root = _root(request.root, operation)
+    root = _root(request.root or request.operation_path.absolute(), operation)
     path = (
         request.operation_path
         if request.operation_path.is_absolute()
+        else request.operation_path.absolute()
+        if request.root is None
         else root / request.operation_path
     )
     try:
@@ -1465,17 +1496,21 @@ def retry_publication(request: PublicationRequest) -> RetryPublicationSuccess:
 
 def export_run(request: ExportRunRequest) -> ExportRunSuccess:
     """Export one verified terminal run to a portable evidence bundle."""
-    repository_root = _root(request.root, "export_run")
+    repository_root = _root(
+        request.root or request.resolved_run.absolute(), "export_run"
+    )
     selected = (
         request.resolved_run
         if request.resolved_run.is_absolute()
+        else request.resolved_run.absolute()
+        if request.root is None
         else repository_root / request.resolved_run
     )
     with _errors("export_run", path=request.resolved_run):
         result = execute_run_export(
-            repository_root,
             selected,
             request.output,
+            root=repository_root,
             trusted_source_repositories=request.trusted_source_repositories,
         )
     return ExportRunSuccess(result=result)
@@ -1501,7 +1536,12 @@ def _verify_document(
     fetcher = _local_fetcher(repository_root, fetcher)
     with _errors(operation, path=request.path):
         return verify(
-            _load_model(request.path, model),
+            _load_model(
+                request.path.absolute()
+                if request.root is None
+                else repository_root / request.path,
+                model,
+            ),
             policy=_policy(request.trusted_source_repositories),
             fetcher=fetcher,
         )
@@ -1516,7 +1556,7 @@ def verify_run(
 
     May retrieve files or execute artifact loaders.
     """
-    repository_root = _root(request.root, "verify_run")
+    repository_root = _root(request.root or request.path.absolute(), "verify_run")
     verified = _verify_document(
         request,
         repository_root,
@@ -1540,7 +1580,7 @@ def lineage(
     fetcher: StorageFetcher | None = None,
 ) -> LineageSuccess:
     """Verify one terminal run and return its upstream lineage graph."""
-    repository_root = _root(request.root, "lineage")
+    repository_root = _root(request.root or request.path.absolute(), "lineage")
     verified = _verify_document(
         request,
         repository_root,
@@ -1565,9 +1605,16 @@ def compare_runs(
     ):
         left, right = (
             verify_run_result(
-                _load_model(path, RunResult),
+                _load_model(
+                    path.absolute()
+                    if root is None
+                    else _root(root, "compare_runs") / path,
+                    RunResult,
+                ),
                 policy=_policy(request.trusted_source_repositories),
-                fetcher=_local_fetcher(_root(root, "compare_runs"), fetcher),
+                fetcher=_local_fetcher(
+                    _root(root or path.absolute(), "compare_runs"), fetcher
+                ),
             )
             for root, path, fetcher in (
                 (request.left_root, request.left_path, left_fetcher),
@@ -1587,7 +1634,7 @@ def verify_benchmark(
 
     Supply approved source repository URLs.
     """
-    repository_root = _root(request.root, "verify_benchmark")
+    repository_root = _root(request.root or request.path.absolute(), "verify_benchmark")
     verified = _verify_document(
         request,
         repository_root,
@@ -1612,7 +1659,7 @@ def verify_pointer(
     fetcher: StorageFetcher | None = None,
 ) -> VerifyPointerSuccess:
     """Verify one promoted artifact and report its physical file count."""
-    repository_root = _root(request.root, "verify_pointer")
+    repository_root = _root(request.root or request.path.absolute(), "verify_pointer")
     artifact = _verify_document(
         request,
         repository_root,
@@ -1686,10 +1733,18 @@ def restore_artifacts(request: RestoreRequest) -> RestoreSuccess:
 
     Specify stage_id and artifact_name, and an optional output destination.
     """
-    repository_root = _root(request.repository_root, "restore")
     selected = request.run_reference
+    repository_root = _root(
+        request.repository_root
+        or (selected.path.absolute() if isinstance(selected, LocalRunPath) else None),
+        "restore",
+    )
     if isinstance(selected, LocalRunPath):
-        run_reference = selected.path
+        run_reference = (
+            selected.path.absolute()
+            if request.repository_root is None
+            else selected.path
+        )
     elif isinstance(selected, ViperCloudRunReference):
         run_reference = selected.uri
     else:
@@ -1699,12 +1754,24 @@ def restore_artifacts(request: RestoreRequest) -> RestoreSuccess:
         path=selected.path if isinstance(selected, LocalRunPath) else repository_root,
     ):
         result = restore_run_artifacts(
-            repository_root,
             run_reference,
+            root=repository_root,
             artifacts=request.artifacts,
             output=request.output,
         )
     return RestoreSuccess(result=result)
+
+
+def retain(request: RetainRequest) -> RetainSuccess:
+    """Update one saved artifact's local retention preference."""
+    with _errors("retain", path=request.path):
+        selected = retain_saved_artifact(
+            request.path,
+            request.preference,
+            artifact=request.artifact,
+            root=request.root,
+        )
+    return RetainSuccess(artifact=selected, preference=request.preference)
 
 
 def run_many(request: RunManyRequest) -> RunManySuccess:
@@ -1752,14 +1819,17 @@ def catalog_refresh(
     fetcher: StorageFetcher | None = None,
 ) -> CatalogRefreshSuccess:
     """Verify selected terminal runs and atomically rebuild the local catalog."""
-    repository_root = _root(request.root, "catalog_refresh")
+    paths = (*request.run_paths, *request.benchmark_paths)
+    repository_root = _root(
+        request.root or (paths[0].absolute() if paths else None), "catalog_refresh"
+    )
     knowledge_fetcher = fetcher
     fetcher = _local_fetcher(repository_root, fetcher)
     with _errors("catalog_refresh"):
         sources = tuple(
             _catalog_run_source(
                 repository_root,
-                path,
+                path.absolute() if request.root is None else path,
                 request.trusted_source_repositories,
                 fetcher,
             )
@@ -1769,7 +1839,7 @@ def catalog_refresh(
         for path in request.benchmark_paths:
             reference, result = read_local_benchmark_terminal(
                 repository_root,
-                path,
+                path.absolute() if request.root is None else path,
                 fetcher=fetcher if isinstance(fetcher, RunFetcher) else None,
             )
             verified = verify_benchmark_result(
@@ -1855,10 +1925,12 @@ def knowledge_refresh(request: KnowledgeRefreshRequest) -> KnowledgeRefreshSucce
 
 def publish_run_journal(request: PublishRunJournalRequest) -> PublishRunJournalSuccess:
     """Parse and encode the journal of a saved run."""
-    root = _root(request.root, "publish_run_journal")
+    root = _root(request.root or request.resolved_run.absolute(), "publish_run_journal")
     result = publish_saved_journal(
-        root,
-        request.resolved_run,
+        request.resolved_run.absolute()
+        if request.root is None
+        else request.resolved_run,
+        root=root,
         trusted_source_repositories=request.trusted_source_repositories,
     )
     return PublishRunJournalSuccess(result=result)
@@ -1895,6 +1967,7 @@ _OPERATION_REGISTRY: dict[OperationName, tuple[Handler, OperationEffect]] = {
     "export_run": (export_run, "excluded"),
     "env_doctor": (env_doctor, "excluded"),
     "restore": (restore_artifacts, "execute"),
+    "retain": (retain, "execute"),
     "plan_diff": (plan_diff, "observe"),
     "lineage": (lineage, "read_effect"),
     "status": (status, "observe"),

@@ -175,16 +175,16 @@ def test_export_run_verifies_offline(
 
     failed_bundle = tmp_path / "failed-bundle"
     failed_export = export_run(
-        root,
         failed.path,
         failed_bundle,
+        root=root,
         trusted_source_repositories=trusted_repositories,
     )
     first_duplicate = tmp_path / "failed-bundle-copy"
     export_run(
-        root,
         failed.path,
         first_duplicate,
+        root=root,
         trusted_source_repositories=trusted_repositories,
     )
     assert (failed_bundle / "manifest.json").read_bytes() == (
@@ -201,9 +201,9 @@ def test_export_run_verifies_offline(
     succeeded = retry(frozen.files[-1], root=root)
     succeeded_bundle = tmp_path / "succeeded-bundle"
     succeeded_export = export_run(
-        root,
         succeeded.path,
         succeeded_bundle,
+        root=root,
         trusted_source_repositories=trusted_repositories,
     )
     checkout = tmp_path / "source-workspace-removed"
@@ -235,9 +235,9 @@ def test_export_verifier_rejects_missing_or_changed_file(tmp_path: Path) -> None
     assert failed is not None
     bundle = tmp_path / "bundle"
     export_run(
-        root,
         failed.path,
         bundle,
+        root=root,
         trusted_source_repositories=frozenset({REPOSITORY}),
     )
     payload = next(
@@ -272,9 +272,9 @@ def test_export_verifier_checks_required_graph_with_extra_payloads(
     assert failed is not None
     bundle = tmp_path / "bundle"
     export_run(
-        root,
         failed.path,
         bundle,
+        root=root,
         trusted_source_repositories=frozenset({REPOSITORY}),
     )
     manifest_path = bundle / "manifest.json"

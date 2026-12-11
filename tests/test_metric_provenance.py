@@ -186,7 +186,7 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
     copy, cloud = _copy(tmp_path, members)
     copy = copy.model_copy(update={"source": snapshot})
     _services(monkeypatch, cloud)
-    import_publication_copies(tmp_path, (copy,))
+    import_publication_copies((copy,), root=tmp_path)
     local = ArtifactStore(tmp_path)
 
     class BackedDocuments(DocumentStore):

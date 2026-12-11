@@ -231,7 +231,7 @@ def test_standalone_input_can_keep_without_a_producer_selector(
         return tmp_path / reference.stored_at.path
 
     monkeypatch.setattr(ArtifactStore, "resolve", resolve)
-    set_artifact_retention(tmp_path, source, artifact.file.path, "keep")
+    set_artifact_retention(source, artifact.file.path, "keep", root=tmp_path)
 
     assert len(calls) == 1
     assert calls[0].sha256 == artifact.file.sha256
@@ -283,7 +283,7 @@ def test_keep_resolves_every_member_after_persisting_preference(
         return tmp_path / reference.stored_at.path
 
     monkeypatch.setattr(ArtifactStore, "resolve", resolve)
-    set_artifact_retention(tmp_path, source, selection, "keep")
+    set_artifact_retention(source, selection, "keep", root=tmp_path)
 
     assert tuple(calls) == expected
     assert len(calls) == 2
@@ -310,7 +310,7 @@ def test_keep_uses_current_registry_with_missing_original_workspace(
         return tmp_path / "current-cache" / reference.stored_at.path
 
     monkeypatch.setattr(ArtifactStore, "resolve", resolve)
-    set_artifact_retention(tmp_path, source, selection, "keep")
+    set_artifact_retention(source, selection, "keep", root=tmp_path)
 
     assert tuple(calls) == expected
     assert registry.retention(source, selection) == "keep"
@@ -336,7 +336,7 @@ def test_failed_keep_preserves_the_preference(
 
     monkeypatch.setattr(ArtifactStore, "resolve", resolve)
     with pytest.raises(OSError, match="cloud unavailable"):
-        set_artifact_retention(tmp_path, source, selection, "keep")
+        set_artifact_retention(source, selection, "keep", root=tmp_path)
 
     assert len(calls) == 2
     assert StorageRegistry(tmp_path).retention(source, selection) == "keep"
@@ -357,7 +357,7 @@ def test_non_keep_changes_do_not_materialize_artifacts(
         raise AssertionError("policy-only update invoked the resolver")
 
     monkeypatch.setattr(ArtifactStore, "resolve", resolve)
-    set_artifact_retention(tmp_path, source, selection, preference)
+    set_artifact_retention(source, selection, preference, root=tmp_path)
     assert registry.retention(source, selection) == preference
 
 
@@ -389,3 +389,27 @@ def test_cloud_publication_still_requires_a_repository() -> None:
         StorageSettings(
             destination=ViperCloudDestination(owner="peter", workspace="models")
         )
+
+
+def test_retention_infers_workspace_from_nested_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Omitted roots select the workspace owning the current directory."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    child = tmp_path / "nested"
+    child.mkdir()
+    registry = StorageRegistry(tmp_path)
+    source, selection, artifact = _bundle(registry)
+    resolved = []
+    monkeypatch.chdir(child)
+
+    def resolve(store: ArtifactStore, reference: ResolvedFileRef) -> Path:
+        assert store.repository_root == tmp_path
+        assert registry.retention(source, selection) == "keep"
+        resolved.append(reference)
+        return tmp_path / reference.stored_at.path
+
+    monkeypatch.setattr(ArtifactStore, "resolve", resolve)
+    set_artifact_retention(source, selection, "keep")
+    assert registry.retention(source, selection) == "keep"
+    assert len(resolved) == len(artifact.members)

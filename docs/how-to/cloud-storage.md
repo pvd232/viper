@@ -240,8 +240,19 @@ outer workflow when their local files should remain available between calls.
 Viper returns a verified resident original or shared store payload first. Only a
 missing payload needs restoration. Exact-artifact preferences are `inherit`, `keep`
 and `offload`; `inherit` follows the current global setting. Use
-`retention.set_artifact_retention(root, snapshot, selection, preference)` for an
-explicit override. A bundle preference covers its complete membership. `keep` saves
+`retention.retain(run_path, "keep", artifact="atlas")` for a saved run, or
+`retention.set_artifact_retention(snapshot, selection, preference)` for an exact
+snapshot. The CLI is:
+
+```bash
+viper retain RUN_PATH --artifact atlas --keep
+viper retain RUN_PATH --artifact download.atlas --offload
+viper retain RUN_PATH --artifact atlas --inherit
+```
+
+A bare output name must be unique across the run; a stage-qualified name selects
+one exact output. Omit the selector to use the run's estimator. These commands
+change only local retention policy. A bundle preference covers its complete membership. `keep` saves
 the preference before resolving every member and returns only after local availability.
 One keep subscriber preserves shared bytes. Reads add temporary reader holds.
 
@@ -417,9 +428,8 @@ from viper.storage import ViperCloudDestination
 
 root = resolve_root()
 run_path = Path(input("Run YAML path: ").strip())
-run_ref = execution.resolve_run_reference(root, run_path)
+run_ref = execution.resolve_run_reference(run_path, root=root)
 promoted = execution.promote_run_to_cloud(
-    root,
     run_ref,
     ViperCloudDestination(owner="researcher", workspace="model_runs"),
 )
@@ -450,7 +460,7 @@ when publication prepares the snapshot.
 ### Publish to additional hosts
 
 Pass `policy=RunPromotionPolicy(hosts=(host, ...))` and `limits=TransferLimits(...)`
-to `execution.promote_run_to_cloud(root, source, destination, ...)`. A host is an
+to `execution.promote_run_to_cloud(source, destination, ...)`. A host is an
 existing `GcsRepository` or `HuggingFaceRepository`. `destination` supplies its
 logical owner and workspace. Each target repository must already be accessible.
 

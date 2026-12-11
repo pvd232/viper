@@ -595,9 +595,9 @@ output = root / "prediction.json"
 if not output.exists():
     assert not (root / ".viper/cache").exists()
     assert not (root / "hf").exists()
-    import_publication_copies(root, settings["copies"])
+    import_publication_copies(settings["copies"], root=root)
     restored = restore(
-        root, RunResultRef.model_validate(settings["run"]),
+        RunResultRef.model_validate(settings["run"]), root=root,
         artifacts=(
             ArtifactRestoreSelector(stage_id="embed", artifact_name="embedding"),
         ),

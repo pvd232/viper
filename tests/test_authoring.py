@@ -707,7 +707,7 @@ def test_plan_pins_inferred_source_during_authoring(
     assert draft.source == original.source
     _git(tmp_path, "commit", "--allow-empty", "-m", "later commit")
     assert _git(tmp_path, "rev-parse", "HEAD") != draft.source.commit
-    frozen = freeze_run_plan(tmp_path, draft)
+    frozen = freeze_run_plan(draft, root=tmp_path)
     assert frozen.run.source == draft.source
     assert (
         RunPlan.model_validate(
@@ -724,7 +724,7 @@ def test_plan_pins_inferred_source_during_authoring(
         reproducibility=original.reproducibility,
     )
     assert explicit.source == original.source
-    assert freeze_run_plan(tmp_path, explicit).run.source == original.source
+    assert freeze_run_plan(explicit, root=tmp_path).run.source == original.source
 
 
 def test_expand_infers_one_source_for_all_selected_pairs() -> None:
@@ -777,7 +777,7 @@ def test_plan_pins_inferred_local_environment(
     lockfile.write_bytes(b"version = 1\nrevision = 2\n")
     _git(tmp_path, "add", "uv.lock")
     _git(tmp_path, "commit", "--quiet", "-m", "new dependencies")
-    frozen = freeze_run_plan(tmp_path, draft)
+    frozen = freeze_run_plan(draft, root=tmp_path)
     assert frozen.run.source == source
     assert frozen.run.env == draft.env
     assert read_local_git_source(tmp_path, draft.env.lockfile) == initial
@@ -889,7 +889,7 @@ def test_freeze_publishes_one_immutable_plan(tmp_path: Path) -> None:
     """Bind the working plan files to one content-addressed revision."""
     _, draft = _compiled_plan(tmp_path)
 
-    frozen = freeze_run_plan(tmp_path, draft)
+    frozen = freeze_run_plan(draft, root=tmp_path)
     run_raw = ArtifactStore(tmp_path).read(frozen.reference.stored_at)
 
     assert run_raw == (tmp_path / frozen.reference.stored_at.path).read_bytes()
@@ -913,10 +913,10 @@ def test_freeze_rejects_commit_outside_checkout_history(tmp_path: Path) -> None:
         update={"source": draft.source.model_copy(update={"commit": unrelated})}
     )
     with pytest.raises(ValueError, match="outside the checkout's source history"):
-        freeze_run_plan(tmp_path, bad)
+        freeze_run_plan(bad, root=tmp_path)
     _git(tmp_path, "commit", "--allow-empty", "-m", "next")
     assert _git(tmp_path, "rev-parse", "HEAD") != pinned
-    frozen = freeze_run_plan(tmp_path, draft)
+    frozen = freeze_run_plan(draft, root=tmp_path)
     assert frozen.run.source.commit == pinned
 
     # Independently exercise admission of a correctly content-addressed bad plan.
@@ -928,7 +928,7 @@ def test_freeze_rejects_commit_outside_checkout_history(tmp_path: Path) -> None:
         {run_path.relative_to(tmp_path).as_posix(): payload}
     )
     report = preflight_plan(
-        tmp_path, run_path, plan=RunPlanRef.model_validate(reference.model_dump())
+        run_path, root=tmp_path, plan=RunPlanRef.model_validate(reference.model_dump())
     )
     assert not report.ready
     assert any(
@@ -1596,7 +1596,7 @@ def test_standalone_stage_plan_derives_its_experiment(tmp_path: Path) -> None:
         seed=7,
         reproducibility=original.reproducibility,
     )
-    frozen = freeze_run_plan(tmp_path, draft)
+    frozen = freeze_run_plan(draft, root=tmp_path)
     assert frozen.run.run_id == draft.run_id
     assert frozen.run.experiment_id != original.experiment.experiment_id
     assert frozen.run.seed == 7

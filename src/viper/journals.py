@@ -31,10 +31,10 @@ from .knowledge import (
     knowledge,
 )
 from .references import ResolvedFileRef, RunResultRef
-from .repository import read_source, resolve_path, resolve_root
+from .repository import read_source, resolve_execution_path, resolve_path
 from .runs import RunResult
 from .serialization import document_digest, parse_yaml_bytes
-from .storage import ArtifactStore, LocalStorageDestination
+from .storage import ArtifactStore, LocalStorageDestination, storage_root
 from .verification import verify_run_result
 
 _LOGGER = logging.getLogger(__name__)
@@ -127,8 +127,9 @@ class JournalEncodingResult(ProtocolModel):
     )
 
 
-def load_journal_settings(root: Path) -> JournalSettings:
+def load_journal_settings(root: Path | None = None) -> JournalSettings:
     """Read the optional [journals] table from workspace settings."""
+    root = storage_root(root)
     marker = tomllib.loads((root / "viper.toml").read_text(encoding="utf-8"))
     return JournalSettings.model_validate(marker.get("journals", {}))
 
@@ -367,12 +368,13 @@ def publish_completed_journal(
 
 
 def publish_run_journal(
-    root: Path, resolved_run: Path, *, trusted_source_repositories: frozenset[str]
+    resolved_run: Path,
+    *,
+    root: Path | None = None,
+    trusted_source_repositories: frozenset[str],
 ) -> JournalPublicationResult:
     """Verify a saved run and publish its current journal."""
-    root = resolve_root(root)
-    selected = resolved_run if resolved_run.is_absolute() else root / resolved_run
-    path = resolve_path(root, selected.relative_to(root).as_posix(), operation="read")
+    root, path = resolve_execution_path(resolved_run, root)
     raw = path.read_bytes()
     result = RunResult.model_validate(parse_yaml_bytes(raw))
     if result.status != "succeeded":

@@ -167,7 +167,7 @@ def test_import_restores_unchanged_references_once(
     reference = resolve_snapshot_file_ref(copy.source, copy.source_files[1])
     original = reference.model_dump(mode="json")
 
-    import_publication_copies(tmp_path, (copy.model_dump(mode="json"),))
+    import_publication_copies((copy.model_dump(mode="json"),), root=tmp_path)
     store = ArtifactStore(tmp_path)
     assert cloud.downloads == 2
     assert store.list_snapshot_files(
@@ -178,7 +178,7 @@ def test_import_restores_unchanged_references_once(
     assert reference.model_dump(mode="json") == original
     assert not (tmp_path / "removed-producer").exists()
 
-    import_publication_copies(tmp_path, (copy,))
+    import_publication_copies((copy,), root=tmp_path)
     assert cloud.downloads == 2
 
 
@@ -188,7 +188,7 @@ def test_exact_promotion_rejects_unverified_binding(
     """Shared bytes do not prove a different snapshot's membership."""
     copy, cloud = _copy(tmp_path, {"weights.bin": b"weights"})
     _services(monkeypatch, cloud)
-    import_publication_copies(tmp_path, (copy,))
+    import_publication_copies((copy,), root=tmp_path)
     reference = resolve_snapshot_file_ref(copy.source, copy.source_files[0])
     reader = ArtifactStore(tmp_path, allow_foreign_local=False)
     assert reader.read(reference) == b"weights"
@@ -216,7 +216,7 @@ def test_import_verifies_duplicate_members_without_replacing_shared_payload(
     )
     _services(monkeypatch, cloud)
 
-    import_publication_copies(tmp_path, (copy,))
+    import_publication_copies((copy,), root=tmp_path)
 
     store = ArtifactStore(tmp_path)
     paths = tuple(
@@ -241,7 +241,7 @@ def test_discovered_inventory_preserves_shared_bytes(
         commit=manifest_revision((member,)),
     )
     reference = resolve_snapshot_file_ref(source, member)
-    import_publication_copies(tmp_path, (copy,))
+    import_publication_copies((copy,), root=tmp_path)
     StorageRegistry(tmp_path).register_snapshot(
         SnapshotSources(
             inventory=SnapshotInventory(source=source, source_files=(member,))
@@ -285,7 +285,7 @@ def test_git_fallback_rejects_shared_bytes_without_membership_proof(
     """A cloud copy proves bytes, but cannot invent membership in a Git commit."""
     copy, cloud = _copy(tmp_path, {"backup/module.py": b"x = 1\n"})
     _services(monkeypatch, cloud)
-    import_publication_copies(tmp_path, (copy,))
+    import_publication_copies((copy,), root=tmp_path)
     store = ArtifactStore(tmp_path)
     store.resolve(resolve_snapshot_file_ref(copy.source, copy.source_files[0])).unlink()
     location = GitFileRef(
@@ -363,7 +363,7 @@ def test_explicit_attached_target_is_used_without_default_credentials(
 
     monkeypatch.setattr(ViperCloud, "for_target", classmethod(attached))
     monkeypatch.setattr(ViperCloud, "for_reference", classmethod(forbidden))
-    import_publication_copies(tmp_path, (copy,), targets=(target,))
+    import_publication_copies((copy,), root=tmp_path, targets=(target,))
     assert observed == [target]
     assert cloud.downloads == 1
 
@@ -379,7 +379,7 @@ def test_unmatched_target_rejects_import_before_any_transfer(
         destination=ViperCloudDestination(owner="owner", workspace="models"),
     )
     with pytest.raises(StorageConfigurationError, match="does not match"):
-        import_publication_copies(tmp_path, (copy,), targets=(wrong,))
+        import_publication_copies((copy,), root=tmp_path, targets=(wrong,))
     assert cloud.downloads == 0
     assert not ArtifactStore(tmp_path).registry.path.exists()
 
@@ -409,7 +409,7 @@ def test_failed_remote_hash_check_does_not_register_a_copy(
     _services(monkeypatch, cloud)
     cloud.files["weights.pt"] = b"changed"
     with pytest.raises(VerificationError, match="SHA-256"):
-        import_publication_copies(tmp_path, (copy,))
+        import_publication_copies((copy,), root=tmp_path)
     store = ArtifactStore(tmp_path)
     reference = resolve_snapshot_file_ref(copy.source, copy.source_files[0])
     assert store.registry.backings(copy.source) == ()
@@ -439,7 +439,7 @@ def test_only_raw_publications_get_standalone_retention_entries(tmp_path: Path) 
     source = _snapshot(reference)
     registry = ArtifactStore(tmp_path).registry
     assert registry.retention(source, "ready.json") == "inherit"
-    set_artifact_retention(tmp_path, source, "ready.json", "keep")
+    set_artifact_retention(source, "ready.json", "keep", root=tmp_path)
     assert registry.retention(source, "ready.json") == "keep"
 
     original = tmp_path / "weights.pt"
@@ -605,7 +605,7 @@ def test_import_holds_all_members_through_transfer_and_registration(
         return transfer(reference, destination)
 
     monkeypatch.setattr(cloud, "fetch_to_path", protected_transfer)
-    import_publication_copies(tmp_path, (copy,))
+    import_publication_copies((copy,), root=tmp_path)
     for reference in references:
         with PayloadLocks(tmp_path).exclusive(reference) as acquired:
             assert acquired
@@ -679,7 +679,7 @@ def test_cold_cloud_reference_uses_verified_alternate_before_original_host(
     _services(monkeypatch, cloud)
     alternate = resolve_snapshot_file_ref(cloud.snapshot, cloud.members[0])
     if backing_kind == "snapshot":
-        import_publication_copies(tmp_path, (copy,))
+        import_publication_copies((copy,), root=tmp_path)
     else:
         ArtifactStore(tmp_path).read(alternate)
     store = ArtifactStore(tmp_path)
@@ -828,20 +828,20 @@ def test_workflow_publishes_git_proof_and_restores_after_source_eviction(
     )
     monkeypatch.setattr(_source, "run_git", forbidden)
     monkeypatch.setattr(_source, "fetch_git_file_bytes", forbidden)
-    import_publication_copies(fresh, copies, targets=(target,))
+    import_publication_copies(copies, root=fresh, targets=(target,))
     current = ArtifactStore(fresh, targets=(target,))
     assert current.registry.git_file_proof(location) is not None
     transfers = len(provider.fetch_to_path_calls)
     with sqlite3.connect(current.registry.path) as connection:
         connection.execute("DELETE FROM verified_files WHERE key LIKE 'git:%'")
     assert current.registry.git_file_proof(location) is None
-    import_publication_copies(fresh, copies, targets=(target,))
+    import_publication_copies(copies, root=fresh, targets=(target,))
     assert current.registry.git_file_proof(location) is not None
     assert len(provider.fetch_to_path_calls) == transfers
     for copy in copies:
         for member in copy.source_files:
             current.resolve(resolve_snapshot_file_ref(copy.source, member)).unlink()
-    import_publication_copies(fresh, copies, targets=(target,))
+    import_publication_copies(copies, root=fresh, targets=(target,))
     assert len(provider.fetch_to_path_calls) == transfers
     with RunFetcher(fresh, current, str(location.repository)) as restored:
         assert restored(location) == raw

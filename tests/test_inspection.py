@@ -187,7 +187,7 @@ def test_plan_diff_compares_run_and_stage_values(tmp_path: Path) -> None:
     left = _write_plan(left_root, seed=42)
     right = _write_plan(right_root, seed=43)
 
-    result = plan_diff(left_root, left, right_root, right)
+    result = plan_diff(left, right, left_root=left_root, right_root=right_root)
 
     assert result.identical is False
     assert tuple(change.path for change in result.changes) == ("run.seed",)
@@ -202,7 +202,7 @@ def test_plan_diff_rejects_stage_bytes_outside_run_spec(tmp_path: Path) -> None:
     stage_path.write_bytes(stage_path.read_bytes() + b"\n")
 
     try:
-        plan_diff(tmp_path, run_path, tmp_path, run_path)
+        plan_diff(run_path, run_path, left_root=tmp_path, right_root=tmp_path)
     except InspectionError as exc:
         assert "byte count" in str(exc)
     else:
@@ -237,7 +237,7 @@ def test_plan_diff_rejects_stage_symlinks(
 
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     with pytest.raises(InspectionError, match="symlink"):
-        plan_diff(root, run_path, root, run_path)
+        plan_diff(run_path, run_path, left_root=root, right_root=root)
 
 
 def test_plan_inspection_parses_only_checked_stage_bytes(
@@ -262,7 +262,7 @@ def test_plan_inspection_parses_only_checked_stage_bytes(
         return original(path)
 
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
-    assert plan_diff(left_root, left, right_root, right).identical
+    assert plan_diff(left, right, left_root=left_root, right_root=right_root).identical
     assert reads == 1
 
 

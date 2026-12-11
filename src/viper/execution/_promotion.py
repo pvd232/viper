@@ -342,7 +342,7 @@ def promote_run_to_cloud(
 ) -> RunResultRef:
     """Copy a completed run and preserve its original provenance bytes."""
     root = repository_root.resolve(strict=True)
-    reference = resolve_run_reference(root, source)
+    reference = resolve_run_reference(source, root=root)
     settings = load_storage_settings(root)
     if settings.repository is None:
         raise RunPromotionError("cloud destination is not configured")

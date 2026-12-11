@@ -72,8 +72,8 @@ def main() -> None:
         )
         reused = sum(node.reuse_key_sha256 is not None for node in graph.nodes)
         restored = execution.restore(
-            root,
             result.reference,
+            root=root,
             artifacts=(
                 ArtifactRestoreSelector(stage_id="train", artifact_name="model"),
             ),

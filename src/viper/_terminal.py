@@ -27,7 +27,7 @@ from .references import (
     snapshot_for,
     snapshot_location,
 )
-from .repository import RootError, read_source, resolve_path
+from .repository import RootError, read_source, resolve_execution_path, resolve_path
 from .restoration import RestoreRunReference, validate_viper_cloud_run_uri
 from .runs import RunPlan, RunResult
 from .serialization import parse_yaml_bytes, serialize_document
@@ -37,6 +37,7 @@ from .storage import (
     content_revision,
     load_storage_settings,
     snapshot_file,
+    storage_root,
 )
 
 
@@ -267,9 +268,9 @@ def _cloud_run_reference(root: Path, uri: str) -> RunResultRef:
 
 
 def resolve_run_reference(
-    root: Path,
     selected: RestoreRunReference,
     *,
+    root: Path | None = None,
     fetcher: RunFetcher | None = None,
 ) -> RunResultRef:
     """Find the immutable run reference for a path or cloud URI.
@@ -277,7 +278,12 @@ def resolve_run_reference(
     The returned reference can connect artifacts from an existing run to a new
     run plan through the public restoration boundary.
     """
-    root = root.resolve(strict=True)
+    if root is None and isinstance(selected, Path):
+        root, selected = resolve_execution_path(
+            selected, require_git=False, operation="write"
+        )
+    else:
+        root = storage_root(root)
     if isinstance(selected, RunResultRef):
         return selected
     if isinstance(selected, Path):

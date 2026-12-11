@@ -20,7 +20,7 @@ viper --json verify-run path/to/resolved.yaml \
 | Create and inspect a workspace | `init`, `capabilities`, `schema`, `env doctor` |
 | Author, validate or execute plans | `validate-stage`, `validate-resolved-stage`, `validate-run`, `preflight`, `freeze-stage-plan`, `stage`, `run`, `run-many`, `retry` |
 | Verify evidence | `verify-run`, `verify-benchmark`, `verify-pointer`, `execute-benchmark` |
-| Inspect and recover runs | `status`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `export-run`, `publication-status`, `retry-publication` |
+| Inspect and recover runs | `status`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `retain`, `export-run`, `publication-status`, `retry-publication` |
 | Build and query the catalog | `catalog-refresh`, `search-runs`, `search-artifacts`, `search-measurements`, `search-benchmarks` |
 | Publish and query knowledge | `knowledge refresh`, `knowledge journal`, `knowledge publish`, `knowledge search` |
 | Serve agent clients | `mcp` |

@@ -21,7 +21,7 @@ from ..references import (
     ResolvedFileRef,
     resolve_snapshot_file_ref,
 )
-from ..repository import PathError, resolve_path
+from ..repository import PathError, resolve_execution_path, resolve_path
 from ..restoration import (
     ArtifactRestoreSelector,
     RestoredArtifact,
@@ -36,6 +36,7 @@ from ..serialization import (
     parse_yaml_bytes,
     write_synchronized,
 )
+from ..storage import storage_root
 from .errors import RestoreError
 
 
@@ -224,21 +225,26 @@ def _restore_files(
 
 
 def restore(
-    root: Path,
     run_reference: RestoreRunReference,
     *,
+    root: Path | None = None,
     artifacts: tuple[ArtifactRestoreSelector, ...] = (),
     output: Path | None = None,
 ) -> RestoreResult:
     """Restore selected verified artifacts from one successful immutable run."""
-    root = root.resolve(strict=True)
+    if root is None and isinstance(run_reference, Path):
+        root, run_reference = resolve_execution_path(
+            run_reference, require_git=False, operation="write"
+        )
+    else:
+        root = storage_root(root)
     with local_terminal_fetcher(root) as fetcher:
         if isinstance(run_reference, Path):
             reference, run = read_local_run_terminal(
                 root, run_reference, fetcher=fetcher
             )
         else:
-            reference = resolve_run_reference(root, run_reference)
+            reference = resolve_run_reference(run_reference, root=root)
             run = RunResult.model_validate(
                 parse_yaml_bytes(read_verified_bytes(fetcher, reference))
             )

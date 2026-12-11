@@ -300,9 +300,13 @@ class MCPAdapter:
         return call_tool(self.root, self.access, config.name, config.arguments)
 
 
-def build_server(root: Path, access: AccessMode = "read") -> Server[dict[str, Any]]:
+def build_server(
+    root: Path | None = None, access: AccessMode = "read"
+) -> Server[dict[str, Any]]:
     """Build the official MCP server around one stateless VIPER adapter."""
-    adapter = MCPAdapter(root, access)
+    adapter = MCPAdapter(
+        resolve_root(require_git=False) if root is None else root, access
+    )
     return Server(
         "viper",
         version=version("viper-provenance"),
@@ -324,15 +328,17 @@ async def _run_stdio(root: Path, access: AccessMode) -> None:
         )
 
 
-def serve_stdio(root: Path, access: AccessMode = "read") -> None:
+def serve_stdio(root: Path | None = None, access: AccessMode = "read") -> None:
     """Run the local MCP server until its standard-input stream closes."""
-    anyio.run(_run_stdio, root, access)
+    anyio.run(
+        _run_stdio, resolve_root(require_git=False) if root is None else root, access
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     """Parse the isolated MCP process configuration and serve stdio."""
     parser = ArgumentParser(prog="python -m viper.mcp")
-    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--root", type=Path)
     parser.add_argument("--access", choices=("read", "execute"), default="read")
     arguments = parser.parse_args(argv)
     serve_stdio(arguments.root, arguments.access)

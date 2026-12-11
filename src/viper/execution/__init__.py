@@ -28,6 +28,7 @@ from ..storage import (
     RunPromotionPolicy,
     TransferLimits,
     ViperCloudDestination,
+    storage_root,
     workflow,
 )
 from ._attempt import execute_attempt as _run
@@ -49,18 +50,19 @@ from .results import (
 
 @overload
 def promote_run_to_cloud(
-    root: Path,
     source: Path | RunResultRef,
     destination: ViperCloudDestination,
+    *,
+    root: Path | None = None,
 ) -> RunResultRef: ...
 
 
 @overload
 def promote_run_to_cloud(
-    root: Path,
     source: Path | RunResultRef | tuple[RunResultRef, ...],
     destination: ViperCloudDestination,
     *,
+    root: Path | None = None,
     policy: RunPromotionPolicy,
     limits: TransferLimits,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
@@ -73,10 +75,10 @@ def promote_run_to_cloud(
 
 
 def promote_run_to_cloud(
-    root: Path,
     source: Path | RunResultRef | tuple[RunResultRef, ...],
     destination: ViperCloudDestination,
     *,
+    root: Path | None = None,
     policy: RunPromotionPolicy | None = None,
     limits: TransferLimits | None = None,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
@@ -88,7 +90,7 @@ def promote_run_to_cloud(
 ) -> RunResultRef | tuple[RunResultRef, ...]:
     """Publish exact saved run bytes and return their additional cloud references.
 
-    The three-argument call publishes one local run through workspace settings.
+    The simple call publishes one local run through workspace settings.
     policy selects additional hosts; limits bounds the separate copy process.
     That form accepts several roots, checks required_files, and returns references
     in host order and then source-root order. Original publications and workspace
@@ -97,7 +99,12 @@ def promote_run_to_cloud(
     under .viper/promotion. Discovery records preserve original dependencies
     at the cloud destination.
     """
-    root = root.resolve(strict=True)
+    if root is None and isinstance(source, Path):
+        root, source = resolve_execution_path(
+            source, require_git=False, operation="write"
+        )
+    else:
+        root = storage_root(root)
     if policy is None:
         if (
             isinstance(source, tuple)
@@ -112,7 +119,9 @@ def promote_run_to_cloud(
     if limits is None:
         raise ValueError("additional graph publications require transfer limits")
     roots = (
-        source if isinstance(source, tuple) else (resolve_run_reference(root, source),)
+        source
+        if isinstance(source, tuple)
+        else (resolve_run_reference(source, root=root),)
     )
     request = CopyRequest(
         repository_root=root,
@@ -223,9 +232,7 @@ def run(
         reference = None
         if not isinstance(plan, Path):
             frozen = freeze_run_plan(
-                root,
-                plan,
-                trusted_source_repositories=trusted_source_repositories,
+                plan, root=root, trusted_source_repositories=trusted_source_repositories
             )
             reference = frozen.reference
             plan = root / reference.stored_at.path

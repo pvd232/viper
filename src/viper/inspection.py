@@ -13,7 +13,7 @@ from .evidence import VerifiedRunResult
 from .ids import RunId
 from .inputs import ExternalInputRef, FutureInputRef, StoredInputRef, pointer_path
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
-from .repository import PathError, resolve_path
+from .repository import PathError, resolve_execution_path, resolve_path
 from .reuse import stage_reuse_key_sha256
 from .runs import RunPlan
 from .serialization import parse_yaml_bytes
@@ -181,14 +181,19 @@ def _compare_leaves(
 
 
 def plan_diff(
-    left_repository_root: Path,
     left_run_spec: Path,
-    right_repository_root: Path,
     right_run_spec: Path,
+    *,
+    left_root: Path | None = None,
+    right_root: Path | None = None,
 ) -> PlanDiff:
     """Compare two complete frozen plans and return every changed JSON leaf."""
-    left_run, left_document = _load_plan(left_repository_root, left_run_spec)
-    right_run, right_document = _load_plan(right_repository_root, right_run_spec)
+    if left_root is None:
+        left_root, left_run_spec = resolve_execution_path(left_run_spec)
+    if right_root is None:
+        right_root, right_run_spec = resolve_execution_path(right_run_spec)
+    left_run, left_document = _load_plan(left_root, left_root / left_run_spec)
+    right_run, right_document = _load_plan(right_root, right_root / right_run_spec)
     changes = _compare_leaves(left_document, right_document, PlanChange)
     return PlanDiff(
         left_run_id=left_run.run_id,

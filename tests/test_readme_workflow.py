@@ -93,7 +93,7 @@ def _run(root: Path, *command: str) -> subprocess.CompletedProcess[str]:
 def _artifact(root: Path, run: Path, stage: str, name: str) -> Path:
     """Resolve a declared file while the test holds its native workflow."""
     return artifact_access.artifact_path(
-        execution.resolve_run_reference(root, run),
+        execution.resolve_run_reference(run, root=root),
         StageArtifactRef(stage_id=stage, artifact_name=name),
         root=root,
     )
@@ -102,7 +102,7 @@ def _artifact(root: Path, run: Path, stage: str, name: str) -> Path:
 def _successful_attempt(root: Path, run: Path) -> RunAttempt:
     """Read the selected successful attempt through its immutable reference."""
     store = ArtifactStore(root)
-    reference = execution.resolve_run_reference(root, run)
+    reference = execution.resolve_run_reference(run, root=root)
     result = RunResult.model_validate(parse_yaml_bytes(store.read(reference)))
     for saved in result.attempts:
         attempt = RunAttempt.model_validate(parse_yaml_bytes(store.read(saved)))
@@ -490,7 +490,7 @@ def test_extended_examples_execute_complete_workflows(
             assert len(runs) == 2
             store = ArtifactStore(root)
             reference = artifact_access.artifact_reference(
-                execution.resolve_run_reference(root, runs[0]),
+                execution.resolve_run_reference(runs[0], root=root),
                 StageArtifactRef(stage_id="train", artifact_name="model"),
                 root=root,
             )

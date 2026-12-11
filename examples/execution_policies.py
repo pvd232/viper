@@ -70,8 +70,8 @@ def main() -> None:
     )
     resolved_run = execution.run(draft)
     restored = execution.restore(
-        Path.cwd(),
         resolved_run.reference,
+        root=Path.cwd(),
         artifacts=(ArtifactRestoreSelector(stage_id="train", artifact_name="model"),),
         output=Path.cwd() / "restored" / f"{draft.run_id}.json",
     )

@@ -31,7 +31,7 @@ from ..references import (
     StorageRef,
     snapshot_location,
 )
-from ..repository import read_local_git_source
+from ..repository import read_local_git_source, resolve_execution_path
 from ..runs import RunPlan, RunResult
 from ..serialization import parse_yaml_bytes, unique_json_object
 from ..storage import ArtifactStore
@@ -319,15 +319,20 @@ def _source_repository(
 
 
 def export_run(
-    root: Path,
     resolved_run_path: Path,
     output: Path,
     *,
+    root: Path | None = None,
     trusted_source_repositories: frozenset[str],
 ) -> RunExportResult:
     """Verify a finished run and export the files needed to check it offline."""
-    root = root.resolve()
-    terminal_path = resolved_run_path.resolve()
+    if root is None:
+        root, terminal_path = resolve_execution_path(
+            resolved_run_path, require_git=False
+        )
+    else:
+        root = root.resolve()
+        terminal_path = (root / resolved_run_path).resolve()
     destination = output.resolve()
     if not terminal_path.is_relative_to(root):
         raise RunExportError("resolved run path is outside the workspace root")

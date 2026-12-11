@@ -26,7 +26,7 @@ from .ids import InputName, StageId
 from .inputs import StoredInputRef, pointer_location
 from .metrics import validate_metric_definition
 from .references import ResolvedArtifactPointerRef, RunPlanRef
-from .repository import read_source, require_source_history
+from .repository import read_source, require_source_history, resolve_execution_path
 from .runs import RunPlan
 from .runtime import (
     GCEEnvSpec,
@@ -132,15 +132,19 @@ def _check(
 
 
 def preflight_plan(
-    repository_root: Path,
     run_spec_path: Path,
     *,
+    root: Path | None = None,
     plan: RunPlanRef | None = None,
     fetcher: StorageFetcher | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> PreflightReport:
     """Verify the frozen graph, then probe its host and approved workspace code."""
-    root = repository_root.resolve()
+    if root is None:
+        root, run_spec_path = resolve_execution_path(run_spec_path, operation="write")
+    else:
+        root = root.resolve()
+        run_spec_path = root / run_spec_path
     checks: list[PreflightCheck] = []
     run = None
     run_raw = b""

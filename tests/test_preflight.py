@@ -24,7 +24,7 @@ def test_preflight_keeps_host_checks_after_plan_admission_failure(
         lambda compute, reproducibility: SimpleNamespace(host=None),
     )
     _, draft = _compiled_plan(tmp_path)
-    frozen = freeze_run_plan(tmp_path, draft)
+    frozen = freeze_run_plan(draft, root=tmp_path)
     observed = frozen.run.env.python_env.model_copy(update={"python_version": "0.0.1"})
     monkeypatch.setattr(preflight, "observe_python_env", lambda: observed)
 
@@ -34,7 +34,7 @@ def test_preflight_keeps_host_checks_after_plan_admission_failure(
 
     monkeypatch.setattr(preflight, "read_source", unreadable_source)
     report = preflight_plan(
-        tmp_path, tmp_path / frozen.reference.stored_at.path, plan=frozen.reference
+        tmp_path / frozen.reference.stored_at.path, root=tmp_path, plan=frozen.reference
     )
 
     failures = {
@@ -64,7 +64,7 @@ def test_preflight_reports_in_process_config_validation(
         lambda compute, reproducibility: SimpleNamespace(host=None),
     )
     _, draft = _compiled_plan(tmp_path)
-    frozen = freeze_run_plan(tmp_path, draft)
+    frozen = freeze_run_plan(draft, root=tmp_path)
     instantiate = preflight.instantiate_config
     calls = []
     caller = Path.cwd()
@@ -87,9 +87,7 @@ def test_preflight_reports_in_process_config_validation(
 
     monkeypatch.setattr(preflight, "instantiate_config", validate)
     report = preflight_plan(
-        tmp_path,
-        tmp_path / frozen.reference.stored_at.path,
-        plan=frozen.reference,
+        tmp_path / frozen.reference.stored_at.path, root=tmp_path, plan=frozen.reference
     )
     check = next(
         item for item in report.checks if item.code == "config_type.validation"

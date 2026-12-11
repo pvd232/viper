@@ -56,7 +56,7 @@ def saved_artifact_selection(
             Path(source), repository_root, require_git=False, operation="write"
         )
     with workflow(root):
-        yield root, resolve_run_reference(root, source), selection
+        yield root, resolve_run_reference(source, root=root), selection
 
 
 def artifact_producer(

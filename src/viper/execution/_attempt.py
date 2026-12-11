@@ -593,8 +593,8 @@ def execute_attempt(
                 signal.signal(signal.SIGINT, cancel_attempt)
                 signal.signal(signal.SIGTERM, preempt_attempt)
             preflight = preflight_plan(
-                root,
                 run_path,
+                root=root,
                 plan=plan,
                 fetcher=fetcher,
                 trusted_source_repositories=trusted_source_repositories,

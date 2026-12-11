@@ -44,8 +44,8 @@ from viper.restoration import ArtifactRestoreSelector
 root = resolve_root()
 run_path = root / "experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml"
 restored = execution.restore(
-    root,
     run_path,
+    root=root,
     artifacts=(ArtifactRestoreSelector(stage_id="train", artifact_name="model"),),
 )
 for artifact in restored.artifacts:
@@ -62,7 +62,7 @@ immutable storage reference. Restoration therefore remains independent of the
 local or cloud storage layout.
 
 When a new plan consumes artifacts from the completed run, call
-`execution.resolve_run_reference(root, run_path)` after defining `root` and
+`execution.resolve_run_reference(run_path, root=root)` after defining `root` and
 `run_path` as above. Pass the resulting immutable reference to the prior-run
 input.
 

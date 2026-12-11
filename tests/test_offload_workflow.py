@@ -123,7 +123,7 @@ def test_native_freeze_admits_plan_without_constructing_cloud_client(
         destination=ViperCloudDestination(owner="owner", workspace="models"),
     )
     with workflow(tmp_path, targets=(target,)) as owner:
-        frozen = freeze_run_plan(tmp_path, draft)
+        frozen = freeze_run_plan(draft, root=tmp_path)
         assert isinstance(frozen.reference.stored_at, LocalFileRef)
         assert frozen.publication_path == owner.operation_path
         assert current_session() is owner

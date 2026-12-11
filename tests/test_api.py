@@ -475,14 +475,14 @@ def test_restore_result_matches_python_api_and_cli(
     calls = []
 
     def fake_restore(
-        repository_root: Path,
         run_reference: Path,
         *,
+        root: Path,
         artifacts: tuple[ArtifactRestoreSelector, ...],
         output: Path | None,
     ) -> RestoreResult:
         """Record the normalized public arguments and return one result."""
-        calls.append((repository_root, run_reference, artifacts, output))
+        calls.append((root, run_reference, artifacts, output))
         return expected
 
     monkeypatch.setattr("viper.api.restore_run_artifacts", fake_restore)

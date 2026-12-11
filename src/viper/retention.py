@@ -8,6 +8,7 @@ import sqlite3
 import stat
 from pathlib import Path
 
+from ._artifact_selection import saved_artifact_selection
 from ._cloud import (
     LocalSource,
 )
@@ -18,18 +19,24 @@ from ._offload import (
     load_operation,
     start_publication_worker,
 )
-from ._schema import RelPath
+from ._schema import ArtifactName, RelPath
+from ._source import RunFetcher
 from ._storage_locks import PayloadLocks
 from ._storage_registry import RetentionPreference
+from ._verification.storage import RecordResolver
 from .artifact_values import StageArtifactRef
+from .catalog import CatalogArtifact
+from .evidence import VerificationPolicy
 from .references import (
     GitSource,
     ResolvedFileRef,
+    RunResultRef,
     StageResultSnapshotRef,
     snapshot_for,
 )
-from .repository import PathError, resolve_path
+from .repository import PathError, RootError, read_source, resolve_path
 from .storage import ArtifactStore, load_storage_settings
+from .verification import VerificationSession, bind_producer
 
 
 class RunFileEvictionError(RuntimeError):
@@ -208,11 +215,11 @@ def cleanup_operation(root: Path, operation: Operation) -> bool | None:
 
 
 def set_artifact_retention(
-    root: Path,
     source: StageResultSnapshotRef,
     selection: StageArtifactRef | RelPath,
     preference: RetentionPreference,
     *,
+    root: Path | None = None,
     store: RelPath = ".viper/store",
 ) -> None:
     """Save an artifact preference and resolve all its files when keeping locally.
@@ -229,7 +236,79 @@ def set_artifact_retention(
         start_publication_worker(storage.repository_root)
 
 
+def retain(
+    run: RunResultRef | CatalogArtifact | Path | str,
+    preference: RetentionPreference,
+    *,
+    artifact: StageArtifactRef | ArtifactName | None = None,
+    root: Path | None = None,
+) -> StageArtifactRef:
+    """Set the local policy for one artifact in a successful saved run."""
+    if isinstance(run, CatalogArtifact) and artifact is not None:
+        raise ValueError("catalog artifact already specifies the selection")
+    selection = artifact if isinstance(artifact, StageArtifactRef) else None
+    with saved_artifact_selection(
+        run,
+        None if selection is None else selection.stage_id,
+        None if selection is None else selection.artifact_name,
+        root,
+    ) as (root, reference, selection):
+        try:
+            repository = str(read_source(root).repository)
+        except RootError:
+            repository = ""
+        storage = ArtifactStore(root)
+        with RunFetcher(root, storage, repository) as fetcher:
+            producer = VerificationSession(
+                VerificationPolicy(
+                    frozenset({repository}) if repository else frozenset()
+                ),
+                RecordResolver(fetcher),
+            ).verify_producer(reference)
+            if producer.result.status != "succeeded":
+                raise ValueError("retention requires a succeeded run")
+            if isinstance(artifact, str):
+                matches = [
+                    StageArtifactRef(stage_id=stage_id, artifact_name=artifact)
+                    for stage_id, result in producer.resolved_stages.items()
+                    if artifact in result.artifacts
+                ]
+                if len(matches) != 1:
+                    raise ValueError(
+                        "artifact name is absent or ambiguous; select STAGE.ARTIFACT"
+                    )
+                selection = matches[0]
+            selected = selection or producer.plan.run.estimator
+            attempt = next(
+                item
+                for item in producer.attempts
+                if item.attempt_id == producer.result.successful_attempt_id
+            )
+            stage = next(
+                (
+                    item
+                    for item in attempt.resolved_stages
+                    if item.stage_id == selected.stage_id
+                ),
+                None,
+            )
+            if stage is None:
+                raise ValueError("retention selects an absent stage")
+            _, resolved = bind_producer(
+                stage,
+                producer.plan.stages[selected.stage_id],
+                producer.resolved_stages[selected.stage_id],
+                selected.artifact_name,
+            )
+            storage.snapshot_files(stage.snapshot)
+            storage.registry.register_artifact(stage.snapshot, selected, resolved)
+            set_artifact_retention(stage.snapshot, selected, preference, root=root)
+            return selected
+
+
 __all__ = [
+    "RetentionPreference",
+    "retain",
     "RunFileEvictionError",
     "set_artifact_retention",
 ]

@@ -22,9 +22,9 @@ def main() -> None:
     result = execution.run(draft)
     trusted = frozenset({str(source.repository)})
     exported = execution.export_run(
-        root,
         result.path,
         root / "exports" / draft.run_id,
+        root=root,
         trusted_source_repositories=trusted,
     )
     checked = execution.verify_run_bundle(

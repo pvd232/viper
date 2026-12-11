@@ -39,6 +39,7 @@ from .storage import (
     StorageDestination,
     load_storage_settings,
     local_artifact_store,
+    storage_root,
 )
 
 AssertionId = Annotated[str, StringConstraints(min_length=1)]
@@ -495,10 +496,12 @@ class SimilarityPage(BaseModel):
 class KnowledgeStore:
     """Publish knowledge records and one immutable manifest chain."""
 
-    def __init__(self, root: Path, destination: StorageDestination):
+    def __init__(
+        self, destination: StorageDestination | None = None, *, root: Path | None = None
+    ):
         """Bind publication to one root and storage destination."""
-        self.root = root.resolve(strict=True)
-        self.destination = destination
+        self.root = storage_root(root)
+        self.destination = destination or load_storage_settings(self.root).destination
         self.head = self.root / ".viper/knowledge/head.json"
 
     def _previous(self) -> ResolvedFileRef | None:
@@ -584,11 +587,7 @@ def knowledge(
     destination: StorageDestination | None = None,
 ) -> KnowledgeStore:
     """Open the knowledge store for one repository."""
-    repository_root = (
-        Path.cwd().resolve() if root is None else root.resolve(strict=True)
-    )
-    selected = destination or load_storage_settings(repository_root).destination
-    return KnowledgeStore(repository_root, selected)
+    return KnowledgeStore(destination, root=root)
 
 
 __all__ = [

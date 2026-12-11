@@ -62,7 +62,6 @@ def main() -> None:
     print(f"lineage edges: {len(graph.edges)}")
 
     restored = execution.restore(
-        root,
         left.reference,
         artifacts=(ArtifactRestoreSelector(stage_id="train", artifact_name="model"),),
         output=root / "restored" / f"{checked.run_id}.json",

@@ -1463,9 +1463,9 @@ def _compile_graph(
 
 
 def freeze_run_plan(
-    root: Path,
     draft: RunPlanDraft,
     *,
+    root: Path | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> FrozenPlanFiles:
     """Save the frozen plan and queue publication when cloud storage is configured.

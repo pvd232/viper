@@ -64,7 +64,7 @@ from .roles import DataRole
 from .runs import RunAttempt
 from .serialization import document_digest, parse_yaml_bytes, serialize_document
 from .stages import ComputationApplication, DownloadApplication
-from .storage import ArtifactStore, local_artifact_store
+from .storage import ArtifactStore, local_artifact_store, storage_root
 from .verification import VerificationSession
 
 CatalogRunStatus = Literal["succeeded", "failed", "cancelled"]
@@ -791,9 +791,9 @@ def _page(query: BaseModel, values: Sequence[BaseModel], model: type[PageT]) -> 
 class Catalog:
     """Refresh and query one derived SQLite catalog."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path | None = None):
         """Bind the catalog to one workspace root."""
-        self.root = root.resolve()
+        self.root = storage_root(root)
         self.path = catalog_database_path(self.root)
 
     def refresh(
@@ -1266,7 +1266,7 @@ class KnowledgeCatalog:
 
 def catalog(*, root: Path | None = None) -> Catalog:
     """Open the derived catalog beneath one workspace root."""
-    return Catalog(Path.cwd() if root is None else root)
+    return Catalog(root)
 
 
 __all__ = [

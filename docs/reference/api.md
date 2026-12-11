@@ -89,7 +89,7 @@ For saved plans, retries, batch outcomes, and benchmark execution, see
 Scientific journal parsing and encoding belong to
 [`viper.journals`](../../src/viper/journals.py). `parse_journal(raw)` returns
 exact-source `JournalPassage` records. `encode_journal(texts)` returns vectors
-and a pinned `JournalEncoderSpec`. `publish_run_journal(root, resolved_run,
+and a pinned `JournalEncoderSpec`. `publish_run_journal(resolved_run,
 trusted_source_repositories=...)` verifies a saved run and publishes its current
 notes from the completed result. Run completion invokes capture automatically;
 `JournalSettings.enabled=False` disables it. The
@@ -394,7 +394,7 @@ defaults to false, independently of publication destinations. The shared resolve
 resident originals or cache before restoring missing bytes from verified backing.
 
 Older synchronous cloud publications may retain `resolved.ref.yaml` beside their
-terminal record. The three-argument `execution.promote_run_to_cloud()` copies a
+terminal record. The `execution.promote_run_to_cloud()` function copies a
 completed graph while preserving its original documents and outputs. The
 returned cloud run reference has the original byte count and SHA-256. The promotion journal is saved under `.viper/promotion/<operation-digest>/`.
 The destination discovery namespace contains verified copy records and original
@@ -473,6 +473,7 @@ operations.
 | `export_run` | `ExportRunRequest` | `ExportRunSuccess` | `export-run` |
 | `env_doctor` | `EnvDoctorRequest` | `EnvDoctorSuccess` | `env doctor` |
 | `restore` | `RestoreRequest` | `RestoreSuccess` | `restore` |
+| `retain` | `RetainRequest` | `RetainSuccess` | `retain` |
 | `plan_diff` | `PlanDiffRequest` | `PlanDiffSuccess` | `plan-diff` |
 | `lineage` | `LineageRequest` | `LineageSuccess` | `lineage` |
 | `status` | `StatusRequest` | `StatusSuccess` | `status` |
