@@ -35,7 +35,7 @@ from ..references import (
     same_git_repository,
     storage_file,
 )
-from ..repository import read_local_git_source, resolve_path
+from ..repository import read_local_git_sources, resolve_path
 from ..roles import DataRole
 from ..runs import RunPlan
 from ..runtime import (
@@ -699,11 +699,11 @@ def verify_workspace_sources(
         if metric.config_type.owner == "workspace":
             references.add(metric.config_type)
 
-    for path, sha256, size in sorted(
-        {(ref.path, ref.sha256, ref.bytes) for ref in references}
-    ):
+    files = sorted({(ref.path, ref.sha256, ref.bytes) for ref in references})
+    blobs = read_local_git_sources(root, run.source, (path for path, _, _ in files))
+    for path, sha256, size in files:
         try:
-            raw = read_local_git_source(root, _source_file(run, path))
+            raw = next(blobs)
         except (OSError, ValueError) as exc:
             raise VerificationError(
                 f"source dependency {path!r} is unavailable in frozen Git"

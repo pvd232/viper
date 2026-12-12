@@ -4,6 +4,7 @@
 
 ## 0.7.2b4 — beta
 
+- Authenticate shared source history once per source gate while checking every pinned and live file.
 - Share document verification and workspace resolution across inspection and run comparison.
 - Share workspace inference across both MCP entry points.
 - Reuse the shared verified-file cache type across execution and offload.

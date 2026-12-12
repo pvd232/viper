@@ -26,6 +26,7 @@ from tests.fixtures import (
     config_type_source,
     http_policy,
     http_request,
+    metric_source,
     metric_spec,
     python_environment,
     reproducibility,
@@ -34,6 +35,7 @@ from tests.fixtures import (
     startup_receipt,
     verification_policy,
 )
+from tests.git_repository import run_git
 from viper import _subprocess as subprocess
 from viper import config
 from viper._schema import NonEmptyStr
@@ -46,6 +48,7 @@ from viper._verification.plan import (
     verify_run_plan_relationships,
     verify_run_spec,
     verify_stage_plan,
+    verify_workspace_sources,
 )
 from viper._verification.storage import (
     RecordResolver,
@@ -103,6 +106,7 @@ from viper.references import (
     SnapshotFileRef,
     StageResultRef,
 )
+from viper.repository import RootError, read_local_git_source, read_source
 from viper.reuse import ExecutedStageCompletion
 from viper.roles import DataRole
 from viper.runs import (
@@ -1593,6 +1597,74 @@ def experiment_and_variant(
             },
         ),
     )
+
+
+@pytest.mark.parametrize(
+    "case",
+    ("valid", "wrong_origin", "outside_history", "conflicting_identity", "empty"),
+)
+def test_workspace_source_gate_shares_authenticated_history(
+    tmp_path: Path, case: str
+) -> None:
+    """Check shared history once while retaining every declared file identity."""
+    run_git(tmp_path, "init", "--quiet")
+    run_git(tmp_path, "config", "user.email", "viper@example.com")
+    run_git(tmp_path, "config", "user.name", "VIPER Test")
+    run_git(tmp_path, "remote", "add", "origin", str(REPOSITORY))
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    metrics = tuple(metric_spec(f"source_{index}", "training") for index in range(3))
+    for metric in metrics:
+        path = tmp_path / metric.implementation.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(metric_source(metric.metric_id, "training"))
+    run_git(tmp_path, "add", ".")
+    run_git(tmp_path, "commit", "--quiet", "-m", "pinned source")
+    source = read_source(tmp_path)
+    if case == "wrong_origin":
+        run_git(tmp_path, "remote", "set-url", "origin", "https://example.com/other")
+    elif case == "outside_history":
+        commit = run_git(
+            tmp_path, "commit-tree", f"{source.commit}^{{tree}}", "-m", "orphan"
+        )
+        source = source.model_copy(update={"commit": commit})
+    elif case == "conflicting_identity":
+        conflict = metrics[0].model_copy(
+            update={
+                "metric_id": "conflict",
+                "implementation": metrics[0].implementation.model_copy(
+                    update={"sha256": "f" * 64}
+                ),
+            }
+        )
+        metrics += (conflict,)
+    elif case == "empty":
+        metrics = ()
+    run, _ = run_spec([("train", train_spec())])
+    run = run.model_copy(update={"source": source})
+    experiment, _ = experiment_and_variant({}, metrics=metrics)
+    with unittest.mock.patch.object(subprocess, "run", wraps=subprocess.run) as calls:
+        if case == "valid":
+            verify_workspace_sources(tmp_path, run, {}, experiment)
+            commands = [tuple(call.args[0][3:]) for call in calls.call_args_list]
+            assert len(commands) == 6
+            assert commands.count(("rev-parse", "--show-toplevel")) == 1
+            assert commands.count(("rev-parse", "HEAD")) == 1
+            assert commands.count(("remote", "get-url", "origin")) == 1
+            assert sum(command[0] == "show" for command in commands) == 3
+        elif case == "empty":
+            verify_workspace_sources(tmp_path / "absent", run, {}, experiment)
+            calls.assert_not_called()
+        else:
+            with pytest.raises(VerificationError, match="source dependency"):
+                verify_workspace_sources(tmp_path, run, {}, experiment)
+    if case in ("wrong_origin", "outside_history"):
+        reference = GitFileRef(
+            repository=source.repository,
+            commit=source.commit,
+            path=metrics[0].implementation.path,
+        )
+        with pytest.raises(RootError, match="origin differs|outside .* source history"):
+            read_local_git_source(tmp_path, reference)
 
 
 class RunPlanRelationshipTests(unittest.TestCase):

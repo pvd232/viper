@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 import tomllib
+from collections.abc import Iterable, Iterator
 from importlib.metadata import version
 from pathlib import Path
 from typing import Literal
@@ -185,17 +186,23 @@ def require_source_history(root: Path, source: GitSource) -> None:
 
 def read_local_git_source(root: Path, location: GitFileRef) -> bytes:
     """Read a pinned file from the approved checkout's Git history."""
-    require_source_history(
-        root, GitSource(repository=location.repository, commit=location.commit)
-    )
-    try:
-        return subprocess.run(
-            ("git", "-C", str(root), "show", f"{location.commit}:{location.path}"),
-            check=True,
-            capture_output=True,
-        ).stdout
-    except (OSError, subprocess.CalledProcessError) as error:
-        raise RootError("local Git source file is unavailable") from error
+    return next(read_local_git_sources(root, location, (location.path,)))
+
+
+def read_local_git_sources(
+    root: Path, source: GitSource, paths: Iterable[RelPath]
+) -> Iterator[bytes]:
+    """Yield pinned file bytes in order after authenticating their shared history."""
+    require_source_history(root, source)
+    for path in paths:
+        try:
+            yield subprocess.run(
+                ("git", "-C", str(root), "show", f"{source.commit}:{path}"),
+                check=True,
+                capture_output=True,
+            ).stdout
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise RootError("local Git source file is unavailable") from error
 
 
 def resolve_path(
