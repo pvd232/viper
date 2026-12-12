@@ -8,7 +8,7 @@ import sqlite3
 import stat
 from pathlib import Path
 
-from ._artifact_selection import saved_artifact_selection
+from ._artifact_selection import saved_artifact_selection, select_artifact
 from ._cloud import (
     LocalSource,
 )
@@ -267,18 +267,15 @@ def retain(
             ).verify_producer(reference)
             if producer.result.status != "succeeded":
                 raise ValueError("retention requires a succeeded run")
-            if isinstance(artifact, str):
-                matches = [
-                    StageArtifactRef(stage_id=stage_id, artifact_name=artifact)
+            selected = select_artifact(
+                (
+                    StageArtifactRef(stage_id=stage_id, artifact_name=name)
                     for stage_id, result in producer.resolved_stages.items()
-                    if artifact in result.artifacts
-                ]
-                if len(matches) != 1:
-                    raise ValueError(
-                        "artifact name is absent or ambiguous; select STAGE.ARTIFACT"
-                    )
-                selection = matches[0]
-            selected = selection or producer.plan.run.estimator
+                    for name in result.artifacts
+                ),
+                artifact if isinstance(artifact, str) else selection,
+                default=producer.plan.run.estimator,
+            )
             attempt = next(
                 item
                 for item in producer.attempts

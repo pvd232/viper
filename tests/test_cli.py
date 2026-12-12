@@ -11,11 +11,24 @@ from pathlib import Path
 
 import pytest
 
+import viper.cli as cli
 import viper.runtime as runtime
+from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
-from viper.api import REQUEST_REGISTRY, FreezeStagePlanRequest
+from viper.api import (
+    REQUEST_REGISTRY,
+    FreezeStagePlanRequest,
+    SearchArtifactsRequest,
+    SearchArtifactsSuccess,
+    SearchRunsSuccess,
+    ViperFailure,
+    dispatch,
+    result_json_bytes,
+)
+from viper.catalog import ArtifactPage, Catalog, RunPage
 from viper.cli import CliParseError, _operation_and_payload, build_parser, main
 from viper.journal import DurableJournal
+from viper.serialization import document_digest
 
 
 class _Distribution:
@@ -380,3 +393,228 @@ def test_stage_authoring_cli_preserves_named_input_selections() -> None:
     ]
     with pytest.raises(CliParseError):
         parser.parse_args(["freeze-stage-plan", "stage.yaml", "--input", "model"])
+
+
+def test_artifact_filter_flags_share_the_typed_query() -> None:
+    """Combine repeatable simple filters with distinct advanced query fields."""
+    parsed = build_parser().parse_args(
+        [
+            "search-artifacts",
+            "--artifact",
+            "atlas",
+            "--artifact",
+            "cell_qc",
+            "--stage",
+            "prepare",
+            "--run",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "--role",
+            "train",
+            "--limit",
+            "7",
+            "--cursor",
+            "page",
+            "--query",
+            '{"experiment_id":"example"}',
+        ]
+    )
+    operation, payload = _operation_and_payload(parsed)
+    request = REQUEST_REGISTRY[operation].model_validate(payload)
+    assert isinstance(request, SearchArtifactsRequest)
+    assert request.query.model_dump(exclude_defaults=True) == {
+        "artifact_names": ("atlas", "cell_qc"),
+        "stage_ids": ("prepare",),
+        "run_ids": ("01ARZ3NDEKTSV4RRFFQ69G5FAV",),
+        "data_roles": ("train",),
+        "limit": 7,
+        "cursor": "page",
+        "experiment_id": "example",
+    }
+
+
+@pytest.mark.parametrize(
+    "flag,field,value",
+    [
+        ("--artifact", "artifact_names", "atlas"),
+        ("--stage", "stage_ids", "prepare"),
+        ("--run", "run_ids", "01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+        ("--role", "data_roles", "train"),
+        ("--limit", "limit", "1"),
+        ("--cursor", "cursor", "page"),
+    ],
+)
+def test_artifact_query_conflicts_are_typed_cli_errors(
+    capsys, flag, field, value
+) -> None:
+    """Reject overlapping representations while preserving one JSON document."""
+    status = main(
+        [
+            "--json",
+            "search-artifacts",
+            flag,
+            value,
+            "--query",
+            json.dumps({field: value}),
+        ]
+    )
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert status == 1
+    assert result["origin"] == "cli"
+    assert result["code"] == "invalid_request"
+    assert field in result["message"]
+    assert captured.err == ""
+
+
+def test_artifact_listing_is_readable_and_json_stays_exact(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """Use full run IDs and dates in human output; preserve the typed JSON result."""
+    selected = catalog_artifact(tmp_path)
+    other_id = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+    catalog_artifact(tmp_path, run_id=other_id)
+    calls = []
+
+    def observed(operation, payload):
+        calls.append(operation)
+        return dispatch(operation, payload)
+
+    monkeypatch.setattr(cli, "dispatch", observed)
+    arguments = [
+        "search-artifacts",
+        "--root",
+        str(tmp_path),
+        "--run",
+        str(selected.run_id),
+    ]
+    assert main(arguments) == 0
+    human = capsys.readouterr()
+    assert "ARTIFACT" in human.out and "COMPLETED (UTC)" in human.out
+    assert str(selected.run_id) in human.out and other_id not in human.out
+    assert "2026-01-01T00:00:00Z" in human.out
+    assert "14 B" in human.out
+    assert calls == ["search_artifacts", "search_runs"]
+    assert human.err == ""
+
+    calls.clear()
+    expected = dispatch(
+        "search_artifacts", {"root": tmp_path, "query": {"run_ids": [selected.run_id]}}
+    )
+    assert main(["--json", *arguments]) == 0
+    assert capsys.readouterr().out.encode() == result_json_bytes(expected)
+    assert calls == ["search_artifacts"]
+
+
+def test_artifact_listing_handles_empty_pages_and_pagination(tmp_path, capsys) -> None:
+    """Keep empty results clear and make the next catalog page directly usable."""
+    selected = catalog_artifact(tmp_path)
+    catalog_artifact(tmp_path, artifact_name="cell_qc")
+    arguments = ["search-artifacts", "--root", str(tmp_path), "--limit", "1"]
+    assert main(arguments) == 0
+    first = capsys.readouterr().out
+    cursor = first.split("--cursor ")[1].strip()
+    assert "atlas" in first and "cell_qc" not in first
+    assert main([*arguments, "--cursor", cursor]) == 0
+    second = capsys.readouterr().out
+    assert "cell_qc" in second and "--cursor" not in second
+    assert (
+        main([*arguments, "--run", str(selected.run_id), "--artifact", "missing"]) == 0
+    )
+    assert capsys.readouterr().out == "No matching artifacts.\n"
+
+
+def test_artifact_completion_lookup_failure_preserves_rows_and_warnings(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A failed date lookup preserves the successful artifact page and its warning."""
+    selected = catalog_artifact(tmp_path)
+
+    def observed(operation, payload):
+        if operation == "search_runs":
+            return ViperFailure(
+                operation=operation,
+                origin="application",
+                code="io_failed",
+                message="catalog unavailable",
+            )
+        result = dispatch(operation, payload)
+        return result.model_copy(update={"warnings": ("fixture warning",)})
+
+    monkeypatch.setattr(cli, "dispatch", observed)
+    assert main(["search-artifacts", "--root", str(tmp_path)]) == 0
+    captured = capsys.readouterr()
+    assert str(selected.run_id) in captured.out and "unknown" in captured.out
+    assert (
+        "fixture warning" in captured.err
+        and "Completion times unavailable" in captured.err
+    )
+
+
+def test_artifact_status_human_output_distinguishes_policy_and_presence(
+    tmp_path, capsys
+) -> None:
+    """Report a keep preference even when its registered local copy is missing."""
+    selected = catalog_artifact(tmp_path, preference="keep", missing=True)
+    assert (
+        main(
+            [
+                "artifact-status",
+                "--root",
+                str(tmp_path),
+                "--run",
+                str(selected.run_id),
+                "--artifact",
+                "prepare.atlas",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "Preference: keep" in captured.out
+    assert "Effective policy: keep" in captured.out
+    assert "Local: 0/1 members" in captured.out and "missing:" in captured.out
+    assert "Recorded remote backing: 0/1" in captured.out
+    assert captured.err == ""
+
+
+def test_completion_dates_follow_immutable_records_across_run_pages(
+    tmp_path, monkeypatch
+) -> None:
+    """Join repeated run IDs by immutable record identity, including later pages."""
+    item = catalog_artifact(tmp_path)
+    first = Catalog(tmp_path).runs().items[0]
+    second = first.model_copy(
+        update={
+            "run": first.run.model_copy(update={"sha256": "d" * 64}),
+            "completed_at": datetime(2026, 1, 2, tzinfo=UTC),
+        }
+    )
+    result = SearchArtifactsSuccess(
+        page=ArtifactPage(
+            items=(
+                item,
+                item.model_copy(update={"run": second.run}),
+            )
+        )
+    )
+    cursors = []
+
+    def paged(operation, payload):
+        assert operation == "search_runs"
+        cursor = payload["query"].get("cursor")
+        cursors.append(cursor)
+        return SearchRunsSuccess(
+            page=RunPage(
+                items=(first,) if cursor is None else (second,),
+                next_cursor="next" if cursor is None else None,
+            )
+        )
+
+    monkeypatch.setattr(cli, "dispatch", paged)
+    dates, warnings = cli._artifact_completion_times(result, tmp_path)
+    assert dates == {
+        document_digest(first.run): first.completed_at,
+        document_digest(second.run): second.completed_at,
+    }
+    assert cursors == [None, "next"]
+    assert warnings == ()

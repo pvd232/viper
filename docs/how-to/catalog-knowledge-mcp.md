@@ -105,6 +105,48 @@ Each artifact row contains the immutable run reference, stage ID, output name,
 and data role. The [catalog inference program](cloud-storage.md#discover-a-model-in-the-catalog)
 shows how to pass a selected row directly to `viper.artifacts.artifact()`.
 
+## Inspect artifact storage
+
+List saved artifacts, then use a full run ID from the table to inspect one output.
+The ID below belongs to the small documentation fixture; replace it with your
+selected run ID in your workspace.
+
+```bash
+viper search-artifacts --artifact atlas --artifact cell_qc
+viper artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas
+viper --json artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas
+```
+
+The same observation is available through the typed API:
+
+```python
+from viper.api import ArtifactStatusRequest, artifact_status
+
+status = artifact_status(
+    ArtifactStatusRequest(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV", artifact="atlas")
+)
+print(status.result.preference)
+```
+
+`viper.artifacts.artifact_storage()` accepts a `CatalogArtifact` directly and
+returns the same `ArtifactStorageStatus` value. Inspection reads the local
+catalog, storage registry, and recorded backing proofs, then observes filesystem
+metadata. It runs outside the publication and restoration workflows.
+
+| Observation | Meaning |
+| --- | --- |
+| Saved preference | `keep`, `offload`, or `inherit` for this artifact; unknown when its registry record is absent. |
+| Workspace offload | The current workspace default used by `inherit`. |
+| Policy for each member | Whether all artifacts sharing those bytes permit offload; another artifact's `keep` can protect a member. |
+| Local copy | A registered path is unchanged, changed, missing, or unreadable according to its current filesystem metadata. Unchanged metadata preserves the recorded observation; it is separate from a fresh content hash. |
+| Recorded verified backing | A locally recorded proof of an earlier verified remote copy. Its current remote availability requires a separate retrieval. |
+
+A bundle can have partial local coverage and mixed member policies. Permission
+to offload differs from readiness for deletion: publication, active readers,
+ownership, and file observations also govern cleanup. The command reports the
+current evidence without repairing missing metadata. Change the saved preference
+through [`viper retain`](cloud-storage.md#local-availability-and-retention).
+
 ## Publish an observation
 
 `knowledge(root=root)` opens the knowledge store. In the complete example,

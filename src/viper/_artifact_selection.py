@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -20,6 +20,26 @@ from .references import ResolvedBenchmarkResultRef, RunResultRef
 from .repository import RootError, read_source, resolve_execution_path, resolve_root
 from .storage import ArtifactStore, workflow
 from .verification import VerificationSession
+
+
+def select_artifact(
+    candidates: Iterable[StageArtifactRef],
+    selection: StageArtifactRef | ArtifactName | None = None,
+    *,
+    default: StageArtifactRef | None = None,
+) -> StageArtifactRef:
+    """Select an exact pair, unique name, or caller-supplied default without I/O."""
+    selected = default if selection is None else selection
+    matches = [
+        candidate
+        for candidate in candidates
+        if selected is None
+        or candidate == selected
+        or (isinstance(selected, str) and candidate.artifact_name == selected)
+    ]
+    if len(matches) != 1:
+        raise ValueError("artifact name is absent or ambiguous; select STAGE.ARTIFACT")
+    return matches[0]
 
 
 @contextmanager

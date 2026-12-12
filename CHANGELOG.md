@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.7.2+local.1 — local preview
+
+- Show readable artifact search results with ordinary filters and exact run IDs.
+- Inspect individual artifact storage preferences, shared-file policy, local copies, and recorded backing through the CLI, typed API, and read-mode MCP.
+
 ## 0.7.2 — 2026-12-11
 
 - Infer workspace roots across public execution, inspection, restoration, publication, catalog, and journal operations.

@@ -296,6 +296,12 @@ Successful execution automatically registers its verified result with
 `Catalog.register_run(CatalogRunSource(...))`, preserving other indexed records.
 `Catalog.refresh()` rebuilds the index from the explicitly supplied sources.
 See [automatic registration and refresh](../how-to/catalog-knowledge-mcp.md#build-the-local-catalog).
+All run-backed queries accept exact `run_ids`.
+`viper.artifacts.artifact_storage(artifact, root=None)` observes a selected
+`CatalogArtifact` through local metadata and returns `ArtifactStorageStatus`.
+The typed `api.artifact_status()` operation selects it by full run ID and optional
+artifact name. See [storage observations](../how-to/catalog-knowledge-mcp.md#inspect-artifact-storage)
+for per-member policy, local-copy states, and historical backing evidence.
 `viper.knowledge.knowledge()` opens the immutable knowledge publisher;
 `catalog().knowledge` opens exact and similarity queries over indexed knowledge records.
 `catalog().refresh_knowledge()` replaces knowledge rows and retains the execution
@@ -321,7 +327,7 @@ knowledge records. Journal parsing and encoding belong to publication.
 | `viper.stages` | Stage specifications, decorators, contexts, and invocation evidence |
 | `viper.experiments` | Frozen experiments, variants, factors, levels, and replicates |
 | `viper.runs` | Run plans, attempts, and terminal run records |
-| `viper.artifacts` | Saved-run artifact selection and managed retrieval |
+| `viper.artifacts` | Saved-run artifact selection, storage observation, and managed retrieval |
 | `viper.artifact_values` | Immutable file values, resolved artifacts, and pointers |
 | `viper.roles` | Scientific data-use roles |
 | `viper.references` | Hash-bound references to separately stored values |
@@ -474,6 +480,7 @@ operations.
 | `env_doctor` | `EnvDoctorRequest` | `EnvDoctorSuccess` | `env doctor` |
 | `restore` | `RestoreRequest` | `RestoreSuccess` | `restore` |
 | `retain` | `RetainRequest` | `RetainSuccess` | `retain` |
+| `artifact_status` | `ArtifactStatusRequest` | `ArtifactStatusSuccess` | `artifact-status` |
 | `plan_diff` | `PlanDiffRequest` | `PlanDiffSuccess` | `plan-diff` |
 | `lineage` | `LineageRequest` | `LineageSuccess` | `lineage` |
 | `status` | `StatusRequest` | `StatusSuccess` | `status` |

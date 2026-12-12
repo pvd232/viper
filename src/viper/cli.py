@@ -7,20 +7,26 @@ import json
 import re
 import sys
 from argparse import ArgumentParser
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
+from ._cli_render import render_artifact_status, render_artifacts
 from .api import (
     OPERATIONS,
     APIModel,
+    ArtifactStatusSuccess,
     CompareRunsSuccess,
     OperationName,
+    SearchArtifactsSuccess,
+    SearchRunsSuccess,
     SuccessModel,
     ViperFailure,
     dispatch,
     result_json_bytes,
 )
 from .inspection import RunChange
+from .serialization import document_digest
 
 RootArg = Literal["root", "left_root", "right_root"]
 
@@ -240,7 +246,7 @@ def build_parser() -> ArgumentParser:
         "--json",
         action="store_true",
         dest="json_output",
-        help="emit compact JSON instead of indented JSON",
+        help="emit compact JSON for automation",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -341,6 +347,23 @@ def build_parser() -> ArgumentParser:
             default={},
             help="exact query model as one JSON object",
         )
+        if name == "search-artifacts":
+            for flag, field in (
+                ("artifact", "artifact_names"),
+                ("stage", "stage_ids"),
+                ("run", "run_ids"),
+                ("role", "data_roles"),
+            ):
+                search.add_argument(
+                    f"--{flag}",
+                    dest=field,
+                    action="append",
+                    default=argparse.SUPPRESS,
+                    metavar=flag.upper(),
+                    help=f"exact {flag} filter; repeat to include several values",
+                )
+            search.add_argument("--limit", type=int, default=argparse.SUPPRESS)
+            search.add_argument("--cursor", default=argparse.SUPPRESS)
 
     knowledge = commands.add_parser(
         "knowledge",
@@ -432,6 +455,17 @@ def build_parser() -> ArgumentParser:
         preferences.add_argument(
             f"--{preference}", dest="preference", action="store_const", const=preference
         )
+
+    artifact_status = rooted("artifact-status", "inspect indexed artifact storage")
+    artifact_status.add_argument(
+        "--run", dest="run_id", required=True, metavar="RUN_ID"
+    )
+    artifact_status.add_argument(
+        "--artifact",
+        type=parse_retention_selector,
+        metavar="STAGE.ARTIFACT|NAME",
+        help="artifact selector; optional when the run has one indexed artifact",
+    )
 
     rooted(
         "plan-diff",
@@ -541,14 +575,73 @@ def _operation_and_payload(
             selectors.append({"stage_id": stage_id, "artifact_name": artifact_name})
         values["artifacts"] = selectors
         values["repository_root"] = values.pop("root")
+    if operation == "search_artifacts":
+        query = values["query"].copy()
+        for field in (
+            "artifact_names",
+            "stage_ids",
+            "run_ids",
+            "data_roles",
+            "limit",
+            "cursor",
+        ):
+            if field in values:
+                if field in query:
+                    raise CliParseError(
+                        f"{field} appears in both --query and a filter flag"
+                    )
+                query[field] = values.pop(field)
+        values["query"] = query
     values.pop("summary_output", None)
     return operation, values
 
 
-def _render(result: APIModel, *, json_output: bool) -> int:
+def _artifact_completion_times(
+    result: SearchArtifactsSuccess,
+    root: Path | None,
+) -> tuple[dict[str, datetime], tuple[str, ...]]:
+    """Read completion times together for the artifact page's immutable run records."""
+    pending = {document_digest(item.run) for item in result.page.items}
+    completed: dict[str, datetime] = {}
+    query: dict[str, Any] = {
+        "run_ids": sorted({str(item.run_id) for item in result.page.items}),
+        "limit": 500,
+    }
+    while pending:
+        response = dispatch("search_runs", {"root": root, "query": query})
+        if isinstance(response, ViperFailure):
+            return completed, (f"Completion times unavailable: {response.message}",)
+        assert isinstance(response, SearchRunsSuccess)
+        for run in response.page.items:
+            key = document_digest(run.run)
+            if key in pending:
+                completed[key] = run.completed_at
+                pending.remove(key)
+        if response.page.next_cursor is None:
+            break
+        query["cursor"] = response.page.next_cursor
+    return completed, (
+        ("Some completion times are absent from the catalog.",) if pending else ()
+    )
+
+
+def _render(
+    result: APIModel,
+    *,
+    json_output: bool,
+    completion_times: dict[str, datetime] | None = None,
+) -> int:
     """Write one result to its declared channel and return an exit status."""
     if json_output:
         sys.stdout.buffer.write(result_json_bytes(result))
+    elif isinstance(result, (SearchArtifactsSuccess, ArtifactStatusSuccess)):
+        print(
+            render_artifacts(result.page, completion_times or {})
+            if isinstance(result, SearchArtifactsSuccess)
+            else render_artifact_status(result.result)
+        )
+        for warning in result.warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
     else:
         print(
             result.model_dump_json(indent=2),
@@ -569,6 +662,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     try:
         parsed = parser.parse_args(arguments)
+        request = None if parsed.command == "mcp" else _operation_and_payload(parsed)
     except CliParseError as exc:
         failure = ViperFailure(
             operation=None,
@@ -581,7 +675,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_usage(sys.stderr)
         return _render(failure, json_output=False)
 
-    if parsed.command == "mcp":
+    if request is None:
         try:
             from . import mcp  # noqa: PLC0415
         except ModuleNotFoundError as error:
@@ -599,11 +693,19 @@ def main(argv: list[str] | None = None) -> int:
         mcp.serve_stdio(parsed.root, parsed.access)
         return 0
 
-    operation, payload = _operation_and_payload(parsed)
+    operation, payload = request
     result = dispatch(operation, payload)
     if isinstance(result, CompareRunsSuccess) and parsed.summary_output is not None:
         _write_json_sidecar(parsed.summary_output, _compare_runs_summary(result))
-    return _render(result, json_output=parsed.json_output)
+    completion_times = None
+    if isinstance(result, SearchArtifactsSuccess) and not parsed.json_output:
+        completion_times, warnings = _artifact_completion_times(
+            result, payload.get("root")
+        )
+        result = result.model_copy(update={"warnings": (*result.warnings, *warnings)})
+    return _render(
+        result, json_output=parsed.json_output, completion_times=completion_times
+    )
 
 
 if __name__ == "__main__":

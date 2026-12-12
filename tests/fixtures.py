@@ -2,7 +2,9 @@
 
 import hashlib
 import random
+import sqlite3
 from collections.abc import Callable
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,8 +23,10 @@ from viper._cloud import (
     ViperCloudDestination,
     ViperCloudProvider,
 )
+from viper.artifact_values import ResolvedSingleFileArtifact, StageArtifactRef
 from viper.authoring import _spec_path
 from viper.benchmark import BenchmarkSpec
+from viper.catalog import Catalog, CatalogArtifact, CatalogFile, CatalogRun
 from viper.config import ConfigTypeRef
 from viper.evidence import VerificationPolicy
 from viper.experiments import ExperimentSpec, VariantSpec
@@ -41,12 +45,13 @@ from viper.randomness import (
     PCG64InternalState,
     PythonRNGState,
 )
-from viper.references import CallableRef, GitFileRef, StorageModel
+from viper.references import CallableRef, GitFileRef, RunResultRef, StorageModel
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
     ResumeState,
 )
+from viper.retention import RetentionPreference
 from viper.roles import DataRole
 from viper.runs import RunPlan
 from viper.runtime import (
@@ -65,6 +70,7 @@ from viper.runtime import (
 )
 from viper.serialization import document_digest, serialize_document, write_synchronized
 from viper.stages import StageImplementationRef
+from viper.storage import ArtifactStore
 
 DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()\n"
 
@@ -624,3 +630,75 @@ def write_spec_fixture(
     path = root / _spec_path(document)
     write_synchronized(path, serialize_document(document))
     return path
+
+
+def catalog_artifact(
+    root: Path,
+    *,
+    run_id: str = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    stage_id: str = "prepare",
+    artifact_name: str = "atlas",
+    preference: RetentionPreference = "inherit",
+    missing: bool = False,
+) -> CatalogArtifact:
+    """Seed an indexed artifact with a tiny payload and real storage registration."""
+    root.mkdir(parents=True, exist_ok=True)
+    configuration = root / "viper.toml"
+    if not configuration.exists():
+        configuration.write_text("[workspace]\nschema_version = 2\n")
+    store = ArtifactStore(root)
+    path = f"artifacts/{stage_id}/{artifact_name}.bin"
+    source = store.snapshot({path: f"{stage_id}.{artifact_name}\n".encode()})
+    (member,) = store.snapshot_files(source)
+    selection = StageArtifactRef(stage_id=stage_id, artifact_name=artifact_name)
+    resolved = ResolvedSingleFileArtifact(relative_path=path, file=member)
+    store.registry.register_artifact(source, selection, resolved)
+    store.registry.set_retention(source, selection, preference)
+    (reference,) = store.resolved_files(
+        {f"runs/{run_id}/resolved.yaml": b"fixture run\n"}
+    )
+    run = RunResultRef(
+        sha256=reference.sha256, bytes=reference.bytes, stored_at=reference.stored_at
+    )
+    item = CatalogArtifact(
+        run=run,
+        run_id=run_id,
+        stage_id=stage_id,
+        artifact_name=artifact_name,
+        kind="file",
+        data_role=DataRole.TRAIN,
+        files=(CatalogFile(snapshot=source, file=member),),
+    )
+    recorded_run = CatalogRun(
+        run=run,
+        run_id=run_id,
+        experiment_id="example",
+        variant_id="baseline",
+        replicate_id="seed",
+        status="succeeded",
+        source_commit="a" * 40,
+        env_sha256="b" * 64,
+        reproducibility_sha256="c" * 64,
+        benchmark_id=None,
+        completed_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    index = Catalog(root)
+    if not index.path.exists():
+        index.refresh()
+    key = document_digest(run)
+    with sqlite3.connect(index.path) as connection:
+        connection.execute(
+            "INSERT OR IGNORE INTO sources VALUES (?, ?, 1, NULL)",
+            (key, run.model_dump_json()),
+        )
+        connection.execute(
+            "INSERT OR IGNORE INTO runs VALUES (?, ?, '{}')",
+            (key, recorded_run.model_dump_json()),
+        )
+        connection.execute(
+            "INSERT INTO artifacts VALUES (?, ?)", (key, item.model_dump_json())
+        )
+    if missing:
+        for location in store.registry.locations(member):
+            (root / location.path).unlink()
+    return item

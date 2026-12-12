@@ -152,6 +152,7 @@ class _RunQueryContext(BaseModel):
 
     experiment_id: ExperimentId | None = None
     variant_ids: tuple[VariantId, ...] = ()
+    run_ids: tuple[RunId, ...] = Field(default=(), exclude_if=lambda value: not value)
     limit: int = Field(default=50, ge=1, le=500)
     cursor: str | None = None
 
@@ -182,6 +183,7 @@ class ArtifactQuery(_RunQueryContext):
 class MeasurementQuery(_RunQueryContext):
     """Filter verified measurements by run context and scalar value."""
 
+    # Existing measurement cursors include this field even when it is empty.
     run_ids: tuple[RunId, ...] = ()
     stage_ids: tuple[StageId, ...] = ()
     metric_ids: tuple[MetricId, ...] = ()
@@ -769,6 +771,7 @@ def _matching_runs(
         if (
             (query.experiment_id is None or item.experiment_id == query.experiment_id)
             and (not query.variant_ids or item.variant_id in query.variant_ids)
+            and (not query.run_ids or item.run_id in query.run_ids)
             and (source is None or item.source_commit == source)
             and (env is None or item.env_sha256 == env)
             and (inputs is None or key in inputs)
@@ -1072,7 +1075,6 @@ class Catalog:
                 item
                 for item in rows
                 if document_digest(item.run) in runs
-                and (not query.run_ids or item.run_id in query.run_ids)
                 and (not query.stage_ids or item.stage_id in query.stage_ids)
                 and (not query.metric_ids or item.metric_id in query.metric_ids)
                 and (query.minimum is None or item.value >= query.minimum)

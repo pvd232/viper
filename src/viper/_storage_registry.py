@@ -39,6 +39,7 @@ from .references import (
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     RunPlanRef,
+    SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
     snapshot_for,
@@ -643,6 +644,23 @@ class StorageRegistry:
             )
             return changed.rowcount == 1
 
+    @staticmethod
+    def _retention(
+        connection: sqlite3.Connection,
+        source: StageResultSnapshotRef,
+        selection: _ArtifactSelection,
+    ) -> RetentionPreference | None:
+        """Read a registered preference while preserving an absent registration."""
+        row = connection.execute(
+            "SELECT preference FROM artifact_versions WHERE key = ?",
+            (_artifact_key(source, selection),),
+        ).fetchone()
+        return (
+            None
+            if row is None
+            else _RETENTION_ADAPTER.validate_python(row["preference"])
+        )
+
     def retention(
         self,
         source: StageResultSnapshotRef,
@@ -650,13 +668,42 @@ class StorageRegistry:
     ) -> RetentionPreference:
         """Read this artifact's saved preference."""
         with self._transaction() as cnx:
-            row = cnx.execute(
-                "SELECT preference FROM artifact_versions WHERE key = ?",
-                (_artifact_key(source, selection),),
-            ).fetchone()
-            if row is None:
+            preference = self._retention(cnx, source, selection)
+            if preference is None:
                 raise StorageRegistryError("artifact version is not registered")
-            return _RETENTION_ADAPTER.validate_python(row["preference"])
+            return preference
+
+    def artifact_policy(
+        self,
+        source: StageResultSnapshotRef,
+        selection: _ArtifactSelection,
+        *,
+        default_offload: bool,
+    ) -> tuple[RetentionPreference | None, dict[SnapshotFileRef, bool]]:
+        """Read saved preference and shared-byte eligibility in one transaction."""
+        if not self.path.exists():
+            return None, {}
+        with self._transaction() as cnx:
+            if (
+                cnx.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'artifact_versions'"
+                ).fetchone()
+                is None
+            ):
+                return None, {}
+            preference = self._retention(cnx, source, selection)
+            if preference is None:
+                return None, {}
+            observed: dict[tuple[str, int], bool] = {}
+            members = {}
+            for reference in self._artifact_files(cnx, source, selection):
+                identity = (reference.sha256, reference.bytes)
+                if identity not in observed:
+                    observed[identity] = self.offload_permitted(
+                        cnx, reference, default_offload=default_offload
+                    )
+                members[reference.snapshot_member()] = observed[identity]
+            return preference, members
 
     def set_retention(
         self,
@@ -680,22 +727,29 @@ class StorageRegistry:
         selection: _ArtifactSelection,
     ) -> tuple[ResolvedFileRef, ...]:
         """Return references for every file in the registered artifact."""
-        key = _artifact_key(source, selection)
         with self._transaction() as cnx:
-            inventory = self._inventory(cnx, source)
-            rows = cnx.execute(
-                "SELECT path FROM artifact_members "
-                "WHERE artifact_key = ? ORDER BY path",
-                (key,),
-            ).fetchall()
-            if inventory is None or not rows:
-                raise StorageRegistryError("artifact version is not registered")
-            paths = {row["path"] for row in rows}
-            return tuple(
-                resolve_snapshot_file_ref(source, file)
-                for file in inventory.source_files
-                if file.path in paths
-            )
+            return self._artifact_files(cnx, source, selection)
+
+    @staticmethod
+    def _artifact_files(
+        connection: sqlite3.Connection,
+        source: StageResultSnapshotRef,
+        selection: _ArtifactSelection,
+    ) -> tuple[ResolvedFileRef, ...]:
+        """Read exact artifact membership within the caller's metadata transaction."""
+        inventory = StorageRegistry._inventory(connection, source)
+        rows = connection.execute(
+            "SELECT path FROM artifact_members WHERE artifact_key = ? ORDER BY path",
+            (_artifact_key(source, selection),),
+        ).fetchall()
+        if inventory is None or not rows:
+            raise StorageRegistryError("artifact version is not registered")
+        paths = {row["path"] for row in rows}
+        return tuple(
+            resolve_snapshot_file_ref(source, file)
+            for file in inventory.source_files
+            if file.path in paths
+        )
 
     @staticmethod
     def offload_permitted(

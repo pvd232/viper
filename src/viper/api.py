@@ -20,12 +20,14 @@ from pydantic import (
     model_validator,
 )
 
+from ._artifact_selection import select_artifact
 from ._offload import PublicationError, PublicationRetryError
 from ._schema import ArtifactName
 from ._source import RunFetcher, run_git
 from ._storage_registry import StorageRegistryError
 from ._terminal import read_local_benchmark_terminal, read_local_run_terminal
 from .artifact_values import ArtifactPointer, StageArtifactRef
+from .artifacts import ArtifactStorageStatus, artifact_storage
 from .authoring import StageSelectionError, run_artifact
 from .authoring import freeze_stage_plan as freeze_saved_stage
 from .authoring import input as author_input
@@ -35,6 +37,7 @@ from .catalog import (
     ArtifactQuery,
     BenchmarkPage,
     BenchmarkQuery,
+    CatalogArtifact,
     CatalogBenchmarkSource,
     CatalogRefreshResult,
     CatalogRunSource,
@@ -123,6 +126,7 @@ from .runs import (
 )
 from .runtime import PythonEnvironmentDiagnosis, diagnose_python_env
 from .serialization import (
+    document_digest,
     load_resolved_stage,
     load_stage_spec,
     parse_yaml_bytes,
@@ -164,6 +168,7 @@ OperationName = Literal[
     "env_doctor",
     "restore",
     "retain",
+    "artifact_status",
     "plan_diff",
     "lineage",
     "status",
@@ -752,6 +757,21 @@ class RetainSuccess(SuccessModel):
     preference: RetentionPreference
 
 
+class ArtifactStatusRequest(APIModel):
+    """Select one indexed artifact for read-only storage observation."""
+
+    run_id: RunId
+    artifact: StageArtifactRef | ArtifactName | None = None
+    root: Path | None = None
+
+
+class ArtifactStatusSuccess(SuccessModel):
+    """Return current local policy and recorded storage evidence."""
+
+    operation: Literal["artifact_status"] = "artifact_status"
+    result: ArtifactStorageStatus
+
+
 class RunManyRequest(_OptionalSourceTrust):
     """Select frozen plans for bounded execution on the active host."""
 
@@ -1015,6 +1035,7 @@ def requires_git_root(operation: OperationName) -> bool:
     """Allow catalog queries and sync in configuration-only workspaces."""
     return operation not in {
         "retain",
+        "artifact_status",
         "catalog_sync",
         "get_schema",
         "get_capabilities",
@@ -1752,6 +1773,62 @@ def retain(request: RetainRequest) -> RetainSuccess:
     return RetainSuccess(artifact=selected, preference=request.preference)
 
 
+def artifact_status(request: ArtifactStatusRequest) -> ArtifactStatusSuccess:
+    """Observe one exact catalog selection without opening artifact payloads."""
+    root = _root(request.root, "artifact_status")
+    index = catalog(root=root)
+    query = ArtifactQuery(run_ids=(request.run_id,), limit=500)
+    artifacts: list[CatalogArtifact] = []
+    while True:
+        page = index.artifacts(query)
+        artifacts.extend(page.items)
+        if page.next_cursor is None:
+            break
+        query = query.model_copy(update={"cursor": page.next_cursor})
+    if not artifacts:
+        raise _application_error(
+            "artifact_status",
+            "not_found",
+            "run has no indexed artifacts",
+            details={"run_id": str(request.run_id)},
+        )
+    if len({document_digest(item.run) for item in artifacts}) != 1:
+        raise _application_error(
+            "artifact_status",
+            "invalid_request",
+            "run ID matches multiple indexed run records",
+            details={"run_id": str(request.run_id)},
+        )
+    candidates = [
+        StageArtifactRef(stage_id=item.stage_id, artifact_name=item.artifact_name)
+        for item in artifacts
+    ]
+    try:
+        selected = select_artifact(candidates, request.artifact)
+    except ValueError as error:
+        absent = request.artifact is not None and not any(
+            candidate == request.artifact or candidate.artifact_name == request.artifact
+            for candidate in candidates
+        )
+        raise _application_error(
+            "artifact_status",
+            "not_found" if absent else "invalid_request",
+            "artifact is absent from the indexed run"
+            if absent
+            else "artifact selection is ambiguous; supply --artifact STAGE.ARTIFACT",
+            details={
+                "run_id": str(request.run_id),
+                "artifacts": [
+                    f"{item.stage_id}.{item.artifact_name}" for item in candidates
+                ],
+            },
+        ) from error
+    artifact = artifacts[candidates.index(selected)]
+    with _errors("artifact_status", run_id=str(request.run_id)):
+        result = artifact_storage(artifact, root=root)
+    return ArtifactStatusSuccess(result=result)
+
+
 def run_many(request: RunManyRequest) -> RunManySuccess:
     """Execute committed run_specs with bounded max_concurrency.
 
@@ -1946,6 +2023,7 @@ _OPERATION_REGISTRY: dict[OperationName, tuple[Handler, OperationEffect]] = {
     "env_doctor": (env_doctor, "excluded"),
     "restore": (restore_artifacts, "execute"),
     "retain": (retain, "execute"),
+    "artifact_status": (artifact_status, "observe"),
     "plan_diff": (plan_diff, "observe"),
     "lineage": (lineage, "read_effect"),
     "status": (status, "observe"),
@@ -2068,7 +2146,7 @@ def dispatch(
     except Exception as exc:
         code: ErrorCode = "internal_error"
         message = "unexpected application failure"
-        if operation.startswith("search_"):
+        if operation.startswith("search_") or operation == "artifact_status":
             if isinstance(exc, FileNotFoundError):
                 code, message = (
                     "not_found",

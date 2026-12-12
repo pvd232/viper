@@ -18,10 +18,12 @@ from mcp.client.stdio import StdioServerParameters
 from mcp.shared.exceptions import MCPError
 
 from tests._documentation import python_blocks
+from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
 from viper._offload import Operation, save_operation
+from viper.api import ArtifactStatusSuccess
 from viper.artifact_values import StageArtifactRef
-from viper.artifacts import artifact_path
+from viper.artifacts import artifact_path, artifact_storage
 from viper.catalog import catalog
 from viper.journal import DurableJournal
 from viper.journals import JournalSettings, encode_journal, parse_journal
@@ -295,6 +297,12 @@ def test_mcp_annotations_distinguish_read_effects() -> None:
     assert tools["get_schema"].annotations is not None
     assert tools["verify_run"].annotations.open_world_hint
     assert not tools["get_schema"].annotations.open_world_hint
+    status = tools["artifact_status"]
+    assert status.annotations is not None
+    assert status.annotations.read_only_hint
+    assert not status.annotations.open_world_hint
+    assert "retain" not in tools
+    assert "retain" in {tool.name for tool in tool_registry("execute")}
 
 
 def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
@@ -774,3 +782,39 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
 
     with workflow(root):
         anyio.run(execute)
+
+
+def test_stdio_artifact_status_observes_configuration_only_workspace(
+    tmp_path: Path,
+) -> None:
+    """Validate an actual storage response against the advertised MCP output schema."""
+    item = catalog_artifact(tmp_path, preference="keep", missing=True)
+    expected = ArtifactStatusSuccess(result=artifact_storage(item, root=tmp_path))
+
+    async def exercise() -> None:
+        server = StdioServerParameters(
+            command=sys.executable,
+            args=[
+                "-m",
+                "viper.cli",
+                "mcp",
+                "--root",
+                str(tmp_path),
+                "--access",
+                "read",
+            ],
+        )
+        async with Client(server, read_timeout_seconds=30) as client:
+            result = await client.call_tool(
+                "artifact_status",
+                {
+                    "run_id": item.run_id,
+                    "artifact": "atlas",
+                },
+            )
+            assert not result.is_error
+            assert result.structured_content == expected.model_dump(mode="json")
+            assert isinstance(result.content[0], types.TextContent)
+            assert json.loads(result.content[0].text) == result.structured_content
+
+    anyio.run(exercise)

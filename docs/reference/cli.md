@@ -4,8 +4,9 @@ The installed `viper` command maps each subcommand to one typed operation.
 
 ## Output mode
 
-Indented JSON is the default. Put `--json` before the subcommand for the same
-typed success or failure document in compact JSON:
+`search-artifacts` prints a table and `artifact-status` prints an artifact storage
+summary. Other commands print indented JSON. Put `--json` before any subcommand
+for its typed success or failure document in compact JSON:
 
 ```bash
 viper --json verify-run path/to/resolved.yaml \
@@ -20,7 +21,7 @@ viper --json verify-run path/to/resolved.yaml \
 | Create and inspect a workspace | `init`, `capabilities`, `schema`, `env doctor` |
 | Author, validate or execute plans | `validate-stage`, `validate-resolved-stage`, `validate-run`, `preflight`, `freeze-stage-plan`, `stage`, `run`, `run-many`, `retry` |
 | Verify evidence | `verify-run`, `verify-benchmark`, `verify-pointer`, `execute-benchmark` |
-| Inspect and recover runs | `status`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `retain`, `export-run`, `publication-status`, `retry-publication` |
+| Inspect and recover runs | `status`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `retain`, `artifact-status`, `export-run`, `publication-status`, `retry-publication` |
 | Build and query the catalog | `catalog-refresh`, `search-runs`, `search-artifacts`, `search-measurements`, `search-benchmarks` |
 | Publish and query knowledge | `knowledge refresh`, `knowledge journal`, `knowledge publish`, `knowledge search` |
 | Serve agent clients | `mcp` |
@@ -63,6 +64,29 @@ Use `viper --json status --run-id RUN_ID --root .` to find a run's latest journa
 For a returned publication path, use `viper --json publication-status PATH --root .`.
 After a failed upload, `viper --json retry-publication PATH --root .` requests
 recovery of the existing upload operation.
+
+## Artifact discovery and storage
+
+Search by output name, producer stage, full run ID, or scientific data role:
+
+```bash
+viper search-artifacts --artifact atlas --artifact cell_qc
+viper search-artifacts --stage prepare --role train --limit 10
+viper artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas
+viper --json artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact prepare.atlas
+```
+
+Use a full run ID from the table in place of the example ID. Repeat `--artifact`,
+`--stage`, `--run`, or `--role` to select several values within that filter.
+Different filters intersect. `--query` accepts the existing JSON query fields;
+assign each field through either a flag or JSON to avoid conflicting definitions.
+Continue a paged search with its printed `--cursor` and the same filters.
+
+`artifact-status` selects a unique artifact in the run. Supply `STAGE.ARTIFACT`
+when several stages use the same output name. Its summary separates the saved
+preference, workspace default, shared-file policy, local copies, and recorded
+verified backing. Missing registry evidence is reported as unknown. For the
+meaning of these observations, see [artifact storage inspection](../how-to/catalog-knowledge-mcp.md#inspect-artifact-storage).
 
 ## Knowledge commands
 

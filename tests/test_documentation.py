@@ -7,6 +7,7 @@ import json
 import re
 import shlex
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -18,8 +19,9 @@ from tests._documentation import (
     local_links,
     python_blocks,
 )
+from tests.fixtures import catalog_artifact
 from viper.api import OPERATIONS, REQUEST_REGISTRY, OperationName
-from viper.cli import CLI_OPERATION_REGISTRY, build_parser
+from viper.cli import CLI_OPERATION_REGISTRY, build_parser, main
 
 API_REFERENCE = ROOT / "docs/reference/api.md"
 
@@ -219,3 +221,31 @@ def test_documented_test_selection_executes() -> None:
     document = ROOT / "docs/how-to/test-selection.md"
     program = python_blocks(document.read_text())[0]
     exec(compile(program, str(document), "exec"), {})
+
+
+def test_documented_artifact_inspection_executes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Run the printed CLI and Python observations against a real tiny catalog."""
+    artifact = catalog_artifact(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    document = (ROOT / "docs/how-to/catalog-knowledge-mcp.md").read_text()
+    section = document.split("## Inspect artifact storage\n", 1)[1].split("\n## ", 1)[0]
+    commands = re.findall(r"```bash\n(.*?)\n```", section, re.DOTALL)
+    for command in commands[0].splitlines():
+        assert main(shlex.split(command)[1:]) == 0
+        output = capsys.readouterr().out
+        assert artifact.run_id in output
+        assert artifact.artifact_name in output
+        if "--json" in command:
+            observed = json.loads(output)["result"]
+            assert observed["preference"] == "inherit"
+            assert observed["artifact"]["run_id"] == artifact.run_id
+    for program in python_blocks(section):
+        exec(
+            compile(
+                program, str(ROOT / "docs/how-to/catalog-knowledge-mcp.md"), "exec"
+            ),
+            {},
+        )
+    assert capsys.readouterr().out.strip() == "inherit"

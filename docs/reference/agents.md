@@ -11,6 +11,12 @@ work without a Git checkout; operations on committed plans require a Git root.
 The [CLI reference](cli.md) provides the same machine-readable results
 for agents with shell access.
 
+`artifact_status` is available in read mode. Pass a full `run_id` and an optional
+`artifact` name such as `atlas`, or a `stage_id`/`artifact_name` selector object.
+Its result reports the saved preference, workspace offload default, shared-file
+policy, local-copy observations, and recorded verified backing. `retain` remains
+an execute-mode operation because it changes policy and can restore files.
+
 ## Connect a client
 
 Install the MCP extra in the environment that will run the server. From the

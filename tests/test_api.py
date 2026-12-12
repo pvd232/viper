@@ -12,6 +12,7 @@ import pytest
 from mcp import types
 from pydantic import TypeAdapter
 
+from tests.fixtures import catalog_artifact
 from tests.test_verification_acceptance import POLICY, build_complete_fixture
 from viper import _subprocess as subprocess
 from viper import api
@@ -47,7 +48,8 @@ from viper.api import (
     status,
     validate_stage,
 )
-from viper.catalog import Catalog, CatalogRefreshResult
+from viper.artifacts import artifact_storage
+from viper.catalog import Catalog, CatalogRefreshResult, RunQuery
 from viper.cli import _compare_runs_summary, main
 from viper.evidence import VerificationError
 from viper.execution._stage import StageExecutionError
@@ -84,7 +86,7 @@ from viper.restoration import (
     RestoredFile,
     RestoreResult,
 )
-from viper.serialization import serialize_document
+from viper.serialization import document_digest, serialize_document
 from viper.storage import StorageConfigurationError
 
 
@@ -1358,3 +1360,151 @@ def test_unknown_operation_failure_retains_cause_for_python_callers(
     assert result.origin == "internal"
     assert result.code == "internal_error"
     assert "private" not in result_json_bytes(result).decode()
+
+
+@pytest.mark.parametrize(
+    "selection", [None, "atlas", {"stage_id": "prepare", "artifact_name": "atlas"}]
+)
+def test_artifact_status_matches_domain_cli_and_read_mcp(
+    tmp_path, capsys, selection
+) -> None:
+    """Observe the same immutable selection across all supported public surfaces."""
+    item = catalog_artifact(tmp_path, preference="keep")
+    expected = artifact_storage(item, root=tmp_path)
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    payload = {"root": tmp_path, "run_id": item.run_id, "artifact": selection}
+    result = dispatch("artifact_status", payload)
+    assert isinstance(result, api.ArtifactStatusSuccess)
+    assert result.result == expected
+    assert (
+        api.ArtifactStatusSuccess.model_validate_json(result_json_bytes(result))
+        == result
+    )
+    assert call_tool(
+        tmp_path,
+        "read",
+        "artifact_status",
+        {"run_id": item.run_id, "artifact": selection},
+    ).structured_content == result.model_dump(mode="json")
+    arguments = [
+        "--json",
+        "artifact-status",
+        "--root",
+        str(tmp_path),
+        "--run",
+        str(item.run_id),
+    ]
+    if selection is not None:
+        arguments += [
+            "--artifact",
+            "atlas" if isinstance(selection, str) else "prepare.atlas",
+        ]
+    assert main(arguments) == 0
+    assert capsys.readouterr().out.encode() == result_json_bytes(result)
+    assert {
+        path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()
+    } == before
+    assert not (tmp_path / ".git").exists()
+
+
+@pytest.mark.parametrize(
+    "run_id,selection,code",
+    [
+        ("01ARZ3NDEKTSV4RRFFQ69G5FAW", "atlas", "not_found"),
+        ("01ARZ3NDEKTSV4RRFFQ69G5FAV", "absent", "not_found"),
+        (
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            {"stage_id": "absent", "artifact_name": "atlas"},
+            "not_found",
+        ),
+        ("01ARZ3NDEKTSV4RRFFQ69G5FAV", None, "invalid_request"),
+        ("01ARZ3NDEKTSV4RRFFQ69G5FAV", "atlas", "invalid_request"),
+        ("01ARZ3NDE", "atlas", "invalid_request"),
+    ],
+)
+def test_artifact_status_rejects_absent_ambiguous_and_partial_selection(
+    tmp_path, run_id, selection, code
+) -> None:
+    """Require an exact run identity and an unambiguous indexed artifact."""
+    catalog_artifact(tmp_path)
+    catalog_artifact(tmp_path, stage_id="second")
+    result = dispatch(
+        "artifact_status", {"root": tmp_path, "run_id": run_id, "artifact": selection}
+    )
+    assert isinstance(result, ViperFailure)
+    assert result.code == code
+    if code == "invalid_request" and len(run_id) == 26:
+        assert result.details["artifacts"] == ["prepare.atlas", "second.atlas"]
+
+
+def test_artifact_status_checks_selector_ambiguity_beyond_one_catalog_page(
+    tmp_path,
+) -> None:
+    """A later matching stage prevents an arbitrary bare-name selection."""
+    item = catalog_artifact(tmp_path)
+    rows = [
+        item.model_copy(update={"stage_id": f"q_{number:03}", "artifact_name": "other"})
+        for number in range(500)
+    ]
+    rows.append(item.model_copy(update={"stage_id": "zz"}))
+    with sqlite3.connect(Catalog(tmp_path).path) as connection:
+        connection.executemany(
+            "INSERT INTO artifacts VALUES (?, ?)",
+            [(document_digest(row.run), row.model_dump_json()) for row in rows],
+        )
+    result = dispatch(
+        "artifact_status",
+        {"root": tmp_path, "run_id": item.run_id, "artifact": "atlas"},
+    )
+    assert isinstance(result, ViperFailure)
+    assert result.code == "invalid_request"
+    assert "zz.atlas" in result.details["artifacts"]
+    exact = dispatch(
+        "artifact_status",
+        {
+            "root": tmp_path,
+            "run_id": item.run_id,
+            "artifact": {"stage_id": "prepare", "artifact_name": "atlas"},
+        },
+    )
+    assert isinstance(exact, api.ArtifactStatusSuccess)
+    assert exact.result.artifact == item
+
+
+def test_artifact_status_rejects_multiple_run_records_for_one_id(tmp_path) -> None:
+    """Keep a repeated run ID from silently selecting one immutable revision."""
+    item = catalog_artifact(tmp_path)
+    run = Catalog(tmp_path).runs(RunQuery()).items[0]
+    reference = run.run.model_copy(update={"sha256": "d" * 64})
+    alternate = run.model_copy(update={"run": reference})
+    with sqlite3.connect(Catalog(tmp_path).path) as connection:
+        key = document_digest(reference)
+        connection.execute(
+            "INSERT INTO runs VALUES (?, ?, '{}')", (key, alternate.model_dump_json())
+        )
+        connection.execute(
+            "INSERT INTO artifacts VALUES (?, ?)",
+            (key, item.model_copy(update={"run": reference}).model_dump_json()),
+        )
+    result = dispatch(
+        "artifact_status",
+        {"root": tmp_path, "run_id": item.run_id, "artifact": "atlas"},
+    )
+    assert isinstance(result, ViperFailure)
+    assert result.code == "invalid_request"
+    assert "multiple indexed run records" in result.message
+
+
+@pytest.mark.parametrize("invalid", [False, True])
+def test_artifact_status_catalog_failures_are_classified(tmp_path, invalid) -> None:
+    """Keep an absent derived catalog distinct from a corrupt catalog."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    if invalid:
+        (tmp_path / ".viper").mkdir()
+        (tmp_path / ".viper/catalog.sqlite3").write_bytes(b"invalid catalog")
+    result = dispatch(
+        "artifact_status", {"root": tmp_path, "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}
+    )
+    assert isinstance(result, ViperFailure)
+    assert result.code == ("invalid_document" if invalid else "not_found")
+    assert result.origin == "application"

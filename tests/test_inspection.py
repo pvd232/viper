@@ -14,7 +14,14 @@ import pytest
 
 from tests.fixtures import python_environment, reproducibility
 from viper._storage_locks import file_lock
-from viper.catalog import ArtifactQuery, Catalog, CatalogRunSource, RunQuery
+from viper.catalog import (
+    ArtifactQuery,
+    BenchmarkQuery,
+    Catalog,
+    CatalogRunSource,
+    MeasurementQuery,
+    RunQuery,
+)
 from viper.evidence import VerificationError, VerifiedRunPlan, VerifiedRunResult
 from viper.experiments import (
     ExperimentSpec,
@@ -437,6 +444,51 @@ def test_catalog_results_retain_immutable_sources(tmp_path: Path) -> None:
         item.variant_id
         for item in index.runs(RunQuery(variant_ids=("candidate",))).items
     ) == ("candidate",)
+    selected_id = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+    assert tuple(
+        item.run_id for item in index.runs(RunQuery(run_ids=(selected_id,))).items
+    ) == (selected_id,)
+    assert index.runs(RunQuery(run_ids=("01ARZ3NDEKTSV4RRFFQ69G5FAX",))).items == ()
+    with pytest.raises(ValueError, match="another query"):
+        index.runs(RunQuery(run_ids=(selected_id,), cursor=page.next_cursor))
+
+
+def test_catalog_accepts_existing_unfiltered_cursors(tmp_path: Path) -> None:
+    """Preserve 0.7.2 cursors when the new exact run filter is unused."""
+    index = Catalog(tmp_path)
+    index.refresh()
+    assert (
+        index.runs(
+            RunQuery(
+                cursor="RunQuery.e024af9ae318082547cea8e776d33ff13cc2375c63b47152a1f1fe7af2e9764f:0"
+            )
+        ).items
+        == ()
+    )
+    assert (
+        index.artifacts(
+            ArtifactQuery(
+                cursor="ArtifactQuery.bfda14e82eb81b67eaad6b55bbc3fda3829e73314d4a7d5b4197d577308b579f:0"
+            )
+        ).items
+        == ()
+    )
+    assert (
+        index.measurements(
+            MeasurementQuery(
+                cursor="MeasurementQuery.295433f8381f5256fada46485be6da20b0f0762f90bea5261fbb0cf7b5d1d11c:0"
+            )
+        ).items
+        == ()
+    )
+    assert (
+        index.benchmarks(
+            BenchmarkQuery(
+                cursor="BenchmarkQuery.310c5a7d2248462dd89d15bb36ba741a2952898d1d8a7fc31a9580072a43e895:0"
+            )
+        ).items
+        == ()
+    )
 
 
 def test_catalog_register_run_preserves_existing_records(tmp_path: Path) -> None:
