@@ -11,11 +11,14 @@ from pathlib import Path
 from types import TracebackType
 from typing import cast
 
-from ._schema import RelPath
+from ._schema import ArtifactName, RelPath
+from ._verification.paths import run_root
 from .evidence import StorageFetcher, VerificationPolicy
 from .ids import InputName, RunId, StageId
 from .inputs import ExternalInputRef, FutureInputRef
+from .outputs import OutputSpec
 from .references import GitFileRef, GitSource, RunPlanRef, byte_identity_mismatch
+from .repository import resolve_path
 from .runs import RunPlan, RunStageRef
 from .serialization import document_digest, load_stage_document, parse_yaml_bytes
 from .stages import (
@@ -217,9 +220,7 @@ def checked_plan_reference(
     """Pin the canonical workspace plan and check its exact immutable bytes."""
     if source.repository != run.source.repository:
         raise WorkspaceError("Git origin differs from RunPlan.source.repository")
-    expected = (
-        f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}/spec.yaml"
-    )
+    expected = f"{run_root(run)}/spec.yaml"
     if path.resolve() != root / expected:
         raise WorkspaceError("run path differs from the canonical plan path")
     if plan is None:
@@ -269,7 +270,9 @@ def planned_stage_context(
     """Check a local stage prefix and derive the selected invocation binding."""
     loaded: dict[StageId, StageApplication] = {}
     for reference in run.stages:
-        stage = checked_stage_document(reference, (root / reference.spec).read_bytes())
+        stage = checked_stage_document(
+            reference, resolve_path(root, reference.spec, operation="read").read_bytes()
+        )
         if reference.stage_id == stage_id:
             if not isinstance(stage, ComputationApplication):
                 raise WorkspaceError("selected stage is not parameterized")
@@ -278,6 +281,20 @@ def planned_stage_context(
             )
         loaded[reference.stage_id] = stage
     raise WorkspaceError("context stage ID is absent from RunPlan")
+
+
+def attempt_output_paths(
+    run_id: RunId,
+    attempt_id: int,
+    stage_id: StageId,
+    outputs: Mapping[ArtifactName, OutputSpec],
+) -> dict[ArtifactName, RelPath]:
+    """Derive physical output paths from the attempt and frozen declarations."""
+    root = f".viper/workspaces/{run_id}/attempt-{attempt_id}/stages/{stage_id}"
+    return {
+        name: f"{root}/{name}/{output.relative_path}"
+        for name, output in outputs.items()
+    }
 
 
 def captured_input_path(

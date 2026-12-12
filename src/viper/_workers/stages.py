@@ -16,6 +16,7 @@ import viper._subprocess as subprocess
 from .._config.validation import config_type_path, instantiate_config
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
+from .._verification.paths import run_root
 from ..artifacts import ArtifactObject
 from ..config import MetricConfig
 from ..execution._stage import StageWorkerContext, StageWorkerResult
@@ -28,7 +29,7 @@ from ..metrics import (
     is_recomputed_metric,
 )
 from ..references import byte_identity_mismatch
-from ..repository import read_source
+from ..repository import read_source, resolve_path
 from ..runs import RunPlan
 from ..runtime import (
     ProcessStartupReceipt,
@@ -47,10 +48,10 @@ from ..stages import (
     StageContext,
     StageContextBinding,
     StageInvocationReceipt,
-    load_stage_callable,
-    stage_definition,
+    validate_stage_definition,
 )
 from ..storage import LocalArtifactStore
+from ..workspace import attempt_output_paths
 from ..workspace import planned_stage_context as _planned_stage_context
 from .file_access import StageFileAccessObserver
 from .objects import LiveOutputObjects, local_object, reference_object
@@ -162,7 +163,7 @@ def _stage_metric_handles(
         )
         path = (
             root
-            / f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}"
+            / run_root(run)
             / f"attempts/{binding.attempt_id}/measurements"
             / f"{binding.stage_id}.{metric_id}.jsonl"
         )
@@ -239,8 +240,8 @@ def main(argv: list[str] | None = None) -> int:
         ):
             raise ValueError("startup.plan: run plan identity differs")
         run = RunPlan.model_validate(parse_yaml_bytes(plan_raw))
-        run_root = f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}"
-        if worker_context.run_spec_path.resolve() != root / run_root / "spec.yaml":
+        run_directory = run_root(run)
+        if worker_context.run_spec_path.resolve() != root / run_directory / "spec.yaml":
             raise ValueError("startup.plan: run plan path differs")
         if read_source(root).repository != run.source.repository:
             raise ValueError("startup.plan: workspace origin differs")
@@ -261,24 +262,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if stage.implementation != worker_context.implementation:
             raise ValueError("startup.plan: selected implementation differs")
-        if worker_context.stage_spec_path.resolve() != root / next(
-            reference.spec
-            for reference in run.stages
-            if reference.stage_id == binding.stage_id
-        ):
-            raise ValueError("startup.plan: selected stage path differs")
-        if binding.run_id != run.run_id:
-            raise ValueError("startup.plan: context run ID differs from RunPlan")
-        if binding.config_type != expected_binding.config_type:
-            raise ValueError("startup.context: config type differs")
-        if binding.config_digest != expected_binding.config_digest:
-            raise ValueError("startup.context: config digest differs")
-        if binding.inputs != expected_binding.inputs:
-            raise ValueError("startup.context: input paths differ")
-        if binding.outputs != expected_binding.outputs:
-            raise ValueError("startup.context: output paths differ")
-        if binding.metric_ids != expected_binding.metric_ids:
-            raise ValueError("startup.context: metric IDs differ")
+        if binding != expected_binding:
+            raise ValueError("startup.context: binding differs from the frozen plan")
 
         effective_environment = stage.env or run.env
         initialization = apply_reproducibility(run.seed, run.reproducibility)
@@ -296,21 +281,7 @@ def main(argv: list[str] | None = None) -> int:
             stage.config,
             type(stage.config),
         )
-        function = load_stage_callable(
-            root / stage.implementation.path,
-            stage.implementation,
-            import_root=root,
-        )
-        definition = stage_definition(function)
-        if definition.kind != stage.kind:
-            raise ValueError("startup.callable: decorator kind differs")
-        if definition.config_type.__name__ != stage.config_type.symbol:
-            raise ValueError("startup.callable: decorator config class differs")
-        config_source = getattr(function, "__viper_config_source__", None)
-        if config_source is None or Path(config_source).resolve() != config_type_path(
-            root, stage.config_type
-        ):
-            raise ValueError("startup.callable: config type source differs")
+        function = validate_stage_definition(root, stage)
 
         input_paths = _workspace_paths(root, worker_context.physical_inputs)
         identities = {item.input_name: item for item in worker_context.input_identities}
@@ -344,19 +315,15 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
         input_objects = MappingProxyType(values)
-        output_locations = worker_context.physical_outputs
-        if output_locations is None:
-            output_locations = binding.outputs
-        else:
-            expected_physical_outputs = {}
-            for name, output in stage.outputs.items():
-                expected_physical_outputs[name] = (
-                    f".viper/workspaces/{run.run_id}/attempt-{binding.attempt_id}/"
-                    f"stages/{binding.stage_id}/{name}/{output.relative_path}"
-                )
-            if output_locations != expected_physical_outputs:
-                raise ValueError("startup.plan: physical output paths differ")
-        output_paths = _workspace_paths(root, output_locations)
+        output_paths = {
+            name: resolve_path(root, path, operation="write")
+            for name, path in attempt_output_paths(
+                run.run_id,
+                binding.attempt_id,
+                binding.stage_id,
+                dict(stage.outputs.items()),
+            ).items()
+        }
         for output_path in output_paths.values():
             output_path.parent.mkdir(parents=True, exist_ok=True)
         context = StageContext(
