@@ -248,6 +248,32 @@ def test_plan_diff_rejects_stage_bytes_outside_run_spec(tmp_path: Path) -> None:
         raise AssertionError("tampered stage spec was accepted")
 
 
+def test_plan_inspection_parses_only_checked_stage_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second read of a stage cannot substitute bytes after the hash check."""
+    left_root = tmp_path / "left"
+    right_root = tmp_path / "right"
+    left = _write_plan(left_root, seed=42)
+    right = _write_plan(right_root, seed=42)
+    stage_path = left_root / RUN_ROOT / "stages/download/spec.yaml"
+    original = Path.read_bytes
+    reads = 0
+
+    def read_bytes(path: Path) -> bytes:
+        """Simulate replacement after the first checked read."""
+        nonlocal reads
+        if path == stage_path:
+            reads += 1
+            if reads > 1:
+                return b"invalid replacement"
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    assert plan_diff(left_root, left, right_root, right).identical
+    assert reads == 1
+
+
 def test_lineage_returns_stable_stage_and_artifact_edges(tmp_path: Path) -> None:
     """Represent each declared artifact as an output of its verified stage."""
     run_path = _write_plan(tmp_path, seed=42)

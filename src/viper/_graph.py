@@ -48,13 +48,16 @@ from .references import (
 from .repository import read_source
 from .reuse import ResolvedStageReuseRef, StageReuseReceipt
 from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
-from .serialization import load_stage_spec, parse_yaml_bytes
-from .stages import StageApplicationUnion, StageResult, StageResultUnion
+from .serialization import (
+    load_stage_document,
+    load_stage_result_document,
+    load_stage_spec,
+    parse_yaml_bytes,
+)
+from .stages import StageResult
 from .storage import LocalArtifactStore
 from .verification import verify_pointer_producer
 
-_APPLICATION_ADAPTER = TypeAdapter(StageApplicationUnion)
-_RESULT_ADAPTER = TypeAdapter(StageResultUnion)
 _DocumentDecoder = Callable[[object], BaseModel]
 SourceSnapshot = StageResultSnapshotRef | GitSource
 _SNAPSHOT_ADAPTER = TypeAdapter(SourceSnapshot)
@@ -278,9 +281,7 @@ class RunGraphReader:
             if isinstance(document, RunPlan):
                 self.discover_plan_members(snapshot, document)
             if isinstance(document, StageResult):
-                self.discover_reference(
-                    document.application, _APPLICATION_ADAPTER.validate_python
-                )
+                self.discover_reference(document.application, load_stage_document)
             if isinstance(document, RunAttempt):
                 for metric in document.metric_verification_files:
                     self.discover_reference(
@@ -372,7 +373,7 @@ class RunGraphReader:
                     sha256=stage.sha256,
                     bytes=stage.bytes,
                 ),
-                _APPLICATION_ADAPTER.validate_python,
+                load_stage_document,
             )
         if run.benchmark_id is not None:
             self.discover_plan_document(
@@ -389,7 +390,7 @@ class RunGraphReader:
             self.discover_snapshot_document(
                 reference.snapshot,
                 reference.resolved_spec,
-                _RESULT_ADAPTER.validate_python,
+                load_stage_result_document,
             )
 
     def discover_typed(self, value: Any) -> None:

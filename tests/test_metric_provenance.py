@@ -75,6 +75,90 @@ def test_metric_receipt_rejects_a_different_recomputed_value() -> None:
         verify_run_result(invalid_run, policy=POLICY, fetcher=store.fetch)
 
 
+def test_metric_receipt_rejects_wrong_frozen_config_type() -> None:
+    """Reject two matching worker bindings that disagree with the frozen metric."""
+    resolved_run, store, _ = build_complete_fixture()
+    attempt = fetch_attempt(store, resolved_run.attempts[0])
+    reference = attempt.metric_verification_files[0]
+    receipt = MetricVerificationReceipt.model_validate(
+        yaml.safe_load(store.fetch(reference.stored_at))
+    )
+    changed_type = receipt.production.config_type.model_copy(
+        update={"sha256": "9" * 64}
+    )
+    tampered = receipt.model_copy(
+        update={
+            "production": receipt.production.model_copy(
+                update={"config_type": changed_type}
+            ),
+            "recomputation": receipt.recomputation.model_copy(
+                update={"config_type": changed_type}
+            ),
+        }
+    )
+    raw = yaml_bytes(tampered)
+    store.put(reference.stored_at, raw)
+    invalid_attempt = attempt.model_copy(
+        update={
+            "metric_verification_files": (
+                reference.model_copy(update={"sha256": sha256(raw), "bytes": len(raw)}),
+            ),
+        }
+    )
+    invalid_run = replace_run_attempts(store, resolved_run, (invalid_attempt,))
+    with pytest.raises(VerificationError, match="production config type differs"):
+        verify_run_result(invalid_run, policy=POLICY, fetcher=store.fetch)
+
+
+def test_metric_receipt_same_byte_occurrence_policy() -> None:
+    """Characterize current copy admission; fresh verification still reads the bytes."""
+    resolved_run, store, _ = build_complete_fixture()
+    attempt = fetch_attempt(store, resolved_run.attempts[0])
+    reference = attempt.metric_verification_files[0]
+    receipt = MetricVerificationReceipt.model_validate(
+        yaml.safe_load(store.fetch(reference.stored_at))
+    )
+    dependency = receipt.production.dependencies[0]
+    original = dependency.files[0]
+    assert isinstance(original.stored_at, references.HuggingFaceFileRef)
+    copied_location = original.stored_at.model_copy(
+        update={"commit": "0" * 40, "path": "unrelated/metric-input.bin"}
+    )
+    copied_bytes = store.fetch(original.stored_at)
+    store.put(copied_location, copied_bytes)
+    copied = original.model_copy(update={"stored_at": copied_location})
+    dependencies = (
+        dependency.model_copy(update={"files": (copied, *dependency.files[1:])}),
+        *receipt.production.dependencies[1:],
+    )
+    changed = receipt.model_copy(
+        update={
+            "production": receipt.production.model_copy(
+                update={"dependencies": dependencies}
+            ),
+            "recomputation": receipt.recomputation.model_copy(
+                update={"dependencies": dependencies}
+            ),
+        }
+    )
+    raw = yaml_bytes(changed)
+    store.put(reference.stored_at, raw)
+    changed_attempt = attempt.model_copy(
+        update={
+            "metric_verification_files": (
+                reference.model_copy(update={"sha256": sha256(raw), "bytes": len(raw)}),
+            )
+        }
+    )
+    changed_run = replace_run_attempts(store, resolved_run, (changed_attempt,))
+    # The live proof currently admits any verified occurrence with identical bytes.
+    verify_run_result(changed_run, policy=POLICY, fetcher=store.fetch)
+    assert copied_bytes
+    store.put(copied_location, bytes([copied_bytes[0] ^ 1]) + copied_bytes[1:])
+    with pytest.raises(VerificationError):
+        verify_run_result(changed_run, policy=POLICY, fetcher=store.fetch)
+
+
 def test_metric_receipt_rejects_worker_ownership_tampering() -> None:
     """Reject a recomputation receipt assigned to another run attempt."""
     resolved_run, store, _ = build_complete_fixture()

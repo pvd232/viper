@@ -25,6 +25,7 @@ from ._schema import (
     DataRole,
     GitCommit,
 )
+from .artifacts import artifact_members
 from .benchmark import BenchmarkMetricResult
 from .evidence import VerifiedBenchmarkResult, VerifiedRunResult
 from .ids import ExperimentId, MetricId, ReplicateId, RunId, StageId, VariantId
@@ -448,13 +449,10 @@ def _artifact_rows(source: CatalogRunSource) -> tuple[CatalogArtifact, ...]:
         snapshot = snapshots[stage_id]
         for name, artifact in sorted(resolved.artifacts.items()):
             declared = source.verified.plan.stages[stage_id].outputs[name]
-            if artifact.kind == "file":
-                files = (CatalogFile(snapshot=snapshot, file=artifact.file),)
-            else:
-                files = tuple(
-                    CatalogFile(snapshot=snapshot, file=member.file)
-                    for member in artifact.members
-                )
+            files = tuple(
+                CatalogFile(snapshot=snapshot, file=file)
+                for file in artifact_members(artifact).values()
+            )
             rows.append(
                 CatalogArtifact(
                     run=source.reference,
@@ -540,13 +538,14 @@ def _validate_reuse_candidate(
     if candidate.source_run != source.reference:
         raise ValueError("reuse candidate belongs to another run")
     successful_id = source.verified.result.successful_attempt_id
-    if candidate.source_attempt not in source.verified.result.attempts:
-        raise ValueError("reuse candidate attempt is absent from its run")
     attempt = next(
         (
             item
-            for item in source.verified.attempts
+            for item, reference in zip(
+                source.verified.attempts, source.verified.result.attempts, strict=True
+            )
             if item.attempt_id == candidate.attempt_id
+            and reference == candidate.source_attempt
         ),
         None,
     )

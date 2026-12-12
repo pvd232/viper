@@ -124,7 +124,12 @@ from .runs import (
     RunResult,
 )
 from .runtime import PythonEnvironmentDiagnosis, diagnose_python_env
-from .serialization import load_resolved_stage, load_stage_spec, parse_yaml_bytes
+from .serialization import (
+    load_resolved_stage,
+    load_stage_document,
+    load_stage_spec,
+    parse_yaml_bytes,
+)
 from .stages import (
     ComputationApplication,
     StageApplicationUnion,
@@ -2256,7 +2261,7 @@ def run(
     ):
         raise PythonRunError("selected stage specification differs from RunStageRef")
 
-    stage = load_stage_spec(stage_path)
+    stage = load_stage_document(parse_yaml_bytes(stage_raw))
     if not isinstance(stage, ComputationApplication):
         raise PythonRunError("selected stage is not parameterized")
 

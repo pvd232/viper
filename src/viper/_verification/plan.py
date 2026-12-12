@@ -27,6 +27,7 @@ from ..inputs import (
     pointer_location_matches,
 )
 from ..metrics import is_recomputed_metric
+from ..outputs import OutputSpec
 from ..references import (
     GitFileRef,
     RunPlanRef,
@@ -34,7 +35,7 @@ from ..references import (
     storage_file,
 )
 from ..runs import RunPlan, RunResult
-from ..serialization import parse_yaml_bytes
+from ..serialization import load_stage_document, parse_yaml_bytes
 from ..stages import (
     BuildApplication,
     ComputationApplication,
@@ -164,10 +165,10 @@ def _verify_stage_data_roles(
     stage_id: StageId,
     stage: StageApplication,
     prior_stages: Mapping[StageId, StageApplication],
-) -> None:
-    """Reject restricted inputs and artifact-role downgrades within a run plan."""
+) -> dict[InputName, DataRole]:
+    """Reject restricted inputs and return their verified roles."""
     if not isinstance(stage, ComputationApplication):
-        return
+        return {}
 
     input_roles = _stage_input_roles(stage_id, stage, prior_stages)
 
@@ -208,7 +209,7 @@ def _verify_stage_data_roles(
             )
 
     if not input_roles:
-        return
+        return input_roles
 
     highest_input_rank = max(_DATA_ROLE_RANK[role] for role in input_roles.values())
     downgraded_outputs = {
@@ -223,6 +224,19 @@ def _verify_stage_data_roles(
             f"data_role than their inputs: {names}"
         )
 
+    return input_roles
+
+
+def future_output(
+    input_ref: FutureInputRef,
+    earlier_stages: Mapping[StageId, StageApplication],
+) -> OutputSpec | None:
+    """Select only a declared output of an earlier stage."""
+    producer = earlier_stages.get(input_ref.producer_stage_id)
+    if producer is None or input_ref.name not in producer.outputs.keys():
+        return None
+    return producer.outputs[input_ref.name]
+
 
 def _stage_input_roles(
     stage_id: StageId,
@@ -232,10 +246,7 @@ def _stage_input_roles(
     """Resolve each internal stage input to its declared data role."""
     input_roles: dict[InputName, DataRole] = {}
     for input_name, input_ref in stage.inputs.items():
-        if isinstance(input_ref, StoredInputRef):
-            input_roles[input_name] = input_ref.data_role
-            continue
-        if isinstance(input_ref, ExternalInputRef):
+        if isinstance(input_ref, (StoredInputRef, ExternalInputRef)):
             input_roles[input_name] = input_ref.data_role
             continue
 
@@ -245,11 +256,7 @@ def _stage_input_roles(
                 f"future input {input_name!r} of stage {stage_id!r} must select "
                 "an earlier stage"
             )
-        declaration = (
-            producer.outputs[input_ref.name]
-            if input_ref.name in producer.outputs.keys()
-            else None
-        )
+        declaration = future_output(input_ref, prior_stages)
         if declaration is None:
             raise VerificationError(
                 f"future input {input_name!r} of stage {stage_id!r} selects an "
@@ -464,11 +471,12 @@ def verify_run_plan_relationships(
             )
 
     prior_stages: dict[StageId, StageApplication] = {}
-    prior_stages_by_id: dict[StageId, dict[StageId, StageApplication]] = {}
+    roles_by_stage: dict[StageId, dict[InputName, DataRole]] = {}
     for stage_reference in run.stages:
         stage = stages[stage_reference.stage_id]
-        prior_stages_by_id[stage_reference.stage_id] = dict(prior_stages)
-        _verify_stage_data_roles(stage_reference.stage_id, stage, prior_stages)
+        roles_by_stage[stage_reference.stage_id] = _verify_stage_data_roles(
+            stage_reference.stage_id, stage, prior_stages
+        )
         prior_stages[stage_reference.stage_id] = stage
 
     configs = {
@@ -523,11 +531,7 @@ def verify_run_plan_relationships(
             )
 
     for stage_id, stage in stages.items():
-        input_roles = (
-            _stage_input_roles(stage_id, stage, prior_stages_by_id[stage_id])
-            if isinstance(stage, ComputationApplication)
-            else {}
-        )
+        input_roles = roles_by_stage[stage_id]
         for metric_id in stage.metric_ids:
             metric = experiment_metrics[metric_id]
             for dependency in metric.dependencies:
@@ -640,7 +644,7 @@ def verify_stage_plan(
         stage_reference = stage.resolve(run_spec_reference.stored_at)
         spec = records.resolve(
             stage_reference,
-            storage.APPLICATION_ADAPTER.validate_python,
+            load_stage_document,
             f"stage {stage.stage_id!r} file is not a valid stage spec",
         )
 
@@ -722,12 +726,7 @@ def verify_stage_plan(
                         "must name an earlier stage"
                     )
 
-                producer_spec = loaded_stages[producer_stage_id]
-                producer_artifact = (
-                    producer_spec.outputs[input_ref.name]
-                    if input_ref.name in producer_spec.outputs.keys()
-                    else None
-                )
+                producer_artifact = future_output(input_ref, loaded_stages)
                 if producer_artifact is None:
                     raise VerificationError(
                         f"future input {input_name!r} of stage {stage.stage_id!r} "

@@ -29,8 +29,6 @@ from ._verification.metrics import (
 from ._verification.paths import resolved_stage_spec_path, run_root
 from ._verification.plan import verify_run_plan, verify_run_spec
 from ._verification.storage import (
-    APPLICATION_ADAPTER,
-    RESULT_ADAPTER,
     RecordResolver,
     artifact_revision_identity,
     load_verified_artifact,
@@ -43,11 +41,11 @@ from ._verification.storage import (
 from .artifacts import (
     ArtifactPointer,
     ResolvedArtifact,
-    ResolvedBundleArtifact,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
+    artifact_members,
 )
-from .benchmark import BenchmarkResult, BenchmarkSpec
+from .benchmark import ArtifactComparisonReceipt, BenchmarkResult, BenchmarkSpec
 from .evidence import (
     StorageFetcher,
     VerificationError,
@@ -87,6 +85,7 @@ from .references import (
     storage_file,
 )
 from .reuse import (
+    ReusedMetricEvidence,
     ReusedStageCompletion,
     ReuseInputIdentity,
     StageReuseKey,
@@ -95,7 +94,11 @@ from .reuse import (
     verified_input_identity,
 )
 from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
-from .serialization import document_digest
+from .serialization import (
+    document_digest,
+    load_stage_document,
+    load_stage_result_document,
+)
 from .stages import (
     ComputationApplication,
     ComputationResult,
@@ -347,12 +350,12 @@ def _verify_download_source_closure(
                 application_ref = planned[stage_id].resolve(run_result.spec.stored_at)
                 application = records.resolve(
                     application_ref,
-                    APPLICATION_ADAPTER.validate_python,
+                    load_stage_document,
                     "download source stage spec is invalid",
                 )
                 resolved = records.resolve(
                     ref,
-                    RESULT_ADAPTER.validate_python,
+                    load_stage_result_document,
                     "download source stage receipt is invalid",
                 )
                 verify_stage_application(resolved, application, application_ref)
@@ -454,7 +457,7 @@ def _verify_download_source_closure(
                     )
                 if tuple(
                     (f.artifact_name, f.source, f.target) for f in receipt.files
-                ) != _expected_reused_files(source_result, result):
+                ) != expected_reused_files(source_result.artifacts, result.artifacts):
                     raise VerificationError(
                         "download source reuse files differ from their source"
                     )
@@ -565,19 +568,6 @@ def _verify_download_source_closure(
     )
 
 
-def _stage_artifact_files(
-    stage: StageResult,
-) -> dict[str, tuple[SnapshotFileRef, ...]]:
-    """Index every resolved artifact file by artifact name."""
-    files: dict[str, tuple[SnapshotFileRef, ...]] = {}
-    for artifact_name, artifact in stage.artifacts.items():
-        if isinstance(artifact, ResolvedSingleFileArtifact):
-            files[artifact_name] = (artifact.file,)
-        elif isinstance(artifact, ResolvedBundleArtifact):
-            files[artifact_name] = tuple(member.file for member in artifact.members)
-    return files
-
-
 def _artifact_relative_path(path: str) -> str:
     """Return the stable portion of an artifact path after its run root."""
     marker = "/artifacts/"
@@ -586,18 +576,24 @@ def _artifact_relative_path(path: str) -> str:
     return path.split(marker, 1)[1]
 
 
-def _expected_reused_files(
-    source: StageResult,
-    target: StageResult,
+def expected_reused_files(
+    source: Mapping[str, ResolvedArtifact],
+    target: Mapping[str, ResolvedArtifact],
 ) -> tuple[tuple[str, SnapshotFileRef, SnapshotFileRef], ...]:
     """Join source and target files by artifact name and relative path."""
-    source_files = _stage_artifact_files(source)
-    target_files = _stage_artifact_files(target)
+    source_files = {
+        name: tuple(artifact_members(value).values()) for name, value in source.items()
+    }
+    target_files = {
+        name: tuple(artifact_members(value).values()) for name, value in target.items()
+    }
     if set(source_files) != set(target_files):
         raise VerificationError("reused source and target artifacts differ")
 
     pairs: list[tuple[str, SnapshotFileRef, SnapshotFileRef]] = []
     for artifact_name in sorted(source_files):
+        if source[artifact_name].kind != target[artifact_name].kind:
+            raise VerificationError("reused source and target artifact kinds differ")
         source_by_path = {
             _artifact_relative_path(str(file.path)): file
             for file in source_files[artifact_name]
@@ -634,6 +630,62 @@ def _metric_references(
             raise VerificationError("reused metric evidence is duplicated")
         selected[metric_id] = reference
     return selected
+
+
+def executed_reuse_metric_evidence(
+    source: VerifiedRunResult,
+    attempt: RunAttempt,
+    stage_id: StageId,
+    metric_ids: Sequence[MetricId],
+) -> tuple[ReusedMetricEvidence, ...]:
+    """Project verified rows and exact references from one executed occurrence."""
+    measurements = _metric_references(
+        attempt.measurement_files, stage_id=stage_id, directory="measurements"
+    )
+    verifications = _metric_references(
+        attempt.metric_verification_files,
+        stage_id=stage_id,
+        directory="metric_verification",
+    )
+    source_metrics = {
+        metric.metric_id: metric for metric in source.plan.experiment.metrics
+    }
+    selected = set(metric_ids)
+    found: dict[MetricId, ResolvedFileRef] = {}
+    for row, reference in zip(
+        source.measurements, source.measurement_references, strict=True
+    ):
+        if (
+            row.attempt_id != attempt.attempt_id
+            or row.stage_id != stage_id
+            or row.metric_id not in selected
+        ):
+            continue
+        if row.run_id != source.plan.run.run_id or reference != measurements.get(
+            row.metric_id
+        ):
+            raise VerificationError("reuse receipt measurement differs")
+        found[row.metric_id] = reference
+    evidence = []
+    for metric_id in metric_ids:
+        if metric_id not in found:
+            raise VerificationError("reuse receipt metric has no verified measurement")
+        metric = source_metrics.get(metric_id)
+        if metric is None:
+            raise VerificationError("reuse receipt metric is absent from source plan")
+        verification = (
+            verifications.get(metric_id) if is_recomputed_metric(metric) else None
+        )
+        if is_recomputed_metric(metric) and verification is None:
+            raise VerificationError("reused metric has no verification evidence")
+        evidence.append(
+            ReusedMetricEvidence(
+                metric_id=metric_id,
+                measurement=found[metric_id],
+                verification=verification,
+            )
+        )
+    return tuple(evidence)
 
 
 def _rebuilt_reuse_key(
@@ -740,7 +792,9 @@ def verify_stage_reuse(
     if receipt.key != source_key or receipt.key != target_key:
         raise VerificationError("reuse receipt key differs from source or target")
 
-    expected_files = _expected_reused_files(source_result, target_result)
+    expected_files = expected_reused_files(
+        source_result.artifacts, target_result.artifacts
+    )
     received_files = tuple(
         (file.artifact_name, file.source, file.target) for file in receipt.files
     )
@@ -758,41 +812,14 @@ def verify_stage_reuse(
             )
         return receipt
 
-    measurements = _metric_references(
-        source_attempt.measurement_files,
-        stage_id=receipt.stage_id,
-        directory="measurements",
+    expected_metrics = executed_reuse_metric_evidence(
+        source, source_attempt, receipt.stage_id, expected_metric_ids
     )
-    verifications = _metric_references(
-        source_attempt.metric_verification_files,
-        stage_id=receipt.stage_id,
-        directory="metric_verification",
-    )
-    source_metrics = {
-        metric.metric_id: metric for metric in source.plan.experiment.metrics
-    }
-    for evidence in receipt.metrics:
-        if measurements.get(evidence.metric_id) != evidence.measurement:
+    for received, expected in zip(receipt.metrics, expected_metrics, strict=True):
+        if received.measurement != expected.measurement:
             raise VerificationError("reuse receipt measurement differs")
-        metric = source_metrics.get(evidence.metric_id)
-        if metric is None:
-            raise VerificationError("reuse receipt metric is absent from source plan")
-        expected_verification = (
-            verifications.get(evidence.metric_id)
-            if is_recomputed_metric(metric)
-            else None
-        )
-        if is_recomputed_metric(metric) and expected_verification is None:
-            raise VerificationError("reused metric has no verification evidence")
-        if evidence.verification != expected_verification:
+        if received.verification != expected.verification:
             raise VerificationError("reuse receipt metric verification differs")
-        if not any(
-            measurement.attempt_id == source_attempt.attempt_id
-            and measurement.stage_id == receipt.stage_id
-            and measurement.metric_id == evidence.metric_id
-            for measurement in source.measurements
-        ):
-            raise VerificationError("reuse receipt metric has no verified measurement")
     return receipt
 
 
@@ -1580,6 +1607,47 @@ def verify_benchmark_result(
     return VerificationSession(policy, RecordResolver(fetcher)).verify_benchmark(result)
 
 
+def benchmark_artifact_comparisons(
+    verified_run: VerifiedRunResult,
+    selected_attempt: RunAttempt,
+    confirmation: RunAttempt,
+    confirmation_stages: Mapping[StageId, StageResult],
+    eval_stage_id: StageId,
+) -> tuple[ArtifactComparisonReceipt, ...]:
+    """Project model and prediction comparisons from distinct attempt evidence."""
+    selectors = (
+        verified_run.plan.run.estimator,
+        StageArtifactRef(stage_id=eval_stage_id, artifact_name=keys.Eval.PREDICTIONS),
+    )
+    selected_refs = {
+        stage.stage_id: stage for stage in selected_attempt.resolved_stages
+    }
+    confirmation_refs = {
+        stage.stage_id: stage for stage in confirmation.resolved_stages
+    }
+    receipts = []
+    for selector in selectors:
+        candidate_digest = document_digest(
+            verified_run.resolved_stages[selector.stage_id].artifacts[
+                selector.artifact_name
+            ]
+        )
+        confirmation_digest = document_digest(
+            confirmation_stages[selector.stage_id].artifacts[selector.artifact_name]
+        )
+        receipts.append(
+            ArtifactComparisonReceipt(
+                artifact=selector,
+                candidate_stage=selected_refs[selector.stage_id],
+                confirmation_stage=confirmation_refs[selector.stage_id],
+                candidate_digest=candidate_digest,
+                confirmation_digest=confirmation_digest,
+                passed=candidate_digest == confirmation_digest,
+            )
+        )
+    return tuple(receipts)
+
+
 def verify_benchmark_evidence(
     result: BenchmarkResult,
     verified_run: VerifiedRunResult,
@@ -1704,6 +1772,15 @@ def verify_benchmark_evidence(
             "must be distinct"
         )
 
+    if (
+        original_snapshots & confirmation_attempt_file_snapshots
+        or original_attempt_file_snapshots & confirmation_snapshots
+    ):
+        raise VerificationError(
+            "benchmark candidate and confirmation cross-category snapshots "
+            "must be distinct"
+        )
+
     confirmation_stages = None
     if verified_confirmation is not None:
         checked_attempt, confirmation_stages = verified_confirmation
@@ -1716,14 +1793,6 @@ def verify_benchmark_evidence(
         verified_stages=confirmation_stages,
     )
 
-    estimator_ref = verified_run.plan.run.estimator
-    selected_estimator = verified_run.resolved_stages[estimator_ref.stage_id].artifacts[
-        estimator_ref.artifact_name
-    ]
-    confirmation_estimator = confirmation_stages[estimator_ref.stage_id].artifacts[
-        estimator_ref.artifact_name
-    ]
-
     eval_stage_ids = [
         stage_id
         for stage_id, stage in verified_run.plan.stages.items()
@@ -1732,47 +1801,15 @@ def verify_benchmark_evidence(
     if len(eval_stage_ids) != 1:
         raise VerificationError("benchmark verification requires one eval stage")
     eval_stage_id = eval_stage_ids[0]
-    selected_predictions = verified_run.resolved_stages[eval_stage_id].artifacts[
-        keys.Eval.PREDICTIONS
-    ]
-    confirmation_predictions = confirmation_stages[eval_stage_id].artifacts[
-        keys.Eval.PREDICTIONS
-    ]
-
     expected_artifacts = {
-        (estimator_ref.stage_id, estimator_ref.artifact_name): (
-            estimator_ref,
-            next(
-                stage
-                for stage in selected_attempt.resolved_stages
-                if stage.stage_id == estimator_ref.stage_id
-            ),
-            next(
-                stage
-                for stage in confirmation.resolved_stages
-                if stage.stage_id == estimator_ref.stage_id
-            ),
-            selected_estimator,
-            confirmation_estimator,
-        ),
-        (eval_stage_id, keys.Eval.PREDICTIONS): (
-            StageArtifactRef(
-                stage_id=eval_stage_id,
-                artifact_name=keys.Eval.PREDICTIONS,
-            ),
-            next(
-                stage
-                for stage in selected_attempt.resolved_stages
-                if stage.stage_id == eval_stage_id
-            ),
-            next(
-                stage
-                for stage in confirmation.resolved_stages
-                if stage.stage_id == eval_stage_id
-            ),
-            selected_predictions,
-            confirmation_predictions,
-        ),
+        (receipt.artifact.stage_id, receipt.artifact.artifact_name): receipt
+        for receipt in benchmark_artifact_comparisons(
+            verified_run,
+            selected_attempt,
+            confirmation,
+            confirmation_stages,
+            eval_stage_id,
+        )
     }
     received_artifacts = {
         (receipt.artifact.stage_id, receipt.artifact.artifact_name): receipt
@@ -1783,24 +1820,7 @@ def verify_benchmark_evidence(
             "benchmark.artifacts: result must compare model and predictions"
         )
     for artifact_key, expected in expected_artifacts.items():
-        (
-            _,
-            candidate_stage,
-            confirmation_stage,
-            candidate,
-            confirmed,
-        ) = expected
-        receipt = received_artifacts[artifact_key]
-        expected_candidate_digest = document_digest(candidate)
-        expected_confirmation_digest = document_digest(confirmed)
-        if (
-            receipt.candidate_stage != candidate_stage
-            or receipt.confirmation_stage != confirmation_stage
-            or receipt.candidate_digest != expected_candidate_digest
-            or receipt.confirmation_digest != expected_confirmation_digest
-            or receipt.passed
-            != (expected_candidate_digest == expected_confirmation_digest)
-        ):
+        if received_artifacts[artifact_key] != expected:
             raise VerificationError(
                 "benchmark.artifacts: artifact comparison receipt differs"
             )
@@ -1810,12 +1830,14 @@ def verify_benchmark_evidence(
         eval_stage_id,
         reused=verified_run.reuse.get(eval_stage_id),
         fetcher=fetcher,
+        records=session.records,
     )
     confirmation_metric_receipts = eval_metric_receipts(
         confirmation,
         eval_stage_id,
         reused=None,
         fetcher=fetcher,
+        records=session.records,
     )
     expected_metrics = benchmark_metric_results(
         benchmark, candidate_metric_receipts, confirmation_metric_receipts
@@ -1953,9 +1975,10 @@ def _verify_attempt_evidence(
         plan,
         verified_stages,
         attempt_measurements,
-        producer_inputs,
+        current_inputs,
         policy=policy,
         fetcher=fetcher,
+        records=records,
     )
     return verified_stages, current_inputs, attempt_measurements
 

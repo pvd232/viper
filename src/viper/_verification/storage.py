@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Protocol, TypeVar, cast, runtime_checkable
 
 import yaml
-from pydantic import TypeAdapter
 
 import viper._subprocess as subprocess
 
@@ -56,12 +55,9 @@ from ..references import (
 )
 from ..runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes
-from ..stages import StageApplicationUnion, StageResultUnion
 from ..storage import LocalStoreError, local_artifact_store
 from .paths import run_root
 
-APPLICATION_ADAPTER = TypeAdapter(StageApplicationUnion)
-RESULT_ADAPTER = TypeAdapter(StageResultUnion)
 _Record = TypeVar("_Record")
 
 
@@ -234,16 +230,6 @@ def fetch_git_file_bytes(
         return read_from_checkout(Path(directory))
 
 
-def fetch_huggingface_file_bytes(location: HuggingFaceFileRef) -> bytes:
-    """Read one file through the provider-neutral cloud service."""
-    try:
-        return ViperCloud.for_reference(Path.cwd(), location).fetch(location)
-    except (OSError, ValueError, RuntimeError) as exc:
-        raise VerificationError(
-            "Hugging Face could not retrieve the referenced file"
-        ) from exc
-
-
 def fetch_local_file_bytes(location: LocalFileRef) -> bytes:
     """Read one file from a repository-local immutable store revision."""
     try:
@@ -270,21 +256,6 @@ def fetch_storage_bytes(location: StorageModel) -> bytes:
     if isinstance(location, LocalFileRef):
         return fetch_local_file_bytes(location)
     raise TypeError(f"unsupported storage reference: {type(location).__name__}")
-
-
-def list_huggingface_snapshot_files(
-    snapshot: HuggingFaceStageResultSnapshotRef,
-) -> tuple[RelPath, ...]:
-    """List one Hugging Face snapshot through the cloud service."""
-    try:
-        return tuple(
-            file.path
-            for file in ViperCloud.for_snapshot(Path.cwd(), snapshot).list_files(
-                snapshot
-            )
-        )
-    except (OSError, ValueError, RuntimeError) as exc:
-        raise VerificationError("artifact.bundle: snapshot listing failed") from exc
 
 
 def list_local_snapshot_files(
@@ -328,11 +299,11 @@ def list_snapshot_files(
             raise VerificationError(
                 "artifact.bundle: custom snapshot listing failed"
             ) from exc
-    if isinstance(snapshot, HuggingFaceStageResultSnapshotRef):
-        return list_huggingface_snapshot_files(snapshot)
     if isinstance(snapshot, LocalStageResultSnapshotRef):
         return list_local_snapshot_files(snapshot)
-    if isinstance(snapshot, GcsStageResultSnapshotRef):
+    if isinstance(
+        snapshot, (GcsStageResultSnapshotRef, HuggingFaceStageResultSnapshotRef)
+    ):
         try:
             cloud = ViperCloud.for_snapshot(Path.cwd(), snapshot)
             return tuple(file.path for file in cloud.list_files(snapshot))
@@ -474,17 +445,17 @@ def read_snapshot_file(
 
 
 def snapshot_identity(
-    snapshot: StageResultSnapshotRef,
+    snapshot: StageResultSnapshotRef | HuggingFaceFileRef | LocalFileRef | GcsFileRef,
 ) -> tuple[str, ...]:
     """Return a backend-qualified identity for one immutable stage snapshot."""
-    if isinstance(snapshot, HuggingFaceStageResultSnapshotRef):
+    if isinstance(snapshot, (HuggingFaceStageResultSnapshotRef, HuggingFaceFileRef)):
         return (
             snapshot.kind,
             snapshot.repository,
             snapshot.commit,
             snapshot.repo_type,
         )
-    if isinstance(snapshot, LocalStageResultSnapshotRef):
+    if isinstance(snapshot, (LocalStageResultSnapshotRef, LocalFileRef)):
         return (
             snapshot.kind,
             snapshot.workspace.as_posix(),
@@ -503,29 +474,8 @@ def snapshot_identity(
 
 def artifact_revision_identity(location: StorageModel) -> tuple[str, ...] | None:
     """Return the immutable output revision containing one stored file."""
-    if isinstance(location, HuggingFaceFileRef):
-        return (
-            location.kind,
-            location.repository,
-            location.commit,
-            location.repo_type,
-        )
-    if isinstance(location, LocalFileRef):
-        return (
-            location.kind,
-            location.workspace.as_posix(),
-            location.store,
-            location.commit,
-        )
-    if isinstance(location, GcsFileRef):
-        return (
-            location.kind,
-            location.bucket,
-            location.prefix,
-            location.owner,
-            location.workspace,
-            location.revision,
-        )
+    if isinstance(location, (HuggingFaceFileRef, LocalFileRef, GcsFileRef)):
+        return snapshot_identity(location)
     return None
 
 

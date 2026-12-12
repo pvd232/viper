@@ -1104,7 +1104,8 @@ def test_train_stage_captures_local_external_input(
         b'@metric(metric_id="parameter_bytes", '
         b'mode="stateless")\n'
         b"def compute(context):\n"
-        b"    return float(len(context.artifacts['model'].read_bytes()))\n"
+        b"    return float(len(context.artifacts['model'].read_bytes()) + "
+        b"len(context.inputs['prior'].read_bytes()))\n"
     )
     stateful_metric_source = (
         b"from viper.metrics import StatefulMetric, metric\n\n"
@@ -1134,6 +1135,7 @@ def test_train_stage_captures_local_external_input(
                 name=TrainKeys.MODEL,
                 data_role="training",
             ),
+            MetricDependency(source="input", name="prior", data_role="training"),
         ),
         comparator=FloatComparator(),
     )
@@ -1342,6 +1344,19 @@ def test_train_stage_captures_local_external_input(
         if reference.stage_id == "train"
     )
     assert isinstance(train_stage_ref.snapshot, LocalStageResultSnapshotRef)
+    verified_capture = verified.inputs["train"]["prior"]
+    assert len(verified_capture.references) == 1
+    expected_capture = verified_capture.references[0]
+    assert expected_capture.stored_at == LocalFileRef(
+        workspace=root,
+        store=train_stage_ref.snapshot.store,
+        commit=train_stage_ref.snapshot.commit,
+        path=expected_snapshot_path,
+    )
+    assert expected_capture.sha256 == resolved_input.file.sha256
+    assert next(
+        row.value for row in verified.measurements if row.metric_id == "parameter_bytes"
+    ) == float(len(b"parameters") + len(b"prior"))
     assert (
         store.fetch(
             LocalFileRef(

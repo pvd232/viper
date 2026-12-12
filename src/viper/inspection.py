@@ -17,7 +17,7 @@ from .inputs import ExternalInputRef, FutureInputRef, StoredInputRef, pointer_pa
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
 from .reuse import StageReuseReceipt, stage_reuse_key_sha256
 from .runs import RunPlan
-from .serialization import document_digest, load_stage_spec, parse_yaml_bytes
+from .serialization import load_stage_document, parse_yaml_bytes
 from .stages import ComputationApplication
 
 
@@ -143,9 +143,9 @@ def _load_plan(
             raise InspectionError(
                 f"stage {reference.stage_id!r} digest differs from RunPlan"
             )
-        stages[str(reference.stage_id)] = load_stage_spec(stage_path).model_dump(
-            mode="json"
-        )
+        stages[str(reference.stage_id)] = load_stage_document(
+            parse_yaml_bytes(raw)
+        ).model_dump(mode="json")
     document = {
         "run": run.model_dump(mode="json"),
         "stage_specs": stages,
@@ -334,11 +334,7 @@ def lineage(
         receipt = reuse.get(stage_reference.stage_id)
         key_digest = None
         if receipt is not None:
-            key_digest = (
-                document_digest(receipt.key)
-                if receipt.key.schema_version == 1
-                else stage_reuse_key_sha256(receipt.key)
-            )
+            key_digest = stage_reuse_key_sha256(receipt.key)
         nodes[stage_node] = LineageNode(
             node_id=stage_node,
             kind="stage",

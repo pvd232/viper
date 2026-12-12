@@ -8,7 +8,6 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .. import keys
 from .._offload import PublicationSession
 from .._source import RunFetcher
 from .._verification.attempt import verify_attempt_stages
@@ -18,9 +17,7 @@ from .._verification.metrics import (
     eval_metric_receipts,
 )
 from .._verification.storage import RecordResolver, read_resolved_file
-from ..artifacts import StageArtifactRef
 from ..benchmark import (
-    ArtifactComparisonReceipt,
     BenchmarkResult,
     BenchmarkSpec,
 )
@@ -33,7 +30,7 @@ from ..references import (
     storage_file,
 )
 from ..runs import RunPlan, RunResult
-from ..serialization import document_digest, parse_yaml_bytes, serialize_document
+from ..serialization import parse_yaml_bytes, serialize_document
 from ..stages import EvalApplication
 from ..storage import (
     LocalArtifactStore,
@@ -42,7 +39,11 @@ from ..storage import (
     publish_resolved_files,
     workflow,
 )
-from ..verification import VerificationSession, verify_benchmark_evidence
+from ..verification import (
+    VerificationSession,
+    benchmark_artifact_comparisons,
+    verify_benchmark_evidence,
+)
 from ._run import execute_benchmark_confirmation
 from .errors import BenchmarkExecutionError
 from .results import BenchmarkExecutionResult
@@ -183,13 +184,6 @@ def benchmark(
             for attempt in verified_candidate.attempts
             if attempt.attempt_id == candidate.successful_attempt_id
         )
-        selected_stage_refs = {
-            stage.stage_id: stage for stage in selected_attempt.resolved_stages
-        }
-        confirmation_stage_refs = {
-            stage.stage_id: stage for stage in confirmation.resolved_stages
-        }
-
         eval_stage_ids = tuple(
             stage_id
             for stage_id, stage in plan.stages.items()
@@ -198,45 +192,27 @@ def benchmark(
         if len(eval_stage_ids) != 1:
             raise BenchmarkExecutionError("benchmark requires one eval stage")
         eval_stage_id = eval_stage_ids[0]
-        artifact_selectors = (
-            plan.run.estimator,
-            StageArtifactRef(
-                stage_id=eval_stage_id,
-                artifact_name=keys.Eval.PREDICTIONS,
-            ),
+        artifact_receipts = benchmark_artifact_comparisons(
+            verified_candidate,
+            selected_attempt,
+            confirmation,
+            confirmation_stages,
+            eval_stage_id,
         )
-        artifact_receipts: list[ArtifactComparisonReceipt] = []
-        for selector in artifact_selectors:
-            candidate_artifact = verified_candidate.resolved_stages[
-                selector.stage_id
-            ].artifacts[selector.artifact_name]
-            confirmation_artifact = confirmation_stages[selector.stage_id].artifacts[
-                selector.artifact_name
-            ]
-            candidate_digest = document_digest(candidate_artifact)
-            confirmation_digest = document_digest(confirmation_artifact)
-            artifact_receipts.append(
-                ArtifactComparisonReceipt(
-                    artifact=selector,
-                    candidate_stage=selected_stage_refs[selector.stage_id],
-                    confirmation_stage=confirmation_stage_refs[selector.stage_id],
-                    candidate_digest=candidate_digest,
-                    confirmation_digest=confirmation_digest,
-                    passed=candidate_digest == confirmation_digest,
-                )
-            )
 
         candidate_metrics = eval_metric_receipts(
             selected_attempt,
             eval_stage_id,
             reused=verified_candidate.reuse.get(eval_stage_id),
             fetcher=fetcher,
+            records=verification.records,
         )
         confirmation_metrics = eval_metric_receipts(
             confirmation,
             eval_stage_id,
             reused=None,
             fetcher=fetcher,
+            records=verification.records,
         )
         metric_receipts = benchmark_metric_results(
             benchmark,
@@ -262,11 +238,9 @@ def benchmark(
                 stored_at=candidate_reference.stored_at,
             ),
             confirmation=confirmation_result.attempt_reference,
-            artifacts=tuple(artifact_receipts),
+            artifacts=artifact_receipts,
             metrics=metric_receipts,
-            status=benchmark_status(
-                benchmark, tuple(artifact_receipts), metric_receipts
-            ),
+            status=benchmark_status(benchmark, artifact_receipts, metric_receipts),
             completed_at=datetime.now(UTC),
         )
         if read_resolved_file(result.run, fetcher=fetcher) != candidate_raw:

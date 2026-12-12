@@ -19,6 +19,7 @@ from ._config.validation import (
 )
 from ._source import RunFetcher
 from ._verification.plan import (
+    future_output,
     verify_benchmark_spec,
     verify_experiment_and_variant,
     verify_run_plan_relationships,
@@ -48,7 +49,7 @@ from .runtime import (
     observe_python_env,
     select_cuda_device,
 )
-from .serialization import load_stage_spec, parse_yaml_bytes
+from .serialization import load_stage_document, parse_yaml_bytes
 from .stages import (
     ComputationApplication,
     DownloadApplication,
@@ -224,7 +225,6 @@ def preflight_plan(
     active_python_env = observe_python_env()
 
     loaded: dict[StageId, StageApplication] = {}
-    prior: set[StageId] = set()
     for reference in run.stages:
         target = root / reference.spec
         raw = target.read_bytes() if target.is_file() else b""
@@ -244,7 +244,7 @@ def preflight_plan(
         if not identity_matches:
             continue
         try:
-            stage = load_stage_spec(target)
+            stage = load_stage_document(parse_yaml_bytes(raw))
         except Exception:
             checks.append(
                 PreflightCheck(
@@ -256,7 +256,6 @@ def preflight_plan(
             )
             continue
         checks.append(_check("stage.document", reference.stage_id, True, ""))
-        loaded[reference.stage_id] = stage
 
         if isinstance(stage, ComputationApplication):
             implementation_path = root / stage.implementation.path
@@ -486,12 +485,7 @@ def preflight_plan(
             for input_ref in stage.inputs.values():
                 if not isinstance(input_ref, FutureInputRef):
                     continue
-                producer = loaded.get(input_ref.producer_stage_id)
-                if (
-                    input_ref.producer_stage_id not in prior
-                    or producer is None
-                    or input_ref.name not in producer.outputs.keys()
-                ):
+                if future_output(input_ref, loaded) is None:
                     valid_future_inputs = False
         checks.append(
             _check(
@@ -542,7 +536,7 @@ def preflight_plan(
                 "stored input lacks a verified successful producer artifact",
             )
         )
-        prior.add(reference.stage_id)
+        loaded[reference.stage_id] = stage
 
     experiment = None
     variant = None

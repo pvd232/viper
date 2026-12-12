@@ -69,7 +69,12 @@ from ..runtime import (
     ResolvedGCEEnv,
     process_environment,
 )
-from ..serialization import document_digest, parse_yaml_bytes, semantic_document_digest
+from ..serialization import (
+    document_digest,
+    load_stage_result_document,
+    parse_yaml_bytes,
+    semantic_document_digest,
+)
 from ..stages import (
     ComputationApplication,
     ComputationApplicationUnion,
@@ -846,7 +851,7 @@ def verify_attempt_stages(
 
         resolved_spec = records.resolve(
             stage_reference,
-            storage.RESULT_ADAPTER.validate_python,
+            load_stage_result_document,
             f"stage {stage_reference.stage_id!r} file is not a valid "
             "resolved stage spec",
         )
@@ -1317,5 +1322,6 @@ def verify_external_inputs(
                     content=content,
                 ),
             ),
+            references=(resolve_snapshot_file_ref(snapshot, resolved_input.file),),
         )
     return verified

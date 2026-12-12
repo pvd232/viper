@@ -8,6 +8,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal, cast
 
@@ -16,14 +17,16 @@ from pydantic import BaseModel, ConfigDict, Field
 import viper._subprocess as subprocess
 
 from .._schema import RelPath
+from .._verification.metrics import resolve_metric_dependencies
 from ..artifacts import artifact_members
 from ..cloud import PublicationTarget
 from ..experiments import ExperimentSpec
 from ..ids import InputName, StageId
-from ..inputs import ResolvedExternalInputRef, ResolvedProducerInputRef
+from ..inputs import ResolvedExternalInputRef
 from ..metrics import (
     FloatComparator,
     MeasurementSink,
+    MetricDependency,
     MetricExecutionReceipt,
     MetricSpec,
     MetricVerificationReceipt,
@@ -199,37 +202,22 @@ def _resolve_metric_dependencies(
     producer_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
 ) -> tuple[ResolvedMetricDependency, ...]:
     """Reuse the immutable snapshot references selected by each dependency."""
-    resolved: list[ResolvedMetricDependency] = []
-    for dependency in metric.dependencies:
+
+    def select(dependency: MetricDependency) -> tuple[ResolvedFileRef, ...]:
+        """Select the exact reference recorded by execution."""
         if dependency.source == "artifact":
-            files = tuple(
+            return tuple(
                 resolve_snapshot_file_ref(current_stage.snapshot, file)
                 for file in artifact_members(
                     resolved_stage.artifacts[dependency.name]
                 ).values()
             )
-        else:
-            realized = resolved_stage.inputs[dependency.name]
-            if isinstance(realized, ResolvedExternalInputRef):
-                files = (
-                    resolve_snapshot_file_ref(
-                        current_stage.snapshot,
-                        realized.file,
-                    ),
-                )
-            elif isinstance(realized, ResolvedProducerInputRef):
-                files = producer_inputs[dependency.name]
-            else:
-                raise TypeError(
-                    f"unsupported resolved input: {type(realized).__name__}"
-                )
-        resolved.append(
-            ResolvedMetricDependency(
-                dependency=dependency,
-                files=files,
-            )
-        )
-    return tuple(resolved)
+        realized = resolved_stage.inputs[dependency.name]
+        if isinstance(realized, ResolvedExternalInputRef):
+            return (resolve_snapshot_file_ref(current_stage.snapshot, realized.file),)
+        return producer_inputs[dependency.name]
+
+    return resolve_metric_dependencies(metric, select)
 
 
 def run_after_stage_metrics(
@@ -269,21 +257,22 @@ def run_after_stage_metrics(
             else tuple(artifact_members(resolved_stage.artifacts[dependency.name]))
             for dependency in metric.dependencies
         )
+        invoke = partial(
+            execute_metric_process,
+            root,
+            run,
+            stage_id,
+            stage,
+            metric,
+            attempt_id=attempt_id,
+            member_names=member_names,
+            targets=targets,
+            dependencies=dependencies,
+            timeout_seconds=timeout_seconds,
+            reader_store=reader_store,
+        )
         try:
-            production = execute_metric_process(
-                root,
-                run,
-                stage_id,
-                stage,
-                metric,
-                purpose="measurement",
-                attempt_id=attempt_id,
-                member_names=member_names,
-                targets=targets,
-                dependencies=dependencies,
-                timeout_seconds=timeout_seconds,
-                reader_store=reader_store,
-            )
+            production = invoke(purpose="measurement")
         except MetricExecutionError as exc:
             raise RunError(f"metric {metric_id!r} invocation failed") from exc
         path = (
@@ -301,20 +290,7 @@ def run_after_stage_metrics(
         ).append(production.receipt.value)
         measurement_paths.append(path)
         try:
-            recomputation = execute_metric_process(
-                root,
-                run,
-                stage_id,
-                stage,
-                metric,
-                purpose="verification",
-                attempt_id=attempt_id,
-                member_names=member_names,
-                targets=targets,
-                dependencies=dependencies,
-                timeout_seconds=timeout_seconds,
-                reader_store=reader_store,
-            )
+            recomputation = invoke(purpose="verification")
         except MetricExecutionError as exc:
             raise RunError(f"metric {metric_id!r} verification failed") from exc
         comparator = cast(FloatComparator, metric.comparator)

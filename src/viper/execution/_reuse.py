@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
 
 import yaml
 
@@ -13,7 +11,8 @@ from .._offload import current_session
 from .._schema import ArtifactName, RelPath
 from .._source import RunFetcher
 from .._verification.attempt import verify_stage_application
-from .._verification.storage import read_snapshot_file
+from .._verification.paths import run_root
+from .._verification.storage import RecordResolver, read_snapshot_file
 from ..artifacts import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
@@ -22,20 +21,18 @@ from ..artifacts import (
 )
 from ..catalog import Catalog
 from ..evidence import StorageFetcher, VerificationPolicy, VerifiedRunResult
-from ..ids import InputName, MetricId, StageId
+from ..ids import InputName, MetricId
 from ..inputs import DownloadSourceClosureReceipt, ResolvedInputRef
-from ..metrics import Measurement, MetricSpec, is_recomputed_metric
+from ..metrics import MetricSpec
 from ..references import (
     ResolvedFileRef,
     ResolvedGitFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
-    StorageModel,
     resolve_snapshot_file_ref,
 )
 from ..reuse import (
     ResolvedStageReuseRef,
-    ReusedMetricEvidence,
     ReusedStageCompletion,
     ReusedStageFile,
     StageReuseCandidate,
@@ -44,7 +41,7 @@ from ..reuse import (
     attempt_reuse_candidates,
 )
 from ..runs import RunResult
-from ..serialization import parse_yaml_bytes, serialize_document
+from ..serialization import serialize_document
 from ..stages import (
     ComputationApplication,
     ComputationApplicationUnion,
@@ -55,7 +52,11 @@ from ..storage import (
     StorageDestination,
     publish_resolved_files,
 )
-from ..verification import verify_run_result
+from ..verification import (
+    executed_reuse_metric_evidence,
+    expected_reused_files,
+    verify_run_result,
+)
 
 
 @dataclass(frozen=True)
@@ -79,8 +80,6 @@ def _remap_artifacts(
     if set(source.artifacts) != set(target.outputs.keys()):
         raise ValueError("reuse source artifact names differ from the target")
     artifacts: dict[ArtifactName, ResolvedArtifact] = {}
-    receipt_files = []
-    publication_files: dict[RelPath, SnapshotFileRef] = {}
     for name in sorted(source.artifacts):
         source_artifact = source.artifacts[name]
         target_spec = target.outputs[name]
@@ -94,14 +93,6 @@ def _remap_artifacts(
                 relative_path=target_spec.relative_path,
                 file=target_file,
             )
-            receipt_files.append(
-                ReusedStageFile(
-                    artifact_name=name,
-                    source=source_artifact.file,
-                    target=target_file,
-                )
-            )
-            publication_files[target_file.path] = source_artifact.file
             continue
         if not isinstance(source_artifact, ResolvedBundleArtifact):
             raise ValueError("reuse source artifact is unsupported")
@@ -116,65 +107,20 @@ def _remap_artifacts(
                     file=target_file,
                 )
             )
-            receipt_files.append(
-                ReusedStageFile(
-                    artifact_name=name,
-                    source=member.file,
-                    target=target_file,
-                )
-            )
-            publication_files[target_file.path] = member.file
         artifacts[name] = ResolvedBundleArtifact(
             relative_path=target_spec.relative_path,
             members=tuple(members),
         )
-    return artifacts, tuple(receipt_files), publication_files
-
-
-def _metric_evidence(
-    stage_id: StageId,
-    metrics: dict[MetricId, MetricSpec],
-    measurement_files: tuple[ResolvedFileRef, ...],
-    verification_files: tuple[ResolvedFileRef, ...],
-    fetcher: StorageFetcher,
-) -> tuple[ReusedMetricEvidence, ...]:
-    """Link each selected source metric to the file containing its measurement."""
-    found: dict[MetricId, ResolvedFileRef] = {}
-    for reference in measurement_files:
-        raw = fetcher(cast(StorageModel, reference.stored_at))
-        for line in raw.decode("utf-8").splitlines():
-            if not line.strip():
-                continue
-            measurement = Measurement.model_validate(json.loads(line))
-            if measurement.stage_id == stage_id and measurement.metric_id in metrics:
-                found.setdefault(measurement.metric_id, reference)
-    missing = set(metrics) - set(found)
-    if missing:
-        raise ValueError("reuse source is missing selected metric evidence")
-    verifications: dict[MetricId, ResolvedFileRef] = {}
-    prefix = f"/metric_verification/{stage_id}."
-    for reference in verification_files:
-        path = str(reference.stored_at.path)
-        if prefix in path and path.endswith(".yaml"):
-            metric_id = path.split(prefix, 1)[1].removesuffix(".yaml")
-            if metric_id in metrics:
-                verifications[metric_id] = reference
-    if any(
-        is_recomputed_metric(metric) and metric_id not in verifications
-        for metric_id, metric in metrics.items()
-    ):
-        raise ValueError("reuse source is missing metric verification evidence")
-    return tuple(
-        ReusedMetricEvidence(
-            metric_id=metric_id,
-            measurement=found[metric_id],
-            verification=(
-                verifications.get(metric_id)
-                if is_recomputed_metric(metrics[metric_id])
-                else None
-            ),
+    receipt_files = tuple(
+        ReusedStageFile(artifact_name=name, source=original, target=remapped)
+        for name, original, remapped in expected_reused_files(
+            source.artifacts, artifacts
         )
-        for metric_id in metrics
+    )
+    return (
+        artifacts,
+        receipt_files,
+        {file.target.path: file.source for file in receipt_files},
     )
 
 
@@ -200,17 +146,25 @@ def reuse_stage(
     verified_source: VerifiedRunResult | None = None,
 ) -> ReuseStageResult | None:
     """Verify one catalog hit and materialize it without running a worker."""
+    del metrics
     candidate = catalog.reuse_candidate(key) if candidate is None else candidate
     if candidate is None:
         return None
     if candidate.key != key:
         return None
     try:
+        source_run = RecordResolver(fetcher).resolve(
+            candidate.source_run,
+            RunResult.model_validate,
+            "reuse source run is invalid",
+        )
         verified = verified_source
         if verified is None:
-            raw = fetcher(cast(StorageModel, candidate.source_run.stored_at))
-            source_run = RunResult.model_validate(parse_yaml_bytes(raw))
             verified = verify_run_result(source_run, policy=policy, fetcher=fetcher)
+        if source_run != verified.result or candidate.source_run.stored_at.path != (
+            f"{run_root(verified.plan.run)}/resolved.yaml"
+        ):
+            return None
         rebuilt = next(
             (
                 item
@@ -223,7 +177,7 @@ def reuse_stage(
             ),
             None,
         )
-        if rebuilt is None or rebuilt.key != key:
+        if rebuilt != candidate:
             return None
         source = verified.attempt_stages.get(candidate.attempt_id, {}).get(key.stage_id)
         if not isinstance(source, ComputationResult):
@@ -242,12 +196,8 @@ def reuse_stage(
                 return None
             metric_evidence = source_receipt.metrics
         else:
-            metric_evidence = _metric_evidence(
-                key.stage_id,
-                {metric_id: metrics[metric_id] for metric_id in stage.metric_ids},
-                attempt.measurement_files,
-                attempt.metric_verification_files,
-                fetcher,
+            metric_evidence = executed_reuse_metric_evidence(
+                verified, attempt, key.stage_id, stage.metric_ids
             )
         source_bytes: dict[RelPath, PublicationSource] = {}
         managed = current_session() is not None and isinstance(fetcher, RunFetcher)
