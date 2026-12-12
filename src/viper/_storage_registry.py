@@ -703,8 +703,9 @@ class StorageRegistry:
         selection: _ArtifactSelection,
         *,
         default_offload: bool,
+        policy_cache: dict[tuple[str, int], bool],
     ) -> tuple[RetentionPreference | None, dict[SnapshotFileRef, bool]]:
-        """Read saved preference and shared-byte eligibility in one transaction."""
+        """Read one artifact using byte-policy observations from this request."""
         if not self.path.exists():
             return None, {}
         with self._transaction() as cnx:
@@ -718,15 +719,14 @@ class StorageRegistry:
             preference = self._retention(cnx, source, selection)
             if preference is None:
                 return None, {}
-            observed: dict[tuple[str, int], bool] = {}
             members = {}
             for reference in self._artifact_files(cnx, source, selection):
                 identity = (reference.sha256, reference.bytes)
-                if identity not in observed:
-                    observed[identity] = self.offload_permitted(
+                if identity not in policy_cache:
+                    policy_cache[identity] = self.offload_permitted(
                         cnx, reference, default_offload=default_offload
                     )
-                members[reference.snapshot_member()] = observed[identity]
+                members[reference.snapshot_member()] = policy_cache[identity]
             return preference, members
 
     def set_retention(

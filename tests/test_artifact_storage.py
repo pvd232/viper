@@ -529,12 +529,31 @@ def test_observation_only_registry_rejects_mutation(
 def test_storage_batch_reuses_byte_observations_and_preserves_preferences(
     tmp_path, monkeypatch
 ) -> None:
-    """Share copy reads across artifacts while retaining unknown and saved policies."""
+    """Share byte observations while preserving preferences and request freshness."""
     first = catalog_artifact(tmp_path, preference="keep")
-    second = first.model_copy(update={"artifact_name": "unregistered"})
+    second = first.model_copy(update={"artifact_name": "shared"})
+    unregistered = first.model_copy(update={"artifact_name": "unregistered"})
+    selected = (first, second, unregistered)
+    registry = StorageRegistry(tmp_path)
+    member = first.files[0]
+    second_selection = StageArtifactRef(
+        stage_id=second.stage_id, artifact_name=second.artifact_name
+    )
+    registry.register_artifact(
+        member.snapshot,
+        second_selection,
+        ResolvedSingleFileArtifact(relative_path=member.file.path, file=member.file),
+    )
+    registry.set_retention(member.snapshot, second_selection, "offload")
     observe = artifact_module._observe_local_copy
-    counts = {"stat": 0, "backings": 0}
+    counts = {"policy": 0, "stat": 0, "backings": 0}
     backing = artifact_module._recorded_remote_copies
+    permission = StorageRegistry.offload_permitted
+
+    def counted_policy(connection, identity, *, default_offload):
+        """Count the shared-byte policy query across distinct artifact selections."""
+        counts["policy"] += 1
+        return permission(connection, identity, default_offload=default_offload)
 
     def counted_stat(*args, **kwargs):
         """Count actual physical copy observations."""
@@ -546,12 +565,37 @@ def test_storage_batch_reuses_byte_observations_and_preserves_preferences(
         counts["backings"] += 1
         return backing(*args, **kwargs)
 
+    monkeypatch.setattr(
+        StorageRegistry, "offload_permitted", staticmethod(counted_policy)
+    )
     monkeypatch.setattr(artifact_module, "_observe_local_copy", counted_stat)
     monkeypatch.setattr(artifact_module, "_recorded_remote_copies", counted_backing)
-    kept, unknown = artifact_storage_many((first, second), root=tmp_path)
-    assert kept.workspace == unknown.workspace == tmp_path
-    assert kept.preference == "keep" and unknown.preference is None
-    assert kept.members[0].offload_allowed_by_policy is False
-    assert unknown.members[0].offload_allowed_by_policy is None
-    assert kept.members[0].local == unknown.members[0].local
-    assert counts == {"stat": 1, "backings": 1}
+    kept, offloaded, unknown = artifact_storage_many(selected, root=tmp_path)
+    assert kept.workspace == offloaded.workspace == unknown.workspace == tmp_path
+    assert (kept.preference, offloaded.preference, unknown.preference) == (
+        "keep",
+        "offload",
+        None,
+    )
+    assert [
+        status.members[0].offload_allowed_by_policy
+        for status in (kept, offloaded, unknown)
+    ] == [False, False, None]
+    assert (
+        kept.members[0].local == offloaded.members[0].local == unknown.members[0].local
+    )
+    assert counts == {"policy": 1, "stat": 1, "backings": 1}
+
+    registry.set_retention(
+        member.snapshot,
+        StageArtifactRef(stage_id=first.stage_id, artifact_name=first.artifact_name),
+        "offload",
+    )
+    refreshed = artifact_storage_many(selected, root=tmp_path)
+    assert [status.preference for status in refreshed] == ["offload", "offload", None]
+    assert [status.members[0].offload_allowed_by_policy for status in refreshed] == [
+        True,
+        True,
+        None,
+    ]
+    assert counts == {"policy": 2, "stat": 2, "backings": 2}

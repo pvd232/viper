@@ -161,7 +161,7 @@ def artifact_storage_many(
     *,
     root: Path | None = None,
 ) -> tuple[ArtifactStorageStatus, ...]:
-    """Observe artifacts while sharing local-copy and backing reads by byte identity.
+    """Observe artifacts with request-scoped policy, copy, and backing reads.
 
     Each artifact retains its own preference and registration evidence. Payloads,
     publication work, and registry contents remain unchanged; remote backing
@@ -170,6 +170,7 @@ def artifact_storage_many(
     root = storage_root(root)
     registry = StorageRegistry(root, observation_only=True)
     default_offload = load_storage_settings(root).offload
+    policy_cache: dict[tuple[str, int], bool] = {}
     observed: dict[tuple[str, int], ArtifactMemberStorage] = {}
     results = []
     for artifact in artifacts:
@@ -180,7 +181,10 @@ def artifact_storage_many(
             stage_id=artifact.stage_id, artifact_name=artifact.artifact_name
         )
         preference, permissions = registry.artifact_policy(
-            source, selection, default_offload=default_offload
+            source,
+            selection,
+            default_offload=default_offload,
+            policy_cache=policy_cache,
         )
         if preference is not None and set(permissions) != {
             member.file for member in artifact.files
