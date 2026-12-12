@@ -30,7 +30,6 @@ from .references import (
     ArtifactPointerRef,
     GitFileRef,
     GitSource,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedArtifactPointerRef,
     ResolvedBenchmarkResultRef,
@@ -44,13 +43,14 @@ from .references import (
     StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
+    snapshot_location,
 )
 from .repository import read_source
 from .reuse import ResolvedStageReuseRef, StageReuseReceipt
 from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from .serialization import load_stage_spec, parse_yaml_bytes
 from .stages import StageApplicationUnion, StageResult, StageResultUnion
-from .storage import LocalArtifactStore
+from .storage import LocalArtifactStore, snapshot_file
 from .verification import verify_pointer_producer
 
 _APPLICATION_ADAPTER = TypeAdapter(StageApplicationUnion)
@@ -58,7 +58,6 @@ _RESULT_ADAPTER = TypeAdapter(StageResultUnion)
 _DocumentDecoder = Callable[[object], BaseModel]
 SourceSnapshot = StageResultSnapshotRef | GitSource
 _SNAPSHOT_ADAPTER = TypeAdapter(SourceSnapshot)
-_SourceSnapshotRef = SourceSnapshot
 
 
 class _ReadBudget(Protocol):
@@ -101,54 +100,33 @@ class RunGraphReader:
 
     def __init__(
         self,
-        root: Path,
         *,
         fetcher: RunFetcher,
         error_type: type[Exception] = ValueError,
     ) -> None:
         """Use the caller's file resolver and error type."""
-        self.root = root
         self.fetcher = fetcher
         self.error_type = error_type
         self._read_budget: _ReadBudget | None = None
-        self.inventory: PromotionInventory | None = None
-        self.source_files: dict[StorageModel, tuple[int, str | None]] = {}
+        self.source_files: dict[StorageModel, tuple[int, str]] = {}
         self.source_members: dict[SourceSnapshot, tuple[StorageModel, ...]] = {}
         self.dependencies: dict[SourceSnapshot, set[SourceSnapshot]] = {}
         self.documents: dict[SourceSnapshot, dict[str, BaseModel]] = {}
         self._reading: list[StorageModel] = []
 
     @staticmethod
-    def snapshot_for(location: StorageModel) -> _SourceSnapshotRef:
+    def snapshot_for(location: StorageModel) -> SourceSnapshot:
         """Return the snapshot containing a file."""
         return _SNAPSHOT_ADAPTER.validate_python(location.model_dump(exclude={"path"}))
 
-    @staticmethod
-    def file_in_snapshot(
-        snapshot: _SourceSnapshotRef, file: SnapshotFileRef
-    ) -> ResolvedFileRef:
-        """Combine a file's size and hash with its snapshot address."""
-        if isinstance(snapshot, GitSource):
-            location = GitFileRef(**snapshot.model_dump(), path=file.path)
-            return ResolvedFileRef(
-                stored_at=location, sha256=file.sha256, bytes=file.bytes
-            )
-        return resolve_snapshot_file_ref(snapshot, file)
-
-    def _record_file(
-        self, location: StorageModel, size: int, digest: str | None
-    ) -> None:
+    def _record_file(self, location: StorageModel, size: int, digest: str) -> None:
         """Record a file once and reject conflicting sizes or hashes."""
         previous = self.source_files.get(location)
-        if previous is not None:
-            if previous[0] != size or (
-                previous[1] and digest and previous[1] != digest
-            ):
-                raise self.error_type("conflicting source identity")
-            digest = digest or previous[1]
+        if previous is not None and previous != (size, digest):
+            raise self.error_type("conflicting source identity")
         self.source_files[location] = (size, digest)
 
-    def discover_snapshot(self, snapshot: _SourceSnapshotRef) -> None:
+    def discover_snapshot(self, snapshot: SourceSnapshot) -> None:
         """List a snapshot's files before reading any artifact bodies."""
         if snapshot in self.source_members or isinstance(snapshot, GitSource):
             return
@@ -161,9 +139,8 @@ class RunGraphReader:
 
     def discover_inventory(
         self, inventory: PromotionInventory
-    ) -> tuple[_SourceSnapshotRef, ...]:
+    ) -> tuple[SourceSnapshot, ...]:
         """List the required files and return snapshots in dependency order."""
-        self.inventory = inventory
         for reference in inventory.roots:
             self.discover_reference(reference, RunResult.model_validate)
         for reference in inventory.supporting_roots:
@@ -173,11 +150,11 @@ class RunGraphReader:
             if actual is None:
                 raise self.error_type(f"inventory item is unreachable: {role}")
             self._record_file(reference.stored_at, reference.bytes, reference.sha256)
-        ordered: list[_SourceSnapshotRef] = []
-        active: set[_SourceSnapshotRef] = set()
-        complete: set[_SourceSnapshotRef] = set()
+        ordered: list[SourceSnapshot] = []
+        active: set[SourceSnapshot] = set()
+        complete: set[SourceSnapshot] = set()
 
-        def visit(snapshot: _SourceSnapshotRef) -> None:
+        def visit(snapshot: SourceSnapshot) -> None:
             """Place each dependency before the snapshot that uses it."""
             if snapshot in active:
                 raise self.error_type("storage cycle")
@@ -211,23 +188,6 @@ class RunGraphReader:
             raise self.error_type("source run graph is unavailable") from err
 
     @staticmethod
-    def source_identity(path: str, source: PublicationSource) -> SnapshotFileRef:
-        """Identify one publication source without retaining its payload."""
-        if isinstance(source, bytes):
-            return SnapshotFileRef(
-                path=path,
-                sha256=hashlib.sha256(source).hexdigest(),
-                bytes=len(source),
-            )
-        digest = hashlib.sha256()
-        size = 0
-        with source.open("rb") as stream:
-            while chunk := stream.read(1024 * 1024):
-                digest.update(chunk)
-                size += len(chunk)
-        return SnapshotFileRef(path=path, sha256=digest.hexdigest(), bytes=size)
-
-    @staticmethod
     def document_decoder(reference: ResolvedFileRef) -> _DocumentDecoder | None:
         """Select a document schema from the reference's protocol role."""
         if isinstance(reference, RunResultRef):
@@ -253,16 +213,13 @@ class RunGraphReader:
     ) -> None:
         """Record a file and follow the links in its saved document."""
         location = reference.stored_at
-        if self.inventory is None and not isinstance(location, LocalFileRef):
-            return
         self._record_file(location, reference.bytes, reference.sha256)
         snapshot = self.snapshot_for(location)
-        if self.inventory is not None:
-            self.discover_snapshot(snapshot)
-            if self._reading:
-                parent = self.snapshot_for(self._reading[-1])
-                if parent != snapshot:
-                    self.dependencies.setdefault(parent, set()).add(snapshot)
+        self.discover_snapshot(snapshot)
+        if self._reading:
+            parent = self.snapshot_for(self._reading[-1])
+            if parent != snapshot:
+                self.dependencies.setdefault(parent, set()).add(snapshot)
         selected_decoder = decoder or self.document_decoder(reference)
         if selected_decoder is None:
             return
@@ -313,57 +270,46 @@ class RunGraphReader:
 
     def discover_snapshot_document(
         self,
-        snapshot: _SourceSnapshotRef,
+        snapshot: SourceSnapshot,
         identity: SnapshotFileRef,
         decoder: _DocumentDecoder,
     ) -> None:
         """Follow a document using its snapshot, path, size, and hash."""
-        self.discover_reference(self.file_in_snapshot(snapshot, identity), decoder)
+        self.discover_reference(resolve_snapshot_file_ref(snapshot, identity), decoder)
 
     def discover_plan_document(
         self,
-        snapshot: _SourceSnapshotRef,
+        snapshot: SourceSnapshot,
         path: str,
         decoder: _DocumentDecoder,
     ) -> None:
         """Read a saved plan file and follow its references."""
-        if isinstance(snapshot, (LocalStageResultSnapshotRef, GitSource)):
-            placeholder = SnapshotFileRef(path=path, bytes=0, sha256="0" * 64)
-            location = self.file_in_snapshot(snapshot, placeholder).stored_at
-            raw = self.fetcher(location)
-            identity = SnapshotFileRef(
-                path=path, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest()
-            )
+        location = snapshot_location(snapshot, path)
+        if isinstance(snapshot, GitSource):
+            identity = snapshot_file(path, self.fetcher(location))
         else:
-            identity = next(
-                (
-                    file
-                    for file in self.fetcher.snapshot_files(snapshot)
-                    if file.path == path
-                ),
-                None,
-            )
-            if identity is None:
+            if location not in self.source_members[snapshot]:
                 raise self.error_type("plan document is missing from snapshot")
+            size, digest = self.source_files[location]
+            identity = SnapshotFileRef(path=path, bytes=size, sha256=digest)
         self.discover_snapshot_document(snapshot, identity, decoder)
 
     def discover_plan_members(
         self,
-        snapshot: _SourceSnapshotRef,
+        snapshot: SourceSnapshot,
         run: RunPlan,
     ) -> None:
         """Register every typed document selected by one frozen run plan."""
-        if self.inventory is not None:
-            self.discover_plan_document(
-                snapshot,
-                f"experiments/{run.experiment_id}/spec.yaml",
-                ExperimentSpec.model_validate,
-            )
-            self.discover_plan_document(
-                snapshot,
-                f"experiments/{run.experiment_id}/variants/{run.variant_id}.spec.yaml",
-                VariantSpec.model_validate,
-            )
+        self.discover_plan_document(
+            snapshot,
+            f"experiments/{run.experiment_id}/spec.yaml",
+            ExperimentSpec.model_validate,
+        )
+        self.discover_plan_document(
+            snapshot,
+            f"experiments/{run.experiment_id}/variants/{run.variant_id}.spec.yaml",
+            VariantSpec.model_validate,
+        )
         for stage in run.stages:
             self.discover_snapshot_document(
                 snapshot,
@@ -383,18 +329,15 @@ class RunGraphReader:
 
     def discover_stage_reference(self, reference: StageResultRef) -> None:
         """Register the resolved stage document selected by a stage reference."""
-        if self.inventory is not None or isinstance(
-            reference.snapshot, LocalStageResultSnapshotRef
-        ):
-            self.discover_snapshot_document(
-                reference.snapshot,
-                reference.resolved_spec,
-                _RESULT_ADAPTER.validate_python,
-            )
+        self.discover_snapshot_document(
+            reference.snapshot,
+            reference.resolved_spec,
+            _RESULT_ADAPTER.validate_python,
+        )
 
     def discover_typed(self, value: Any) -> None:
         """Walk typed objects and register every referenced protocol document."""
-        if isinstance(value, ArtifactPointerRef) and self.inventory is not None:
+        if isinstance(value, ArtifactPointerRef):
             raw = self.fetcher(value)
             reference = ResolvedArtifactPointerRef(
                 stored_at=value, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
@@ -403,7 +346,7 @@ class RunGraphReader:
             return
         if isinstance(value, SnapshotFileRef) and self._reading:
             snapshot = self.snapshot_for(self._reading[-1])
-            reference = self.file_in_snapshot(snapshot, value)
+            reference = resolve_snapshot_file_ref(snapshot, value)
             if reference.stored_at in self.source_files:
                 self._record_file(reference.stored_at, value.bytes, value.sha256)
             return
@@ -476,7 +419,7 @@ def enroll_run(
         ),
         fetcher=fetcher,
     )
-    reader = RunGraphReader(root, fetcher=fetcher)
+    reader = RunGraphReader(fetcher=fetcher)
     ordered = reader.discover_inventory(
         PromotionInventory(roots=(reference,), required_files={})
     )
@@ -490,8 +433,6 @@ def enroll_run(
                     or reader.snapshot_for(location) != snapshot
                 ):
                     continue
-                if digest is None:
-                    digest = hashlib.sha256(fetcher(location)).hexdigest()
                 file = ResolvedGitFileRef(stored_at=location, sha256=digest, bytes=size)
                 files[location.path] = fetcher.path(file)
                 proof = store.registry.git_file_proof(location)
@@ -501,12 +442,8 @@ def enroll_run(
                     )
                 files[proof_member_path(file)] = canonical_json_bytes(proof)
             if files:
-                commit, _ = store._publish(files, path_custody="cache")
-                admitted.append(
-                    LocalStageResultSnapshotRef(
-                        workspace=root, store=store.store, commit=commit
-                    )
-                )
+                published, _ = store._publish(files, path_custody="cache")
+                admitted.append(published)
             continue
         members = fetcher.snapshot_files(snapshot)
         if isinstance(snapshot, LocalStageResultSnapshotRef):

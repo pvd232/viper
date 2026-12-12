@@ -28,7 +28,7 @@ from viper._cloud import (
 )
 from viper._source import RunFetcher
 from viper._storage_locks import PayloadLocks
-from viper._storage_registry import StorageRegistryError
+from viper._storage_registry import StorageRegistry, StorageRegistryError
 from viper.cloud import PublicationReceipt, PublicationTarget, ViperCloud
 from viper.evidence import VerificationError
 from viper.execution._offload_worker import drain_once
@@ -101,18 +101,15 @@ class MemoryCloud:
             raise VerificationError("cloud SHA-256 or size mismatch")
         return destination
 
-    def resolved_files(
+    def publish(
         self,
         destination: ViperCloudDestination,
         sources: Mapping[str, PublicationSource],
-    ) -> dict[str, ResolvedFileRef]:
-        """Return the exact references only when publication has completed."""
+    ) -> tuple[GcsStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
+        """Return the exact publication only when it has completed."""
         assert (destination.owner, destination.workspace) == ("owner", "models")
         assert set(sources) == set(self.files)
-        return {
-            member.path: resolve_snapshot_file_ref(self.snapshot, member)
-            for member in self.members
-        }
+        return self.snapshot, self.members
 
 
 def _copy(root: Path, files: dict[str, bytes]) -> tuple[SnapshotCopy, MemoryCloud]:
@@ -399,6 +396,23 @@ def test_unmatched_target_rejects_import_before_any_transfer(
     assert not LocalArtifactStore(tmp_path).registry.path.exists()
 
 
+def test_ordinary_read_refuses_unmatched_attached_identity(tmp_path: Path) -> None:
+    """Refuse default credentials on both ordinary store and fetcher paths."""
+    _, cloud = _copy(tmp_path, {"weights.pt": b"weights"})
+    wrong = PublicationTarget(
+        repository=GcsRepository(bucket="different-bucket"),
+        destination=ViperCloudDestination(owner="owner", workspace="models"),
+        google_project_id="project-one",
+        gcp_service_account="worker@example.iam.gserviceaccount.com",
+    )
+    store = LocalArtifactStore(tmp_path, targets=(wrong,))
+    with pytest.raises(StorageConfigurationError, match="no matching attached target"):
+        store._cloud(cloud.snapshot)
+    fetcher = RunFetcher(tmp_path, store, "")
+    with pytest.raises(ValueError, match="no matching attached target"):
+        fetcher._cloud_service(cloud.snapshot)
+
+
 def test_failed_remote_hash_check_does_not_register_a_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -427,6 +441,33 @@ def test_ordinary_cloud_read_records_only_its_verified_file(
     assert store.registry.backings(cloud.snapshot) == ()
     assert store.resolve(reference).read_bytes() == b"weights"
     assert cloud.downloads == 1
+
+
+def test_raw_publication_registers_canonical_inventory_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retain exact references and register the canonical local capture only once."""
+    original = StorageRegistry.register_snapshot
+    registered = []
+
+    def record(registry, sources):
+        """Observe every registration without altering durable custody."""
+        registered.append(sources.inventory)
+        return original(registry, sources)
+
+    monkeypatch.setattr(StorageRegistry, "register_snapshot", record)
+    references = publish_resolved_files(
+        tmp_path, LocalStorageDestination(), {"z": b"z", "a": b"a"}
+    )
+    assert len(registered) == 1
+    inventory = registered[0]
+    assert tuple(references) == ("a", "z")
+    assert tuple(references.values()) == tuple(
+        resolve_snapshot_file_ref(inventory.source, member)
+        for member in inventory.source_files
+    )
+    saved = LocalArtifactStore(tmp_path).registry.snapshot(inventory.source)
+    assert saved is not None and saved.inventory == inventory
 
 
 def test_only_raw_publications_get_standalone_retention_entries(tmp_path: Path) -> None:
@@ -458,17 +499,17 @@ def test_cloud_publication_outside_workflow_waits_for_completion(
     _, cloud = _copy(tmp_path, {"ready.json": b"ready"})
     entered = Event()
     release = Event()
-    complete = cloud.resolved_files
+    complete = cloud.publish
 
     def blocking(
         destination: ViperCloudDestination, sources: Mapping[str, PublicationSource]
-    ) -> dict[str, ResolvedFileRef]:
+    ) -> tuple[GcsStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
         """Keep publication pending until the test releases its completion."""
         entered.set()
         assert release.wait(5)
         return complete(destination, sources)
 
-    monkeypatch.setattr(cloud, "resolved_files", blocking)
+    monkeypatch.setattr(cloud, "publish", blocking)
     monkeypatch.setattr(
         "viper.storage.viper_cloud", lambda root: cast(ViperCloud, cloud)
     )
@@ -653,10 +694,9 @@ def test_native_reuse_preserves_original_path_and_existing_custody(
         _offload, "start_publication_worker", lambda *args, **kwargs: None
     )
     with workflow(tmp_path):
-        commit, members = store._publish(
+        source, members = store._publish(
             {"producer/weights.pt": original}, path_custody="output"
         )
-        source = LocalStageResultSnapshotRef(workspace=tmp_path, commit=commit)
 
         def forbidden(*args: object, **kwargs: object) -> bytes:
             """Reject the eager bytes conversion used by the legacy reuse branch."""

@@ -139,22 +139,31 @@ class PublicationJournal:
         sources: dict[str, PublicationSource],
         dependencies_sha256: SHA256,
     ) -> tuple[CloudStageResultSnapshotRef, tuple[SnapshotFileRef, ...]]:
-        """Upload files with saved progress and verify them before returning."""
+        """Fully recheck a copy, including original sources and remote bytes."""
+        copy = self.copy(source, source_files, sources, dependencies_sha256)
+        assert copy.published is not None
+        return copy.published, copy.expected.files
+
+    def copy(
+        self,
+        source: StageResultSnapshotRef | GitSource,
+        source_files: tuple[SnapshotFileRef, ...],
+        sources: dict[str, PublicationSource],
+        dependencies_sha256: SHA256,
+        *,
+        resume: bool = False,
+    ) -> SnapshotCopy:
+        """Publish once; native completed resumes recheck only destination metadata."""
         if self._lock is None:
             raise RunPromotionError("publication journal is not locked")
-        if not sources:
+        if not source_files:
             raise RunPromotionError("cloud revision requires at least one file")
-
         original_files = tuple(sorted(source_files, key=lambda file: file.path))
-        files = tuple(
-            source_file(self.cloud.root, name, data)
-            for name, data in sorted(sources.items())
-        )
         expected = RevisionManifest(
             owner=self.destination.owner,
             workspace=self.destination.workspace,
-            revision=manifest_revision(files),
-            files=files,
+            revision=manifest_revision(original_files),
+            files=original_files,
         )
         candidate = SnapshotCopy(
             source=source,
@@ -170,6 +179,7 @@ class PublicationJournal:
         published: CloudStageResultSnapshotRef | None = None
 
         if saved is not None:
+            validate_exact_snapshot_copy(saved)
             if (
                 saved.source != source
                 or saved.source_files != original_files
@@ -177,7 +187,22 @@ class PublicationJournal:
                 or saved.dependencies_sha256 != dependencies_sha256
             ):
                 raise RunPromotionError("publication journal differs")
+            if resume and saved.published is not None:
+                self.verify_destination(saved.published, expected)
+                return saved
 
+        if not sources:
+            raise RunPromotionError("cloud revision requires at least one file")
+        files = tuple(
+            source_file(self.cloud.root, name, data)
+            for name, data in sorted(sources.items())
+        )
+        if files != original_files:
+            raise RunPromotionError(
+                "cloud copy inventory differs from the original snapshot"
+            )
+
+        if saved is not None:
             published = saved.published
             if published is None:
                 if isinstance(self.cloud.provider, HuggingFaceProvider):
@@ -212,7 +237,7 @@ class PublicationJournal:
         self._verify(published, expected)
         self.progress.copies[key] = saved.model_copy(update={"published": published})
         self._save()
-        return published, files
+        return validate_exact_snapshot_copy(self.progress.copies[key])
 
     def verify_destination(
         self,
@@ -228,10 +253,7 @@ class PublicationJournal:
             or snapshot.revision != expected.revision
         ):
             raise RunPromotionError("destination snapshot differs")
-        if isinstance(self.cloud.provider, HuggingFaceProvider):
-            if self.cloud.provider.read_manifest(snapshot) != expected:
-                raise RunPromotionError("destination snapshot differs")
-        elif self.cloud.list_files(snapshot) != expected.files:
+        if not self.cloud.manifest_matches(snapshot, expected):
             raise RunPromotionError("destination snapshot differs")
 
     def _verify(
@@ -269,32 +291,10 @@ def publish_captured_snapshot(
 
     This call waits for upload and verification.
     """
-    if journal._lock is None:
-        raise RunPromotionError("publication journal is not locked")
-    key = document_digest(inventory.source)
-    dependencies = hashlib.sha256(b"[]").hexdigest()
-    saved = journal.progress.copies.get(key)
-
-    if saved is not None:
-        validate_exact_snapshot_copy(saved)
-        if (
-            saved.source != inventory.source
-            or saved.source_files != inventory.source_files
-            or saved.expected.owner != journal.destination.owner
-            or saved.expected.workspace != journal.destination.workspace
-            or saved.dependencies_sha256 != dependencies
-        ):
-            raise RunPromotionError(
-                "saved upload does not match the snapshot and destination"
-            )
-        if saved.published is not None:
-            journal.verify_destination(saved.published, saved.expected)
-            return saved
-
-    journal.publish(
+    return journal.copy(
         inventory.source,
         inventory.source_files,
         sources,
-        dependencies,
+        hashlib.sha256(b"[]").hexdigest(),
+        resume=True,
     )
-    return validate_exact_snapshot_copy(journal.progress.copies[key])

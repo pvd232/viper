@@ -221,7 +221,7 @@ class _CleanupCase:
         return bool(
             cleanup_operation(
                 self.root,
-                current.model_dump(mode="json"),
+                current,
                 self.copies if copies is None else copies,
             )
         )
@@ -564,7 +564,7 @@ def test_verified_cloud_read_offloads_with_portable_file_proof(
     assert receipt.copies == ()
     assert remote in receipt.file_copies
 
-    assert cleanup_operation(root, operation.model_dump(mode="json"), ())
+    assert cleanup_operation(root, operation, ())
     assert not path.exists()
     assert (len(provider.upload_calls), len(provider.fetch_to_path_calls)) == transfers
     if git_reference is not None:
@@ -664,7 +664,7 @@ def test_cleanup_removes_both_selected_hardlinks_after_ctime_changes(
     operation = Operation.model_validate(document)
     save_operation(case.operation_path, operation)
     assert case.path.stat().st_ino == case.cache_path.stat().st_ino
-    assert cleanup_operation(tmp_path, operation.model_dump(mode="json"), case.copies)
+    assert cleanup_operation(tmp_path, operation, case.copies)
     assert not case.path.exists()
     assert not case.cache_path.exists()
 

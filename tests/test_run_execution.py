@@ -2408,7 +2408,7 @@ def test_promotion_document_reader_uses_fetcher(
     error = OSError("source unavailable")
     read = Mock(side_effect=[b"status: succeeded\n", error])
     monkeypatch.setattr(fetcher, "read", read)
-    promoter = RunGraphReader(tmp_path, fetcher=fetcher, error_type=RunPromotionError)
+    promoter = RunGraphReader(fetcher=fetcher, error_type=RunPromotionError)
 
     assert promoter.read_document(reference) == b"status: succeeded\n"
     read.assert_called_once_with(reference)
@@ -2417,6 +2417,33 @@ def test_promotion_document_reader_uses_fetcher(
     ) as raised:
         promoter.read_document(reference)
     assert raised.value.__cause__ is error
+
+
+@pytest.mark.parametrize("missing", (False, True))
+def test_graph_companion_requires_membership_and_checked_bytes(
+    tmp_path: Path, missing: bool
+) -> None:
+    """Use the enumerated companion identity and reject missing or corrupted bytes."""
+    store = LocalArtifactStore(tmp_path)
+    snapshot = store.snapshot({"spec.yaml": b"original"})
+    with RunFetcher(tmp_path, store, REPOSITORY) as fetcher:
+        reader = RunGraphReader(fetcher=fetcher, error_type=RunPromotionError)
+        reader.discover_snapshot(snapshot)
+        if missing:
+            with pytest.raises(RunPromotionError, match="missing from snapshot"):
+                reader.discover_plan_document(
+                    snapshot, "absent.yaml", RunPlan.model_validate
+                )
+        else:
+            member = store.snapshot_files(snapshot)[0]
+            path = store.path(resolve_snapshot_file_ref(snapshot, member).stored_at)
+            path.write_bytes(b"CORRUPT!")
+            with pytest.raises(
+                RunPromotionError, match="source run graph is unavailable"
+            ):
+                reader.discover_plan_document(
+                    snapshot, member.path, RunPlan.model_validate
+                )
 
 
 @pytest.mark.parametrize("download_rooted", (False, True))
@@ -2660,6 +2687,30 @@ def test_cloud_promotion_stages_verified_neighboring_store(
     )
     assert staged_paths and all(not path.exists() for path in staged_paths)
     assert store.list_snapshot_files(snapshot) == ("artifacts/measurement.bin",)
+
+    def forbid_staging(*args, **kwargs):
+        """Completed native resume must not stage foreign source bytes."""
+        pytest.fail("completed copy staged its source again")
+
+    monkeypatch.setattr("viper.execution._promotion.os.link", forbid_staging)
+    monkeypatch.setattr("viper.execution._promotion.shutil.copyfile", forbid_staging)
+    downloads = len(provider.fetch_to_path_calls)
+    with PublicationJournal(
+        root / ".viper/promotion/progress.json", "a" * 64, cloud, destination
+    ) as journal:
+        resumed = _copy_snapshot(
+            journal,
+            LocalArtifactStore(root),
+            SnapshotInventory(source=snapshot, source_files=members),
+            {
+                member.path: store.path(
+                    resolve_snapshot_file_ref(snapshot, member).stored_at
+                )
+            },
+            verify_only=True,
+        )
+    assert resumed == copy
+    assert len(provider.fetch_to_path_calls) == downloads
 
 
 def test_download_source_failure_prevents_consumer_process_start(
@@ -3276,7 +3327,7 @@ def test_promotion_discovers_mixed_cloud_ancestors(
         return original(location)
 
     monkeypatch.setattr(case.cloud, "fetch", metadata_only)
-    promoter = RunGraphReader(tmp_path, fetcher=fetcher, error_type=RunPromotionError)
+    promoter = RunGraphReader(fetcher=fetcher, error_type=RunPromotionError)
     inventory = PromotionInventory(roots=(case.selected,), required_files={})
     order = promoter.discover_inventory(inventory)
     assert {snapshot.kind for snapshot in order} >= {"local", "gcs", "huggingface"}

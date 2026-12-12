@@ -523,10 +523,9 @@ def test_native_reuse_keeps_the_existing_original_without_another_payload(
     original.write_bytes(raw)
     publisher = LocalSnapshotPublisher(tmp_path)
     with workflow(tmp_path):
-        commit, members = publisher.store._publish(
+        source, members = publisher.store._publish(
             {"old/model.pt": original}, path_custody="output"
         )
-        source = LocalStageResultSnapshotRef(workspace=tmp_path, commit=commit)
         write = type(publisher.store._objects).write
 
         def store_metadata(cache, reference: ResolvedFileRef, content: bytes) -> None:

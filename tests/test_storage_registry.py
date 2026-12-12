@@ -341,6 +341,7 @@ def test_pending_publication_protects_shared_bytes_after_restart(
 
 def test_verified_backing_survives_source_removal_and_checks_proof(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Restore shared bytes from another snapshot while rejecting changed proof."""
     first = _inventory(tmp_path, {"first.pt": b"weights"})
@@ -365,9 +366,20 @@ def test_verified_backing_survives_source_removal_and_checks_proof(
         ),
     )
     proof = tmp_path / "proof.json"
-    proof.write_bytes(canonical_json_bytes(copy))
     registry = StorageRegistry(tmp_path)
+
+    def interrupted(*args: object, **kwargs: object) -> None:
+        """Fail after the exact proof is installed, before database indexing."""
+        raise OSError("simulated interruption")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registry, "register_snapshot", interrupted)
+        with pytest.raises(OSError, match="simulated interruption"):
+            registry.persist_backing(copy, "proof.json")
+    assert proof.read_bytes() == canonical_json_bytes(copy)
+    assert registry.backings(first.source) == ()
     registry.register_backing(copy, "proof.json")
+    registry.persist_backing(copy, "proof.json")
     registry.register_snapshot(SnapshotSources(inventory=second))
     reopened = StorageRegistry(tmp_path)
     assert reopened.backings(second.source) == ()

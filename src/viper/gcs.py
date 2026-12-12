@@ -755,22 +755,12 @@ class GcsProvider(ViperCloudProvider):
         """Restore one sealed GCS file and verify its exact byte identity."""
         if not isinstance(location, GcsFileRef):
             raise TypeError("GcsProvider requires a GcsFileRef")
-        return self._fetch(
-            owner=location.owner,
-            workspace=location.workspace,
-            revision=location.revision,
-            path=location.path,
+        owner, workspace, revision, path = (
+            location.owner,
+            location.workspace,
+            location.revision,
+            location.path,
         )
-
-    def _fetch(
-        self,
-        *,
-        owner: HumanId,
-        workspace: HumanId,
-        revision: SHA256,
-        path: RelPath,
-    ) -> bytes:
-        """Restore one sealed file and verify its exact byte identity."""
         files = {
             file.path: file
             for file in self._load_manifest(owner, workspace, revision).files
@@ -851,34 +841,20 @@ class GcsProvider(ViperCloudProvider):
             raise TypeError("GcsProvider requires a GcsFileRef")
         if identity.path != location.path:
             raise ViperCloudError("GCS materialization identity names another path")
-        return self._fetch_to_path(
-            owner=location.owner,
-            workspace=location.workspace,
-            revision=location.revision,
-            path=location.path,
-            expected=identity,
-            destination=destination,
+        owner, workspace, revision, path = (
+            location.owner,
+            location.workspace,
+            location.revision,
+            location.path,
         )
-
-    def _fetch_to_path(
-        self,
-        *,
-        owner: HumanId,
-        workspace: HumanId,
-        revision: SHA256,
-        path: RelPath,
-        expected: SnapshotFileRef,
-        destination: Path,
-    ) -> Path:
-        """Stream one sealed file to a new root-confined path and verify it."""
         files = {
             file.path: file
             for file in self._load_manifest(owner, workspace, revision).files
         }
-        identity = files.get(path)
-        if identity is None:
+        recorded = files.get(path)
+        if recorded is None:
             raise ViperCloudError("GCS sealed revision has no requested file")
-        if identity != expected:
+        if recorded != identity:
             raise ViperCloudError("GCS file differs from its resolved reference")
         target = destination if destination.is_absolute() else self.root / destination
         target = target.resolve()
@@ -1020,27 +996,24 @@ class GcsProvider(ViperCloudProvider):
                 progress=record_progress,
             )
 
-        try:
-            with destination.open("wb") as output:
-                output.truncate(size)
-            restore_workers = min(self.sliced_fetch_max_workers, len(ranges))
-            with ThreadPoolExecutor(max_workers=restore_workers) as executor:
-                futures: dict[Future[int], tuple[int, int]] = {
-                    executor.submit(fetch_range, start, stop): (start, stop)
-                    for start, stop in ranges
-                }
-                for future in as_completed(futures):
-                    start, stop = futures[future]
-                    try:
-                        written = future.result()
-                    except (GoogleAPIError, RequestException) as error:
-                        raise ViperCloudError(
-                            f"GCS sliced restore failed for bytes {start}-{stop - 1}"
-                        ) from error
-                    if written != stop - start:
-                        raise ViperCloudError("GCS restored file identity changed")
-        except ViperCloudError:
-            raise
+        with destination.open("wb") as output:
+            output.truncate(size)
+        restore_workers = min(self.sliced_fetch_max_workers, len(ranges))
+        with ThreadPoolExecutor(max_workers=restore_workers) as executor:
+            futures: dict[Future[int], tuple[int, int]] = {
+                executor.submit(fetch_range, start, stop): (start, stop)
+                for start, stop in ranges
+            }
+            for future in as_completed(futures):
+                start, stop = futures[future]
+                try:
+                    written = future.result()
+                except (GoogleAPIError, RequestException) as error:
+                    raise ViperCloudError(
+                        f"GCS sliced restore failed for bytes {start}-{stop - 1}"
+                    ) from error
+                if written != stop - start:
+                    raise ViperCloudError("GCS restored file identity changed")
 
     def _download_range_to_path(
         self,
@@ -1116,20 +1089,23 @@ class GcsProvider(ViperCloudProvider):
             stream=True,
             timeout=(self.operation_timeout, self.range_fetch_read_timeout),
         )
-        if response.status_code != 206:
-            raise ViperCloudError(
-                f"GCS sliced restore expected HTTP 206, got {response.status_code}"
-            )
-        downloaded = 0
-        with destination.open("r+b") as output:
-            output.seek(start)
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                if not chunk:
-                    continue
-                output.write(chunk)
-                chunk_bytes = len(chunk)
-                downloaded += chunk_bytes
-                progress(chunk_bytes)
+        try:
+            if response.status_code != 206:
+                raise ViperCloudError(
+                    f"GCS sliced restore expected HTTP 206, got {response.status_code}"
+                )
+            downloaded = 0
+            with destination.open("r+b") as output:
+                output.seek(start)
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if not chunk:
+                        continue
+                    output.write(chunk)
+                    chunk_bytes = len(chunk)
+                    downloaded += chunk_bytes
+                    progress(chunk_bytes)
+        finally:
+            response.close()
         self._emit_progress(
             "stream_fetch_range_done",
             key=key,
@@ -1144,46 +1120,21 @@ class GcsProvider(ViperCloudProvider):
         """List the exact files exposed by one GCS snapshot."""
         if not isinstance(snapshot, GcsStageResultSnapshotRef):
             raise TypeError("GcsProvider requires a GcsStageResultSnapshotRef")
-        return self._list_files(
-            owner=snapshot.owner,
-            workspace=snapshot.workspace,
-            revision=snapshot.revision,
-        )
-
-    def _list_files(
-        self,
-        *,
-        owner: HumanId,
-        workspace: HumanId,
-        revision: SHA256,
-    ) -> tuple[SnapshotFileRef, ...]:
-        """List the exact files exposed by one sealed revision."""
-        return self._load_manifest(owner, workspace, revision).files
+        return self._load_manifest(
+            snapshot.owner, snapshot.workspace, snapshot.revision
+        ).files
 
     def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> None:
         """Stream and hash one sealed GCS file without retaining a local copy."""
         if not isinstance(reference, GcsFileRef):
             raise TypeError("GcsProvider requires a GcsFileRef")
-        self._verify_file(
-            owner=reference.owner,
-            workspace=reference.workspace,
-            revision=reference.revision,
-            path=reference.path,
-            sha256=identity.sha256,
-            bytes=identity.bytes,
+        owner, workspace, revision, path = (
+            reference.owner,
+            reference.workspace,
+            reference.revision,
+            reference.path,
         )
-
-    def _verify_file(
-        self,
-        *,
-        owner: HumanId,
-        workspace: HumanId,
-        revision: SHA256,
-        path: RelPath,
-        sha256: SHA256,
-        bytes: int,
-    ) -> None:
-        """Stream and hash one sealed object without creating a local copy."""
+        sha256, bytes = identity.sha256, identity.bytes
         expected = SnapshotFileRef(path=path, sha256=sha256, bytes=bytes)
         if expected not in self._load_manifest(owner, workspace, revision).files:
             raise ViperCloudError("GCS file differs from its sealed manifest")

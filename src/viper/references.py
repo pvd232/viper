@@ -345,30 +345,29 @@ def storage_file(location: StorageModel, path: RelPath) -> StorageModel:
     return type(location).model_validate(values)
 
 
-def resolve_snapshot_file_ref(
-    snapshot: StageResultSnapshotRef | GitSource,
-    file: SnapshotFileRef,
-) -> ResolvedFileRef:
-    """Address one snapshot member without reading or republishing its bytes."""
+def snapshot_location(
+    snapshot: StageResultSnapshotRef | GitSource, path: RelPath
+) -> StorageModel:
+    """Construct the exact coordinate of a file in a snapshot."""
     stored_at: StorageModel
     if isinstance(snapshot, GitSource):
         stored_at = GitFileRef(
             repository=snapshot.repository,
             commit=snapshot.commit,
-            path=file.path,
+            path=path,
         )
     elif isinstance(snapshot, LocalStageResultSnapshotRef):
         stored_at = LocalFileRef(
             workspace=snapshot.workspace,
             store=snapshot.store,
             commit=snapshot.commit,
-            path=file.path,
+            path=path,
         )
     elif isinstance(snapshot, HuggingFaceStageResultSnapshotRef):
         stored_at = HuggingFaceFileRef(
             repository=snapshot.repository,
             commit=snapshot.commit,
-            path=file.path,
+            path=path,
             repo_type=snapshot.repo_type,
         )
     elif isinstance(snapshot, GcsStageResultSnapshotRef):
@@ -378,10 +377,18 @@ def resolve_snapshot_file_ref(
             owner=snapshot.owner,
             workspace=snapshot.workspace,
             revision=snapshot.revision,
-            path=file.path,
+            path=path,
         )
+    return stored_at
+
+
+def resolve_snapshot_file_ref(
+    snapshot: StageResultSnapshotRef | GitSource,
+    file: SnapshotFileRef,
+) -> ResolvedFileRef:
+    """Address one snapshot member without reading or republishing its bytes."""
     return ResolvedFileRef(
         sha256=file.sha256,
         bytes=file.bytes,
-        stored_at=stored_at,
+        stored_at=snapshot_location(snapshot, file.path),
     )

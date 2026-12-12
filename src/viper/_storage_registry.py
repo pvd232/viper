@@ -26,8 +26,8 @@ from ._git_proof import GitFileProof, verify_git_file_proof
 from ._schema import SHA256, ProtocolModel, RelPath
 from .artifacts import (
     ResolvedArtifact,
-    ResolvedSingleFileArtifact,
     StageArtifactRef,
+    artifact_members,
 )
 from .references import (
     FileIdentity,
@@ -340,12 +340,7 @@ class StorageRegistry:
         except (OSError, ValueError) as error:
             raise StorageRegistryError("local source is unavailable") from error
 
-        observation = (
-            status.st_dev,
-            status.st_ino,
-            status.st_mtime_ns,
-            status.st_ctime_ns,
-        )
+        observation = LocalSource.observation(status)
         if (
             not stat.S_ISREG(status.st_mode)
             or status.st_size != member.bytes
@@ -454,12 +449,7 @@ class StorageRegistry:
             member,
             LocalSource(
                 path=relative,
-                observed_stat=(
-                    status.st_dev,
-                    status.st_ino,
-                    status.st_mtime_ns,
-                    status.st_ctime_ns,
-                ),
+                observed_stat=LocalSource.observation(status),
                 custody=custody,
             ),
         )
@@ -485,11 +475,7 @@ class StorageRegistry:
         Every file must belong to the recorded snapshot. Registering it again
         preserves its retention preference.
         """
-        files = (
-            (artifact.file,)
-            if isinstance(artifact, ResolvedSingleFileArtifact)
-            else tuple(member.file for member in artifact.members)
-        )
+        files = tuple(artifact_members(artifact).values())
         if isinstance(selection, str) and tuple(file.path for file in files) != (
             selection,
         ):
@@ -633,7 +619,13 @@ class StorageRegistry:
             for row in rows
         )
 
-    def register_backing(self, copy: SnapshotCopy, proof_path: RelPath) -> None:
+    def persist_backing(self, copy: SnapshotCopy, proof_path: RelPath) -> None:
+        """Install an immutable verified proof before indexing its exact bytes."""
+        self.register_backing(copy, proof_path, create=True)
+
+    def register_backing(
+        self, copy: SnapshotCopy, proof_path: RelPath, *, create: bool = False
+    ) -> None:
         """Index an immutable proof of a verified, unchanged cloud copy.
 
         The publisher or verified receipt importer must establish cloud verification
@@ -643,6 +635,9 @@ class StorageRegistry:
         validate_snapshot_copy(copy)
         if copy.published is None:
             raise StorageRegistryError("cloud copy has not been verified")
+        if create:
+            path = resolve_path(self.repository_root, proof_path, operation="write")
+            write_synchronized(path, canonical_json_bytes(copy))
         path = resolve_path(self.repository_root, proof_path, operation="read")
         raw = path.read_bytes()
         if SnapshotCopy.model_validate(parse_yaml_bytes(raw)) != copy:

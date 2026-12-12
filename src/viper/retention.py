@@ -7,7 +7,6 @@ import os
 import sqlite3
 import stat
 from pathlib import Path
-from typing import Any
 
 from pydantic import Field, TypeAdapter
 
@@ -15,10 +14,11 @@ from ._cloud import (
     LocalSource,
     RevisionManifest,
     SnapshotCopy,
-    canonical_json_bytes,
     validate_snapshot_copy,
 )
 from ._offload import (
+    Location,
+    Operation,
     PublicationError,
     read_publication_receipt,
     start_publication_worker,
@@ -47,7 +47,7 @@ from .references import (
 )
 from .repository import PathError, resolve_path
 from .runs import RunAttempt, RunResult
-from .serialization import document_digest, parse_yaml_bytes, write_synchronized
+from .serialization import document_digest, parse_yaml_bytes
 from .storage import LocalArtifactStore, load_storage_settings
 from .workspace import RunWorkspaceLock, WorkspaceError
 
@@ -70,13 +70,6 @@ class RunFileEviction(ProtocolModel):
     )
 
 
-def _file_reference(value: dict[str, Any]) -> ResolvedFileRef:
-    """Read a file identity, accepting the kind field of a typed reference."""
-    return ResolvedFileRef.model_validate(
-        {key: item for key, item in value.items() if key != "kind"}
-    )
-
-
 def _snapshot(reference: ResolvedFileRef) -> StageResultSnapshotRef | GitSource:
     """Get the containing snapshot without the individual file path."""
     return TypeAdapter(StageResultSnapshotRef | GitSource).validate_python(
@@ -85,22 +78,23 @@ def _snapshot(reference: ResolvedFileRef) -> StageResultSnapshotRef | GitSource:
 
 
 def _completed(
-    root: Path, operation: dict[str, Any], copies: tuple[SnapshotCopy, ...]
+    root: Path, operation: Operation, copies: tuple[SnapshotCopy, ...]
 ) -> bool:
     """Require successful closure and reuse the shared final-receipt checks."""
-    if not all(
-        operation.get(name) is True
-        for name in ("closed", "science_succeeded", "publication_complete")
+    if not (
+        operation.closed
+        and operation.science_succeeded
+        and operation.publication_complete
     ):
         return False
-    if not operation["targets"]:
+    if not operation.targets:
         return True
-    if len(operation["final_receipts"]) != len(operation["targets"]):
+    if len(operation.final_receipts) != len(operation.targets):
         return False
     try:
         path = resolve_path(
             root,
-            f".viper/publications/{operation['operation_id']}/operation.json",
+            f".viper/publications/{operation.operation_id}/operation.json",
             operation="read",
         )
         receipt = read_publication_receipt(path)
@@ -109,12 +103,11 @@ def _completed(
     except PublicationError as error:
         raise RunFileEvictionError("final publication receipt is invalid") from error
     if any(
-        receipt.get(name) != operation[name]
+        getattr(receipt, name) != getattr(operation, name)
         for name in ("operation_id", "targets", "science_succeeded", "used")
     ):
         raise RunFileEvictionError("final receipt differs from the closed operation")
-    recorded = tuple(SnapshotCopy.model_validate(value) for value in receipt["copies"])
-    if sorted(document_digest(copy) for copy in recorded) != sorted(
+    if sorted(document_digest(copy) for copy in receipt.copies) != sorted(
         document_digest(copy) for copy in copies
     ):
         raise RunFileEvictionError(
@@ -172,11 +165,6 @@ def _permitted(
     ) and not storage.registry.source_is_pending(reference, cnx)
 
 
-def _observation(status: os.stat_result) -> tuple[int, int, int, int]:
-    """Read the file details used to reject changed or replaced copies."""
-    return status.st_dev, status.st_ino, status.st_mtime_ns, status.st_ctime_ns
-
-
 def _remove_copy(
     storage: LocalArtifactStore,
     locks: PayloadLocks,
@@ -195,7 +183,7 @@ def _remove_copy(
         path = resolve_path(storage.repository_root, expected.path, operation="read")
         with path.open("rb") as stream:
             status = os.fstat(stream.fileno())
-            observed = _observation(status)
+            observed = LocalSource.observation(status)
             if (
                 not stat.S_ISREG(status.st_mode)
                 or status.st_size != reference.bytes
@@ -203,7 +191,7 @@ def _remove_copy(
             ):
                 return False
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            if _observation(os.fstat(stream.fileno())) != observed:
+            if LocalSource.observation(os.fstat(stream.fileno())) != observed:
                 return None
         if digest != reference.sha256:
             raise RunFileEvictionError("selected local file differs from its reference")
@@ -236,7 +224,7 @@ def _remove_copy(
             if (
                 not stat.S_ISREG(status.st_mode)
                 or status.st_size != reference.bytes
-                or _observation(status) != observed
+                or LocalSource.observation(status) != observed
             ):
                 return None
             path.unlink()
@@ -257,20 +245,15 @@ def _remove_copy(
 
 def _cleanup(
     storage: LocalArtifactStore,
-    operation: dict[str, Any],
+    used: tuple[ResolvedFileRef, ...],
+    locations: tuple[Location, ...],
     copies: tuple[SnapshotCopy, ...],
     *,
+    operation: Operation | None = None,
     default_offload: bool | None = None,
 ) -> tuple[bool | None, tuple[tuple[SnapshotFileRef, LocalSource], ...]]:
     """Apply the same current deletion checks to every selected physical copy."""
-    used = tuple(_file_reference(value) for value in operation["used"])
-    selected = tuple(
-        (
-            _file_reference(value["reference"]),
-            LocalSource.model_validate(value["location"]),
-        )
-        for value in operation["locations"]
-    )
+    selected = tuple((item.reference, item.location) for item in locations)
     if selected:
         current_default = (
             load_storage_settings(storage.repository_root).offload
@@ -285,7 +268,9 @@ def _cleanup(
                 for reference, location in selected
             ):
                 return False, ()
-    if not _completed(storage.repository_root, operation, copies):
+    if operation is not None and not _completed(
+        storage.repository_root, operation, copies
+    ):
         return False, ()
     if any(reference not in used for reference, _ in selected):
         raise RunFileEvictionError("cleanup location belongs to an unused reference")
@@ -329,12 +314,16 @@ def _cleanup(
 
 def cleanup_operation(
     root: Path,
-    operation: dict[str, Any],
+    operation: Operation,
     receipt_copies: tuple[SnapshotCopy, ...],
 ) -> bool | None:
     """Remove eligible copies, returning None when a transient hold requires retry."""
     return _cleanup(
-        LocalArtifactStore(root, operation["store"]), operation, receipt_copies
+        LocalArtifactStore(root, operation.store),
+        operation.used,
+        operation.locations,
+        receipt_copies,
+        operation=operation,
     )[0]
 
 
@@ -377,8 +366,7 @@ def _ensure_backing(storage: LocalArtifactStore, reference: ResolvedFileRef) -> 
         / f"manual-{document_digest(source)}"
         / "proof.json"
     )
-    write_synchronized(proof, canonical_json_bytes(copy))
-    storage.registry.register_backing(
+    storage.registry.persist_backing(
         copy, proof.relative_to(storage.repository_root).as_posix()
     )
 
@@ -465,8 +453,7 @@ def evict_cloud_backed_run_files(
                 )
                 registered = storage.registry.snapshot(stage.snapshot)
                 assert registered is not None
-            value = file.model_dump(mode="json")
-            used.append(value)
+            used.append(file)
             for local in registered.locations.get(member.path, ()):
                 if (
                     local.custody == "cache"
@@ -478,24 +465,16 @@ def evict_cloud_backed_run_files(
                         )
                     )
                 ):
-                    locations.append(
-                        {"reference": value, "location": local.model_dump(mode="json")}
-                    )
-    operation = {
-        "closed": True,
-        "science_succeeded": True,
-        "publication_complete": True,
-        "targets": [],
-        "used": used,
-        "locations": locations,
-    }
+                    locations.append(Location(reference=file, location=local))
     lock = RunWorkspaceLock.for_run(root / ".viper/workspaces", run_id)
     try:
         lock.acquire()
     except WorkspaceError as error:
         raise RunFileEvictionError("run workspace still has an active owner") from error
     try:
-        _, removed = _cleanup(storage, operation, (), default_offload=True)
+        _, removed = _cleanup(
+            storage, tuple(used), tuple(locations), (), default_offload=True
+        )
     finally:
         lock.release()
     artifacts = {member.path: member for member, _ in removed}

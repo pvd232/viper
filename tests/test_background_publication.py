@@ -197,8 +197,8 @@ def test_snapshot_copies_complete_while_the_workflow_remains_open(
     assert drain_once(tmp_path) is None
     assert read_publication_status(session.operation_path)["status"] == "complete"
     receipt = read_publication_receipt(session.operation_path)
-    assert receipt["science_succeeded"] is True
-    assert len(receipt["copies"]) == 1
+    assert receipt.science_succeeded is True
+    assert len(receipt.copies) == 1
     assert len(load_operation(session.operation_path).final_receipts) == 1
     assert len(provider.upload_calls) == 2
     assert len(provider.fetch_to_path_calls) == 2
@@ -402,7 +402,7 @@ def test_detached_worker_finishes_after_the_producer_process_exits(
             pytest.fail((tmp_path / "child.log").read_text())
         time.sleep(0.1)
     assert read_publication_status(path)["status"] == "complete"
-    assert read_publication_receipt(path)["science_succeeded"] is False
+    assert read_publication_receipt(path).science_succeeded is False
     assert (tmp_path / "weights.bin").read_bytes() == b"durable checkpoint"
 
 
@@ -419,7 +419,7 @@ def test_local_only_work_does_not_start_an_upload_process(
         session.admit(record.inventory, locations=record.locations)
     assert not calls
     assert read_publication_status(session.operation_path)["status"] == "complete"
-    assert read_publication_receipt(session.operation_path)["targets"] == []
+    assert read_publication_receipt(session.operation_path).targets == ()
 
 
 def test_reused_shared_bytes_are_portable_without_reuploading_them(
@@ -445,8 +445,8 @@ def test_reused_shared_bytes_are_portable_without_reuploading_them(
         second.record_path(reference, tmp_path / "renamed.bin")
     drain_once(tmp_path)
     receipt = read_publication_receipt(second.operation_path)
-    assert receipt["copies"] == [previous[0].model_dump(mode="json")]
-    assert receipt["inventories"] == [alias.inventory.model_dump(mode="json")]
+    assert receipt.copies == (previous[0],)
+    assert receipt.inventories == (alias.inventory,)
     assert not load_operation(second.operation_path).jobs
     assert len(provider.upload_calls) == 3  # Data once, then two final receipts.
     assert sum(call[-1] == "original.bin" for call in provider.upload_calls) == 1
@@ -486,8 +486,8 @@ def test_reading_an_existing_cloud_file_carries_its_individual_backing(
     assert not StorageRegistry(tmp_path).backings(snapshot)
     drain_once(tmp_path)
     receipt = read_publication_receipt(session.operation_path)
-    assert receipt["copies"] == []
-    assert receipt["file_copies"] == [reference.model_dump(mode="json")]
+    assert receipt.copies == ()
+    assert receipt.file_copies == (reference,)
     assert len(provider.upload_calls) == 3  # Original bundle, then the final receipt.
     assert sum(call[-1] == "weights.bin" for call in provider.upload_calls) == 1
     assert len(provider.fetch_to_path_calls) == 2  # One read, one final proof.

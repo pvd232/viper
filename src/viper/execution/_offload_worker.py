@@ -23,6 +23,7 @@ from .._cloud import (
     manifest_revision,
 )
 from .._offload import (
+    Location,
     Operation,
     PublicationJob,
     build_receipt,
@@ -40,7 +41,6 @@ from ..cloud import PublicationReceipt, PublicationTarget, ViperCloud
 from ..huggingface import HuggingFaceProvider
 from ..references import (
     LocalStageResultSnapshotRef,
-    ResolvedFileRef,
     SnapshotFileRef,
     resolve_snapshot_file_ref,
 )
@@ -107,7 +107,7 @@ def _sources(
     if record is None or record.inventory != inventory:
         raise ValueError("queued snapshot inventory is unavailable")
     result: dict[str, Path] = {}
-    restored: list[dict[str, object]] = []
+    restored: list[Location] = []
     storage = LocalArtifactStore(
         operation.repository_root, operation.store, targets=operation.targets
     )
@@ -122,12 +122,7 @@ def _sources(
                 status = candidate.lstat()
             except (OSError, ValueError):
                 continue
-            observation = (
-                status.st_dev,
-                status.st_ino,
-                status.st_mtime_ns,
-                status.st_ctime_ns,
-            )
+            observation = LocalSource.observation(status)
             if (
                 stat.S_ISREG(status.st_mode)
                 and status.st_size == member.bytes
@@ -143,28 +138,24 @@ def _sources(
                 reference, resolved.relative_to(operation.repository_root).as_posix()
             )
             if location is not None:
-                restored.append(
-                    {
-                        "reference": reference.model_dump(mode="json"),
-                        "location": location.model_dump(mode="json"),
-                    }
-                )
+                restored.append(Location(reference=reference, location=location))
     if restored and document_digest(inventory.source) in operation.jobs:
         with operation_lock(path):
             current = load_operation(path)
-            selections = [*current.model_dump(mode="json")["locations"], *restored]
             references = {
                 document_digest(reference): reference for reference in current.used
             }
             for item in restored:
-                reference = ResolvedFileRef.model_validate(item["reference"])
-                references[document_digest(reference)] = reference
-            updated = {
-                **current.model_dump(),
-                "used": tuple(references[key] for key in sorted(references)),
-                "locations": selections,
-            }
-            save_operation(path, Operation.model_validate(updated))
+                references[document_digest(item.reference)] = item.reference
+            save_operation(
+                path,
+                current.model_copy(
+                    update={
+                        "used": tuple(references[key] for key in sorted(references)),
+                        "locations": (*current.locations, *restored),
+                    }
+                ),
+            )
     return result
 
 
@@ -195,8 +186,7 @@ def _publish_snapshot(
         if copy.source_files == inventory.source_files and copy_matches_target(
             copy, target
         ):
-            write_synchronized(proof_path, canonical_json_bytes(copy))
-            registry.register_backing(
+            registry.persist_backing(
                 copy, proof_path.relative_to(operation.repository_root).as_posix()
             )
             return copy
@@ -222,8 +212,7 @@ def _publish_snapshot(
             target.destination,
         ) as journal:
             copy = publish_captured_snapshot(journal, inventory, sources)
-    write_synchronized(proof_path, canonical_json_bytes(copy))
-    registry.register_backing(
+    registry.persist_backing(
         copy, proof_path.relative_to(operation.repository_root).as_posix()
     )
     return copy
@@ -321,12 +310,7 @@ def _receipt_inventory(
                 relative: (
                     LocalSource(
                         path=relative,
-                        observed_stat=(
-                            status.st_dev,
-                            status.st_ino,
-                            status.st_mtime_ns,
-                            status.st_ctime_ns,
-                        ),
+                        observed_stat=LocalSource.observation(status),
                         custody="external",
                     ),
                 )
@@ -390,9 +374,7 @@ def _cleanup_published(
     receipt = PublicationReceipt.model_validate_json(
         path.with_name("receipt.json").read_bytes()
     )
-    complete = cleanup_operation(
-        operation.repository_root, operation.model_dump(mode="json"), receipt.copies
-    )
+    complete = cleanup_operation(operation.repository_root, operation, receipt.copies)
     if complete is None:
         return time.time() + 1
     if not complete:
