@@ -34,6 +34,7 @@ from viper._verification.storage import (
     verify_resolved_file_bytes,
 )
 from viper.artifact_values import ResolvedBundleArtifact, ResolvedSingleFileArtifact
+from viper.artifacts import _observe_local_copy
 from viper.cloud import ViperCloud
 from viper.evidence import VerificationError
 from viper.execution._publication import persist_terminal_reference
@@ -1141,6 +1142,82 @@ def test_restore_streams_one_verified_read_into_an_independent_external_copy(
     assert binding in store.registry.locations(item.reference)
     with locks.exclusive(item.reference) as acquired:
         assert acquired
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_restore_rejects_destination_rewrite_before_registration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool
+) -> None:
+    """Retain verified evidence when equal-length bytes change before admission."""
+    store, planned = _restore_plan(tmp_path, {"artifacts/model.bin": b"model"})
+    item = planned[0]
+    previous = None
+    if existing:
+        item.destination.parent.mkdir()
+        item.destination.write_bytes(b"model")
+        previous = store.registry.record_materialization(
+            item.reference, item.destination, custody="output"
+        )
+    binding = store.registry.binding
+    changed = False
+
+    def rewrite_before_registration(identity, path):
+        """Change the verified destination at the native probe's admission boundary."""
+        nonlocal changed
+        if path == "restored/model.bin" and not changed:
+            before = item.destination.stat()
+            item.destination.write_bytes(b"other")
+            os.utime(
+                item.destination,
+                ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000),
+            )
+            changed = True
+        return binding(identity, path)
+
+    monkeypatch.setattr(store.registry, "binding", rewrite_before_registration)
+    with RunFetcher(tmp_path, store, "") as fetcher:
+        with pytest.raises(RestoreError, match="registration changed"):
+            _restore_files(fetcher, planned)
+    assert changed
+    assert item.destination.read_bytes() == b"other"
+    assert tuple(item.destination.parent.iterdir()) == (item.destination,)
+    saved = binding(item.reference, "restored/model.bin")
+    assert saved == previous
+    if saved is not None:
+        assert (
+            _observe_local_copy(tmp_path, saved, item.reference.bytes).state
+            == "changed"
+        )
+
+
+def test_restore_verifies_an_equal_competing_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Admit the verified winning inode when another writer publishes equal bytes."""
+    store, planned = _restore_plan(tmp_path, {"artifacts/model.bin": b"model"})
+    item = planned[0]
+    link = os.link
+    copied_inodes = []
+
+    def competing_install(source, destination):
+        """Publish an independent equal file before the temporary copy is linked."""
+        if destination == item.destination:
+            copied_inodes.append(source.stat().st_ino)
+            destination.write_bytes(b"model")
+        link(source, destination)
+
+    monkeypatch.setattr(os, "link", competing_install)
+    with RunFetcher(tmp_path, store, "") as fetcher:
+        result = _restore_files(fetcher, planned)
+    assert result[item.selector][0].status == "restored"
+    assert len(copied_inodes) == 1
+    assert item.destination.stat().st_ino != copied_inodes[0]
+    saved = store.registry.binding(item.reference, "restored/model.bin")
+    assert saved is not None and saved.custody == "external"
+    assert (
+        _observe_local_copy(tmp_path, saved, item.reference.bytes).state == "unchanged"
+    )
+    assert tuple(item.destination.parent.iterdir()) == (item.destination,)
 
 
 @pytest.mark.parametrize("missing", [False, True])

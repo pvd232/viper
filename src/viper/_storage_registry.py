@@ -25,6 +25,7 @@ from ._cloud import (
 from ._git_proof import GitFileProof, verify_git_file_proof
 from ._schema import SHA256, ProtocolModel, RelPath
 from .artifact_values import (
+    FileObservation,
     ResolvedArtifact,
     StageArtifactRef,
     artifact_members,
@@ -479,6 +480,7 @@ class StorageRegistry:
             raise StorageRegistryError("local source is unavailable") from error
 
         observation = LocalSource.observation(status)
+        # Publication links can change ctime while verified bytes stay unchanged.
         if (
             not stat.S_ISREG(status.st_mode)
             or status.st_size != member.bytes
@@ -576,17 +578,19 @@ class StorageRegistry:
         path: Path,
         *,
         custody: Literal["output", "cache", "external"] = "cache",
+        observation: FileObservation | None = None,
     ) -> LocalSource:
-        """Bind a verified payload independently of its snapshot inventories."""
+        """Bind verified bytes using their supplied observation when available."""
         candidate = path if path.is_absolute() else self.repository_root / path
         relative = candidate.relative_to(self.repository_root).as_posix()
         actual = resolve_path(self.repository_root, relative, operation="read")
-        status = actual.stat()
+        if observation is None:
+            observation = LocalSource.observation(actual.stat())
         location = self._prepare(
             member,
             LocalSource(
                 path=relative,
-                observed_stat=LocalSource.observation(status),
+                observed_stat=observation,
                 custody=custody,
             ),
         )

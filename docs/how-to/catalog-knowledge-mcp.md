@@ -122,7 +122,8 @@ The default table shows each run, retention policy, local coverage, and recorded
 cloud location. `PREFERENCE` is the saved setting; `POLICY` resolves `inherit`
 against the workspace default. `LOCAL` counts available members and adds `shared`
 when another artifact keeps any of those local files despite this artifact's
-offload policy. `--paths` switches to expanded locations with shared path aliases.
+offload policy. `--paths` switches to literal absolute local paths and full
+recorded remote addresses.
 Repeat filters to include several values, and use `--limit` and `--cursor` for paging.
 
 The same observation is available through the typed API:

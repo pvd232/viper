@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from .._cloud import LocalSource
 from .._schema import RelPath, repo_file_paths_overlap
 from .._source import RunFetcher
+from .._storage_registry import StorageRegistryError
 from .._terminal import (
     local_terminal_fetcher,
     read_local_run_terminal,
@@ -19,7 +20,7 @@ from .._terminal import (
     resolve_run_reference,
 )
 from .._verification.attempt import verify_stage_application
-from ..artifact_values import artifact_members
+from ..artifact_values import FileObservation, artifact_members
 from ..evidence import StorageFetcher, VerificationError
 from ..references import (
     ResolvedFileRef,
@@ -198,10 +199,10 @@ def _plan_files(
     return tuple(planned)
 
 
-def _check_destination(fetcher: RunFetcher, item: _PlannedFile) -> None:
+def _check_destination(fetcher: RunFetcher, item: _PlannedFile) -> FileObservation:
     """Check an existing destination using this request's verified observations."""
     try:
-        fetcher.observe_path(item.reference, item.destination)
+        return fetcher.observe_path(item.reference, item.destination)
     except (OSError, VerificationError) as error:
         raise RestoreError("restore destination contains different bytes") from error
 
@@ -229,14 +230,15 @@ def _restore_files(
         status: Literal["restored", "already_present"] = "already_present"
         created: tuple[int, int] | None = None
         if item.destination.exists():
-            _check_destination(fetcher, item)
+            observed = _check_destination(fetcher, item)
         else:
             try:
                 with synchronized_writer(item.destination) as destination:
                     with fetcher.open(item.reference) as source:
                         shutil.copyfileobj(source, destination, length=1024 * 1024)
-                    written = os.fstat(destination.fileno())
-                    created = (written.st_dev, written.st_ino)
+                    destination.flush()
+                    observed = LocalSource.observation(os.fstat(destination.fileno()))
+                    created = observed[:2]
             except FileExistsError as error:
                 raise RestoreError(
                     "restore destination contains different bytes"
@@ -245,19 +247,23 @@ def _restore_files(
                 raise RestoreError(
                     "restore source differs from its recorded identity"
                 ) from error
+            if LocalSource.observation(item.destination.stat())[:2] != created:
+                observed = _check_destination(fetcher, item)
             status = "restored"
         relative = item.destination.relative_to(fetcher.repository_root).as_posix()
         binding = registry.binding(item.reference, relative)
-        observed = LocalSource.observation(item.destination.stat())
         custody = "external"
         if binding is not None:
             if created != observed[:2] and binding.observed_stat[:2] == observed[:2]:
                 custody = binding.custody
             elif not registry.retire_materialization(binding):
                 raise RestoreError("restore destination registration changed")
-        registry.record_materialization(
-            item.reference, item.destination, custody=custody
-        )
+        try:
+            registry.record_materialization(
+                item.reference, item.destination, custody=custody, observation=observed
+            )
+        except StorageRegistryError as error:
+            raise RestoreError("restore destination registration changed") from error
         restored.setdefault(item.selector, []).append(
             RestoredFile(path=item.destination, status=status)
         )
