@@ -232,16 +232,20 @@ missing payload needs restoration. Exact-artifact preferences are `inherit`, `ke
 and `offload`; `inherit` follows the current global setting. Use
 `retention.retain(run_path, "keep", artifact="atlas")` for a saved run, or
 `retention.set_artifact_retention(snapshot, selection, preference)` for an exact
-snapshot. The CLI is:
+snapshot. The CLI uses the same run ID and artifact selector as inspection:
 
 ```bash
-viper retain RUN_PATH --artifact atlas --keep
-viper retain RUN_PATH --artifact download.atlas --offload
-viper retain RUN_PATH --artifact atlas --inherit
+viper retain --run RUN_ID --artifact atlas --keep
+viper retain --run RUN_ID --artifact download.atlas --offload
+viper retain --run RUN_ID --artifact atlas --inherit
+viper --json artifact-status --run RUN_ID --artifact atlas
 ```
 
-A bare output name must be unique across the run; a stage-qualified name selects
-one exact output. Omit the selector to use the run's estimator. These commands
+Use a full run ID from `viper search-artifacts`. A bare output name must be unique
+across the run; a stage-qualified name selects one exact output. With a run ID,
+omitting the artifact requires one indexed output. The existing
+`viper retain RUN_PATH --artifact atlas --keep` form also accepts saved run paths;
+omitting its artifact selects the run's estimator. These commands
 change only local retention policy. A bundle preference covers its complete membership. `keep` saves
 the preference before resolving every member and returns only after local availability.
 One keep subscriber preserves shared bytes. Reads add temporary reader holds.

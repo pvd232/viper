@@ -618,3 +618,21 @@ def test_completion_dates_follow_immutable_records_across_run_pages(
     }
     assert cursors == [None, "next"]
     assert warnings == ()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--keep"],
+        ["resolved.yaml", "--run", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "--keep"],
+        ["--run", "01ARZ3NDE", "--keep"],
+        ["resolved.yaml", "--keep", "--offload"],
+    ],
+)
+def test_retain_rejects_conflicting_or_incomplete_cli_selectors(
+    arguments, capsys
+) -> None:
+    """Reject invalid mutation selectors and preferences before execution."""
+    assert main(["--json", "retain", *arguments]) != 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["code"] == "invalid_request"

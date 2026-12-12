@@ -743,10 +743,18 @@ class RestoreSuccess(SuccessModel):
 class RetainRequest(APIModel):
     """Select an artifact and its desired local retention policy."""
 
-    path: Path
+    path: Path | None = None
+    run_id: RunId | None = None
     preference: RetentionPreference
     artifact: StageArtifactRef | ArtifactName | None = None
     root: Path | None = None
+
+    @model_validator(mode="after")
+    def validate_selection(self) -> Self:
+        """Require exactly one saved path or indexed run selector."""
+        if (self.path is None) == (self.run_id is None):
+            raise ValueError("select exactly one path or run_id")
+        return self
 
 
 class RetainSuccess(SuccessModel):
@@ -1761,23 +1769,15 @@ def restore_artifacts(request: RestoreRequest) -> RestoreSuccess:
     return RestoreSuccess(result=result)
 
 
-def retain(request: RetainRequest) -> RetainSuccess:
-    """Update one saved artifact's local retention preference."""
-    with _errors("retain", path=request.path):
-        selected = retain_saved_artifact(
-            request.path,
-            request.preference,
-            artifact=request.artifact,
-            root=request.root,
-        )
-    return RetainSuccess(artifact=selected, preference=request.preference)
-
-
-def artifact_status(request: ArtifactStatusRequest) -> ArtifactStatusSuccess:
-    """Observe one exact catalog selection without opening artifact payloads."""
-    root = _root(request.root, "artifact_status")
+def _indexed_artifact(
+    root: Path,
+    run_id: RunId,
+    selection: StageArtifactRef | ArtifactName | None,
+    operation: OperationName,
+) -> CatalogArtifact:
+    """Resolve one unambiguous immutable artifact across every catalog page."""
     index = catalog(root=root)
-    query = ArtifactQuery(run_ids=(request.run_id,), limit=500)
+    query = ArtifactQuery(run_ids=(run_id,), limit=500)
     artifacts: list[CatalogArtifact] = []
     while True:
         page = index.artifacts(query)
@@ -1787,43 +1787,70 @@ def artifact_status(request: ArtifactStatusRequest) -> ArtifactStatusSuccess:
         query = query.model_copy(update={"cursor": page.next_cursor})
     if not artifacts:
         raise _application_error(
-            "artifact_status",
+            operation,
             "not_found",
             "run has no indexed artifacts",
-            details={"run_id": str(request.run_id)},
+            details={"run_id": str(run_id)},
         )
     if len({document_digest(item.run) for item in artifacts}) != 1:
         raise _application_error(
-            "artifact_status",
+            operation,
             "invalid_request",
             "run ID matches multiple indexed run records",
-            details={"run_id": str(request.run_id)},
+            details={"run_id": str(run_id)},
         )
     candidates = [
         StageArtifactRef(stage_id=item.stage_id, artifact_name=item.artifact_name)
         for item in artifacts
     ]
     try:
-        selected = select_artifact(candidates, request.artifact)
+        selected = select_artifact(candidates, selection)
     except ValueError as error:
-        absent = request.artifact is not None and not any(
-            candidate == request.artifact or candidate.artifact_name == request.artifact
+        absent = selection is not None and not any(
+            candidate == selection or candidate.artifact_name == selection
             for candidate in candidates
         )
         raise _application_error(
-            "artifact_status",
+            operation,
             "not_found" if absent else "invalid_request",
             "artifact is absent from the indexed run"
             if absent
             else "artifact selection is ambiguous; supply --artifact STAGE.ARTIFACT",
             details={
-                "run_id": str(request.run_id),
+                "run_id": str(run_id),
                 "artifacts": [
                     f"{item.stage_id}.{item.artifact_name}" for item in candidates
                 ],
             },
         ) from error
-    artifact = artifacts[candidates.index(selected)]
+    return artifacts[candidates.index(selected)]
+
+
+def retain(request: RetainRequest) -> RetainSuccess:
+    """Update one saved artifact's local retention preference."""
+    if request.run_id is None:
+        assert request.path is not None
+        with _errors("retain", path=request.path):
+            selected = retain_saved_artifact(
+                request.path,
+                request.preference,
+                artifact=request.artifact,
+                root=request.root,
+            )
+    else:
+        root = _root(request.root, "retain")
+        artifact = _indexed_artifact(root, request.run_id, request.artifact, "retain")
+        with _errors("retain", run_id=str(request.run_id)):
+            selected = retain_saved_artifact(artifact, request.preference, root=root)
+    return RetainSuccess(artifact=selected, preference=request.preference)
+
+
+def artifact_status(request: ArtifactStatusRequest) -> ArtifactStatusSuccess:
+    """Observe one exact catalog selection without opening artifact payloads."""
+    root = _root(request.root, "artifact_status")
+    artifact = _indexed_artifact(
+        root, request.run_id, request.artifact, "artifact_status"
+    )
     with _errors("artifact_status", run_id=str(request.run_id)):
         result = artifact_storage(artifact, root=root)
     return ArtifactStatusSuccess(result=result)
@@ -2146,7 +2173,10 @@ def dispatch(
     except Exception as exc:
         code: ErrorCode = "internal_error"
         message = "unexpected application failure"
-        if operation.startswith("search_") or operation == "artifact_status":
+        if operation.startswith("search_") or operation in {
+            "artifact_status",
+            "retain",
+        }:
             if isinstance(exc, FileNotFoundError):
                 code, message = (
                     "not_found",

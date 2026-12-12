@@ -443,12 +443,18 @@ def build_parser() -> ArgumentParser:
     )
     restore.add_argument("--output", type=Path)
 
-    retain = rooted("retain", "set local artifact retention", "path", infer=True)
+    retain = rooted("retain", "set local artifact retention", infer=True)
+    selection = retain.add_mutually_exclusive_group(required=True)
+    selection.add_argument("path", nargs="?", type=Path)
+    selection.add_argument("--run", dest="run_id", metavar="RUN_ID")
     retain.add_argument(
         "--artifact",
         type=parse_retention_selector,
         metavar="STAGE.ARTIFACT|NAME",
-        help="artifact selector; defaults to the run estimator",
+        help=(
+            "artifact selector; path defaults to the run estimator; "
+            "--run requires a unique match"
+        ),
     )
     preferences = retain.add_mutually_exclusive_group(required=True)
     for preference in ("keep", "offload", "inherit"):

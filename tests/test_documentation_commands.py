@@ -198,6 +198,7 @@ def test_documented_run_commands_execute(
         "path/to/resolved.yaml": str(result.path),
         "path/to/spec.yaml": str(result.path.with_name("spec.yaml")),
         "RUN_PATH": str(result.path),
+        "RUN_ID": str(result.run_id),
         "https://github.com/example/my-workspace": REPOSITORY,
         "https://github.com/example/workspace": REPOSITORY,
     }
@@ -220,6 +221,10 @@ def test_documented_run_commands_execute(
                     "stage_id": "download",
                     "artifact_name": "atlas",
                 }
+            elif response["operation"] == "artifact_status":
+                assert response["result"]["preference"] == "inherit"
+                assert response["result"]["artifact"]["run_id"] == result.run_id
+                assert response["result"]["artifact"]["artifact_name"] == "atlas"
     atlas = artifact(result.reference, "download", "atlas", root=root)
     assert isinstance(atlas, FileObject)
     assert atlas.read_bytes() == b"atlas-payload\n"

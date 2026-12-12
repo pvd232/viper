@@ -128,6 +128,10 @@ status = artifact_status(
 print(status.result.preference)
 ```
 
+The corresponding write operation is `viper.api.retain()`. Its `RetainRequest`
+accepts the same `run_id` and `artifact`, plus a `preference` of `keep`, `offload`,
+or `inherit`. See [the matching CLI commands](cloud-storage.md#local-availability-and-retention).
+
 `viper.artifacts.artifact_storage()` accepts a `CatalogArtifact` directly and
 returns the same `ArtifactStorageStatus` value. Inspection reads the local
 catalog, storage registry, and recorded backing proofs, then observes filesystem

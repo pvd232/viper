@@ -82,8 +82,11 @@ Different filters intersect. `--query` accepts the existing JSON query fields;
 assign each field through either a flag or JSON to avoid conflicting definitions.
 Continue a paged search with its printed `--cursor` and the same filters.
 
-`artifact-status` selects a unique artifact in the run. Supply `STAGE.ARTIFACT`
-when several stages use the same output name. Its summary separates the saved
+`artifact-status` and `retain --run` share the same catalog lookup and artifact
+selection. Supply `STAGE.ARTIFACT` when several stages use the same output name.
+Use `retain` with `--keep`, `--offload`, or `--inherit` to change that selection's
+preference; see [the retention examples](../how-to/cloud-storage.md#local-availability-and-retention).
+The status summary separates the saved
 preference, workspace default, shared-file policy, local copies, and recorded
 verified backing. Missing registry evidence is reported as unknown. For the
 meaning of these observations, see [artifact storage inspection](../how-to/catalog-knowledge-mcp.md#inspect-artifact-storage).

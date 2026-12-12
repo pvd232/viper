@@ -48,8 +48,9 @@ from viper.api import (
     status,
     validate_stage,
 )
+from viper.artifact_values import StageArtifactRef
 from viper.artifacts import artifact_storage
-from viper.catalog import Catalog, CatalogRefreshResult, RunQuery
+from viper.catalog import Catalog, CatalogArtifact, CatalogRefreshResult, RunQuery
 from viper.cli import _compare_runs_summary, main
 from viper.evidence import VerificationError
 from viper.execution._stage import StageExecutionError
@@ -1422,23 +1423,33 @@ def test_artifact_status_matches_domain_cli_and_read_mcp(
         ("01ARZ3NDE", "atlas", "invalid_request"),
     ],
 )
+@pytest.mark.parametrize("operation", ["artifact_status", "retain"])
 def test_artifact_status_rejects_absent_ambiguous_and_partial_selection(
-    tmp_path, run_id, selection, code
+    tmp_path, run_id, selection, code, operation
 ) -> None:
     """Require an exact run identity and an unambiguous indexed artifact."""
     catalog_artifact(tmp_path)
     catalog_artifact(tmp_path, stage_id="second")
     result = dispatch(
-        "artifact_status", {"root": tmp_path, "run_id": run_id, "artifact": selection}
+        operation,
+        {
+            "root": tmp_path,
+            "run_id": run_id,
+            "artifact": selection,
+            **({"preference": "keep"} if operation == "retain" else {}),
+        },
     )
     assert isinstance(result, ViperFailure)
+    assert result.operation == operation
     assert result.code == code
     if code == "invalid_request" and len(run_id) == 26:
         assert result.details["artifacts"] == ["prepare.atlas", "second.atlas"]
 
 
+@pytest.mark.parametrize("operation", ["artifact_status", "retain"])
 def test_artifact_status_checks_selector_ambiguity_beyond_one_catalog_page(
     tmp_path,
+    operation,
 ) -> None:
     """A later matching stage prevents an arbitrary bare-name selection."""
     item = catalog_artifact(tmp_path)
@@ -1453,12 +1464,19 @@ def test_artifact_status_checks_selector_ambiguity_beyond_one_catalog_page(
             [(document_digest(row.run), row.model_dump_json()) for row in rows],
         )
     result = dispatch(
-        "artifact_status",
-        {"root": tmp_path, "run_id": item.run_id, "artifact": "atlas"},
+        operation,
+        {
+            "root": tmp_path,
+            "run_id": item.run_id,
+            "artifact": "atlas",
+            **({"preference": "keep"} if operation == "retain" else {}),
+        },
     )
     assert isinstance(result, ViperFailure)
     assert result.code == "invalid_request"
     assert "zz.atlas" in result.details["artifacts"]
+    if operation == "retain":
+        return
     exact = dispatch(
         "artifact_status",
         {
@@ -1471,7 +1489,10 @@ def test_artifact_status_checks_selector_ambiguity_beyond_one_catalog_page(
     assert exact.result.artifact == item
 
 
-def test_artifact_status_rejects_multiple_run_records_for_one_id(tmp_path) -> None:
+@pytest.mark.parametrize("operation", ["artifact_status", "retain"])
+def test_artifact_status_rejects_multiple_run_records_for_one_id(
+    tmp_path, operation
+) -> None:
     """Keep a repeated run ID from silently selecting one immutable revision."""
     item = catalog_artifact(tmp_path)
     run = Catalog(tmp_path).runs(RunQuery()).items[0]
@@ -1487,24 +1508,141 @@ def test_artifact_status_rejects_multiple_run_records_for_one_id(tmp_path) -> No
             (key, item.model_copy(update={"run": reference}).model_dump_json()),
         )
     result = dispatch(
-        "artifact_status",
-        {"root": tmp_path, "run_id": item.run_id, "artifact": "atlas"},
+        operation,
+        {
+            "root": tmp_path,
+            "run_id": item.run_id,
+            "artifact": "atlas",
+            **({"preference": "keep"} if operation == "retain" else {}),
+        },
     )
     assert isinstance(result, ViperFailure)
+    assert result.operation == operation
     assert result.code == "invalid_request"
     assert "multiple indexed run records" in result.message
 
 
 @pytest.mark.parametrize("invalid", [False, True])
-def test_artifact_status_catalog_failures_are_classified(tmp_path, invalid) -> None:
+@pytest.mark.parametrize("operation", ["artifact_status", "retain"])
+def test_artifact_status_catalog_failures_are_classified(
+    tmp_path, invalid, operation
+) -> None:
     """Keep an absent derived catalog distinct from a corrupt catalog."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     if invalid:
         (tmp_path / ".viper").mkdir()
         (tmp_path / ".viper/catalog.sqlite3").write_bytes(b"invalid catalog")
     result = dispatch(
-        "artifact_status", {"root": tmp_path, "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}
+        operation,
+        {
+            "root": tmp_path,
+            "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            **({"preference": "keep"} if operation == "retain" else {}),
+        },
     )
     assert isinstance(result, ViperFailure)
+    assert result.operation == operation
     assert result.code == ("invalid_document" if invalid else "not_found")
     assert result.origin == "application"
+
+
+@pytest.mark.parametrize(
+    "selection", [None, "atlas", {"stage_id": "prepare", "artifact_name": "atlas"}]
+)
+@pytest.mark.parametrize("inferred_root", [False, True])
+def test_retain_run_selection_matches_api_cli_and_execute_mcp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+    selection,
+    inferred_root: bool,
+) -> None:
+    """Pass the exact catalog selection to the verified mutation boundary."""
+    item = catalog_artifact(tmp_path)
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    monkeypatch.chdir(nested)
+    received = []
+
+    def apply_retention(
+        selected: CatalogArtifact, preference: str, *, root: Path
+    ) -> StageArtifactRef:
+        """Require the selected row without a second artifact selector."""
+        assert selected == item
+        assert preference == "keep"
+        assert root == tmp_path
+        received.append(selected)
+        return StageArtifactRef(
+            stage_id=selected.stage_id, artifact_name=selected.artifact_name
+        )
+
+    monkeypatch.setattr(api, "retain_saved_artifact", apply_retention)
+    payload = {"run_id": item.run_id, "artifact": selection, "preference": "keep"}
+    if not inferred_root:
+        payload["root"] = tmp_path
+    result = dispatch("retain", payload)
+    assert isinstance(result, api.RetainSuccess)
+    assert call_tool(
+        tmp_path, "execute", "retain", payload
+    ).structured_content == result.model_dump(mode="json")
+    with pytest.raises(ValueError, match="unavailable"):
+        call_tool(tmp_path, "read", "retain", payload)
+    arguments = ["--json", "retain", "--run", str(item.run_id), "--keep"]
+    if not inferred_root:
+        arguments += ["--root", str(tmp_path)]
+    if selection is not None:
+        arguments += [
+            "--artifact",
+            "atlas" if isinstance(selection, str) else "prepare.atlas",
+        ]
+    assert main(arguments) == 0
+    assert capsys.readouterr().out.encode() == result_json_bytes(result)
+    assert received == [item, item, item]
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        {},
+        {"path": "resolved.yaml", "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+        {"run_id": "01ARZ3NDE"},
+    ],
+)
+def test_retain_requires_exactly_one_complete_selector(selector) -> None:
+    """Reject missing, conflicting, and abbreviated selectors before mutation."""
+    result = dispatch("retain", {**selector, "preference": "keep"})
+    assert isinstance(result, ViperFailure)
+    assert result.code == "invalid_request"
+    assert result.operation == "retain"
+
+
+def test_retain_legacy_path_preserves_inference_and_selection(
+    monkeypatch, capsys
+) -> None:
+    """Keep path-based dispatch and its inferred workspace behavior unchanged."""
+    received = []
+    selected = StageArtifactRef(stage_id="prepare", artifact_name="atlas")
+
+    def apply_retention(path, preference, *, artifact, root):
+        """Capture the established path-based retention call."""
+        received.append((path, preference, artifact, root))
+        return selected
+
+    monkeypatch.setattr(api, "retain_saved_artifact", apply_retention)
+    result = dispatch("retain", {"path": "resolved.yaml", "preference": "keep"})
+    assert isinstance(result, api.RetainSuccess)
+    assert main(["--json", "retain", "resolved.yaml", "--keep"]) == 0
+    assert capsys.readouterr().out.encode() == result_json_bytes(result)
+    assert received == [(Path("resolved.yaml"), "keep", None, None)] * 2
+
+
+def test_retain_index_requires_verified_producer_before_policy_change(tmp_path) -> None:
+    """Reject an indexed row whose producer bytes fail existing verification."""
+    item = catalog_artifact(tmp_path)
+    result = dispatch(
+        "retain", {"root": tmp_path, "run_id": item.run_id, "preference": "keep"}
+    )
+    assert isinstance(result, ViperFailure)
+    assert result.operation == "retain"
+    assert result.code == "verification_failed"
+    assert artifact_storage(item, root=tmp_path).preference == "inherit"
