@@ -50,6 +50,8 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
+[0.7.2](releases/0.7.2.md) adds artifact retention, workspace inference, and read-only artifact loaders.
+
 [0.7.1](releases/0.7.1.md) fixes starter data selection, benchmark admission and checkpoint validation.
 
 [0.7.0](releases/0.7.0.md) consolidates acquisition identities, benchmark admission and output mappings.

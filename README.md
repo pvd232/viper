@@ -25,16 +25,16 @@ verified run evidence
 
 ## Install VIPER
 
-Install VIPER [0.7.2b3 developer preview](https://github.com/pvd232/viper/releases/tag/preview-0.7.2b3) in your project environment:
+Install VIPER [0.7.2](docs/releases/0.7.2.md) in your project environment:
 
 ```bash
-python -m pip install 'viper-provenance==0.7.2b3' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b3
+python -m pip install 'viper-provenance==0.7.2'
 ```
 
 With uv, add it to your project:
 
 ```bash
-uv add 'viper-provenance==0.7.2b3' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b3
+uv add 'viper-provenance==0.7.2'
 ```
 
 The base installation supports local artifact management, provenance inspection,
@@ -51,7 +51,7 @@ VIPER requires Python 3.11 or newer. Clone the repository, create an isolated
 environment, and run the CPU example:
 
 ```bash
-git clone --branch preview-0.7.2b3 https://github.com/pvd232/viper.git
+git clone --branch v0.7.2 https://github.com/pvd232/viper.git
 cd viper
 python -m venv .venv
 source .venv/bin/activate
@@ -293,12 +293,12 @@ for later access.
 ## Start your own workspace
 
 Create a dedicated environment outside VIPER's Git repository. Install
-[VIPER 0.7.2b3](https://github.com/pvd232/viper/releases/tag/preview-0.7.2b3), then generate a workspace:
+[VIPER 0.7.2](docs/releases/0.7.2.md), then generate a workspace:
 
 ```bash
 python -m venv viper-env
 source viper-env/bin/activate
-python -m pip install 'viper-provenance==0.7.2b3' --find-links https://github.com/pvd232/viper/releases/expanded_assets/preview-0.7.2b3
+python -m pip install 'viper-provenance==0.7.2'
 mkdir my-workspace
 cd my-workspace
 viper init

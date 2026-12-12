@@ -1,6 +1,6 @@
 # Unreleased
 
-The current release target is [0.5.0](0.5.0.md).
+The current release target is [0.7.2](0.7.2.md).
 ## Shared implementation owners
 
 This maintenance pass removes 1,016 net production Python lines, reducing
