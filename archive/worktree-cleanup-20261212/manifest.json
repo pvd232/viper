@@ -1,0 +1,534 @@
+{
+  "baseline_main": "4cb293607cd4cfd23996ef15d10dffec2f1895a4",
+  "recovery_branch": "archive/worktree-cleanup-20261212",
+  "worktrees": [
+    {
+      "worktree": "viper-deps-cloud-d847218",
+      "original_branch": "refs/heads/refactor/deps-cloud-d847218",
+      "original_head": "96a5b1ddd05707712ff99f72056deeeb4dd01f8d",
+      "retained_commit": "96a5b1ddd05707712ff99f72056deeeb4dd01f8d",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-deps-integrated-d847218",
+      "original_branch": "refs/heads/refactor/deps-integrated-d847218",
+      "original_head": "d25fa27a568eba49ffa34f346c47210af90fdfb5",
+      "retained_commit": "215925b5dde7b6161a48ffa75cafcd18e16df509",
+      "paths": [
+        "pyproject.toml",
+        "tools/smoke_minimal_install.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-deps-journal-d847218",
+      "original_branch": "refs/heads/refactor/deps-journal-d847218",
+      "original_head": "d8472185f3ab8face4ede283b1acc1489ee350c3",
+      "retained_commit": "fcd42e885c5a18c891227c895fd1c10e398f3440",
+      "paths": [
+        "src/viper/_journal_encoder.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-deps-modular-d847218",
+      "original_branch": "refs/heads/feat/jax-runtime",
+      "original_head": "647f9d7a24daa843eb1eb896ed87b4bb083d45d1",
+      "retained_commit": "647f9d7a24daa843eb1eb896ed87b4bb083d45d1",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-deps-runtime-d847218",
+      "original_branch": "refs/heads/refactor/deps-runtime-d847218",
+      "original_head": "00e4cbee4b6938c92de05b298f9dfab4a7d2bbb1",
+      "retained_commit": "00e4cbee4b6938c92de05b298f9dfab4a7d2bbb1",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-discovery-repair-qZusjF",
+      "original_branch": "refs/heads/refactor/stage-execution-consolidation",
+      "original_head": "1ccd76bc68bf616d5dfb020a5dc0eb6059294fa3",
+      "retained_commit": "1ccd76bc68bf616d5dfb020a5dc0eb6059294fa3",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-early-source-closure",
+      "original_branch": "refs/heads/fix/early-source-closure",
+      "original_head": "1dd2d2c5394e5a5c07c7f1c6d071f062970812f4",
+      "retained_commit": "2c1947ec72397b3841f3007cc1c772388455c379",
+      "paths": [
+        "src/viper/_verification/plan.py",
+        "src/viper/preflight.py",
+        "tests/test_run_execution.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-final-scope-2b2b520",
+      "original_branch": "refs/heads/feat/final-scope-2b2b520",
+      "original_head": "4ae5a67525a59476129c4f66453490d1d3031879",
+      "retained_commit": "4ae5a67525a59476129c4f66453490d1d3031879",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-immutable-input-access",
+      "original_branch": "refs/heads/refactor/immutable-input-access",
+      "original_head": "c46c9fbf0dd34084d91e3f3f61ca6a9b591dec87",
+      "retained_commit": "c46c9fbf0dd34084d91e3f3f61ca6a9b591dec87",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-jax-runtime-boundary",
+      "original_branch": "refs/heads/release/0.6.1",
+      "original_head": "2b2b520ccb8ab45f362ad3be859f79e83ad83aec",
+      "retained_commit": "2b2b520ccb8ab45f362ad3be859f79e83ad83aec",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-pb10-consensus-admission-e6bcf1a",
+      "original_branch": "refs/heads/refactor/consensus-admission-e6bcf1a",
+      "original_head": "e6bcf1a07ac88add50656088ac7611c1483c4e7a",
+      "retained_commit": "2baff85e15283e53153fd94ed979e375973d5253",
+      "paths": [
+        "src/viper/_graph.py",
+        "src/viper/_workers/stages.py",
+        "src/viper/execution/_attempt.py",
+        "src/viper/execution/_batch.py",
+        "src/viper/execution/_recovery.py",
+        "src/viper/execution/_run.py",
+        "src/viper/execution/_stage.py",
+        "src/viper/execution/errors.py",
+        "src/viper/preflight.py",
+        "src/viper/workspace.py",
+        "tests/test_managed_file_access.py",
+        "tests/test_offload_workflow.py",
+        "tests/test_run_execution.py",
+        "tests/test_worker.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-consensus-api-mcp-e6bcf1a",
+      "original_branch": "refs/heads/refactor/consensus-api-mcp-e6bcf1a",
+      "original_head": "e6bcf1a07ac88add50656088ac7611c1483c4e7a",
+      "retained_commit": "dc4f27caf049fdf983f0704a01b834f9b373c291",
+      "paths": [
+        "src/viper/api.py",
+        "src/viper/cli.py",
+        "src/viper/mcp.py",
+        "tests/test_api.py",
+        "tests/test_cli.py",
+        "tests/test_mcp_transport.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-consensus-authoring-e6bcf1a",
+      "original_branch": "refs/heads/refactor/consensus-authoring-e6bcf1a",
+      "original_head": "e6bcf1a07ac88add50656088ac7611c1483c4e7a",
+      "retained_commit": "f5233de3fa2b4d101c5abd6d1bc9958a1a4ec97e",
+      "paths": [
+        "docs/how-to/metrics-and-benchmarks.md",
+        "docs/how-to/retry-restore-compare.md",
+        "docs/how-to/stages.md",
+        "docs/reference/versioning.md",
+        "docs/releases/0.4.0.md",
+        "examples/recovery.py",
+        "src/viper/_workers/objects.py",
+        "src/viper/artifacts.py",
+        "src/viper/authoring.py",
+        "src/viper/evidence.py",
+        "src/viper/resume.py",
+        "src/viper/reuse.py",
+        "src/viper/stages.py",
+        "tests/test_authoring.py",
+        "tests/test_protocol.py",
+        "tests/test_readme_workflow.py",
+        "tests/test_resume.py",
+        "tests/test_run_execution.py",
+        "tests/test_worker.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-consensus-catalog-e6bcf1a",
+      "original_branch": "refs/heads/refactor/consensus-catalog-e6bcf1a",
+      "original_head": "e6bcf1a07ac88add50656088ac7611c1483c4e7a",
+      "retained_commit": "b40027e727a84b04d15b320887664662bd328c8f",
+      "paths": [
+        "docs/reference/agents.md",
+        "src/viper/_storage_registry.py",
+        "src/viper/api.py",
+        "src/viper/catalog.py",
+        "src/viper/execution/_attempt.py",
+        "src/viper/execution/_benchmark.py",
+        "src/viper/execution/_restore.py",
+        "src/viper/mcp.py",
+        "tests/test_api.py",
+        "tests/test_benchmark_execution.py",
+        "tests/test_inspection.py",
+        "tests/test_mcp_transport.py",
+        "tests/test_storage.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-consensus-scientific-proof-e6bcf1a",
+      "original_branch": "refs/heads/refactor/consensus-scientific-proof-e6bcf1a",
+      "original_head": "e6bcf1a07ac88add50656088ac7611c1483c4e7a",
+      "retained_commit": "bf6f52e28e4d3b51aa494223a8e7010b3ff2ee9a",
+      "paths": [
+        "src/viper/_verification/attempt.py",
+        "src/viper/_verification/metrics.py",
+        "src/viper/_verification/plan.py",
+        "src/viper/execution/_benchmark.py",
+        "src/viper/verification.py",
+        "tests/test_benchmark_execution.py",
+        "tests/test_metric_provenance.py",
+        "tests/test_run_execution.py",
+        "tests/test_verification_acceptance.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-consensus-storage-e6bcf1a",
+      "original_branch": "refs/heads/refactor/consensus-storage-e6bcf1a",
+      "original_head": "e6bcf1a07ac88add50656088ac7611c1483c4e7a",
+      "retained_commit": "214297a953f91638a3cf859b60ee213a2f9ec02d",
+      "paths": [
+        "src/viper/_offload.py",
+        "src/viper/_source.py",
+        "src/viper/execution/_offload_worker.py",
+        "src/viper/execution/_publication.py",
+        "src/viper/execution/_restore.py",
+        "src/viper/storage.py",
+        "tests/test_background_publication.py",
+        "tests/test_shared_storage.py",
+        "tests/test_storage.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-lean-api-aed086c",
+      "original_branch": "refs/heads/refactor/pb10-lean-api-aed086c",
+      "original_head": "aed086c13e16382585d8cbd668abeec4e6626c4a",
+      "retained_commit": "e13b4dee6bd1108694f783b42a6bb94c49128c23",
+      "paths": [
+        "src/viper/api.py",
+        "src/viper/catalog.py",
+        "src/viper/execution/_stage.py",
+        "src/viper/inspection.py",
+        "src/viper/knowledge.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-lean-catalog-aed086c",
+      "original_branch": "refs/heads/refactor/pb10-lean-catalog-aed086c",
+      "original_head": "aed086c13e16382585d8cbd668abeec4e6626c4a",
+      "retained_commit": "f639df2cd9f011e206515a4dbc110c2b5b38b54e",
+      "paths": [
+        "src/viper/_graph.py",
+        "src/viper/_offload.py",
+        "src/viper/_source.py",
+        "src/viper/_storage_registry.py",
+        "src/viper/api.py",
+        "src/viper/execution/_attempt.py",
+        "src/viper/execution/_materialization.py",
+        "src/viper/execution/_promotion.py",
+        "src/viper/execution/_restore.py",
+        "src/viper/knowledge.py",
+        "src/viper/references.py",
+        "src/viper/retention.py",
+        "src/viper/storage.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-lean-history-aed086c",
+      "original_branch": "refs/heads/refactor/pb10-lean-history-aed086c",
+      "original_head": "aed086c13e16382585d8cbd668abeec4e6626c4a",
+      "retained_commit": "ffcc96c0273401482a2c5abfd789318d582b2c83",
+      "paths": [
+        "src/viper/_config/validation.py",
+        "src/viper/_workers/stages.py",
+        "src/viper/execution/_attempt.py",
+        "src/viper/execution/_recovery.py",
+        "src/viper/execution/_stage.py",
+        "src/viper/stages.py",
+        "src/viper/workspace.py",
+        "tests/declaration_observers.toml",
+        "tests/test_config_validation.py",
+        "tests/test_managed_file_access.py",
+        "tests/test_output_paths.py",
+        "tests/test_worker.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-lean-integrated-aed086c",
+      "original_branch": "refs/heads/refactor/pb10-lean-integrated-aed086c",
+      "original_head": "aed086c13e16382585d8cbd668abeec4e6626c4a",
+      "retained_commit": "34a9edd6672f3f69a232ed409b6bc08f9ce3fe91",
+      "paths": [
+        "src/viper/_config/validation.py",
+        "src/viper/_graph.py",
+        "src/viper/_offload.py",
+        "src/viper/_source.py",
+        "src/viper/_storage_registry.py",
+        "src/viper/_verification/attempt.py",
+        "src/viper/_verification/paths.py",
+        "src/viper/_verification/storage.py",
+        "src/viper/_workers/stages.py",
+        "src/viper/api.py",
+        "src/viper/catalog.py",
+        "src/viper/cloud.py",
+        "src/viper/execution/_attempt.py",
+        "src/viper/execution/_benchmark.py",
+        "src/viper/execution/_materialization.py",
+        "src/viper/execution/_offload_worker.py",
+        "src/viper/execution/_promotion.py",
+        "src/viper/execution/_recovery.py",
+        "src/viper/execution/_restore.py",
+        "src/viper/execution/_stage.py",
+        "src/viper/inspection.py",
+        "src/viper/knowledge.py",
+        "src/viper/references.py",
+        "src/viper/retention.py",
+        "src/viper/stages.py",
+        "src/viper/storage.py",
+        "src/viper/verification.py",
+        "src/viper/workspace.py",
+        "tests/declaration_observers.toml",
+        "tests/test_benchmark_execution.py",
+        "tests/test_config_validation.py",
+        "tests/test_managed_file_access.py",
+        "tests/test_output_paths.py",
+        "tests/test_run_execution.py",
+        "tests/test_worker.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-lean-storage-aed086c",
+      "original_branch": "refs/heads/refactor/pb10-lean-storage-aed086c",
+      "original_head": "aed086c13e16382585d8cbd668abeec4e6626c4a",
+      "retained_commit": "e791f9e2c3b880d1d85de770c42552811dd9a274",
+      "paths": [
+        "src/viper/_graph.py",
+        "src/viper/_offload.py",
+        "src/viper/_source.py",
+        "src/viper/_verification/attempt.py",
+        "src/viper/_verification/paths.py",
+        "src/viper/_verification/storage.py",
+        "src/viper/cloud.py",
+        "src/viper/execution/_benchmark.py",
+        "src/viper/execution/_materialization.py",
+        "src/viper/execution/_offload_worker.py",
+        "src/viper/execution/_promotion.py",
+        "src/viper/execution/_restore.py",
+        "src/viper/references.py",
+        "src/viper/retention.py",
+        "src/viper/storage.py",
+        "src/viper/verification.py",
+        "tests/test_benchmark_execution.py",
+        "tests/test_run_execution.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-retire-inert-freeze-1737e83",
+      "original_branch": "refs/heads/refactor/pb10-retire-inert-freeze-1737e83",
+      "original_head": "aed086c13e16382585d8cbd668abeec4e6626c4a",
+      "retained_commit": "aed086c13e16382585d8cbd668abeec4e6626c4a",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-pb10-wave2-1",
+      "original_branch": "refs/heads/refactor/pb10-wave2-1-96d9697",
+      "original_head": "96d969736758e2cce700aafc37723f693e1a0e96",
+      "retained_commit": "084aa4406b99db190317b8c7886bb9781c5c6b0c",
+      "paths": [
+        "src/viper/_config/validation.py",
+        "src/viper/artifact_loaders.py",
+        "src/viper/authoring.py",
+        "src/viper/execution/_stage.py",
+        "src/viper/metrics.py",
+        "src/viper/outputs.py",
+        "src/viper/preflight.py",
+        "src/viper/runs.py",
+        "src/viper/serialization.py",
+        "src/viper/stages.py",
+        "tests/test_authoring.py",
+        "tests/test_config_validation.py",
+        "tests/test_metric_interface.py",
+        "tests/test_output_contract.py",
+        "tests/test_protocol.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-wave2-2",
+      "original_branch": "refs/heads/refactor/pb10-wave2-2-96d9697",
+      "original_head": "96d969736758e2cce700aafc37723f693e1a0e96",
+      "retained_commit": "0631ec4d310d371f430626a52d486745f202e0e8",
+      "paths": [
+        "src/viper/_config/validation.py",
+        "src/viper/_verification/attempt.py",
+        "src/viper/_verification/metrics.py",
+        "src/viper/_verification/runtime.py",
+        "src/viper/_workers/stages.py",
+        "src/viper/artifact_loaders.py",
+        "src/viper/execution/_attempt.py",
+        "src/viper/execution/_metric.py",
+        "src/viper/execution/_publication.py",
+        "src/viper/execution/_resolution.py",
+        "src/viper/execution/_stage.py",
+        "src/viper/execution/results.py",
+        "src/viper/runtime.py",
+        "src/viper/worker.py",
+        "src/viper/workspace.py",
+        "tests/conftest.py",
+        "tests/test_offload_workflow.py",
+        "tests/test_output_paths.py",
+        "tests/test_process_startup.py",
+        "tests/test_run_execution.py",
+        "tests/test_pb10_runtime_regressions.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-wave2-3",
+      "original_branch": "refs/heads/refactor/pb10-wave2-3-96d9697",
+      "original_head": "96d969736758e2cce700aafc37723f693e1a0e96",
+      "retained_commit": "af8d73e347aa29ed326e4fbde3b85126d030df41",
+      "paths": [
+        "src/viper/_cloud.py",
+        "src/viper/_graph.py",
+        "src/viper/_offload.py",
+        "src/viper/_source.py",
+        "src/viper/_storage_registry.py",
+        "src/viper/cloud.py",
+        "src/viper/execution/_export.py",
+        "src/viper/execution/_offload_worker.py",
+        "src/viper/execution/_promotion.py",
+        "src/viper/execution/_promotion_journal.py",
+        "src/viper/execution/_restore.py",
+        "src/viper/gcs.py",
+        "src/viper/references.py",
+        "src/viper/retention.py",
+        "src/viper/storage.py",
+        "tests/test_background_publication.py",
+        "tests/test_gcs_storage.py",
+        "tests/test_offload_cleanup.py",
+        "tests/test_offload_recovery.py",
+        "tests/test_offload_workflow.py",
+        "tests/test_run_execution.py",
+        "tests/test_storage_registry.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-wave2-4",
+      "original_branch": "refs/heads/refactor/pb10-wave2-4-96d9697",
+      "original_head": "96d969736758e2cce700aafc37723f693e1a0e96",
+      "retained_commit": "6fb6bebd6b7e5a085e57b55b444a1cfb9ab605c7",
+      "paths": [
+        "src/viper/_graph.py",
+        "src/viper/_verification/attempt.py",
+        "src/viper/_verification/metrics.py",
+        "src/viper/_verification/plan.py",
+        "src/viper/_verification/storage.py",
+        "src/viper/api.py",
+        "src/viper/catalog.py",
+        "src/viper/execution/_benchmark.py",
+        "src/viper/execution/_metric.py",
+        "src/viper/execution/_reuse.py",
+        "src/viper/inspection.py",
+        "src/viper/preflight.py",
+        "src/viper/serialization.py",
+        "src/viper/verification.py",
+        "tests/test_inspection.py",
+        "tests/test_metric_provenance.py",
+        "tests/test_run_execution.py",
+        "tests/test_verification_acceptance.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-pb10-wave2-5",
+      "original_branch": "refs/heads/refactor/pb10-wave2-5-96d9697",
+      "original_head": "96d969736758e2cce700aafc37723f693e1a0e96",
+      "retained_commit": "f8a8831ed64d072bf1e8c1db3e0c2e17fad0d31c",
+      "paths": [
+        "src/viper/api.py",
+        "src/viper/cli.py",
+        "src/viper/mcp.py",
+        "tests/test_api.py",
+        "tests/test_documentation.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-preview-0.6.0b2",
+      "original_branch": "refs/heads/preview/0.6.0b2",
+      "original_head": "f02f148e630add24fdcca1d6db89d3481b960bbd",
+      "retained_commit": "f02f148e630add24fdcca1d6db89d3481b960bbd",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-preview-0.6.0b3",
+      "original_branch": "refs/heads/preview/0.6.0b3",
+      "original_head": "3a8cc9ef8f56dd27ac068aba71bc0bb549062744",
+      "retained_commit": "3a8cc9ef8f56dd27ac068aba71bc0bb549062744",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-preview-0.7.2b1",
+      "original_branch": "refs/heads/preview/0.7.2b1",
+      "original_head": "3e3d115de632b7756972450811acae2838da1190",
+      "retained_commit": "3e3d115de632b7756972450811acae2838da1190",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-run-stage-consolidation",
+      "original_branch": "refs/heads/refactor/run-stage-consolidation",
+      "original_head": "9413f316a6883e6c2b41c4e2947289567d38714a",
+      "retained_commit": "9413f316a6883e6c2b41c4e2947289567d38714a",
+      "paths": [],
+      "disposition": "published or superseded historical checkout"
+    },
+    {
+      "worktree": "viper-source-baseline",
+      "original_branch": null,
+      "original_head": "1dd2d2c5394e5a5c07c7f1c6d071f062970812f4",
+      "retained_commit": "9c0e4a26075a3f6069a7e8b5f6edee31347d9262",
+      "paths": [
+        "tests/test_run_execution.py"
+      ],
+      "disposition": "historical draft superseded by integrated implementation"
+    },
+    {
+      "worktree": "viper-test-shards",
+      "original_branch": "refs/heads/refactor/resource-aware-test-shards",
+      "original_head": "caffba332f5a7da083ce2ec98b51dc514512ab57",
+      "retained_commit": "caffba332f5a7da083ce2ec98b51dc514512ab57",
+      "paths": [],
+      "disposition": "alternative launcher archived; existing sharding protocol retained"
+    }
+  ],
+  "source_files_preserved": 241,
+  "snapshot_commits": 20,
+  "ignored_evidence": "Retained separately in the local cleanup archive; cache installations remain disposable."
+}
