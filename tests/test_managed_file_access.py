@@ -32,8 +32,7 @@ from viper.metrics import MetricDependency, MetricSpec, ResolvedMetricDependency
 from viper.outputs import OutputSpec
 from viper.references import FileIdentity, LocalFileRef, ResolvedFileRef
 from viper.reuse import ReuseFileIdentity, ReuseInputIdentity
-from viper.runs import RunPlan
-from viper.stages import ComputationApplication, StageApplication, StageContextBinding
+from viper.stages import StageApplication, StageContextBinding
 
 _RUN = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
 
@@ -155,6 +154,9 @@ def test_stage_child_holds_inputs_before_validation_and_releases_on_failure(
         run_spec_path=tmp_path / "run.yaml",
         stage_spec_path=tmp_path / "stage.yaml",
         binding=binding,
+        implementation=stage_implementation_ref("build.py"),
+        plan_identity=_identity(b"{}"),
+        experiment_identity=_identity(b"{}"),
         result_path=tmp_path / "result.json",
         input_identities=(
             ReuseInputIdentity(
@@ -170,16 +172,7 @@ def test_stage_child_holds_inputs_before_validation_and_releases_on_failure(
     context_path = tmp_path / "context.json"
     context_path.write_text(context.model_dump_json())
     context.run_spec_path.write_bytes(b"{}")
-    stage = ComputationApplication.model_construct(
-        implementation=stage_implementation_ref("build.py")
-    )
     monkeypatch.setenv("VIPER_CONTEXT_PATH", str(context_path))
-    monkeypatch.setattr(
-        RunPlan,
-        "model_validate",
-        classmethod(lambda cls, value: RunPlan.model_construct()),
-    )
-    monkeypatch.setattr(stage_worker, "load_stage_spec", lambda path: stage)
 
     def validation_boundary(*args: object) -> None:
         """Require real reader protection before the child validates data."""
@@ -187,7 +180,7 @@ def test_stage_child_holds_inputs_before_validation_and_releases_on_failure(
             assert not acquired
         raise ValueError("test validation stop")
 
-    monkeypatch.setattr(stage_worker, "_planned_stage_context", validation_boundary)
+    monkeypatch.setattr(stage_worker, "byte_identity_mismatch", validation_boundary)
     assert stage_worker.main([]) == 1
     result = StageWorkerResult.model_validate_json(context.result_path.read_bytes())
     assert result.error is not None and "test validation stop" in result.error

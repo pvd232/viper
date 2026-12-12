@@ -95,7 +95,7 @@ from viper.evidence import (
 from viper.execution import _attempt, _batch
 from viper.execution import retry as execute_retry
 from viper.execution import run as execute_run
-from viper.execution._attempt import _verification_policy, execute_attempt
+from viper.execution._attempt import execute_attempt
 from viper.execution._materialization import (
     capture_external_input,
     resolve_inputs,
@@ -120,7 +120,7 @@ from viper.execution._stage import (
     _resolve_artifact,
     execute_stage_process,
 )
-from viper.execution.errors import RunError, RunPromotionError
+from viper.execution.errors import RunAdmissionError, RunError, RunPromotionError
 from viper.execution.results import RunExecutionResult
 from viper.experiments import (
     ExperimentSpec,
@@ -216,6 +216,7 @@ from viper.workspace import (
     AttemptWorkspace,
     captured_input_path,
     captured_input_snapshot_path,
+    workspace_policy,
 )
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -330,7 +331,9 @@ def test_trusted_source_repositories_extend_only_the_current_source() -> None:
     """Trust the run source and caller-approved prior-run source only."""
     current = "https://example.com/current.git"
     approved = "https://example.com/approved.git"
-    policy = _verification_policy(current, frozenset({approved}))
+    policy = workspace_policy(
+        GitSource(repository=current, commit="a" * 40), frozenset({approved})
+    )
 
     assert policy.permits_source(current)
     assert policy.permits_source(approved)
@@ -856,10 +859,20 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     )
     orphan_journal = DurableJournal(orphan.control / "journal.jsonl")
     orphan_started = datetime.now(UTC)
+    orphan_plan = RunPlanRef(
+        sha256=frozen.reference.sha256,
+        bytes=frozen.reference.bytes,
+        stored_at=GitFileRef(
+            repository=REPOSITORY,
+            commit=run_git(root, "rev-parse", "HEAD"),
+            path=frozen.reference.stored_at.path,
+        ),
+    )
     orphan_journal.append(
         "allocated",
         "attempt allocated",
         recorded_at=orphan_started,
+        details={"purpose": "run", "plan": orphan_plan.model_dump(mode="json")},
     )
     orphan_journal.append(
         "preflighting",
@@ -887,8 +900,11 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
         fail_first_train,
     )
 
-    with pytest.raises(RunError, match="attempt 2 failed"):
+    with pytest.raises(RunAdmissionError) as admission:
         execute_run(frozen.files[-1], repository_root=root)
+    assert admission.value.reason == "history_exists"
+    with pytest.raises(RunError, match="attempt 2 failed"):
+        execute_retry(root, frozen.files[-1])
 
     failed_run = RunResult.model_validate(
         parse_yaml_bytes((root / RUN_ROOT / "resolved.yaml").read_bytes())
@@ -1803,7 +1819,15 @@ def test_run_many_retains_one_result_per_plan(
 ) -> None:
     """Bound active runs and preserve success, failure, and skip positions."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
-    monkeypatch.setattr(_batch, "enroll_plan_inputs", lambda *args: None)
+    trusted = frozenset({"https://example.com/approved"})
+
+    def admit(root, spec, *, stages, trusted_source_repositories):
+        assert trusted_source_repositories == trusted
+        assert stages == {}
+
+    monkeypatch.setattr(_batch, "enroll_plan_inputs", admit)
+    plan = RunPlanRef.model_construct()
+    monkeypatch.setattr(_batch, "_check_batch_plan", lambda *args: (plan, {}))
     paths = tuple(tmp_path / f"{name}.yaml" for name in ("first", "second", "third"))
     run_ids = (
         "01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -1829,6 +1853,8 @@ def test_run_many_retains_one_result_per_plan(
 
     def execute(root: Path, path: Path, **kwargs) -> RunExecutionResult:
         nonlocal active, maximum
+        assert kwargs["plan"] is plan
+        assert kwargs["trusted_source_repositories"] == trusted
         with lock:
             active += 1
             maximum = max(maximum, active)
@@ -1844,7 +1870,9 @@ def test_run_many_retains_one_result_per_plan(
 
     monkeypatch.setattr(_batch, "execute_run", execute)
 
-    continued = _batch.run_many(tmp_path, paths, max_concurrency=2)
+    continued = _batch.run_many(
+        tmp_path, paths, max_concurrency=2, trusted_source_repositories=trusted
+    )
     assert maximum == 2
     assert tuple(item.status for item in continued.runs) == (
         "succeeded",
@@ -1858,6 +1886,7 @@ def test_run_many_retains_one_result_per_plan(
         paths,
         max_concurrency=1,
         stop_on_failure=True,
+        trusted_source_repositories=trusted,
     )
     assert tuple(item.status for item in stopped.runs) == (
         "succeeded",
@@ -1898,7 +1927,11 @@ def test_run_many_retains_one_result_per_plan(
     monkeypatch.setattr(_batch, "wait", wait_with_release)
     monkeypatch.setattr(_batch, "execute_run", execute_with_pending_run)
     concurrent_stop = _batch.run_many(
-        tmp_path, paths, max_concurrency=2, stop_on_failure=True
+        tmp_path,
+        paths,
+        max_concurrency=2,
+        stop_on_failure=True,
+        trusted_source_repositories=trusted,
     )
     assert tuple(item.status for item in concurrent_stop.runs) == (
         "succeeded",
@@ -2781,6 +2814,11 @@ def test_post_stage_metric_failure_preserves_successful_process_logs(
     assert result.completed_stage_ids == ("prepare",)
     assert result.failed_stage_id == "prepare"
     assert result._run_id is None
+    journal = DurableJournal(result.journal_path).read()
+    assert journal[0].details["plan"] == frozen.reference.model_dump(mode="json")
+    assert journal[0].details["purpose"] == "run"
+    assert journal[-1].details["phase"] == "post_stage_metrics"
+    assert journal[-1].details["stage_id"] == "prepare"
     store = LocalArtifactStore(root)
     stdout = next(
         item
@@ -2833,6 +2871,7 @@ def test_attempt_preflight_reuses_execution_fetcher(
 
     def record_preflight(*args: object, **kwargs: object) -> object:
         captured["fetcher"] = kwargs["fetcher"]
+        captured["plan"] = kwargs["plan"]
         captured["trusted"] = kwargs["trusted_source_repositories"]
         return report
 
@@ -2847,7 +2886,54 @@ def test_attempt_preflight_reuses_execution_fetcher(
         )
 
     assert type(captured["fetcher"]) is RunFetcher
+    assert captured["plan"] == frozen.reference
     assert captured["trusted"] == frozenset({"https://example.com/trusted"})
+
+
+@pytest.mark.parametrize("alteration", ("hash", "count", "stage", "origin"))
+def test_invalid_frozen_admission_never_enrolls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alteration: str
+) -> None:
+    """Reject altered exact identities and foreign origin before enrollment."""
+    root = tmp_path / "project"
+    frozen = _freeze_retry_plan(root)
+    reference = frozen.reference
+    if alteration == "hash":
+        reference = reference.model_copy(update={"sha256": "0" * 64})
+    elif alteration == "count":
+        reference = reference.model_copy(update={"bytes": reference.bytes + 1})
+    elif alteration == "stage":
+        stage_path = root / frozen.run.stages[0].spec
+        stage_path.write_bytes(stage_path.read_bytes() + b"\n")
+    else:
+        run_git(root, "remote", "set-url", "origin", "https://example.com/foreign.git")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid admission reached enrollment or execution")
+
+    monkeypatch.setattr("viper.execution._attempt.enroll_plan_inputs", forbidden)
+    monkeypatch.setattr("viper.execution._attempt.execute_stage_process", forbidden)
+    with pytest.raises(RunAdmissionError) as rejected:
+        execute_attempt(root, frozen.files[-1], plan=reference)
+    assert rejected.value.reason == "invalid_plan"
+    assert not tuple((root / ".viper/workspaces" / frozen.run.run_id).glob("attempt-*"))
+
+
+def test_batch_pins_committed_plan_before_head_changes(tmp_path: Path) -> None:
+    """Pin a Git plan at selection and refuse its replacement after a new commit."""
+    root = tmp_path / "project"
+    frozen = _freeze_retry_plan(root)
+    path = frozen.files[-1]
+    pinned, stages = _batch._check_batch_plan(root, path, frozen.run, None)
+    assert isinstance(pinned.stored_at, GitFileRef)
+    assert pinned.stored_at.commit == run_git(root, "rev-parse", "HEAD")
+    assert set(stages) == {stage.stage_id for stage in frozen.run.stages}
+    path.write_bytes(path.read_bytes() + b"\n")
+    run_git(root, "add", str(path.relative_to(root)))
+    run_git(root, "commit", "-m", "replacement plan bytes")
+    with pytest.raises(RunAdmissionError) as rejected:
+        execute_attempt(root, path, plan=pinned)
+    assert rejected.value.reason == "invalid_plan"
 
 
 def test_retry_unstarted_plan_preserves_attempt_history(tmp_path: Path) -> None:
@@ -2891,6 +2977,7 @@ def test_retry_reuses_completed_stage_from_failed_attempt(tmp_path: Path) -> Non
 
     assert isinstance(completion, ReusedStageCompletion)
     assert verified.reuse["prepare"].source_attempt == failed.record.attempts[-1]
+    assert result.record.attempts[:-1] == failed.record.attempts
     candidates = catalog_reuse_candidates(result.reference, verified)
     recovered_candidate = next(
         item for item in candidates if item.key.stage_id == "prepare"
@@ -2919,18 +3006,17 @@ def test_retry_rejects_tampered_prior_attempt_evidence(tmp_path: Path) -> None:
     artifact = store.resolve(resolve_snapshot_file_ref(snapshot, member))
     artifact.write_bytes(b"tampered")
 
-    with pytest.raises(RunError) as retried:
+    head = failed.path.read_bytes()
+    with pytest.raises(RunAdmissionError) as retried:
         execute_retry(root, frozen.files[-1])
 
-    result = retried.value.result
-    assert result is not None
-    assert result.status == "failed"
-    assert result.latest_attempt.failure is not None
-    assert result.latest_attempt.failure.code == "verification_failed"
-    assert (root / "build_calls.txt").read_text(encoding="utf-8") == "1\n1\n"
+    assert retried.value.reason == "corrupt_history"
+    assert retried.value.result is None
+    assert failed.path.read_bytes() == head
+    assert (root / "build_calls.txt").read_text(encoding="utf-8") == "1\n"
     with pytest.raises(VerificationError, match="SHA-256 mismatch"):
         verify_run_result(
-            result.record,
+            failed.record,
             policy=VerificationPolicy(
                 trusted_source_repositories=frozenset({REPOSITORY})
             ),
@@ -2952,13 +3038,14 @@ def test_retry_setup_failure_releases_run_lock(tmp_path: Path) -> None:
     stored_attempt.write_bytes(stored_attempt.read_bytes() + b"\n")
 
     for _ in range(2):
-        with pytest.raises(VerificationError, match="attempt.identity"):
+        with pytest.raises(RunAdmissionError, match="attempt.identity") as rejected:
             execute_attempt(
                 root,
                 frozen.files[-1],
                 plan=frozen.reference,
                 retry=True,
             )
+        assert rejected.value.reason == "corrupt_history"
 
 
 def test_retry_reuses_completed_stage_across_repeated_failures(tmp_path: Path) -> None:

@@ -3,21 +3,26 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import TracebackType
 from typing import cast
 
 from ._schema import RelPath
+from .evidence import StorageFetcher, VerificationPolicy
 from .ids import InputName, RunId, StageId
 from .inputs import ExternalInputRef, FutureInputRef
-from .runs import RunPlan
-from .serialization import document_digest
+from .references import GitFileRef, GitSource, RunPlanRef, byte_identity_mismatch
+from .runs import RunPlan, RunStageRef
+from .serialization import document_digest, load_stage_document, parse_yaml_bytes
 from .stages import (
     ComputationApplication,
     ComputationApplicationUnion,
     StageApplication,
+    StageApplicationUnion,
     StageContextBinding,
 )
 
@@ -45,7 +50,9 @@ class RunWorkspaceLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         descriptor: int | None = None
         try:
-            descriptor = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+            descriptor = os.open(
+                self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+            )
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except (BlockingIOError, OSError) as exc:
             if descriptor is not None:
@@ -59,6 +66,25 @@ class RunWorkspaceLock:
             os.close(descriptor)
             raise
         object.__setattr__(self, "_descriptor", descriptor)
+
+    @property
+    def held(self) -> bool:
+        """Return whether this lock instance holds its descriptor."""
+        return self._descriptor is not None
+
+    def __enter__(self) -> RunWorkspaceLock:
+        """Acquire ownership for the caller's complete operation."""
+        self.acquire()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Release ownership after the caller's complete operation."""
+        self.release()
 
     def release(self) -> None:
         """Release this coordinator's run lock."""
@@ -96,7 +122,7 @@ class AttemptWorkspace:
         if attempt_id < 1:
             raise WorkspaceError("attempt_id must be positive")
         root = workspace_root.resolve() / str(run_id) / f"attempt-{attempt_id}"
-        root.mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, exist_ok=False)
         workspace = cls(
             root=root,
             control=root / "control",
@@ -141,18 +167,117 @@ class AttemptWorkspace:
         object.__setattr__(self, "_lock_descriptor", lock._descriptor)
 
 
+def attempt_directories(root: Path, *, prefix: str = "attempt-") -> dict[int, Path]:
+    """Enumerate canonical positive attempt directories without following symlinks."""
+    attempts: dict[int, Path] = {}
+    if root.is_symlink():
+        raise WorkspaceError("attempt inventory root is a symlink")
+    if root.is_dir():
+        for path in root.iterdir():
+            suffix = path.name.removeprefix(prefix)
+            if (
+                path.name.startswith(prefix)
+                and suffix.isascii()
+                and suffix.isdecimal()
+                and int(suffix) > 0
+                and str(int(suffix)) == suffix
+            ):
+                if path.is_symlink():
+                    raise WorkspaceError(f"attempt directory is a symlink: {path}")
+                if path.is_dir():
+                    attempts[int(suffix)] = path
+    return attempts
+
+
 def next_attempt_id(workspace_root: Path, run_id: RunId) -> int:
     """Return one greater than every durable local attempt directory."""
-    run_root = workspace_root.resolve() / str(run_id)
-    attempt_ids: list[int] = []
-    if run_root.is_dir():
-        for path in run_root.iterdir():
-            if not path.is_dir() or not path.name.startswith("attempt-"):
-                continue
-            suffix = path.name.removeprefix("attempt-")
-            if suffix.isdecimal() and int(suffix) >= 1:
-                attempt_ids.append(int(suffix))
-    return max(attempt_ids, default=0) + 1
+    return max(attempt_directories(workspace_root / run_id), default=0) + 1
+
+
+def workspace_policy(
+    source: GitSource, trusted_source_repositories: frozenset[str]
+) -> VerificationPolicy:
+    """Authorize the actual workspace origin and explicitly approved dependencies."""
+    return VerificationPolicy(
+        trusted_source_repositories=frozenset({str(source.repository)})
+        | trusted_source_repositories
+    )
+
+
+def checked_plan_reference(
+    root: Path,
+    path: Path,
+    run: RunPlan,
+    raw: bytes,
+    source: GitSource,
+    *,
+    plan: RunPlanRef | None,
+    fetcher: StorageFetcher,
+) -> RunPlanRef:
+    """Pin the canonical workspace plan and check its exact immutable bytes."""
+    if source.repository != run.source.repository:
+        raise WorkspaceError("Git origin differs from RunPlan.source.repository")
+    expected = (
+        f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}/spec.yaml"
+    )
+    if path.resolve() != root / expected:
+        raise WorkspaceError("run path differs from the canonical plan path")
+    if plan is None:
+        plan = RunPlanRef(
+            sha256=hashlib.sha256(raw).hexdigest(),
+            bytes=len(raw),
+            stored_at=GitFileRef(
+                repository=source.repository, commit=source.commit, path=expected
+            ),
+        )
+    if plan.stored_at.path != expected or (
+        isinstance(plan.stored_at, GitFileRef)
+        and plan.stored_at.repository != source.repository
+    ):
+        raise WorkspaceError("immutable plan reference differs from workspace identity")
+    if byte_identity_mismatch(raw, plan.bytes, plan.sha256) is not None:
+        raise WorkspaceError("RunPlan bytes differ from the immutable plan reference")
+    if fetcher(plan.stored_at) != raw:
+        raise WorkspaceError("RunPlan bytes differ from the immutable plan")
+    return plan
+
+
+def checked_stage_document(reference: RunStageRef, raw: bytes) -> StageApplicationUnion:
+    """Decode a stage only after its byte identity matches its frozen reference."""
+    if mismatch := byte_identity_mismatch(raw, reference.bytes, reference.sha256):
+        raise WorkspaceError(f"stage spec {mismatch[0]} differs from RunStageRef")
+    return load_stage_document(parse_yaml_bytes(raw))
+
+
+def checked_plan_stages(
+    root: Path, run: RunPlan, plan: RunPlanRef, *, fetcher: StorageFetcher
+) -> dict[StageId, StageApplicationUnion]:
+    """Check each local stage against the selected immutable plan snapshot."""
+    stages: dict[StageId, StageApplicationUnion] = {}
+    for reference in run.stages:
+        raw = (root / reference.spec).read_bytes()
+        stage = checked_stage_document(reference, raw)
+        if fetcher(reference.resolve(plan.stored_at).stored_at) != raw:
+            raise WorkspaceError(f"stage {reference.stage_id} differs from frozen plan")
+        stages[reference.stage_id] = stage
+    return stages
+
+
+def planned_stage_context(
+    root: Path, run: RunPlan, stage_id: StageId, attempt_id: int
+) -> tuple[ComputationApplicationUnion, StageContextBinding]:
+    """Check a local stage prefix and derive the selected invocation binding."""
+    loaded: dict[StageId, StageApplication] = {}
+    for reference in run.stages:
+        stage = checked_stage_document(reference, (root / reference.spec).read_bytes())
+        if reference.stage_id == stage_id:
+            if not isinstance(stage, ComputationApplication):
+                raise WorkspaceError("selected stage is not parameterized")
+            return stage, stage_context_binding(
+                run, attempt_id, stage_id, stage, loaded
+            )
+        loaded[reference.stage_id] = stage
+    raise WorkspaceError("context stage ID is absent from RunPlan")
 
 
 def captured_input_path(

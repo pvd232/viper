@@ -21,6 +21,7 @@ from viper.workspace import (
     AttemptWorkspace,
     RunWorkspaceLock,
     WorkspaceError,
+    attempt_directories,
     next_attempt_id,
     stored_input_path,
 )
@@ -53,7 +54,15 @@ def test_attempt_allocator_uses_durable_workspace_history(tmp_path: Path) -> Non
     AttemptWorkspace.create(tmp_path, run_id, 1)
     AttemptWorkspace.create(tmp_path, run_id, 3)
 
+    run_root = tmp_path / run_id
+    (run_root / "attempt-00").mkdir()
+    (run_root / "attempt-04").mkdir()
+    (run_root / "attempt-7").write_text("not a directory")
+    assert set(attempt_directories(run_root)) == {1, 3}
     assert next_attempt_id(tmp_path, run_id) == 4
+    (run_root / "attempt-8").symlink_to(run_root / "attempt-3")
+    with pytest.raises(WorkspaceError, match="symlink"):
+        next_attempt_id(tmp_path, run_id)
 
 
 def test_stored_input_path_preserves_name_inside_attempt_namespace() -> None:
