@@ -9,10 +9,6 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
-import torch
-from huggingface_hub import snapshot_download
-from transformers import AutoModel, AutoTokenizer
-
 from .journals import JournalEncodingResult
 from .knowledge import JournalEncoderFile, JournalEncoderSpec, JournalEncoding
 from .serialization import document_digest
@@ -36,6 +32,16 @@ def encode(texts: tuple[str, ...]) -> JournalEncodingResult:
     """Encode exact text with untruncated last-token pooling and L2 normalization."""
     if not texts or any(not text for text in texts):
         raise ValueError("journal encoder requires nonempty passages")
+    try:
+        import torch  # noqa: PLC0415
+        from huggingface_hub import snapshot_download  # noqa: PLC0415
+        from transformers import AutoModel, AutoTokenizer  # noqa: PLC0415
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"transformers", "torch", "huggingface_hub"}:
+            raise
+        raise RuntimeError(
+            "journal encoding requires viper-provenance[journal]"
+        ) from exc
     snapshot = Path(
         snapshot_download(
             MODEL_ID,
