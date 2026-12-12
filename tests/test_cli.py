@@ -573,7 +573,7 @@ def test_artifact_status_human_output_distinguishes_policy_and_presence(
     )
     captured = capsys.readouterr()
     assert "Preference: keep; policy: keep" in captured.out
-    assert "Local: 0/1" in captured.out and "Local missing:" in captured.out
+    assert "Local: 0/1" in captured.out and "Local file (missing):" in captured.out
     assert str(tmp_path) in captured.out
     assert captured.err == ""
 

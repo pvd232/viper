@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
 from urllib.parse import quote
 
 from ._cloud import gcs_file_key
@@ -26,14 +25,7 @@ def _page(output: str, cursor: str | None) -> str:
     return output
 
 
-def _run_path(path: str, run_dir: str | None) -> str:
-    """Factor an exact run-directory prefix while preserving every path component."""
-    if run_dir is not None and path.startswith(f"{run_dir}/"):
-        return "${RUN_DIR}/" + path[len(run_dir) + 1 :]
-    return path
-
-
-def _remote_location(reference: ResolvedFileRef, run_dir: str | None = None) -> str:
+def _remote_location(reference: ResolvedFileRef) -> str:
     """Format cloud object addresses and immutable Git or local-store coordinates."""
     location = reference.stored_at
     if isinstance(location, GcsFileRef):
@@ -42,7 +34,7 @@ def _remote_location(reference: ResolvedFileRef, run_dir: str | None = None) -> 
             location.owner,
             location.workspace,
             location.revision,
-            _run_path(location.path, run_dir),
+            location.path,
         )
         return f"gs://{location.bucket}/{key}"
     if isinstance(location, HuggingFaceFileRef):
@@ -51,17 +43,13 @@ def _remote_location(reference: ResolvedFileRef, run_dir: str | None = None) -> 
         ]
         return (
             f"https://huggingface.co/{repository_type}{quote(location.repository)}"
-            f"/resolve/{location.commit}/files/"
-            f"{_run_path(quote(location.path), run_dir)}"
+            f"/resolve/{location.commit}/files/{quote(location.path)}"
         )
     if isinstance(location, GitFileRef):
-        return (
-            f"git: {location.repository}@{location.commit}:"
-            f"{_run_path(location.path, run_dir)}"
-        )
+        return f"git: {location.repository}@{location.commit}:{location.path}"
     return (
         f"local store: {location.workspace / location.store} "
-        f"(snapshot {location.commit}; member {_run_path(location.path, run_dir)})"
+        f"(snapshot {location.commit}; member {location.path})"
     )
 
 
@@ -154,57 +142,43 @@ def _local_summary(status: ArtifactStorageStatus) -> str:
 
 
 def _status_paths(statuses: Sequence[ArtifactStorageStatus]) -> list[str]:
-    """Group detailed locations by run with reversible workspace/run aliases."""
-    runs: dict[tuple[str, str], list[ArtifactStorageStatus]] = {}
+    """Show declared member coordinates and observed physical locations."""
+    lines = []
     for status in statuses:
         artifact = status.artifact
-        run_dir = str(PurePosixPath(artifact.run.stored_at.path).parent)
-        runs.setdefault((artifact.run_id, run_dir), []).append(status)
-    lines = []
-    for (run_id, run_dir), artifacts in runs.items():
-        run_path = "/".join(
-            "${RUN_ID}" if part == run_id else part
-            for part in PurePosixPath(run_dir).parts
+        lines.extend(
+            (
+                f"Run ID: {artifact.run_id}",
+                f"Stage: {artifact.stage_id}",
+                f"Artifact: {artifact.artifact_name}",
+                f"Preference: {status.preference or 'unregistered'}; "
+                f"policy: {status.retention_policy}",
+                f"Local: {_local_summary(status)}",
+                f"Recorded remote: {_remote_summary(status)}",
+            )
         )
-        lines.extend((f"RUN_ID = {run_id}", f"RUN_DIR = {run_path}"))
-        for status in artifacts:
-            artifact = status.artifact
+        for member in status.members:
+            permission = {True: "allowed", False: "blocked", None: "unknown"}[
+                member.offload_allowed_by_policy
+            ]
+            lines.append(
+                f"Declared member: {member.file.file.path} "
+                f"({_size(member.file.file.bytes)}; offload: {permission})"
+            )
             lines.extend(
-                (
-                    "",
-                    f"Artifact: {artifact.stage_id}.{artifact.artifact_name}",
-                    f"Preference: {status.preference or 'unregistered'}; "
-                    f"policy: {status.retention_policy}",
-                    f"Local: {_local_summary(status)}",
-                    f"Recorded remote: {_remote_summary(status)}",
+                f"  Local file ({copy.state}): {status.workspace / copy.location.path}"
+                for copy in member.local
+            )
+            if not member.local:
+                lines.append("  Local file: unknown (unregistered)")
+            lines.extend(
+                f"  Recorded remote: {location}"
+                for location in sorted(
+                    {_remote_location(reference) for reference in member.remote}
                 )
             )
-            for member in status.members:
-                permission = {True: "allowed", False: "blocked", None: "unknown"}[
-                    member.offload_allowed_by_policy
-                ]
-                lines.append(
-                    f"Member: {_run_path(member.file.file.path, run_dir)} "
-                    f"({_size(member.file.file.bytes)}; offload: {permission})"
-                )
-                lines.extend(
-                    f"  Local {copy.state}: "
-                    f"${{WORKSPACE}}/{_run_path(copy.location.path, run_dir)}"
-                    for copy in member.local
-                )
-                if not member.local:
-                    lines.append("  Local: unregistered")
-                lines.extend(
-                    f"  Recorded remote: {location}"
-                    for location in sorted(
-                        {
-                            _remote_location(reference, run_dir)
-                            for reference in member.remote
-                        }
-                    )
-                )
-                if not member.remote:
-                    lines.append("  Recorded remote: none recorded")
+            if not member.remote:
+                lines.append("  Recorded remote: none recorded")
         lines.append("")
     return lines
 
@@ -214,7 +188,7 @@ def render_artifact_status(
     *,
     show_paths: bool = False,
 ) -> str:
-    """Render compact storage coverage or full addresses with exact path aliases."""
+    """Render compact storage coverage or literal recorded locations."""
     statuses = status.items if isinstance(status, CatalogPage) else (status,)
     cursor = status.next_cursor if isinstance(status, CatalogPage) else None
     if not statuses:
@@ -222,9 +196,7 @@ def render_artifact_status(
     workspace = statuses[0].workspace
     default = "offload" if statuses[0].default_offload else "keep"
     lines = [
-        f"WORKSPACE = {_text(str(workspace))}"
-        if show_paths
-        else f"Workspace: {_text(str(workspace))}",
+        f"Workspace: {_text(str(workspace))}",
         f"Workspace default: {default}",
         "",
     ]

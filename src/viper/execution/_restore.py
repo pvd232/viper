@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from .._cloud import LocalSource
 from .._schema import RelPath, repo_file_paths_overlap
+from .._source import RunFetcher
 from .._terminal import (
     local_terminal_fetcher,
     read_local_run_terminal,
@@ -16,7 +20,7 @@ from .._terminal import (
 )
 from .._verification.attempt import verify_stage_application
 from ..artifact_values import artifact_members
-from ..evidence import StorageFetcher
+from ..evidence import StorageFetcher, VerificationError
 from ..references import (
     ResolvedFileRef,
     resolve_snapshot_file_ref,
@@ -34,7 +38,7 @@ from ..serialization import (
     load_stage_document,
     load_stage_result_document,
     parse_yaml_bytes,
-    write_synchronized,
+    synchronized_writer,
 )
 from ..storage import storage_root
 from .errors import RestoreError
@@ -194,30 +198,66 @@ def _plan_files(
     return tuple(planned)
 
 
+def _check_destination(fetcher: RunFetcher, item: _PlannedFile) -> None:
+    """Check an existing destination using this request's verified observations."""
+    try:
+        fetcher.observe_path(item.reference, item.destination)
+    except (OSError, VerificationError) as error:
+        raise RestoreError("restore destination contains different bytes") from error
+
+
 def _restore_files(
-    fetcher: StorageFetcher,
+    fetcher: RunFetcher,
     planned: tuple[_PlannedFile, ...],
 ) -> dict[ArtifactRestoreSelector, list[RestoredFile]]:
-    """Verify every source and destination before atomically replacing files."""
-    prepared: list[tuple[_PlannedFile, bytes]] = []
+    """Preflight all files, then stream independent copies into visible destinations."""
     for item in planned:
-        raw = read_verified_bytes(fetcher, item.reference)
+        try:
+            fetcher.path(item.reference)
+        except VerificationError as error:
+            raise RestoreError(
+                "restore source differs from its recorded identity"
+            ) from error
+        except Exception as error:
+            raise RestoreError("restore source is unavailable") from error
         if item.destination.exists():
-            if not item.destination.is_file() or item.destination.read_bytes() != raw:
-                raise RestoreError("restore destination contains different bytes")
-        prepared.append((item, raw))
+            _check_destination(fetcher, item)
 
+    registry = fetcher.store.registry
     restored: dict[ArtifactRestoreSelector, list[RestoredFile]] = {}
-    for item, raw in prepared:
+    for item in planned:
         status: Literal["restored", "already_present"] = "already_present"
-        if not item.destination.exists():
+        created: tuple[int, int] | None = None
+        if item.destination.exists():
+            _check_destination(fetcher, item)
+        else:
             try:
-                write_synchronized(item.destination, raw)
+                with synchronized_writer(item.destination) as destination:
+                    with fetcher.open(item.reference) as source:
+                        shutil.copyfileobj(source, destination, length=1024 * 1024)
+                    written = os.fstat(destination.fileno())
+                    created = (written.st_dev, written.st_ino)
             except FileExistsError as error:
                 raise RestoreError(
                     "restore destination contains different bytes"
                 ) from error
+            except (ValueError, VerificationError) as error:
+                raise RestoreError(
+                    "restore source differs from its recorded identity"
+                ) from error
             status = "restored"
+        relative = item.destination.relative_to(fetcher.repository_root).as_posix()
+        binding = registry.binding(item.reference, relative)
+        observed = LocalSource.observation(item.destination.stat())
+        custody = "external"
+        if binding is not None:
+            if created != observed[:2] and binding.observed_stat[:2] == observed[:2]:
+                custody = binding.custody
+            elif not registry.retire_materialization(binding):
+                raise RestoreError("restore destination registration changed")
+        registry.record_materialization(
+            item.reference, item.destination, custody=custody
+        )
         restored.setdefault(item.selector, []).append(
             RestoredFile(path=item.destination, status=status)
         )

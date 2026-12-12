@@ -91,8 +91,8 @@ def test_status_shows_absolute_local_and_distinct_physical_gcs_locations(
     for operation in ("open", "stat", "lstat", "resolve"):
         monkeypatch.setattr(Path, operation, forbidden)
     rendered = render_artifact_status(status, show_paths=True)
-    assert f"WORKSPACE = {status.workspace}" in rendered
-    assert "Local unchanged: ${WORKSPACE}/cache/payload.bin" in rendered
+    assert f"Workspace: {status.workspace}" in rendered
+    assert f"Local file (unchanged): {status.workspace}/cache/payload.bin" in rendered
     assert (
         f"gs://bucket/archive/viper/owner/workspace/{'a' * 64}/files/copies/shared.bin"
         in rendered
@@ -195,14 +195,17 @@ def test_status_page_preserves_all_run_ids_and_continuation(observed_status) -> 
     )
 
 
-def test_status_factors_exact_run_prefixes_in_detailed_locations(
-    observed_status,
+@pytest.mark.parametrize(
+    "filename", ["atlas.bin", "price$5-${WORKSPACE}-${RUN_DIR}-${RUN_ID}.bin"]
+)
+def test_status_preserves_literal_paths_and_dollar_signs(
+    observed_status, filename
 ) -> None:
-    """Expand displayed aliases back to the recorded physical object address."""
+    """Show complete paths while preserving dollar signs as actual filename content."""
     run_id = observed_status.artifact.run_id
     run_dir = f"runs/{run_id}"
     member = observed_status.members[0]
-    path = f"{run_dir}/artifacts/prepare/atlas.bin"
+    path = f"{run_dir}/artifacts/prepare/{filename}"
     local = member.local[0].model_copy(
         update={"location": member.local[0].location.model_copy(update={"path": path})}
     )
@@ -233,21 +236,19 @@ def test_status_factors_exact_run_prefixes_in_detailed_locations(
         path=path,
     )
     status = _backings(status, remote)
-    rendered = render_artifact_status(
-        CatalogPage[ArtifactStorageStatus](items=(status, status)), show_paths=True
-    )
-    assert rendered.count(f"RUN_ID = {run_id}") == 1
-    assert "RUN_DIR = runs/${RUN_ID}" in rendered
+    rendered = render_artifact_status(status, show_paths=True)
+    assert f"Run ID: {run_id}" in rendered
+    assert f"Stage: {status.artifact.stage_id}" in rendered
+    assert f"Artifact: {status.artifact.artifact_name}" in rendered
+    assert f"Declared member: {path} " in rendered
+    assert f"Local file (unchanged): {status.workspace / path}" in rendered
     assert (
-        "Local unchanged: ${WORKSPACE}/${RUN_DIR}/artifacts/prepare/atlas.bin"
-        in rendered
+        f"gs://bucket/archive/viper/owner/workspace/{'a' * 64}/files/{path}" in rendered
     )
-    address = (
-        f"gs://bucket/archive/viper/owner/workspace/{'a' * 64}/files/"
-        "${RUN_DIR}/artifacts/prepare/atlas.bin"
+    assert not any(
+        line.startswith(("WORKSPACE =", "RUN_DIR =", "RUN_ID ="))
+        for line in rendered.splitlines()
     )
-    assert address in rendered
-    assert address.replace("${RUN_DIR}", run_dir).endswith(f"/files/{path}")
 
 
 @pytest.mark.parametrize(
@@ -264,6 +265,7 @@ def test_status_factors_exact_run_prefixes_in_detailed_locations(
         ("offload", False, False, "unreadable", "offload", "0/1"),
         ("offload", False, None, "unchanged", "offload", "1/1"),
         (None, True, None, "unchanged", "unknown", "1/1"),
+        (None, True, None, None, "unknown", "0/1"),
     ],
 )
 def test_status_separates_artifact_policy_from_shared_local_retention(
@@ -279,7 +281,9 @@ def test_status_separates_artifact_policy_from_shared_local_retention(
                 member.model_copy(
                     update={
                         "offload_allowed_by_policy": permission,
-                        "local": (member.local[0].model_copy(update={"state": state}),),
+                        "local": ()
+                        if state is None
+                        else (member.local[0].model_copy(update={"state": state}),),
                     }
                 ),
             ),
@@ -294,6 +298,11 @@ def test_status_separates_artifact_policy_from_shared_local_retention(
     detailed = render_artifact_status(status, show_paths=True)
     assert f"Preference: {preference or 'unregistered'}; policy: {policy}" in detailed
     assert f"Local: {local}" in detailed.splitlines()
+    assert (
+        "Local file: unknown (unregistered)"
+        if state is None
+        else f"Local file ({state}): {status.workspace / member.local[0].location.path}"
+    ) in detailed
     eligibility = (
         "unknown" if permission is None else "allowed" if permission else "blocked"
     )

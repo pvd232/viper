@@ -302,3 +302,28 @@ def test_mutable_control_write_syncs_bytes_before_install_and_directory_after(
     serialization.replace_synchronized(path, b"new head")
     assert events == ["file", "install", "directory"]
     assert path.read_bytes() == b"new head"
+
+
+@pytest.mark.parametrize("competing", [b"same", b"different"])
+def test_streamed_write_preserves_a_racing_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, competing: bytes
+) -> None:
+    """Publish streamed bytes without clobbering a concurrent destination."""
+    path = tmp_path / "restored.bin"
+    original_link = os.link
+
+    def competing_install(source, destination):
+        """Place the competing file immediately before immutable publication."""
+        destination.write_bytes(competing)
+        original_link(source, destination)
+
+    monkeypatch.setattr(serialization.os, "link", competing_install)
+    if competing == b"same":
+        with serialization.synchronized_writer(path) as stream:
+            stream.write(b"same")
+    else:
+        with pytest.raises(FileExistsError, match="refusing to replace"):
+            with serialization.synchronized_writer(path) as stream:
+                stream.write(b"same")
+    assert path.read_bytes() == competing
+    assert tuple(tmp_path.iterdir()) == (path,)

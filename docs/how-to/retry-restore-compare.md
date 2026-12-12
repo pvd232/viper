@@ -66,8 +66,12 @@ When a new plan consumes artifacts from the completed run, call
 `run_path` as above. Pass the resulting immutable reference to the prior-run
 input.
 
-VIPER checks source bytes and destinations before writing; it rejects paths
-that overlap or a destination that already contains different bytes.
+VIPER checks every selected source and existing destination before writing; it
+rejects overlapping paths or different existing bytes. Payloads are copied in
+bounded chunks and each completed file is published atomically. Newly restored
+copies are registered as externally owned, so automatic offloading preserves
+them. An already-present registered copy keeps its existing ownership and
+retention policy.
 
 ## Inspect status and lineage
 

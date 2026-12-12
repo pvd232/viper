@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import yaml
 from pydantic import BaseModel, TypeAdapter
@@ -89,17 +91,18 @@ def ensure_directory_synchronized(path: Path) -> None:
         directory = directory.parent
 
 
-def write_synchronized(
-    path: Path, raw: bytes, *, replace_existing: bool = False
-) -> None:
-    """Save and synchronize bytes, refusing different existing bytes by default."""
+@contextmanager
+def synchronized_writer(
+    path: Path, *, replace_existing: bool = False
+) -> Iterator[BinaryIO]:
+    """Publish a synchronized stream after its writer completes successfully."""
     if not path.parent.is_dir():
         ensure_directory_synchronized(path.parent)
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     temporary = Path(name)
     try:
         with os.fdopen(descriptor, "wb") as stream:
-            stream.write(raw)
+            yield stream
             stream.flush()
             os.fsync(stream.fileno())
         if replace_existing:
@@ -108,15 +111,27 @@ def write_synchronized(
             try:
                 os.link(temporary, path)
             except FileExistsError:
-                with path.open("rb") as current:
-                    if current.read() != raw:
-                        raise FileExistsError(
-                            f"refusing to replace different bytes at {path}"
-                        ) from None
+                with path.open("rb") as current, temporary.open("rb") as written:
+                    while True:
+                        chunk = written.read(1024 * 1024)
+                        if current.read(len(chunk) or 1) != chunk:
+                            raise FileExistsError(
+                                f"refusing to replace different bytes at {path}"
+                            ) from None
+                        if not chunk:
+                            break
                     os.fsync(current.fileno())
     finally:
         temporary.unlink(missing_ok=True)
     synchronize_directory(path.parent)
+
+
+def write_synchronized(
+    path: Path, raw: bytes, *, replace_existing: bool = False
+) -> None:
+    """Save and synchronize bytes, refusing different existing bytes by default."""
+    with synchronized_writer(path, replace_existing=replace_existing) as stream:
+        stream.write(raw)
 
 
 def replace_synchronized(path: Path, raw: bytes) -> None:

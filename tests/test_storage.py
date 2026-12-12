@@ -1,6 +1,7 @@
 """Tests for repository-local immutable output publication."""
 
 import hashlib
+import os
 import shutil
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -9,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 from pydantic import HttpUrl, ValidationError
 
+import viper.execution._restore as restore_module
 from tests.test_verification_acceptance import (
     build_benchmark_fixture,
     build_complete_fixture,
@@ -16,6 +18,7 @@ from tests.test_verification_acceptance import (
 from viper import execution
 from viper._cloud import (
     GcsRepository,
+    LocalSource,
     RevisionManifest,
     SnapshotInventory,
     SnapshotSources,
@@ -25,6 +28,7 @@ from viper._cloud import (
 )
 from viper._schema import SHA256, RelPath
 from viper._source import RunFetcher, run_git
+from viper._storage_locks import PayloadLocks
 from viper._terminal import read_local_benchmark_terminal
 from viper._verification.storage import (
     verify_resolved_file_bytes,
@@ -1047,60 +1051,192 @@ def test_bind_run_destination_is_idempotent_and_rejects_change(
         )
 
 
-def test_restore_verifies_before_atomic_write(tmp_path: Path) -> None:
-    """Leave every destination untouched when one selected file conflicts."""
+def _restore_plan(
+    root: Path, payloads: dict[str, bytes]
+) -> tuple[ArtifactStore, tuple[_PlannedFile, ...]]:
+    """Register tiny real sources for the restoration boundary."""
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    store = ArtifactStore(root)
     selector = ArtifactRestoreSelector(stage_id="train", artifact_name="model")
-    first = b"first"
-    second = b"second"
-    references = (
-        ResolvedFileRef(
-            sha256=hashlib.sha256(first).hexdigest(),
-            bytes=len(first),
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="a" * 64,
-                path="artifacts/first.bin",
-            ),
-        ),
-        ResolvedFileRef(
-            sha256=hashlib.sha256(second).hexdigest(),
-            bytes=len(second),
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="a" * 64,
-                path="artifacts/second.bin",
-            ),
-        ),
-    )
-    first_destination = tmp_path / "restored/first.bin"
-    second_destination = tmp_path / "restored/second.bin"
-    second_destination.parent.mkdir()
-    second_destination.write_bytes(b"occupied")
-    planned = tuple(
+    return store, tuple(
         _PlannedFile(
             selector=selector,
             reference=reference,
-            destination=destination,
+            destination=root / "restored" / Path(reference.stored_at.path).name,
         )
-        for reference, destination in zip(
-            references,
-            (first_destination, second_destination),
-            strict=True,
-        )
+        for reference in store.resolved_files(payloads)
     )
-    payloads = {
-        "artifacts/first.bin": first,
-        "artifacts/second.bin": second,
-    }
 
-    with pytest.raises(RestoreError, match="different bytes"):
-        _restore_files(
-            lambda location: payloads[location.path],
-            planned,
-        )
 
-    assert not first_destination.exists()
-    assert second_destination.read_bytes() == b"occupied"
+def test_restore_verifies_before_atomic_write(tmp_path: Path) -> None:
+    """Leave every destination untouched when one selected file conflicts."""
+    store, planned = _restore_plan(
+        tmp_path, {"artifacts/first.bin": b"first", "artifacts/second.bin": b"second"}
+    )
+    first, second = planned
+    second.destination.parent.mkdir()
+    second.destination.write_bytes(b"occupied")
+    with RunFetcher(tmp_path, store, "") as fetcher:
+        with pytest.raises(RestoreError, match="different bytes"):
+            _restore_files(fetcher, planned)
+    assert not first.destination.exists()
+    assert second.destination.read_bytes() == b"occupied"
+
+
+def test_restore_streams_one_verified_read_into_an_independent_external_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bound reads and preserve verified independent external copies."""
+    payload = b"0123456789abcdef" * (3 * 1024 * 1024 // 16) + b"end"
+    store, planned = _restore_plan(tmp_path, {"artifacts/model.bin": payload})
+    item = planned[0]
+    source_path = store.resolve(item.reference)
+    inode = source_path.stat().st_ino
+    hashed = []
+    chunks = []
+    digest = hashlib.file_digest
+    copy = shutil.copyfileobj
+
+    def counted_digest(stream, algorithm):
+        """Count complete source hashing without replacing the verifier."""
+        if os.fstat(stream.fileno()).st_ino == inode:
+            hashed.append(inode)
+        return digest(stream, algorithm)
+
+    def bounded_copy(source, destination, length):
+        """Observe every actual copy read and reject unbounded requests."""
+
+        class Reader:
+            """Expose only bounded reads from the actual verified source."""
+
+            def read(self, size=-1):
+                """Reject complete-file buffering at the stream boundary."""
+                assert 0 < size <= 1024 * 1024
+                chunks.append(size)
+                return source.read(size)
+
+        copy(Reader(), destination, length)
+
+    def forbidden_read(self, reference):
+        """Reject the former complete-payload reader."""
+        raise AssertionError("restore buffered the complete payload")
+
+    monkeypatch.setattr(hashlib, "file_digest", counted_digest)
+    monkeypatch.setattr(shutil, "copyfileobj", bounded_copy)
+    monkeypatch.setattr(RunFetcher, "read", forbidden_read)
+    locks = PayloadLocks(tmp_path)
+    with RunFetcher(tmp_path, store, "") as fetcher:
+        result = _restore_files(fetcher, planned)
+        with locks.exclusive(item.reference) as acquired:
+            assert not acquired
+    assert hashed == [inode]
+    assert len(chunks) >= 4
+    assert result[item.selector][0].status == "restored"
+    assert item.destination.stat().st_size == len(payload)
+    assert item.destination.stat().st_ino != inode
+    with item.destination.open("rb") as stream:
+        assert digest(stream, "sha256").hexdigest() == item.reference.sha256
+    binding = store.registry.binding(item.reference, "restored/model.bin")
+    assert binding is not None and binding.custody == "external"
+    assert binding in store.registry.locations(item.reference)
+    with locks.exclusive(item.reference) as acquired:
+        assert acquired
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_restore_preserves_live_owned_copies_and_retires_missing_bindings(
+    tmp_path: Path, missing: bool
+) -> None:
+    """Keep live output custody while registering reconstructed copies as external."""
+    store, planned = _restore_plan(tmp_path, {"artifacts/model.bin": b"model"})
+    item = planned[0]
+    item.destination.parent.mkdir()
+    item.destination.write_bytes(b"model")
+    previous = store.registry.record_materialization(
+        item.reference, item.destination, custody="output"
+    )
+    if missing:
+        item.destination.unlink()
+    with RunFetcher(tmp_path, store, "") as fetcher:
+        result = _restore_files(fetcher, planned)
+    binding = store.registry.binding(item.reference, "restored/model.bin")
+    assert binding is not None
+    assert binding.custody == ("external" if missing else "output")
+    assert result[item.selector][0].status == (
+        "restored" if missing else "already_present"
+    )
+    if not missing:
+        assert binding.observed_stat[:2] == previous.observed_stat[:2]
+
+
+def test_restore_retires_stale_ownership_when_the_new_copy_reuses_its_inode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A newly published copy stays external even if an old output inode is reused."""
+    store, planned = _restore_plan(tmp_path, {"artifacts/model.bin": b"model"})
+    item = planned[0]
+    retired = []
+    original = store.registry.binding
+
+    def reused_binding(identity, path):
+        """Present a stale output binding with the newly allocated inode number."""
+        if path == "restored/model.bin":
+            observed = LocalSource.observation(item.destination.stat())
+            return LocalSource(path=path, observed_stat=observed, custody="output")
+        return original(identity, path)
+
+    def retire(binding):
+        """Record retirement of the simulated stale output observation."""
+        retired.append(binding)
+        return True
+
+    monkeypatch.setattr(store.registry, "binding", reused_binding)
+    monkeypatch.setattr(store.registry, "retire_materialization", retire)
+    with RunFetcher(tmp_path, store, "") as fetcher:
+        _restore_files(fetcher, planned)
+    assert len(retired) == 1
+    binding = original(item.reference, "restored/model.bin")
+    assert binding is not None and binding.custody == "external"
+
+
+def test_restore_rejects_corrupt_source_before_publishing_any_destination(
+    tmp_path: Path,
+) -> None:
+    """A later corrupt source leaves earlier planned destinations absent."""
+    store, planned = _restore_plan(
+        tmp_path, {"artifacts/first.bin": b"first", "artifacts/second.bin": b"second"}
+    )
+    store.resolve(planned[1].reference).write_bytes(b"corrupt")
+    with RunFetcher(tmp_path, store, "") as fetcher:
+        with pytest.raises(RestoreError, match="recorded identity"):
+            _restore_files(fetcher, planned)
+    assert all(not item.destination.exists() for item in planned)
+
+
+@pytest.mark.parametrize("failure", ["read", "changed_source"])
+def test_restore_cleans_partial_copy_before_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """An interrupted or invalidated source leaves neither destination nor temp file."""
+    store, planned = _restore_plan(tmp_path, {"artifacts/model.bin": b"model"})
+    item = planned[0]
+    source_path = store.resolve(item.reference)
+
+    def interrupted_copy(source, destination, length):
+        """Fail during copying or invalidate the source before its close check."""
+        destination.write(source.read(1))
+        if failure == "read":
+            raise OSError("interrupted copy")
+        source_path.write_bytes(b"changed")
+
+    monkeypatch.setattr(restore_module.shutil, "copyfileobj", interrupted_copy)
+    expected = OSError if failure == "read" else RestoreError
+    with RunFetcher(tmp_path, store, "") as fetcher:
+        with pytest.raises(expected):
+            _restore_files(fetcher, planned)
+    assert not item.destination.exists()
+    assert tuple(item.destination.parent.iterdir()) == ()
+    assert store.registry.binding(item.reference, "restored/model.bin") is None
 
 
 def test_multi_artifact_restore_uses_declared_paths(tmp_path: Path) -> None:
