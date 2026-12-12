@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+import yaml
+
 from tests._documentation import (
     ROOT,
 )
@@ -14,18 +16,31 @@ WORKFLOWS = tuple(sorted((ROOT / ".github/workflows").glob("*.yml")))
 
 
 def test_release_workflow_copies_only_existing_acceptance_inputs() -> None:
-    """Require every copied release-acceptance input to exist in the repository."""
-    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    copy_commands = re.findall(
-        r'^\s*cp -R (?P<sources>.+?) "\$ACCEPTANCE_ROOT/"$',
-        workflow,
-        flags=re.MULTILINE,
-    )
-
-    assert copy_commands
-    for sources in copy_commands:
-        for source in sources.split():
-            assert (ROOT / source).exists(), source
+    """Require copied inputs to exist in source or an earlier artifact download."""
+    workflow = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+    copy_count = 0
+    for job in workflow["jobs"].values():
+        downloaded: set[str] = set()
+        for step in job["steps"]:
+            script = step.get("run", "").replace("\\\n", " ")
+            for sources in re.findall(
+                r'^\s*cp -R (?P<sources>.+?) "\$ACCEPTANCE_ROOT/"$',
+                script,
+                flags=re.MULTILINE,
+            ):
+                copy_count += 1
+                for source in sources.split():
+                    assert (ROOT / source).exists() or source in downloaded, source
+            if step.get("uses", "").startswith("actions/download-artifact@"):
+                downloaded.add(step["with"]["path"].rstrip("/"))
+            downloaded.update(
+                re.findall(
+                    r"^\s*gh run download[^\n]* --dir ([\w./-]+)\s*$",
+                    script,
+                    flags=re.MULTILINE,
+                )
+            )
+    assert copy_count
 
 
 def test_workflows_pin_actions_to_full_commit_shas() -> None:
