@@ -165,6 +165,12 @@ def test_mcp_rejects_nested_startup_root(tmp_path: Path) -> None:
     nested.mkdir()
     with pytest.raises(RootError, match="exact workspace Git root"):
         build_server(nested)
+    rejected = call_tool(nested, "read", "get_capabilities", {})
+    assert rejected.is_error
+    assert rejected.structured_content["origin"] == "request"
+    rejected = call_tool(tmp_path, "read", "search_runs", {"root": str(nested)})
+    assert rejected.is_error
+    assert rejected.structured_content["code"] == "invalid_request"
 
 
 @pytest.mark.parametrize("directory", (False, True))
@@ -222,7 +228,7 @@ def test_mcp_latest_attempt_and_publication_recovery(
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-    for attempt_id in (1, 2):
+    for attempt_id in (9, 10):
         journal = (
             root
             / ".viper/workspaces"
@@ -234,9 +240,24 @@ def test_mcp_latest_attempt_and_publication_recovery(
         DurableJournal(journal).append(
             "allocated", "allocated", recorded_at=datetime.now(UTC)
         )
+    run_dir = root / ".viper/workspaces" / run_id
+    (run_dir / "attempt-99").touch()
+    (run_dir / "attempt-099").mkdir()
+    (run_dir / "attempt-0").mkdir()
     observed = call_tool(root, "read", "status", {"run_id": run_id})
     assert observed.structured_content["path"] == str(journal)
     assert observed.structured_content["state"] == "allocated"
+    (run_dir / "attempt-11").mkdir()
+    pending = call_tool(root, "read", "status", {"run_id": run_id})
+    assert pending.is_error
+    assert pending.structured_content["code"] == "not_found"
+    assert pending.structured_content["details"]["attempt_id"] == 11
+    (run_dir / "attempt-12").symlink_to(
+        run_dir / "attempt-10", target_is_directory=True
+    )
+    unsafe = call_tool(root, "read", "status", {"run_id": run_id})
+    assert unsafe.is_error
+    assert unsafe.structured_content["code"] == "invalid_document"
 
     operation_id = "a" * 32
     path = root / ".viper/publications" / operation_id / "operation.json"

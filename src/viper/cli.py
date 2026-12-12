@@ -13,6 +13,8 @@ from typing import Any, Literal, NoReturn
 import viper._subprocess as subprocess
 
 from .api import (
+    KNOWLEDGE_PUBLICATION_MODELS,
+    KNOWLEDGE_QUERY_REGISTRY,
     OPERATIONS,
     APIModel,
     OperationName,
@@ -46,6 +48,18 @@ def add_root(parser: ArgumentParser, name: RootArg = "root") -> None:
         type=Path,
         default=Path.cwd(),
         help="VIPER workspace root; defaults to discovery from the current directory",
+    )
+
+
+def _add_source_trust(parser: ArgumentParser, *, required: bool = False) -> None:
+    """Accept repositories explicitly approved by the user to supply code."""
+    parser.add_argument(
+        "--trust-source",
+        dest="trusted_source_repositories",
+        action="append",
+        default=argparse.SUPPRESS,
+        required=required,
+        help="Source repository URL approved to supply executable code",
     )
 
 
@@ -303,6 +317,7 @@ def build_parser() -> ArgumentParser:
     )
     freeze.add_argument("draft", type=Path)
     add_root(freeze)
+    _add_source_trust(freeze)
 
     preflight = commands.add_parser(
         "preflight",
@@ -310,11 +325,7 @@ def build_parser() -> ArgumentParser:
     )
     preflight.add_argument("run_spec", type=Path)
     add_root(preflight)
-    preflight.add_argument(
-        "--trust-source",
-        action="append",
-        help="Additional source repository URL approved to supply executable code",
-    )
+    _add_source_trust(preflight)
 
     execute = commands.add_parser(
         "execute-stage",
@@ -332,11 +343,7 @@ def build_parser() -> ArgumentParser:
     run_command.add_argument("run_spec", type=Path)
     add_root(run_command)
     run_command.add_argument("--timeout-seconds", type=float)
-    run_command.add_argument(
-        "--trust-source",
-        action="append",
-        help="Additional source repository URL approved to supply executable code",
-    )
+    _add_source_trust(run_command)
 
     run_many = commands.add_parser(
         "run-many",
@@ -347,11 +354,7 @@ def build_parser() -> ArgumentParser:
     run_many.add_argument("--max-concurrency", type=int, default=1)
     run_many.add_argument("--timeout-seconds", type=float)
     run_many.add_argument("--stop-on-failure", action="store_true")
-    run_many.add_argument(
-        "--trust-source",
-        action="append",
-        help="Additional source repository URL approved to supply executable code",
-    )
+    _add_source_trust(run_many)
 
     catalog_refresh = commands.add_parser(
         "catalog-refresh",
@@ -360,12 +363,7 @@ def build_parser() -> ArgumentParser:
     catalog_refresh.add_argument("run_paths", nargs="+", type=Path)
     catalog_refresh.add_argument("--benchmark-paths", nargs="*", type=Path, default=[])
     add_root(catalog_refresh)
-    catalog_refresh.add_argument(
-        "--trust-source",
-        action="append",
-        required=True,
-        help="source repository URL approved to supply executable loaders",
-    )
+    _add_source_trust(catalog_refresh, required=True)
 
     for name, help_text in (
         ("search-runs", "query verified runs"),
@@ -395,12 +393,7 @@ def build_parser() -> ArgumentParser:
         help="parse and encode a saved run's current journal",
     )
     add_root(journal_publish)
-    journal_publish.add_argument(
-        "--trust-source",
-        dest="trusted_source_repositories",
-        action="append",
-        required=True,
-    )
+    _add_source_trust(journal_publish, required=True)
     journal_publish.add_argument("resolved_run", type=Path)
     knowledge_refresh = knowledge_commands.add_parser(
         "refresh",
@@ -421,17 +414,7 @@ def build_parser() -> ArgumentParser:
     add_root(knowledge_search)
     knowledge_search.add_argument(
         "kind",
-        choices=(
-            "search_assertions",
-            "search_assignments",
-            "search_diagnostics",
-            "search_effects",
-            "search_impacts",
-            "search_modulations",
-            "search_primitives",
-            "search_retrieval_judgments",
-            "search_similar",
-        ),
+        choices=sorted(KNOWLEDGE_QUERY_REGISTRY),
     )
     knowledge_search.add_argument("--query", type=parse_query, default={})
     knowledge_publish = knowledge_commands.add_parser(
@@ -441,18 +424,7 @@ def build_parser() -> ArgumentParser:
     add_root(knowledge_publish)
     knowledge_publish.add_argument(
         "kind",
-        choices=(
-            "publish_assertion",
-            "publish_assignment",
-            "publish_diagnostic",
-            "publish_effect",
-            "publish_impact",
-            "publish_impact_policy",
-            "publish_modulation",
-            "publish_ontology",
-            "publish_retrieval_judgment",
-            "publish_vector",
-        ),
+        choices=sorted(KNOWLEDGE_PUBLICATION_MODELS),
     )
     knowledge_publish.add_argument("record", type=parse_query)
     knowledge_publish.add_argument("--published-at")
@@ -471,11 +443,7 @@ def build_parser() -> ArgumentParser:
     retry_command.add_argument("run_spec", type=Path)
     add_root(retry_command)
     retry_command.add_argument("--timeout-seconds", type=float)
-    retry_command.add_argument(
-        "--trust-source",
-        action="append",
-        help="Additional source repository URL approved to supply executable code",
-    )
+    _add_source_trust(retry_command)
 
     benchmark_command = commands.add_parser(
         "execute-benchmark",
@@ -485,11 +453,7 @@ def build_parser() -> ArgumentParser:
     benchmark_command.add_argument("benchmark_spec", type=Path)
     add_root(benchmark_command)
     benchmark_command.add_argument("--timeout-seconds", type=float)
-    benchmark_command.add_argument(
-        "--trust-source",
-        action="append",
-        help="Additional source repository URL approved to supply executable code",
-    )
+    _add_source_trust(benchmark_command)
 
     export = commands.add_parser(
         "export-run",
@@ -498,12 +462,7 @@ def build_parser() -> ArgumentParser:
     export.add_argument("resolved_run", type=Path)
     export.add_argument("--output", type=Path, required=True)
     add_root(export)
-    export.add_argument(
-        "--trust-source",
-        action="append",
-        required=True,
-        help="source repository URL approved to supply executable loaders",
-    )
+    _add_source_trust(export, required=True)
 
     environment = commands.add_parser(
         "env",
@@ -567,12 +526,7 @@ def build_parser() -> ArgumentParser:
     compare_runs.add_argument("right_path", type=Path)
     add_root(compare_runs, "left_root")
     add_root(compare_runs, "right_root")
-    compare_runs.add_argument(
-        "--trust-source",
-        action="append",
-        required=True,
-        help="source repository URL approved to supply executable loaders",
-    )
+    _add_source_trust(compare_runs, required=True)
     compare_runs.add_argument(
         "--summary-output",
         type=Path,
@@ -588,12 +542,7 @@ def build_parser() -> ArgumentParser:
         command = commands.add_parser(name, help=help_text)
         command.add_argument("path", type=Path)
         add_root(command)
-        command.add_argument(
-            "--trust-source",
-            action="append",
-            required=True,
-            help="source repository URL approved to supply executable loaders",
-        )
+        _add_source_trust(command, required=True)
 
     schema = commands.add_parser("schema", help="return one public JSON Schema")
     schema.add_argument("name")
@@ -650,10 +599,7 @@ def _operation_and_payload(
             selectors.append({"stage_id": stage_id, "artifact_name": artifact_name})
         values["artifacts"] = selectors
         values["repository_root"] = values.pop("root")
-    trusted = values.pop("trust_source", None)
     values.pop("summary_output", None)
-    if trusted is not None:
-        values["trusted_source_repositories"] = trusted
     return operation, values
 
 

@@ -122,6 +122,23 @@ def test_mcp_tool_schemas_match_typed_operations() -> None:
             schema["required"] = [
                 name for name in schema["required"] if name not in roots
             ]
+        if operation == "status":
+            schema["oneOf"] = [
+                {
+                    "required": ["path"],
+                    "properties": {
+                        "path": {"type": "string"},
+                        "run_id": {"type": "null"},
+                    },
+                },
+                {
+                    "required": ["run_id"],
+                    "properties": {
+                        "run_id": {"type": "string"},
+                        "path": {"type": "null"},
+                    },
+                },
+            ]
         if operation in KNOWLEDGE_QUERY_REGISTRY:
             query = KNOWLEDGE_QUERY_REGISTRY[operation].model_json_schema()
             schema.setdefault("$defs", {}).update(query.pop("$defs", {}))
@@ -146,6 +163,8 @@ def test_mcp_tool_schemas_match_typed_operations() -> None:
                     "type": "string",
                     "format": "date-time",
                 }
+            else:
+                schema["properties"]["published_at"] = {"type": "null", "default": None}
         assert tool.input_schema == schema
         output = TypeAdapter(cast(Any, success | ViperFailure)).json_schema()
         output["type"] = "object"
@@ -154,6 +173,11 @@ def test_mcp_tool_schemas_match_typed_operations() -> None:
     result = call_tool(Path.cwd(), "read", "get_capabilities")
     assert result.is_error is False
     assert result.structured_content["operation"] == "get_capabilities"
+    expected = get_capabilities(CapabilitiesRequest()).model_copy(
+        update={"operations": tuple(tool.name for tool in first)}
+    )
+    assert isinstance(result.content[0], types.TextContent)
+    assert result.content[0].text.encode() == result_json_bytes(expected)
 
 
 def test_compare_runs_summary_filters_noise_and_preserves_artifact_changes() -> None:
@@ -319,6 +343,7 @@ def test_knowledge_operations_match_python_cli_and_mcp(
     """Route one exact knowledge query through every public surface."""
     monkeypatch.setattr("viper.api.resolve_root", lambda root: root.resolve())
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     ontology = OntologySpec(
         ontology_id="viper-core",
         version="1",
@@ -531,6 +556,7 @@ def test_restore_result_matches_python_api_and_cli(
             ),
         ),
     )
+    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     calls = []
 
     def fake_restore(
@@ -585,6 +611,37 @@ def test_restore_result_matches_python_api_and_cli(
             Path("model.bin"),
         ),
     ]
+    local = expected.run.model_copy(
+        update={
+            "stored_at": expected.run.stored_at.model_copy(
+                update={"workspace": tmp_path}
+            )
+        }
+    )
+    mcp = call_tool(
+        tmp_path,
+        "execute",
+        "restore",
+        {
+            "run_reference": local.model_dump(mode="json"),
+            "output": "model.bin",
+        },
+    )
+    assert not mcp.is_error
+    assert calls[-1][1] == local
+    assert calls[-1][3] == tmp_path / "model.bin"
+    previous = len(calls)
+    foreign = call_tool(
+        tmp_path,
+        "execute",
+        "restore",
+        {
+            "run_reference": expected.run.model_dump(mode="json"),
+        },
+    )
+    assert foreign.is_error
+    assert foreign.structured_content["origin"] == "request"
+    assert len(calls) == previous
 
 
 def test_run_many_result_matches_python_api_and_cli(
@@ -839,6 +896,8 @@ def test_run_api_uses_verified_execution_identity(
         (VerificationError("private"), "verification_failed", "verification failed"),
         (FileNotFoundError("private"), "not_found", "document path does not exist"),
         (OSError("private"), "io_failed", "document could not be read"),
+        (PermissionError("private"), "io_failed", "document could not be read"),
+        (TimeoutError("private"), "io_failed", "document could not be read"),
         (
             ValueError("private"),
             "invalid_document",
@@ -880,9 +939,13 @@ def test_run_api_preserves_failure_envelopes(
     assert dispatch(operation, payload) == expected
 
 
+@pytest.mark.parametrize("operation", ("run", "retry", "execute_benchmark"))
+@pytest.mark.parametrize("attempt_status", ("failed", "cancelled", "preempted"))
 def test_api_failed_run_retains_durable_recovery_handles(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    operation: OperationName,
+    attempt_status: str,
 ) -> None:
     """Expose the failed attempt's actual paths and reference through dispatch."""
     journal = tmp_path / "journal.jsonl"
@@ -898,7 +961,7 @@ def test_api_failed_run_retains_durable_recovery_handles(
     )
     attempt = SimpleNamespace(
         attempt_id=2,
-        status="failed",
+        status=attempt_status,
         failure=SimpleNamespace(code="execution_failed", stage_id="train"),
     )
     result = RunExecutionResult.model_construct(
@@ -909,16 +972,32 @@ def test_api_failed_run_retains_durable_recovery_handles(
         publication_path=None,
     )
 
+    result._run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+
     def fail(*args: Any, **kwargs: Any) -> Any:
         """Retain the failed run emitted by the executor."""
         raise RunError("private error", result=result)
 
     monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
     monkeypatch.setattr(api, "execute_run", fail)
-    failed = dispatch("run", {"root": tmp_path, "run_spec": tmp_path / "spec.yaml"})
+    monkeypatch.setattr(api, "execute_benchmark_run", fail)
+    payload = (
+        {
+            "resolved_run": tmp_path / "resolved.yaml",
+            "benchmark_spec": tmp_path / "benchmark.yaml",
+        }
+        if operation == "execute_benchmark"
+        else {"run_spec": tmp_path / "spec.yaml"}
+    )
+    failed = dispatch(operation, {"root": tmp_path, **payload})
     assert isinstance(failed, ViperFailure)
     assert failed.details["journal"] == str(journal)
     assert failed.details["attempt_id"] == 2
+    assert failed.details["run_id"] == result.run_id
+    assert failed.details["attempt_status"] == attempt_status
+    assert failed.code == (
+        "cancelled" if attempt_status == "cancelled" else "execution_failed"
+    )
     assert failed.details["reference"] == reference.model_dump(mode="json")
     assert failed.details["stage_id"] == "train"
     observed = dispatch("status", {"path": failed.details["journal"]})
@@ -1008,6 +1087,8 @@ def test_each_knowledge_query_routes_through_all_surfaces(
     page: PrimitivePage | KnowledgePage | SimilarityPage,
 ) -> None:
     """Route every independently specified method and typed query."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     query = (
         {"view_id": "view", "view_version": "1", "values": [1.0]}
         if (operation == "search_similar")
@@ -1052,6 +1133,8 @@ def test_each_knowledge_query_routes_through_all_surfaces(
     mcp_result = call_tool(tmp_path, "read", operation, {"query": query})
     assert not mcp_result.is_error
     assert mcp_result.structured_content == expected
+    assert isinstance(mcp_result.content[0], types.TextContent)
+    assert mcp_result.content[0].text.encode() == result_json_bytes(direct)
     assert len(calls) == 4 and all(value == calls[0] for value in calls)
     invalid = KnowledgeSearchRequest(root=tmp_path, query={"unknown": True})
     with pytest.raises(ValidationError):
@@ -1254,6 +1337,8 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
     record_key: str,
 ) -> None:
     """Use the correct store method for every record, including assignment variants."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     records = _knowledge_records(tmp_path)
     record = {
         "record_kind": operation.removeprefix("publish_"),
@@ -1304,6 +1389,8 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
     mcp_result = call_tool(tmp_path, "execute", operation, payload)
     assert not mcp_result.is_error, mcp_result.structured_content
     assert mcp_result.structured_content == expected
+    assert isinstance(mcp_result.content[0], types.TextContent)
+    assert mcp_result.content[0].text.encode() == result_json_bytes(direct)
     assert (
         calls
         == [
@@ -1338,6 +1425,20 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
         rejected = dispatch(operation, missing.model_dump(mode="json"))
         assert isinstance(rejected, ViperFailure)
         assert rejected.origin == "request" and rejected.code == "invalid_request"
+    else:
+        irrelevant = request.model_copy(
+            update={"published_at": datetime(2026, 1, 1, tzinfo=UTC)}
+        )
+        with pytest.raises(ValueError, match="only accepted"):
+            HANDLER_REGISTRY[operation](irrelevant)
+        rejected = dispatch(operation, irrelevant.model_dump(mode="json"))
+        assert isinstance(rejected, ViperFailure)
+        assert rejected.origin == "request" and rejected.code == "invalid_request"
+        rejected_mcp = call_tool(
+            tmp_path, "execute", operation, {**payload, "published_at": timestamp}
+        )
+        assert rejected_mcp.is_error
+        assert rejected_mcp.structured_content["origin"] == "request"
 
 
 @pytest.mark.parametrize(
@@ -1468,7 +1569,7 @@ def test_each_knowledge_publication_routes_through_all_surfaces(
             "restore_run_artifacts",
             RestoreError("private"),
             "verification_failed",
-            "artifact restore failed private",
+            "artifact restore failed",
             {},
         ),
         (
@@ -1559,3 +1660,37 @@ def test_unknown_schema_failure_preserves_application_origin() -> None:
         details={"name": "MissingSchema"},
     )
     assert dispatch("get_schema", request.model_dump()) == raised.value.failure
+
+
+@pytest.mark.parametrize(
+    "error,code,origin",
+    (
+        (PermissionError("private"), "io_failed", "application"),
+        (TimeoutError("private"), "io_failed", "application"),
+        (ValueError("private"), "internal_error", "internal"),
+        (ValueError("catalog cursor is invalid"), "invalid_request", "application"),
+    ),
+)
+def test_catalog_backend_failures_remain_distinct(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    code: str,
+    origin: str,
+) -> None:
+    """Separate malformed requests from failures in a valid catalog operation."""
+
+    def fail(query: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(api, "resolve_root", lambda root: root.resolve())
+    monkeypatch.setattr(
+        api,
+        "catalog",
+        lambda **kwargs: SimpleNamespace(knowledge=SimpleNamespace(primitives=fail)),
+    )
+    result = dispatch("search_primitives", {"root": tmp_path, "query": {"limit": 1}})
+    assert isinstance(result, ViperFailure)
+    assert result.code == code
+    assert result.origin == origin
+    assert "private" not in result_json_bytes(result).decode()

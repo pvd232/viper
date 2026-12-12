@@ -9,9 +9,12 @@ from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 
+import pytest
+
 import viper.runtime as runtime
 from viper import _subprocess as subprocess
-from viper.cli import main
+from viper.api import REQUEST_REGISTRY
+from viper.cli import _operation_and_payload, build_parser, main
 from viper.journal import DurableJournal
 
 
@@ -344,3 +347,49 @@ class CommandLineTests(unittest.TestCase):
                 document = json.loads(process.stdout)
                 self.assertIn(document["status"], {"ok", "error"})
                 self.assertTrue(process.stdout.endswith(b"\n"))
+
+
+@pytest.mark.parametrize(
+    "argv,required",
+    (
+        (["freeze-run", "draft.yaml"], False),
+        (["preflight", "spec.yaml"], False),
+        (["run", "spec.yaml"], False),
+        (["retry", "spec.yaml"], False),
+        (["run-many", "spec.yaml"], False),
+        (["execute-benchmark", "run.yaml", "benchmark.yaml"], False),
+        (["export-run", "run.yaml", "--output", "bundle"], True),
+        (["catalog-refresh", "run.yaml"], True),
+        (["knowledge", "journal", "run.yaml"], True),
+        (["compare-runs", "left.yaml", "right.yaml"], True),
+        (["verify-run", "run.yaml"], True),
+        (["verify-benchmark", "benchmark.yaml"], True),
+        (["verify-pointer", "pointer.yaml"], True),
+        (["lineage", "run.yaml"], True),
+    ),
+)
+def test_source_approval_options_preserve_required_and_optional_fields(
+    argv: list[str],
+    required: bool,
+) -> None:
+    """Pass only explicitly approved repository URLs through the CLI."""
+    approvals = ["https://example.test/a", "https://example.test/b"]
+    parser = build_parser()
+    operation, payload = _operation_and_payload(
+        parser.parse_args(
+            [*argv, "--trust-source", approvals[0], "--trust-source", approvals[1]]
+        )
+    )
+    model = REQUEST_REGISTRY[operation]
+    assert getattr(
+        model.model_validate(payload), "trusted_source_repositories"
+    ) == frozenset(approvals)
+    if required:
+        assert main(["--json", *argv]) != 0
+    else:
+        operation, payload = _operation_and_payload(parser.parse_args(argv))
+        assert "trusted_source_repositories" not in payload
+        assert (
+            getattr(model.model_validate(payload), "trusted_source_repositories")
+            == frozenset()
+        )
