@@ -1,0 +1,249 @@
+"""Render complete recorded artifact addresses without accessing their storage."""
+
+from pathlib import Path
+from typing import NoReturn
+
+import pytest
+
+from tests.fixtures import catalog_artifact
+from viper._cli_render import render_artifact_status
+from viper._cloud import LocalSource
+from viper.artifacts import (
+    ArtifactLocalCopy,
+    ArtifactMemberStorage,
+    ArtifactStorageStatus,
+)
+from viper.catalog import CatalogPage
+from viper.references import (
+    GcsFileRef,
+    GitFileRef,
+    HuggingFaceFileRef,
+    LocalFileRef,
+    ResolvedFileRef,
+)
+
+
+@pytest.fixture
+def observed_status(tmp_path: Path) -> ArtifactStorageStatus:
+    """Keep the inspecting workspace distinct from the original snapshot owner."""
+    artifact = catalog_artifact(tmp_path)
+    return ArtifactStorageStatus(
+        workspace=tmp_path / "inspecting",
+        artifact=artifact,
+        preference="keep",
+        default_offload=True,
+        members=(
+            ArtifactMemberStorage(
+                file=artifact.files[0],
+                offload_allowed_by_policy=False,
+                local=(
+                    ArtifactLocalCopy(
+                        location=LocalSource(
+                            path="cache/payload.bin",
+                            observed_stat=(1, 2, 3, 4),
+                            custody="cache",
+                        ),
+                        state="unchanged",
+                    ),
+                ),
+                remote=(),
+            ),
+        ),
+    )
+
+
+def _backings(status: ArtifactStorageStatus, *locations) -> ArtifactStorageStatus:
+    """Attach immutable address records without contacting any provider."""
+    member = status.members[0]
+    references = tuple(
+        ResolvedFileRef(
+            sha256=member.file.file.sha256,
+            bytes=member.file.file.bytes,
+            stored_at=location,
+        )
+        for location in locations
+    )
+    return status.model_copy(
+        update={"members": (member.model_copy(update={"remote": references}),)}
+    )
+
+
+def test_status_shows_absolute_local_and_distinct_physical_gcs_locations(
+    observed_status: ArtifactStorageStatus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use the observing workspace and each backing's own physical object path."""
+    first = GcsFileRef(
+        bucket="bucket",
+        prefix="archive/viper",
+        owner="owner",
+        workspace="workspace",
+        revision="a" * 64,
+        path="copies/shared.bin",
+    )
+    second = first.model_copy(update={"revision": "b" * 64, "path": "mirrors/same.bin"})
+    status = _backings(observed_status, first, second)
+
+    def forbidden(*args: object, **kwargs: object) -> NoReturn:
+        """Reject filesystem inspection while rendering recorded metadata."""
+        raise AssertionError("renderer accessed the filesystem")
+
+    for operation in ("open", "stat", "lstat", "resolve"):
+        monkeypatch.setattr(Path, operation, forbidden)
+    rendered = render_artifact_status(status, show_paths=True)
+    assert f"WORKSPACE = {status.workspace}" in rendered
+    assert "Local unchanged: ${WORKSPACE}/cache/payload.bin" in rendered
+    assert (
+        f"gs://bucket/archive/viper/owner/workspace/{'a' * 64}/files/copies/shared.bin"
+        in rendered
+    )
+    assert (
+        f"gs://bucket/archive/viper/owner/workspace/{'b' * 64}/files/mirrors/same.bin"
+        in rendered
+    )
+    assert "Recorded remote: gs://bucket 1/1" in rendered
+    compact = render_artifact_status(status)
+    assert "gs://bucket 1/1" in compact
+    assert "/copies/shared.bin" not in compact
+    assert status.artifact.run_id in compact
+    assert all(
+        column in compact
+        for column in (
+            "ARTIFACT",
+            "STAGE",
+            "RUN",
+            "SIZE",
+            "PREFERENCE",
+            "POLICY",
+            "LOCAL",
+            "REMOTE",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "repo_type,prefix", [("model", ""), ("dataset", "datasets/"), ("space", "spaces/")]
+)
+def test_status_shows_pinned_huggingface_file_urls(
+    observed_status, repo_type, prefix
+) -> None:
+    """Include the Hub category, commit, sealed files directory, and URL escaping."""
+    reference = HuggingFaceFileRef(
+        repository="owner/repository",
+        repo_type=repo_type,
+        commit="c" * 40,
+        path="data/my atlas.h5ad",
+    )
+    rendered = render_artifact_status(
+        _backings(observed_status, reference), show_paths=True
+    )
+    assert (
+        f"https://huggingface.co/{prefix}owner/repository/resolve/{'c' * 40}"
+        "/files/data/my%20atlas.h5ad" in rendered
+    )
+
+
+def test_status_preserves_git_and_local_snapshot_coordinates(observed_status) -> None:
+    """Keep logical snapshot addresses distinct from registered local file paths."""
+    git = GitFileRef(
+        repository="https://github.com/owner/repository.git",
+        commit="d" * 40,
+        path="data/payload.bin",
+    )
+    local = LocalFileRef(
+        workspace=observed_status.workspace / "origin",
+        store="store",
+        commit="e" * 64,
+        path="logical/member.bin",
+    )
+    rendered = render_artifact_status(
+        _backings(observed_status, git, local), show_paths=True
+    )
+    assert (
+        f"git: https://github.com/owner/repository.git@{'d' * 40}:data/payload.bin"
+        in rendered
+    )
+    assert (
+        f"local store: {local.workspace}/store (snapshot {'e' * 64}; "
+        "member logical/member.bin)" in rendered
+    )
+
+
+def test_status_page_preserves_all_run_ids_and_continuation(observed_status) -> None:
+    """Render every selected artifact with its run identity and next-page cursor."""
+    other_run = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+    other = observed_status.model_copy(
+        update={
+            "artifact": observed_status.artifact.model_copy(
+                update={"run_id": other_run}
+            )
+        }
+    )
+    page = CatalogPage[ArtifactStorageStatus](
+        items=(observed_status, other), next_cursor="next-page"
+    )
+    rendered = render_artifact_status(page)
+    assert observed_status.artifact.run_id in rendered
+    assert other_run in rendered
+    assert rendered.count("Workspace default:") == 1
+    assert rendered.endswith(
+        "More results: repeat these filters with --cursor next-page"
+    )
+    assert (
+        render_artifact_status(CatalogPage[ArtifactStorageStatus](items=()))
+        == "No matching artifacts."
+    )
+
+
+def test_status_factors_exact_run_prefixes_in_detailed_locations(
+    observed_status,
+) -> None:
+    """Expand displayed aliases back to the recorded physical object address."""
+    run_id = observed_status.artifact.run_id
+    run_dir = f"runs/{run_id}"
+    member = observed_status.members[0]
+    path = f"{run_dir}/artifacts/prepare/atlas.bin"
+    local = member.local[0].model_copy(
+        update={"location": member.local[0].location.model_copy(update={"path": path})}
+    )
+    status = observed_status.model_copy(
+        update={
+            "members": (
+                member.model_copy(
+                    update={
+                        "file": member.file.model_copy(
+                            update={
+                                "file": member.file.file.model_copy(
+                                    update={"path": path}
+                                )
+                            }
+                        ),
+                        "local": (local,),
+                    }
+                ),
+            )
+        }
+    )
+    remote = GcsFileRef(
+        bucket="bucket",
+        prefix="archive/viper",
+        owner="owner",
+        workspace="workspace",
+        revision="a" * 64,
+        path=path,
+    )
+    status = _backings(status, remote)
+    rendered = render_artifact_status(
+        CatalogPage[ArtifactStorageStatus](items=(status, status)), show_paths=True
+    )
+    assert rendered.count(f"RUN_ID = {run_id}") == 1
+    assert "RUN_DIR = runs/${RUN_ID}" in rendered
+    assert (
+        "Local unchanged: ${WORKSPACE}/${RUN_DIR}/artifacts/prepare/atlas.bin"
+        in rendered
+    )
+    address = (
+        f"gs://bucket/archive/viper/owner/workspace/{'a' * 64}/files/"
+        "${RUN_DIR}/artifacts/prepare/atlas.bin"
+    )
+    assert address in rendered
+    assert address.replace("${RUN_DIR}", run_dir).endswith(f"/files/{path}")

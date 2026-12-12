@@ -28,6 +28,7 @@ from ._cloud import (
     ViperCloudProvider,
     canonical_json_bytes,
     discovery_root,
+    gcs_file_key,
     resolve_publication_source,
     restore_path,
 )
@@ -201,7 +202,7 @@ class GcsProvider(ViperCloudProvider):
         path: RelPath,
     ) -> str:
         """Return the object key for one exact workspace-relative path."""
-        return f"{self._revision_prefix(owner, workspace, revision)}/files/{path}"
+        return gcs_file_key(self.prefix, owner, workspace, revision, path)
 
     def _manifest_key(
         self,

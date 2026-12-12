@@ -31,6 +31,17 @@ from .repository import resolve_path
 PublicationSource = bytes | Path
 
 
+def gcs_file_key(
+    prefix: RelPath,
+    owner: HumanId,
+    workspace: HumanId,
+    revision: SHA256,
+    path: RelPath,
+) -> str:
+    """Select the physical object key for one member of a sealed GCS revision."""
+    return f"{prefix}/{owner}/{workspace}/{revision}/files/{path}"
+
+
 class ViperCloudError(RuntimeError):
     """Report invalid configuration or a failed cloud-storage operation."""
 

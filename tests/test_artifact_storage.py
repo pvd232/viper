@@ -28,7 +28,11 @@ from viper.artifact_values import (
     ResolvedSingleFileArtifact,
     StageArtifactRef,
 )
-from viper.artifacts import ArtifactStorageStatus, artifact_storage
+from viper.artifacts import (
+    ArtifactStorageStatus,
+    artifact_storage,
+    artifact_storage_many,
+)
 from viper.catalog import CatalogArtifact, CatalogFile
 from viper.cli import main
 from viper.cloud import ViperCloud
@@ -273,8 +277,9 @@ def test_storage_rejects_changed_catalog_membership(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.parametrize("batch", [False, True])
 def test_storage_observation_has_no_payload_or_mutation_effects(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, batch: bool
 ) -> None:
     """Keep observation on stat and read-only metadata while inferring the workspace."""
     artifact = catalog_artifact(tmp_path)
@@ -321,7 +326,11 @@ def test_storage_observation_has_no_payload_or_mutation_effects(
         if path.is_file()
     }
 
-    status = artifact_storage(artifact)
+    status = (
+        artifact_storage_many((artifact, artifact))[0]
+        if batch
+        else artifact_storage(artifact)
+    )
 
     assert status.members[0].local[0].state == "unchanged"
     assert {
@@ -515,3 +524,34 @@ def test_observation_only_registry_rejects_mutation(
         registry.set_retention(source, selection, "keep")
 
     assert registry.path.read_bytes() == before
+
+
+def test_storage_batch_reuses_byte_observations_and_preserves_preferences(
+    tmp_path, monkeypatch
+) -> None:
+    """Share copy reads across artifacts while retaining unknown and saved policies."""
+    first = catalog_artifact(tmp_path, preference="keep")
+    second = first.model_copy(update={"artifact_name": "unregistered"})
+    observe = artifact_module._observe_local_copy
+    counts = {"stat": 0, "backings": 0}
+    backing = artifact_module._recorded_remote_copies
+
+    def counted_stat(*args, **kwargs):
+        """Count actual physical copy observations."""
+        counts["stat"] += 1
+        return observe(*args, **kwargs)
+
+    def counted_backing(*args, **kwargs):
+        """Count historical backing reads by shared byte identity."""
+        counts["backings"] += 1
+        return backing(*args, **kwargs)
+
+    monkeypatch.setattr(artifact_module, "_observe_local_copy", counted_stat)
+    monkeypatch.setattr(artifact_module, "_recorded_remote_copies", counted_backing)
+    kept, unknown = artifact_storage_many((first, second), root=tmp_path)
+    assert kept.workspace == unknown.workspace == tmp_path
+    assert kept.preference == "keep" and unknown.preference is None
+    assert kept.members[0].offload_allowed_by_policy is False
+    assert unknown.members[0].offload_allowed_by_policy is None
+    assert kept.members[0].local == unknown.members[0].local
+    assert counts == {"stat": 1, "backings": 1}

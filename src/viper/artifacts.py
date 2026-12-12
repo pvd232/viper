@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import stat
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ._artifact_selection import artifact_producer, saved_artifact_selection
 from ._cloud import LocalSource
@@ -71,10 +72,21 @@ class ArtifactStorageStatus(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    artifact: CatalogArtifact
-    preference: RetentionPreference | None
-    default_offload: bool
-    members: tuple[ArtifactMemberStorage, ...]
+    workspace: Path = Field(
+        description="Workspace whose registry supplies local copy paths."
+    )
+    artifact: CatalogArtifact = Field(
+        description="Catalog identity whose storage was observed."
+    )
+    preference: RetentionPreference | None = Field(
+        description="Saved artifact preference, or absent registration."
+    )
+    default_offload: bool = Field(
+        description="Current workspace default used by inherited policy."
+    )
+    members: tuple[ArtifactMemberStorage, ...] = Field(
+        description="Policy and observed locations for each artifact member."
+    )
 
     @property
     def effective_policy(self) -> Literal["keep", "offload", "mixed", "unknown"]:
@@ -131,51 +143,73 @@ def artifact_storage(
     *,
     root: Path | None = None,
 ) -> ArtifactStorageStatus:
-    """Observe a catalog artifact using local metadata, proofs, and stat calls.
+    """Observe one artifact through the same metadata readers used for a batch."""
+    return artifact_storage_many((artifact,), root=root)[0]
 
-    This leaves payloads, publication work, and registry contents unchanged.
-    Recorded remote backing reflects earlier verification rather than live
-    remote availability. Missing registration remains explicitly unknown.
+
+def artifact_storage_many(
+    artifacts: Sequence[CatalogArtifact],
+    *,
+    root: Path | None = None,
+) -> tuple[ArtifactStorageStatus, ...]:
+    """Observe artifacts while sharing local-copy and backing reads by byte identity.
+
+    Each artifact retains its own preference and registration evidence. Payloads,
+    publication work, and registry contents remain unchanged; remote backing
+    reflects earlier verification rather than current remote availability.
     """
     root = storage_root(root)
     registry = StorageRegistry(root, observation_only=True)
     default_offload = load_storage_settings(root).offload
-    source = artifact.files[0].snapshot
-    if any(member.snapshot != source for member in artifact.files):
-        raise StorageRegistryError("artifact members belong to different snapshots")
-    selection = StageArtifactRef(
-        stage_id=artifact.stage_id, artifact_name=artifact.artifact_name
-    )
-    preference, permissions = registry.artifact_policy(
-        source, selection, default_offload=default_offload
-    )
-    if preference is not None and set(permissions) != {
-        member.file for member in artifact.files
-    }:
-        raise StorageRegistryError(
-            "catalog artifact differs from registered membership"
-        )
     observed: dict[tuple[str, int], ArtifactMemberStorage] = {}
-    members = []
-    for member in artifact.files:
-        identity = (member.file.sha256, member.file.bytes)
-        if identity not in observed:
-            observed[identity] = ArtifactMemberStorage(
-                file=member,
-                offload_allowed_by_policy=permissions.get(member.file),
-                local=tuple(
-                    _observe_local_copy(root, location, member.file.bytes)
-                    for location in registry.locations(member.file)
-                ),
-                remote=_recorded_remote_copies(registry, member),
+    results = []
+    for artifact in artifacts:
+        source = artifact.files[0].snapshot
+        if any(member.snapshot != source for member in artifact.files):
+            raise StorageRegistryError("artifact members belong to different snapshots")
+        selection = StageArtifactRef(
+            stage_id=artifact.stage_id, artifact_name=artifact.artifact_name
+        )
+        preference, permissions = registry.artifact_policy(
+            source, selection, default_offload=default_offload
+        )
+        if preference is not None and set(permissions) != {
+            member.file for member in artifact.files
+        }:
+            raise StorageRegistryError(
+                "catalog artifact differs from registered membership"
             )
-        members.append(observed[identity].model_copy(update={"file": member}))
-    return ArtifactStorageStatus(
-        artifact=artifact,
-        preference=preference,
-        default_offload=default_offload,
-        members=tuple(members),
-    )
+        members = []
+        for member in artifact.files:
+            identity = (member.file.sha256, member.file.bytes)
+            if identity not in observed:
+                observed[identity] = ArtifactMemberStorage(
+                    file=member,
+                    offload_allowed_by_policy=None,
+                    local=tuple(
+                        _observe_local_copy(root, location, member.file.bytes)
+                        for location in registry.locations(member.file)
+                    ),
+                    remote=_recorded_remote_copies(registry, member),
+                )
+            members.append(
+                observed[identity].model_copy(
+                    update={
+                        "file": member,
+                        "offload_allowed_by_policy": permissions.get(member.file),
+                    }
+                )
+            )
+        results.append(
+            ArtifactStorageStatus(
+                workspace=root,
+                artifact=artifact,
+                preference=preference,
+                default_offload=default_offload,
+                members=tuple(members),
+            )
+        )
+    return tuple(results)
 
 
 def artifact(

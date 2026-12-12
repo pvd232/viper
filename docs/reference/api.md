@@ -288,7 +288,10 @@ All run-backed queries accept exact `run_ids`.
 `viper.artifacts.artifact_storage(artifact, root=None)` observes a selected
 `CatalogArtifact` through local metadata and returns `ArtifactStorageStatus`.
 The typed `api.artifact_status()` operation selects it by full run ID and optional
-artifact name. See [storage observations](../how-to/catalog-knowledge-mcp.md#inspect-artifact-storage)
+artifact name, or accepts an `ArtifactQuery` and returns a
+`CatalogPage[ArtifactStorageStatus]`. `artifact_storage_many()` observes catalog
+rows together, sharing copy reads by byte identity. Each status carries the
+inspection workspace used to interpret registered local paths. See [storage observations](../how-to/catalog-knowledge-mcp.md#inspect-artifact-storage)
 for per-member policy, local-copy states, and historical backing evidence.
 `viper.knowledge.knowledge()` opens the immutable knowledge publisher;
 `catalog().knowledge` opens exact and similarity queries over indexed knowledge records.

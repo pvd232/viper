@@ -4,8 +4,8 @@ The installed `viper` command maps each subcommand to one typed operation.
 
 ## Output mode
 
-`search-artifacts` prints a table and `artifact-status` prints an artifact storage
-summary. Other commands print indented JSON. Put `--json` before any subcommand
+`search-artifacts` and `artifact-status` print compact tables. Add `--paths` to
+`artifact-status` for labeled local and recorded cloud locations. Other commands print indented JSON. Put `--json` before any subcommand
 for its typed success or failure document in compact JSON:
 
 ```bash
@@ -72,23 +72,28 @@ Search by output name, producer stage, full run ID, or scientific data role:
 ```bash
 viper search-artifacts --artifact atlas --artifact cell_qc
 viper search-artifacts --stage prepare --role train --limit 10
-viper artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas
+viper artifact-status --artifact atlas --artifact cell_qc
+viper artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas --paths
 viper --json artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact prepare.atlas
 ```
 
-Use a full run ID from the table in place of the example ID. Repeat `--artifact`,
-`--stage`, `--run`, or `--role` to select several values within that filter.
+Use a full run ID from the table in place of the example ID. Both discovery and status accept repeated `--artifact`,
+`--stage`, `--run`, or `--role` filters. Status name filters include every matching
+run; they preserve earlier versions rather than selecting the latest implicitly.
 Different filters intersect. `--query` accepts the existing JSON query fields;
 assign each field through either a flag or JSON to avoid conflicting definitions.
-Continue a paged search with its printed `--cursor` and the same filters.
+Continue either paged command with its printed `--cursor` and the same filters.
 
-`artifact-status` and `retain --run` share the same catalog lookup and artifact
-selection. Supply `STAGE.ARTIFACT` when several stages use the same output name.
+`artifact-status --run ID --artifact NAME` and `retain --run` share the same
+exact catalog selection. A status query uses `--limit` and `--cursor` to page
+through several selections. Supply `STAGE.ARTIFACT` when several stages use the same output name.
 Use `retain` with `--keep`, `--offload`, or `--inherit` to change that selection's
 preference; see [the retention examples](../how-to/cloud-storage.md#local-availability-and-retention).
 The status summary separates the saved
 preference, workspace default, shared-file policy, local copies, and recorded
-verified backing. Missing registry evidence is reported as unknown. For the
+verified backing. The summary identifies cloud buckets; `--paths` expands local
+paths and complete cloud addresses, including shared backing under another
+filename. Missing registry evidence is reported as unknown. For the
 meaning of these observations, see [artifact storage inspection](../how-to/catalog-knowledge-mcp.md#inspect-artifact-storage).
 
 ## Knowledge commands

@@ -107,24 +107,31 @@ shows how to pass a selected row directly to `viper.artifacts.artifact()`.
 
 ## Inspect artifact storage
 
-List saved artifacts, then use a full run ID from the table to inspect one output.
+Inspect several outputs by name, or use a full run ID to select one output.
 The ID below belongs to the small documentation fixture; replace it with your
 selected run ID in your workspace.
 
 ```bash
 viper search-artifacts --artifact atlas --artifact cell_qc
-viper artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas
+viper artifact-status --artifact atlas --artifact cell_qc
+viper artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas --paths
 viper --json artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas
 ```
+
+The default table shows each run, policy, local coverage, and recorded cloud
+location. `--paths` switches to expanded locations with shared path aliases. Repeat filters to
+include several values, and use `--limit` and `--cursor` for paging.
 
 The same observation is available through the typed API:
 
 ```python
 from viper.api import ArtifactStatusRequest, artifact_status
+from viper.artifacts import ArtifactStorageStatus
 
 status = artifact_status(
     ArtifactStatusRequest(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV", artifact="atlas")
 )
+assert isinstance(status.result, ArtifactStorageStatus)
 print(status.result.preference)
 ```
 
@@ -133,7 +140,11 @@ accepts the same `run_id` and `artifact`, plus a `preference` of `keep`, `offloa
 or `inherit`. See [the matching CLI commands](cloud-storage.md#local-availability-and-retention).
 
 `viper.artifacts.artifact_storage()` accepts a `CatalogArtifact` directly and
-returns the same `ArtifactStorageStatus` value. Inspection reads the local
+returns the same `ArtifactStorageStatus` value. For batches,
+`artifact_storage_many()` shares copy observations across the supplied catalog
+rows. `ArtifactStatusRequest(query=ArtifactQuery(...))` returns a
+`CatalogPage[ArtifactStorageStatus]` in `result`; the query is exclusive with
+`run_id` and `artifact`. Inspection reads the local
 catalog, storage registry, and recorded backing proofs, then observes filesystem
 metadata. It runs outside the publication and restoration workflows.
 

@@ -27,7 +27,7 @@ from ._source import RunFetcher, run_git
 from ._storage_registry import StorageRegistryError
 from ._terminal import read_local_benchmark_terminal, read_local_run_terminal
 from .artifact_values import ArtifactPointer, StageArtifactRef
-from .artifacts import ArtifactStorageStatus, artifact_storage
+from .artifacts import ArtifactStorageStatus, artifact_storage, artifact_storage_many
 from .authoring import StageSelectionError, run_artifact
 from .authoring import freeze_stage_plan as freeze_saved_stage
 from .authoring import input as author_input
@@ -39,6 +39,7 @@ from .catalog import (
     BenchmarkQuery,
     CatalogArtifact,
     CatalogBenchmarkSource,
+    CatalogPage,
     CatalogRefreshResult,
     CatalogRunSource,
     MeasurementPage,
@@ -766,18 +767,46 @@ class RetainSuccess(SuccessModel):
 
 
 class ArtifactStatusRequest(APIModel):
-    """Select one indexed artifact for read-only storage observation."""
+    """Observe one exact selection or a page selected by catalog filters."""
 
-    run_id: RunId
-    artifact: StageArtifactRef | ArtifactName | None = None
-    root: Path | None = None
+    run_id: RunId | None = Field(
+        default=None, description="Exact producer run for a unique artifact selection."
+    )
+    artifact: StageArtifactRef | ArtifactName | None = Field(
+        default=None,
+        description="Output within run_id; a bare name must identify one stage.",
+    )
+    query: ArtifactQuery | None = Field(
+        default=None,
+        description="Catalog filters and paging for matching artifacts.",
+    )
+    root: Path | None = Field(
+        default=None,
+        description="Inspection workspace, inferred from the current directory.",
+    )
+
+    @model_validator(mode="after")
+    def validate_selection(self) -> Self:
+        """Keep exact selection and paged query operands mutually exclusive."""
+        if self.query is not None and (
+            self.run_id is not None or self.artifact is not None
+        ):
+            raise ValueError("use query or run_id/artifact, rather than both")
+        if self.artifact is not None and self.run_id is None:
+            raise ValueError("artifact requires run_id; use query for name filters")
+        return self
 
 
 class ArtifactStatusSuccess(SuccessModel):
-    """Return current local policy and recorded storage evidence."""
+    """Return one storage observation or a deterministic page of observations."""
 
-    operation: Literal["artifact_status"] = "artifact_status"
-    result: ArtifactStorageStatus
+    operation: Literal["artifact_status"] = Field(
+        default="artifact_status",
+        description="Operation that produced these observations.",
+    )
+    result: ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus] = Field(
+        description="One artifact or a page of observations with a continuation cursor."
+    )
 
 
 class RunManyRequest(_OptionalSourceTrust):
@@ -1846,13 +1875,22 @@ def retain(request: RetainRequest) -> RetainSuccess:
 
 
 def artifact_status(request: ArtifactStatusRequest) -> ArtifactStatusSuccess:
-    """Observe one exact catalog selection without opening artifact payloads."""
+    """Observe exact or filtered catalog selections without reading payloads."""
     root = _root(request.root, "artifact_status")
-    artifact = _indexed_artifact(
-        root, request.run_id, request.artifact, "artifact_status"
-    )
-    with _errors("artifact_status", run_id=str(request.run_id)):
-        result = artifact_storage(artifact, root=root)
+    result: ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus]
+    if request.run_id is not None:
+        artifact = _indexed_artifact(
+            root, request.run_id, request.artifact, "artifact_status"
+        )
+        with _errors("artifact_status", run_id=str(request.run_id)):
+            result = artifact_storage(artifact, root=root)
+    else:
+        page = catalog(root=root).artifacts(request.query or ArtifactQuery())
+        with _errors("artifact_status", path=root):
+            observations = artifact_storage_many(page.items, root=root)
+        result = CatalogPage[ArtifactStorageStatus](
+            items=observations, next_cursor=page.next_cursor
+        )
     return ArtifactStatusSuccess(result=result)
 
 

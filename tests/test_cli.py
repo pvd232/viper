@@ -443,14 +443,15 @@ def test_artifact_filter_flags_share_the_typed_query() -> None:
         ("--cursor", "cursor", "page"),
     ],
 )
+@pytest.mark.parametrize("command", ["search-artifacts", "artifact-status"])
 def test_artifact_query_conflicts_are_typed_cli_errors(
-    capsys, flag, field, value
+    capsys, flag, field, value, command
 ) -> None:
     """Reject overlapping representations while preserving one JSON document."""
     status = main(
         [
             "--json",
-            "search-artifacts",
+            command,
             flag,
             value,
             "--query",
@@ -565,15 +566,15 @@ def test_artifact_status_human_output_distinguishes_policy_and_presence(
                 str(selected.run_id),
                 "--artifact",
                 "prepare.atlas",
+                "--paths",
             ]
         )
         == 0
     )
     captured = capsys.readouterr()
-    assert "Preference: keep" in captured.out
-    assert "Effective policy: keep" in captured.out
-    assert "Local: 0/1 members" in captured.out and "missing:" in captured.out
-    assert "Recorded remote backing: 0/1" in captured.out
+    assert "Preference: keep; policy: keep" in captured.out
+    assert "Local: 0/1" in captured.out and "Local missing:" in captured.out
+    assert str(tmp_path) in captured.out
     assert captured.err == ""
 
 
@@ -636,3 +637,57 @@ def test_retain_rejects_conflicting_or_incomplete_cli_selectors(
     assert main(["--json", "retain", *arguments]) != 0
     result = json.loads(capsys.readouterr().out)
     assert result["code"] == "invalid_request"
+
+
+def test_artifact_status_filters_show_all_matching_runs_and_cursor(
+    tmp_path, capsys
+) -> None:
+    """Repeat artifact filters without run IDs and retain paging and empty output."""
+    first = catalog_artifact(tmp_path)
+    second = catalog_artifact(
+        tmp_path, run_id="01ARZ3NDEKTSV4RRFFQ69G5FAW", artifact_name="slim_atlas"
+    )
+    catalog_artifact(tmp_path, artifact_name="cell_qc")
+    arguments = [
+        "artifact-status",
+        "--root",
+        str(tmp_path),
+        "--artifact",
+        "atlas",
+        "--artifact",
+        "slim_atlas",
+    ]
+    assert main(arguments) == 0
+    output = capsys.readouterr().out
+    assert first.artifact_name in output and second.artifact_name in output
+    assert "prepare" in output
+    assert str(first.run_id) in output and str(second.run_id) in output
+    assert "cell_qc" not in output
+    assert main([*arguments, "--limit", "1"]) == 0
+    output = capsys.readouterr().out
+    cursor = output.split("--cursor ")[1].strip()
+    assert "slim_atlas" not in output
+    assert main([*arguments, "--limit", "1", "--cursor", cursor]) == 0
+    assert "slim_atlas" in capsys.readouterr().out
+    assert (
+        main(["artifact-status", "--root", str(tmp_path), "--artifact", "absent"]) == 0
+    )
+    assert capsys.readouterr().out == "No matching artifacts.\n"
+
+
+def test_artifact_status_rejects_invalid_exact_selector(capsys) -> None:
+    """Return a CLI error for malformed qualified selection without a traceback."""
+    assert (
+        main(
+            [
+                "--json",
+                "artifact-status",
+                "--run",
+                "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "--artifact",
+                "a.b.c",
+            ]
+        )
+        == 1
+    )
+    assert json.loads(capsys.readouterr().out)["origin"] == "cli"

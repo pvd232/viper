@@ -239,6 +239,26 @@ def _write_json_sidecar(path: Path, value: dict[str, Any]) -> None:
     )
 
 
+def _add_artifact_filters(parser: ArgumentParser) -> None:
+    """Share repeatable catalog filters between artifact discovery and observation."""
+    for flag, field in (
+        ("artifact", "artifact_names"),
+        ("stage", "stage_ids"),
+        ("run", "run_ids"),
+        ("role", "data_roles"),
+    ):
+        parser.add_argument(
+            f"--{flag}",
+            dest=field,
+            action="append",
+            default=argparse.SUPPRESS,
+            metavar=flag.upper(),
+            help=f"exact {flag} filter; repeat to include several values",
+        )
+    parser.add_argument("--limit", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--cursor", default=argparse.SUPPRESS)
+
+
 def build_parser() -> ArgumentParser:
     """Build the VIPER command parser and its API subcommands."""
     parser = ViperArgumentParser(prog="viper")
@@ -348,22 +368,7 @@ def build_parser() -> ArgumentParser:
             help="exact query model as one JSON object",
         )
         if name == "search-artifacts":
-            for flag, field in (
-                ("artifact", "artifact_names"),
-                ("stage", "stage_ids"),
-                ("run", "run_ids"),
-                ("role", "data_roles"),
-            ):
-                search.add_argument(
-                    f"--{flag}",
-                    dest=field,
-                    action="append",
-                    default=argparse.SUPPRESS,
-                    metavar=flag.upper(),
-                    help=f"exact {flag} filter; repeat to include several values",
-                )
-            search.add_argument("--limit", type=int, default=argparse.SUPPRESS)
-            search.add_argument("--cursor", default=argparse.SUPPRESS)
+            _add_artifact_filters(search)
 
     knowledge = commands.add_parser(
         "knowledge",
@@ -464,13 +469,14 @@ def build_parser() -> ArgumentParser:
 
     artifact_status = rooted("artifact-status", "inspect indexed artifact storage")
     artifact_status.add_argument(
-        "--run", dest="run_id", required=True, metavar="RUN_ID"
+        "--query", type=parse_query, default={}, help="exact artifact query as JSON"
     )
+    _add_artifact_filters(artifact_status)
     artifact_status.add_argument(
-        "--artifact",
-        type=parse_retention_selector,
-        metavar="STAGE.ARTIFACT|NAME",
-        help="artifact selector; optional when the run has one indexed artifact",
+        "--paths",
+        dest="show_paths",
+        action="store_true",
+        help="show expanded local and recorded cloud locations",
     )
 
     rooted(
@@ -581,7 +587,8 @@ def _operation_and_payload(
             selectors.append({"stage_id": stage_id, "artifact_name": artifact_name})
         values["artifacts"] = selectors
         values["repository_root"] = values.pop("root")
-    if operation == "search_artifacts":
+    if operation in {"search_artifacts", "artifact_status"}:
+        explicit_query = bool(values["query"])
         query = values["query"].copy()
         for field in (
             "artifact_names",
@@ -598,7 +605,24 @@ def _operation_and_payload(
                     )
                 query[field] = values.pop(field)
         values["query"] = query
+        if (
+            operation == "artifact_status"
+            and not explicit_query
+            and set(query) <= {"run_ids", "artifact_names"}
+            and len(query.get("run_ids", ())) == 1
+            and len(query.get("artifact_names", ())) <= 1
+        ):
+            values.pop("query")
+            values["run_id"] = query["run_ids"][0]
+            names = query.get("artifact_names", ())
+            try:
+                values["artifact"] = (
+                    parse_retention_selector(names[0]) if names else None
+                )
+            except argparse.ArgumentTypeError as error:
+                raise CliParseError(str(error)) from error
     values.pop("summary_output", None)
+    values.pop("show_paths", None)
     return operation, values
 
 
@@ -636,6 +660,7 @@ def _render(
     *,
     json_output: bool,
     completion_times: dict[str, datetime] | None = None,
+    show_paths: bool = False,
 ) -> int:
     """Write one result to its declared channel and return an exit status."""
     if json_output:
@@ -644,7 +669,7 @@ def _render(
         print(
             render_artifacts(result.page, completion_times or {})
             if isinstance(result, SearchArtifactsSuccess)
-            else render_artifact_status(result.result)
+            else render_artifact_status(result.result, show_paths=show_paths)
         )
         for warning in result.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
@@ -710,7 +735,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         result = result.model_copy(update={"warnings": (*result.warnings, *warnings)})
     return _render(
-        result, json_output=parsed.json_output, completion_times=completion_times
+        result,
+        json_output=parsed.json_output,
+        completion_times=completion_times,
+        show_paths=getattr(parsed, "show_paths", False),
     )
 
 

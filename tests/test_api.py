@@ -49,8 +49,14 @@ from viper.api import (
     validate_stage,
 )
 from viper.artifact_values import StageArtifactRef
-from viper.artifacts import artifact_storage
-from viper.catalog import Catalog, CatalogArtifact, CatalogRefreshResult, RunQuery
+from viper.artifacts import ArtifactStorageStatus, artifact_storage
+from viper.catalog import (
+    Catalog,
+    CatalogArtifact,
+    CatalogPage,
+    CatalogRefreshResult,
+    RunQuery,
+)
 from viper.cli import _compare_runs_summary, main
 from viper.evidence import VerificationError
 from viper.execution._stage import StageExecutionError
@@ -1486,6 +1492,7 @@ def test_artifact_status_checks_selector_ambiguity_beyond_one_catalog_page(
         },
     )
     assert isinstance(exact, api.ArtifactStatusSuccess)
+    assert isinstance(exact.result, ArtifactStorageStatus)
     assert exact.result.artifact == item
 
 
@@ -1646,3 +1653,68 @@ def test_retain_index_requires_verified_producer_before_policy_change(tmp_path) 
     assert result.operation == "retain"
     assert result.code == "verification_failed"
     assert artifact_storage(item, root=tmp_path).preference == "inherit"
+
+
+def test_artifact_status_query_pages_match_cli_and_mcp(tmp_path, capsys) -> None:
+    """Observe repeated name filters through one paged API across every adapter."""
+    first = catalog_artifact(tmp_path, preference="keep")
+    second = catalog_artifact(
+        tmp_path, run_id="01ARZ3NDEKTSV4RRFFQ69G5FAW", artifact_name="slim_atlas"
+    )
+    catalog_artifact(tmp_path, artifact_name="cell_qc")
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    query: dict[str, Any] = {"artifact_names": ["atlas", "slim_atlas"], "limit": 1}
+    result = dispatch("artifact_status", {"root": tmp_path, "query": query})
+    assert isinstance(result, api.ArtifactStatusSuccess)
+    assert isinstance(result.result, CatalogPage)
+    assert [item.artifact for item in result.result.items] == [first]
+    assert result.result.next_cursor is not None
+    assert (
+        api.ArtifactStatusSuccess.model_validate_json(result_json_bytes(result))
+        == result
+    )
+    assert (
+        main(
+            [
+                "--json",
+                "artifact-status",
+                "--root",
+                str(tmp_path),
+                "--artifact",
+                "atlas",
+                "--artifact",
+                "slim_atlas",
+                "--limit",
+                "1",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.encode() == result_json_bytes(result)
+    query["cursor"] = result.result.next_cursor
+    next_result = dispatch("artifact_status", {"root": tmp_path, "query": query})
+    assert isinstance(next_result, api.ArtifactStatusSuccess)
+    assert isinstance(next_result.result, CatalogPage)
+    assert [item.artifact for item in next_result.result.items] == [second]
+    assert next_result.result.next_cursor is None
+    assert call_tool(
+        tmp_path, "read", "artifact_status", {"query": query}
+    ).structured_content == next_result.model_dump(mode="json")
+    assert {
+        path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()
+    } == before
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"artifact": "atlas"},
+        {"run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "query": {}},
+        {"artifact": "atlas", "query": {}},
+    ],
+)
+def test_artifact_status_rejects_mixed_selection_modes(payload) -> None:
+    """Reject conflicting exact and query operands before workspace access."""
+    result = dispatch("artifact_status", payload)
+    assert isinstance(result, ViperFailure)
+    assert result.code == "invalid_request"
