@@ -118,9 +118,12 @@ viper artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas --paths
 viper --json artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas
 ```
 
-The default table shows each run, policy, local coverage, and recorded cloud
-location. `--paths` switches to expanded locations with shared path aliases. Repeat filters to
-include several values, and use `--limit` and `--cursor` for paging.
+The default table shows each run, retention policy, local coverage, and recorded
+cloud location. `PREFERENCE` is the saved setting; `POLICY` resolves `inherit`
+against the workspace default. `LOCAL` counts available members and adds `shared`
+when another artifact keeps any of those local files despite this artifact's
+offload policy. `--paths` switches to expanded locations with shared path aliases.
+Repeat filters to include several values, and use `--limit` and `--cursor` for paging.
 
 The same observation is available through the typed API:
 
@@ -152,7 +155,8 @@ metadata. It runs outside the publication and restoration workflows.
 | --- | --- |
 | Saved preference | `keep`, `offload`, or `inherit` for this artifact; unknown when its registry record is absent. |
 | Workspace offload | The current workspace default used by `inherit`. |
-| Policy for each member | Whether all artifacts sharing those bytes permit offload; another artifact's `keep` can protect a member. |
+| Artifact retention policy | `retention_policy` resolves the saved preference against that default; absent registration remains `unknown`. |
+| Offload permission for each member | Whether all artifacts sharing those bytes permit offload; another artifact's `keep` can protect a member. `effective_policy` summarizes these shared-file permissions. |
 | Local copy | A registered path is unchanged, changed, missing, or unreadable according to its current filesystem metadata. Unchanged metadata preserves the recorded observation; it is separate from a fresh content hash. |
 | Recorded verified backing | A locally recorded proof of an earlier verified remote copy. Its current remote availability requires a separate retrieval. |
 

@@ -141,12 +141,16 @@ def _remote_summary(status: ArtifactStorageStatus) -> str:
 
 
 def _local_summary(status: ArtifactStorageStatus) -> str:
-    """Count members with at least one unchanged registered local copy."""
-    count = sum(
-        any(copy.state == "unchanged" for copy in member.local)
+    """Count local members and identify retention required by another artifact."""
+    local = [
+        member
         for member in status.members
+        if any(copy.state == "unchanged" for copy in member.local)
+    ]
+    shared = status.retention_policy == "offload" and any(
+        member.offload_allowed_by_policy is False for member in local
     )
-    return f"{count}/{len(status.members)}"
+    return f"{len(local)}/{len(status.members)}" + (" shared" if shared else "")
 
 
 def _status_paths(statuses: Sequence[ArtifactStorageStatus]) -> list[str]:
@@ -170,22 +174,18 @@ def _status_paths(statuses: Sequence[ArtifactStorageStatus]) -> list[str]:
                     "",
                     f"Artifact: {artifact.stage_id}.{artifact.artifact_name}",
                     f"Preference: {status.preference or 'unregistered'}; "
-                    f"policy: {status.effective_policy}",
-                    f"Local: {_local_summary(status)} members unchanged by stat",
+                    f"policy: {status.retention_policy}",
+                    f"Local: {_local_summary(status)}",
                     f"Recorded remote: {_remote_summary(status)}",
                 )
             )
             for member in status.members:
-                policy = (
-                    "unknown"
-                    if member.offload_allowed_by_policy is None
-                    else "offload"
-                    if member.offload_allowed_by_policy
-                    else "keep"
-                )
+                permission = {True: "allowed", False: "blocked", None: "unknown"}[
+                    member.offload_allowed_by_policy
+                ]
                 lines.append(
                     f"Member: {_run_path(member.file.file.path, run_dir)} "
-                    f"({_size(member.file.file.bytes)}; policy: {policy})"
+                    f"({_size(member.file.file.bytes)}; offload: {permission})"
                 )
                 lines.extend(
                     f"  Local {copy.state}: "
@@ -238,7 +238,7 @@ def render_artifact_status(
                 str(item.artifact.run_id),
                 _size(sum(member.file.file.bytes for member in item.members)),
                 item.preference or "unregistered",
-                item.effective_policy,
+                item.retention_policy,
                 _local_summary(item),
                 _remote_summary(item),
             )

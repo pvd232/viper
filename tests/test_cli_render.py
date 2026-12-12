@@ -1,5 +1,6 @@
 """Render complete recorded artifact addresses without accessing their storage."""
 
+import re
 from pathlib import Path
 from typing import NoReturn
 
@@ -247,3 +248,85 @@ def test_status_factors_exact_run_prefixes_in_detailed_locations(
     )
     assert address in rendered
     assert address.replace("${RUN_DIR}", run_dir).endswith(f"/files/{path}")
+
+
+@pytest.mark.parametrize(
+    "preference,default,permission,state,policy,local",
+    [
+        ("inherit", False, False, "unchanged", "keep", "1/1"),
+        ("inherit", True, True, "unchanged", "offload", "1/1"),
+        ("keep", True, False, "unchanged", "keep", "1/1"),
+        ("offload", False, True, "unchanged", "offload", "1/1"),
+        ("offload", False, False, "unchanged", "offload", "1/1 shared"),
+        ("inherit", True, False, "unchanged", "offload", "1/1 shared"),
+        ("offload", False, False, "missing", "offload", "0/1"),
+        ("offload", False, False, "changed", "offload", "0/1"),
+        ("offload", False, False, "unreadable", "offload", "0/1"),
+        ("offload", False, None, "unchanged", "offload", "1/1"),
+        (None, True, None, "unchanged", "unknown", "1/1"),
+    ],
+)
+def test_status_separates_artifact_policy_from_shared_local_retention(
+    observed_status, preference, default, permission, state, policy, local
+) -> None:
+    """Keep artifact policy stable while identifying shared unchanged local bytes."""
+    member = observed_status.members[0]
+    status = observed_status.model_copy(
+        update={
+            "preference": preference,
+            "default_offload": default,
+            "members": (
+                member.model_copy(
+                    update={
+                        "offload_allowed_by_policy": permission,
+                        "local": (member.local[0].model_copy(update={"state": state}),),
+                    }
+                ),
+            ),
+        }
+    )
+    row = next(
+        line
+        for line in render_artifact_status(status).splitlines()
+        if line.startswith("atlas ")
+    )
+    assert re.split(r" {2,}", row)[5:7] == [policy, local]
+    detailed = render_artifact_status(status, show_paths=True)
+    assert f"Preference: {preference or 'unregistered'}; policy: {policy}" in detailed
+    assert f"Local: {local}" in detailed.splitlines()
+    eligibility = (
+        "unknown" if permission is None else "allowed" if permission else "blocked"
+    )
+    assert f"offload: {eligibility})" in detailed
+
+
+def test_status_identifies_partial_shared_retention_in_a_mixed_bundle(
+    observed_status,
+) -> None:
+    """Show shared local members while the artifact itself permits offload."""
+    blocked = observed_status.members[0]
+    allowed = blocked.model_copy(update={"offload_allowed_by_policy": True})
+    missing = blocked.model_copy(
+        update={
+            "local": (blocked.local[0].model_copy(update={"state": "missing"}),),
+        }
+    )
+    status = observed_status.model_copy(
+        update={
+            "preference": "inherit",
+            "default_offload": True,
+            "members": (blocked, allowed, missing),
+        }
+    )
+    assert status.effective_policy == "mixed"
+    row = next(
+        line
+        for line in render_artifact_status(status).splitlines()
+        if line.startswith("atlas ")
+    )
+    assert re.split(r" {2,}", row)[5:7] == ["offload", "2/3 shared"]
+    detailed = render_artifact_status(status, show_paths=True)
+    assert "Preference: inherit; policy: offload" in detailed
+    assert "Local: 2/3 shared" in detailed.splitlines()
+    assert "offload: allowed)" in detailed
+    assert "offload: blocked)" in detailed

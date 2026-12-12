@@ -89,6 +89,15 @@ class ArtifactStorageStatus(BaseModel):
     )
 
     @property
+    def retention_policy(self) -> Literal["keep", "offload", "unknown"]:
+        """Resolve this artifact's preference against the workspace default."""
+        if self.preference is None:
+            return "unknown"
+        if self.preference == "inherit":
+            return "offload" if self.default_offload else "keep"
+        return self.preference
+
+    @property
     def effective_policy(self) -> Literal["keep", "offload", "mixed", "unknown"]:
         """Summarize shared-byte eligibility across every artifact member."""
         permissions = {member.offload_allowed_by_policy for member in self.members}
