@@ -33,6 +33,7 @@ from viper.outputs import OutputSpec
 from viper.references import FileIdentity, LocalFileRef, ResolvedFileRef
 from viper.reuse import ReuseFileIdentity, ReuseInputIdentity
 from viper.stages import StageApplication, StageContextBinding
+from viper.workspace import attempt_output_paths
 
 _RUN = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
 
@@ -59,12 +60,16 @@ def test_attempt_outputs_preserve_previous_original_and_logical_address(
     declaration = _output()
     paths = []
     for attempt, raw in ((1, b"candidate"), (2, b"confirmation")):
-        output_root = (
-            tmp_path / f".viper/workspaces/{_RUN}/attempt-{attempt}/stages/build"
-        )
         actual = _resolved_output_paths(
-            tmp_path, {"result": declaration}, output_root=output_root
+            tmp_path,
+            attempt_output_paths(_RUN, attempt, "build", {"result": declaration}),
         )["result"]
+        assert (
+            actual
+            == tmp_path
+            / f".viper/workspaces/{_RUN}/attempt-{attempt}"
+            / "stages/build/result/result.bin"
+        )
         actual.parent.mkdir(parents=True, exist_ok=True)
         actual.write_bytes(raw)
         artifact = _resolve_artifact(tmp_path, declaration, output_path=actual)
@@ -152,7 +157,6 @@ def test_stage_child_holds_inputs_before_validation_and_releases_on_failure(
     context = StageWorkerContext(
         repository_root=tmp_path,
         run_spec_path=tmp_path / "run.yaml",
-        stage_spec_path=tmp_path / "stage.yaml",
         binding=binding,
         implementation=stage_implementation_ref("build.py"),
         plan_identity=_identity(b"{}"),

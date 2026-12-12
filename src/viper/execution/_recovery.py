@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -33,42 +34,55 @@ def _allocation(
     return purpose, plan
 
 
-def _saved_attempt(
-    directory: Path, attempt_id: int, fetcher: RunFetcher
-) -> tuple[RunAttempt, bytes, RunPlanRef]:
-    """Read a saved attempt and recover its bound allocation metadata."""
-    path = directory / "resolved.yaml"
-    raw = path.read_bytes()
-    attempt = RunAttempt.model_validate(parse_yaml_bytes(raw))
-    entries = parse_journal_bytes(fetcher.read(attempt.journal))
-    purpose, plan = _allocation(entries, path)
-    if (
-        attempt.attempt_id != attempt_id
-        or attempt.purpose != purpose
-        or entries[-1].state != "terminal"
-    ):
-        raise WorkspaceError(f"attempt allocation differs from {path}")
-    return attempt, raw, plan
+@dataclass(frozen=True)
+class AbandonedAttempt:
+    """Retain the exact local evidence selected under the run lock."""
+
+    attempt_id: int
+    path: Path
+    raw: bytes
+    entries: tuple[JournalEntry, ...]
+    purpose: AttemptPurpose
+    plan: RunPlanRef
+    attempt: RunAttempt | None
 
 
-def abandoned_plan_reference(
-    workspaces: Mapping[int, Path], evidence: Mapping[int, Path], fetcher: RunFetcher
-) -> RunPlanRef | None:
-    """Select the original plan for an abandoned run with a missing terminal head."""
-    plans = {
-        _allocation(DurableJournal(path / "control/journal.jsonl").read(), path)[1]
-        for attempt_id, path in workspaces.items()
-        if attempt_id not in evidence
-        or not (evidence[attempt_id] / "resolved.yaml").is_file()
-    }
-    plans.update(
-        _saved_attempt(path, attempt_id, fetcher)[2]
-        for attempt_id, path in evidence.items()
-        if (path / "resolved.yaml").is_file()
-    )
-    if len(plans) > 1:
-        raise WorkspaceError("abandoned attempts reference different plans")
-    return next(iter(plans), None)
+def read_abandoned_attempts(
+    workspaces: Mapping[int, Path],
+    evidence: Mapping[int, Path],
+    fetcher: RunFetcher,
+    known_attempts: tuple[RunAttempt, ...] = (),
+) -> tuple[AbandonedAttempt, ...]:
+    """Read each unlisted allocation once, retaining its local evidence bytes."""
+    known = {attempt.attempt_id for attempt in known_attempts}
+    abandoned = []
+    for attempt_id in sorted((set(workspaces) | set(evidence)) - known):
+        attempt = None
+        if (
+            attempt_id in evidence
+            and (evidence[attempt_id] / "resolved.yaml").is_file()
+        ):
+            path = evidence[attempt_id] / "resolved.yaml"
+            raw = path.read_bytes()
+            attempt = RunAttempt.model_validate(parse_yaml_bytes(raw))
+            entries = parse_journal_bytes(fetcher.read(attempt.journal))
+        elif attempt_id in workspaces:
+            path = workspaces[attempt_id] / "control/journal.jsonl"
+            raw = path.read_bytes()
+            entries = parse_journal_bytes(raw)
+        else:
+            raise WorkspaceError(f"attempt {attempt_id} has no recoverable allocation")
+        purpose, plan = _allocation(entries, path)
+        if attempt is not None and (
+            attempt.attempt_id != attempt_id
+            or attempt.purpose != purpose
+            or entries[-1].state != "terminal"
+        ):
+            raise WorkspaceError(f"attempt allocation differs from {path}")
+        abandoned.append(
+            AbandonedAttempt(attempt_id, path, raw, entries, purpose, plan, attempt)
+        )
+    return tuple(abandoned)
 
 
 def reconcile_abandoned_attempts(
@@ -76,27 +90,18 @@ def reconcile_abandoned_attempts(
     run_root: str,
     destination: StorageDestination,
     plan: RunPlanRef,
-    fetcher: RunFetcher,
-    workspaces: Mapping[int, Path],
-    evidence: Mapping[int, Path],
-    known_attempts: tuple[RunAttempt, ...],
+    abandoned: tuple[AbandonedAttempt, ...],
 ) -> tuple[tuple[RunAttempt, ResolvedAttemptRef], ...]:
     """Close unlisted allocations and retain only ordinary failed history."""
-    known = {attempt.attempt_id for attempt in known_attempts}
+    for item in abandoned:
+        if item.plan != plan:
+            raise WorkspaceError(f"attempt plan differs from {item.path}")
     recovered: list[tuple[RunAttempt, ResolvedAttemptRef]] = []
-    for attempt_id in sorted(set(workspaces) | set(evidence)):
-        if attempt_id in known:
-            continue
-        if (
-            attempt_id in evidence
-            and (evidence[attempt_id] / "resolved.yaml").is_file()
-        ):
-            path = evidence[attempt_id] / "resolved.yaml"
-            attempt, raw, original_plan = _saved_attempt(
-                evidence[attempt_id], attempt_id, fetcher
-            )
-            if original_plan != plan:
-                raise WorkspaceError(f"attempt plan differs from {path}")
+    for item in abandoned:
+        attempt_id, path, attempt = item.attempt_id, item.path, item.attempt
+        if path.read_bytes() != item.raw:
+            raise WorkspaceError(f"attempt evidence changed: {path}")
+        if attempt is not None:
             if attempt.purpose == "benchmark_confirmation":
                 continue
             if attempt.status == "succeeded":
@@ -104,23 +109,21 @@ def reconcile_abandoned_attempts(
                     f"orphan successful attempt requires recovery: {path}"
                 )
             relative = path.relative_to(root).as_posix()
-            stored = publish_resolved_files(root, destination, {relative: raw})[
+            stored = publish_resolved_files(root, destination, {relative: item.raw})[
                 relative
             ]
             reference = ResolvedAttemptRef(
                 sha256=stored.sha256, bytes=stored.bytes, stored_at=stored.stored_at
             )
         else:
-            if attempt_id not in workspaces:
+            if (
+                root / run_root / "attempts" / str(attempt_id) / "resolved.yaml"
+            ).exists():
                 raise WorkspaceError(
-                    f"attempt {attempt_id} has no recoverable allocation"
+                    f"terminal attempt appeared during recovery: {path}"
                 )
-            path = workspaces[attempt_id]
-            journal = DurableJournal(path / "control/journal.jsonl")
-            entries = journal.read()
-            purpose, original_plan = _allocation(entries, path)
-            if original_plan != plan:
-                raise WorkspaceError(f"attempt plan differs from {path}")
+            journal = DurableJournal(path)
+            entries = item.entries
             # A journal alone cannot establish completed stage references.
             # Require explicit recovery when a lost coordinator may have
             # published a prefix whose exact references are unavailable.
@@ -150,7 +153,7 @@ def reconcile_abandoned_attempts(
             )
             attempt = RunAttempt(
                 attempt_id=attempt_id,
-                purpose=purpose,
+                purpose=item.purpose,
                 status="failed",
                 started_at=entries[0].recorded_at,
                 completed_at=datetime.now(UTC),

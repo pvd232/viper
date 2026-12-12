@@ -5,9 +5,9 @@ from __future__ import annotations
 import builtins
 import hashlib
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, overload
 
-from pydantic import ConfigDict, Field, HttpUrl, model_validator
+from pydantic import ConfigDict, Field, HttpUrl, TypeAdapter, model_validator
 
 from ._schema import (
     SHA256,
@@ -243,6 +243,12 @@ class ResolvedFileRef(FileIdentity):
 
     stored_at: StorageRef
 
+    def snapshot_member(self) -> SnapshotFileRef:
+        """Return this file's exact identity at its original member path."""
+        return SnapshotFileRef(
+            path=self.stored_at.path, sha256=self.sha256, bytes=self.bytes
+        )
+
 
 class SnapshotFileRef(FileIdentity):
     """Relative path, expected size, and SHA-256 of one file in a snapshot.
@@ -348,41 +354,32 @@ def storage_file(location: StorageModel, path: RelPath) -> StorageModel:
     return type(location).model_validate(values)
 
 
+_SNAPSHOT = TypeAdapter(StageResultSnapshotRef | GitSource)
+_STORAGE = TypeAdapter(StorageRef)
+
+
+@overload
+def snapshot_for(location: GitFileRef) -> GitSource: ...
+@overload
+def snapshot_for(location: LocalFileRef) -> LocalStageResultSnapshotRef: ...
+@overload
+def snapshot_for(location: CloudFileRef) -> CloudStageResultSnapshotRef: ...
+@overload
+def snapshot_for(location: LocalFileRef | CloudFileRef) -> StageResultSnapshotRef: ...
+@overload
+def snapshot_for(location: StorageModel) -> StageResultSnapshotRef | GitSource: ...
+
+
+def snapshot_for(location: StorageModel) -> StageResultSnapshotRef | GitSource:
+    """Return the original snapshot address shared by its file members."""
+    return _SNAPSHOT.validate_python(location.model_dump(exclude={"path"}))
+
+
 def snapshot_location(
     snapshot: StageResultSnapshotRef | GitSource, path: RelPath
 ) -> StorageModel:
-    """Construct the exact coordinate of a file in a snapshot."""
-    stored_at: StorageModel
-    if isinstance(snapshot, GitSource):
-        stored_at = GitFileRef(
-            repository=snapshot.repository,
-            commit=snapshot.commit,
-            path=path,
-        )
-    elif isinstance(snapshot, LocalStageResultSnapshotRef):
-        stored_at = LocalFileRef(
-            workspace=snapshot.workspace,
-            store=snapshot.store,
-            commit=snapshot.commit,
-            path=path,
-        )
-    elif isinstance(snapshot, HuggingFaceStageResultSnapshotRef):
-        stored_at = HuggingFaceFileRef(
-            repository=snapshot.repository,
-            commit=snapshot.commit,
-            path=path,
-            repo_type=snapshot.repo_type,
-        )
-    elif isinstance(snapshot, GcsStageResultSnapshotRef):
-        stored_at = GcsFileRef(
-            bucket=snapshot.bucket,
-            prefix=snapshot.prefix,
-            owner=snapshot.owner,
-            workspace=snapshot.workspace,
-            revision=snapshot.revision,
-            path=path,
-        )
-    return stored_at
+    """Construct the exact physical coordinate of a file in a snapshot."""
+    return _STORAGE.validate_python({**snapshot.model_dump(), "path": path})
 
 
 def resolve_snapshot_file_ref(

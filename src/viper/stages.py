@@ -793,8 +793,8 @@ def stage_definition(function: Callable[..., Any]) -> StageDefinition[Any]:
 def validate_stage_definition(
     repository_root: Path,
     stage: ComputationApplication,
-) -> None:
-    """Match one decorated callable with its frozen stage and config class."""
+) -> Callable[[StageContext[Any]], None]:
+    """Load a decorated callable and verify its frozen stage and config class."""
     root = repository_root.resolve()
     implementation_path = root / stage.implementation.path
     for dependency in stage.implementation.dependencies:
@@ -836,3 +836,4 @@ def validate_stage_definition(
         raise StageDefinitionError(
             "stage decorator config class comes from a different source file"
         )
+    return function

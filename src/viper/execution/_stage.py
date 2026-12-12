@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -19,11 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field
 import viper._subprocess as subprocess
 
 from .._cloud import source_file
-from .._config.validation import (
-    ConfigValidationError,
-    validate_stage_config,
-)
 from .._schema import ArtifactName, RelPath
+from .._verification.paths import run_root
 from ..artifacts import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
@@ -55,10 +51,12 @@ from ..serialization import parse_yaml_bytes, semantic_document_digest
 from ..stages import (
     ComputationApplication,
     StageContextBinding,
+    StageDefinitionError,
     StageImplementationRef,
     StageInvocationReceipt,
+    verify_stage_implementation_bytes,
 )
-from ..workspace import WorkspaceError, planned_stage_context
+from ..workspace import WorkspaceError, attempt_output_paths, planned_stage_context
 
 
 class StageExecutionError(RuntimeError):
@@ -99,7 +97,6 @@ class StageWorkerContext(BaseModel):
     schema_version: Literal[1] = 1
     repository_root: Path
     run_spec_path: Path
-    stage_spec_path: Path
     binding: StageContextBinding
     implementation: StageImplementationRef
     plan_identity: FileIdentity
@@ -112,10 +109,6 @@ class StageWorkerContext(BaseModel):
     )
     targets: tuple[PublicationTarget, ...] = ()
     reader_store: RelPath = ".viper/store"
-    physical_outputs: dict[str, RelPath] | None = Field(
-        default=None,
-        description="Attempt-owned paths to the files the stage writes.",
-    )
 
 
 class StageWorkerResult(BaseModel):
@@ -244,18 +237,11 @@ def _resolve_artifact(
 
 def _resolved_output_paths(
     repository_root: Path,
-    outputs: dict[ArtifactName, OutputSpec],
-    *,
-    output_root: Path,
+    output_paths: dict[ArtifactName, RelPath],
 ) -> dict[ArtifactName, Path]:
     """Reject symlinks and detach immutable inodes before a worker writes outputs."""
     resolved: dict[ArtifactName, Path] = {}
-    for name, declaration in outputs.items():
-        relative_path = (
-            (output_root / name / declaration.relative_path)
-            .relative_to(repository_root)
-            .as_posix()
-        )
+    for name, relative_path in output_paths.items():
         try:
             physical_path = resolve_path(
                 repository_root, relative_path, operation="write"
@@ -320,10 +306,7 @@ def execute_stage_process(
 ) -> StageProcessResult:
     """Invoke one frozen callable and hash every declared output file."""
     root = repository_root.resolve()
-    spec_path = _workspace_path(root, stage_reference.spec)
-    run_spec_path = (
-        f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}/spec.yaml"
-    )
+    run_spec_path = f"{run_root(run)}/spec.yaml"
     plan_raw = (root / run_spec_path).read_bytes()
     experiment_raw = (root / f"experiments/{run.experiment_id}/spec.yaml").read_bytes()
     if (
@@ -344,29 +327,12 @@ def execute_stage_process(
         raise StageExecutionError("selected stage differs from the frozen plan")
 
     implementation_path = _workspace_path(root, stage_spec.implementation.path)
-    if not implementation_path.is_file():
-        raise StageExecutionError(
-            f"stage implementation is missing: {stage_spec.implementation.path}"
-        )
-    implementation_raw = implementation_path.read_bytes()
-    if len(implementation_raw) != stage_spec.implementation.bytes:
-        raise StageExecutionError("stage implementation byte count differs")
-    if hashlib.sha256(implementation_raw).hexdigest() != (
-        stage_spec.implementation.sha256
-    ):
-        raise StageExecutionError("stage implementation SHA-256 differs")
-
     try:
-        validate_stage_config(
-            root,
-            spec_path,
-            stage_identity=FileIdentity(
-                sha256=stage_reference.sha256, bytes=stage_reference.bytes
-            ),
-            timeout_seconds=timeout_seconds,
+        verify_stage_implementation_bytes(
+            stage_spec.implementation, implementation_path.read_bytes()
         )
-    except ConfigValidationError as exc:
-        raise StageExecutionError("stage config validation failed") from exc
+    except (OSError, StageDefinitionError) as exc:
+        raise StageExecutionError(str(exc)) from exc
 
     supplied_inputs = {} if input_paths is None else input_paths
     physical_inputs: dict[str, str] = {}
@@ -390,8 +356,12 @@ def execute_stage_process(
     )
     physical_output_paths = _resolved_output_paths(
         root,
-        dict(stage_spec.outputs.items()),
-        output_root=attempt_root / "stages" / stage_reference.stage_id,
+        attempt_output_paths(
+            run.run_id,
+            attempt_id,
+            stage_reference.stage_id,
+            dict(stage_spec.outputs.items()),
+        ),
     )
     command = ("python", "-m", "viper._workers.stages")
     env = child_process_environment(
@@ -414,7 +384,6 @@ def execute_stage_process(
         StageWorkerContext(
             repository_root=root,
             run_spec_path=root / run_spec_path,
-            stage_spec_path=spec_path,
             binding=binding,
             implementation=stage_spec.implementation,
             plan_identity=plan_identity,
@@ -424,10 +393,6 @@ def execute_stage_process(
             producer_inputs=lazy_inputs,
             targets=targets,
             reader_store=reader_store,
-            physical_outputs={
-                name: path.relative_to(root).as_posix()
-                for name, path in physical_output_paths.items()
-            },
             physical_inputs=physical_inputs,
         ).model_dump_json(),
         encoding="utf-8",

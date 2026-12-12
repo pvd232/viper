@@ -86,10 +86,9 @@ def _recover(path: Path) -> Operation:
             if job_path.stem in keys:
                 continue
             job = load_job(job_path)
-            key = document_digest(job.inventory.source)
-            if key not in keys:
-                registry.pin_source(job.inventory.source, source_pin(operation, key))
-                keys.add(key)
+            key = job_path.stem
+            registry.pin_source(job.inventory.source, source_pin(operation, key))
+            keys.add(key)
         updates: dict[str, object] = {}
         if keys != set(operation.jobs):
             updates["jobs"] = tuple(sorted(keys))
@@ -285,15 +284,9 @@ def _receipt_inventory(
     if receipt_path.exists():
         raw = receipt_path.read_bytes()
         receipt = PublicationReceipt.model_validate(parse_yaml_bytes(raw))
-        if (
-            receipt.operation_id != operation.operation_id
-            or receipt.targets != operation.targets
-            or receipt.science_succeeded != operation.science_succeeded
-            or receipt.used != operation.used
-            or not {document_digest(copy) for copy in copies}.issubset(
-                document_digest(copy) for copy in receipt.copies
-            )
-        ):
+        if not operation.matches_receipt(receipt) or not {
+            document_digest(copy) for copy in copies
+        }.issubset(document_digest(copy) for copy in receipt.copies):
             raise ValueError("saved receipt differs from the closed publication")
     else:
         raw = canonical_json_bytes(build_receipt(operation, copies))

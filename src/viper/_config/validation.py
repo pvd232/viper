@@ -25,7 +25,13 @@ from ..config import (
     TrainConfig,
 )
 from ..references import FileIdentity, byte_identity_mismatch
-from ..worker import ExecutionPolicy, WorkerRequest, execute_worker, worker_python_path
+from ..worker import (
+    ExecutionPolicy,
+    WorkerError,
+    WorkerRequest,
+    execute_worker,
+    worker_python_path,
+)
 
 BUILTIN_CONFIG_TYPES = {
     model.__name__: model
@@ -182,7 +188,7 @@ def validate_stage_config(
                     policy=ExecutionPolicy(timeout_seconds=timeout_seconds),
                 )
             )
-        except Exception as exc:
+        except (WorkerError, OSError, ValueError) as exc:
             raise ConfigValidationError("config validation worker failed") from exc
         if not result_path.is_file():
             raise ConfigValidationError("config validation worker wrote no result")

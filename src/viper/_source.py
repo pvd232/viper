@@ -36,6 +36,7 @@ from .references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
+    snapshot_for,
 )
 from .repository import read_source
 from .serialization import document_digest
@@ -199,10 +200,8 @@ class RunFetcher:
             and location.store == self.store.store
         ):
             return self.store
-        source = LocalStageResultSnapshotRef.model_validate(
-            location.model_dump(exclude={"path"})
-            if isinstance(location, LocalFileRef)
-            else location
+        source = (
+            snapshot_for(location) if isinstance(location, LocalFileRef) else location
         )
         if self.store.registry.snapshot(source) is not None:
             return self.store
