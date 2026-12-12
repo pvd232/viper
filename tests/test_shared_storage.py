@@ -355,6 +355,45 @@ def test_fetcher_uses_active_registry_for_foreign_local_reference(
     assert not departed.exists()
 
 
+def test_scoped_fetcher_reads_registered_foreign_identity_without_foreign_io(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Use a local binding without opening the original store or taking its locks."""
+    producer_root = tmp_path / "producer"
+    active_root = tmp_path / "active"
+    producer_root.mkdir()
+    active_root.mkdir()
+    producer = LocalArtifactStore(producer_root)
+    reference = producer.resolved_files({"weights.bin": b"weights"})[0]
+    store = LocalArtifactStore(active_root, allow_foreign_local=False)
+    monkeypatch.setattr("viper._source.local_artifact_store", _no_cloud_client)
+    monkeypatch.setattr("viper.storage.local_artifact_store", _no_cloud_client)
+    with RunFetcher(active_root, store, "") as fetcher:
+        with pytest.raises(LocalStoreError, match="not registered"):
+            fetcher.read(reference)
+    source = LocalStageResultSnapshotRef.model_validate(
+        reference.stored_at.model_dump(exclude={"path"})
+    )
+    member = snapshot_file("weights.bin", b"weights")
+    store.registry.register_snapshot(
+        SnapshotSources(
+            inventory=SnapshotInventory(source=source, source_files=(member,))
+        )
+    )
+    with RunFetcher(active_root, store, "") as fetcher:
+        with pytest.raises(LocalStoreError, match="unavailable"):
+            fetcher.read(reference)
+    original = active_root / "checkpoint.pt"
+    original.write_bytes(b"weights")
+    store.registry.record_materialization(source, member, original, custody="external")
+    with RunFetcher(active_root, store, "") as fetcher:
+        assert fetcher.read(reference) == b"weights"
+        assert fetcher.path(reference) == original
+        assert set(fetcher._reader_holds) == {(active_root, store.store)}
+        assert not fetcher._local_git_roots
+
+
 def test_fetcher_propagates_invalid_active_registry_before_legacy_fallback(
     tmp_path: Path,
 ) -> None:

@@ -31,6 +31,7 @@ from .._offload import (
     load_job,
     load_operation,
     operation_lock,
+    publication_member_path,
     save_job,
     save_operation,
     source_pin,
@@ -56,7 +57,9 @@ _ATTEMPTS = 3
 def _owner_alive(path: Path) -> bool:
     """Use the operating system's workflow lock to establish live ownership."""
     descriptor = os.open(
-        path.parent / "owner.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+        publication_member_path(path, "owner.lock", write=True),
+        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
+        0o600,
     )
     try:
         try:
@@ -77,13 +80,13 @@ def _recover(path: Path) -> Operation:
         if alive:
             return operation
         keys = set(operation.jobs)
-        for job_path in (path.parent / "jobs").glob("*.json"):
+        for job_path in publication_member_path(path, "jobs", write=True).glob(
+            "*.json"
+        ):
             if job_path.stem in keys:
                 continue
             job = load_job(job_path)
             key = document_digest(job.inventory.source)
-            if job_path.stem != key:
-                raise ValueError("queued snapshot key differs from its inventory")
             if key not in keys:
                 registry.pin_source(job.inventory.source, source_pin(operation, key))
                 keys.add(key)
@@ -168,7 +171,9 @@ def _publish_snapshot(
     """Reuse exact journal progress and persist one immutable verified copy proof."""
     key = document_digest(inventory.source)
     target_key = document_digest(target)
-    proof_path = path.parent / "proofs" / key / f"{target_key}.json"
+    proof_path = publication_member_path(
+        path, f"proofs/{key}/{target_key}.json", write=True
+    )
     registry = StorageRegistry(operation.repository_root, operation.store)
     if proof_path.exists():
         copy = SnapshotCopy.model_validate_json(proof_path.read_bytes())
@@ -206,7 +211,7 @@ def _publish_snapshot(
             _sources(path, operation, inventory)
         )
         with PublicationJournal(
-            path.parent / "journals" / f"{target_key}.json",
+            publication_member_path(path, f"journals/{target_key}.json", write=True),
             request_hash,
             cloud,
             target.destination,
@@ -273,7 +278,7 @@ def _receipt_inventory(
     path: Path, operation: Operation, copies: tuple[SnapshotCopy, ...]
 ) -> SnapshotInventory:
     """Save the closed operation's portable receipt as one immutable snapshot."""
-    receipt_path = path.with_name("receipt.json")
+    receipt_path = publication_member_path(path, "receipt.json", write=True)
     if receipt_path.exists():
         raw = receipt_path.read_bytes()
         receipt = PublicationReceipt.model_validate(parse_yaml_bytes(raw))
@@ -372,7 +377,7 @@ def _cleanup_published(
     if state in seen:
         return
     receipt = PublicationReceipt.model_validate_json(
-        path.with_name("receipt.json").read_bytes()
+        publication_member_path(path, "receipt.json").read_bytes()
     )
     complete = cleanup_operation(operation.repository_root, operation, receipt.copies)
     if complete is None:
@@ -399,7 +404,15 @@ def drain_once(
         cleanup_seen = set()
     cleanup_candidates: list[tuple[Path, Operation]] = []
     next_wake: float | None = None
-    for path in sorted((root / ".viper/publications").glob("*/operation.json")):
+    directory = resolve_path(root, ".viper/publications", operation="write")
+    if not directory.exists():
+        return None
+    for child in sorted(directory.iterdir()):
+        if child.is_symlink() or not child.is_dir():
+            continue
+        path = child / "operation.json"
+        if not path.exists() and not path.is_symlink():
+            continue
         try:
             operation = load_operation(path)
             if operation.publication_complete:
@@ -412,6 +425,7 @@ def drain_once(
                 memo_key = (operation.operation_id, key)
                 job_path = path.parent / "jobs" / f"{key}.json"
                 if memo_key in completed:
+                    publication_member_path(path, f"jobs/{key}.json")
                     job = completed[memo_key]
                 else:
                     job = load_job(job_path)
@@ -455,10 +469,12 @@ def drain_once(
 
 def drain(root: Path) -> None:
     """Give one supervised drainer ownership; queued contenders close exit races."""
-    directory = root / ".viper/publications"
+    directory = resolve_path(root, ".viper/publications", operation="write")
     directory.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(
-        directory / ".worker.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+        resolve_path(root, ".viper/publications/.worker.lock", operation="write"),
+        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
+        0o600,
     )
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX)

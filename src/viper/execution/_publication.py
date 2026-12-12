@@ -9,6 +9,7 @@ from ..journal import DurableJournal
 from ..references import (
     GcsFileRef,
     HuggingFaceFileRef,
+    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     ResolvedStageInvocationRef,
     RunResultRef,
@@ -24,16 +25,21 @@ from ..storage import StorageDestination, publish_resolved_files
 from .errors import RunError
 
 
+def terminal_reference_path(path: Path) -> Path:
+    """Select the sidecar of a canonical run or benchmark result."""
+    return path.with_suffix(".ref.yaml")
+
+
 def persist_terminal_reference(
     path: Path,
-    reference: RunResultRef,
+    reference: RunResultRef | ResolvedBenchmarkResultRef,
     *,
     replace_existing: bool = False,
 ) -> Path | None:
     """Save one cloud terminal pointer beside its local terminal document."""
     if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
         return None
-    sidecar = path.with_name("resolved.ref.yaml")
+    sidecar = terminal_reference_path(path)
     raw = serialize_document(reference)
     if sidecar.exists() and sidecar.read_bytes() != raw:
         if not replace_existing:

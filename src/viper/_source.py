@@ -78,6 +78,11 @@ class RunFetcher:
         A new fetcher checks existing files again.
         """
         self.repository_root = repository_root.resolve()
+        if (
+            not store.allow_foreign_local
+            and store.repository_root != self.repository_root
+        ):
+            raise ValueError("scoped file store belongs to another workspace")
         self.store = store
         self.source_repository = source_repository
         self.cache_root = (
@@ -96,6 +101,7 @@ class RunFetcher:
                 store.store,
                 cache_root=self.cache_root / "verified-objects",
                 targets=store.targets,
+                allow_foreign_local=store.allow_foreign_local,
             )
         self._verified_paths: dict[ResolvedFileRef, Path] = {}
         self._verified_producers: dict[
@@ -200,6 +206,10 @@ class RunFetcher:
         )
         if self.store.registry.snapshot(source) is not None:
             return self.store
+        if not self.store.allow_foreign_local:
+            raise LocalStoreError(
+                "local snapshot inventory is not registered in this workspace"
+            )
         return local_artifact_store(location=location, targets=self.store.targets)
 
     def _hold(self, reference: ResolvedFileRef) -> None:
@@ -207,7 +217,8 @@ class RunFetcher:
         self._reader_hold(reference, self.store.repository_root, self.store.store)
         location = reference.stored_at
         if (
-            isinstance(location, LocalFileRef)
+            self.store.allow_foreign_local
+            and isinstance(location, LocalFileRef)
             and (
                 location.workspace != self.store.repository_root
                 or location.store != self.store.store
@@ -218,13 +229,17 @@ class RunFetcher:
 
     def _record_path(self, reference: ResolvedFileRef, path: Path) -> None:
         """Record the checked physical file and its original source workspace."""
-        if isinstance(reference.stored_at, LocalFileRef):
+        if self.store.allow_foreign_local and isinstance(
+            reference.stored_at, LocalFileRef
+        ):
             self._local_git_roots.add(reference.stored_at.workspace)
         if current_session() is None:
             return
         if path.is_relative_to(self.store.repository_root):
             self.store.record_path(reference, path)
-        elif isinstance(reference.stored_at, LocalFileRef):
+        elif self.store.allow_foreign_local and isinstance(
+            reference.stored_at, LocalFileRef
+        ):
             local_artifact_store(reference.stored_at).record_path(reference, path)
 
     def _local_git_file(self, location: GitFileRef) -> tuple[Path, bytes]:
@@ -391,6 +406,10 @@ class RunFetcher:
         """
         if isinstance(reference.stored_at, GitFileRef):
             self.read(reference)
+            return
+        if not self.store.allow_foreign_local:
+            # A caller-provided materialization is not an authority for scoped access.
+            self.path(reference)
             return
         self._hold(reference)
         if path.stat().st_size != reference.bytes:

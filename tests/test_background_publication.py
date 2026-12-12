@@ -27,11 +27,14 @@ from viper._cloud import (
     SnapshotSources,
     ViperCloudDestination,
     ViperCloudError,
+    canonical_json_bytes,
     manifest_revision,
     source_file,
 )
 from viper._offload import (
     PublicationError,
+    PublicationJob,
+    PublicationRetryError,
     PublicationSession,
     current_session,
     load_job,
@@ -150,7 +153,7 @@ def test_admission_is_durable_without_foreground_cloud_work(
             assert registry.source_is_pending(reference, connection)
         with PayloadLocks(tmp_path).exclusive(reference) as acquired:
             assert not acquired
-        assert read_publication_status(session.operation_path)["status"] == "pending"
+        assert read_publication_status(session.operation_path).status == "pending"
     assert load_operation(session.operation_path).closed
 
 
@@ -189,13 +192,13 @@ def test_snapshot_copies_complete_while_the_workflow_remains_open(
         assert len(copies) == 1
         assert copies[0].source == record.inventory.source
         assert copies[0].source_files == record.inventory.source_files
-        assert read_publication_status(session.operation_path)["status"] == "pending"
+        assert read_publication_status(session.operation_path).status == "pending"
         with pytest.raises(PublicationError, match="still open"):
             read_publication_status(session.operation_path, wait=True)
         with pytest.raises(PublicationError, match="not completed"):
             read_publication_receipt(session.operation_path)
     assert drain_once(tmp_path) is None
-    assert read_publication_status(session.operation_path)["status"] == "complete"
+    assert read_publication_status(session.operation_path).status == "complete"
     receipt = read_publication_receipt(session.operation_path)
     assert receipt.science_succeeded is True
     assert len(receipt.copies) == 1
@@ -204,6 +207,75 @@ def test_snapshot_copies_complete_while_the_workflow_remains_open(
     assert len(provider.fetch_to_path_calls) == 2
     assert StorageRegistry(tmp_path).backings(record.inventory.source) == copies
     assert (tmp_path / "weights.bin").read_bytes() == b"weights"
+
+
+def test_retry_only_resets_failed_work_once(
+    tmp_path: Path,
+    target: PublicationTarget,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The locked owner rejects repeated retries and preserves completed jobs."""
+    record = _snapshot(tmp_path, "weights.bin", b"weights")
+    with session_scope(tmp_path, targets=(target,)) as session:
+        session.admit(record.inventory, locations=record.locations)
+    path = session.operation_path
+    job_path = path.parent / "jobs" / f"{document_digest(record.inventory.source)}.json"
+    with operation_lock(path):
+        job = load_job(job_path)
+        save_job(job_path, job.model_copy(update={"status": "failed", "attempts": 3}))
+    wakes = []
+    monkeypatch.setattr(_offload, "start_publication_worker", wakes.append)
+    assert read_publication_status(path).status == "failed"
+    assert wakes == []
+    assert retry_publication(path).status == "pending"
+    assert wakes == [tmp_path]
+    before = job_path.read_bytes()
+    with pytest.raises(PublicationRetryError, match="requires failed"):
+        retry_publication(path)
+    assert wakes == [tmp_path]
+    assert job_path.read_bytes() == before
+
+
+def test_publication_rejects_swapped_job_before_retry(
+    tmp_path: Path,
+    target: PublicationTarget,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A valid job document at the wrong key cannot authorize recovery."""
+    record = _snapshot(tmp_path, "first.bin", b"one")
+    other = _snapshot(tmp_path, "second.bin", b"two")
+    with session_scope(tmp_path, targets=(target,)) as session:
+        session.admit(record.inventory, locations=record.locations)
+    path = session.operation_path
+    job_path = path.parent / "jobs" / f"{document_digest(record.inventory.source)}.json"
+    raw = canonical_json_bytes(
+        PublicationJob(inventory=other.inventory, status="failed")
+    )
+    job_path.write_bytes(raw)
+    wakes = []
+    monkeypatch.setattr(_offload, "start_publication_worker", wakes.append)
+    with pytest.raises(PublicationError, match="key differs"):
+        read_publication_status(path)
+    with pytest.raises(PublicationError, match="key differs"):
+        retry_publication(path)
+    assert job_path.read_bytes() == raw
+    assert wakes == []
+
+
+def test_passive_publication_status_rejects_symlink_job_directory(
+    tmp_path: Path,
+    target: PublicationTarget,
+) -> None:
+    """Status rejects redirected jobs without writing recovery metadata."""
+    record = _snapshot(tmp_path, "weights.bin", b"weights")
+    with session_scope(tmp_path, targets=(target,)) as session:
+        session.admit(record.inventory, locations=record.locations)
+    directory = session.operation_path.parent / "jobs"
+    moved = tmp_path / "redirected"
+    directory.rename(moved)
+    directory.symlink_to(moved, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        read_publication_status(session.operation_path)
 
 
 def test_a_failed_snapshot_does_not_block_ready_uploads_and_can_be_retried(
@@ -232,7 +304,7 @@ def test_a_failed_snapshot_does_not_block_ready_uploads_and_can_be_retried(
             job = load_job(job_path)
             save_job(job_path, job.model_copy(update={"ready_at": 0.0}))
         drain_once(tmp_path)
-    assert read_publication_status(session.operation_path)["status"] == "failed"
+    assert read_publication_status(session.operation_path).status == "failed"
     assert (
         len(read_publication_copies(session.operation_path, good.inventory.source)) == 1
     )
@@ -246,7 +318,7 @@ def test_a_failed_snapshot_does_not_block_ready_uploads_and_can_be_retried(
     monkeypatch.setattr(provider, "publish_revision", publish)
     retry_publication(session.operation_path)
     drain_once(tmp_path)
-    assert read_publication_status(session.operation_path)["status"] == "complete"
+    assert read_publication_status(session.operation_path).status == "complete"
     assert sum(call[-1] == "good.bin" for call in provider.upload_calls) == 1
 
 
@@ -397,11 +469,11 @@ def test_detached_worker_finishes_after_the_producer_process_exits(
     )
     path = Path(result.stdout.strip())
     deadline = time.monotonic() + 25
-    while read_publication_status(path)["status"] == "pending":
+    while read_publication_status(path).status == "pending":
         if time.monotonic() >= deadline:
             pytest.fail((tmp_path / "child.log").read_text())
         time.sleep(0.1)
-    assert read_publication_status(path)["status"] == "complete"
+    assert read_publication_status(path).status == "complete"
     assert read_publication_receipt(path).science_succeeded is False
     assert (tmp_path / "weights.bin").read_bytes() == b"durable checkpoint"
 
@@ -418,7 +490,7 @@ def test_local_only_work_does_not_start_an_upload_process(
     with session_scope(tmp_path) as session:
         session.admit(record.inventory, locations=record.locations)
     assert not calls
-    assert read_publication_status(session.operation_path)["status"] == "complete"
+    assert read_publication_status(session.operation_path).status == "complete"
     assert read_publication_receipt(session.operation_path).targets == ()
 
 
@@ -525,7 +597,7 @@ def test_worker_restores_remote_snapshot_members_and_keeps_their_cleanup_selecti
     assert len(closed.locations) == 2  # Closing merges worker and foreground copies.
     assert len(closed.used) == 2
     drain_once(tmp_path)
-    assert read_publication_status(session.operation_path)["status"] == "complete"
+    assert read_publication_status(session.operation_path).status == "complete"
     copies = read_publication_copies(session.operation_path, snapshot)
     assert copies[0].source_files == files
     assert (
@@ -572,7 +644,7 @@ def test_hub_worker_verification_streams_payloads_without_a_hub_payload_cache(
     with session_scope(tmp_path, targets=(target,)) as session:
         session.admit(record.inventory, locations=record.locations)
     drain_once(tmp_path)
-    assert read_publication_status(session.operation_path)["status"] == "complete"
+    assert read_publication_status(session.operation_path).status == "complete"
     assert not tuple(api.cache.rglob("weights.bin"))
     assert tuple(api.cache.rglob("revision-manifest.json"))
 
@@ -682,13 +754,13 @@ def test_third_final_receipt_attempt_stays_pending_until_the_transfer_finishes(
         """Observe status from inside the actual final receipt transfer."""
         inventory = args[2]
         if inventory.source_files[0].path.endswith("/receipt.json"):
-            observed.append(read_publication_status(session.operation_path)["status"])
+            observed.append(read_publication_status(session.operation_path).status)
         return publish(*args, **kwargs)
 
     monkeypatch.setattr(_offload_worker, "_publish_snapshot", inspect)
     drain_once(tmp_path)
     assert observed == ["pending"]
-    assert read_publication_status(session.operation_path)["status"] == "complete"
+    assert read_publication_status(session.operation_path).status == "complete"
 
 
 def test_completed_jobs_and_history_are_not_reparsed_or_unpinned_every_pass(
