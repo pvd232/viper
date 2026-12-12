@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Mapping
 from typing import Literal, cast
 
@@ -36,16 +35,14 @@ from ..references import GcsFileRef, HuggingFaceFileRef, LocalFileRef, ResolvedF
 from ..reuse import ReusedStageCompletion, StageReuseReceipt
 from ..runs import RunAttempt, RunPlan
 from ..runtime import (
-    CUDABackendContext,
     GCEEnvSpec,
     GCEHostContext,
-    process_environment,
 )
 from ..serialization import parse_yaml_bytes
 from ..stages import StageApplication, StageResult
 from . import storage
 from .paths import run_root
-from .runtime import verify_runtime_controls
+from .runtime import verify_process_startup, verify_startup_backend
 
 
 def eval_metric_receipts(
@@ -85,50 +82,15 @@ def _verify_metric_worker_runtime(
     receipt: MetricExecutionReceipt,
 ) -> None:
     """Match one metric worker's startup and runtime facts to the run plan."""
-    startup = receipt.startup
-    if startup.reproducibility != run.reproducibility:
-        raise VerificationError("metric worker reproducibility controls differ")
     compute = (stage.env or run.env).compute
-
-    try:
-        verify_runtime_controls(
-            observed=startup.observed_controls,
-            reproducibility=run.reproducibility,
-            backend=compute.kind,
-        )
-    except ValueError as exc:
-        raise VerificationError(str(exc)) from exc
-    recorded_cuda = startup.env.get("CUDA_VISIBLE_DEVICES")
-    if compute.kind == "cuda":
-        if recorded_cuda is None or not recorded_cuda.isdigit():
-            raise VerificationError("metric worker omitted its selected CUDA device")
-        expected_environment = process_environment(
-            run.seed,
-            run.reproducibility,
-            compute,
-            cuda_ordinal=int(recorded_cuda),
-        )
-    else:
-        expected_environment = process_environment(
-            run.seed,
-            run.reproducibility,
-            compute,
-        )
-    if startup.env != expected_environment:
-        raise VerificationError("metric worker startup env differs")
-    if any(generator.seed != run.seed for generator in startup.generators):
-        raise VerificationError("metric worker generator seed differs")
-    family_counts = Counter(generator.family for generator in startup.generators)
-    if family_counts["python"] != 1 or family_counts["torch_cpu"] != 1:
-        raise VerificationError("metric worker generator receipts are incomplete")
-    expected_numpy_names = set(run.reproducibility.numpy_randomness.generators)
-    received_numpy_names = {
-        generator.name
-        for generator in startup.generators
-        if generator.family == "numpy_generator"
-    }
-    if received_numpy_names != expected_numpy_names:
-        raise VerificationError("metric worker NumPy generators differ")
+    verify_process_startup(
+        receipt.stage_id,
+        run.seed,
+        run.reproducibility,
+        compute,
+        receipt.startup,
+        metric=True,
+    )
     context = receipt.execution_context
     effective_environment = stage.env or run.env
     if receipt.python_env != effective_environment.python_env:
@@ -140,15 +102,9 @@ def _verify_metric_worker_runtime(
             raise VerificationError("metric worker omitted its GCE host context")
         if context.host.machine_type != effective_environment.machine_type:
             raise VerificationError("metric worker machine type differs")
-    if context.backend.kind != compute.kind:
-        raise VerificationError("metric worker compute backend differs")
-    if compute.kind == "cuda":
-        if not isinstance(context.backend, CUDABackendContext):
-            raise VerificationError("metric worker omitted its CUDA context")
-        if len(context.backend.gpu_devices) != compute.count:
-            raise VerificationError("metric worker CUDA device count differs")
-        if any(device.model != compute.model for device in context.backend.gpu_devices):
-            raise VerificationError("metric worker CUDA model differs")
+        if context.host.provisioning != effective_environment.provisioning:
+            raise VerificationError("metric worker provisioning source differs")
+    verify_startup_backend(receipt.stage_id, compute, context.backend, metric=True)
 
 
 def verify_metric_dependency_references(

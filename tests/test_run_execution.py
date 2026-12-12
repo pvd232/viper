@@ -273,7 +273,7 @@ def test_bundle_resolution_sorts_serialized_member_paths(tmp_path: Path) -> None
         data_role="training",
     )
 
-    artifact = _resolve_artifact(tmp_path, declaration)
+    artifact = _resolve_artifact(tmp_path, declaration, output_path=bundle)
 
     assert artifact.kind == "bundle"
     assert tuple(member.relative_path for member in artifact.members) == (
@@ -947,6 +947,9 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     )
     result = execute_retry(root, frozen.files[-1])
 
+    assert result.run_id == RUN_ID
+    assert "_run_id" not in result.model_dump()
+    assert "run_id" not in result.model_dump()
     assert result.status == result.record.status == "succeeded"
     destination_path = (
         root / ".viper" / "workspaces" / RUN_ID / "storage-destination.json"
@@ -1923,6 +1926,7 @@ def _freeze_retry_plan(
         "    )\n\n"
         "@build(config=config.BuildConfig)\n"
         "def prepare(context: StageContext[config.BuildConfig]):\n"
+        "    print('prepare completed work', flush=True)\n"
         "    marker = Path('build_calls.txt')\n"
         "    prior = marker.read_text() if marker.exists() else ''\n"
         "    marker.write_text(prior + '1\\n')\n"
@@ -2690,6 +2694,40 @@ def test_run_error_exposes_partial_attempt_result(tmp_path: Path) -> None:
     assert result.latest_attempt.status == "failed"
     assert result.completed_stage_ids == ("prepare",)
     assert result.failed_stage_id == "embed"
+
+
+def test_post_stage_metric_failure_preserves_successful_process_logs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retain actual child output if subsequent metric processing fails."""
+    root = tmp_path / "project"
+    frozen = _freeze_retry_plan(root)
+
+    def fail_metrics(*args: object, **kwargs: object) -> None:
+        """Fail after the successful stage has been published."""
+        raise RuntimeError("injected post-stage metric failure")
+
+    monkeypatch.setattr(
+        "viper.execution._attempt.run_after_stage_metrics", fail_metrics
+    )
+    with pytest.raises(RunError, match="attempt 1 failed") as caught:
+        execute_attempt(root, frozen.files[-1], plan=frozen.reference)
+    result = caught.value.result
+    assert result is not None
+    assert result.completed_stage_ids == ("prepare",)
+    assert result.failed_stage_id == "prepare"
+    assert result._run_id is None
+    store = LocalArtifactStore(root)
+    stdout = next(
+        item
+        for item in result.latest_attempt.log_files
+        if item.stored_at.path.endswith("prepare.stdout.log")
+    )
+    assert store.fetch(stdout.stored_at) == b"prepare completed work\n"
+    assert any(
+        item.stored_at.path.endswith("prepare.stderr.log")
+        for item in result.latest_attempt.log_files
+    )
 
 
 def test_preflight_failure_exposes_no_completed_stage(

@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
@@ -38,7 +36,7 @@ from ..references import (
 )
 from ..reuse import ReuseInputIdentity
 from ..runs import RunPlan
-from ..runtime import process_environment, select_cuda_device
+from ..runtime import child_process_environment
 from ..serialization import serialize_document, write_synchronized
 from ..stages import ComputationApplication, ComputationResult, StageApplication
 from .errors import RunError
@@ -77,15 +75,6 @@ class MetricWorkerResult(BaseModel):
     error: str | None = None
 
 
-@dataclass(frozen=True)
-class MetricProcessResult:
-    """Return the worker receipt and captured process output."""
-
-    receipt: MetricExecutionReceipt
-    stdout: bytes
-    stderr: bytes
-
-
 def execute_metric_process(
     repository_root: Path,
     run: RunPlan,
@@ -100,7 +89,7 @@ def execute_metric_process(
     dependencies: tuple[ResolvedMetricDependency, ...],
     timeout_seconds: float | None = None,
     reader_store: RelPath = ".viper/store",
-) -> MetricProcessResult:
+) -> MetricExecutionReceipt:
     """Apply startup controls and execute one frozen metric callable."""
     root = repository_root.resolve()
     if not is_recomputed_metric(metric):
@@ -113,28 +102,8 @@ def execute_metric_process(
             "resolved metric dependencies differ from MetricSpec"
         )
 
-    effective_environment = stage.env or run.env
-    compute = effective_environment.compute
-    cuda_ordinal = select_cuda_device(compute.model) if compute.kind == "cuda" else None
-    env = os.environ.copy()
-    env.pop("CUBLAS_WORKSPACE_CONFIG", None)
-    env.update(
-        {
-            str(key): value
-            for key, value in process_environment(
-                run.seed,
-                run.reproducibility,
-                compute,
-                cuda_ordinal=cuda_ordinal,
-            ).items()
-        }
-    )
-    package_root = str(Path(__file__).resolve().parents[2])
-    existing_python_path = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        package_root
-        if existing_python_path is None
-        else f"{package_root}{os.pathsep}{existing_python_path}"
+    env = child_process_environment(
+        run.seed, run.reproducibility, (stage.env or run.env).compute
     )
 
     runtime_root = root / ".viper" / "runtime"
@@ -185,11 +154,7 @@ def execute_metric_process(
         )
     if worker_result.receipt is None:
         raise MetricExecutionError("successful metric worker omitted its receipt")
-    return MetricProcessResult(
-        receipt=worker_result.receipt,
-        stdout=completed.stdout,
-        stderr=completed.stderr,
-    )
+    return worker_result.receipt
 
 
 def _resolve_metric_dependencies(
@@ -298,7 +263,7 @@ def run_after_stage_metrics(
             attempt_id=attempt_id,
             stage_id=stage_id,
             metric_id=metric_id,
-        ).append(production.receipt.value)
+        ).append(production.value)
         measurement_paths.append(path)
         try:
             recomputation = execute_metric_process(
@@ -320,15 +285,15 @@ def run_after_stage_metrics(
         comparator = cast(FloatComparator, metric.comparator)
         passed = compare_metric_values(
             measurement.value,
-            recomputation.receipt.value,
+            recomputation.value,
             comparator,
         )
         receipt = MetricVerificationReceipt(
             metric_id=metric_id,
             stage_id=stage_id,
             measurement=measurement,
-            production=production.receipt,
-            recomputation=recomputation.receipt,
+            production=production,
+            recomputation=recomputation,
             comparator=comparator,
             passed=passed,
             completed_at=datetime.now(UTC),

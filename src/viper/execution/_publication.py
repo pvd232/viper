@@ -135,3 +135,30 @@ def publish_invocation_receipt(
         bytes=reference.bytes,
         stored_at=reference.stored_at,
     )
+
+
+def publish_terminal_result(
+    root: Path,
+    destination: StorageDestination,
+    terminal_path: Path,
+    attempt_terminal: Path,
+    raw: bytes,
+    *,
+    succeeded: bool,
+    replace_existing: bool,
+) -> RunResultRef:
+    """Publish an ordinary run head, replacing provisional bytes only on failure."""
+    replace_synchronized(terminal_path, raw)
+    writer = write_synchronized if succeeded else replace_synchronized
+    writer(attempt_terminal, raw)
+    relative_path = terminal_path.relative_to(root).as_posix()
+    published = publish_resolved_files(root, destination, {relative_path: raw})[
+        relative_path
+    ]
+    reference = RunResultRef(
+        sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
+    )
+    persist_terminal_reference(
+        terminal_path, reference, replace_existing=replace_existing
+    )
+    return reference

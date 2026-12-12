@@ -29,9 +29,9 @@ from ..artifacts import (
     ResolvedBundleArtifact,
     ResolvedBundleMember,
     ResolvedSingleFileArtifact,
+    artifact_members,
 )
 from ..cloud import PublicationTarget
-from ..inputs import ExternalInputRef, FutureInputRef, StoredInputRef
 from ..outputs import OutputSpec
 from ..references import ResolvedFileRef, SnapshotFileRef
 from ..repository import PathError, resolve_path
@@ -44,10 +44,9 @@ from ..runtime import (
     ExecutionContext,
     ProcessStartupReceipt,
     PythonEnvSpec,
-    process_environment,
-    select_cuda_device,
+    child_process_environment,
 )
-from ..serialization import document_digest, load_stage_spec, semantic_document_digest
+from ..serialization import load_stage_spec, semantic_document_digest
 from ..stages import (
     ComputationApplication,
     ComputationApplicationUnion,
@@ -55,7 +54,7 @@ from ..stages import (
     StageContextBinding,
     StageInvocationReceipt,
 )
-from ..workspace import captured_input_path, stored_input_path
+from ..workspace import stage_context_binding
 
 
 class StageExecutionError(RuntimeError):
@@ -129,8 +128,6 @@ class StageProcessResult:
     """Record one local stage invocation and its exact output file identities."""
 
     command: tuple[str, ...]
-    started_at: datetime
-    completed_at: datetime
     artifacts: dict[ArtifactName, ResolvedArtifact]
     publication_sources: dict[RelPath, Path]
     execution_context: ExecutionContext
@@ -139,7 +136,7 @@ class StageProcessResult:
     invocation: StageInvocationReceipt
     stdout: bytes
     stderr: bytes
-    output_paths: dict[ArtifactName, Path] | None = None
+    output_paths: dict[ArtifactName, Path]
 
 
 def _stop_process_group(
@@ -174,14 +171,10 @@ def _snapshot_file(
     repository_root: Path,
     relative_path: str,
     *,
-    source_path: Path | None = None,
+    source_path: Path,
 ) -> SnapshotFileRef:
     """Hash one regular output file while retaining its logical path."""
-    path = (
-        _workspace_path(repository_root, relative_path)
-        if source_path is None
-        else source_path
-    )
+    path = source_path
     if path.is_symlink() or not path.is_file():
         raise StageExecutionError(f"declared artifact file is missing: {relative_path}")
     return source_file(repository_root, relative_path, path)
@@ -191,7 +184,7 @@ def _resolve_artifact(
     repository_root: Path,
     declaration: OutputSpec,
     *,
-    output_path: Path | None = None,
+    output_path: Path,
 ) -> ResolvedArtifact:
     """Convert one materialized artifact into exact file records."""
     if declaration.kind == "file":
@@ -204,11 +197,7 @@ def _resolve_artifact(
             ),
         )
 
-    root = (
-        _workspace_path(repository_root, declaration.path)
-        if output_path is None
-        else output_path
-    )
+    root = output_path
     if root.is_symlink() or not root.is_dir():
         raise StageExecutionError(
             f"declared artifact bundle is missing: {declaration.path}"
@@ -250,18 +239,16 @@ def _resolved_output_paths(
     repository_root: Path,
     outputs: dict[ArtifactName, OutputSpec],
     *,
-    output_root: Path | None = None,
+    output_root: Path,
 ) -> dict[ArtifactName, Path]:
     """Reject symlinks and detach immutable inodes before a worker writes outputs."""
     resolved: dict[ArtifactName, Path] = {}
     for name, declaration in outputs.items():
-        relative_path = declaration.path
-        if output_root is not None:
-            relative_path = (
-                (output_root / name / declaration.relative_path)
-                .relative_to(repository_root)
-                .as_posix()
-            )
+        relative_path = (
+            (output_root / name / declaration.relative_path)
+            .relative_to(repository_root)
+            .as_posix()
+        )
         try:
             physical_path = resolve_path(
                 repository_root, relative_path, operation="write"
@@ -297,48 +284,26 @@ def _resolved_output_paths(
     return resolved
 
 
-def _logical_input_paths(
+def _planned_binding(
     repository_root: Path,
     run: RunPlan,
     stage_reference: RunStageRef,
     stage_spec: ComputationApplication,
     attempt_id: int,
     supplied_inputs: set[str],
-) -> dict[str, str]:
-    """Derive plan-owned input paths for the invocation receipt."""
+) -> StageContextBinding:
+    """Load earlier stages and project plan-owned invocation evidence."""
     loaded: dict[str, StageApplication] = {}
     for reference in run.stages:
         if reference.stage_id == stage_reference.stage_id:
             break
         loaded[reference.stage_id] = load_stage_spec(repository_root / reference.spec)
-    logical_inputs: dict[str, str] = {}
-    for name, input_ref in stage_spec.inputs.items():
-        if isinstance(input_ref, StoredInputRef):
-            logical_inputs[name] = str(
-                stored_input_path(
-                    run_id=run.run_id,
-                    attempt_id=attempt_id,
-                    stage_id=stage_reference.stage_id,
-                    input_name=name,
-                    declared_path=input_ref.path,
-                )
-            )
-        elif isinstance(input_ref, ExternalInputRef):
-            logical_inputs[name] = str(
-                captured_input_path(
-                    run_id=run.run_id,
-                    attempt_id=attempt_id,
-                    stage_id=stage_reference.stage_id,
-                    input_name=name,
-                    source_path=input_ref.source.path,
-                )
-            )
-        elif isinstance(input_ref, FutureInputRef):
-            producer = loaded[input_ref.producer_stage_id]
-            logical_inputs[name] = str(producer.outputs[input_ref.name].path)
-    if set(logical_inputs) != supplied_inputs:
+    binding = stage_context_binding(
+        run, attempt_id, stage_reference.stage_id, stage_spec, loaded
+    )
+    if set(binding.inputs) != supplied_inputs:
         raise StageExecutionError("stage input paths do not match stage inputs")
-    return logical_inputs
+    return binding
 
 
 def _artifact_publication_sources(
@@ -346,11 +311,9 @@ def _artifact_publication_sources(
     physical_root: Path,
 ) -> dict[RelPath, Path]:
     """Map logical snapshot paths to the physical files produced by the stage."""
-    if artifact.kind == "file":
-        return {artifact.file.path: physical_root}
     return {
-        member.file.path: physical_root / member.relative_path
-        for member in artifact.members
+        file.path: physical_root if name is None else physical_root / name
+        for name, file in artifact_members(artifact).items()
     }
 
 
@@ -419,7 +382,7 @@ def execute_stage_process(
     input_names = set(supplied_inputs) | set(lazy_inputs)
     if input_names != {item.input_name for item in input_identities}:
         raise StageExecutionError("stage input identities do not match supplied inputs")
-    logical_inputs = _logical_input_paths(
+    binding = _planned_binding(
         root,
         run,
         stage_reference,
@@ -435,39 +398,9 @@ def execute_stage_process(
         dict(stage_spec.outputs.items()),
         output_root=attempt_root / "stages" / stage_reference.stage_id,
     )
-    binding = StageContextBinding(
-        run_id=run.run_id,
-        attempt_id=attempt_id,
-        stage_id=stage_reference.stage_id,
-        config_type=parameterized_stage.config_type,
-        config_digest=document_digest(parameterized_stage.config),
-        inputs=logical_inputs,
-        outputs={name: output.path for name, output in stage_spec.outputs.items()},
-        metric_ids=stage_spec.metric_ids,
-        numpy_generator_names=tuple(
-            sorted(run.reproducibility.numpy_randomness.generators)
-        ),
-    )
     command = ("python", "-m", "viper._workers.stages")
-    env = os.environ.copy()
-    env.pop("CUBLAS_WORKSPACE_CONFIG", None)
-
-    effective_environment = stage_spec.env or run.env
-    compute = effective_environment.compute
-    cuda_ordinal = select_cuda_device(compute.model) if compute.kind == "cuda" else None
-    startup_environment = process_environment(
-        run.seed,
-        run.reproducibility,
-        compute,
-        cuda_ordinal=cuda_ordinal,
-    )
-    env.update({str(key): value for key, value in startup_environment.items()})
-    package_root = str(Path(__file__).resolve().parents[2])
-    existing_python_path = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        package_root
-        if existing_python_path is None
-        else f"{package_root}{os.pathsep}{existing_python_path}"
+    env = child_process_environment(
+        run.seed, run.reproducibility, (stage_spec.env or run.env).compute
     )
     runtime_root = root / ".viper" / "runtime"
     runtime_root.mkdir(parents=True, exist_ok=True)
@@ -504,6 +437,21 @@ def execute_stage_process(
     env["VIPER_CONTEXT_PATH"] = str(context_path)
     env["TMPDIR"] = str(runtime_temp_path)
     started_at = datetime.now(UTC)
+
+    def interrupted_receipt(
+        outcome: Literal["failed", "cancelled", "preempted"],
+        completed_at: datetime,
+    ) -> StageInvocationReceipt:
+        """Record coordinator evidence only when the child cannot supply a receipt."""
+        return StageInvocationReceipt(
+            implementation=stage_spec.implementation,
+            context=binding,
+            context_digest=semantic_document_digest(binding),
+            started_at=started_at,
+            completed_at=completed_at,
+            outcome=outcome,
+        )
+
     process = subprocess.Popen(
         (sys.executable, *command[1:]),
         cwd=root,
@@ -516,15 +464,7 @@ def execute_stage_process(
         stdout, stderr = process.communicate(timeout=timeout_seconds)
     except StageProcessInterrupted as exc:
         stdout, stderr = _stop_process_group(process)
-        completed_at = datetime.now(UTC)
-        exc.invocation = StageInvocationReceipt(
-            implementation=stage_spec.implementation,
-            context=binding,
-            context_digest=semantic_document_digest(binding),
-            started_at=started_at,
-            completed_at=completed_at,
-            outcome=exc.outcome,
-        )
+        exc.invocation = interrupted_receipt(exc.outcome, datetime.now(UTC))
         exc.stdout = stdout
         exc.stderr = stderr
         raise
@@ -533,14 +473,7 @@ def execute_stage_process(
         completed_at = datetime.now(UTC)
         raise StageExecutionError(
             "stage command exceeded its timeout",
-            invocation=StageInvocationReceipt(
-                implementation=stage_spec.implementation,
-                context=binding,
-                context_digest=semantic_document_digest(binding),
-                started_at=started_at,
-                completed_at=completed_at,
-                outcome="failed",
-            ),
+            invocation=interrupted_receipt("failed", completed_at),
             stdout=stdout,
             stderr=stderr,
         ) from exc
@@ -549,14 +482,7 @@ def execute_stage_process(
         raise StageExecutionError(
             f"stage command exited with status {process.returncode} without "
             "writing invocation evidence",
-            invocation=StageInvocationReceipt(
-                implementation=stage_spec.implementation,
-                context=binding,
-                context_digest=semantic_document_digest(binding),
-                started_at=started_at,
-                completed_at=completed_at,
-                outcome="failed",
-            ),
+            invocation=interrupted_receipt("failed", completed_at),
             stdout=stdout,
             stderr=stderr,
         )
@@ -596,8 +522,6 @@ def execute_stage_process(
     return StageProcessResult(
         output_paths=physical_output_paths,
         command=command,
-        started_at=started_at,
-        completed_at=completed_at,
         artifacts=artifacts,
         publication_sources=publication_sources,
         execution_context=worker_result.execution_context,

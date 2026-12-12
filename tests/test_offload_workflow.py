@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -45,7 +44,7 @@ from viper.evidence import (
 from viper.execution.errors import RunError
 from viper.execution.results import RunExecutionResult
 from viper.experiments import ExperimentSpec, VariantSpec
-from viper.metrics import MetricVerificationReceipt
+from viper.metrics import MetricExecutionReceipt, MetricVerificationReceipt
 from viper.outputs import OutputSpec
 from viper.references import (
     FileIdentity,
@@ -261,7 +260,7 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
     inputs = verified.inputs.get(template.stage_id, {})
     calls = []
 
-    def execute(*args: Any, **kwargs: Any) -> SimpleNamespace:
+    def execute(*args: Any, **kwargs: Any) -> MetricExecutionReceipt:
         calls.append(kwargs)
         assert kwargs["dependencies"] == template.production.dependencies
         assert len(kwargs["member_names"]) == len(template.production.dependencies)
@@ -271,7 +270,7 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
             if kwargs["purpose"] == "measurement"
             else template.recomputation
         )
-        return SimpleNamespace(receipt=receipt)
+        return receipt
 
     monkeypatch.setattr(metric_execution, "execute_metric_process", execute)
     measurement_paths = []

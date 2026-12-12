@@ -77,8 +77,8 @@ def test_repeated_output_detaches_readonly_snapshot_inode(tmp_path: Path) -> Non
     stored = tmp_path / "immutable.bin"
     stored.write_bytes(b"original measurement")
     stored.chmod(0o444)
-    (tmp_path / "outputs").mkdir()
-    output_path = tmp_path / "outputs/output.bin"
+    (tmp_path / "outputs/model").mkdir(parents=True)
+    output_path = tmp_path / "outputs/model/output.bin"
     os.link(stored, output_path)
     declaration = OutputSpec.model_validate(
         {
@@ -94,7 +94,9 @@ def test_repeated_output_detaches_readonly_snapshot_inode(tmp_path: Path) -> Non
             "data_role": "training",
         }
     )
-    resolved = _resolved_output_paths(tmp_path, {"model": declaration})
+    resolved = _resolved_output_paths(
+        tmp_path, {"model": declaration}, output_root=tmp_path / "outputs"
+    )
     assert resolved["model"].read_bytes() == b"original measurement"
     output_path.write_bytes(b"new measurement")
     assert stored.read_bytes() == b"original measurement"
@@ -117,8 +119,8 @@ def test_output_preparation_rejects_symlinks_without_touching_store(
     if link == "parent":
         outputs.symlink_to(retained, target_is_directory=True)
     else:
-        outputs.mkdir()
-        (outputs / "output.bin").symlink_to(stored)
+        (outputs / "model").mkdir(parents=True)
+        (outputs / "model/output.bin").symlink_to(stored)
     declaration = OutputSpec.model_validate(
         {
             "path": "outputs/output.bin",
@@ -133,7 +135,9 @@ def test_output_preparation_rejects_symlinks_without_touching_store(
         }
     )
     with pytest.raises(StageExecutionError, match="symlink"):
-        _resolved_output_paths(tmp_path, {"model": declaration})
+        _resolved_output_paths(
+            tmp_path, {"model": declaration}, output_root=tmp_path / "outputs"
+        )
     assert stored.read_bytes() == b"immutable result"
     assert stored.stat().st_ino == inode
     assert stored.stat().st_mode & 0o222 == 0

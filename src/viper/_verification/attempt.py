@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
@@ -13,7 +12,7 @@ from typing import cast
 import yaml
 
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
-from .._schema import RelPath, repo_file_paths_overlap
+from .._schema import repo_file_paths_overlap
 from ..artifacts import ResolvedSingleFileArtifact
 from ..evidence import (
     StorageFetcher,
@@ -56,10 +55,6 @@ from ..references import (
 from ..reuse import ExecutedStageCompletion, ReusedStageCompletion
 from ..runs import RunAttempt, RunPlan
 from ..runtime import (
-    ComputeBackendContext,
-    ComputeSpec,
-    CPUBackendContext,
-    CUDABackendContext,
     EnvSpec,
     ExecutionContext,
     GCEEnvSpec,
@@ -67,9 +62,8 @@ from ..runtime import (
     LocalHostContext,
     ResolvedEnv,
     ResolvedGCEEnv,
-    process_environment,
 )
-from ..serialization import document_digest, parse_yaml_bytes, semantic_document_digest
+from ..serialization import parse_yaml_bytes, semantic_document_digest
 from ..stages import (
     ComputationApplication,
     ComputationApplicationUnion,
@@ -86,7 +80,7 @@ from ..stages import (
 from ..workspace import (
     captured_input_path,
     captured_input_snapshot_path,
-    stored_input_path,
+    stage_context_binding,
 )
 from . import storage
 from .paths import (
@@ -94,7 +88,7 @@ from .paths import (
     run_root,
     stage_invocation_path,
 )
-from .runtime import verify_runtime_controls
+from .runtime import verify_process_startup, verify_startup_backend
 
 
 def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -105,41 +99,6 @@ def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
             raise ValueError(f"duplicate JSON key: {key!r}")
         result[key] = value
     return result
-
-
-def _logical_input_paths(
-    run: RunPlan,
-    attempt_id: int,
-    stage_id: StageId,
-    stage: StageApplication,
-    stage_specs: Mapping[StageId, StageApplication],
-) -> dict[InputName, RelPath]:
-    """Reconstruct the repository-relative input paths delivered to one stage."""
-    if not isinstance(stage, ComputationApplication):
-        return {}
-    paths: dict[InputName, RelPath] = {}
-    for name, reference in stage.inputs.items():
-        if isinstance(reference, FutureInputRef):
-            producer = stage_specs[reference.producer_stage_id]
-            paths[name] = producer.outputs[reference.name].path
-        elif isinstance(reference, ExternalInputRef):
-            paths[name] = captured_input_path(
-                run_id=run.run_id,
-                attempt_id=attempt_id,
-                stage_id=stage_id,
-                input_name=name,
-                source_path=reference.source.path,
-            )
-        else:
-            paths[name] = stored_input_path(
-                run_id=run.run_id,
-                attempt_id=attempt_id,
-                stage_id=stage_id,
-                input_name=name,
-                declared_path=reference.path,
-            )
-
-    return paths
 
 
 def _verify_effective_env(
@@ -194,7 +153,7 @@ def _verify_effective_env(
         raise VerificationError(
             f"env.host: stage {stage_id!r} omitted its local host evidence"
         )
-    _verify_startup_backend(stage_id, requested.compute, context.backend)
+    verify_startup_backend(stage_id, requested.compute, context.backend)
 
 
 def _executed_completion(
@@ -242,7 +201,7 @@ def _verify_declared_file_access(
         )
 
 
-def _verify_stage_invocation(
+def _read_stage_invocation(
     reference: ResolvedStageInvocationRef,
     *,
     attempt: RunAttempt,
@@ -250,10 +209,9 @@ def _verify_stage_invocation(
     stage_id: StageId,
     stage: ComputationApplicationUnion,
     stage_specs: Mapping[StageId, StageApplication],
-    resolved_stage: ComputationResult,
     fetcher: StorageFetcher | None,
-) -> StageInvocationReceipt:
-    """Verify one invocation receipt against its plan, context, and startup facts."""
+) -> tuple[StageInvocationReceipt, StageContextBinding]:
+    """Read exact invocation bytes and compare their canonical plan projection."""
     if reference.stored_at.path != stage_invocation_path(
         run, attempt.attempt_id, stage_id
     ):
@@ -267,24 +225,8 @@ def _verify_stage_invocation(
         raise VerificationError(
             f"stage {stage_id!r} invocation receipt is invalid"
         ) from exc
-    expected_binding = StageContextBinding(
-        run_id=run.run_id,
-        attempt_id=attempt.attempt_id,
-        stage_id=stage_id,
-        config_type=stage.config_type,
-        config_digest=document_digest(stage.config),
-        inputs=_logical_input_paths(
-            run,
-            attempt.attempt_id,
-            stage_id,
-            stage,
-            stage_specs,
-        ),
-        outputs={name: value.path for name, value in stage.outputs.items()},
-        metric_ids=stage.metric_ids,
-        numpy_generator_names=tuple(
-            sorted(run.reproducibility.numpy_randomness.generators)
-        ),
+    expected_binding = stage_context_binding(
+        run, attempt.attempt_id, stage_id, stage, stage_specs
     )
     if receipt.implementation != stage.implementation:
         raise VerificationError(
@@ -297,6 +239,30 @@ def _verify_stage_invocation(
     expected_digest = semantic_document_digest(expected_binding)
     if receipt.context_digest != expected_digest:
         raise VerificationError(f"stage {stage_id!r} invocation context digest differs")
+    return receipt, expected_binding
+
+
+def _verify_stage_invocation(
+    reference: ResolvedStageInvocationRef,
+    *,
+    attempt: RunAttempt,
+    run: RunPlan,
+    stage_id: StageId,
+    stage: ComputationApplicationUnion,
+    stage_specs: Mapping[StageId, StageApplication],
+    resolved_stage: ComputationResult,
+    fetcher: StorageFetcher | None,
+) -> StageInvocationReceipt:
+    """Verify one invocation receipt against its plan, context, and startup facts."""
+    receipt, expected_binding = _read_stage_invocation(
+        reference,
+        attempt=attempt,
+        run=run,
+        stage_id=stage_id,
+        stage=stage,
+        stage_specs=stage_specs,
+        fetcher=fetcher,
+    )
     if stage.file_access == "declared":
         _verify_declared_file_access(
             stage_id=stage_id,
@@ -330,121 +296,14 @@ def _verify_stage_invocation(
 
     completion = _executed_completion(resolved_stage)
     startup = completion.startup
-    if startup.reproducibility != run.reproducibility:
-        raise VerificationError(
-            f"stage {stage_id!r} startup controls differ from the run plan"
-        )
-    compute = (stage.env or run.env).compute
-    try:
-        verify_runtime_controls(
-            observed=startup.observed_controls,
-            reproducibility=run.reproducibility,
-            backend=compute.kind,
-        )
-
-    except ValueError as exc:
-        raise VerificationError(str(exc)) from exc
-
-    recorded_cuda = startup.env.get("CUDA_VISIBLE_DEVICES")
-    if compute.kind == "cuda":
-        if recorded_cuda is None or not recorded_cuda.isdigit():
-            raise VerificationError(
-                f"stage {stage_id!r} startup omitted its selected CUDA device"
-            )
-        expected_environment = process_environment(
-            run.seed,
-            run.reproducibility,
-            compute,
-            cuda_ordinal=int(recorded_cuda),
-        )
-    else:
-        expected_environment = process_environment(
-            run.seed,
-            run.reproducibility,
-            compute,
-        )
-    if startup.env != expected_environment:
-        raise VerificationError(f"stage {stage_id!r} startup env differs from the plan")
-    _verify_startup_backend(
+    verify_process_startup(
         stage_id,
-        compute,
-        completion.execution_context.backend,
+        run.seed,
+        run.reproducibility,
+        (stage.env or run.env).compute,
+        startup,
     )
-
-    generators = startup.generators
-    if any(generator.seed != run.seed for generator in generators):
-        raise VerificationError(
-            f"stage {stage_id!r} generator receipt uses a different seed"
-        )
-    family_counts = Counter(generator.family for generator in generators)
-    if family_counts["python"] != 1 or family_counts["torch_cpu"] != 1:
-        raise VerificationError(
-            f"stage {stage_id!r} startup requires one Python and one CPU Torch "
-            "generator receipt"
-        )
-    configured_names = set(expected_binding.numpy_generator_names)
-    received_names = {
-        generator.name
-        for generator in generators
-        if generator.family == "numpy_generator"
-    }
-    if received_names != configured_names:
-        raise VerificationError(
-            f"stage {stage_id!r} named NumPy generator receipts differ"
-        )
-    if family_counts["numpy_generator"] != len(configured_names):
-        raise VerificationError(
-            f"stage {stage_id!r} named NumPy generator receipts are duplicated"
-        )
-    legacy_count = sum(generator.family == "numpy_legacy" for generator in generators)
-    if legacy_count != int(run.reproducibility.numpy_randomness.capture_legacy_global):
-        raise VerificationError(
-            f"stage {stage_id!r} legacy NumPy generator receipt differs"
-        )
-    cuda_receipts = tuple(
-        generator for generator in generators if generator.family == "torch_cuda"
-    )
-    if compute.kind == "cpu" and cuda_receipts:
-        raise VerificationError(
-            f"stage {stage_id!r} CPU startup includes a CUDA generator receipt"
-        )
-    if compute.kind == "cuda" and (
-        len(cuda_receipts) != 1 or cuda_receipts[0].device_index != 0
-    ):
-        raise VerificationError(
-            f"stage {stage_id!r} CUDA startup requires one visible-device receipt"
-        )
     return receipt
-
-
-def _verify_startup_backend(
-    stage_id: StageId,
-    compute: ComputeSpec,
-    backend: ComputeBackendContext,
-) -> None:
-    """Apply the named startup.backend rule to observed stage evidence."""
-    if compute.kind != backend.kind:
-        raise VerificationError(
-            f"startup.backend: stage {stage_id!r} observed another backend kind"
-        )
-    if compute.kind == "cpu":
-        if not isinstance(backend, CPUBackendContext):
-            raise VerificationError(
-                f"startup.backend: stage {stage_id!r} omitted its CPU context"
-            )
-        return
-    if not isinstance(backend, CUDABackendContext):
-        raise VerificationError(
-            f"startup.backend: stage {stage_id!r} omitted its CUDA context"
-        )
-    if len(backend.gpu_devices) != compute.count:
-        raise VerificationError(
-            f"startup.backend: stage {stage_id!r} observed another CUDA device count"
-        )
-    if any(device.model != compute.model for device in backend.gpu_devices):
-        raise VerificationError(
-            f"startup.backend: stage {stage_id!r} observed another CUDA model"
-        )
 
 
 def _verify_unresolved_stage_invocation(
@@ -458,38 +317,15 @@ def _verify_unresolved_stage_invocation(
     fetcher: StorageFetcher | None,
 ) -> None:
     """Verify the terminal receipt for a started stage that did not resolve."""
-    raw = storage.read_resolved_file(reference, fetcher=fetcher)
-    try:
-        receipt = StageInvocationReceipt.model_validate(parse_yaml_bytes(raw))
-    except (yaml.YAMLError, ValueError) as exc:
-        raise VerificationError(
-            f"stage {stage_id!r} invocation receipt is invalid"
-        ) from exc
-    expected_binding = StageContextBinding(
-        run_id=run.run_id,
-        attempt_id=attempt.attempt_id,
+    receipt, _ = _read_stage_invocation(
+        reference,
+        attempt=attempt,
+        run=run,
         stage_id=stage_id,
-        config_type=stage.config_type,
-        config_digest=document_digest(stage.config),
-        inputs=_logical_input_paths(
-            run, attempt.attempt_id, stage_id, stage, stage_specs
-        ),
-        outputs={name: value.path for name, value in stage.outputs.items()},
-        metric_ids=stage.metric_ids,
-        numpy_generator_names=tuple(
-            sorted(run.reproducibility.numpy_randomness.generators)
-        ),
+        stage=stage,
+        stage_specs=stage_specs,
+        fetcher=fetcher,
     )
-    if receipt.implementation != stage.implementation:
-        raise VerificationError(
-            f"stage {stage_id!r} invocation used a different implementation"
-        )
-    if receipt.context != expected_binding:
-        raise VerificationError(
-            f"stage {stage_id!r} invocation context differs from the plan"
-        )
-    if receipt.context_digest != semantic_document_digest(expected_binding):
-        raise VerificationError(f"stage {stage_id!r} invocation context digest differs")
     allowed_outcomes = (
         {"succeeded", "failed"} if attempt.status == "failed" else {attempt.status}
     )

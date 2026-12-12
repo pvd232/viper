@@ -25,7 +25,7 @@ from ..config import (
     TrainConfig,
 )
 from ..references import byte_identity_mismatch
-from ..worker import ExecutionPolicy, WorkerRequest, execute_worker
+from ..worker import ExecutionPolicy, WorkerRequest, execute_worker, worker_python_path
 
 ConfigT = TypeVar("ConfigT", bound=Config)
 BUILTIN_CONFIG_TYPES = {
@@ -156,13 +156,7 @@ def validate_stage_config(
 ) -> dict[str, JsonValue]:
     """Validate one stage in a separate trusted-local worker process."""
     root = repository_root.resolve()
-    package_root = str(Path(__file__).resolve().parents[2])
-    existing_python_path = os.environ.get("PYTHONPATH")
-    python_path = (
-        package_root
-        if existing_python_path is None
-        else f"{package_root}{os.pathsep}{existing_python_path}"
-    )
+    python_path = worker_python_path(os.environ.get("PYTHONPATH"))
     state_root = root / ".viper" / "config-validation"
     state_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=state_root) as directory:

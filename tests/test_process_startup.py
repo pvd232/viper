@@ -12,7 +12,7 @@ import pytest
 
 import viper.runtime as runtime
 from viper import _subprocess
-from viper._verification.attempt import _verify_startup_backend
+from viper._verification.runtime import verify_startup_backend
 from viper.evidence import VerificationError
 from viper.preflight import _git_bytes
 from viper.resume import DataLoaderConfiguration
@@ -274,8 +274,8 @@ def _cuda_backend(*models: str) -> CUDABackendContext:
 
 def test_startup_backend_accepts_matching_cpu_and_cuda_evidence() -> None:
     """Accept the backend kind, device count, and model fixed by each request."""
-    _verify_startup_backend("train", CPUComputeSpec(), CPUBackendContext())
-    _verify_startup_backend(
+    verify_startup_backend("train", CPUComputeSpec(), CPUBackendContext())
+    verify_startup_backend(
         "train",
         CUDAComputeSpec(model="NVIDIA L4", count=1),
         _cuda_backend("NVIDIA L4"),
@@ -310,4 +310,4 @@ def test_startup_backend_rejects_changed_observed_evidence(
 ) -> None:
     """Reject each observed backend fact that differs from the frozen request."""
     with pytest.raises(VerificationError, match=message):
-        _verify_startup_backend("train", compute, backend)
+        verify_startup_backend("train", compute, backend)
