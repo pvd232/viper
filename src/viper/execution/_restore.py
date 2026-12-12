@@ -7,7 +7,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict
 from yaml import YAMLError
 
 from .._schema import RelPath, repo_file_paths_overlap
@@ -28,9 +28,9 @@ from ..references import (
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     RunResultRef,
-    StageResultSnapshotRef,
     resolve_snapshot_file_ref,
     snapshot_location,
+    stage_snapshot_source,
 )
 from ..repository import PathError, RootError, read_source, resolve_path
 from ..restoration import (
@@ -140,9 +140,7 @@ def _terminal_reference(
         member.sha256,
     ):
         raise RestoreError("stored terminal reference differs from terminal identity")
-    source = TypeAdapter(StageResultSnapshotRef).validate_python(
-        reference.stored_at.model_dump(exclude={"path"})
-    )
+    source = stage_snapshot_source(reference.stored_at)
     record = fetcher.store.registry.snapshot(source)
     if record is None or record.inventory.source_files != (member,):
         raise RestoreError("terminal reference has no exact registered inventory")

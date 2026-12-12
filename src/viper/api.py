@@ -89,30 +89,19 @@ from .journals import publish_run_journal as publish_saved_journal
 from .knowledge import (
     AssertionQuery,
     AssignmentQuery,
-    DeclaredPrimitiveAssignment,
     DiagnosticQuery,
-    DiagnosticSignature,
-    EffectEstimate,
     EffectQuery,
-    ImpactAssessment,
-    ImpactPolicy,
     ImpactQuery,
-    InferredPrimitiveAssignment,
-    JournalAssertion,
     KnowledgePage,
     KnowledgePublicationResult,
     KnowledgeRecordEnvelope,
-    KnowledgeVector,
-    Modulation,
     ModulationQuery,
-    OntologySpec,
     PrimitivePage,
     PrimitiveQuery,
-    RetrievalJudgment,
     RetrievalJudgmentQuery,
-    ReviewedPrimitiveAssignment,
     SimilarityPage,
     SimilarityQuery,
+    knowledge_record_types,
 )
 from .knowledge import knowledge as open_knowledge
 from .preflight import PreflightCheck, preflight_plan
@@ -897,31 +886,23 @@ class PublishKnowledgeSuccess(SuccessModel):
     publication: KnowledgePublicationResult
 
 
-_KNOWLEDGE_PUBLICATION_ROUTES: dict[
-    OperationName, tuple[tuple[type[BaseModel], ...], str]
-] = {
-    "publish_ontology": ((OntologySpec,), "publish_ontology"),
-    "publish_assignment": (
-        (
-            DeclaredPrimitiveAssignment,
-            InferredPrimitiveAssignment,
-            ReviewedPrimitiveAssignment,
-        ),
-        "publish_assignment",
-    ),
-    "publish_modulation": ((Modulation,), "publish_modulation"),
-    "publish_effect": ((EffectEstimate,), "publish_effect"),
-    "publish_impact_policy": ((ImpactPolicy,), "publish_impact_policy"),
-    "publish_impact": ((ImpactAssessment,), "publish_impact"),
-    "publish_diagnostic": ((DiagnosticSignature,), "publish_signature"),
-    "publish_assertion": ((JournalAssertion,), "publish_assertion"),
-    "publish_vector": ((KnowledgeVector,), "publish_vector"),
-    "publish_retrieval_judgment": ((RetrievalJudgment,), "publish_retrieval_judgment"),
+_KNOWLEDGE_PUBLICATION_ROUTES: dict[OperationName, str] = {
+    "publish_ontology": "publish_ontology",
+    "publish_assignment": "publish_assignment",
+    "publish_modulation": "publish_modulation",
+    "publish_effect": "publish_effect",
+    "publish_impact_policy": "publish_impact_policy",
+    "publish_impact": "publish_impact",
+    "publish_diagnostic": "publish_signature",
+    "publish_assertion": "publish_assertion",
+    "publish_vector": "publish_vector",
+    "publish_retrieval_judgment": "publish_retrieval_judgment",
 }
 KNOWLEDGE_PUBLICATION_MODELS = {
-    operation: models
-    for operation, (models, _) in _KNOWLEDGE_PUBLICATION_ROUTES.items()
+    operation: knowledge_record_types(operation.removeprefix("publish_"))
+    for operation in _KNOWLEDGE_PUBLICATION_ROUTES
 }
+
 
 _KNOWLEDGE_QUERY_ROUTES: dict[OperationName, tuple[type[BaseModel], str]] = {
     "search_primitives": (PrimitiveQuery, "primitives"),
@@ -2085,7 +2066,7 @@ def _publish_validated_knowledge(
 ) -> PublishKnowledgeSuccess:
     """Publish the already validated operation-specific record."""
     repository_root = _root(request.root, operation)
-    _, method = _KNOWLEDGE_PUBLICATION_ROUTES[operation]
+    method = _KNOWLEDGE_PUBLICATION_ROUTES[operation]
     publish = getattr(open_knowledge(root=repository_root), method)
     value = request.record.value
     if operation == "publish_impact_policy":

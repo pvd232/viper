@@ -23,7 +23,6 @@ from ..evidence import (
     VerifiedRunResult,
     attempt_reuse_candidates,
     build_stage_reuse_key,
-    catalog_reuse_candidates,
 )
 from ..experiments import ExperimentSpec
 from ..http import HttpRetrievalError, ResolvedHttpRetrieval
@@ -136,13 +135,7 @@ def _index_completed_run(
 ) -> None:
     """Index reusable stages after closure while preserving the saved run."""
     try:
-        Catalog(root).register_run(
-            CatalogRunSource(
-                reference=reference,
-                verified=verified,
-                reuse_candidates=catalog_reuse_candidates(reference, verified),
-            )
-        )
+        Catalog(root).register_run(CatalogRunSource.from_verified(reference, verified))
     except (Exception, KeyboardInterrupt) as exc:
         # The saved run is authoritative; a derived-index failure must never
         # invalidate completed measurements or require another worker execution.

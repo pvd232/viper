@@ -6,7 +6,6 @@ import hashlib
 import json
 import math
 import os
-import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -30,7 +29,12 @@ from .references import (
     ResolvedFileRef,
     RunResultRef,
 )
-from .serialization import document_digest, parse_yaml_bytes, serialize_document
+from .serialization import (
+    document_digest,
+    parse_yaml_bytes,
+    serialize_document,
+    write_synchronized,
+)
 from .storage import (
     StorageDestination,
     load_storage_settings,
@@ -722,18 +726,27 @@ KnowledgeRecord = (
     | RetrievalJudgment
 )
 
-_RECORD_TYPES: dict[KnowledgeRecordKind, type[ProtocolModel]] = {
-    "ontology": OntologySpec,
-    "assignment": DeclaredPrimitiveAssignment,
-    "modulation": Modulation,
-    "effect": EffectEstimate,
-    "impact_policy": ImpactPolicy,
-    "impact": ImpactAssessment,
-    "diagnostic": DiagnosticSignature,
-    "assertion": JournalAssertion,
-    "vector": KnowledgeVector,
-    "retrieval_judgment": RetrievalJudgment,
+_RECORD_TYPES: dict[str, tuple[type[ProtocolModel], ...]] = {
+    "ontology": (OntologySpec,),
+    "assignment": (
+        DeclaredPrimitiveAssignment,
+        InferredPrimitiveAssignment,
+        ReviewedPrimitiveAssignment,
+    ),
+    "modulation": (Modulation,),
+    "effect": (EffectEstimate,),
+    "impact_policy": (ImpactPolicy,),
+    "impact": (ImpactAssessment,),
+    "diagnostic": (DiagnosticSignature,),
+    "assertion": (JournalAssertion,),
+    "vector": (KnowledgeVector,),
+    "retrieval_judgment": (RetrievalJudgment,),
 }
+
+
+def knowledge_record_types(kind: str) -> tuple[type[ProtocolModel], ...]:
+    """Return the concrete record types permitted by a knowledge discriminator."""
+    return _RECORD_TYPES[kind]
 
 
 class KnowledgeRecordEnvelope(ProtocolModel):
@@ -746,18 +759,7 @@ class KnowledgeRecordEnvelope(ProtocolModel):
     @model_validator(mode="after")
     def validate_kind(self) -> Self:
         """Require the discriminator to name the concrete record type."""
-        if self.record_kind == "assignment":
-            valid = isinstance(
-                self.value,
-                (
-                    DeclaredPrimitiveAssignment,
-                    InferredPrimitiveAssignment,
-                    ReviewedPrimitiveAssignment,
-                ),
-            )
-        else:
-            valid = isinstance(self.value, _RECORD_TYPES[self.record_kind])
-        if not valid:
+        if not isinstance(self.value, knowledge_record_types(self.record_kind)):
             raise ValueError("knowledge record kind differs from its value")
         return self
 
@@ -1012,20 +1014,9 @@ class KnowledgeStore:
 
     def _replace_head(self, reference: ResolvedFileRef) -> None:
         """Atomically replace the local discovery pointer."""
-        self.head.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, name = tempfile.mkstemp(
-            dir=self.head.parent,
-            prefix=".head.",
+        write_synchronized(
+            self.head, reference.model_dump_json().encode(), replace_existing=True
         )
-        temporary = Path(name)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(reference.model_dump_json().encode())
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.head)
-        finally:
-            temporary.unlink(missing_ok=True)
 
     def _publish(
         self,

@@ -33,6 +33,7 @@ from ..references import (
     StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
+    snapshot_source,
 )
 from ..runs import RunPlan, RunResult
 from ..serialization import (
@@ -196,7 +197,7 @@ def publish_exact_graph(
         reader.source_files.items(), key=lambda item: item[0].model_dump_json()
     ):
         if isinstance(location, GitFileRef):
-            source = GitSource.model_validate(location.model_dump(exclude={"path"}))
+            source = snapshot_source(location)
             git_groups.setdefault(source, []).append(location)
         else:
             used[location] = ResolvedFileRef(

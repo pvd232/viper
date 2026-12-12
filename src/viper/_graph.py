@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field, SerializeAsAny, TypeAdapter
+from pydantic import BaseModel, Field, SerializeAsAny
 
 from ._cloud import PublicationSource, canonical_json_bytes
 from ._git_proof import proof_member_path
@@ -43,6 +43,7 @@ from .references import (
     StorageModel,
     resolve_snapshot_file_ref,
     snapshot_location,
+    snapshot_source,
 )
 from .repository import read_source
 from .reuse import ResolvedStageReuseRef, StageReuseReceipt
@@ -59,7 +60,6 @@ from .workspace import workspace_policy
 
 _DocumentDecoder = Callable[[object], BaseModel]
 SourceSnapshot = StageResultSnapshotRef | GitSource
-_SNAPSHOT_ADAPTER = TypeAdapter(SourceSnapshot)
 
 
 class _ReadBudget(Protocol):
@@ -119,7 +119,7 @@ class RunGraphReader:
     @staticmethod
     def snapshot_for(location: StorageModel) -> SourceSnapshot:
         """Return the snapshot containing a file."""
-        return _SNAPSHOT_ADAPTER.validate_python(location.model_dump(exclude={"path"}))
+        return snapshot_source(location)
 
     def _record_file(self, location: StorageModel, size: int, digest: str) -> None:
         """Record a file once and reject conflicting sizes or hashes."""

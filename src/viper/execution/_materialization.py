@@ -14,8 +14,6 @@ from functools import partial
 from pathlib import Path
 from typing import BinaryIO
 
-from pydantic import TypeAdapter
-
 from .._offload import current_session
 from .._schema import RelPath
 from .._source import RunFetcher
@@ -60,8 +58,9 @@ from ..references import (
     RunResultRef,
     SnapshotFileRef,
     StageResultRef,
-    StageResultSnapshotRef,
     resolve_snapshot_file_ref,
+    snapshot_member,
+    stage_snapshot_source,
 )
 from ..repository import read_source, resolve_root
 from ..reuse import (
@@ -183,16 +182,10 @@ def materialize_verified_artifact(
             _write_materialized_file(root, path.relative_to(root).as_posix(), file)
     if session is not None:
         for path, reference in zip(paths, artifact.references, strict=True):
-            source = TypeAdapter(StageResultSnapshotRef).validate_python(
-                reference.stored_at.model_dump(exclude={"path"})
-            )
+            source = stage_snapshot_source(reference.stored_at)
             store.registry.record_materialization(
                 source,
-                SnapshotFileRef(
-                    path=reference.stored_at.path,
-                    sha256=reference.sha256,
-                    bytes=reference.bytes,
-                ),
+                snapshot_member(reference),
                 path,
                 custody="cache",
             )

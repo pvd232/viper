@@ -16,7 +16,7 @@ from threading import RLock
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import Field, TypeAdapter
+from pydantic import Field
 
 import viper._subprocess as subprocess
 
@@ -43,6 +43,8 @@ from .references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
+    snapshot_member,
+    snapshot_source,
 )
 from .repository import resolve_path
 from .serialization import (
@@ -53,7 +55,6 @@ from .serialization import (
     write_synchronized,
 )
 
-_SOURCE = TypeAdapter(StageResultSnapshotRef | GitSource)
 _CURRENT: ContextVar[PublicationSession | None] = ContextVar(
     "viper_publication_session", default=None
 )
@@ -509,9 +510,7 @@ class PublicationSession:
             if identity in seen:
                 continue
             seen.add(identity)
-            source = _SOURCE.validate_python(
-                reference.stored_at.model_dump(exclude={"path"})
-            )
+            source = snapshot_source(reference.stored_at)
             if registry.backings(source, identity=reference) or registry.file_backings(
                 reference
             ):
@@ -695,9 +694,7 @@ def build_receipt(
     }
     file_copies: dict[str, ResolvedFileRef] = {}
     for reference in operation.used:
-        source = _SOURCE.validate_python(
-            reference.stored_at.model_dump(exclude={"path"})
-        )
+        source = snapshot_source(reference.stored_at)
         key = document_digest(source)
         if key not in inventories:
             record = registry.snapshot(source)
@@ -708,11 +705,7 @@ def build_receipt(
                 reference.stored_at, (GitFileRef, GcsFileRef, HuggingFaceFileRef)
             ):
                 raise PublicationError("used snapshot inventory is unavailable")
-        member = SnapshotFileRef(
-            path=reference.stored_at.path,
-            sha256=reference.sha256,
-            bytes=reference.bytes,
-        )
+        member = snapshot_member(reference)
         if key in members and member not in members[key]:
             raise PublicationError(
                 "used reference differs from its immutable inventory"
@@ -756,15 +749,9 @@ def _validate_receipt_members(receipt: PublicationReceipt) -> None:
         for copy in receipt.copies
     )
     for reference in receipt.used:
-        source = _SOURCE.validate_python(
-            reference.stored_at.model_dump(exclude={"path"})
-        )
+        source = snapshot_source(reference.stored_at)
         inventory = inventories.get(document_digest(source))
-        member = SnapshotFileRef(
-            path=reference.stored_at.path,
-            sha256=reference.sha256,
-            bytes=reference.bytes,
-        )
+        member = snapshot_member(reference)
         if inventory is None:
             if isinstance(
                 reference.stored_at, (GitFileRef, GcsFileRef, HuggingFaceFileRef)
