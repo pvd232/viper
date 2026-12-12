@@ -177,6 +177,7 @@ from viper.serialization import (
     document_digest,
     parse_yaml_bytes,
     semantic_document_digest,
+    serialize_document,
 )
 from viper.stages import (
     BuildApplication,
@@ -1325,6 +1326,7 @@ def build_complete_fixture(
     benchmark_threshold: float = 0.9,
     producer_evaluation_role: DataRole | None = None,
     plan_in_gcs: bool = False,
+    external_training: bytes | None = None,
 ) -> tuple[
     RunResult,
     DocumentStore,
@@ -1384,6 +1386,7 @@ def build_complete_fixture(
 
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
     run_root = f"experiments/model_eval/runs/baseline/{run_id}"
+    external_source = LocalSource(path="inputs/raw/benchmark-training.bin")
     build = BuildApplication(
         implementation=stage_implementation_ref(
             "features/build_prior.py",
@@ -1392,7 +1395,9 @@ def build_complete_fixture(
         ),
         config_type=config_type_ref("build"),
         inputs={
-            "dataset": StoredInputRef(
+            "dataset": ExternalInputRef(source=external_source, data_role="training")
+            if external_training is not None
+            else StoredInputRef(
                 kind="stored",
                 pointer=resolved_training_dataset_pointer,
                 path="inputs/datasets/toy/current.bin",
@@ -1601,12 +1606,43 @@ def build_complete_fixture(
         str(build.outputs["prior"].relative_path),
         prior_members,
     )
+    build_binding: ResolvedProducerInputRef | ResolvedExternalInputRef = (
+        ResolvedProducerInputRef(
+            producer=producer_records["dataset_ref"],
+            name="dataset",
+            pointer=resolved_training_dataset_pointer,
+        )
+    )
+    if external_training is not None:
+        captured = captured_input_snapshot_path(
+            stage_id="build", input_name="dataset", source_path=external_source.path
+        )
+        store.put(hf_file(build_commit, captured), external_training)
+        build_binding = ResolvedExternalInputRef(
+            source=external_source,
+            data_role="training",
+            file=SnapshotFileRef(
+                path=captured,
+                sha256=sha256(external_training),
+                bytes=len(external_training),
+            ),
+        )
     build_invocation = publish_invocation(
         store,
         run=run,
         stage_id="build",
         stage=build,
-        input_paths={"dataset": "inputs/datasets/toy/current.bin"},
+        input_paths={
+            "dataset": captured_input_path(
+                run_id=run.run_id,
+                attempt_id=1,
+                stage_id="build",
+                input_name="dataset",
+                source_path=external_source.path,
+            )
+            if external_training is not None
+            else "inputs/datasets/toy/current.bin"
+        },
         started_at=datetime(2026, 8, 20, 21, 1, tzinfo=UTC),
         completed_at=datetime(2026, 8, 20, 21, 9, tzinfo=UTC),
         commit=MAIN_FILES_COMMIT,
@@ -1622,13 +1658,7 @@ def build_complete_fixture(
             invocation=build_invocation,
             command=("python", "-m", "viper._workers.stages"),
         ),
-        inputs={
-            "dataset": ResolvedProducerInputRef(
-                producer=producer_records["dataset_ref"],
-                name="dataset",
-                pointer=resolved_training_dataset_pointer,
-            ),
-        },
+        inputs={"dataset": build_binding},
         artifacts={"prior": prior_artifact},
         completed_at=datetime(2026, 8, 20, 21, 10, tzinfo=UTC),
     )
@@ -1851,6 +1881,8 @@ def snapshot_revision(snapshot: StageResultSnapshotRef) -> str:
 def build_benchmark_fixture(
     *,
     threshold: float = 0.9,
+    external_training: bytes | None = None,
+    confirmation_training: bytes | None = None,
 ) -> tuple[
     BenchmarkResult,
     RunResult,
@@ -1860,6 +1892,7 @@ def build_benchmark_fixture(
     resolved_run, store, _ = build_complete_fixture(
         benchmark_enabled=True,
         benchmark_threshold=threshold,
+        external_training=external_training,
     )
     selected_attempt = fetch_attempt(store, resolved_run.attempts[-1])
     run_root = str(resolved_run.spec.stored_at.path).removesuffix("/spec.yaml")
@@ -1892,12 +1925,38 @@ def build_benchmark_fixture(
         )
     )
     assert resolved_build.kind == "build"
+    binding = resolved_build.inputs["dataset"]
+    if isinstance(binding, ResolvedExternalInputRef):
+        if confirmation_training is not None:
+            store.put(hf_file(build_commit, binding.file.path), confirmation_training)
+            binding = binding.model_copy(
+                update={
+                    "file": binding.file.model_copy(
+                        update={
+                            "sha256": sha256(confirmation_training),
+                            "bytes": len(confirmation_training),
+                        }
+                    )
+                }
+            )
+            resolved_build = resolved_build.model_copy(
+                update={"inputs": {"dataset": binding}}
+            )
+        input_path = captured_input_path(
+            run_id=run.run_id,
+            attempt_id=2,
+            stage_id="build",
+            input_name="dataset",
+            source_path=binding.source.path,
+        )
+    else:
+        input_path = "inputs/datasets/toy/current.bin"
     build_invocation = publish_invocation(
         store,
         run=run,
         stage_id="build",
         stage=build_spec,
-        input_paths={"dataset": "inputs/datasets/toy/current.bin"},
+        input_paths={"dataset": input_path},
         started_at=datetime(2026, 8, 20, 21, 1, tzinfo=UTC),
         completed_at=datetime(2026, 8, 20, 21, 9, tzinfo=UTC),
         commit="f" * 40,
@@ -2094,7 +2153,7 @@ def build_benchmark_fixture(
         failure=None,
     )
 
-    resolved_run_raw = yaml_bytes(resolved_run)
+    resolved_run_raw = serialize_document(resolved_run)
     resolved_run_location = hf_file("0" * 40, f"{run_root}/resolved.yaml")
     store.put(resolved_run_location, resolved_run_raw)
     run_reference = RunResultRef(

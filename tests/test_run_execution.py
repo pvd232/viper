@@ -92,7 +92,7 @@ from viper.evidence import (
     catalog_reuse_candidates,
     verified_input_identity,
 )
-from viper.execution import _attempt, _batch
+from viper.execution import _attempt, _batch, _metric
 from viper.execution import retry as execute_retry
 from viper.execution import run as execute_run
 from viper.execution._attempt import _verification_policy, execute_attempt
@@ -2225,9 +2225,11 @@ def test_cloud_snapshot_uses_declared_paths_after_context_path_parity(
     )
 
 
+@pytest.mark.parametrize("interrupt_metric", [False, True])
 def test_cloud_recomputed_metric_reads_immutable_artifact(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    interrupt_metric: bool,
 ) -> None:
     """Give independent metrics the immutable output value."""
     root = tmp_path / "project"
@@ -2359,7 +2361,40 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
     run_git(root, "add", "experiments/metric_paths")
     run_git(root, "commit", "--quiet", "-m", "plan")
 
-    execute_run(frozen.files[-1], repository_root=root)
+    if interrupt_metric:
+        invoke = _metric.execute_metric_process
+
+        def interrupted(*args, **kwargs):
+            if kwargs["purpose"] == "verification":
+                raise _metric.MetricExecutionError("injected verification interruption")
+            return invoke(*args, **kwargs)
+
+        with monkeypatch.context() as context:
+            context.setattr(_metric, "execute_metric_process", interrupted)
+            with pytest.raises(RunError) as caught:
+                execute_run(frozen.files[-1], repository_root=root)
+        failed = caught.value.result
+        assert failed is not None
+        assert failed.latest_attempt.measurement_files
+        assert not failed.latest_attempt.metric_verification_files
+        policy = VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY}))
+        verify_run_result(
+            failed.record,
+            policy=policy,
+            fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+        )
+        result = execute_retry(root, frozen.files[-1])
+        verified = verify_run_result(
+            result.record,
+            policy=policy,
+            fetcher=RunFetcher(root, LocalArtifactStore(root), REPOSITORY),
+        )
+        resolved = verified.resolved_stages["train"]
+        assert isinstance(resolved, ComputationResult)
+        assert resolved.completion.kind == "executed"
+        assert result.latest_attempt.metric_verification_files
+    else:
+        execute_run(frozen.files[-1], repository_root=root)
 
     assert (root / "metric_model_artifact_sha256.txt").read_text(
         encoding="utf-8"

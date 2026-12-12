@@ -5,15 +5,18 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+import yaml
 
 import viper.verification as verification
 from tests.git_repository import run_git
 from tests.test_verification_acceptance import (
     POLICY,
+    SOURCE_REPOSITORY,
     build_benchmark_fixture,
     fetch_attempt,
 )
 from viper._verification.metrics import benchmark_metric_results, benchmark_status
+from viper._verification.plan import verify_run_plan_relationships
 from viper._verification.storage import verify_resolved_file_bytes
 from viper.api import ExecuteBenchmarkRequest
 from viper.api import execute_benchmark as execute_benchmark_application
@@ -26,7 +29,9 @@ from viper.benchmark import (
 from viper.catalog import Catalog
 from viper.evidence import VerificationError, VerificationPolicy
 from viper.execution._benchmark import _benchmark_mirror_path, benchmark
+from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import BenchmarkExecutionResult, ConfirmationRunResult
+from viper.inputs import StoredInputRef
 from viper.metrics import (
     FloatComparator,
     MetricExecutionReceipt,
@@ -41,7 +46,7 @@ from viper.references import (
     RunResultRef,
 )
 from viper.runs import ResolvedAttemptRef
-from viper.serialization import serialize_document
+from viper.stages import EvalApplication
 from viper.storage import LocalArtifactStore
 
 
@@ -268,11 +273,22 @@ def test_benchmark_reuses_verified_execution(
     confirmation = fetch_attempt(store, fixture.confirmation)
     candidate_path = tmp_path / str(fixture.run.stored_at.path)
     candidate_path.parent.mkdir(parents=True)
-    candidate_path.write_bytes(serialize_document(candidate))
+    candidate_path.write_bytes(store.fetch(fixture.run.stored_at))
     benchmark_path = tmp_path / str(fixture.benchmark.stored_at.path)
     benchmark_path.parent.mkdir(parents=True)
     benchmark_path.write_bytes(store.fetch(fixture.benchmark.stored_at))
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+
+    run_git(tmp_path, "init", "--quiet")
+    run_git(tmp_path, "remote", "add", "origin", str(SOURCE_REPOSITORY))
+    monkeypatch.setitem(
+        benchmark.__globals__,
+        "resolve_run_reference",
+        lambda root, path: fixture.run,
+    )
+
+    enroll = Mock(return_value=())
+    monkeypatch.setitem(benchmark.__globals__, "enroll_run", enroll)
 
     def fetch(location):
         """Read newly published local records and immutable fixture records."""
@@ -312,6 +328,10 @@ def test_benchmark_reuses_verified_execution(
     )
     result = benchmark(tmp_path, candidate_path, benchmark_path)
     assert result.status == "passed"
+    assert result.record.run == fixture.run
+    enroll.assert_called_once_with(
+        tmp_path, fixture.run, trusted_source_repositories=frozenset()
+    )
     indexed = Catalog(tmp_path).benchmarks().items
     assert len(indexed) == 1
     assert indexed[0].result == result.reference
@@ -327,6 +347,36 @@ def test_benchmark_reuses_verified_execution(
     )
     assert sum(call.args[0] == candidate for call in run_check.call_args_list) == 2
     assert sum(call.args[0] == confirmation for call in stage_check.call_args_list) == 2
+
+    mirror = _benchmark_mirror_path(
+        tmp_path,
+        BenchmarkSpec.model_validate(yaml.safe_load(benchmark_path.read_bytes())),
+        candidate_path,
+    )
+    mirror.unlink()
+    recovered = benchmark(tmp_path, candidate_path, benchmark_path)
+    assert recovered.record == result.record
+    assert mirror.read_bytes() == result.path.read_bytes()
+    assert confirm.call_count == 1
+    mirror.write_bytes(b"different")
+    with pytest.raises(BenchmarkExecutionError, match="different bytes"):
+        benchmark(tmp_path, candidate_path, benchmark_path)
+    assert mirror.read_bytes() == b"different"
+    assert confirm.call_count == 1
+
+    before = run_check.call_count
+    run_git(
+        tmp_path, "remote", "set-url", "origin", "https://github.com/example/foreign"
+    )
+    with pytest.raises(BenchmarkExecutionError, match="Git origin differs"):
+        benchmark(
+            tmp_path,
+            candidate_path,
+            benchmark_path,
+            trusted_source_repositories=frozenset({str(SOURCE_REPOSITORY)}),
+        )
+    assert run_check.call_count == before
+    assert confirm.call_count == 1
 
 
 def test_benchmark_public_verifier_remains_independent(
@@ -421,4 +471,54 @@ def test_benchmark_rejects_changed_metric_criterion() -> None:
             result.model_copy(update={"metrics": (changed,)}),
             policy=POLICY,
             fetcher=store.fetch,
+        )
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_benchmark_fixed_external_input_with_equal_outputs(changed: bool) -> None:
+    """Confirm independently captured bytes before accepting equal outputs."""
+    result, _, store = build_benchmark_fixture(
+        external_training=b"original",
+        confirmation_training=b"changed!" if changed else b"original",
+    )
+    if changed:
+        with pytest.raises(
+            VerificationError, match="fixed input build.dataset content differs"
+        ):
+            verification.verify_benchmark_result(
+                result, policy=POLICY, fetcher=store.fetch
+            )
+    else:
+        assert (
+            verification.verify_benchmark_result(
+                result, policy=POLICY, fetcher=store.fetch
+            ).result
+            == result
+        )
+
+
+@pytest.mark.parametrize("name", ["test", "test_split"])
+def test_benchmark_plan_requires_exact_resolved_pointer(name: str) -> None:
+    """Reject a different digest at the declared benchmark pointer location."""
+    _, candidate, store = build_benchmark_fixture()
+    plan = verification.verify_run_result(
+        candidate, policy=POLICY, fetcher=store.fetch
+    ).plan
+    stage = plan.stages["evaluate"]
+    assert isinstance(stage, EvalApplication)
+    declared = stage.inputs[name]
+    assert isinstance(declared, StoredInputRef)
+    assert isinstance(declared.pointer, ResolvedArtifactPointerRef)
+    changed = declared.model_copy(
+        update={"pointer": declared.pointer.model_copy(update={"sha256": "0" * 64})}
+    )
+    stages = {
+        **plan.stages,
+        "evaluate": stage.model_copy(
+            update={"inputs": {**stage.inputs, name: changed}}
+        ),
+    }
+    with pytest.raises(VerificationError, match="does not match the benchmark"):
+        verify_run_plan_relationships(
+            plan.run, plan.experiment, plan.variant, plan.benchmark, stages
         )

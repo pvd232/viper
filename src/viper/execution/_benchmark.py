@@ -4,19 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .._graph import enroll_run
 from .._offload import PublicationSession
-from .._source import RunFetcher
+from .._source import RunFetcher, run_git
 from .._verification.attempt import verify_attempt_stages
-from .._verification.metrics import (
-    benchmark_metric_results,
-    benchmark_status,
-    eval_metric_receipts,
-)
+from .._verification.metrics import benchmark_status
+from .._verification.paths import run_root
 from .._verification.storage import RecordResolver, read_resolved_file
 from ..benchmark import (
     BenchmarkResult,
@@ -25,15 +21,13 @@ from ..benchmark import (
 from ..catalog import Catalog, CatalogBenchmarkSource
 from ..evidence import VerificationPolicy
 from ..references import (
-    GitFileRef,
     ResolvedBenchmarkResultRef,
     ResolvedBenchmarkSpecRef,
-    RunResultRef,
     storage_file,
 )
+from ..repository import resolve_path
 from ..runs import RunPlan, RunResult
-from ..serialization import parse_yaml_bytes, serialize_document
-from ..stages import EvalApplication
+from ..serialization import parse_yaml_bytes, serialize_document, write_synchronized
 from ..storage import (
     LocalArtifactStore,
     bind_run_destination,
@@ -43,33 +37,13 @@ from ..storage import (
 )
 from ..verification import (
     VerificationSession,
-    benchmark_artifact_comparisons,
+    benchmark_comparisons,
     verify_benchmark_evidence,
 )
+from ._restore import resolve_run_reference
 from ._run import execute_benchmark_confirmation
 from .errors import BenchmarkExecutionError
 from .results import BenchmarkExecutionResult
-
-
-def _write_new(path: Path, raw: bytes) -> None:
-    """Atomically create a benchmark result and preserve existing evidence."""
-    if path.exists():
-        raise BenchmarkExecutionError("benchmark result already exists")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=path.parent,
-        prefix=f".{path.name}.",
-    )
-    try:
-        with os.fdopen(descriptor, "wb") as temporary_file:
-            temporary_file.write(raw)
-            temporary_file.flush()
-            os.fsync(temporary_file.fileno())
-        if path.exists():
-            raise BenchmarkExecutionError("benchmark result already exists")
-        os.replace(temporary_name, path)
-    finally:
-        Path(temporary_name).unlink(missing_ok=True)
 
 
 def _benchmark_mirror_path(
@@ -107,24 +81,37 @@ def benchmark(
     """Execute, assemble, verify, and publish one benchmark confirmation."""
     root = repository_root.resolve()
     with workflow(root, session=_session) as publication:
-        candidate_path = resolved_run_path.resolve()
+        selected = (
+            resolved_run_path
+            if resolved_run_path.is_absolute()
+            else root / resolved_run_path
+        )
+        candidate_path = resolve_path(
+            root, selected.relative_to(root).as_posix(), operation="read"
+        )
         candidate_raw = candidate_path.read_bytes()
         candidate = RunResult.model_validate(parse_yaml_bytes(candidate_raw))
         run_spec_path = candidate_path.with_name("spec.yaml")
-        store = LocalArtifactStore(root)
-
-        run = candidate.spec
         source_repository = (
-            str(run.stored_at.repository)
-            if isinstance(run.stored_at, GitFileRef)
-            else ""
+            run_git(root, "remote", "get-url", "origin").decode().strip()
         )
-        fetcher = RunFetcher(root, store, source_repository)
-        run_raw = fetcher.read(run)
-        source_repository = str(
-            RunPlan.model_validate(parse_yaml_bytes(run_raw)).source.repository
-        )
-        fetcher.source_repository = source_repository
+        fetcher = RunFetcher(root, LocalArtifactStore(root), source_repository)
+        run = RunPlan.model_validate(parse_yaml_bytes(fetcher.read(candidate.spec)))
+        if str(run.source.repository) != source_repository:
+            raise BenchmarkExecutionError(
+                "Git origin differs from candidate source repository"
+            )
+        expected_root = run_root(run)
+        if (
+            candidate_path != root / expected_root / "resolved.yaml"
+            or candidate.spec.stored_at.path != f"{expected_root}/spec.yaml"
+        ):
+            raise BenchmarkExecutionError(
+                "candidate run path differs from its frozen plan"
+            )
+        candidate_reference = resolve_run_reference(root, candidate_path)
+        if read_resolved_file(candidate_reference, fetcher=fetcher) != candidate_raw:
+            raise BenchmarkExecutionError("stored candidate bytes differ")
         policy = VerificationPolicy(
             trusted_source_repositories=(
                 frozenset({source_repository}) | trusted_source_repositories
@@ -133,6 +120,13 @@ def benchmark(
         verification = VerificationSession(policy, RecordResolver(fetcher))
         verified_candidate = verification.verify_run(candidate)
         plan = verified_candidate.plan
+        if candidate.status != "succeeded":
+            raise BenchmarkExecutionError("benchmark requires a successful candidate")
+        enroll_run(
+            root,
+            candidate_reference,
+            trusted_source_repositories=trusted_source_repositories,
+        )
         destination = bind_run_destination(
             root,
             plan.run.run_id,
@@ -146,8 +140,18 @@ def benchmark(
         expected_benchmark_path = (
             root / f"benchmarks/{plan.benchmark.benchmark_id}.spec.yaml"
         )
-        selected_benchmark_path = benchmark_spec_path.resolve()
-        if selected_benchmark_path != expected_benchmark_path.resolve():
+        selected_benchmark_path = resolve_path(
+            root,
+            (
+                benchmark_spec_path
+                if benchmark_spec_path.is_absolute()
+                else root / benchmark_spec_path
+            )
+            .relative_to(root)
+            .as_posix(),
+            operation="read",
+        )
+        if selected_benchmark_path != expected_benchmark_path:
             raise BenchmarkExecutionError("benchmark path differs from the frozen plan")
         benchmark_raw = selected_benchmark_path.read_bytes()
         benchmark = BenchmarkSpec.model_validate(parse_yaml_bytes(benchmark_raw))
@@ -162,107 +166,99 @@ def benchmark(
         if fetcher(benchmark_location) != benchmark_raw:
             raise BenchmarkExecutionError("benchmark bytes differ from the frozen plan")
 
-        result_path = candidate_path.with_name("benchmark.result.yaml")
+        result_path = resolve_path(
+            root, f"{expected_root}/benchmark.result.yaml", operation="write"
+        )
+        mirror_path = resolve_path(
+            root,
+            _benchmark_mirror_path(root, benchmark, candidate_path)
+            .relative_to(root)
+            .as_posix(),
+            operation="write",
+        )
+        benchmark_reference = ResolvedBenchmarkSpecRef(
+            sha256=hashlib.sha256(benchmark_raw).hexdigest(),
+            bytes=len(benchmark_raw),
+            stored_at=benchmark_location,
+        )
         if result_path.exists():
-            raise BenchmarkExecutionError("benchmark result already exists")
-        confirmation_result = execute_benchmark_confirmation(
-            root,
-            run_spec_path,
-            # Confirm the same stored plan even when its files were never Git-committed.
-            plan=candidate.spec,
-            _session=publication,
-            timeout_seconds=timeout_seconds,
-            trusted_source_repositories=trusted_source_repositories,
-        )
-        confirmation = confirmation_result.attempt
-        confirmation_stages = verify_attempt_stages(
-            confirmation,
-            plan.run,
-            plan.stages,
-            require_complete=True,
-            plan_reference=plan.reference,
-            policy=policy,
-            fetcher=fetcher,
-            records=verification.records,
-        )
-        selected_attempt = next(
-            attempt
-            for attempt in verified_candidate.attempts
-            if attempt.attempt_id == candidate.successful_attempt_id
-        )
-        eval_stage_ids = tuple(
-            stage_id
-            for stage_id, stage in plan.stages.items()
-            if isinstance(stage, EvalApplication)
-        )
-        if len(eval_stage_ids) != 1:
-            raise BenchmarkExecutionError("benchmark requires one eval stage")
-        eval_stage_id = eval_stage_ids[0]
-        artifact_receipts = benchmark_artifact_comparisons(
-            verified_candidate,
-            selected_attempt,
-            confirmation,
-            confirmation_stages,
-            eval_stage_id,
-        )
-
-        candidate_metrics = eval_metric_receipts(
-            selected_attempt,
-            eval_stage_id,
-            reused=verified_candidate.reuse.get(eval_stage_id),
-            fetcher=fetcher,
-            records=verification.records,
-        )
-        confirmation_metrics = eval_metric_receipts(
-            confirmation,
-            eval_stage_id,
-            reused=None,
-            fetcher=fetcher,
-            records=verification.records,
-        )
-        metric_receipts = benchmark_metric_results(
-            benchmark,
-            candidate_metrics,
-            confirmation_metrics,
-        )
-
-        candidate_relative_path = candidate_path.relative_to(root).as_posix()
-        candidate_reference = publish_resolved_files(
-            root,
-            destination,
-            {candidate_relative_path: candidate_raw},
-        )[candidate_relative_path]
-        result = BenchmarkResult(
-            benchmark=ResolvedBenchmarkSpecRef(
-                sha256=hashlib.sha256(benchmark_raw).hexdigest(),
-                bytes=len(benchmark_raw),
-                stored_at=benchmark_location,
-            ),
-            run=RunResultRef(
-                sha256=candidate_reference.sha256,
-                bytes=candidate_reference.bytes,
-                stored_at=candidate_reference.stored_at,
-            ),
-            confirmation=confirmation_result.attempt_reference,
-            artifacts=artifact_receipts,
-            metrics=metric_receipts,
-            status=benchmark_status(benchmark, artifact_receipts, metric_receipts),
-            completed_at=datetime.now(UTC),
-        )
-        if read_resolved_file(result.run, fetcher=fetcher) != candidate_raw:
-            raise BenchmarkExecutionError("published candidate bytes differ")
-        verified_benchmark = verify_benchmark_evidence(
-            result,
-            verified_candidate,
-            policy=policy,
-            fetcher=fetcher,
-            verified_confirmation=(confirmation, confirmation_stages),
-            session=verification,
-        )
-        result_raw = serialize_document(result)
-        _write_new(result_path, result_raw)
-        mirror_path = _benchmark_mirror_path(root, benchmark, candidate_path)
-        _write_new(mirror_path, result_raw)
+            # A canonical result is the recovery authority. Verify both executions
+            # before repairing its mirror or resuming publication.
+            result_raw = result_path.read_bytes()
+            result = BenchmarkResult.model_validate(parse_yaml_bytes(result_raw))
+            if (
+                result.run != candidate_reference
+                or result.benchmark != benchmark_reference
+                or serialize_document(result) != result_raw
+            ):
+                raise BenchmarkExecutionError("existing benchmark result differs")
+            verified_benchmark = verify_benchmark_evidence(
+                result,
+                verified_candidate,
+                policy=policy,
+                fetcher=fetcher,
+                session=verification,
+            )
+        else:
+            if mirror_path.exists():
+                raise BenchmarkExecutionError(
+                    "benchmark mirror exists without canonical result"
+                )
+            confirmation_result = execute_benchmark_confirmation(
+                root,
+                run_spec_path,
+                plan=candidate.spec,
+                _session=publication,
+                timeout_seconds=timeout_seconds,
+                trusted_source_repositories=trusted_source_repositories,
+            )
+            confirmation = confirmation_result.attempt
+            confirmation_stages = verify_attempt_stages(
+                confirmation,
+                plan.run,
+                plan.stages,
+                require_complete=True,
+                plan_reference=plan.reference,
+                policy=policy,
+                fetcher=fetcher,
+                records=verification.records,
+            )
+            artifacts, metrics = benchmark_comparisons(
+                benchmark,
+                verified_candidate,
+                confirmation,
+                confirmation_stages,
+                session=verification,
+            )
+            result = BenchmarkResult(
+                benchmark=benchmark_reference,
+                run=candidate_reference,
+                confirmation=confirmation_result.attempt_reference,
+                artifacts=artifacts,
+                metrics=metrics,
+                status=benchmark_status(benchmark, artifacts, metrics),
+                completed_at=datetime.now(UTC),
+            )
+            verified_benchmark = verify_benchmark_evidence(
+                result,
+                verified_candidate,
+                policy=policy,
+                fetcher=fetcher,
+                verified_confirmation=(confirmation, confirmation_stages),
+                session=verification,
+            )
+            result_raw = serialize_document(result)
+        if candidate_path.read_bytes() != candidate_raw:
+            raise BenchmarkExecutionError(
+                "candidate changed during benchmark confirmation"
+            )
+        try:
+            write_synchronized(result_path, result_raw)
+            write_synchronized(mirror_path, result_raw)
+        except FileExistsError as exc:
+            raise BenchmarkExecutionError(
+                "benchmark result already exists with different bytes"
+            ) from exc
         result_relative_path = result_path.relative_to(root).as_posix()
         result_reference = publish_resolved_files(
             root,

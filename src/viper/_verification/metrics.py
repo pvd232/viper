@@ -137,6 +137,7 @@ def verify_recomputed_metrics(
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,
+    interrupted_stage: StageId | None = None,
 ) -> None:
     """Verify persisted production and recomputation evidence for each metric."""
     del policy
@@ -154,10 +155,6 @@ def verify_recomputed_metrics(
         for metric_id in stage.metric_ids
         if is_recomputed_metric(metric_specs[metric_id])
     }
-    if len(attempt.metric_verification_files) != len(expected_keys):
-        raise VerificationError(
-            "recomputed metrics require one immutable verification receipt each"
-        )
     receipts: dict[tuple[StageId, str], MetricVerificationReceipt] = {}
     root_path = run_root(plan.run)
     for reference in attempt.metric_verification_files:
@@ -187,8 +184,14 @@ def verify_recomputed_metrics(
                 "metric verification receipt identity is duplicated"
             )
         receipts[key] = receipt
-    if set(receipts) != expected_keys:
+    if set(receipts) - expected_keys:
         raise VerificationError("metric verification receipts select different metrics")
+    if any(
+        stage_id != interrupted_stage for stage_id, _ in expected_keys - receipts.keys()
+    ):
+        raise VerificationError(
+            "recomputed metrics require one immutable verification receipt each"
+        )
 
     for stage_id, stage in plan.stages.items():
         if stage_id not in stage_refs:
@@ -199,6 +202,7 @@ def verify_recomputed_metrics(
         ):
             continue
         verified_artifacts: dict[str, VerifiedArtifact] | None = None
+        phase_stopped = False
         for metric_id in stage.metric_ids:
             metric = metric_specs[metric_id]
             if not is_recomputed_metric(metric):
@@ -209,12 +213,18 @@ def verify_recomputed_metrics(
                 if measurement.stage_id == stage_id
                 and measurement.metric_id == metric_id
             )
+            receipt = receipts.get((stage_id, metric_id))
+            if phase_stopped and (recorded or receipt is not None):
+                raise VerificationError("metric evidence follows an interrupted metric")
+            if receipt is None and stage_id == interrupted_stage and len(recorded) <= 1:
+                phase_stopped = True
+                continue
             if len(recorded) != 1:
                 raise VerificationError(
                     f"recomputed metric {metric_id!r} of stage {stage_id!r} "
                     "requires exactly one measurement"
                 )
-            receipt = receipts[(stage_id, metric_id)]
+            assert receipt is not None
             if receipt.measurement != recorded[0]:
                 raise VerificationError(
                     f"metric {metric_id!r} receipt embeds a different measurement"
@@ -297,18 +307,20 @@ def verify_recomputed_metrics(
                 raise VerificationError(
                     f"metric {metric_id!r} execution timing is inconsistent"
                 )
-            if not compare_metric_values(
+            matched = compare_metric_values(
                 recorded[0].value,
                 receipt.recomputation.value,
                 cast(FloatComparator, metric.comparator),
-            ):
+            )
+            if receipt.passed != matched:
                 raise VerificationError(
                     f"recomputed metric {metric_id!r} does not match its measurement"
                 )
-            if not receipt.passed:
+            if not receipt.passed and stage_id != interrupted_stage:
                 raise VerificationError(
                     f"metric {metric_id!r} verification receipt records failure"
                 )
+            phase_stopped = not receipt.passed
 
 
 def benchmark_metric_results(
