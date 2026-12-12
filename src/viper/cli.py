@@ -448,11 +448,13 @@ def build_parser() -> ArgumentParser:
     )
     restore.add_argument("--output", type=Path)
 
-    retain = rooted("retain", "set local artifact retention", infer=True)
-    selection = retain.add_mutually_exclusive_group(required=True)
+    artifact_policy = rooted(
+        "artifact-policy", "set local artifact storage policy", infer=True
+    )
+    selection = artifact_policy.add_mutually_exclusive_group(required=True)
     selection.add_argument("path", nargs="?", type=Path)
     selection.add_argument("--run", dest="run_id", metavar="RUN_ID")
-    retain.add_argument(
+    artifact_policy.add_argument(
         "--artifact",
         type=parse_retention_selector,
         metavar="STAGE.ARTIFACT|NAME",
@@ -461,7 +463,7 @@ def build_parser() -> ArgumentParser:
             "--run requires a unique match"
         ),
     )
-    preferences = retain.add_mutually_exclusive_group(required=True)
+    preferences = artifact_policy.add_mutually_exclusive_group(required=True)
     for preference in ("keep", "offload", "inherit"):
         preferences.add_argument(
             f"--{preference}", dest="preference", action="store_const", const=preference
@@ -549,6 +551,7 @@ _CLI_COMMAND_OVERRIDES: dict[OperationName, str] = {
     "get_schema": "schema",
     "get_capabilities": "capabilities",
     "init_workspace": "init",
+    "retain": "artifact-policy",
 }
 CLI_OPERATION_REGISTRY = {
     _CLI_COMMAND_OVERRIDES.get(operation, operation.replace("_", "-")): operation

@@ -24,7 +24,7 @@ from viper.artifact_values import FileObject
 from viper.artifacts import artifact
 from viper.authoring import experiment, plan, replicate, stage, variant
 from viper.catalog import catalog
-from viper.cli import main
+from viper.cli import _operation_and_payload, build_parser, main
 from viper.execution.results import RunExecutionResult
 from viper.journals import JournalSettings, load_journal_settings, parse_journal
 from viper.mcp import call_tool
@@ -185,7 +185,6 @@ def test_documented_discovery_commands_execute(
     ("docs/reference/cli.md", "bash", (0,)),
     ("docs/reference/configuration.md", "bash", (2,)),
     ("docs/how-to/cloud-storage.md", "bash", (4,)),
-    ("docs/releases/0.7.2.md", "bash", (0,)),
 )
 def test_documented_run_commands_execute(
     request: pytest.FixtureRequest,
@@ -363,3 +362,21 @@ def test_documented_journal_template_preserves_its_scientific_fields() -> None:
     assert passages[3].fields["supports"] == "obs-final-loss"
     for passage in passages:
         assert raw[passage.byte_start : passage.byte_end] == passage.text.encode()
+
+
+@pytest.mark.documentation(("docs/releases/0.7.2.md", "bash", (0,)))
+def test_artifact_policy_replaces_the_historical_retain_command(
+    request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reject the retired spelling and map its replacement to the existing API."""
+    for _, _, program in _blocks(request, "bash"):
+        for command in _commands(program):
+            assert command[:2] == ["viper", "retain"]
+            assert main(["--json", *command[1:]]) == 1
+            assert json.loads(capsys.readouterr().out)["code"] == "invalid_request"
+            arguments = build_parser().parse_args(["artifact-policy", *command[2:]])
+            operation, payload = _operation_and_payload(arguments)
+            assert operation == "retain"
+            assert payload["path"] == Path("RUN_PATH")
+            assert payload["artifact"] == "atlas"
+            assert payload["preference"] == "keep"

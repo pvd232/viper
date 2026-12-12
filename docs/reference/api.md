@@ -470,7 +470,7 @@ operations.
 | `export_run` | `ExportRunRequest` | `ExportRunSuccess` | `export-run` |
 | `env_doctor` | `EnvDoctorRequest` | `EnvDoctorSuccess` | `env doctor` |
 | `restore` | `RestoreRequest` | `RestoreSuccess` | `restore` |
-| `retain` | `RetainRequest` | `RetainSuccess` | `retain` |
+| `retain` | `RetainRequest` | `RetainSuccess` | `artifact-policy` |
 | `artifact_status` | `ArtifactStatusRequest` | `ArtifactStatusSuccess` | `artifact-status` |
 | `plan_diff` | `PlanDiffRequest` | `PlanDiffSuccess` | `plan-diff` |
 | `lineage` | `LineageRequest` | `LineageSuccess` | `lineage` |

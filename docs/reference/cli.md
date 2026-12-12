@@ -21,7 +21,7 @@ viper --json verify-run path/to/resolved.yaml \
 | Create and inspect a workspace | `init`, `capabilities`, `schema`, `env doctor` |
 | Author, validate or execute plans | `validate-stage`, `validate-resolved-stage`, `validate-run`, `preflight`, `freeze-stage-plan`, `stage`, `run`, `run-many`, `retry` |
 | Verify evidence | `verify-run`, `verify-benchmark`, `verify-pointer`, `execute-benchmark` |
-| Inspect and recover runs | `status`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `retain`, `artifact-status`, `export-run`, `publication-status`, `retry-publication` |
+| Inspect and recover runs | `status`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `artifact-policy`, `artifact-status`, `export-run`, `publication-status`, `retry-publication` |
 | Build and query the catalog | `catalog-refresh`, `search-runs`, `search-artifacts`, `search-measurements`, `search-benchmarks` |
 | Publish and query knowledge | `knowledge refresh`, `knowledge journal`, `knowledge publish`, `knowledge search` |
 | Serve agent clients | `mcp` |
@@ -84,10 +84,10 @@ Different filters intersect. `--query` accepts the existing JSON query fields;
 assign each field through either a flag or JSON to avoid conflicting definitions.
 Continue either paged command with its printed `--cursor` and the same filters.
 
-`artifact-status --run ID --artifact NAME` and `retain --run` share the same
+`artifact-status --run ID --artifact NAME` and `artifact-policy --run` share the same
 exact catalog selection. A status query uses `--limit` and `--cursor` to page
 through several selections. Supply `STAGE.ARTIFACT` when several stages use the same output name.
-Use `retain` with `--keep`, `--offload`, or `--inherit` to change that selection's
+Use `artifact-policy` with `--keep`, `--offload`, or `--inherit` to change that selection's
 preference; see [the retention examples](../how-to/cloud-storage.md#local-availability-and-retention).
 The status summary separates the saved
 preference, workspace default, shared-file policy, local copies, and recorded

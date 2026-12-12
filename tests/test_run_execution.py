@@ -2760,17 +2760,31 @@ def test_stage_runs_are_complete_independent_runs(
     source = attempt.resolved_stages[0].snapshot
     registry = ArtifactStore(root).registry
     assert (
-        cli_main(["retain", str(build.path), "--artifact", "features", "--keep"]) == 0
+        cli_main(
+            ["artifact-policy", str(build.path), "--artifact", "features", "--keep"]
+        )
+        == 0
     )
     assert registry.retention(source, selector) == "keep"
     assert (
         cli_main(
-            ["retain", str(build.path), "--artifact", "prepare.features", "--inherit"]
+            [
+                "artifact-policy",
+                str(build.path),
+                "--artifact",
+                "prepare.features",
+                "--inherit",
+            ]
         )
         == 0
     )
     assert registry.retention(source, selector) == "inherit"
-    assert cli_main(["retain", str(build.path), "--artifact", "missing", "--keep"]) != 0
+    assert (
+        cli_main(
+            ["artifact-policy", str(build.path), "--artifact", "missing", "--keep"]
+        )
+        != 0
+    )
     assert registry.retention(source, selector) == "inherit"
     authored = call_tool(
         root,

@@ -164,7 +164,7 @@ A bundle can have partial local coverage and mixed member policies. Permission
 to offload differs from readiness for deletion: publication, active readers,
 ownership, and file observations also govern cleanup. The command reports the
 current evidence without repairing missing metadata. Change the saved preference
-through [`viper retain`](cloud-storage.md#local-availability-and-retention).
+through [`viper artifact-policy`](cloud-storage.md#local-availability-and-retention).
 
 ## Publish an observation
 

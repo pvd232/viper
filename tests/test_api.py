@@ -1594,7 +1594,7 @@ def test_retain_run_selection_matches_api_cli_and_execute_mcp(
     ).structured_content == result.model_dump(mode="json")
     with pytest.raises(ValueError, match="unavailable"):
         call_tool(tmp_path, "read", "retain", payload)
-    arguments = ["--json", "retain", "--run", str(item.run_id), "--keep"]
+    arguments = ["--json", "artifact-policy", "--run", str(item.run_id), "--keep"]
     if not inferred_root:
         arguments += ["--root", str(tmp_path)]
     if selection is not None:
@@ -1638,7 +1638,7 @@ def test_retain_legacy_path_preserves_inference_and_selection(
     monkeypatch.setattr(api, "retain_saved_artifact", apply_retention)
     result = dispatch("retain", {"path": "resolved.yaml", "preference": "keep"})
     assert isinstance(result, api.RetainSuccess)
-    assert main(["--json", "retain", "resolved.yaml", "--keep"]) == 0
+    assert main(["--json", "artifact-policy", "resolved.yaml", "--keep"]) == 0
     assert capsys.readouterr().out.encode() == result_json_bytes(result)
     assert received == [(Path("resolved.yaml"), "keep", None, None)] * 2
 

@@ -634,7 +634,7 @@ def test_retain_rejects_conflicting_or_incomplete_cli_selectors(
     arguments, capsys
 ) -> None:
     """Reject invalid mutation selectors and preferences before execution."""
-    assert main(["--json", "retain", *arguments]) != 0
+    assert main(["--json", "artifact-policy", *arguments]) != 0
     result = json.loads(capsys.readouterr().out)
     assert result["code"] == "invalid_request"
 
