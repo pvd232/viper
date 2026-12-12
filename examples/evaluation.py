@@ -28,10 +28,7 @@ from viper.metrics import (
     min,
 )
 from viper.outputs import output
-from viper.references import GitFileRef
-from viper.repository import read_source, resolve_root
 from viper.roles import DataRole
-from viper.runtime import LocalEnvSpec, observe_python_env
 
 data_stage = stage(
     prepare_test_data,
@@ -99,23 +96,8 @@ def evaluation_stage(
     )
 
 
-def main() -> None:
-    """Run data preparation, evaluation, and an independent benchmark confirmation."""
-    root = resolve_root()
-    source = read_source(root)
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository, commit=source.commit, path="pyproject.toml"
-        ),
-        python_env=observe_python_env(),
-    )
-    data_run = execution.run(
-        plan(
-            experiment=data_study,
-            source=source,
-            env=environment,
-        )
-    )
+if __name__ == "__main__":
+    data_run = execution.run(plan(experiment=data_study))
     test_data = run_artifact(
         data_run.path,
         "build",
@@ -157,8 +139,6 @@ def main() -> None:
     )
     draft = plan(
         experiment=study,
-        source=source,
-        env=environment,
         benchmark=criteria,
     )
     resolved_run = execution.run(draft)
@@ -166,7 +146,3 @@ def main() -> None:
     print(f"data: {data_run.path}")
     print(f"result: {resolved_run.path}")
     print(f"benchmark: {confirmation.status} {confirmation.path}")
-
-
-if __name__ == "__main__":
-    main()

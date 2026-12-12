@@ -9,7 +9,7 @@ python -m examples.inspect_results
 ```
 
 The following sections explain its catalog and knowledge operations. Each
-excerpt belongs inside that program's `main()`; keep its imports at module scope.
+excerpt belongs in that program's entry-point block; keep its imports at module scope.
 
 ## Build the local catalog
 

@@ -79,9 +79,15 @@ DOCUMENTED_MODULES = {
 _FENCED_CODE = re.compile(r"^```[^\n]*\n.*?^```[ \t]*$", re.MULTILINE | re.DOTALL)
 
 
+def code_blocks(markdown: str, language: str) -> tuple[str, ...]:
+    """Return complete fences of one language in their document order."""
+    pattern = rf"^```[ \t]*{re.escape(language)}[ \t]*\n(.*?)^```[ \t]*$"
+    return tuple(re.findall(pattern, markdown, flags=re.MULTILINE | re.DOTALL))
+
+
 def python_blocks(markdown: str) -> tuple[str, ...]:
     """Return every complete Python fence from one Markdown document."""
-    return tuple(re.findall(r"```python\n(.*?)\n```", markdown, flags=re.DOTALL))
+    return code_blocks(markdown, "python")
 
 
 def invocation_errors(program: str) -> tuple[str, ...]:

@@ -174,7 +174,7 @@ explicit acceptance threshold for approximate parity.
 ## Add benchmark criteria
 
 [`benchmark()`](../../src/viper/benchmark.py) declares a benchmark;
-`execution.benchmark()` runs it. Continue inside `main()` in the complete
+`execution.benchmark()` runs it. Continue in the entry-point block of the complete
 [evaluation example](../../examples/evaluation.py), which defines
 `test_data`, `test_split`, `evaluation`, and the recomputed `rmse` metric.
 That example uses `data_role=DataRole.BENCHMARK` for the test data, split, predictions,

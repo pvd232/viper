@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,26 @@ def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
     """Execute the generated driver and retrieve its estimator from the printed YAML."""
     root = tmp_path / "starter"
     init_workspace(root, "sample_project")
+    # Regenerate this fixture with uv lock in a fresh sample_project scaffold
+    # whenever its generated dependency metadata changes.
+    lock_bytes = (Path(__file__).parent / "data/generated_project/uv.lock").read_bytes()
+    lock = tomllib.loads(lock_bytes.decode())
+    metadata = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+    locked_project = next(
+        item for item in lock["package"] if item["name"] == metadata["name"]
+    )
+    assert locked_project["version"] == metadata["version"]
+    assert lock["requires-python"] == metadata["requires-python"]
+    dependency = next(
+        item
+        for item in locked_project["metadata"]["requires-dist"]
+        if item["name"] == "viper-provenance"
+    )
+    assert dependency["extras"] == ["torch"]
+    assert metadata["dependencies"] == [
+        f"viper-provenance[torch]{dependency['specifier']}"
+    ]
+    (root / "uv.lock").write_bytes(lock_bytes)
     run_git(root, "init", "--quiet")
     run_git(root, "config", "user.email", "viper@example.com")
     run_git(root, "config", "user.name", "VIPER Test")
@@ -68,6 +89,9 @@ def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
         )
     )
     assert run_path.is_file()
+    frozen = parse_yaml_bytes(run_path.with_name("spec.yaml").read_bytes())
+    assert frozen["env"]["lockfile"]["path"] == "uv.lock"
+    assert frozen["env"]["lockfile"]["commit"] == frozen["source"]["commit"]
     inspected = subprocess.run(
         (sys.executable, "inspect_model.py", str(run_path)),
         cwd=root,

@@ -5,7 +5,7 @@ per-run outcomes for a batch.
 
 ## Run a Python draft
 
-Continue inside `main()` in the [CPU tutorial](../tutorials/getting-started.md#4-identify-the-source-and-run-the-experiment),
+Continue in the entry-point block of the [CPU tutorial](../tutorials/getting-started.md#4-run-the-declared-experiment),
 after its `draft = plan(...)` declaration:
 
 ```python

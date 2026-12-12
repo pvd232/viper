@@ -1,4 +1,4 @@
-"""Render repository README links for the versioned package-index description."""
+"""Render versioned links and clone instructions for the package description."""
 
 from __future__ import annotations
 
@@ -19,6 +19,14 @@ _TAG = (
 )
 _BASE = f"https://github.com/pvd232/viper/blob/{_TAG}/"
 _LINK = re.compile(r"(?P<label>\[[^\]\n]*\])\((?P<target>[^)\s]+)\)")
+_README = (
+    (_ROOT / "README.md")
+    .read_text(encoding="utf-8")
+    .replace(
+        "git clone https://github.com/pvd232/viper.git",
+        f"git clone --branch {_TAG} https://github.com/pvd232/viper.git",
+    )
+)
 
 
 def _published_link(match: re.Match[str]) -> str:
@@ -30,8 +38,6 @@ def _published_link(match: re.Match[str]) -> str:
 
 
 setup(
-    long_description=_LINK.sub(
-        _published_link, (_ROOT / "README.md").read_text(encoding="utf-8")
-    ),
+    long_description=_LINK.sub(_published_link, _README),
     long_description_content_type="text/markdown",
 )

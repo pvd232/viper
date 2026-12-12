@@ -9,34 +9,23 @@ Import each public object from the module that defines it.
 
 ## Author and execute an experiment
 
-From the repository root, this example reuses the complete experiment in
-[the CPU quickstart](../../examples/cpu_quickstart.py) and creates its environment:
+From a workspace with a committed `uv.lock`, this example reuses the complete
+experiment in [the CPU quickstart](../../examples/cpu_quickstart.py). The
+[repository setup](../tutorials/getting-started.md#install-the-repository) installs
+its locked dependencies:
 
 ```python
 from examples.cpu_quickstart import study
 
 from viper import execution
 from viper.authoring import plan
-from viper.references import GitFileRef
-from viper.repository import read_source
-from viper.runtime import LocalEnvSpec, observe_python_env
 
-source = read_source()
-environment = LocalEnvSpec(
-    lockfile=GitFileRef(
-        repository=source.repository, commit=source.commit, path="pyproject.toml"
-    ),
-    python_env=observe_python_env(),
-)
 
-draft = plan(
-    experiment=study,
-    source=source,
-    env=environment,
-)
-resolved_run = execution.run(draft)
-print(resolved_run.status)
-print(resolved_run.path)
+if __name__ == "__main__":
+    draft = plan(experiment=study)
+    resolved_run = execution.run(draft)
+    print(resolved_run.status)
+    print(resolved_run.path)
 ```
 
 `plan()` selects the sole variant and replicate when each has one choice.
@@ -54,9 +43,8 @@ Git repository and HEAD during authoring. An explicit `GitSource` overrides
 this default; execution still verifies the pinned source history. Expansion
 uses one source identity for the entire batch.
 Omit `env=` for a local CPU run using the selected commit's root `uv.lock` and
-the observed Python environment. The lockfile must be a committed regular file;
-VIPER does not guess another dependency file. Supply `env=` explicitly for
-other lockfile paths, GPU or remote environments. All inferred values are saved
+the observed Python environment. The lockfile must be a committed regular file.
+Supply `env=` explicitly for other lockfile paths, GPU or remote environments. All inferred values are saved
 in the existing plan schema. With a committed `uv.lock` and the dependencies
 required by the selected execution policy, run a standalone download with
 `execution.run(plan(stage=download_stage))`.

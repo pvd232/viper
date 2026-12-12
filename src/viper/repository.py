@@ -304,16 +304,17 @@ computation; replace them with your own scientific methods.
 
 ## Set up the workspace
 
-Use the environment containing VIPER {viper_version}, the version that
-generated this workspace. Install the workspace and its test dependencies:
+Use uv to install the workspace and lock its dependencies:
 
-    python -m pip install -e '.[test]'
+    uv sync --extra test
+    source .venv/bin/activate
     python -m pytest -q
 
 For a new Git repository, use HTTPS or a supported SSH remote (for example,
 `git@github.com:YOUR_ACCOUNT/YOUR_REPOSITORY.git`). For an existing repository,
-retain its configuration. Review and commit the generated files, replacing
-the example URL with your own:
+retain its configuration. Review and commit the generated files and
+`uv.lock`, replacing the example URL with your own. The run plan captures
+the committed lockfile and current Python environment automatically:
 
     git init
     git remote add origin https://github.com/YOUR_ACCOUNT/YOUR_REPOSITORY.git
@@ -545,10 +546,7 @@ from viper.benchmark import at_most, benchmark
 from viper.catalog import RunQuery, catalog
 from viper.metrics import FloatComparator, MetricDependency, measure, min
 from viper.outputs import output
-from viper.references import GitFileRef
-from viper.repository import read_source, resolve_root
 from viper.roles import DataRole
-from viper.runtime import LocalEnvSpec, observe_python_env
 from viper.storage import publication_status, workflow
 
 holdout = stage(
@@ -602,19 +600,9 @@ error = measure(
 
 
 if __name__ == "__main__":
-    root = resolve_root()
-    source = read_source(root)
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository,
-            commit=source.commit,
-            path="pyproject.toml",
-        ),
-        python_env=observe_python_env(),
-    )
-    with workflow(root) as publication:
+    with workflow() as publication:
         # Reuse the fixed holdout; prepare the current training data separately.
-        index = catalog(root=root)
+        index = catalog()
         saved = (
             index.runs(
                 RunQuery(experiment_id="holdout_data", statuses=("succeeded",), limit=1)
@@ -626,29 +614,29 @@ if __name__ == "__main__":
             data_reference = saved[0].run
         else:
             data_run = execution.run(
-                plan(experiment=data_study, source=source, env=environment)
+                plan(experiment=data_study)
             )
             data_reference = data_run.reference
         print("Test data run:", data_reference.stored_at.path, flush=True)
         training_data = execution.run(
-            plan(stage=prepared, seed=7, source=source, env=environment)
+            plan(stage=prepared, seed=7)
         )
 
         # The benchmark and eval require the immutable completed data reference.
         test_data = run_artifact(
             data_reference,
-            "build", "test_data", root=root,
+            "build", "test_data",
         )
         test_split = run_artifact(
             data_reference,
-            "build", "test_split", root=root,
+            "build", "test_split",
         )
         embedded = stage(
             embed,
             stage_id="embed",
             config=EmbedConfig(dimensions=1),
             file_access="declared",
-            inputs=(run_artifact(training_data.reference, root=root),),
+            inputs=(run_artifact(training_data.reference),),
             outputs={{
                 'embedding': output(
                     path="features.json", loader=load_bytes, data_role=DataRole.TRAIN
@@ -724,9 +712,7 @@ if __name__ == "__main__":
             metrics=(error,),
             criteria=(at_most(error, 0.01),),
         )
-        draft = plan(
-            experiment=study, benchmark=criteria, source=source, env=environment
-        )
+        draft = plan(experiment=study, benchmark=criteria)
         result = execution.run(draft)
         print("Run ID:", result.run_id, flush=True)
         print("Run YAML:", result.path, flush=True)
@@ -986,11 +972,18 @@ def _workspace_additions(target: Path, files: dict[str, str]) -> dict[str, str]:
         and not pyproject.is_symlink()
         and pyproject.read_bytes() != files["pyproject.toml"].encode("utf-8")
     ):
+        dependency = tomllib.loads(files["pyproject.toml"])["project"]["dependencies"][
+            0
+        ]
         files[guide] = (
             files[guide]
             .replace(
-                "python -m pip install -e '.[test]'",
-                "python -m pip install pytest",
+                "Use uv to install the workspace and lock its dependencies:",
+                "Use uv to add the starter dependencies to your existing project:",
+            )
+            .replace(
+                "uv sync --extra test",
+                f"uv add '{dependency}'\n    uv add --dev pytest",
             )
             .replace("python -m pytest -q", "PYTHONPATH=src python -m pytest -q")
             .replace("python run.py", "PYTHONPATH=src python run.py")

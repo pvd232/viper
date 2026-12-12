@@ -12,7 +12,9 @@ import pytest
 
 from tests._documentation import (
     ROOT,
+    code_blocks,
     decoded_local_link,
+    dotted_name,
     github_anchors,
     invocation_errors,
     local_links,
@@ -38,6 +40,16 @@ def test_public_python_examples_are_syntactically_valid() -> None:
     for document in PUBLIC_MARKDOWN:
         for block in python_blocks(document.read_text()):
             ast.parse(block, filename=str(document), feature_version=(3, 11))
+
+
+@pytest.mark.parametrize("opening", ("```python", "``` python", "```python "))
+def test_fence_spacing_preserves_the_executed_program(opening: str) -> None:
+    """Execute the same documented program across valid language-label spacing."""
+    programs = python_blocks(f"{opening}\nanswer = 6 * 7\n```\n")
+    assert len(programs) == 1
+    namespace: dict[str, object] = {}
+    exec(compile(programs[0], "<documented program>", "exec"), namespace)
+    assert namespace["answer"] == 42
 
 
 def test_current_documentation_imports_and_calls_match_the_live_api() -> None:
@@ -214,8 +226,71 @@ def test_complete_documented_programs_match_executed_sources(
     assert ast.dump(documented) == ast.dump(source), document
 
 
+@pytest.mark.documentation(("docs/how-to/test-selection.md", "python", (0,)))
 def test_documented_test_selection_executes() -> None:
     """Check the printed graph selects its observer and reports an unknown owner."""
     document = ROOT / "docs/how-to/test-selection.md"
     program = python_blocks(document.read_text())[0]
     exec(compile(program, str(document), "exec"), {})
+
+
+def test_every_executable_document_fence_has_an_execution_test() -> None:
+    """Require an execution-test owner for every executable document fence."""
+    expected: set[tuple[str, str, int]] = set()
+    for document in PUBLIC_MARKDOWN:
+        text = document.read_text()
+        fence_lines = re.findall(r"^([ \t]*)(`{3,}|~{3,})([^\n]*)$", text, re.MULTILINE)
+        assert all(
+            indent == "" and fence == "```" for indent, fence, _ in fence_lines
+        ), (
+            f"{document}: use column-zero triple-backtick fences "
+            "so every example is indexed"
+        )
+        fences = re.findall(
+            r"^```([^\n]*)\n(.*?)^```[ \t]*$", text, re.MULTILINE | re.DOTALL
+        )
+        assert len(fence_lines) == 2 * len(fences), f"{document}: unmatched code fence"
+        languages = {language.strip() for language, _ in fences}
+        assert "" not in languages, f"{document}: name each fence language"
+        for language in languages - {"text", "mermaid"}:
+            expected.update(
+                (document.relative_to(ROOT).as_posix(), language, index)
+                for index, _ in enumerate(code_blocks(text, language))
+            )
+    covered: set[tuple[str, str, int]] = set()
+    for test_file in sorted((ROOT / "tests").glob("test_*.py")):
+        tree = ast.parse(test_file.read_text(), filename=str(test_file))
+        functions = [
+            node
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                methods = [
+                    member
+                    for member in node.body
+                    if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+                ]
+                if all(method.name != "__init__" for method in methods):
+                    functions.extend(methods)
+        for node in functions:
+            for decorator in node.decorator_list:
+                if (
+                    isinstance(decorator, ast.Call)
+                    and dotted_name(decorator.func) == "pytest.mark.documentation"
+                ):
+                    assert node.name.startswith("test_"), test_file
+                    for argument in decorator.args:
+                        document, language, indices = ast.literal_eval(argument)
+                        assert isinstance(document, str), test_file
+                        assert isinstance(language, str), test_file
+                        assert isinstance(indices, tuple) and indices, test_file
+                        assert all(isinstance(index, int) for index in indices)
+                        covered.update((document, language, index) for index in indices)
+    missing = sorted(expected - covered)
+    stale = sorted(covered - expected)
+    assert not missing and not stale, {
+        "fences_missing_execution_tests": missing,
+        "test_markers_for_missing_fences": stale,
+    }

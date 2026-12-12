@@ -50,6 +50,7 @@ from viper.storage import (
 )
 
 
+@pytest.mark.documentation(("docs/reference/agents.md", "python", (0,)))
 def test_documented_mcp_client_uses_the_live_stdio_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

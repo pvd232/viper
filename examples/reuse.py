@@ -7,11 +7,9 @@ from viper import api, execution
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.metrics import min
 from viper.outputs import output
-from viper.references import GitFileRef
-from viper.repository import read_source, resolve_root
+from viper.repository import resolve_root
 from viper.restoration import ArtifactRestoreSelector
 from viper.roles import DataRole
-from viper.runtime import LocalEnvSpec, observe_python_env
 
 forced_training = stage(
     fit,
@@ -40,26 +38,17 @@ forced_study = experiment(
 )
 
 
-def main() -> None:
-    """Run twice with the default, then force computation and compare model bytes."""
+if __name__ == "__main__":
     root = resolve_root()
-    source = read_source(root)
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository, commit=source.commit, path="pyproject.toml"
-        ),
-        python_env=observe_python_env(),
-    )
-    trusted = frozenset({str(source.repository)})
     digests = []
     for label, selected in (
         ("first", study),
         ("default", study),
         ("forced", forced_study),
     ):
-        result = execution.run(
-            plan(experiment=selected, source=source, env=environment)
-        )
+        draft = plan(experiment=selected)
+        result = execution.run(draft)
+        trusted = frozenset({str(draft.source.repository)})
         checked = api.verify_run(
             api.VerifyRunRequest(
                 root=root, path=result.path, trusted_source_repositories=trusted
@@ -87,7 +76,3 @@ def main() -> None:
         )
     assert len(set(digests)) == 1
     print("All three model files have identical bytes.")
-
-
-if __name__ == "__main__":
-    main()

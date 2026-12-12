@@ -81,14 +81,15 @@ from viper.roles import DataRole
 training = stage(
     fit,
     stage_id="train",
+    file_access="declared",
     inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs={
-        'model': output(
+        "model": output(
             path="model.json",
             loader=load_json,
             data_role=DataRole.TRAIN,
         ),
-        'resume_state': output(
+        "resume_state": output(
             path="resume_state.pt",
             loader=load_state,
             data_role=DataRole.TRAIN,
@@ -147,36 +148,24 @@ shows how to expand those combinations into run plans.
 from its entry point:
 
 ```python
-from viper.artifact_values import FileObject
+from viper import execution
 from viper.artifacts import artifact
+from viper.authoring import plan
 
 
-def main() -> None:
-    """Run the training experiment with the default reproducible policy."""
-    source = read_source()
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository, commit=source.commit, path="pyproject.toml"
-        ),
-        python_env=observe_python_env(),
-    )
-    draft = plan(
-        experiment=study,
-        source=source,
-        env=environment,
-    )
+if __name__ == "__main__":
+    draft = plan(experiment=study)
     resolved_run = execution.run(draft)
-    model = artifact(resolved_run.path)
-    assert isinstance(model, FileObject)
     print(f"status: {resolved_run.status}")
-    print(f"model: {model.read_text(encoding='utf-8').strip()}")
+    with artifact(resolved_run.reference).open() as stream:
+        print(f"model: {stream.read().decode('utf-8').strip()}")
     print(f"result: {resolved_run.path}")
 ```
 
-`read_source()` finds the workspace from the current directory and reads its
-Git commit and `origin` URL. The environment declaration records the Python
-packages and the selected lockfile. Commit source changes before creating a
-new plan so the saved commit contains the code you intend to run.
+`plan()` discovers the current workspace and records its Git commit and
+`origin` URL. It binds the committed root `uv.lock` and observes the active
+Python environment. Commit the lockfile and source changes before creating a
+new plan so the saved commit identifies the code and dependencies you intend to use.
 
 `plan()` returns a `RunPlanDraft` with a new run ID. The default execution
 policy is `reproducible`. Use `reproducibility="relaxed"` to permit

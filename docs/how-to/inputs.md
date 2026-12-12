@@ -197,7 +197,7 @@ and is rejected. Training stages accept only `train` and `tune` inputs.
 
 The [evaluation example](../../examples/evaluation.py) first runs
 `prepare_test_data`, which copies the held-out CSV and writes its split indices.
-It stores the completed result in `data_run`. Inside that example's `main()`,
+It stores the completed result in `data_run`. After that preparation run,
 the following calls select those outputs for the evaluation run:
 
 ```python

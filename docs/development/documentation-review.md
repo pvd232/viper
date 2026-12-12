@@ -40,8 +40,17 @@ obscure the introductory programs.
 
 [test_documentation.py](../../tests/test_documentation.py) checks local links,
 Python 3.11 syntax, API-operation coverage, and agreement between complete
-printed programs and their source files. These structural checks complement
-execution tests, which check the computed values and saved files.
+printed programs and their source files. It also requires a declared execution
+test for every executable fence. These structural checks complement execution
+tests, which run the displayed code and check computed values and saved files.
+The [documentation architecture](documentation-architecture.md#validation)
+describes ownership markers and fixtures for external commands.
+
+[Reference examples](../../tests/test_documentation_reference.py),
+[workflow fragments](../../tests/test_documentation_workflows.py),
+[commands and configuration](../../tests/test_documentation_commands.py), and
+[shell setup](../../tests/test_documentation_shell.py) cover the short examples
+alongside the complete README, tutorial, and MCP workflows.
 
 The direct-call audit resolves every explicit VIPER import in current tutorials,
 how-to guides, explanations, references, and shipped examples. It checks live
@@ -49,7 +58,7 @@ signatures and rejects unknown Pydantic model fields. Instance methods, values,
 and snippets requiring earlier setup remain the execution tests' responsibility.
 The printed MCP Python client also executes against a real stdio server.
 
-## Review of the current checkout
+## Recorded review of the earlier checkout
 
 The documentation audit began at commit
 `944a142c321cf742a5316a7f04c701a108e924d7`. The implementation and final-documentation
@@ -106,7 +115,7 @@ Historical release reports retain their version-specific APIs. Current API and
 CLI tables are checked against the installed registries; they are not copied
 from those historical reports.
 
-### Current implementation and documentation validation
+### Implementation and documentation validation recorded in that review
 
 The follow-up used the checkout's Python 3.12 `.venv`. These are executed checks,
 not estimates of coverage:
@@ -163,7 +172,8 @@ acceptance remains separate from these CPU checks.
 Run the public-documentation tests with:
 
 ```bash
-python -m pytest tests/test_documentation.py tests/test_readme_workflow.py -q
+python -m pytest tests/test_documentation.py -q
+python -m pytest tests -q -m documentation
 ```
 
 Changes to authoring, verification, and cataloging also require `make check`

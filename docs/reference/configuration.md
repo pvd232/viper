@@ -81,17 +81,18 @@ declaration, outside `EvalConfig`.
 
 ## Local environment
 
-`LocalEnvSpec` selects CPU compute by default. Its `lockfile` identifies a committed
-dependency file, and `python_env` records the installed Python and package versions.
-Install the required packages before calling `observe_python_env()` to capture the
-environment. Run `viper env doctor` first when observation reports conflicting
-distributions; its JSON output names the interpreter, search paths, versions, and
-installation roots used to locate the conflict.
+`plan()` and `expand()` infer a local CPU environment from the committed root
+`uv.lock` and the active Python environment. Install the locked dependencies
+before authoring a plan. The [CPU example](../../examples/cpu_quickstart.py) uses
+these defaults.
 
-The [CPU example](../../examples/cpu_quickstart.py) uses its committed `pyproject.toml`
-as the dependency-file reference. That file contains version ranges. For your own
-experiments, select a committed lockfile with pinned versions so the declared
-environment can be recreated.
+Supply `env=LocalEnvSpec(...)` when selecting another dependency file or compute
+configuration. Its `lockfile` identifies the committed dependency file, and
+`python_env` records the installed Python and package versions.
+`observe_python_env()` supplies that observation for an explicit environment.
+Run `viper env doctor` when observation reports conflicting distributions; its
+JSON output names the interpreter, search paths, versions, and installation roots
+used to locate the conflict.
 
 `CUDAComputeSpec` selects a CUDA device model. The runtime models and observation
 functions are defined in [`viper.runtime`](../../src/viper/runtime.py).
@@ -172,7 +173,7 @@ from viper.runtime import CUDAComputeSpec, LocalEnvSpec, observe_python_env
 
 source = read_source()
 lockfile_reference = GitFileRef(
-    repository=source.repository, commit=source.commit, path="pyproject.toml"
+    repository=source.repository, commit=source.commit, path="uv.lock"
 )
 device_model = torch.cuda.get_device_name(0)
 gpu_environment = LocalEnvSpec(

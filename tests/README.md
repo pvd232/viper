@@ -68,7 +68,7 @@ From the repository root, activate the `.venv` environment created in
 [`CONTRIBUTING.md`](../CONTRIBUTING.md). Use the fast development gate during
 implementation:
 
-```text
+```bash
 make check
 ```
 
@@ -76,13 +76,13 @@ The fast gate runs Ruff, formatting, Pyrefly, and every unit and contract test.
 The integration gate crosses the process, runner, CLI, resume, and durable
 attempt boundaries:
 
-```text
+```bash
 make check-integration
 ```
 
 The release gate adds the generated-project acceptance path:
 
-```text
+```bash
 make check-release
 ```
 
@@ -90,13 +90,13 @@ Tests carry one cost tier and one owned-domain marker through the manifests in
 [`conftest.py`](conftest.py). Pytest can select either dimension. This command
 runs the parameter domain:
 
-```text
+```bash
 python -m pytest tests -q -m domain_parameters
 ```
 
 Direct file selection runs the requested file independently of its tier:
 
-```text
+```bash
 python -m pytest tests/test_run_execution.py -q
 ```
 
