@@ -3039,7 +3039,7 @@ wheels = [
 
 [[package]]
 name = "viper-provenance"
-version = "0.7.2+local.2"
+version = "0.7.2"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
