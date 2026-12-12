@@ -28,6 +28,7 @@ from pydantic import (
 
 from ._offload import PublicationError, load_operation
 from ._source import RunFetcher, run_git
+from ._verification.paths import run_root
 from .artifacts import (
     ArtifactPointer,
     ResolvedArtifact,
@@ -52,11 +53,12 @@ from .evidence import (
     StorageFetcher,
     VerificationError,
     VerificationPolicy,
-    catalog_reuse_candidates,
 )
 from .execution._batch import run_many as execute_many
+from .execution._benchmark import _benchmark_mirror_path
 from .execution._benchmark import benchmark as execute_benchmark_run
 from .execution._export import export_run as execute_run_export
+from .execution._restore import resolve_terminal_reference
 from .execution._restore import restore as restore_run_artifacts
 from .execution._run import run as execute_run
 from .execution._stage import StageExecutionError, execute_stage_process
@@ -117,7 +119,6 @@ from .knowledge import (
 from .knowledge import knowledge as open_knowledge
 from .preflight import PreflightCheck, preflight_plan
 from .references import (
-    LocalFileRef,
     ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     RunResultRef,
@@ -154,7 +155,11 @@ from .stages import (
     stage_definition,
     verify_stage_implementation_bytes,
 )
-from .storage import LocalArtifactStore, PublicationStatus, content_revision
+from .storage import (
+    LocalArtifactStore,
+    LocalStoreError,
+    PublicationStatus,
+)
 from .storage import publication_status as observe_publication
 from .storage import retry_publication as recover_publication
 from .verification import (
@@ -1774,33 +1779,20 @@ def _catalog_run_source(
 ) -> CatalogRunSource:
     """Verify one local terminal file and recover its immutable store reference."""
     selected = path if path.is_absolute() else repository_root / path
-    selected = selected.resolve(strict=True)
-    try:
-        relative = selected.relative_to(repository_root).as_posix()
-    except ValueError as error:
-        raise ValueError("catalog run path is outside the workspace root") from error
+    relative = selected.relative_to(repository_root).as_posix()
+    selected = resolve_path(repository_root, relative, operation="read")
     raw = selected.read_bytes()
-    resolved = RunResult.model_validate(parse_yaml_bytes(raw))
     verified = verify_run_result(
-        resolved,
+        RunResult.model_validate(parse_yaml_bytes(raw)),
         policy=_policy(repositories),
         fetcher=fetcher,
     )
-    store = LocalArtifactStore(repository_root)
-    reference = RunResultRef(
-        sha256=hashlib.sha256(raw).hexdigest(),
-        bytes=len(raw),
-        stored_at=LocalFileRef(
-            workspace=store.repository_root,
-            commit=content_revision({relative: raw}),
-            path=relative,
-        ),
+    if relative != f"{run_root(verified.plan.run)}/resolved.yaml":
+        raise ValueError("catalog run path is not canonical")
+    reference = resolve_terminal_reference(
+        repository_root, selected, RunResultRef, raw=raw, fetcher=fetcher
     )
-    return CatalogRunSource(
-        reference=reference,
-        verified=verified,
-        reuse_candidates=catalog_reuse_candidates(reference, verified),
-    )
+    return CatalogRunSource.from_verified(reference, verified)
 
 
 def catalog_refresh(
@@ -1810,6 +1802,7 @@ def catalog_refresh(
 ) -> CatalogRefreshSuccess:
     """Verify selected terminal runs and atomically rebuild the local catalog."""
     repository_root = _root(request.root, "catalog_refresh")
+    knowledge_fetcher = fetcher
     fetcher = _local_fetcher(repository_root, fetcher)
     try:
         sources = tuple(
@@ -1823,34 +1816,47 @@ def catalog_refresh(
         )
         benchmarks = []
         for path in request.benchmark_paths:
-            selected = (repository_root / path).resolve(strict=True)
+            selected = path if path.is_absolute() else repository_root / path
             relative = selected.relative_to(repository_root).as_posix()
+            selected = resolve_path(repository_root, relative, operation="read")
             raw = selected.read_bytes()
             verified = verify_benchmark_result(
                 BenchmarkResult.model_validate(parse_yaml_bytes(raw)),
                 policy=_policy(request.trusted_source_repositories),
                 fetcher=fetcher,
             )
-            # The original publication derives its snapshot revision from the
-            # single canonical result file. Verify the registered reference.
-            reference = ResolvedBenchmarkResultRef(
-                sha256=hashlib.sha256(raw).hexdigest(),
-                bytes=len(raw),
-                stored_at=LocalFileRef(
-                    workspace=repository_root,
-                    commit=content_revision({relative: raw}),
-                    path=relative,
-                ),
+            candidate = verified.run.plan
+            canonical_relative = f"{run_root(candidate.run)}/benchmark.result.yaml"
+            canonical = resolve_path(
+                repository_root, canonical_relative, operation="read"
             )
-            if LocalArtifactStore(repository_root).read(reference) != raw:
-                raise VerificationError(
-                    "benchmark reference differs from its stored bytes"
-                )
+            if selected != canonical:
+                if candidate.benchmark is None or selected != _benchmark_mirror_path(
+                    repository_root,
+                    candidate.benchmark,
+                    canonical.with_name("resolved.yaml"),
+                ):
+                    raise ValueError(
+                        "catalog benchmark path is not canonical or its mirror"
+                    )
+                if canonical.read_bytes() != raw:
+                    raise VerificationError(
+                        "benchmark mirror differs from canonical bytes"
+                    )
+            reference = resolve_terminal_reference(
+                repository_root,
+                canonical,
+                ResolvedBenchmarkResultRef,
+                raw=raw,
+                fetcher=fetcher,
+            )
             benchmarks.append(
                 CatalogBenchmarkSource(reference=reference, verified=verified)
             )
         result = catalog(root=repository_root).refresh(
-            runs=sources, benchmarks=tuple(benchmarks)
+            runs=sources,
+            benchmarks=tuple(benchmarks),
+            knowledge_fetcher=knowledge_fetcher,
         )
     except VerificationError as error:
         raise _application_error(
@@ -1858,7 +1864,14 @@ def catalog_refresh(
             code="verification_failed",
             message="catalog source verification failed",
         ) from error
-    except (OSError, ValueError, yaml.YAMLError, sqlite3.Error) as error:
+    except (
+        OSError,
+        ValueError,
+        yaml.YAMLError,
+        sqlite3.Error,
+        RestoreError,
+        LocalStoreError,
+    ) as error:
         raise _application_error(
             operation="catalog_refresh",
             code="invalid_document",

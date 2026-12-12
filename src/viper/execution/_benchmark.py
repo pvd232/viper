@@ -17,7 +17,8 @@ from .._verification.metrics import (
     benchmark_status,
     eval_metric_receipts,
 )
-from .._verification.storage import RecordResolver, read_resolved_file
+from .._verification.paths import run_root
+from .._verification.storage import RecordResolver
 from ..benchmark import (
     BenchmarkResult,
     BenchmarkSpec,
@@ -31,6 +32,7 @@ from ..references import (
     RunResultRef,
     storage_file,
 )
+from ..repository import resolve_path
 from ..runs import RunPlan, RunResult
 from ..serialization import parse_yaml_bytes, serialize_document
 from ..stages import EvalApplication
@@ -46,8 +48,9 @@ from ..verification import (
     benchmark_artifact_comparisons,
     verify_benchmark_evidence,
 )
+from ._restore import resolve_terminal_reference
 from ._run import execute_benchmark_confirmation
-from .errors import BenchmarkExecutionError
+from .errors import BenchmarkExecutionError, RestoreError
 from .results import BenchmarkExecutionResult
 
 
@@ -107,7 +110,13 @@ def benchmark(
     """Execute, assemble, verify, and publish one benchmark confirmation."""
     root = repository_root.resolve()
     with workflow(root, session=_session) as publication:
-        candidate_path = resolved_run_path.resolve()
+        selected = (
+            resolved_run_path
+            if resolved_run_path.is_absolute()
+            else root / resolved_run_path
+        )
+        relative = selected.relative_to(root).as_posix()
+        candidate_path = resolve_path(root, relative, operation="read")
         candidate_raw = candidate_path.read_bytes()
         candidate = RunResult.model_validate(parse_yaml_bytes(candidate_raw))
         run_spec_path = candidate_path.with_name("spec.yaml")
@@ -133,6 +142,16 @@ def benchmark(
         verification = VerificationSession(policy, RecordResolver(fetcher))
         verified_candidate = verification.verify_run(candidate)
         plan = verified_candidate.plan
+        if relative != f"{run_root(plan.run)}/resolved.yaml":
+            raise BenchmarkExecutionError("candidate run path is not canonical")
+        try:
+            candidate_reference = resolve_terminal_reference(
+                root, candidate_path, RunResultRef, raw=candidate_raw, fetcher=fetcher
+            )
+        except RestoreError as error:
+            raise BenchmarkExecutionError(
+                "candidate original reference is unavailable"
+            ) from error
         destination = bind_run_destination(
             root,
             plan.run.run_id,
@@ -226,31 +245,19 @@ def benchmark(
             confirmation_metrics,
         )
 
-        candidate_relative_path = candidate_path.relative_to(root).as_posix()
-        candidate_reference = publish_resolved_files(
-            root,
-            destination,
-            {candidate_relative_path: candidate_raw},
-        )[candidate_relative_path]
         result = BenchmarkResult(
             benchmark=ResolvedBenchmarkSpecRef(
                 sha256=hashlib.sha256(benchmark_raw).hexdigest(),
                 bytes=len(benchmark_raw),
                 stored_at=benchmark_location,
             ),
-            run=RunResultRef(
-                sha256=candidate_reference.sha256,
-                bytes=candidate_reference.bytes,
-                stored_at=candidate_reference.stored_at,
-            ),
+            run=candidate_reference,
             confirmation=confirmation_result.attempt_reference,
             artifacts=artifact_receipts,
             metrics=metric_receipts,
             status=benchmark_status(benchmark, artifact_receipts, metric_receipts),
             completed_at=datetime.now(UTC),
         )
-        if read_resolved_file(result.run, fetcher=fetcher) != candidate_raw:
-            raise BenchmarkExecutionError("published candidate bytes differ")
         verified_benchmark = verify_benchmark_evidence(
             result,
             verified_candidate,

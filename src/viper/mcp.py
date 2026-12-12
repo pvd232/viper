@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sqlite3
 from argparse import ArgumentParser
 from collections.abc import Iterator, Mapping
-from contextlib import closing
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -32,7 +30,7 @@ from .api import (
     operation_success_model,
     result_json_bytes,
 )
-from .catalog import catalog_database_path, connect_catalog_reader
+from .catalog import Catalog
 from .repository import RootError, resolve_root
 
 AccessMode = Literal["read", "execute"]
@@ -222,8 +220,7 @@ _PROMPTS = {
     ),
 }
 _RESOURCE_TEMPLATES = tuple(
-    (kind, f"viper://{kind}/{{source_key}}")
-    for kind in ("run", "benchmark", "evidence")
+    (kind, f"viper://{kind}/{{source_key}}") for kind in ("run", "benchmark")
 )
 
 
@@ -416,25 +413,10 @@ def call_tool(
     )
 
 
-_RESOURCE_PAGE_SIZE = 100
-_SOURCE_SELECT = """
-SELECT sources.source_key, sources.reference_json,
-       CASE WHEN runs.source_key IS NOT NULL THEN 'run'
-            WHEN benchmarks.source_key IS NOT NULL THEN 'benchmark'
-            ELSE 'evidence' END
-FROM sources
-LEFT JOIN runs USING (source_key)
-LEFT JOIN benchmarks USING (source_key)
-WHERE sources.accepted = 1
-"""
-
-
 def _resource_page(
     root: Path, cursor: str | None = None
 ) -> tuple[tuple[types.Resource, ...], str | None]:
     """List a bounded page of catalog references and fixed discovery resources."""
-    if cursor is not None and re.fullmatch(r"[0-9a-f]{64}", cursor) is None:
-        raise ValueError("resource cursor is invalid")
     resources = []
     if cursor is None:
         resources.append(
@@ -446,13 +428,7 @@ def _resource_page(
             )
         )
     try:
-        database = catalog_database_path(root)
-        with closing(connect_catalog_reader(database)) as connection:
-            rows = connection.execute(
-                _SOURCE_SELECT
-                + " AND sources.source_key > ? ORDER BY sources.source_key LIMIT ?",
-                (cursor or "", _RESOURCE_PAGE_SIZE + 1),
-            ).fetchall()
+        rows, next_cursor = Catalog(root).resource_page(cursor)
     except (FileNotFoundError, sqlite3.DatabaseError, RootError):
         if cursor is not None:
             raise ValueError(
@@ -468,7 +444,7 @@ def _resource_page(
                 mime_type="application/json",
             )
         )
-    for key, _reference, kind in rows[:_RESOURCE_PAGE_SIZE]:
+    for key, kind in rows:
         resources.append(
             types.Resource(
                 name=f"{kind}:{key}",
@@ -477,11 +453,6 @@ def _resource_page(
                 mime_type="application/json",
             )
         )
-    next_cursor = (
-        str(rows[_RESOURCE_PAGE_SIZE - 1][0])
-        if len(rows) > _RESOURCE_PAGE_SIZE
-        else None
-    )
     return tuple(sorted(resources, key=lambda resource: resource.uri)), next_cursor
 
 
@@ -516,30 +487,20 @@ def read_resource(root: Path, uri: str) -> types.ReadResourceResult:
             ]
         )
     try:
-        database = catalog_database_path(repository_root)
-        with closing(connect_catalog_reader(database)) as connection:
-            if uri == "viper://catalog/head":
-                count = connection.execute(
-                    "SELECT count(*) FROM sources WHERE accepted = 1"
-                ).fetchone()[0]
-                with database.open("rb") as stream:
-                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                payload = {"sha256": digest, "sources": count}
-                ttl = 1_000
-            else:
-                match = re.fullmatch(
-                    r"viper://(run|benchmark|evidence)/([0-9a-f]{64})", uri
-                )
-                if match is None:
-                    raise ValueError(f"unknown VIPER resource: {uri}")
-                kind, key = match.groups()
-                row = connection.execute(
-                    _SOURCE_SELECT + " AND sources.source_key = ?", (key,)
-                ).fetchone()
-                if row is None or row[2] != kind:
-                    raise ValueError(f"unknown VIPER resource: {uri}")
-                payload = json.loads(row[1])
-                ttl = 86_400_000
+        index = Catalog(repository_root)
+        if uri == "viper://catalog/head":
+            payload = index.resource_head()
+            ttl = 1_000
+        else:
+            match = re.fullmatch(r"viper://(run|benchmark)/([0-9a-f]{64})", uri)
+            if match is None:
+                raise ValueError(f"unknown VIPER resource: {uri}")
+            try:
+                reference = index.resource_reference(*match.groups())
+            except ValueError as exc:
+                raise ValueError(f"unknown VIPER resource: {uri}") from exc
+            payload = reference.model_dump(mode="json")
+            ttl = 86_400_000
     except (FileNotFoundError, sqlite3.DatabaseError, RootError) as exc:
         raise ValueError(
             "catalog resources are unavailable; inspect or rebuild the catalog"

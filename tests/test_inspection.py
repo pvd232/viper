@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import base64
 import fcntl
 import hashlib
+import json
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 from tests.fixtures import python_environment
-from viper.catalog import Catalog, CatalogRunSource, RunQuery
-from viper.evidence import VerifiedRunPlan, VerifiedRunResult
+from viper.catalog import Catalog, CatalogRunSource, RunQuery, _query_digest
+from viper.evidence import VerificationError, VerifiedRunPlan, VerifiedRunResult
 from viper.experiments import (
     ExperimentSpec,
     VariantSpec,
@@ -75,6 +78,7 @@ from viper.serialization import (
     serialize_document,
 )
 from viper.stages import DownloadApplication
+from viper.storage import LocalArtifactStore
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 RUN_ROOT = f"experiments/inspection/runs/baseline/{RUN_ID}"
@@ -525,6 +529,162 @@ def test_catalog_register_run_rejects_unknown_schema(tmp_path: Path) -> None:
     assert index.path.read_bytes() == before
 
 
+def test_catalog_rejects_unrelated_schema_and_read_creation(tmp_path: Path) -> None:
+    """Keep absent and unsupported databases untouched by catalog queries."""
+    source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
+    index = Catalog(tmp_path)
+    for read in (index.runs, index.resource_page, index.resource_head):
+        with pytest.raises(FileNotFoundError):
+            read()
+    assert not index.path.parent.exists()
+
+    index.path.parent.mkdir()
+    with closing(sqlite3.connect(index.path)) as connection, connection:
+        connection.execute("CREATE TABLE unrelated (value TEXT)")
+        connection.execute("INSERT INTO unrelated VALUES ('preserve')")
+    before = index.path.read_bytes()
+    with pytest.raises(sqlite3.DatabaseError, match="schema version is unsupported"):
+        index.runs()
+    with pytest.raises(ValueError, match="schema version is unsupported"):
+        index.register_run(source)
+    assert index.path.read_bytes() == before
+
+    with closing(sqlite3.connect(index.path)) as connection, connection:
+        connection.execute("PRAGMA user_version = 99")
+    before = index.path.read_bytes()
+    with pytest.raises(sqlite3.DatabaseError, match="schema version is unsupported"):
+        index.resource_page()
+    with pytest.raises(sqlite3.DatabaseError, match="schema version is unsupported"):
+        index.refresh_knowledge()
+    assert index.path.read_bytes() == before
+
+
+def test_catalog_rejects_wal_without_creating_sidecars(tmp_path: Path) -> None:
+    """Refuse a WAL catalog before a read can create shared-memory files."""
+    index = Catalog(tmp_path)
+    index.refresh()
+    with closing(sqlite3.connect(index.path)) as connection:
+        assert connection.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
+    before = tuple(sorted(index.path.parent.iterdir()))
+    with pytest.raises(sqlite3.DatabaseError, match="rollback journal mode"):
+        index.runs()
+    assert tuple(sorted(index.path.parent.iterdir())) == before
+
+
+def test_catalog_cursor_rejects_invalid_offsets_and_query_identity(
+    tmp_path: Path,
+) -> None:
+    """Reject malformed offsets and cursors bound to another query model."""
+    index = Catalog(tmp_path)
+    index.refresh()
+    for offset in (True, -1, 1.5):
+        cursor = base64.urlsafe_b64encode(
+            json.dumps({"query": _query_digest(RunQuery()), "offset": offset}).encode()
+        ).decode()
+        with pytest.raises(ValueError, match="offset is invalid"):
+            index.runs(RunQuery(cursor=cursor))
+    cursor = base64.urlsafe_b64encode(
+        json.dumps({"query": _query_digest(PrimitiveQuery()), "offset": 1}).encode()
+    ).decode()
+    with pytest.raises(ValueError, match="another query"):
+        index.runs(RunQuery(cursor=cursor))
+    with pytest.raises(ValueError, match="cursor is invalid"):
+        index.runs(RunQuery(cursor="!invalid!"))
+
+
+def test_catalog_resource_pages_use_typed_sources_and_bounded_keys(
+    tmp_path: Path,
+) -> None:
+    """Discover every typed run exactly once and reject orphan or corrupt entries."""
+    checked = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
+    sources = tuple(
+        _catalog_source(
+            replace(
+                checked,
+                result=checked.result.model_copy(
+                    update={
+                        "completed_at": checked.result.completed_at
+                        + timedelta(seconds=i)
+                    }
+                ),
+            )
+        )
+        for i in range(205)
+    )
+    index = Catalog(tmp_path)
+    index.refresh(runs=sources)
+    orphan = "0" * 64
+    with closing(sqlite3.connect(index.path)) as connection, connection:
+        connection.execute("INSERT INTO sources VALUES (?, ?, 1, NULL)", (orphan, "{}"))
+    cursor = None
+    references = []
+    sizes = []
+    while True:
+        page, cursor = index.resource_page(cursor)
+        sizes.append(len(page))
+        references.extend(index.resource_reference(kind, key) for key, kind in page)
+        if cursor is None:
+            break
+    assert sizes == [100, 100, 5]
+    assert set(references) == {source.reference for source in sources}
+    assert index.resource_head()["sources"] == len(sources)
+    assert (
+        index.resource_head()["sha256"]
+        == hashlib.sha256(index.path.read_bytes()).hexdigest()
+    )
+    with pytest.raises(ValueError, match="unknown catalog resource"):
+        index.resource_reference("run", orphan)
+    with pytest.raises(ValueError, match="unknown catalog resource"):
+        index.resource_reference("evidence", orphan)
+    with pytest.raises(ValueError, match="resource cursor or limit"):
+        index.resource_page(limit=101)
+    with pytest.raises(ValueError, match="resource cursor or limit"):
+        index.resource_page("not-a-key")
+
+    page, _ = index.resource_page(limit=1)
+    key, kind = page[0]
+    with pytest.raises(ValueError, match="unknown catalog resource"):
+        index.resource_reference("benchmark", key)
+    with closing(sqlite3.connect(index.path)) as connection, connection:
+        connection.execute(
+            "UPDATE sources SET reference_json = ? WHERE source_key = ?",
+            (
+                sources[0]
+                .reference.model_copy(update={"sha256": "f" * 64})
+                .model_dump_json(),
+                key,
+            ),
+        )
+    with pytest.raises(ValueError, match="reference differs from its key"):
+        index.resource_reference(kind, key)
+
+
+def test_catalog_head_retries_after_atomic_replacement(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Observe a count and digest from the same catalog generation."""
+    source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
+    index = Catalog(tmp_path)
+    index.refresh(runs=(source,))
+    digest = hashlib.file_digest
+
+    def replace_then_hash(stream, algorithm):
+        """Replace the catalog after the reader has obtained the old count."""
+        if observe.call_count == 1:
+            index.refresh()
+        return digest(stream, algorithm)
+
+    observe = Mock(side_effect=replace_then_hash)
+    monkeypatch.setattr(hashlib, "file_digest", observe)
+    head = index.resource_head()
+    assert observe.call_count == 2
+    assert head == {
+        "sha256": hashlib.sha256(index.path.read_bytes()).hexdigest(),
+        "sources": 0,
+    }
+
+
 def _reuse_receipt() -> StageReuseReceipt:
     """Build one valid reuse receipt for inspection tests."""
     resolved_file = SnapshotFileRef(
@@ -695,6 +855,7 @@ def test_catalog_returns_an_exact_stage_reuse_candidate(tmp_path: Path) -> None:
 
 def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Filter exact records before ranking vectors inside one declared view."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
@@ -816,8 +977,17 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     )
 
     catalog = Catalog(tmp_path)
-    catalog.refresh()
+    scoped_fetch = Mock(wraps=LocalArtifactStore(tmp_path).fetch)
+    catalog.refresh(knowledge_fetcher=scoped_fetch)
+    assert scoped_fetch.call_count > 2
+    before = catalog.path.read_bytes()
+    scoped_fetch.side_effect = VerificationError("reference outside approved scope")
+    with pytest.raises(VerificationError, match="outside approved scope"):
+        catalog.refresh_knowledge(knowledge_fetcher=scoped_fetch)
+    assert catalog.path.read_bytes() == before
     records = catalog.knowledge
+    reads = Mock(wraps=records._records)
+    monkeypatch.setattr(records, "_records", reads)
     primitive_page = records.primitives(
         PrimitiveQuery(primitive_ids=("gated-recurrence",))
     )
@@ -829,6 +999,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
         == assignment
     )
 
+    reads.reset_mock()
     similar = records.similar(
         SimilarityQuery(
             view_id=view.view_id,
@@ -838,6 +1009,8 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     )
     assert similar.items[0].vector == first.record
     assert similar.items[0].distance == 0.0
+    reads.assert_called_once_with()
+    reads.reset_mock()
     judgments = records.retrieval_judgments(
         RetrievalJudgmentQuery(
             view_ids=(view.view_id,),
@@ -845,6 +1018,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
         )
     )
     assert len(judgments.items) == 1
+    reads.assert_called_once_with()
     assert (
         records.similar(
             SimilarityQuery(

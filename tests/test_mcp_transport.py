@@ -7,7 +7,8 @@ import sqlite3
 import struct
 import sys
 from contextlib import closing
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import anyio
@@ -18,10 +19,11 @@ from mcp.client.stdio import StdioServerParameters
 from mcp.shared.exceptions import MCPError
 
 from tests._documentation import python_blocks
+from tests.test_inspection import _catalog_source, _verified_result, _write_plan
 from viper import _subprocess as subprocess
 from viper._offload import Operation, save_operation
 from viper.artifacts import StageArtifactRef
-from viper.catalog import catalog
+from viper.catalog import _reference_key, catalog
 from viper.execution import artifact_path
 from viper.journal import DurableJournal
 from viper.journals import JournalSettings, encode_journal, parse_journal
@@ -126,7 +128,7 @@ def test_stdio_discovery_and_calls_use_the_server_workspace(
             with pytest.raises(MCPError, match="unknown VIPER resource"):
                 await client.read_resource("viper://run/missing")
             templates = (await client.list_resource_templates()).resource_templates
-            assert {item.name for item in templates} == {"run", "benchmark", "evidence"}
+            assert {item.name for item in templates} == {"run", "benchmark"}
             for prompt in (await client.list_prompts()).prompts:
                 arguments = {
                     item.name: "attempt.jsonl" for item in (prompt.arguments or [])
@@ -280,16 +282,27 @@ def test_mcp_resource_pages_cover_large_catalog(tmp_path: Path) -> None:
     """Return bounded pages and retrieve a selected reference directly."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
-    catalog(root=tmp_path).refresh()
-    with closing(sqlite3.connect(tmp_path / ".viper/catalog.sqlite3")) as connection:
-        with connection:
-            connection.executemany(
-                "INSERT INTO sources VALUES (?, ?, 1, NULL)",
-                [
-                    (f"{index:064x}", json.dumps({"index": index}))
-                    for index in range(205)
-                ],
+    checked = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
+    sources = tuple(
+        _catalog_source(
+            replace(
+                checked,
+                result=checked.result.model_copy(
+                    update={
+                        "completed_at": checked.result.completed_at
+                        + timedelta(seconds=i)
+                    }
+                ),
             )
+        )
+        for i in range(205)
+    )
+    index = catalog(root=tmp_path)
+    index.refresh(runs=sources)
+    with closing(sqlite3.connect(index.path)) as connection, connection:
+        connection.execute(
+            "INSERT INTO sources VALUES (?, ?, 1, NULL)", ("0" * 64, "{}")
+        )
     adapter = MCPAdapter(tmp_path, "read")
 
     async def exercise() -> None:
@@ -309,12 +322,20 @@ def test_mcp_resource_pages_cover_large_catalog(tmp_path: Path) -> None:
             if cursor is None:
                 break
         assert len(observed) == 207
-        uri = f"viper://evidence/{204:064x}"
+        reference = sources[-1].reference
+        uri = f"viper://run/{_reference_key(reference)}"
+        assert uri in observed
+        assert all(not value.startswith("viper://evidence/") for value in observed)
         result = await adapter.read_resource(
             None, types.ReadResourceRequestParams(uri=uri)
         )
         assert isinstance(result.contents[0], types.TextResourceContents)
-        assert json.loads(result.contents[0].text) == {"index": 204}
+        assert RunResultRef.model_validate_json(result.contents[0].text) == reference
+        head = await adapter.read_resource(
+            None, types.ReadResourceRequestParams(uri="viper://catalog/head")
+        )
+        assert isinstance(head.contents[0], types.TextResourceContents)
+        assert json.loads(head.contents[0].text) == index.resource_head()
 
     anyio.run(exercise)
 

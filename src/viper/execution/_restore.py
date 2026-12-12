@@ -1,24 +1,25 @@
 from __future__ import annotations
 
-import hashlib
 import os
 import tempfile
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from .._schema import RelPath, repo_file_paths_overlap
 from .._source import RunFetcher
 from .._verification.attempt import verify_stage_application
+from .._verification.storage import read_resolved_file
 from ..artifacts import artifact_members
 from ..cloud import ViperCloud
-from ..evidence import StorageFetcher
+from ..evidence import StorageFetcher, VerificationError
 from ..references import (
     GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
     HuggingFaceFileRef,
+    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     RunResultRef,
     resolve_snapshot_file_ref,
@@ -36,7 +37,7 @@ from ..restoration import (
 from ..runs import RunAttempt, RunPlan, RunResult
 from ..serialization import load_stage_document, parse_yaml_bytes
 from ..stages import StageResultUnion
-from ..storage import LocalArtifactStore, load_storage_settings
+from ..storage import LocalArtifactStore, load_storage_settings, snapshot_file
 from .errors import RestoreError
 
 
@@ -65,51 +66,85 @@ _RESOLVED_SPEC = TypeAdapter(StageResultUnion)
 def _verified_bytes(fetcher: StorageFetcher, reference: ResolvedFileRef) -> bytes:
     """Retrieve one file and require its recorded byte identity."""
     try:
-        raw = fetcher(reference.stored_at)
+        return read_resolved_file(reference, fetcher=fetcher)
+    except VerificationError as error:
+        raise RestoreError(
+            "restore source differs from its recorded identity"
+        ) from error
     except Exception as error:
         raise RestoreError("restore source is unavailable") from error
-    if (
-        len(raw) != reference.bytes
-        or hashlib.sha256(raw).hexdigest() != reference.sha256
-    ):
-        raise RestoreError("restore source differs from its recorded identity")
-    return raw
 
 
-def _local_run_reference(root: Path, path: Path) -> RunResultRef:
-    """Reconstruct the immutable terminal reference selected by a local path."""
+_TerminalRef = TypeVar("_TerminalRef", RunResultRef, ResolvedBenchmarkResultRef)
+
+
+def resolve_terminal_reference(
+    root: Path,
+    path: Path,
+    model: type[_TerminalRef],
+    *,
+    raw: bytes | None = None,
+    fetcher: StorageFetcher | None = None,
+) -> _TerminalRef:
+    """Recover and read the original terminal occurrence without publishing it."""
+    root = root.resolve(strict=True)
     candidate = path if path.is_absolute() else root / path
     try:
-        relative = candidate.resolve().relative_to(root).as_posix()
+        relative = candidate.relative_to(root).as_posix()
         terminal = resolve_path(root, relative, operation="read")
-    except (OSError, ValueError, PathError) as error:
-        raise RestoreError("local terminal run path is invalid") from error
-    raw = terminal.read_bytes()
-    sidecar = terminal.with_name("resolved.ref.yaml")
-    if sidecar.exists():
-        try:
-            reference = RunResultRef.model_validate(
-                parse_yaml_bytes(sidecar.read_bytes())
+        raw = terminal.read_bytes() if raw is None else raw
+        member = snapshot_file(relative, raw)
+        store = LocalArtifactStore(root)
+        sidecar = (
+            resolve_path(
+                root,
+                terminal.with_name("resolved.ref.yaml").relative_to(root).as_posix(),
+                operation="write",
             )
-        except (OSError, ValueError) as error:
+            if model is RunResultRef
+            else None
+        )
+        if sidecar is not None and sidecar.exists():
+            reference = model.model_validate(parse_yaml_bytes(sidecar.read_bytes()))
+            if (
+                not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef))
+                or reference.stored_at.path != member.path
+                or reference.bytes != member.bytes
+                or reference.sha256 != member.sha256
+            ):
+                raise RestoreError(
+                    "stored run reference differs from terminal identity"
+                )
+        else:
+            sources = store.registry.terminal_sources(member)
+            if len(sources) != 1:
+                raise RestoreError(
+                    "terminal original is absent or ambiguous in registered inventories"
+                )
+            source = sources[0]
+            reference = model(
+                sha256=source.sha256, bytes=source.bytes, stored_at=source.stored_at
+            )
+        if fetcher is None:
+            with RunFetcher(root, store, "") as reader:
+                retrieved = read_resolved_file(reference, fetcher=reader)
+        else:
+            retrieved = read_resolved_file(reference, fetcher=fetcher)
+        if retrieved != raw:
             raise RestoreError(
-                "stored run reference differs from terminal identity"
-            ) from error
-        if (
-            not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef))
-            or reference.stored_at.path != relative
-            or reference.bytes != len(raw)
-            or reference.sha256 != hashlib.sha256(raw).hexdigest()
-        ):
-            raise RestoreError("stored run reference differs from terminal identity")
+                "stored terminal reference differs from terminal identity"
+            )
         return reference
-    store = LocalArtifactStore(root)
-    reference = store.resolved_files({relative: raw})[0]
-    return RunResultRef(
-        sha256=reference.sha256,
-        bytes=reference.bytes,
-        stored_at=reference.stored_at,
-    )
+    except RestoreError:
+        raise
+    except VerificationError as error:
+        raise RestoreError(
+            "stored terminal reference differs from terminal identity"
+        ) from error
+    except (OSError, ValueError, RuntimeError) as error:
+        raise RestoreError(
+            "registered terminal reference is unavailable or invalid"
+        ) from error
 
 
 def _cloud_run_reference(root: Path, uri: str) -> RunResultRef:
@@ -154,7 +189,7 @@ def resolve_run_reference(
     if isinstance(selected, RunResultRef):
         return selected
     if isinstance(selected, Path):
-        return _local_run_reference(root, selected)
+        return resolve_terminal_reference(root, selected, RunResultRef)
     return _cloud_run_reference(root, selected)
 
 
@@ -344,11 +379,12 @@ def restore(
 ) -> RestoreResult:
     """Restore selected verified artifacts from one successful immutable run."""
     root = repository_root.resolve(strict=True)
-    reference = resolve_run_reference(
-        root,
-        run_reference,
-    )
     fetcher = RunFetcher(root, LocalArtifactStore(root), "")
+    reference = (
+        resolve_terminal_reference(root, run_reference, RunResultRef, fetcher=fetcher)
+        if isinstance(run_reference, Path)
+        else resolve_run_reference(root, run_reference)
+    )
     terminal_raw = _verified_bytes(fetcher, reference)
     run = RunResult.model_validate(parse_yaml_bytes(terminal_raw))
     if isinstance(run.spec.stored_at, GitFileRef):

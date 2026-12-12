@@ -248,7 +248,7 @@ request and the permitted tool set to decide what to execute.
 With a catalog present, `viper://catalog/head` reports its current digest and
 accepted source count. It changes when the catalog is rebuilt.
 
-The `run`, `benchmark`, and `evidence` resource templates use `{source_key}`.
+The `run` and `benchmark` resource templates use `{source_key}`.
 Follow `nextCursor` in `resources/list` for further bounded pages. Copy URIs from
 the returned resources: the key identifies the catalog source and
 is distinct from the underlying file digest. Reading one returns its immutable

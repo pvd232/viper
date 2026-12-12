@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sqlite3
 import tempfile
 from collections.abc import Iterator
@@ -25,9 +26,11 @@ from ._schema import (
     DataRole,
     GitCommit,
 )
+from ._verification.storage import read_resolved_file
 from .artifacts import artifact_members
 from .benchmark import BenchmarkMetricResult
 from .evidence import (
+    StorageFetcher,
     VerifiedBenchmarkResult,
     VerifiedRunResult,
     catalog_reuse_candidates,
@@ -73,6 +76,7 @@ from .references import (
     RunResultRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    byte_identity_mismatch,
 )
 from .repository import resolve_path
 from .reuse import StageReuseCandidate, StageReuseKey, stage_reuse_key_sha256
@@ -289,6 +293,13 @@ class CatalogRunSource:
     verified: VerifiedRunResult
     reuse_candidates: tuple[StageReuseCandidate, ...] = ()
 
+    @classmethod
+    def from_verified(
+        cls, reference: RunResultRef, verified: VerifiedRunResult
+    ) -> CatalogRunSource:
+        """Project reuse candidates from independently verified run evidence."""
+        return cls(reference, verified, catalog_reuse_candidates(reference, verified))
+
 
 @dataclass(frozen=True)
 class CatalogBenchmarkSource:
@@ -373,29 +384,17 @@ def _reference_key(reference: BaseModel) -> str:
     return hashlib.sha256(_json(reference).encode()).hexdigest()
 
 
-def _source_error(source: CatalogRunSource) -> str | None:
-    """Explain a mismatch between a verified result and its terminal reference."""
-    raw = serialize_document(source.verified.result)
-    if len(raw) != source.reference.bytes:
-        return "terminal run byte count differs from its immutable reference"
-    if hashlib.sha256(raw).hexdigest() != source.reference.sha256:
-        return "terminal run digest differs from its immutable reference"
-    return None
-
-
-def _benchmark_error(
-    source: CatalogBenchmarkSource,
-    accepted_runs: set[str],
+def _source_error(
+    reference: ResolvedFileRef, result: BaseModel, label: str
 ) -> str | None:
-    """Explain a benchmark's catalog eligibility failure."""
-    raw = serialize_document(source.verified.result)
-    if len(raw) != source.reference.bytes:
-        return "benchmark byte count differs from its immutable reference"
-    if hashlib.sha256(raw).hexdigest() != source.reference.sha256:
-        return "benchmark digest differs from its immutable reference"
-    if _reference_key(source.verified.result.run) not in accepted_runs:
-        return "benchmark run is absent from the accepted catalog sources"
-    return None
+    """Explain a mismatch with the canonical terminal document bytes."""
+    mismatch = byte_identity_mismatch(
+        serialize_document(result), reference.bytes, reference.sha256
+    )
+    if mismatch is None:
+        return None
+    field = "digest" if mismatch[0] == "SHA-256" else mismatch[0]
+    return f"{label} {field} differs from its immutable reference"
 
 
 def _digests(value: object) -> tuple[str, ...]:
@@ -502,7 +501,9 @@ def _measurement_rows(source: CatalogRunSource) -> tuple[CatalogMeasurement, ...
 def _query_digest(query: BaseModel) -> str:
     """Bind one cursor to every filter except its current cursor value."""
     payload = query.model_dump(mode="json", exclude={"cursor"})
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    raw = json.dumps(
+        [type(query).__name__, payload], sort_keys=True, separators=(",", ":")
+    ).encode()
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -512,7 +513,9 @@ def _cursor_offset(query: BaseModel) -> int:
     if cursor is None:
         return 0
     try:
-        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+        payload = json.loads(
+            base64.b64decode(cursor.encode(), altchars=b"-_", validate=True)
+        )
     except (ValueError, json.JSONDecodeError) as error:
         raise ValueError("catalog cursor is invalid") from error
     if not isinstance(payload, dict) or set(payload) != {"query", "offset"}:
@@ -520,7 +523,7 @@ def _cursor_offset(query: BaseModel) -> int:
     if payload["query"] != _query_digest(query):
         raise ValueError("catalog cursor belongs to another query")
     offset = payload["offset"]
-    if not isinstance(offset, int) or offset < 0:
+    if type(offset) is not int or offset < 0:
         raise ValueError("catalog cursor offset is invalid")
     return offset
 
@@ -569,29 +572,122 @@ def catalog_database_path(root: Path) -> Path:
     return resolve_path(root, ".viper/catalog.sqlite3", operation="write")
 
 
-def connect_catalog_reader(path: Path) -> sqlite3.Connection:
-    """Open the existing catalog for queries with SQLite creation disabled."""
-    if path != catalog_database_path(path.parent.parent):
+def _check_catalog_files(path: Path) -> None:
+    """Require confined rollback-mode catalog files before opening SQLite."""
+    root = path.parent.parent
+    if path != catalog_database_path(root):
         raise ValueError("catalog path differs from its workspace")
+    for suffix in ("-journal", "-wal", "-shm"):
+        sidecar = resolve_path(
+            root, f".viper/catalog.sqlite3{suffix}", operation="write"
+        )
+        if sidecar.exists() and (suffix != "-journal" or not sidecar.is_file()):
+            raise sqlite3.DatabaseError("catalog requires rollback journal mode")
+    if path.is_file():
+        with path.open("rb") as stream:
+            header = stream.read(20)
+        if 2 in header[18:20]:
+            raise sqlite3.DatabaseError("catalog requires rollback journal mode")
+
+
+def connect_catalog_reader(path: Path) -> sqlite3.Connection:
+    """Open one read-only transaction on the existing supported catalog."""
+    _check_catalog_files(path)
     if not path.is_file():
         raise FileNotFoundError("catalog is missing; populate it with catalog_refresh")
-    return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        connection.execute("BEGIN")
+        if connection.execute("PRAGMA user_version").fetchone()[0] != 1:
+            raise sqlite3.DatabaseError("catalog schema version is unsupported")
+    except BaseException:
+        connection.close()
+        raise
+    return connection
 
 
 @contextmanager
 def _catalog_write_lock(path: Path) -> Iterator[None]:
     """Exclude another writer while registering or replacing the catalog."""
     root = path.parent.parent
-    if path != catalog_database_path(root):
-        raise ValueError("catalog path differs from its workspace")
+    _check_catalog_files(path)
     lock = resolve_path(root, ".viper/catalog.lock", operation="write")
     path.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("a+b") as stream:
         fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
+            _check_catalog_files(path)
             yield
         finally:
             fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
+def _registration(path: Path) -> Iterator[sqlite3.Connection]:
+    """Initialize an empty catalog and commit one locked incremental registration."""
+    with _catalog_write_lock(path):
+        with closing(sqlite3.connect(path, timeout=0.1)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if (
+                version == 0
+                and not connection.execute(
+                    "SELECT 1 FROM sqlite_master LIMIT 1"
+                ).fetchone()
+            ):
+                for statement in _SCHEMA.split(";"):
+                    if statement.strip():
+                        connection.execute(statement)
+            elif version != 1:
+                raise ValueError("catalog schema version is unsupported")
+            yield connection
+
+
+def _record_source(
+    connection: sqlite3.Connection,
+    reference: RunResultRef | ResolvedBenchmarkResultRef,
+    error: str | None,
+    *,
+    incremental: bool,
+) -> str | None:
+    """Record refresh rejection or replace an exact source within registration."""
+    key = _reference_key(reference)
+    if incremental:
+        if error is not None:
+            raise ValueError(error)
+        tables = (
+            (
+                "runs",
+                "stages",
+                "inputs",
+                "artifacts",
+                "files",
+                "measurements",
+                "edges",
+                "stage_reuse_keys",
+            )
+            if isinstance(reference, RunResultRef)
+            else ("benchmarks",)
+        )
+        for table in ("sources", *tables):
+            connection.execute(f"DELETE FROM {table} WHERE source_key = ?", (key,))
+    connection.execute(
+        "INSERT INTO sources VALUES (?, ?, ?, ?)",
+        (key, _json(reference), error is None, error),
+    )
+    return key if error is None else None
+
+
+def _has_run(connection: sqlite3.Connection, reference: RunResultRef) -> bool:
+    """Check whether the exact candidate run is indexed in this transaction."""
+    return (
+        connection.execute(
+            "SELECT 1 FROM runs JOIN sources USING (source_key)"
+            " WHERE source_key = ? AND accepted = 1",
+            (_reference_key(reference),),
+        ).fetchone()
+        is not None
+    )
 
 
 def _write_run_source(
@@ -601,13 +697,13 @@ def _write_run_source(
     preserve_reuse_sources: bool = False,
 ) -> bool:
     """Write the run projection and candidates using the refresh checks."""
-    key = _reference_key(source.reference)
-    error = _source_error(source)
-    connection.execute(
-        "INSERT INTO sources VALUES (?, ?, ?, ?)",
-        (key, _json(source.reference), error is None, error),
+    key = _record_source(
+        connection,
+        source.reference,
+        _source_error(source.reference, source.verified.result, "terminal run"),
+        incremental=preserve_reuse_sources,
     )
-    if error is not None:
+    if key is None:
         return False
     row = _run_row(source)
     run_lineage = lineage(source.verified)
@@ -674,21 +770,20 @@ def _write_run_source(
     return True
 
 
-def _knowledge_bytes(root: Path, reference: ResolvedFileRef) -> bytes:
-    """Load one local immutable file and verify its recorded identity."""
+def _knowledge_bytes(
+    reference: ResolvedFileRef, fetcher: StorageFetcher | None
+) -> bytes:
+    """Read exact knowledge bytes using the caller's scoped resolver when supplied."""
     if not isinstance(reference.stored_at, LocalFileRef):
         raise ValueError("catalog knowledge refresh currently requires local files")
-    raw = local_artifact_store(reference.stored_at).fetch(reference.stored_at)
-    if len(raw) != reference.bytes:
-        raise ValueError("knowledge file byte count differs")
-    if hashlib.sha256(raw).hexdigest() != reference.sha256:
-        raise ValueError("knowledge file digest differs")
-    return raw
+    if fetcher is not None:
+        return read_resolved_file(reference, fetcher=fetcher)
+    return local_artifact_store(reference.stored_at).read(reference)
 
 
 def _knowledge_chain(
-    root: Path,
     heads: tuple[ResolvedFileRef, ...],
+    fetcher: StorageFetcher | None,
 ) -> tuple[CatalogKnowledgeRecord, ...]:
     """Walk manifest heads and return each immutable record once."""
     manifests: set[str] = set()
@@ -703,12 +798,12 @@ def _knowledge_chain(
             return
         manifests.add(manifest_key)
         manifest = KnowledgeManifest.model_validate(
-            parse_yaml_bytes(_knowledge_bytes(root, manifest_ref))
+            parse_yaml_bytes(_knowledge_bytes(manifest_ref, fetcher))
         )
         record_key = _reference_key(manifest.record)
         if record_key not in records:
             envelope = KnowledgeRecordEnvelope.model_validate(
-                parse_yaml_bytes(_knowledge_bytes(root, manifest.record))
+                parse_yaml_bytes(_knowledge_bytes(manifest.record, fetcher))
             )
             records[record_key] = CatalogKnowledgeRecord(
                 reference=manifest.record,
@@ -725,16 +820,15 @@ def _knowledge_chain(
 def _write_benchmark_source(
     connection: sqlite3.Connection,
     source: CatalogBenchmarkSource,
-    accepted_runs: set[str],
+    *,
+    incremental: bool = False,
 ) -> bool:
-    """Write the verified benchmark projection using the catalog eligibility checks."""
-    key = _reference_key(source.reference)
-    error = _benchmark_error(source, accepted_runs)
-    connection.execute(
-        "INSERT INTO sources VALUES (?, ?, ?, ?)",
-        (key, _json(source.reference), error is None, error),
-    )
-    if error is not None:
+    """Write a benchmark against its exact accepted candidate run."""
+    error = _source_error(source.reference, source.verified.result, "benchmark")
+    if error is None and not _has_run(connection, source.verified.result.run):
+        error = "benchmark run is absent from the accepted catalog sources"
+    key = _record_source(connection, source.reference, error, incremental=incremental)
+    if key is None:
         return False
     result = source.verified.result
     benchmark_id = source.verified.run.plan.run.benchmark_id
@@ -754,6 +848,100 @@ def _write_benchmark_source(
     return True
 
 
+_RESOURCE_SOURCES = """
+SELECT source_key, 'run' AS kind FROM sources
+WHERE accepted = 1 AND EXISTS (
+    SELECT 1 FROM runs WHERE runs.source_key = sources.source_key
+)
+UNION ALL
+SELECT source_key, 'benchmark' AS kind FROM sources
+WHERE accepted = 1 AND EXISTS (
+    SELECT 1 FROM benchmarks WHERE benchmarks.source_key = sources.source_key
+)
+"""
+
+
+def _catalog_stat(path: Path) -> tuple[int, int, int, int, int]:
+    """Identify one observed database inode and its file version."""
+    status = path.stat()
+    return (
+        status.st_dev,
+        status.st_ino,
+        status.st_size,
+        status.st_mtime_ns,
+        status.st_ctime_ns,
+    )
+
+
+def _payloads(
+    connection: sqlite3.Connection,
+    table: Literal["runs", "artifacts", "measurements", "benchmarks"],
+    model: type[ItemT],
+) -> tuple[ItemT, ...]:
+    """Decode a fixed table within the caller's read transaction."""
+    return tuple(
+        model.model_validate_json(row[0])
+        for row in connection.execute(f"SELECT payload_json FROM {table}")
+    )
+
+
+def _run_digests(
+    connection: sqlite3.Connection, table: Literal["inputs", "files"], digest: str
+) -> set[str]:
+    """Select exact run keys associated with one recorded digest."""
+    return {
+        row[0]
+        for row in connection.execute(
+            f"SELECT source_key FROM {table} WHERE sha256 = ?", (digest,)
+        )
+    }
+
+
+def _matching_runs(
+    connection: sqlite3.Connection,
+    query: RunQuery | ArtifactQuery | MeasurementQuery | BenchmarkQuery,
+) -> dict[str, CatalogRun]:
+    """Apply shared exact run filters to one catalog snapshot."""
+    source = None if isinstance(query, MeasurementQuery) else query.source_commit
+    env = None if isinstance(query, ArtifactQuery) else query.env_sha256
+    inputs = (
+        _run_digests(connection, "inputs", query.input_sha256)
+        if not isinstance(query, ArtifactQuery) and query.input_sha256 is not None
+        else None
+    )
+    artifacts = (
+        _run_digests(connection, "files", query.artifact_sha256)
+        if isinstance(query, (RunQuery, BenchmarkQuery))
+        and query.artifact_sha256 is not None
+        else None
+    )
+    runs: dict[str, CatalogRun] = {}
+    for item in _payloads(connection, "runs", CatalogRun):
+        key = _reference_key(item.run)
+        if (
+            (query.experiment_id is None or item.experiment_id == query.experiment_id)
+            and (not query.variant_ids or item.variant_id in query.variant_ids)
+            and (source is None or item.source_commit == source)
+            and (env is None or item.env_sha256 == env)
+            and (inputs is None or key in inputs)
+            and (artifacts is None or key in artifacts)
+        ):
+            runs[key] = item
+    return runs
+
+
+def _page_values(
+    query: BaseModel, values: tuple[ItemT, ...]
+) -> tuple[tuple[ItemT, ...], str | None]:
+    """Return one cursor-bound slice of already sorted results."""
+    offset = _cursor_offset(query)
+    limit = getattr(query, "limit")
+    items = values[offset : offset + limit]
+    next_offset = offset + len(items)
+    cursor = _next_cursor(query, next_offset) if next_offset < len(values) else None
+    return items, cursor
+
+
 class Catalog:
     """Refresh and query one derived SQLite catalog."""
 
@@ -768,10 +956,16 @@ class Catalog:
         runs: tuple[CatalogRunSource, ...] = (),
         benchmarks: tuple[CatalogBenchmarkSource, ...] = (),
         knowledge: tuple[ResolvedFileRef, ...] = (),
+        knowledge_fetcher: StorageFetcher | None = None,
     ) -> CatalogRefreshResult:
         """Rebuild the complete catalog and atomically replace the old index."""
         with _catalog_write_lock(self.path):
-            return self._refresh(runs=runs, benchmarks=benchmarks, knowledge=knowledge)
+            return self._refresh(
+                runs=runs,
+                benchmarks=benchmarks,
+                knowledge=knowledge,
+                knowledge_fetcher=knowledge_fetcher,
+            )
 
     def register_run(self, source: CatalogRunSource) -> None:
         """Atomically index one verified run while retaining all other records.
@@ -780,87 +974,35 @@ class Catalog:
         A conflicting writer raises ``BlockingIOError`` immediately.
         Invalid references and unsupported schemas raise ``ValueError``.
         """
-        error = _source_error(source)
-        if error is not None:
-            raise ValueError(error)
-        with _catalog_write_lock(self.path):
-            with closing(sqlite3.connect(self.path, timeout=0.1)) as connection:
-                with connection:
-                    version = connection.execute("PRAGMA user_version").fetchone()[0]
-                    if version not in (0, 1):
-                        raise ValueError("catalog schema version is unsupported")
-                    # Refresh publishes a replacement file; the shared writer lock
-                    # keeps registration attached to the current database inode.
-                    schema = _SCHEMA.replace(
-                        "CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "
-                    )
-                    connection.executescript("BEGIN IMMEDIATE;\n" + schema)
-                    key = _reference_key(source.reference)
-                    for table in (
-                        "sources",
-                        "runs",
-                        "stages",
-                        "inputs",
-                        "artifacts",
-                        "files",
-                        "measurements",
-                        "edges",
-                        "stage_reuse_keys",
-                    ):
-                        connection.execute(
-                            f"DELETE FROM {table} WHERE source_key = ?", (key,)
-                        )
-                    _write_run_source(connection, source, preserve_reuse_sources=True)
+        with _registration(self.path) as connection:
+            _write_run_source(connection, source, preserve_reuse_sources=True)
 
     def register_benchmark(self, source: CatalogBenchmarkSource) -> None:
         """Index one verified benchmark while retaining the existing catalog."""
-        with _catalog_write_lock(self.path):
-            with closing(sqlite3.connect(self.path, timeout=0.1)) as connection:
-                with connection:
-                    version = connection.execute("PRAGMA user_version").fetchone()[0]
-                    if version not in (0, 1):
-                        raise ValueError("catalog schema version is unsupported")
-                    schema = _SCHEMA.replace(
-                        "CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "
-                    )
-                    connection.executescript("BEGIN IMMEDIATE;\n" + schema)
-                    accepted_runs = {
-                        row[0]
-                        for row in connection.execute("SELECT source_key FROM runs")
-                    }
-                    candidate = source.verified.result.run
-                    candidate_key = _reference_key(candidate)
-                    if candidate_key not in accepted_runs:
-                        run_source = CatalogRunSource(
-                            reference=candidate,
-                            verified=source.verified.run,
-                            reuse_candidates=catalog_reuse_candidates(
-                                candidate, source.verified.run
-                            ),
-                        )
-                        if not _write_run_source(
-                            connection, run_source, preserve_reuse_sources=True
-                        ):
-                            raise ValueError(
-                                "benchmark candidate could not enter the catalog"
-                            )
-                        accepted_runs.add(candidate_key)
-                    if error := _benchmark_error(source, accepted_runs):
-                        raise ValueError(error)
-                    key = _reference_key(source.reference)
-                    for table in ("sources", "benchmarks"):
-                        connection.execute(
-                            f"DELETE FROM {table} WHERE source_key = ?", (key,)
-                        )
-                    _write_benchmark_source(connection, source, accepted_runs)
+        with _registration(self.path) as connection:
+            candidate = source.verified.result.run
+            if not _has_run(connection, candidate):
+                _write_run_source(
+                    connection,
+                    CatalogRunSource.from_verified(candidate, source.verified.run),
+                    preserve_reuse_sources=True,
+                )
+            _write_benchmark_source(connection, source, incremental=True)
 
     def refresh_knowledge(
-        self, heads: tuple[ResolvedFileRef, ...] = ()
+        self,
+        heads: tuple[ResolvedFileRef, ...] = (),
+        *,
+        knowledge_fetcher: StorageFetcher | None = None,
     ) -> CatalogRefreshResult:
         """Replace knowledge rows while preserving execution and reuse indexes."""
         with _catalog_write_lock(self.path):
             return self._refresh(
-                runs=(), benchmarks=(), knowledge=heads, preserve_execution=True
+                runs=(),
+                benchmarks=(),
+                knowledge=heads,
+                preserve_execution=True,
+                knowledge_fetcher=knowledge_fetcher,
             )
 
     def _refresh(
@@ -870,9 +1012,11 @@ class Catalog:
         benchmarks: tuple[CatalogBenchmarkSource, ...],
         knowledge: tuple[ResolvedFileRef, ...],
         preserve_execution: bool = False,
+        knowledge_fetcher: StorageFetcher | None = None,
     ) -> CatalogRefreshResult:
         """Build and publish a replacement while holding the catalog writer lock."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.with_name(self.path.name + "-journal").exists():
+            raise sqlite3.DatabaseError("catalog rollback journal requires recovery")
         descriptor, temporary = tempfile.mkstemp(
             prefix=".catalog.",
             suffix=".sqlite3",
@@ -882,41 +1026,37 @@ class Catalog:
         temporary_path = Path(temporary)
         accepted = 0
         rejected = 0
-        accepted_runs: set[str] = set()
         try:
             connection = sqlite3.connect(temporary_path)
             try:
                 if preserve_execution and self.path.is_file():
                     with closing(connect_catalog_reader(self.path)) as previous:
-                        version = previous.execute("PRAGMA user_version").fetchone()[0]
-                        if version != 1:
-                            raise ValueError("catalog schema version is unsupported")
                         previous.backup(connection)
                     connection.execute("DELETE FROM knowledge_records")
                     connection.execute("DELETE FROM knowledge_primitives")
                 else:
                     connection.executescript(_SCHEMA)
                 for source in runs:
-                    key = _reference_key(source.reference)
                     if not _write_run_source(connection, source):
                         rejected += 1
                         continue
                     accepted += 1
-                    accepted_runs.add(key)
                 for source in benchmarks:
-                    if _write_benchmark_source(connection, source, accepted_runs):
+                    if _write_benchmark_source(connection, source):
                         accepted += 1
                     else:
                         rejected += 1
                 heads = list(knowledge)
-                local_head = self.root / ".viper/knowledge/head.json"
+                local_head = resolve_path(
+                    self.root, ".viper/knowledge/head.json", operation="write"
+                )
                 if local_head.is_file():
                     heads.append(
                         TypeAdapter(ResolvedFileRef).validate_json(
                             local_head.read_bytes()
                         )
                     )
-                for item in _knowledge_chain(self.root, tuple(heads)):
+                for item in _knowledge_chain(tuple(heads), knowledge_fetcher):
                     key = _reference_key(item.reference)
                     inserted = connection.execute(
                         "INSERT OR IGNORE INTO knowledge_records VALUES (?, ?, ?, ?)",
@@ -965,83 +1105,20 @@ class Catalog:
             rejected=rejected,
         )
 
-    def _payloads(self, table: str, model: type[ItemT]) -> tuple[ItemT, ...]:
-        """Load typed rows from one fixed catalog table."""
-        statements = {
-            "runs": "SELECT payload_json FROM runs",
-            "artifacts": "SELECT payload_json FROM artifacts",
-            "measurements": "SELECT payload_json FROM measurements",
-            "benchmarks": "SELECT payload_json FROM benchmarks",
-        }
-        statement = statements.get(table)
-        if statement is None:
-            raise ValueError("unknown catalog table")
-        with closing(connect_catalog_reader(self.path)) as connection:
-            rows = connection.execute(statement).fetchall()
-        return tuple(model.model_validate_json(row[0]) for row in rows)
-
-    def _run_context(self) -> dict[str, CatalogRun]:
-        """Index catalog runs by immutable reference identity."""
-        return {
-            _reference_key(item.run): item
-            for item in self._payloads("runs", CatalogRun)
-        }
-
-    def _run_digests(self, table: str) -> dict[str, set[str]]:
-        """Load input or artifact file digests for each run."""
-        statements = {
-            "inputs": "SELECT source_key, sha256 FROM inputs",
-            "files": "SELECT source_key, sha256 FROM files",
-        }
-        statement = statements.get(table)
-        if statement is None:
-            raise ValueError("unknown catalog digest table")
-        with closing(connect_catalog_reader(self.path)) as connection:
-            rows = connection.execute(statement).fetchall()
-        grouped: dict[str, set[str]] = {}
-        for key, digest in rows:
-            grouped.setdefault(key, set()).add(digest)
-        return grouped
-
-    @staticmethod
-    def _page_values(
-        query: BaseModel,
-        values: tuple[ItemT, ...],
-    ) -> tuple[tuple[ItemT, ...], str | None]:
-        """Return one cursor-bound slice of already sorted results."""
-        offset = _cursor_offset(query)
-        limit = getattr(query, "limit")
-        items = values[offset : offset + limit]
-        next_offset = offset + len(items)
-        cursor = _next_cursor(query, next_offset) if next_offset < len(values) else None
-        return items, cursor
-
     def runs(self, query: RunQuery = RunQuery()) -> RunPage:
         """Return verified runs matching every exact filter."""
-        inputs = self._run_digests("inputs")
-        artifacts = self._run_digests("files")
+        with closing(connect_catalog_reader(self.path)) as connection:
+            runs = _matching_runs(connection, query)
         values = tuple(
             sorted(
                 (
                     item
-                    for item in self._payloads("runs", CatalogRun)
+                    for item in runs.values()
                     if (
-                        query.experiment_id is None
-                        or item.experiment_id == query.experiment_id
-                    )
-                    and (not query.variant_ids or item.variant_id in query.variant_ids)
-                    and (
                         not query.replicate_ids
                         or item.replicate_id in query.replicate_ids
                     )
                     and (not query.statuses or item.status in query.statuses)
-                    and (
-                        query.source_commit is None
-                        or item.source_commit == query.source_commit
-                    )
-                    and (
-                        query.env_sha256 is None or item.env_sha256 == query.env_sha256
-                    )
                     and (
                         query.reproducibility_sha256 is None
                         or item.reproducibility_sha256 == query.reproducibility_sha256
@@ -1050,41 +1127,28 @@ class Catalog:
                         query.benchmark_id is None
                         or item.benchmark_id == query.benchmark_id
                     )
-                    and (
-                        query.input_sha256 is None
-                        or query.input_sha256
-                        in inputs.get(_reference_key(item.run), set())
-                    )
-                    and (
-                        query.artifact_sha256 is None
-                        or query.artifact_sha256
-                        in artifacts.get(_reference_key(item.run), set())
-                    )
                 ),
-                key=lambda item: (item.completed_at, str(item.run_id)),
+                key=lambda item: (
+                    item.completed_at,
+                    str(item.run_id),
+                    _reference_key(item.run),
+                ),
             )
         )
-        items, cursor = self._page_values(query, values)
+        items, cursor = _page_values(query, values)
         return RunPage(items=items, next_cursor=cursor)
 
     def artifacts(self, query: ArtifactQuery = ArtifactQuery()) -> ArtifactPage:
         """Return verified artifacts matching every exact filter."""
-        runs = self._run_context()
+        with closing(connect_catalog_reader(self.path)) as connection:
+            runs = _matching_runs(connection, query)
+            rows = _payloads(connection, "artifacts", CatalogArtifact)
         values = tuple(
             sorted(
                 (
                     item
-                    for item in self._payloads("artifacts", CatalogArtifact)
-                    if (
-                        query.experiment_id is None
-                        or runs[_reference_key(item.run)].experiment_id
-                        == query.experiment_id
-                    )
-                    and (
-                        not query.variant_ids
-                        or runs[_reference_key(item.run)].variant_id
-                        in query.variant_ids
-                    )
+                    for item in rows
+                    if _reference_key(item.run) in runs
                     and (not query.stage_ids or item.stage_id in query.stage_ids)
                     and (
                         not query.artifact_names
@@ -1095,20 +1159,16 @@ class Catalog:
                         query.sha256 is None
                         or any(file.file.sha256 == query.sha256 for file in item.files)
                     )
-                    and (
-                        query.source_commit is None
-                        or runs[_reference_key(item.run)].source_commit
-                        == query.source_commit
-                    )
                 ),
                 key=lambda item: (
                     str(item.run_id),
                     str(item.stage_id),
                     str(item.artifact_name),
+                    _reference_key(item.run),
                 ),
             )
         )
-        items, cursor = self._page_values(query, values)
+        items, cursor = _page_values(query, values)
         return ArtifactPage(items=items, next_cursor=cursor)
 
     def measurements(
@@ -1116,35 +1176,18 @@ class Catalog:
         query: MeasurementQuery = MeasurementQuery(),
     ) -> MeasurementPage:
         """Return verified measurements matching every exact filter."""
-        runs = self._run_context()
-        inputs = self._run_digests("inputs")
+        with closing(connect_catalog_reader(self.path)) as connection:
+            runs = _matching_runs(connection, query)
+            rows = _payloads(connection, "measurements", CatalogMeasurement)
         values = tuple(
             sorted(
                 (
                     item
-                    for item in self._payloads("measurements", CatalogMeasurement)
-                    if (
-                        query.experiment_id is None
-                        or runs[_reference_key(item.run)].experiment_id
-                        == query.experiment_id
-                    )
-                    and (
-                        not query.variant_ids
-                        or runs[_reference_key(item.run)].variant_id
-                        in query.variant_ids
-                    )
+                    for item in rows
+                    if _reference_key(item.run) in runs
                     and (not query.run_ids or item.run_id in query.run_ids)
                     and (not query.stage_ids or item.stage_id in query.stage_ids)
                     and (not query.metric_ids or item.metric_id in query.metric_ids)
-                    and (
-                        query.input_sha256 is None
-                        or query.input_sha256
-                        in inputs.get(_reference_key(item.run), set())
-                    )
-                    and (
-                        query.env_sha256 is None
-                        or runs[_reference_key(item.run)].env_sha256 == query.env_sha256
-                    )
                     and (query.minimum is None or item.value >= query.minimum)
                     and (query.maximum is None or item.value <= query.maximum)
                     and (not query.origins or item.origin in query.origins)
@@ -1159,35 +1202,24 @@ class Catalog:
                     -1 if item.step is None else item.step,
                     item.measured_at,
                     _reference_key(item.measurement),
+                    _reference_key(item.run),
                 ),
             )
         )
-        items, cursor = self._page_values(query, values)
+        items, cursor = _page_values(query, values)
         return MeasurementPage(items=items, next_cursor=cursor)
 
-    def benchmarks(
-        self,
-        query: BenchmarkQuery = BenchmarkQuery(),
-    ) -> BenchmarkPage:
+    def benchmarks(self, query: BenchmarkQuery = BenchmarkQuery()) -> BenchmarkPage:
         """Return verified benchmark results matching every exact filter."""
-        runs = self._run_context()
-        inputs = self._run_digests("inputs")
-        artifacts = self._run_digests("files")
+        with closing(connect_catalog_reader(self.path)) as connection:
+            runs = _matching_runs(connection, query)
+            rows = _payloads(connection, "benchmarks", CatalogBenchmark)
         values = tuple(
             sorted(
                 (
                     item
-                    for item in self._payloads("benchmarks", CatalogBenchmark)
-                    if (
-                        query.experiment_id is None
-                        or runs[_reference_key(item.run)].experiment_id
-                        == query.experiment_id
-                    )
-                    and (
-                        not query.variant_ids
-                        or runs[_reference_key(item.run)].variant_id
-                        in query.variant_ids
-                    )
+                    for item in rows
+                    if _reference_key(item.run) in runs
                     and (
                         not query.benchmark_ids
                         or item.benchmark_id in query.benchmark_ids
@@ -1200,25 +1232,6 @@ class Catalog:
                             for metric in item.metrics
                         )
                     )
-                    and (
-                        query.source_commit is None
-                        or runs[_reference_key(item.run)].source_commit
-                        == query.source_commit
-                    )
-                    and (
-                        query.env_sha256 is None
-                        or runs[_reference_key(item.run)].env_sha256 == query.env_sha256
-                    )
-                    and (
-                        query.input_sha256 is None
-                        or query.input_sha256
-                        in inputs.get(_reference_key(item.run), set())
-                    )
-                    and (
-                        query.artifact_sha256 is None
-                        or query.artifact_sha256
-                        in artifacts.get(_reference_key(item.run), set())
-                    )
                 ),
                 key=lambda item: (
                     str(item.benchmark_id),
@@ -1227,8 +1240,72 @@ class Catalog:
                 ),
             )
         )
-        items, cursor = self._page_values(query, values)
+        items, cursor = _page_values(query, values)
         return BenchmarkPage(items=items, next_cursor=cursor)
+
+    def resource_page(
+        self,
+        cursor: str | None = None,
+        *,
+        limit: int = 100,
+    ) -> tuple[tuple[tuple[str, str], ...], str | None]:
+        """List bounded accepted run and benchmark keys in key order."""
+        if (
+            type(limit) is not int
+            or not 1 <= limit <= 100
+            or (cursor is not None and re.fullmatch(r"[0-9a-f]{64}", cursor) is None)
+        ):
+            raise ValueError("resource cursor or limit is invalid")
+        with closing(connect_catalog_reader(self.path)) as connection:
+            rows = connection.execute(
+                "SELECT source_key, kind FROM (" + _RESOURCE_SOURCES + ")"
+                " WHERE source_key > ? ORDER BY source_key LIMIT ?",
+                (cursor or "", limit + 1),
+            ).fetchall()
+        page = tuple((str(key), str(kind)) for key, kind in rows[:limit])
+        if any(re.fullmatch(r"[0-9a-f]{64}", key) is None for key, _ in page):
+            raise sqlite3.DatabaseError("catalog resource key is invalid")
+        return page, page[-1][0] if len(rows) > limit else None
+
+    def resource_reference(
+        self,
+        kind: str,
+        key: str,
+    ) -> RunResultRef | ResolvedBenchmarkResultRef:
+        """Read the exact typed reference for one accepted indexed source."""
+        if (
+            kind not in ("run", "benchmark")
+            or re.fullmatch(r"[0-9a-f]{64}", key) is None
+        ):
+            raise ValueError("unknown catalog resource")
+        with closing(connect_catalog_reader(self.path)) as connection:
+            row = connection.execute(
+                "SELECT reference_json FROM (" + _RESOURCE_SOURCES + ")"
+                " JOIN sources USING (source_key) WHERE source_key = ? AND kind = ?",
+                (key, kind),
+            ).fetchone()
+        if row is None:
+            raise ValueError("unknown catalog resource")
+        model = RunResultRef if kind == "run" else ResolvedBenchmarkResultRef
+        reference = model.model_validate_json(row[0])
+        if _reference_key(reference) != key:
+            raise ValueError("catalog resource reference differs from its key")
+        return reference
+
+    def resource_head(self) -> dict[str, str | int]:
+        """Count indexed sources and hash the same committed catalog image."""
+        for _ in range(3):
+            _check_catalog_files(self.path)
+            before = _catalog_stat(self.path)
+            with closing(connect_catalog_reader(self.path)) as connection:
+                count = connection.execute(
+                    "SELECT count(*) FROM (" + _RESOURCE_SOURCES + ")"
+                ).fetchone()[0]
+                with self.path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                if before == _catalog_stat(self.path):
+                    return {"sha256": digest, "sources": count}
+        raise ValueError("catalog changed during head observation; retry")
 
     def lineage(self, run: RunResultRef) -> RunLineage:
         """Return the stored lineage graph for one immutable run reference."""
@@ -1258,7 +1335,7 @@ class Catalog:
                     """,
                     (stage_reuse_key_sha256(key),),
                 ).fetchone()
-        except sqlite3.OperationalError:
+        except FileNotFoundError:
             return None
         if row is None:
             return None
@@ -1335,11 +1412,7 @@ class KnowledgeCatalog:
         values: tuple[CatalogKnowledgeRecord, ...],
     ) -> KnowledgePage:
         """Return one cursor-bound page from stable records."""
-        offset = _cursor_offset(query)
-        limit = getattr(query, "limit")
-        items = values[offset : offset + limit]
-        next_offset = offset + len(items)
-        cursor = _next_cursor(query, next_offset) if next_offset < len(values) else None
+        items, cursor = _page_values(query, values)
         return KnowledgePage(items=items, next_cursor=cursor)
 
     def primitives(self, query: PrimitiveQuery = PrimitiveQuery()) -> PrimitivePage:
@@ -1381,10 +1454,7 @@ class KnowledgeCatalog:
             )
             and (not query.labels or item.label in query.labels)
         )
-        offset = _cursor_offset(query)
-        items = values[offset : offset + query.limit]
-        next_offset = offset + len(items)
-        cursor = _next_cursor(query, next_offset) if next_offset < len(values) else None
+        items, cursor = _page_values(query, values)
         return PrimitivePage(items=items, next_cursor=cursor)
 
     def assignments(self, query: AssignmentQuery = AssignmentQuery()) -> KnowledgePage:
@@ -1424,7 +1494,7 @@ class KnowledgeCatalog:
         index = self._index()
         values = tuple(
             item
-            for item in self._records()
+            for item in index.values()
             if isinstance(item.record.value, Modulation)
             and (
                 not query.baseline_runs
@@ -1477,7 +1547,7 @@ class KnowledgeCatalog:
 
         values = tuple(
             item
-            for item in self._records()
+            for item in index.values()
             if isinstance(item.record.value, EffectEstimate)
             and (
                 not query.metric_ids or item.record.value.metric_id in query.metric_ids
@@ -1522,7 +1592,7 @@ class KnowledgeCatalog:
 
         values = tuple(
             item
-            for item in self._records()
+            for item in index.values()
             if isinstance(item.record.value, ImpactAssessment)
             and (not query.impacts or item.record.value.impact in query.impacts)
             and (
@@ -1580,7 +1650,7 @@ class KnowledgeCatalog:
 
         values = tuple(
             item
-            for item in self._records()
+            for item in index.values()
             if isinstance(item.record.value, JournalAssertion)
             and (not query.kinds or item.record.value.kind in query.kinds)
             and (not query.statuses or item.record.value.status in query.statuses)
@@ -1603,7 +1673,7 @@ class KnowledgeCatalog:
         """Return reviewed vector judgments matching exact review fields."""
         index = self._index()
         values: list[CatalogKnowledgeRecord] = []
-        for item in self._records():
+        for item in index.values():
             judgment = item.record.value
             if not isinstance(judgment, RetrievalJudgment):
                 continue
@@ -1634,7 +1704,7 @@ class KnowledgeCatalog:
         query_norm = math.sqrt(sum(value * value for value in query.values))
         if query_norm == 0:
             raise ValueError("similarity query vector cannot be zero")
-        for item in self._records():
+        for item in index.values():
             vector = item.record.value
             if not isinstance(vector, KnowledgeVector):
                 continue

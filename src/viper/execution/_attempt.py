@@ -23,7 +23,6 @@ from ..evidence import (
     VerifiedRunResult,
     attempt_reuse_candidates,
     build_stage_reuse_key,
-    catalog_reuse_candidates,
 )
 from ..experiments import ExperimentSpec
 from ..http import HttpRetrievalError, ResolvedHttpRetrieval
@@ -108,7 +107,7 @@ from ._resolution import (
     resolve_runner_env,
     resolve_stage,
 )
-from ._restore import resolve_run_reference
+from ._restore import resolve_terminal_reference
 from ._reuse import reuse_stage
 from ._stage import (
     StageExecutionError,
@@ -126,13 +125,7 @@ def _index_completed_run(
 ) -> None:
     """Index reusable stages after closure while preserving the saved run."""
     try:
-        Catalog(root).register_run(
-            CatalogRunSource(
-                reference=reference,
-                verified=verified,
-                reuse_candidates=catalog_reuse_candidates(reference, verified),
-            )
-        )
+        Catalog(root).register_run(CatalogRunSource.from_verified(reference, verified))
     except (Exception, KeyboardInterrupt) as exc:
         # The saved run is authoritative; a derived-index failure must never
         # invalidate completed measurements or require another worker execution.
@@ -190,11 +183,19 @@ def _allocate_attempt(
         previous_run: RunResult | None = None
         previous_run_raw: bytes | None = None
         if terminal_path.is_file():
-            try:
-                resolve_run_reference(root, terminal_path)
-            except RestoreError as error:
-                raise RunError("terminal cloud reference differs") from error
             previous_run_raw = terminal_path.read_bytes()
+            try:
+                resolve_terminal_reference(
+                    root,
+                    terminal_path,
+                    RunResultRef,
+                    raw=previous_run_raw,
+                    fetcher=fetcher,
+                )
+            except RestoreError as error:
+                raise RunError(
+                    "terminal original reference differs or is unavailable"
+                ) from error
             previous_run = RunResult.model_validate(parse_yaml_bytes(previous_run_raw))
             if purpose == "run" and not retry:
                 raise RunError("run already has terminal attempt history; use retry")

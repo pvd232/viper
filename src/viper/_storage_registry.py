@@ -35,6 +35,7 @@ from .references import (
     GitFileRef,
     GitSource,
     HuggingFaceFileRef,
+    LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
@@ -312,6 +313,33 @@ class StorageRegistry:
                 inventory=inventory,
                 locations={name: tuple(copies) for name, copies in locations.items()},
             )
+
+    def terminal_sources(self, member: SnapshotFileRef) -> tuple[ResolvedFileRef, ...]:
+        """Find registered local originals at the exact single-file terminal path."""
+        if not self.path.exists():
+            return ()
+        with self._transaction() as cnx:
+            rows = cnx.execute(
+                "SELECT s.key, s.inventory FROM snapshots AS s "
+                "JOIN snapshot_members AS m ON s.key = m.snapshot_key "
+                "WHERE m.path = ? AND m.sha256 = ? AND m.bytes = ? ORDER BY s.key",
+                (member.path, member.sha256, member.bytes),
+            ).fetchall()
+            references = []
+            for row in rows:
+                inventory = SnapshotInventory.model_validate(
+                    parse_yaml_bytes(row["inventory"])
+                )
+                if document_digest(inventory.source) != row["key"]:
+                    raise StorageRegistryError("registered snapshot address differs")
+                checked = self._inventory(cnx, inventory.source)
+                if (
+                    checked is not None
+                    and checked.source_files == (member,)
+                    and isinstance(checked.source, LocalStageResultSnapshotRef)
+                ):
+                    references.append(resolve_snapshot_file_ref(checked.source, member))
+            return tuple(references)
 
     def _prepare(
         self,

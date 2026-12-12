@@ -693,10 +693,15 @@ def test_catalog_result_matches_python_api_and_cli(
         """Record refresh inputs and return the fixed catalog result."""
 
         def refresh(
-            self, *, runs: tuple[object, ...], benchmarks: tuple[object, ...]
+            self,
+            *,
+            runs: tuple[object, ...],
+            benchmarks: tuple[object, ...],
+            knowledge_fetcher: object = None,
         ) -> CatalogRefreshResult:
             """Return the fixed result after recording one source tuple."""
             assert benchmarks == ()
+            assert knowledge_fetcher is None
             calls.append(tuple(Path(str(item)) for item in runs))
             return expected
 

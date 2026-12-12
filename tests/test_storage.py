@@ -27,6 +27,7 @@ from viper.execution._restore import (
     _plan_files,
     _PlannedFile,
     _restore_files,
+    resolve_terminal_reference,
 )
 from viper.execution.errors import RestoreError, RunError
 from viper.gcs import GcsProgressEvent
@@ -135,8 +136,15 @@ def test_resolve_run_reference_identifies_local_terminal_bytes(tmp_path: Path) -
     terminal.parent.mkdir(parents=True)
     terminal.write_bytes(b"status: succeeded\n")
 
+    with pytest.raises(RestoreError, match="original is absent"):
+        execution.resolve_run_reference(tmp_path, terminal)
+    assert not LocalArtifactStore(tmp_path).registry.path.exists()
+    original = LocalArtifactStore(tmp_path).resolved_files(
+        {"runs/example/resolved.yaml": terminal.read_bytes()}
+    )[0]
     reference = execution.resolve_run_reference(tmp_path, terminal)
 
+    assert reference.stored_at == original.stored_at
     assert isinstance(reference, RunResultRef)
     assert reference.sha256 == hashlib.sha256(terminal.read_bytes()).hexdigest()
     assert reference.bytes == terminal.stat().st_size
@@ -171,7 +179,16 @@ def test_resolve_run_reference_prefers_adjacent_cloud_pointer(tmp_path: Path) ->
     sidecar = persist_terminal_reference(terminal, reference)
 
     assert sidecar == terminal.with_name("resolved.ref.yaml")
-    assert execution.resolve_run_reference(tmp_path, terminal) == reference
+
+    def fetch(location):
+        """Return only the selected cloud original."""
+        assert location == reference.stored_at
+        return terminal.read_bytes()
+
+    assert (
+        resolve_terminal_reference(tmp_path, terminal, RunResultRef, fetcher=fetch)
+        == reference
+    )
 
 
 def test_resolve_run_reference_rejects_stale_cloud_pointer(tmp_path: Path) -> None:
