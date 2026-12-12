@@ -6,18 +6,29 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ..artifacts import ArtifactObject, artifact_value, open_file
-from ..references import ResolvedFileRef
+from ..references import FileIdentity, ResolvedFileRef
 from ..reuse import ReuseFileIdentity, input_identity
 
 
-def local_object(path: Path, files: tuple[ReuseFileIdentity, ...]) -> ArtifactObject:
-    """Bind verified local files to read-only values with private openers."""
-    return artifact_value(
-        {file.relative_path: file for file in files},
-        lambda file: open_file(
-            path if file.relative_path is None else path / file.relative_path
-        ),
-    )
+def local_object(
+    path: Path, files: tuple[ReuseFileIdentity, ...], *, live: bool = False
+) -> ArtifactObject:
+    """Bind local values; recheck mutable output bytes on each live access."""
+
+    def opener(file: ReuseFileIdentity) -> AbstractContextManager[BinaryIO]:
+        """Open a member, checking its live identity on the opened descriptor."""
+        member = path if file.relative_path is None else path / file.relative_path
+        if not live:
+            return open_file(member)
+        for part in (member, *member.parents):
+            if part.is_symlink():
+                raise ValueError("live output path contains a symbolic link")
+            if part == path:
+                break
+        expected = FileIdentity(sha256=file.sha256, bytes=file.bytes)
+        return open_file(member, expected=expected)
+
+    return artifact_value({file.relative_path: file for file in files}, opener)
 
 
 def reference_object(
@@ -41,7 +52,7 @@ def reference_object(
 
 
 class LiveOutputObjects(Mapping[str, ArtifactObject]):
-    """Expose a read-only view of the current bytes of live stage output sinks."""
+    """Select current output bytes and check selected members again on open."""
 
     def __init__(self, paths: Mapping[str, Path]) -> None:
         """Keep physical output paths private until a metric selects one."""
@@ -50,7 +61,9 @@ class LiveOutputObjects(Mapping[str, ArtifactObject]):
     def __getitem__(self, name: str) -> ArtifactObject:
         """Identify the output's current value only when a metric needs it."""
         path = self._paths[name]
-        return local_object(path, input_identity(name, "training", path).files)
+        return local_object(
+            path, input_identity(name, "training", path).files, live=True
+        )
 
     def __iter__(self) -> Iterator[str]:
         """Enumerate declared output names."""

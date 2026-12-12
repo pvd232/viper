@@ -235,8 +235,19 @@ Within a VIPER stage, write the checkpoint to `context.outputs["model"]` and
 `context.outputs["resume_state"]`; a resumed stage reads the corresponding
 `context.inputs` file values. For PyTorch weights, open the file value and pass
 the binary stream to `torch.load(..., weights_only=True)`. For saved VIPER resume
-state, use its trusted loader when restoring the checkpoint. Pass
-`context.numpy_generators` to capture and restore
+state, open the file value and load the checkpoint inside the stream scope:
+
+```python
+from viper.artifacts import FileObject
+from viper.resume import load_resume_state
+
+state = context.inputs["resume_state"]
+assert isinstance(state, FileObject)
+with state.open() as stream:
+    resume_state = load_resume_state(stream)
+```
+
+Pass `context.numpy_generators` to capture and restore
 when the plan declares named NumPy generators. Construct the matching model,
 optimizer, and loader before restoring, and restore before creating the next
 loader iterator. This example uses PyTorch state dictionaries; the introductory

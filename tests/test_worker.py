@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from viper._workers.objects import local_object
+from viper._workers.objects import LiveOutputObjects, local_object
 from viper.artifacts import FileObject
 from viper.journal import DurableJournal, JournalEntry
 from viper.reuse import input_identity
@@ -209,3 +209,61 @@ def test_scientific_input_rejects_path_coercion(tmp_path: Path) -> None:
         with pytest.raises(OSError):
             stream.write(b"changed")
     assert path.read_bytes() == b"data"
+
+
+def test_live_output_value_rejects_changed_bytes(tmp_path: Path) -> None:
+    """Bind a mutable sink's identity at selection and check it on each open."""
+    target = tmp_path / "output.bin"
+    target.write_bytes(b"before")
+    outputs = LiveOutputObjects({"value": target})
+    value = outputs["value"]
+    assert isinstance(value, FileObject)
+    with value.open() as stream:
+        assert stream.read() == b"before"
+        assert stream.seek(0) == 0
+        assert stream.read() == b"before"
+    target.write_bytes(b"after!")
+    with pytest.raises(ValueError, match="live output bytes differ"):
+        value.read_bytes()
+    selected = outputs["value"]
+    assert isinstance(selected, FileObject)
+    assert selected.read_bytes() == b"after!"
+    assert value.identity != selected.identity
+
+
+def test_live_bundle_member_rejects_rewrite_and_symlink(tmp_path: Path) -> None:
+    """Keep member names fixed and reject a stale or redirected member."""
+    bundle = tmp_path / "bundle"
+    nested = bundle / "nested"
+    nested.mkdir(parents=True)
+    first = bundle / "a.bin"
+    first.write_bytes(b"one")
+    second = nested / "b.bin"
+    second.write_bytes(b"two")
+    outputs = LiveOutputObjects({"bundle": bundle})
+    selected = outputs["bundle"]
+    assert not isinstance(selected, FileObject)
+    assert tuple(selected) == ("a.bin", "nested/b.bin")
+    assert selected["nested/b.bin"].read_bytes() == b"two"
+    second.write_bytes(b"new")
+    with pytest.raises(ValueError, match="live output bytes differ"):
+        selected["nested/b.bin"].read_bytes()
+    assert selected["a.bin"].read_bytes() == b"one"
+    other = tmp_path / "other"
+    nested.rename(other)
+    nested.symlink_to(other, target_is_directory=True)
+    with pytest.raises(ValueError, match="symbolic link"):
+        selected["nested/b.bin"].read_bytes()
+
+
+def test_bundle_identity_preserves_members_not_single_file_names(
+    tmp_path: Path,
+) -> None:
+    """Renaming a blob preserves its identity; renaming a member changes its tree."""
+    first = tmp_path / "first.bin"
+    first.write_bytes(b"same")
+    before = input_identity("data", "training", first)
+    original_tree = input_identity("data", "training", tmp_path)
+    renamed = first.rename(tmp_path / "other.bin")
+    assert before == input_identity("data", "training", renamed)
+    assert original_tree != input_identity("data", "training", tmp_path)

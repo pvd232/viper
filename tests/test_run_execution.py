@@ -2551,7 +2551,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify that v4 bound identity survives a promoted pointer document."""
+    """Verify that v5 bound identity survives a promoted pointer document."""
     producer_root = tmp_path / "producer"
     producer_plan = _freeze_retry_plan(producer_root)
     with pytest.raises(RunError):
@@ -2603,7 +2603,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     )
     old_key = local.reuse["prepare"].key
     new_key = verified.reuse["prepare"].key
-    assert old_key.schema_version == 4
+    assert old_key.schema_version == 5
     assert old_key == new_key
     assert (root / "build_calls.txt").read_bytes() == calls_before == b"1\n"
     assert (
@@ -3029,6 +3029,132 @@ def test_retry_finds_completed_stage_before_empty_failed_retry(
     assert (root / "embed_calls.txt").read_text(encoding="utf-8") == "1\n1\n"
 
 
+def test_workspace_config_helper_change_invalidates_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Execute both revisions when config behavior changes outside its class body."""
+    root = tmp_path / "project"
+    root.mkdir()
+    run_git(root, "init", "--quiet")
+    run_git(root, "config", "user.email", "viper@example.com")
+    run_git(root, "config", "user.name", "VIPER Test")
+    run_git(root, "remote", "add", "origin", REPOSITORY)
+    config_path = root / "config_values.py"
+    source = root / "compute.py"
+    loader_path = root / "config_test_loader.py"
+    loader_path.write_text("def load(path):\n    return path.read_bytes()\n")
+    source.write_text(
+        "from config_values import Selected\n"
+        "from viper.stages import build\n"
+        "@build(config=Selected)\n"
+        "def prepare(context):\n"
+        "    target = context.outputs['model']\n"
+        "    target.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    target.write_bytes(str(context.config.value()).encode())\n"
+    )
+    (root / "environment.yml").write_text("name: viper-test\n")
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    monkeypatch.syspath_prepend(str(root))
+    policy = VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY}))
+    fetcher = RunFetcher(root, LocalArtifactStore(root), REPOSITORY)
+    applications = []
+    keys = []
+    for value in (2, 19):
+        config_path.write_text(
+            "from viper.config import BuildConfig\n"
+            f"def helper(): return {value}\n"
+            "class Selected(BuildConfig):\n"
+            "    count: int = 3\n"
+            "    def value(self): return helper() * self.count\n"
+        )
+        run_git(
+            root,
+            "add",
+            "config_values.py",
+            "compute.py",
+            "config_test_loader.py",
+            "environment.yml",
+            "viper.toml",
+        )
+        run_git(root, "commit", "--quiet", "-m", f"helper {value}")
+        commit = run_git(root, "rev-parse", "HEAD")
+        for name, path in (
+            ("config_values", config_path),
+            ("compute", source),
+            ("config_test_loader", loader_path),
+        ):
+            spec = importlib.util.spec_from_file_location(name, path)
+            assert spec is not None and spec.loader is not None
+            module = importlib.util.module_from_spec(spec)
+            monkeypatch.setitem(sys.modules, name, module)
+            spec.loader.exec_module(module)
+        module = sys.modules["compute"]
+        prepared = stage(
+            module.prepare,
+            outputs=StageOutputs[OutputDraft].model_validate(
+                {
+                    "model": output(
+                        path="model.bin",
+                        loader=sys.modules["config_test_loader"].load,
+                        data_role="training",
+                    )
+                }
+            ),
+        )
+        authored = experiment(
+            experiment_id="config_behavior",
+            variants={
+                "baseline": variant(
+                    levels={},
+                    stages={"prepare": prepared},
+                    estimator=prepared.outputs["model"],
+                )
+            },
+            replicates={"r1": replicate("r1", seed=7)},
+        )
+        source_ref = GitSource.model_validate(
+            {"repository": REPOSITORY, "commit": commit}
+        )
+        frozen = freeze_run_plan(
+            root,
+            plan(
+                experiment=authored,
+                variant="baseline",
+                replicate="r1",
+                source=source_ref,
+                env=LocalEnvSpec(
+                    lockfile=GitFileRef(
+                        repository=source_ref.repository,
+                        commit=commit,
+                        path="environment.yml",
+                    ),
+                    python_env=python_environment(),
+                ),
+                reproducibility=reproducibility(),
+            ),
+        )
+        result = execute_attempt(root, frozen.files[-1], plan=frozen.reference)
+        assert isinstance(result, RunExecutionResult)
+        verified = verify_run_result(result.record, policy=policy, fetcher=fetcher)
+        assert verified.reuse == {}
+        assert len(verified.attempts[-1].invocations) == 1
+        application = verified.plan.stages["prepare"]
+        assert isinstance(application, ComputationApplication)
+        applications.append(application)
+        resolved = verified.resolved_stages["prepare"].artifacts["model"]
+        assert isinstance(resolved, ResolvedSingleFileArtifact)
+        assert (
+            resolved.file.sha256 == hashlib.sha256(str(value * 3).encode()).hexdigest()
+        )
+        keys.append(catalog_reuse_candidates(result.reference, verified)[0].key)
+    first, second = applications
+    assert first.implementation == second.implementation
+    assert first.config_type.definition_sha256 == second.config_type.definition_sha256
+    assert first.config_type.schema_sha256 == second.config_type.schema_sha256
+    assert first.config_type.sha256 != second.config_type.sha256
+    assert keys[0] != keys[1]
+
+
 @pytest.mark.parametrize(
     "scenario",
     (
@@ -3195,7 +3321,7 @@ def test_verified_reuse_skips_stage_process(
         fetcher=fetcher,
     )
     assert all(
-        candidate.key.schema_version == 4
+        candidate.key.schema_version == 5
         for candidate in catalog_reuse_candidates(first.reference, first_verified)
     )
     if scenario == "manual":
@@ -3252,7 +3378,7 @@ def test_verified_reuse_skips_stage_process(
         assert (root / "worker_calls.txt").read_text(encoding="utf-8") == "1\n"
         assert tuple(second_verified.reuse) == ("train",)
         assert second_verified.reuse["train"].source_run == first.reference
-        assert second_verified.reuse["train"].key.schema_version == 4
+        assert second_verified.reuse["train"].key.schema_version == 5
     else:
         assert not isinstance(completion, ReusedStageCompletion)
         assert len(second_verified.attempts[-1].invocations) == 1

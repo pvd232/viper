@@ -9,12 +9,16 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
+from pydantic import ValidationError
 from torch.optim import Adam
 from torch.utils.data import TensorDataset
 from torchdata.stateful_dataloader import StatefulDataLoader
 
 from tests.fixtures import resume_state
+from viper._workers.objects import local_object
+from viper.artifacts import FileObject
 from viper.randomness import (
     capture_main_process_rng,
     restore_main_process_rng,
@@ -25,6 +29,7 @@ from viper.resume import (
     restore_resume_state,
     save_resume_state,
 )
+from viper.reuse import input_identity
 
 
 def dataloader(workers: int) -> StatefulDataLoader:
@@ -260,3 +265,33 @@ class ResumeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_resume_state_from_scoped_checkpoint(tmp_path: Path) -> None:
+    """Load a valid checkpoint stream and retain restricted validation."""
+    path = tmp_path / "checkpoint.pt"
+    saved = resume_state()
+    save_resume_state(path, saved)
+    value = local_object(path, input_identity("state", "training", path).files)
+    assert isinstance(value, FileObject)
+    with value.open() as stream:
+        assert stream.seek(0) == 0
+        assert load_resume_state(stream) == saved
+        assert not stream.closed
+    assert stream.closed
+
+    torch.save({"schema_version": 999}, path)
+    invalid = local_object(path, input_identity("state", "training", path).files)
+    assert isinstance(invalid, FileObject)
+    with (
+        invalid.open() as stream,
+        pytest.raises(ValidationError, match="schema_version"),
+    ):
+        load_resume_state(stream)
+
+    saved.dataloader.state_dict["objects"] = np.array([1], dtype=object)
+    save_resume_state(path, saved)
+    unsafe = local_object(path, input_identity("state", "training", path).files)
+    assert isinstance(unsafe, FileObject)
+    with unsafe.open() as stream, pytest.raises(pickle.UnpicklingError):
+        load_resume_state(stream)

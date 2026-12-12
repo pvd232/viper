@@ -226,10 +226,10 @@ def test_extended_examples_execute_complete_workflows(
             assert [pair[0] for pair in pairs] == pytest.approx([8.0, 12.0], abs=0.001)
         elif example == "recovery.py":
             assert "successful attempt: 2" in completed.stdout
-            assert "reused run: succeeded" in completed.stdout
+            assert "verified matching run: succeeded" in completed.stdout
             assert repeated is not None
             assert "successful attempt: 2" in repeated.stdout
-            assert "reused run: succeeded" in repeated.stdout
+            assert "verified matching run: succeeded" in repeated.stdout
             runs = root.glob("experiments/recovery*/runs/baseline/*/resolved.yaml")
             assert any(
                 node.reuse_key_sha256 is not None

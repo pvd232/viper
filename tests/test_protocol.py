@@ -1621,12 +1621,12 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
     moved_args["env"] = moved_env
     moved_args["lockfile"] = lockfile.model_copy(update={"stored_at": moved_lockfile})
     moved = build_stage_reuse_key(**moved_args)
-    assert moved.schema_version == 4
+    assert moved.schema_version == 5
     assert bound_computation_sha256(moved) == bound_computation_sha256(original)
     # Catalog reuse remains scoped to the stage name for receipt ownership.
     assert stage_reuse_key_sha256(moved) != stage_reuse_key_sha256(original)
     assert StageReuseKey.model_validate_json(original.model_dump_json()) == original
-    for version in (1, 2, 3):
+    for version in (1, 2, 3, 4):
         with pytest.raises(ValidationError, match="schema_version"):
             StageReuseKey.model_validate(
                 {**original.model_dump(mode="json"), "schema_version": version}
@@ -1727,3 +1727,53 @@ def test_bound_computation_requires_complete_inputs_and_lockfile() -> None:
     args["lockfile"] = None
     with pytest.raises(ValueError, match="verified lockfile identity"):
         build_stage_reuse_key(**args)
+
+
+@pytest.mark.parametrize("field,changed", (("sha256", SHA_B), ("bytes", 19)))
+def test_bound_computation_includes_workspace_config_file(
+    field: str, changed: str | int
+) -> None:
+    """Keep config file bytes in the key even with identical class and schema."""
+    args = _bound_key_arguments()
+    stage = args["stage"].model_dump(mode="json")
+    stage["config_type"].update(
+        definition_sha256=SHA_A, schema_sha256=SHA_A, owner="workspace"
+    )
+    args["stage"] = TrainApplication.model_validate(stage)
+    original = build_stage_reuse_key(**args)
+    stage["config_type"][field] = changed
+    args["stage"] = TrainApplication.model_validate(stage)
+    assert build_stage_reuse_key(**args) != original
+
+
+@pytest.mark.parametrize(
+    "paths,match",
+    [
+        (("a", "a"), "unique"),
+        (("b", "a"), "canonical path order"),
+        (("a", "a/b"), "overlap"),
+    ],
+)
+def test_reuse_identity_rejects_noncanonical_members(
+    paths: tuple[str, ...], match: str
+) -> None:
+    """Apply the same canonical path rules to named reuse members as bundles."""
+    with pytest.raises(ValidationError, match=match):
+        ReuseInputIdentity(
+            input_name="data",
+            data_role="training",
+            files=tuple(
+                ReuseFileIdentity(relative_path=path, sha256=SHA_A, bytes=1)
+                for path in paths
+            ),
+        )
+
+
+def test_named_single_member_differs_from_unnamed_blob() -> None:
+    """Distinguish a single named tree member from an unnamed file value."""
+    member = ReuseFileIdentity(relative_path="one.bin", sha256=SHA_A, bytes=1)
+    named = ReuseInputIdentity(input_name="data", data_role="training", files=(member,))
+    unnamed = named.model_copy(
+        update={"files": (member.model_copy(update={"relative_path": None}),)}
+    )
+    assert named != unnamed

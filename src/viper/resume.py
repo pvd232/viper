@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, BinaryIO, Literal, cast
 
 import numpy as np
 import torch
@@ -122,8 +122,8 @@ def save_resume_state(
     torch.save(resume_state.model_dump(mode="python"), path)
 
 
-def load_resume_state(path: Path) -> ResumeState:
-    """Load and validate a resume-state artifact with the restricted weights loader."""
+def load_resume_state(path: Path | BinaryIO) -> ResumeState:
+    """Validate resume state from a path or scoped seekable binary stream."""
     with resume_state_load_context():
         loaded = torch.load(
             path,

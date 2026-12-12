@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -17,7 +18,13 @@ from ._schema import (
     RelPath,
     RNGSeed,
 )
-from .artifacts import ResolvedArtifact, artifact_members
+from .artifacts import (
+    ResolvedArtifact,
+    artifact_members,
+    open_file,
+    stream_file_identity,
+    validate_member_paths,
+)
 from .ids import InputName, MetricId, StageId
 from .references import (
     FileIdentity,
@@ -59,22 +66,14 @@ class ReuseInputIdentity(ProtocolModel):
             return self
         if any(name is None for name in names):
             raise ValueError("bundle identity requires named members")
-        paths = tuple(name for name in names if name is not None)
-        if paths != tuple(sorted(set(paths))):
-            raise ValueError("bundle identity members must be unique and sorted")
-        if any(
-            right.startswith(f"{left}/")
-            for i, left in enumerate(paths)
-            for right in paths[i + 1 :]
-        ):
-            raise ValueError("bundle identity members must not overlap")
+        validate_member_paths(tuple(name for name in names if name is not None))
         return self
 
 
 class StageReuseKey(ProtocolModel):
     """Bind one versioned computation to its stage-scoped reuse selection."""
 
-    schema_version: Literal[4] = 4
+    schema_version: Literal[5] = 5
     stage_id: StageId
     stage_sha256: SHA256
     inputs: tuple[ReuseInputIdentity, ...]
@@ -190,26 +189,19 @@ def input_identity(
         if single
         else tuple(sorted(selected.rglob("*"), key=lambda path: path.as_posix()))
     )
-    files = []
+    members: dict[RelPath | None, FileIdentity] = {}
     for path in paths:
         if path.is_symlink():
             raise ValueError("stage input contains a symbolic link")
         if not path.is_file():
             continue
-        with path.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        files.append(
-            ReuseFileIdentity(
-                relative_path=None if single else path.relative_to(selected).as_posix(),
-                sha256=digest,
-                bytes=path.stat().st_size,
-            )
-        )
-    if not files:
+        with open_file(path) as stream:
+            identity = stream_file_identity(stream)
+        name = None if single else path.relative_to(selected).as_posix()
+        members[name] = identity
+    if not members:
         raise ValueError(f"stage input {input_name!r} has no regular files")
-    return ReuseInputIdentity(
-        input_name=input_name, data_role=data_role, files=tuple(files)
-    )
+    return member_input_identity(input_name, data_role, members)
 
 
 def artifact_input_identity(
@@ -218,18 +210,27 @@ def artifact_input_identity(
     artifact: ResolvedArtifact,
 ) -> ReuseInputIdentity:
     """Build a reuse identity directly from an artifact receipt."""
+    return member_input_identity(input_name, data_role, artifact_members(artifact))
+
+
+def member_input_identity(
+    input_name: InputName,
+    data_role: DataRole,
+    members: Mapping[RelPath | None, FileIdentity],
+) -> ReuseInputIdentity:
+    """Project an ordered immutable member mapping into a named input identity."""
     return ReuseInputIdentity(
         input_name=input_name,
         data_role=data_role,
         files=tuple(
             ReuseFileIdentity(relative_path=name, sha256=file.sha256, bytes=file.bytes)
-            for name, file in artifact_members(artifact).items()
+            for name, file in members.items()
         ),
     )
 
 
 def bound_computation_sha256(key: StageReuseKey) -> SHA256:
-    """Identify a v4 bound computation independently of its stage lookup scope."""
+    """Identify a v5 bound computation independently of its stage lookup scope."""
     return reuse_digest(key.model_dump(mode="json", exclude={"stage_id"}))
 
 

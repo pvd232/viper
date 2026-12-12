@@ -1925,3 +1925,60 @@ def test_workspace_dependency_refs_skips_builtin_classes() -> None:
     dependencies = workspace_dependency_refs(root, _uses_builtin_class)
 
     assert "tests/test_authoring.py" in {item.path for item in dependencies}
+
+
+@pytest.mark.parametrize("field", ("objective", "eval_id", "split_inputs"))
+def test_stage_rejects_ignored_kind_fields(field: str) -> None:
+    """Reject authored settings that the selected stage kind cannot use."""
+    assert isinstance(example_training.spec, ComputationDraft)
+
+    @build(config=config.BuildConfig)
+    def prepare(context: StageContext[config.BuildConfig]) -> None:
+        """Provide a build stage that accepts no evaluation settings."""
+
+    with pytest.raises(ValidationError, match="objective|evaluation identifiers"):
+        stage(
+            prepare,
+            outputs=example_training.spec.outputs,
+            objective=example_training.spec.objective if field == "objective" else None,
+            eval_id="evaluation" if field == "eval_id" else None,
+            split_inputs=("split",) if field == "split_inputs" else (),
+        )
+
+
+def test_draft_requires_decorator_config_authority() -> None:
+    """Keep the decorated config class and reject another class or coercion."""
+    assert isinstance(example_training.spec, ComputationDraft)
+
+    class Selected(config.TrainConfig):
+        epochs: int
+
+    class Other(config.TrainConfig):
+        epochs: int
+
+    @train(config=Selected)
+    def fit(context: StageContext[Selected]) -> None:
+        """Select the config class that defines the training procedure."""
+
+    values = example_training.spec.model_dump()
+    values["implementation"] = fit
+    with pytest.raises(ValidationError, match="instance of Selected"):
+        stage(
+            fit,
+            config=Other(epochs=2),
+            outputs=example_training.spec.outputs,
+            metrics=example_training.spec.metrics,
+            objective=example_training.spec.objective,
+        )
+    with pytest.raises(ValidationError, match="instance of Selected"):
+        ComputationDraft.model_validate({**values, "config": Other(epochs=2)})
+    with pytest.raises(ValidationError, match="kind differs"):
+        ComputationDraft.model_validate(
+            {**values, "kind": "build", "config": Selected(epochs=2)}
+        )
+    with pytest.raises(ValidationError, match="epochs"):
+        ComputationDraft.model_validate({**values, "config": {"epochs": "2"}})
+    draft = ComputationDraft.model_validate({**values, "config": Selected(epochs=2)})
+    loaded = ComputationDraft.model_validate(draft.model_dump())
+    assert type(loaded.config) is Selected
+    assert loaded.config.epochs == 2

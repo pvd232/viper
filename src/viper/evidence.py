@@ -161,10 +161,9 @@ def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:
     # Producer references and root admissibility are verified independently.
     for name in ("reuse", "inputs", "input_roots", "env"):
         payload.pop(name, None)
-    config_type = payload.get("config_type")
-    if isinstance(config_type, dict) and config_type.get("definition_sha256"):
-        config_type.pop("sha256", None)
-        config_type.pop("bytes", None)
+    if stage.config_type.owner == "viper" and stage.config_type.definition_sha256:
+        payload["config_type"].pop("sha256", None)
+        payload["config_type"].pop("bytes", None)
     outputs = payload["outputs"]
     if not isinstance(outputs, dict):
         raise ValueError("stage outputs are invalid")
@@ -211,7 +210,7 @@ def build_stage_reuse_key(
     metrics: Mapping[MetricId, MetricSpec],
     lockfile: FileIdentity | None,
 ) -> StageReuseKey:
-    """Build the version-four identity of one bound stage."""
+    """Build the version-five identity of one bound stage."""
     names = tuple(item.input_name for item in inputs)
     if len(set(names)) != len(names) or set(names) != set(stage.inputs):
         raise ValueError("bound computation requires every declared input once")

@@ -20,6 +20,7 @@ from pydantic import (
     ConfigDict,
     Field,
     HttpUrl,
+    SerializeAsAny,
     TypeAdapter,
     ValidationInfo,
     field_validator,
@@ -131,9 +132,11 @@ from .stages import (
     EvalApplication,
     StageApplicationUnion,
     StageContext,
+    StageDefinitionError,
     StageFileAccessMode,
     StageImplementationRef,
     stage_definition,
+    validate_download_outputs,
 )
 from .storage import (
     LocalStorageDestination,
@@ -281,10 +284,7 @@ class DownloadSpecDraft(BaseSpecDraft):
     @model_validator(mode="after")
     def validate_download_outputs(self) -> DownloadSpecDraft:
         """Require one same-named file output for every HTTP request."""
-        if set(self.inputs) != set(self.outputs.keys()):
-            raise ValueError("download input and output names must match")
-        if any(output.kind != "file" for output in self.outputs.values()):
-            raise ValueError("download outputs must be single files")
+        validate_download_outputs(self.inputs, self.outputs)
         return self
 
 
@@ -293,7 +293,7 @@ class ComputationDraft(BaseSpecDraft):
 
     kind: Literal["build", "embed", "diagnostic", "train", "eval"]
     implementation: Callable[[StageContext[Any]], None]
-    config: Config
+    config: SerializeAsAny[Config]
     metrics: tuple[MetricDraft[Any], ...] = ()
     reuse: StageReuseMode = Field(
         default="verified",
@@ -313,10 +313,23 @@ class ComputationDraft(BaseSpecDraft):
     @field_validator("config", mode="before")
     @classmethod
     def validate_config(cls, value: object, info: ValidationInfo) -> Config:
-        """Retain the kind-specific config class and any workspace subclass."""
+        """Require the exact config class selected by the decorated implementation."""
         kind = info.data.get("kind")
-        expected = stage_config_type(kind) if isinstance(kind, str) else Config
-        return expected.model_validate(value)
+        implementation = info.data.get("implementation")
+        if kind is None or implementation is None:
+            raise ValueError("stage kind and implementation are required")
+        try:
+            definition = stage_definition(implementation)
+        except StageDefinitionError as exc:
+            raise ValueError(str(exc)) from exc
+        if definition.kind != kind:
+            raise ValueError("stage decorator kind differs from the draft kind")
+        expected = definition.config_type
+        if not issubclass(expected, stage_config_type(kind)):
+            raise ValueError("stage decorator config class differs from the draft kind")
+        if isinstance(value, Config) and type(value) is not expected:
+            raise ValueError(f"stage config must be an instance of {expected.__name__}")
+        return expected.model_validate(value, strict=True)
 
     @model_validator(mode="after")
     def validate_kind(self) -> ComputationDraft:
@@ -924,51 +937,46 @@ def _target_path(repository_root: Path, relative_path: str) -> Path:
 
 def _write_exact_file(path: Path, raw: bytes) -> None:
     """Write exact bytes atomically and preserve an identical existing file."""
-    if path.exists():
-        if path.read_bytes() == raw:
-            return
-        raise FileExistsError(f"refusing to replace a different file: {path}")
-
     try:
         write_synchronized(path, raw)
     except FileExistsError as exc:
         raise FileExistsError(f"refusing to replace a different file: {path}") from exc
 
 
-def write_experiment_spec(
-    repository_root: Path,
-    experiment: ExperimentSpec,
+def _spec_path(document: ExperimentSpec | VariantSpec | BenchmarkSpec) -> RelPath:
+    """Name an authored definition at its canonical protocol path."""
+    if isinstance(document, ExperimentSpec):
+        return f"experiments/{document.experiment_id}/spec.yaml"
+    if isinstance(document, VariantSpec):
+        return (
+            f"experiments/{document.experiment_id}/variants/"
+            f"{document.variant_id}.spec.yaml"
+        )
+    return f"benchmarks/{document.benchmark_id}.spec.yaml"
+
+
+def _write_spec(
+    repository_root: Path, document: ExperimentSpec | VariantSpec | BenchmarkSpec
 ) -> Path:
-    """Write one experiment definition at its canonical identity path."""
-    target = _target_path(
-        repository_root,
-        f"experiments/{experiment.experiment_id}/spec.yaml",
-    )
-    _write_exact_file(target, serialize_document(experiment))
+    """Install a complete definition at its canonical path."""
+    target = _target_path(repository_root, _spec_path(document))
+    _write_exact_file(target, serialize_document(document))
     return target
+
+
+def write_experiment_spec(repository_root: Path, experiment: ExperimentSpec) -> Path:
+    """Write one experiment definition at its canonical identity path."""
+    return _write_spec(repository_root, experiment)
 
 
 def write_variant_spec(repository_root: Path, variant: VariantSpec) -> Path:
     """Write one variant definition at its canonical experiment path."""
-    target = _target_path(
-        repository_root,
-        (
-            f"experiments/{variant.experiment_id}/variants/"
-            f"{variant.variant_id}.spec.yaml"
-        ),
-    )
-    _write_exact_file(target, serialize_document(variant))
-    return target
+    return _write_spec(repository_root, variant)
 
 
 def write_benchmark_spec(repository_root: Path, benchmark: BenchmarkSpec) -> Path:
     """Write one benchmark definition at its canonical identity path."""
-    target = _target_path(
-        repository_root,
-        f"benchmarks/{benchmark.benchmark_id}.spec.yaml",
-    )
-    _write_exact_file(target, serialize_document(benchmark))
-    return target
+    return _write_spec(repository_root, benchmark)
 
 
 def load_run_plan_draft(path: Path) -> RunPlanDraft:
@@ -1250,10 +1258,10 @@ def run_artifact(
 ) -> RunArtifactDraft:
     """Select a completed run's artifact as an input or benchmark target.
 
-    path names the input beneath inputs/ and preserves its filename inside the
-    consuming attempt workspace. data_role must agree with the producer's
-    artifact. Freezing records the selection; execution retrieves and verifies
-    its bytes.
+    path declares the logical input location beneath inputs/ for internal
+    materialization. Scientific callables receive file values.
+    data_role must agree with the producer's artifact. Freezing records the
+    selection; execution retrieves and verifies its bytes.
     """
     return RunArtifactDraft(run=run, artifact=artifact, path=path, data_role=data_role)
 
@@ -1315,8 +1323,8 @@ def stage(
     are terminal and must be omitted from downstream input selections.
 
     Returned output handles connect this stage to later stages. env overrides
-    the run environment. Verified reuse is the default. Select explicit
-    recomputation to force execution in a new run. Benchmark confirmation
+    the run environment. Verified reuse is the default. Set `reuse="never"`
+    to force execution in a new run. Benchmark confirmation
     always executes independently.
     file_access="declared" requires a successful Python read-open for every
     input and checks CPython-visible open attempts against the declared paths.
@@ -1334,25 +1342,22 @@ def stage(
                 f"feed input {input_name!r}"
             )
     definition = stage_definition(implementation)
-    values = {
-        "implementation": implementation,
-        "config": definition.config_type() if config is None else config,
-        "inputs": selected_inputs,
-        "outputs": outputs,
-        "metrics": metrics,
-        "env": env,
-        "reuse": reuse,
-        "file_access": file_access,
-        "input_roots": input_roots,
-    }
     return StageDraft(
         spec=ComputationDraft.model_validate(
             {
-                **values,
+                "implementation": implementation,
+                "config": definition.config_type() if config is None else config,
+                "inputs": selected_inputs,
+                "outputs": outputs,
+                "metrics": metrics,
+                "env": env,
+                "reuse": reuse,
+                "file_access": file_access,
+                "input_roots": input_roots,
                 "kind": definition.kind,
-                "objective": None if definition.kind == "build" else objective,
-                "eval_id": eval_id if definition.kind == "eval" else None,
-                "split_inputs": split_inputs if definition.kind == "eval" else (),
+                "objective": objective,
+                "eval_id": eval_id,
+                "split_inputs": split_inputs,
             }
         ),
         stage_id=stage_id,
@@ -1457,17 +1462,10 @@ def _compile_plan(
         f"experiments/{experiment_draft.experiment_id}/runs/"
         f"{draft.variant}/{draft.run_id}"
     )
-    files: dict[RelPath, bytes] = {
-        f"experiments/{experiment_draft.experiment_id}/spec.yaml": serialize_document(
-            experiment_spec
-        )
+    files = {
+        _spec_path(document): serialize_document(document)
+        for document in (experiment_spec, *variants)
     }
-    for variant_spec in variants:
-        path = (
-            f"experiments/{experiment_draft.experiment_id}/variants/"
-            f"{variant_spec.variant_id}.spec.yaml"
-        )
-        files[path] = serialize_document(variant_spec)
 
     stage_refs: list[RunStageRef] = []
     stage_specs: dict[StageId, StageApplicationUnion] = {}
@@ -1508,36 +1506,30 @@ def _compile_plan(
     benchmark_spec: BenchmarkSpec | None = None
     if draft.benchmark is not None:
         benchmark_draft = draft.benchmark
-        test = _freeze_input(
-            repository_root,
-            variant_draft.stages,
-            benchmark_draft.test,
-            input_cache,
-            destination=destination,
-            trusted_source_repositories=trusted_source_repositories,
-        )
-        splits = {
-            name: _freeze_input(
+
+        def resolve_benchmark_input(
+            value: RunArtifactDraft,
+        ) -> ResolvedArtifactPointerRef:
+            """Freeze one benchmark input as an exact completed-run pointer."""
+            selected = _freeze_input(
                 repository_root,
                 variant_draft.stages,
-                split,
+                value,
                 input_cache,
                 destination=destination,
                 trusted_source_repositories=trusted_source_repositories,
             )
-            for name, split in benchmark_draft.splits.items()
-        }
-        if not isinstance(test, StoredInputRef) or not isinstance(
-            test.pointer, ResolvedArtifactPointerRef
-        ):
-            raise ValueError("benchmark inputs must select completed-run artifacts")
-        resolved_splits: dict[InputName, ResolvedArtifactPointerRef] = {}
-        for name, split in splits.items():
-            if not isinstance(split, StoredInputRef) or not isinstance(
-                split.pointer, ResolvedArtifactPointerRef
+            if not isinstance(selected, StoredInputRef) or not isinstance(
+                selected.pointer, ResolvedArtifactPointerRef
             ):
                 raise ValueError("benchmark inputs must select completed-run artifacts")
-            resolved_splits[name] = split.pointer
+            return selected.pointer
+
+        test = resolve_benchmark_input(benchmark_draft.test)
+        resolved_splits = {
+            name: resolve_benchmark_input(split)
+            for name, split in benchmark_draft.splits.items()
+        }
         eval_stages = [
             stage
             for stage in stage_specs.values()
@@ -1547,14 +1539,11 @@ def _compile_plan(
             raise ValueError("benchmark plans require exactly one eval stage")
         eval_stage = eval_stages[0]
         eval_test = eval_stage.inputs.get(keys.Eval.TEST)
-        if (
-            not isinstance(eval_test, StoredInputRef)
-            or eval_test.pointer != test.pointer
-        ):
+        if not isinstance(eval_test, StoredInputRef) or eval_test.pointer != test:
             raise ValueError("benchmark test must match the eval test input")
-        if set(eval_stage.split_inputs) != set(splits):
+        if set(eval_stage.split_inputs) != set(resolved_splits):
             raise ValueError("benchmark splits must match the eval split inputs")
-        for name in splits:
+        for name in resolved_splits:
             eval_split = eval_stage.inputs.get(name)
             if (
                 not isinstance(eval_split, StoredInputRef)
@@ -1564,7 +1553,7 @@ def _compile_plan(
         benchmark_spec = BenchmarkSpec(
             benchmark_id=benchmark_draft.benchmark_id,
             eval_id=benchmark_draft.eval_id,
-            test=test.pointer,
+            test=test,
             splits=resolved_splits,
             metric_ids=tuple(
                 metric_definition(metric.implementation).metric_id
@@ -1583,9 +1572,7 @@ def _compile_plan(
         )
         if set(eval_stage.metric_ids) != set(benchmark_spec.metric_ids):
             raise ValueError("benchmark metrics must match the eval metrics")
-        files[f"benchmarks/{benchmark_spec.benchmark_id}.spec.yaml"] = (
-            serialize_document(benchmark_spec)
-        )
+        files[_spec_path(benchmark_spec)] = serialize_document(benchmark_spec)
 
     run = RunPlan(
         run_id=draft.run_id,

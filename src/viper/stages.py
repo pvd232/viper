@@ -55,7 +55,7 @@ from .inputs import (
     ResolvedInputRef,
 )
 from .metrics import MetricHandle, MetricObjectiveSpec
-from .outputs import OutputSpec, StageOutputs
+from .outputs import OutputDraft, OutputSpec, StageOutputs
 from .references import CallableRef, ResolvedFileRef, byte_identity_mismatch
 from .reuse import StageCompletion, StageReuseMode
 from .runtime import (
@@ -212,6 +212,17 @@ class StageApplication(ProtocolModel):
         return self
 
 
+def validate_download_outputs(
+    inputs: Mapping[InputName, HttpRequestSpec],
+    outputs: StageOutputs[OutputDraft] | StageOutputs[OutputSpec],
+) -> None:
+    """Require one same-named file output for every HTTP request."""
+    if set(inputs) != set(outputs.keys()):
+        raise ValueError("download input and output names must match")
+    if any(output.kind != "file" for output in outputs.values()):
+        raise ValueError("download outputs must be single files")
+
+
 class DownloadApplication(StageApplication):
     """Request HTTP retrievals into same-named single-file outputs."""
 
@@ -223,10 +234,7 @@ class DownloadApplication(StageApplication):
     @model_validator(mode="after")
     def validate_download_outputs(self) -> DownloadApplication:
         """Require one same-named file output for every HTTP request."""
-        if set(self.inputs) != set(self.outputs.keys()):
-            raise ValueError("download input and output names must match")
-        if any(output.kind != "file" for output in self.outputs.values()):
-            raise ValueError("download outputs must be single files")
+        validate_download_outputs(self.inputs, self.outputs)
         return self
 
 
@@ -315,6 +323,14 @@ class BuildApplication(ComputationApplication):
     config: BuildConfig
 
 
+def _validate_objective(
+    objective: MetricObjectiveSpec | None, metric_ids: tuple[MetricId, ...], label: str
+) -> None:
+    """Require a selected objective to occur in the declared metric IDs."""
+    if objective is not None and objective.metric_id not in metric_ids:
+        raise ValueError(f"{label} objective must occur in stage metric IDs")
+
+
 class EmbedApplication(ComputationApplication):
     """Request construction of a workspace-defined embedding artifact."""
 
@@ -325,11 +341,7 @@ class EmbedApplication(ComputationApplication):
     @model_validator(mode="after")
     def validate_objective(self) -> EmbedApplication:
         """Require a selected embedding objective to occur in metric_ids."""
-        if (
-            self.objective is not None
-            and self.objective.metric_id not in self.metric_ids
-        ):
-            raise ValueError("embedding objective must occur in stage metric IDs")
+        _validate_objective(self.objective, self.metric_ids, "embedding")
         return self
 
 
@@ -351,8 +363,7 @@ class TrainApplication(ComputationApplication):
     @model_validator(mode="after")
     def validate_training_contract(self) -> TrainApplication:
         """Require a declared objective and matching model and resume-state outputs."""
-        if self.objective.metric_id not in self.metric_ids:
-            raise ValueError("training objective must occur in stage metric IDs")
+        _validate_objective(self.objective, self.metric_ids, "training")
         required_outputs = {keys.Train.MODEL, keys.Train.RESUME_STATE}
         missing = required_outputs - set(self.outputs.keys())
         if missing:
@@ -399,8 +410,7 @@ class EvalApplication(ComputationApplication):
     @model_validator(mode="after")
     def validate_eval_contract(self) -> EvalApplication:
         """Require the objective, fixed inputs, splits, and prediction artifact."""
-        if self.objective.metric_id not in self.metric_ids:
-            raise ValueError("eval objective must occur in stage metric IDs")
+        _validate_objective(self.objective, self.metric_ids, "eval")
         if len(set(self.split_inputs)) != len(self.split_inputs):
             raise ValueError("eval split input names must be unique")
         model_input = self.inputs.get(keys.Train.MODEL)
