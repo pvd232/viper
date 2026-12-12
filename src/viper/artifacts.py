@@ -138,7 +138,7 @@ def artifact_storage(
     remote availability. Missing registration remains explicitly unknown.
     """
     root = storage_root(root)
-    registry = StorageRegistry(root)
+    registry = StorageRegistry(root, observation_only=True)
     default_offload = load_storage_settings(root).offload
     source = artifact.files[0].snapshot
     if any(member.snapshot != source for member in artifact.files):

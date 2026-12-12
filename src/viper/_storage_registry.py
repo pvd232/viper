@@ -178,10 +178,17 @@ class StorageRegistryError(RuntimeError):
 class StorageRegistry:
     """Track snapshot contents and known local file paths in one database."""
 
-    def __init__(self, repository_root: Path, store: RelPath = ".viper/store") -> None:
-        """Select the database path before initialization."""
+    def __init__(
+        self,
+        repository_root: Path,
+        store: RelPath = ".viper/store",
+        *,
+        observation_only: bool = False,
+    ) -> None:
+        """Select the database path and optional observation-only access."""
         self.repository_root = repository_root.resolve(strict=True)
         self.store = store
+        self._observation_only = observation_only
         self._synchronized_directories: set[Path] = set()
         self.store_root = resolve_path(self.repository_root, store, operation="write")
         self.path = resolve_path(
@@ -198,6 +205,8 @@ class StorageRegistry:
 
         Keep file hashing and cloud transfers outside this block.
         """
+        if write and self._observation_only:
+            raise StorageRegistryError("storage observation cannot update registry")
         cnx: sqlite3.Connection | None = None
         try:
             path = resolve_path(
@@ -207,7 +216,7 @@ class StorageRegistry:
             )
             if write:
                 path.parent.mkdir(parents=True, exist_ok=True)
-            else:
+            elif self._observation_only:
                 with path.open("rb") as stream:
                     wal_mode = 2 in stream.read(20)[18:20]
                 sidecars = (

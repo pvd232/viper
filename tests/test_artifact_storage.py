@@ -36,8 +36,10 @@ from viper.references import (
     FileIdentity,
     GcsStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
+    ResolvedFileRef,
     SnapshotFileRef,
 )
+from viper.retention import set_artifact_retention
 from viper.storage import ArtifactStore
 
 
@@ -454,3 +456,62 @@ def test_storage_rejects_wal_without_changing_files(
         } == before
     finally:
         connection.close()
+
+
+def test_wal_keep_preserves_mutation_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep WAL-backed retention functional through actual member resolution."""
+    artifact = catalog_artifact(tmp_path)
+    registry = StorageRegistry(tmp_path)
+    connection = sqlite3.connect(registry.path)
+    try:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    finally:
+        connection.close()
+
+    resolved: list[ResolvedFileRef] = []
+    original = ArtifactStore.resolve
+
+    def record_resolution(storage: ArtifactStore, reference: ResolvedFileRef) -> Path:
+        """Record each real member resolution during retention."""
+        resolved.append(reference)
+        return original(storage, reference)
+
+    monkeypatch.setattr(ArtifactStore, "resolve", record_resolution)
+    selection = StageArtifactRef(
+        stage_id=artifact.stage_id,
+        artifact_name=artifact.artifact_name,
+    )
+    source = artifact.files[0].snapshot
+
+    set_artifact_retention(source, selection, "keep", root=tmp_path)
+
+    assert registry.retention(source, selection) == "keep"
+    assert len(resolved) == len(artifact.files)
+
+
+def test_observation_only_registry_rejects_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject observation writes before directories or connections can change."""
+    artifact = catalog_artifact(tmp_path)
+    registry = StorageRegistry(tmp_path, observation_only=True)
+    selection = StageArtifactRef(
+        stage_id=artifact.stage_id,
+        artifact_name=artifact.artifact_name,
+    )
+    source = artifact.files[0].snapshot
+    before = registry.path.read_bytes()
+
+    def forbidden(*args: object, **kwargs: object) -> NoReturn:
+        """Reject directory creation or SQLite connection during the denied write."""
+        raise AssertionError("observation write reached the filesystem")
+
+    monkeypatch.setattr(Path, "mkdir", forbidden)
+    monkeypatch.setattr(sqlite3, "connect", forbidden)
+
+    with pytest.raises(StorageRegistryError, match="cannot update registry"):
+        registry.set_retention(source, selection, "keep")
+
+    assert registry.path.read_bytes() == before
