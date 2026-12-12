@@ -395,7 +395,6 @@ def execute_stage_process(
         validate_stage_config(
             root,
             spec_path,
-            parameterized_stage,
             timeout_seconds=timeout_seconds,
         )
     except ConfigValidationError as exc:

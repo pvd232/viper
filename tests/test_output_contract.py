@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 from pathlib import Path
-from typing import get_type_hints
+from typing import Generic, TypeVar, get_type_hints
 
 import pytest
 from pydantic import ValidationError
@@ -13,7 +13,14 @@ import viper.artifacts as artifacts
 from viper.authoring import StageDraftOutputRef, download, stage
 from viper.http import HttpRequestSpec, HttpRetrievalPolicy
 from viper.ids import OutputName
-from viper.outputs import EvalOutputs, OutputDraft, StageOutputs, TrainOutputs, output
+from viper.outputs import (
+    EvalOutputs,
+    OutputDraft,
+    StageOutputs,
+    TrainOutputs,
+    output,
+    specialize_outputs,
+)
 from viper.stages import DownloadApplication, DownloadResult, StageApplication
 
 PAIR_BLOCK_ID = "P1-PAC-02"
@@ -177,3 +184,29 @@ def test_generic_output_extras_deserialize_to_the_declared_value_type() -> None:
         {"report": {"path": "report.json", "loader": _load_bytes, "data_role": "eval"}}
     )
     assert isinstance(declared["report"], OutputDraft)
+
+
+ValueT = TypeVar("ValueT")
+
+
+class _CustomOutputs(StageOutputs[ValueT], Generic[ValueT]):
+    """Represent a workspace-defined generic output collection."""
+
+    report: ValueT
+
+
+def test_specialized_output_types_preserve_declared_roles_and_extras() -> None:
+    """Reparameterize the generic origin without losing workspace extra names."""
+    declared = _CustomOutputs[OutputDraft](
+        report=_draft("report.json"), extra=_draft("extra.bin")
+    )
+    converted = specialize_outputs(
+        declared, str, {"report": "report-value", "extra": "extra-value"}
+    )
+    assert isinstance(converted, _CustomOutputs)
+    assert type(converted).__pydantic_generic_metadata__["args"] == (str,)
+    assert converted.keys() == ("report", "extra")
+    assert converted["report"] == "report-value"
+    assert converted["extra"] == "extra-value"
+    assert getattr(converted, "report") == "report-value"
+    assert getattr(converted, "extra") == "extra-value"

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import sys
 from pathlib import Path
@@ -183,7 +182,7 @@ def execute_artifact_loader(
         result = ArtifactLoaderWorkerResult.model_validate_json(
             context.result_path.read_text(encoding="utf-8")
         )
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise ArtifactLoaderError(
             "artifact loader worker wrote an invalid result"
         ) from exc

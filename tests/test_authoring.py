@@ -2,6 +2,8 @@
 
 import hashlib
 import importlib.util
+import os
+import sys
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -616,6 +618,189 @@ def test_plan_rejects_every_nested_mutator() -> None:
         draft.experiment.variants.clear()
     with pytest.raises(TypeError, match="frozen plan"):
         draft.experiment.variants["baseline"].stages.update({})
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+def test_plan_freezes_config_and_output_extras(expanded: bool) -> None:
+    """Freeze Pydantic extras, aliases and the estimator's exact producer."""
+    old, variants = _immutable_plan()
+    original = variants["baseline"].stages["train"]
+    assert isinstance(original.spec, TrainSpecDraft)
+    extras = original.spec.config.model_extra
+    outputs = original.spec.outputs.model_extra
+    assert extras is not None and outputs is not None
+    shared = {"nested": ["original"]}
+    extras["first"] = shared
+    extras["second"] = shared
+    outputs["report"] = output(
+        path="report.bin", loader=load_generated, data_role="training"
+    )
+    study = old.experiment.model_copy(update={"variants": variants})
+    arguments = dict(
+        source=old.source, env=old.env, reproducibility=old.reproducibility
+    )
+    frozen = (
+        expand(study, **arguments)[0]
+        if expanded
+        else plan(experiment=study, **arguments)
+    )
+    selected = frozen.experiment.variants["baseline"]
+    producer = selected.stages["train"]
+    assert selected.estimator.producer is producer
+    assert isinstance(producer.spec, TrainSpecDraft)
+    frozen_extras = producer.spec.config.model_extra
+    frozen_outputs = producer.spec.outputs.model_extra
+    assert frozen_extras is not None and frozen_outputs is not None
+    assert frozen_extras["first"] is frozen_extras["second"]
+    assert producer.outputs["report"].producer is producer
+    shared["nested"].append("mutated")
+    outputs.pop("report")
+    assert producer.spec.config.model_dump(mode="json") == {
+        "schema_version": 2,
+        "first": {"nested": ["original"]},
+        "second": {"nested": ["original"]},
+    }
+    assert producer.spec.outputs["report"].path == "report.bin"
+    with pytest.raises(TypeError, match="frozen plan"):
+        frozen_extras["new"] = 1
+    with pytest.raises(TypeError, match="frozen plan"):
+        frozen_extras["first"]["nested"].append("mutated")
+    with pytest.raises(TypeError, match="frozen plan"):
+        frozen_outputs.clear()
+
+
+def test_plan_rejects_cycles_in_config_extras() -> None:
+    """Reject recursive extra-field values with the existing cycle boundary."""
+    old, variants = _immutable_plan()
+    stage_spec = variants["baseline"].stages["train"].spec
+    assert isinstance(stage_spec, TrainSpecDraft)
+    extras = stage_spec.config.model_extra
+    assert extras is not None
+    extras["recursive"] = extras
+    with pytest.raises(TypeError, match="recursive plan values"):
+        plan(
+            experiment=old.experiment.model_copy(update={"variants": variants}),
+            source=old.source,
+            env=old.env,
+            reproducibility=old.reproducibility,
+        )
+
+
+@pytest.mark.parametrize("competing", [b"same", b"different"])
+def test_authoring_exact_install_resists_competing_writer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    competing: bytes,
+) -> None:
+    """Install immutable bytes without clobbering a winner at link time."""
+    target = tmp_path / "spec.yaml"
+    original_link = os.link
+
+    def competing_link(source, destination):
+        """Install competing bytes immediately before the atomic operation."""
+        target.write_bytes(competing)
+        return original_link(source, destination)
+
+    monkeypatch.setattr(os, "link", competing_link)
+    if competing == b"same":
+        authoring._write_exact_file(target, b"same")
+    else:
+        with pytest.raises(FileExistsError, match="refusing to replace"):
+            authoring._write_exact_file(target, b"same")
+    assert target.read_bytes() == competing
+    assert tuple(tmp_path.iterdir()) == (target,)
+    authoring._write_exact_file(target, competing)
+    assert target.read_bytes() == competing
+
+
+def test_workspace_source_freeze_preserves_exact_reference_fields(
+    tmp_path: Path,
+) -> None:
+    """Independently match the four source reference paths and hash policies."""
+    source = tmp_path / "definitions.py"
+    source.write_text(
+        "from viper import config\n"
+        "from viper.stages import build\n"
+        "from viper.metrics import metric\n"
+        "from viper.http import http\n"
+        "class Build(config.BuildConfig):\n    count: int = 2\n"
+        "class Metric(config.MetricConfig):\n    label: str = 'é'\n"
+        "class Http(config.HttpConfig):\n    retries: int = 3\n"
+        "@build(config=Build)\ndef compute(context):\n    pass\n"
+        "@metric(metric_id='value', mode='stateless')\n"
+        "def value(context):\n    return 1.0\n"
+        "@http(id='fetch', config=Http)\ndef fetch(context):\n    pass\n"
+        "def load(path):\n    return path.read_bytes()\n",
+        encoding="utf-8",
+    )
+    _git(tmp_path, "init", "--quiet")
+    _git(tmp_path, "add", "definitions.py")
+    spec = importlib.util.spec_from_file_location("definitions", source)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {"definitions": module}):
+        spec.loader.exec_module(module)
+        draft = stage(
+            module.compute,
+            outputs=StageOutputs[OutputDraft](
+                report=output(
+                    path="report.bin",
+                    loader=module.load,
+                    data_role="training",
+                )
+            ),
+        )
+        application = authoring._freeze_stage(
+            tmp_path, RUN_ROOT, "build", {}, draft.spec
+        )
+        metric_spec = authoring._compile_metric(
+            tmp_path, measure(module.value, config=module.Metric())
+        )
+        http_spec = authoring._freeze_http(
+            tmp_path,
+            CustomHttpDraft(implementation=module.fetch, config=module.Http()),
+        )
+        raw = source.read_bytes()
+        identity = {
+            "path": "definitions.py",
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "bytes": len(raw),
+        }
+        assert isinstance(application, authoring.BuildApplication)
+        assert isinstance(http_spec, authoring.WorkspaceHttpImplementationSpec)
+        assert application.implementation.model_dump(mode="json") == {
+            **identity,
+            "symbol": "compute",
+            "dependencies": [],
+        }
+        assert application.outputs["report"].loader.model_dump() == {
+            **identity,
+            "symbol": "load",
+        }
+        assert metric_spec.implementation.model_dump() == {
+            **identity,
+            "symbol": "value",
+        }
+        assert http_spec.implementation.model_dump() == {**identity, "symbol": "fetch"}
+        for record, symbol in (
+            (application.config_type, "Build"),
+            (metric_spec.config_type, "Metric"),
+            (http_spec.config_type, "Http"),
+        ):
+            expected = ConfigTypeRef(
+                owner="workspace",
+                symbol=symbol,
+                **identity,
+                definition_sha256=hashlib.sha256(
+                    b"class Build(config.BuildConfig):\n    count: int = 2\n"
+                ).hexdigest()
+                if symbol == "Build"
+                else None,
+                schema_sha256=config.config_schema_sha256(module.Build)
+                if symbol == "Build"
+                else None,
+            )
+            assert serialize_document(record) == serialize_document(expected)
 
 
 def _compiled_plan(

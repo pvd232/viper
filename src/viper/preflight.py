@@ -400,7 +400,7 @@ def preflight_plan(
                 config_identity_valid = False
             if config_identity_valid:
                 try:
-                    validate_stage_config(root, target, stage)
+                    validate_stage_config(root, target)
                     config_validation_valid = True
                 except (ConfigValidationError, OSError):
                     config_validation_valid = False

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from tests.fixtures import metric_source, metric_spec
 from viper import config, metrics
@@ -98,6 +99,49 @@ def test_metric_modes_reject_the_wrong_implementation_shape() -> None:
 
             def compute(self) -> float:
                 return 0.0
+
+
+@pytest.mark.parametrize(
+    ("stateful", "duplicates", "has_dependency", "has_comparator", "message"),
+    [
+        (False, True, True, True, "dependencies must be unique"),
+        (True, False, True, False, "stateful metrics do not declare"),
+        (True, False, False, True, "stateful metrics do not declare"),
+        (False, False, True, False, "require dependencies and a comparator"),
+        (False, False, False, True, "require dependencies and a comparator"),
+    ],
+)
+def test_metric_lifecycle_rejections_match_authoring_and_protocol(
+    stateful,
+    duplicates,
+    has_dependency,
+    has_comparator,
+    message,
+) -> None:
+    """Preserve the predicates and boundary-specific exception classes."""
+    dependency = MetricDependency(
+        source="artifact", name="predictions", data_role="eval"
+    )
+    dependencies = (
+        (dependency, dependency)
+        if duplicates
+        else ((dependency,) if has_dependency else ())
+    )
+    comparator = FloatComparator() if has_comparator else None
+    with pytest.raises(MetricError, match=message):
+        measure(
+            RunningMean if stateful else mean_value,
+            dependencies=dependencies,
+            comparator=comparator,
+        )
+    payload = metric_spec("accuracy", "evaluation").model_dump(mode="json")
+    payload.update(
+        mode="stateful" if stateful else "stateless",
+        dependencies=dependencies,
+        comparator=comparator,
+    )
+    with pytest.raises(ValidationError, match=message):
+        MetricSpec.model_validate(payload)
 
 
 def test_metric_loader_invokes_top_level_symbol(tmp_path: Path) -> None:

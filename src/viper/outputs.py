@@ -14,6 +14,7 @@ from .ids import OutputName, StageId
 from .references import CallableRef
 
 OutputT = TypeVar("OutputT")
+SpecializedOutputT = TypeVar("SpecializedOutputT")
 REPO_REL_PATH = TypeAdapter(RelPath)
 
 
@@ -131,6 +132,17 @@ class EvalOutputs(StageOutputs[OutputT], Generic[OutputT]):
     """Require the canonical evaluation result."""
 
     predictions: OutputT
+
+
+def specialize_outputs(
+    declared: StageOutputs[Any],
+    value_type: type[SpecializedOutputT],
+    values: Mapping[str, SpecializedOutputT],
+) -> StageOutputs[SpecializedOutputT]:
+    """Validate lifecycle values using the declared generic output origin."""
+    origin = type(declared).__pydantic_generic_metadata__.get("origin")
+    output_type = cast(Any, StageOutputs if origin is None else origin)[value_type]
+    return cast("StageOutputs[SpecializedOutputT]", output_type.model_validate(values))
 
 
 def output(

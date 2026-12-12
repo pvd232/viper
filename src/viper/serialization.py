@@ -138,19 +138,16 @@ def serialize_document(document: BaseModel) -> bytes:
 
 def document_digest(document: BaseModel) -> str:
     """Hash one model through a key-order-independent canonical JSON mapping."""
-    value = document.model_dump(mode="json")
-    raw = json.dumps(
-        value,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
+    return _mapping_digest(document.model_dump(mode="json"))
 
 
 def semantic_document_digest(document: BaseModel) -> str:
     """Hash present semantic fields while ignoring absent optional extensions."""
-    value = document.model_dump(mode="json", exclude_none=True)
+    return _mapping_digest(document.model_dump(mode="json", exclude_none=True))
+
+
+def _mapping_digest(value: dict[str, Any]) -> str:
+    """Render a canonical JSON mapping and hash its UTF-8 bytes."""
     raw = json.dumps(
         value,
         ensure_ascii=False,

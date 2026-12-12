@@ -9,7 +9,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import TypeVar, cast
+from typing import cast
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
@@ -27,7 +27,6 @@ from ..config import (
 from ..references import byte_identity_mismatch
 from ..worker import ExecutionPolicy, WorkerRequest, execute_worker
 
-ConfigT = TypeVar("ConfigT", bound=Config)
 BUILTIN_CONFIG_TYPES = {
     model.__name__: model
     for model in (
@@ -106,21 +105,7 @@ def validate_config(
     expected_base: type[Config],
 ) -> dict[str, JsonValue]:
     """Validate one frozen config mapping with its selected workspace class."""
-    raw = path.read_bytes()
-    verify_config_type_bytes(reference, raw)
-    model = (
-        load_config_type(path, reference.symbol, expected_base)
-        if reference.owner == "workspace"
-        else _installed_config_type(reference.symbol, expected_base)
-    )
-    frozen = cast(dict[str, JsonValue], config.model_dump(mode="json"))
-    validated = model.model_validate_json(json.dumps(frozen), strict=True)
-    effective = cast(dict[str, JsonValue], validated.model_dump(mode="json"))
-    if effective != frozen:
-        raise ConfigValidationError(
-            "frozen config must contain every effective workspace-model value"
-        )
-    return effective
+    return _validated_config(path, reference, config, expected_base)[1]
 
 
 def instantiate_config(
@@ -130,6 +115,16 @@ def instantiate_config(
     expected_base: type[Config],
 ) -> Config:
     """Construct the exact workspace config class from one frozen mapping."""
+    return _validated_config(path, reference, config, expected_base)[0]
+
+
+def _validated_config(
+    path: Path,
+    reference: ConfigTypeRef,
+    config: Config,
+    expected_base: type[Config],
+) -> tuple[Config, dict[str, JsonValue]]:
+    """Strictly validate JSON and retain both the model and effective mapping."""
     raw = path.read_bytes()
     verify_config_type_bytes(reference, raw)
     model = (
@@ -144,13 +139,12 @@ def instantiate_config(
         raise ConfigValidationError(
             "frozen config must contain every effective workspace-model value"
         )
-    return validated
+    return validated, effective
 
 
 def validate_stage_config(
     repository_root: Path,
     stage_spec_path: Path,
-    stage: object,
     *,
     timeout_seconds: float | None = None,
 ) -> dict[str, JsonValue]:

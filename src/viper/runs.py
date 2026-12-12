@@ -123,10 +123,7 @@ class RunAttempt(ProtocolModel):
                 "cancelled": {"cancelled"},
                 "preempted": {"preempted"},
             }
-            if (
-                self.status != "succeeded"
-                and self.failure.code not in expected_code[self.status]
-            ):
+            if self.failure.code not in expected_code[self.status]:
                 raise ValueError("attempt failure code differs from terminal status")
 
         if self.completed_at <= self.started_at:

@@ -12,7 +12,7 @@ from typing import TypedDict
 
 import pytest
 import yaml
-from pydantic import ValidationError, model_serializer
+from pydantic import BaseModel, ValidationError, model_serializer
 
 from tests.fixtures import (
     artifact_loader_ref,
@@ -20,7 +20,7 @@ from tests.fixtures import (
     metric_spec,
     stage_implementation_ref,
 )
-from viper import config
+from viper import artifact_loaders, config
 from viper._schema import DataRole
 from viper.artifacts import ResolvedBundleArtifact
 from viper.authoring import RunPlanDraft, VariantDraft
@@ -70,6 +70,7 @@ from viper.runs import (
 from viper.runtime import CUDABackendContext, ReproducibilitySpec
 from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
 from viper.serialization import (
+    document_digest,
     load_stage_document,
     load_stage_spec,
     parse_yaml_bytes,
@@ -619,6 +620,10 @@ class RunPlanTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValidationError, "storage locations"):
             RunAttempt.model_validate(payload)
+        payload["log_files"] = []
+        payload["status"] = "cancelled"
+        with self.assertRaisesRegex(ValidationError, "failure code differs"):
+            RunAttempt.model_validate(payload)
 
 
 class ConfigContractTests(unittest.TestCase):
@@ -967,6 +972,10 @@ class EvaluationTests(unittest.TestCase):
         )
 
         self.assertIn(EvalKeys.PREDICTIONS, spec.outputs)
+        duplicate = spec.model_dump(mode="json")
+        duplicate["metric_ids"] = ["pearson_correlation", "pearson_correlation"]
+        with self.assertRaisesRegex(ValidationError, "stage metric IDs must be unique"):
+            EvaluateSpec.model_validate(duplicate)
 
     def test_predictions_may_use_a_project_defined_bundle_format(self) -> None:
         """Accept a prediction bundle with an exact project-owned loader path."""
@@ -1452,6 +1461,65 @@ def test_stage_reuse_default_and_explicit_opt_out_roundtrip() -> None:
     assert (
         TrainApplication.model_validate_json(recomputed.model_dump_json()) == recomputed
     )
+
+
+def test_artifact_loader_wraps_malformed_worker_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retain the loader's invalid-result error for malformed worker bytes."""
+    result = tmp_path / "result.json"
+    context = artifact_loaders.ArtifactLoaderWorkerContext(
+        workspace_root=tmp_path,
+        loader=artifact_loader_ref("project/loaders/parameters.py"),
+        loader_path=tmp_path / "loader.py",
+        artifact_name="model",
+        artifact_path=tmp_path / "model.bin",
+        run=RunPlan.model_validate(run_payload()),
+        result_path=result,
+    )
+
+    def malformed_result(request) -> None:
+        """Simulate a worker that returns a malformed JSON document."""
+        result.write_text("{", encoding="utf-8")
+
+    monkeypatch.setattr(artifact_loaders, "execute_worker", malformed_result)
+    with pytest.raises(
+        artifact_loaders.ArtifactLoaderError, match="wrote an invalid result"
+    ):
+        artifact_loaders.execute_artifact_loader(tmp_path, context)
+
+
+def test_canonical_document_digest_keeps_unicode_and_null_policies() -> None:
+    """Hash sorted UTF-8 JSON, retaining nulls inside plain mappings."""
+
+    class Inner(BaseModel):
+        label: str
+        absent: str | None = None
+
+    class Document(BaseModel):
+        absent: str | None = None
+        inner: Inner
+        mapping: dict[str, str | None]
+
+    document = Document(inner=Inner(label="é"), mapping={"z": None, "a": "雪"})
+    complete = (
+        '{"absent":null,"inner":{"absent":null,"label":"é"},'
+        '"mapping":{"a":"雪","z":null}}'
+    )
+    semantic = '{"inner":{"label":"é"},"mapping":{"a":"雪","z":null}}'
+    for candidate in (
+        document,
+        Document(inner=document.inner, mapping={"a": "雪", "z": None}),
+    ):
+        assert (
+            document_digest(candidate)
+            == hashlib.sha256(complete.encode("utf-8")).hexdigest()
+        )
+        assert (
+            semantic_document_digest(candidate)
+            == hashlib.sha256(semantic.encode("utf-8")).hexdigest()
+        )
 
 
 def test_stage_context_digest_ignores_absent_schema_extensions() -> None:

@@ -80,12 +80,13 @@ def test_config_type_validates_project_fields(tmp_path: Path) -> None:
     assert validated["learning_rate"] == 0.1
 
 
-def test_config_type_rejects_invalid_project_values(tmp_path: Path) -> None:
+@pytest.mark.parametrize("validate", [validate_config, instantiate_config])
+def test_config_type_rejects_invalid_project_values(tmp_path: Path, validate) -> None:
     """Propagate project Pydantic constraints for an invalid config value."""
     path, raw = _model_file(tmp_path)
 
     with pytest.raises(ValidationError, match="greater than 0"):
-        validate_config(
+        validate(
             path,
             _reference(raw),
             config.TrainConfig.model_validate({"epochs": 0, "learning_rate": 0.1}),
@@ -93,7 +94,8 @@ def test_config_type_rejects_invalid_project_values(tmp_path: Path) -> None:
         )
 
 
-def test_config_type_rejects_implicit_defaults(tmp_path: Path) -> None:
+@pytest.mark.parametrize("validate", [validate_config, instantiate_config])
+def test_config_type_rejects_implicit_defaults(tmp_path: Path, validate) -> None:
     """Require every effective project-model value in the frozen mapping."""
     raw = (
         b"from viper import config\n\n"
@@ -112,7 +114,7 @@ def test_config_type_rejects_implicit_defaults(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ConfigValidationError, match="every effective"):
-        validate_config(
+        validate(
             path,
             reference,
             config.TrainConfig.model_validate({"epochs": 2}),
@@ -120,12 +122,13 @@ def test_config_type_rejects_implicit_defaults(tmp_path: Path) -> None:
         )
 
 
-def test_config_type_rejects_type_coercion(tmp_path: Path) -> None:
+@pytest.mark.parametrize("validate", [validate_config, instantiate_config])
+def test_config_type_rejects_type_coercion(tmp_path: Path, validate) -> None:
     """Keep project field types identical to the frozen JSON value types."""
     path, raw = _model_file(tmp_path)
 
     with pytest.raises(ValidationError):
-        validate_config(
+        validate(
             path,
             _reference(raw),
             config.TrainConfig.model_validate({"epochs": "2", "learning_rate": 0.1}),
@@ -279,7 +282,7 @@ def test_stage_config_validation_runs_in_a_worker(tmp_path: Path) -> None:
     stage_path.parent.mkdir(parents=True)
     stage_path.write_bytes(serialize_document(stage))
 
-    validated = validate_stage_config(tmp_path, stage_path, stage)
+    validated = validate_stage_config(tmp_path, stage_path)
 
     assert validated["epochs"] == 2
     assert validated["learning_rate"] == 0.1
@@ -293,4 +296,4 @@ def test_stage_config_validation_runs_in_a_worker(tmp_path: Path) -> None:
     )
     stage_path.write_bytes(serialize_document(invalid_stage))
     with pytest.raises(ConfigValidationError, match="worker failed"):
-        validate_stage_config(tmp_path, stage_path, invalid_stage)
+        validate_stage_config(tmp_path, stage_path)

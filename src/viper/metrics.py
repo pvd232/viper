@@ -58,6 +58,24 @@ class MetricDependency(ProtocolModel):
     )
 
 
+def _validate_metric_lifecycle(
+    mode: MetricMode,
+    dependencies: tuple[MetricDependency, ...],
+    comparator: FloatComparator | None,
+    error: type[Exception],
+) -> None:
+    """Enforce identical declaration predicates at both construction boundaries."""
+    identities = tuple((item.source, item.name) for item in dependencies)
+    if len(set(identities)) != len(identities):
+        raise error("metric dependencies must be unique")
+    if mode == "stateful" and (dependencies or comparator is not None):
+        raise error("stateful metrics do not declare dependencies or a comparator")
+    if mode == "stateless" and bool(dependencies) != (comparator is not None):
+        raise error(
+            "recomputed stateless metrics require dependencies and a comparator"
+        )
+
+
 class MetricSpec(ProtocolModel):
     """Bind one metric identity to its implementation and frozen config."""
 
@@ -73,21 +91,9 @@ class MetricSpec(ProtocolModel):
     @model_validator(mode="after")
     def validate_lifecycle(self) -> MetricSpec:
         """Match the implementation mode with its runtime configuration."""
-        identities = tuple((item.source, item.name) for item in self.dependencies)
-        if len(set(identities)) != len(identities):
-            raise ValueError("metric dependencies must be unique")
-        if self.mode == "stateful" and (
-            self.dependencies or self.comparator is not None
-        ):
-            raise ValueError(
-                "stateful metrics do not declare dependencies or a comparator"
-            )
-        if self.mode == "stateless" and bool(self.dependencies) != (
-            self.comparator is not None
-        ):
-            raise ValueError(
-                "recomputed stateless metrics require dependencies and a comparator"
-            )
+        _validate_metric_lifecycle(
+            self.mode, self.dependencies, self.comparator, ValueError
+        )
         return self
 
 
@@ -479,19 +485,7 @@ def measure(
     """Configure one decorated metric for later freezing."""
     definition = metric_definition(implementation)
     selected_config = MetricConfig() if config is None else config
-    identities = tuple((item.source, item.name) for item in dependencies)
-    if len(set(identities)) != len(identities):
-        raise MetricError("metric dependencies must be unique")
-    if definition.mode == "stateful" and (dependencies or comparator is not None):
-        raise MetricError(
-            "stateful metrics do not declare dependencies or a comparator"
-        )
-    if definition.mode == "stateless" and bool(dependencies) != (
-        comparator is not None
-    ):
-        raise MetricError(
-            "recomputed stateless metrics require dependencies and a comparator"
-        )
+    _validate_metric_lifecycle(definition.mode, dependencies, comparator, MetricError)
     return MetricDraft(
         implementation=implementation,
         config=selected_config,

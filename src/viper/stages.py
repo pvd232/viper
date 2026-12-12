@@ -196,7 +196,6 @@ class StageApplication(ProtocolModel):
                 or parts[5] != "artifacts"
                 or re.fullmatch(r"[a-z][a-z0-9_]*", parts[6]) is None
                 or parts[7] != name
-                or (output.kind == "file" and len(parts) < 9)
             ):
                 raise ValueError(
                     f"output {name!r} path must use its stage and output identity"
@@ -402,8 +401,6 @@ class EvalApplication(ComputationApplication):
         """Require the objective, fixed inputs, splits, and prediction artifact."""
         if self.objective.metric_id not in self.metric_ids:
             raise ValueError("eval objective must occur in stage metric IDs")
-        if len(set(self.metric_ids)) != len(self.metric_ids):
-            raise ValueError("eval metric IDs must be unique")
         if len(set(self.split_inputs)) != len(self.split_inputs):
             raise ValueError("eval split input names must be unique")
         model_input = self.inputs.get(keys.Train.MODEL)
