@@ -6,7 +6,7 @@
 
 - Show readable artifact search results with repeatable filters and complete run IDs.
 - Inspect artifact batches in a compact table; expand canonical storage locations
-  with `--paths` and explicit workspace/run aliases.
+  with `--paths` as absolute local paths and full remote URIs.
 - Inspect saved retention preferences, workspace defaults, shared-file policy,
   local copies, and recorded backing through the CLI, typed API, and read-mode MCP.
 - Select an artifact for inspection or retention through one catalog lookup by
