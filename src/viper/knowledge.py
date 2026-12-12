@@ -722,17 +722,23 @@ KnowledgeRecord = (
     | RetrievalJudgment
 )
 
-_RECORD_TYPES: dict[KnowledgeRecordKind, type[ProtocolModel]] = {
-    "ontology": OntologySpec,
-    "assignment": DeclaredPrimitiveAssignment,
-    "modulation": Modulation,
-    "effect": EffectEstimate,
-    "impact_policy": ImpactPolicy,
-    "impact": ImpactAssessment,
-    "diagnostic": DiagnosticSignature,
-    "assertion": JournalAssertion,
-    "vector": KnowledgeVector,
-    "retrieval_judgment": RetrievalJudgment,
+ASSIGNMENT_TYPES = (
+    DeclaredPrimitiveAssignment,
+    InferredPrimitiveAssignment,
+    ReviewedPrimitiveAssignment,
+)
+
+KNOWLEDGE_RECORD_TYPES: dict[KnowledgeRecordKind, tuple[type[ProtocolModel], ...]] = {
+    "ontology": (OntologySpec,),
+    "assignment": ASSIGNMENT_TYPES,
+    "modulation": (Modulation,),
+    "effect": (EffectEstimate,),
+    "impact_policy": (ImpactPolicy,),
+    "impact": (ImpactAssessment,),
+    "diagnostic": (DiagnosticSignature,),
+    "assertion": (JournalAssertion,),
+    "vector": (KnowledgeVector,),
+    "retrieval_judgment": (RetrievalJudgment,),
 }
 
 
@@ -746,18 +752,7 @@ class KnowledgeRecordEnvelope(ProtocolModel):
     @model_validator(mode="after")
     def validate_kind(self) -> Self:
         """Require the discriminator to name the concrete record type."""
-        if self.record_kind == "assignment":
-            valid = isinstance(
-                self.value,
-                (
-                    DeclaredPrimitiveAssignment,
-                    InferredPrimitiveAssignment,
-                    ReviewedPrimitiveAssignment,
-                ),
-            )
-        else:
-            valid = isinstance(self.value, _RECORD_TYPES[self.record_kind])
-        if not valid:
+        if not isinstance(self.value, KNOWLEDGE_RECORD_TYPES[self.record_kind]):
             raise ValueError("knowledge record kind differs from its value")
         return self
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -348,13 +347,12 @@ def execute_stage_process(
         raise StageExecutionError(
             f"stage implementation is missing: {stage_spec.implementation.path}"
         )
-    implementation_raw = implementation_path.read_bytes()
-    if len(implementation_raw) != stage_spec.implementation.bytes:
-        raise StageExecutionError("stage implementation byte count differs")
-    if hashlib.sha256(implementation_raw).hexdigest() != (
-        stage_spec.implementation.sha256
+    if mismatch := byte_identity_mismatch(
+        implementation_path.read_bytes(),
+        stage_spec.implementation.bytes,
+        stage_spec.implementation.sha256,
     ):
-        raise StageExecutionError("stage implementation SHA-256 differs")
+        raise StageExecutionError(f"stage implementation {mismatch[0]} differs")
 
     try:
         validate_stage_config(
