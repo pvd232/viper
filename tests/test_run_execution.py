@@ -57,6 +57,7 @@ from viper._cloud import (
 )
 from viper._git_proof import capture_git_file_proof, proof_member_path
 from viper._graph import PromotionInventory, RunGraphReader
+from viper._modules import load_module
 from viper._source import RunFetcher
 from viper._verification.storage import read_attempt_reference
 from viper._workers.objects import reference_object
@@ -146,6 +147,7 @@ from viper.metrics import (
     min as minimize,
 )
 from viper.outputs import OutputSpec, output
+from viper.preflight import PreflightReport
 from viper.references import (
     CallableRef,
     GcsFileRef,
@@ -181,11 +183,16 @@ from viper.runtime import (
     CUDAComputeSpec,
     ExecutionPolicyRef,
     LocalEnvSpec,
+    NumPyReproducibilitySpec,
     observe_gce_provisioning,
 )
 from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
 from viper.runtime import LocalEnvSpec as LocalEnvironmentSpec
-from viper.serialization import parse_yaml_bytes, serialize_document
+from viper.serialization import (
+    load_stage_document,
+    parse_yaml_bytes,
+    serialize_document,
+)
 from viper.stages import (
     ComputationApplication,
     ComputationResult,
@@ -2261,6 +2268,176 @@ def test_post_stage_metric_failure_preserves_successful_process_logs(
         item.stored_at.path.endswith("prepare.stderr.log")
         for item in result.latest_attempt.log_files
     )
+
+
+@pytest.mark.parametrize("source_state", ("dirty", "absent", "matching"))
+def test_transitive_source_admission_precedes_payload_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_state: str
+) -> None:
+    """Check frozen source before reading a stored artifact or invoking a stage."""
+    root = tmp_path
+    run_git(root, "init", "--quiet")
+    run_git(root, "config", "user.email", "viper@example.com")
+    run_git(root, "config", "user.name", "VIPER Test")
+    run_git(root, "remote", "add", "origin", REPOSITORY)
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "environment.yml").write_text("name: test\n")
+    (root / "producer.py").write_text(
+        "from viper.config import BuildConfig\n"
+        "from viper.stages import build\n"
+        "@build(config=BuildConfig)\n"
+        "def produce(context):\n"
+        "    context.outputs['atlas'].write_bytes(b'atlas')\n"
+        "def load(path):\n"
+        "    return path.read_bytes()\n"
+    )
+    (root / "consumer.py").write_text(
+        "from pathlib import Path\n"
+        "from viper.config import BuildConfig\n"
+        "from viper.stages import build\n"
+        "from producer import load\n"
+        "from bridge import transform\n"
+        "@build(config=BuildConfig)\n"
+        "def consume(context):\n"
+        "    Path('stage-called').touch()\n"
+        "    context.outputs['qc'].write_bytes("
+        "transform(context.inputs['atlas'].read_bytes()))\n"
+    )
+    (root / "bridge.py").write_text(
+        "from leaf import suffix\ndef transform(data):\n    return data + suffix()\n"
+    )
+    leaf = root / "leaf.py"
+    if source_state != "absent":
+        leaf.write_text("def suffix():\n    return b'1'\n")
+    run_git(root, "add", ".")
+    run_git(root, "commit", "--quiet", "-m", "source")
+    commit = run_git(root, "rev-parse", "HEAD")
+    source = GitSource(repository=REPOSITORY, commit=commit)
+    environment = LocalEnvSpec(
+        lockfile=GitFileRef(
+            repository=source.repository, commit=commit, path="environment.yml"
+        ),
+        python_env=python_environment(),
+    )
+    settings = NumPyReproducibilitySpec(framework="numpy")
+
+    with load_module(root / "producer.py", root=root) as (module, _):
+        producer_plan = freeze_run_plan(
+            root,
+            plan(
+                stage=stage(
+                    module.produce,
+                    outputs={
+                        "atlas": output(
+                            path="atlas.bin",
+                            loader=module.load,
+                            data_role=DataRole.TRAIN,
+                        )
+                    },
+                ),
+                source=source,
+                env=environment,
+                reproducibility=settings,
+            ),
+        )
+    producer = execute_attempt(
+        root, producer_plan.files[-1], plan=producer_plan.reference
+    )
+    if source_state != "matching":
+        leaf.write_text("def suffix():\n    return b'2'\n")
+        if source_state == "absent":
+            run_git(root, "add", "leaf.py")
+
+    with load_module(root / "consumer.py", root=root) as (module, _):
+        frozen = freeze_run_plan(
+            root,
+            plan(
+                stage=stage(
+                    module.consume,
+                    inputs={
+                        "atlas": run_artifact(
+                            producer.path,
+                            "build",
+                            "atlas",
+                            path="inputs/atlas.bin",
+                            data_role=DataRole.TRAIN,
+                        )
+                    },
+                    outputs={
+                        "qc": output(
+                            path="qc.bin", loader=module.load, data_role=DataRole.TRAIN
+                        )
+                    },
+                ),
+                source=source,
+                env=environment,
+                reproducibility=settings,
+            ),
+        )
+    spec = load_stage_document(
+        parse_yaml_bytes((root / frozen.run.stages[0].spec).read_bytes())
+    )
+    assert isinstance(spec, ComputationApplication)
+    dependencies = {dep.path: dep for dep in spec.implementation.dependencies}
+    assert set(dependencies) == {"bridge.py", "leaf.py"}
+    assert (
+        dependencies["leaf.py"].sha256 == hashlib.sha256(leaf.read_bytes()).hexdigest()
+    )
+    assert frozen.run.source.commit == commit
+
+    payload_reads: list[str] = []
+    reports: list[PreflightReport] = []
+    original_path = RunFetcher.path
+    original_preflight = _attempt.preflight_plan
+
+    def observe_payload(fetcher: RunFetcher, reference: ResolvedFileRef) -> Path:
+        """Observe actual payload-path resolution, not metadata reads."""
+        if reference.stored_at.path.endswith("/atlas.bin"):
+            payload_reads.append(reference.stored_at.path)
+        return original_path(fetcher, reference)
+
+    def observe_preflight(*args: Any, **kwargs: Any) -> PreflightReport:
+        """Keep the actual report from the coordinator's admission check."""
+        report = original_preflight(*args, **kwargs)
+        reports.append(report)
+        return report
+
+    monkeypatch.setattr(RunFetcher, "path", observe_payload)
+    monkeypatch.setattr(_attempt, "preflight_plan", observe_preflight)
+    invoke = Mock(wraps=_attempt.execute_stage_process)
+    monkeypatch.setattr(_attempt, "execute_stage_process", invoke)
+
+    if source_state == "matching":
+        result = execute_attempt(root, frozen.files[-1], plan=frozen.reference)
+        assert result.status == "succeeded"
+        assert reports[0].ready
+        assert payload_reads
+        assert invoke.call_count == 1
+        assert (root / "stage-called").exists()
+    else:
+        # Record the real failure boundary, including a baseline that succeeds.
+        try:
+            result = execute_attempt(root, frozen.files[-1], plan=frozen.reference)
+        except RunError as error:
+            result = error.result
+            assert result is not None
+        assert not reports[0].ready, (
+            f"preflight admitted {source_state} dependency: "
+            f"status={result.status}, payload_reads={len(payload_reads)}, "
+            f"stage_invocations={invoke.call_count}, "
+            f"failure={result.latest_attempt.failure}"
+        )
+        assert any(
+            check.status == "failure" and "leaf.py" in check.message
+            for check in reports[0].checks
+        )
+        assert result.status == "failed"
+        assert result.latest_attempt.failure is not None
+        assert result.latest_attempt.failure.code == "preflight_failed"
+        assert result.completed_stage_ids == ()
+        assert not payload_reads
+        invoke.assert_not_called()
+        assert not (root / "stage-called").exists()
 
 
 def test_preflight_failure_exposes_no_completed_stage(

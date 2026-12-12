@@ -699,6 +699,16 @@ def verify_stage_plan(
                 implementation,
                 f"implementation of stage {stage.stage_id!r}",
             )
+            for dependency in implementation.dependencies:
+                label = f"stage {stage.stage_id!r} dependency {dependency.path!r}"
+                try:
+                    raw = retrieve(_source_file(run, dependency.path))
+                except (KeyError, OSError, VerificationError) as exc:
+                    raise VerificationError(
+                        f"{label} is unavailable in frozen Git"
+                    ) from exc
+                if mismatch(raw, dependency.bytes, dependency.sha256):
+                    raise VerificationError(f"{label} differs from frozen Git")
 
         artifact_root = f"{run_root(run)}/artifacts/"
         for artifact_name, artifact in spec.outputs.items():

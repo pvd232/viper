@@ -43,6 +43,7 @@ from .stages import (
     DownloadApplication,
     StageApplicationUnion,
     validate_stage_definition,
+    verify_stage_dependency_bytes,
 )
 from .storage import ArtifactStore
 from .verification import (
@@ -182,6 +183,10 @@ def preflight_plan(
         )
     if session is not None and plan is not None:
         with _check(checks, "plan.records", run.run_id):
+            for stage in documents.values():
+                if isinstance(stage, ComputationApplication):
+                    for dependency in stage.implementation.dependencies:
+                        verify_stage_dependency_bytes(root, dependency)
             verified = session.verify_plan(plan)
 
     active_python_env = observe_python_env()
