@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -17,7 +18,7 @@ import pytest
 
 import viper.artifacts as artifact_access
 from examples.cpu_quickstart import training as quickstart_training
-from tests._documentation import ROOT, python_blocks
+from tests._documentation import ROOT, code_blocks, python_blocks
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper import _subprocess as subprocess
 from viper import api, execution
@@ -31,6 +32,7 @@ from viper.authoring import (
     RunArtifactDraft,
     freeze_stage_plan,
     input,
+    plan,
     run_artifact,
 )
 from viper.benchmark import BenchmarkResult
@@ -176,6 +178,21 @@ def _independent_stage(
     return result
 
 
+@pytest.mark.documentation(
+    ("docs/tutorials/inspect-results.md", "python", (0,)),
+    ("docs/tutorials/stages.md", "python", (0,)),
+    ("docs/tutorials/knowledge-search.md", "python", (0,)),
+    ("docs/how-to/variants-and-replicates.md", "python", (0, 1)),
+    ("docs/how-to/retry-restore-compare.md", "python", (1, 2, 3)),
+    ("docs/tutorials/inspect-results.md", "bash", (0,)),
+    ("docs/tutorials/stages.md", "bash", (0,)),
+    ("docs/tutorials/knowledge-search.md", "bash", (0,)),
+    ("docs/how-to/catalog-knowledge-mcp.md", "bash", (0,)),
+    ("docs/how-to/journals.md", "bash", (0,)),
+    ("docs/how-to/retry-restore-compare.md", "bash", (0,)),
+    ("docs/how-to/stages.md", "bash", (0, 1)),
+    ("docs/how-to/variants-and-replicates.md", "bash", (0,)),
+)
 @pytest.mark.parametrize(
     "example",
     (
@@ -203,6 +220,7 @@ def test_extended_examples_execute_complete_workflows(
     host, port, received = local_http_server
     shutil.copytree("examples", root / "examples")
     shutil.copy("pyproject.toml", root / "pyproject.toml")
+    shutil.copy("uv.lock", root / "uv.lock")
     documents = {
         "variants.py": "docs/how-to/variants-and-replicates.md",
         "inspect_results.py": "docs/tutorials/inspect-results.md",
@@ -210,9 +228,47 @@ def test_extended_examples_execute_complete_workflows(
         "knowledge_search.py": "docs/tutorials/knowledge-search.md",
     }
     if example in documents:
-        # Execute the code readers copy, including its imports and main().
+        # Execute the code readers copy, including its imports and entry point.
         program = python_blocks(Path(documents[example]).read_text())[0]
         (root / "examples" / example).write_text(program + "\n")
+    if example == "variants.py":
+        script = root / "examples" / example
+        explicit = python_blocks(
+            (ROOT / "docs/how-to/variants-and-replicates.md").read_text()
+        )[1]
+        program = script.read_text() + '\nif __name__ == "__main__":\n'
+        program += "\n".join("    " + line for line in explicit.splitlines())
+        program += "\n    assert {draft.run_id for draft in drafts} == {\n"
+        program += (
+            '        "01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAW",\n'
+        )
+        program += (
+            '        "01ARZ3NDEKTSV4RRFFQ69G5FAX", "01ARZ3NDEKTSV4RRFFQ69G5FAY",\n'
+        )
+        program += "    }\n"
+        script.write_text(program)
+    launchers = {
+        "inspect_results.py": (
+            ("docs/tutorials/inspect-results.md", 0),
+            ("docs/how-to/catalog-knowledge-mcp.md", 0),
+        ),
+        "stages.py": (("docs/tutorials/stages.md", 0),),
+        "knowledge_search.py": (("docs/tutorials/knowledge-search.md", 0),),
+        "variants.py": (("docs/how-to/variants-and-replicates.md", 0),),
+        "evaluation.py": (("docs/how-to/stages.md", 0),),
+        "reuse.py": (("docs/how-to/stages.md", 1),),
+        "journal_search.py": (("docs/how-to/journals.md", 0),),
+        "export_run.py": (("docs/how-to/retry-restore-compare.md", 0),),
+    }
+    command = (sys.executable, "-m", f"examples.{Path(example).stem}")
+    for document, block_index in launchers.get(example, ()):
+        arguments = shlex.split(
+            code_blocks((ROOT / document).read_text(), "bash")[block_index]
+        )
+        assert arguments[0] == "python"
+        documented = (sys.executable, *arguments[1:])
+        assert documented == command
+        command = documented
     if example == "download_training.py":
         # Exercise the real HTTP client against a controlled server. Only the
         # endpoint changes; the declared dataset digest is retained.
@@ -240,7 +296,7 @@ def test_extended_examples_execute_complete_workflows(
     if example == "journal_search.py":
         timeout_seconds = 2 * JournalSettings().timeout_seconds + 120
     completed = subprocess.run(
-        (sys.executable, "-m", f"examples.{Path(example).stem}"),
+        command,
         cwd=root,
         env=environment,
         capture_output=True,
@@ -546,6 +602,11 @@ def test_extended_examples_execute_complete_workflows(
             assert store.read(proof_ref) == serialize_document(proof)
 
 
+@pytest.mark.documentation(
+    ("docs/how-to/cloud-storage.md", "python", (0, 1, 2, 3, 4, 5, 6)),
+    ("docs/how-to/cloud-storage.md", "bash", (2, 3)),
+    ("docs/how-to/catalog-knowledge-mcp.md", "python", (1,)),
+)
 def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -556,6 +617,7 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     shutil.copy(ROOT / "examples/cpu_quickstart.py", source_path)
     shutil.copytree(ROOT / "examples/data", root / "examples/data")
     shutil.copy(ROOT / "pyproject.toml", root / "pyproject.toml")
+    shutil.copy(ROOT / "uv.lock", root / "uv.lock")
     (root / "viper.toml").write_text(
         "[workspace]\nschema_version = 2\n"
         '[storage]\ndestination = "viper://researcher/model_runs"\noffload = true\n'
@@ -580,6 +642,18 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
 
     provider = InMemoryViperCloudProvider(root)
     cloud = install_in_memory_cloud(monkeypatch, root, provider)
+
+    def reject_real_provider(_self: ViperCloud, _repository: object) -> None:
+        """Fail locally when a new path omits the in-memory transport."""
+        raise AssertionError("Cloud guide tests require an explicit in-memory provider")
+
+    monkeypatch.setattr(ViperCloud, "_create_provider", reject_real_provider)
+    monkeypatch.setattr(
+        "viper.execution._promotion.ViperCloud",
+        lambda selected, repository: ViperCloud(
+            selected, repository, provider=provider
+        ),
+    )
     monkeypatch.setattr(
         ViperCloud, "for_target", classmethod(lambda cls, root, target: cloud)
     )
@@ -590,9 +664,20 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
         "viper._offload._wake_if_idle", lambda operation: drain_once(root)
     )
 
-    programs = python_blocks((ROOT / "docs/how-to/cloud-storage.md").read_text())
-    training: dict[str, Any] = {}
-    exec(compile(programs[0], "train_cloud.py", "exec"), training)
+    guide = (ROOT / "docs/how-to/cloud-storage.md").read_text()
+    programs = python_blocks(guide)
+    launchers = code_blocks(guide, "bash")
+    training_args = shlex.split(launchers[2])
+    inference_args = shlex.split(launchers[3])
+    assert training_args == ["python", "train_cloud.py"]
+    assert inference_args == ["python", "infer_cloud.py"]
+    (root / training_args[1]).write_text(programs[0])
+    (root / inference_args[1]).write_text(programs[1])
+    training: dict[str, Any] = {"__name__": "__main__"}
+    exec(
+        compile((root / training_args[1]).read_text(), training_args[1], "exec"),
+        training,
+    )
     result = training["result"]
     assert isinstance(result, RunExecutionResult)
     assert training["status"].status == "complete"
@@ -617,11 +702,28 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
         )
 
     assert not model_is_local()
+    sync_program = python_blocks(
+        (ROOT / "docs/how-to/catalog-knowledge-mcp.md").read_text()
+    )[1]
+    monkeypatch.setattr(
+        "builtins.input", lambda prompt: "https://github.com/example/viper"
+    )
+    synchronized: dict[str, Any] = {}
+    exec(compile(sync_program, "documented_cloud_sync", "exec"), synchronized)
+    assert synchronized["sync"].rejected == 0
+    assert (
+        synchronized["index"]
+        .artifacts(
+            ArtifactQuery(experiment_id="cpu_quickstart", artifact_names=("model",))
+        )
+        .items
+        == rows
+    )
     for index, answer in ((1, str(result.path)), (2, "0")):
         monkeypatch.setattr("builtins.input", lambda prompt, answer=answer: answer)
         inference: dict[str, Any] = {}
         before = len(provider.fetch_to_path_calls)
-        exec(compile(programs[index], "infer_cloud.py", "exec"), inference)
+        exec(compile(programs[index], inference_args[1], "exec"), inference)
         assert inference["predictions"] == pytest.approx([8.0, 10.0, 12.0], abs=1e-4)
         assert inference["stream"].closed
         assert any(
@@ -631,6 +733,36 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
         drain_once(root)
         assert not model_is_local()
         assert result.path.is_file()
+
+    # The guide's outer workflow publishes a separately retained prediction file.
+    monkeypatch.setattr("builtins.input", lambda prompt: str(result.path))
+    published_predictions: dict[str, Any] = {}
+    exec(compile(programs[4], "publish_predictions.py", "exec"), published_predictions)
+    assert published_predictions["status"].status == "complete"
+    assert published_predictions["stream"].closed
+    drain_once(root)
+    read_predictions: dict[str, Any] = {}
+    exec(compile(programs[5], "read_predictions.py", "exec"), read_predictions)
+    assert json.loads(read_predictions["data"]) == pytest.approx([8, 10, 12], abs=1e-4)
+
+    # Create a local original, then exercise the documented promotion operation.
+    configuration = (root / "viper.toml").read_text()
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    try:
+        local_result = execution.run(plan(experiment=module.study))
+    finally:
+        (root / "viper.toml").write_text(configuration)
+    assert isinstance(local_result.reference.stored_at, LocalFileRef)
+    monkeypatch.setattr("builtins.input", lambda prompt: str(local_result.path))
+    promotion: dict[str, Any] = {}
+    exec(compile(programs[6], "promote_run.py", "exec"), promotion)
+    assert promotion["promoted"].stored_at.kind == "gcs"
+    assert promotion["stream"].closed
+    promoted_model = artifact_access.artifact(promotion["promoted"])
+    assert isinstance(promoted_model, FileObject)
+    assert json.loads(promoted_model.read_text())["weight"] == pytest.approx(
+        2, abs=1e-5
+    )
 
     # Run the receiving-machine program with only the cloud settings.
     relative = result.path.relative_to(root).as_posix()
@@ -662,13 +794,24 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     assert len(provider.upload_calls) == uploads
 
 
-def test_cpu_quickstart_executes_and_verifies_one_run(tmp_path: Path) -> None:
+@pytest.mark.documentation(
+    ("README.md", "python", (0, 1, 2)),
+    ("docs/tutorials/getting-started.md", "python", (0, 1, 2, 3)),
+    ("docs/tutorials/getting-started.md", "bash", (1,)),
+)
+@pytest.mark.parametrize("document", ("README.md", "docs/tutorials/getting-started.md"))
+def test_cpu_quickstart_executes_and_verifies_one_run(
+    tmp_path: Path, document: str
+) -> None:
     """Execute the canonical quickstart and verify its saved outputs and rerun."""
     root = tmp_path / "quickstart"
     (root / "examples" / "data").mkdir(parents=True)
-    shutil.copy("examples/cpu_quickstart.py", root / "examples/cpu_quickstart.py")
+    (root / "examples/cpu_quickstart.py").write_text(
+        "\n\n".join(python_blocks((ROOT / document).read_text())) + "\n"
+    )
     shutil.copy("examples/data/tiny.csv", root / "examples/data/tiny.csv")
     shutil.copy("pyproject.toml", root / "pyproject.toml")
+    shutil.copy("uv.lock", root / "uv.lock")
     (root / "viper.toml").write_text(
         "[workspace]\nschema_version = 2\n",
         encoding="utf-8",
@@ -683,8 +826,12 @@ def test_cpu_quickstart_executes_and_verifies_one_run(tmp_path: Path) -> None:
 
     environment = os.environ.copy()
     environment["PYTHONPATH"] = str(Path.cwd() / "src")
+    arguments = shlex.split(
+        code_blocks((ROOT / "docs/tutorials/getting-started.md").read_text(), "bash")[1]
+    )
+    assert arguments == ["python", "examples/cpu_quickstart.py"]
     completed = subprocess.run(
-        (sys.executable, "examples/cpu_quickstart.py"),
+        (sys.executable, *arguments[1:]),
         cwd=root,
         env=environment,
         check=False,
@@ -753,9 +900,18 @@ def test_cpu_quickstart_executes_and_verifies_one_run(tmp_path: Path) -> None:
             line for line in completed.stdout.splitlines() if line.startswith("model: ")
         )
         assert first_model in repeated.stdout
-        assert len(tuple(root.glob("restored/*.json"))) == 2
+        repeated_path = root / next(
+            line.removeprefix("result: ")
+            for line in repeated.stdout.splitlines()
+            if line.startswith("result: ")
+        )
+        repeated_model = artifact_access.artifact(repeated_path)
+        assert isinstance(repeated_model, FileObject)
+        assert repeated_model.identity == model.identity
+        assert repeated_model.read_bytes() == model.read_bytes()
 
 
+@pytest.mark.documentation(("docs/reference/configuration.md", "python", (0,)))
 def test_documented_config_stage_writes_the_selected_rows(tmp_path: Path) -> None:
     """Run the printed stage with two configs and inspect its actual output."""
     namespace = {}
@@ -782,6 +938,7 @@ def test_documented_config_stage_writes_the_selected_rows(tmp_path: Path) -> Non
         namespace["RowLimit"](rows=0)
 
 
+@pytest.mark.documentation(("docs/how-to/inputs.md", "python", (2,)))
 def test_documented_http_request_identifies_the_example_file() -> None:
     """Validate the printed request and loader against the committed CSV bytes."""
     namespace = {}
@@ -797,6 +954,7 @@ def test_documented_http_request_identifies_the_example_file() -> None:
     ) == source.read_text(encoding="utf-8")
 
 
+@pytest.mark.documentation(("docs/how-to/retry-restore-compare.md", "python", (5,)))
 def test_documented_checkpoint_round_trip(capsys: pytest.CaptureFixture[str]) -> None:
     """Execute the complete checkpoint example as printed in the recovery guide."""
     blocks = python_blocks(Path("docs/how-to/retry-restore-compare.md").read_text())
@@ -809,13 +967,17 @@ def test_documented_checkpoint_round_trip(capsys: pytest.CaptureFixture[str]) ->
     assert "Restored model and next batch match." in capsys.readouterr().out
 
 
+@pytest.mark.documentation(
+    ("docs/how-to/stages.md", "python", (3,)),
+    ("docs/how-to/metrics-and-benchmarks.md", "python", (2,)),
+)
 def test_documented_evaluation_writes_predictions_and_computes_rmse(
     tmp_path: Path,
 ) -> None:
     """Execute the printed evaluation and recompute its metric from the output."""
     namespace = {}
     blocks = python_blocks(Path("docs/how-to/stages.md").read_text())
-    exec(blocks[2], namespace)
+    exec(blocks[3], namespace)
     # Constructor inputs stand in for the earlier run; this check executes evaluation.
     reference = RunResultRef(
         sha256="a" * 64,
@@ -877,17 +1039,43 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
         metric_namespace["rmse"].implementation(metric_context)
 
 
+@pytest.mark.documentation(("docs/how-to/stages.md", "python", (1, 2, 4)))
 @pytest.mark.parametrize(
-    "block_index, declared", ((0, "prepared"), (1, "embedded"), (3, "report"))
+    "block_index, declared", ((1, "prepared"), (2, "embedded"), (4, "report"))
 )
 def test_documented_stage_declarations_define_their_own_dependencies(
-    block_index: int, declared: str
+    tmp_path: Path, block_index: int, declared: str
 ) -> None:
     """Each stage snippet declares successfully without another snippet's variables."""
     block = python_blocks(Path("docs/how-to/stages.md").read_text())[block_index]
     namespace = {}
     exec(block, namespace)
     assert namespace[declared].spec.inputs
+    source = tmp_path / "source.csv"
+    source.write_text("x,y\n3,6\n1,2\n2,4\n")
+    output = tmp_path / "result"
+    cases = {
+        1: ("sort_rows", "BuildConfig", "source", "dataset", "x,y\n1,2\n2,4\n3,6\n"),
+        2: (
+            "polynomial_features",
+            "EmbedConfig",
+            "dataset",
+            "features",
+            "[[3.0, 9.0], [1.0, 1.0], [2.0, 4.0]]",
+        ),
+        4: ("count_rows", "DiagnosticConfig", "dataset", "report", "rows: 3\n"),
+    }
+    function, config, input_name, output_name, expected = cases[block_index]
+    namespace[function](
+        StageContext(
+            config=namespace[config](),
+            inputs=LiveOutputObjects({input_name: source}),
+            outputs={output_name: output},
+            metrics={},
+            numpy_generators={},
+        )
+    )
+    assert output.read_text() == expected
 
 
 _POLICY_VERIFY_PROGRAM = """
@@ -946,6 +1134,7 @@ def policy_workspace(tmp_path: Path) -> Path:
         shutil.copy(Path("examples") / name, root / "examples" / name)
     shutil.copy("examples/data/tiny.csv", root / "examples/data/tiny.csv")
     shutil.copy("pyproject.toml", root / "pyproject.toml")
+    shutil.copy("uv.lock", root / "uv.lock")
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     _run(root, "git", "init", "--quiet")
     _run(root, "git", "config", "user.email", "viper@example.com")
@@ -964,7 +1153,6 @@ def test_standalone_download_infers_local_environment(
     root = policy_workspace
     host, port, _ = local_http_server
     body = b"verified response"
-    (root / "uv.lock").write_text("version = 1\n")
     (root / "loader.py").write_text("def load(path):\n    return path.read_bytes()\n")
     (root / "retrieve.py").write_text(
         "from loader import load\n"
@@ -1080,6 +1268,10 @@ def test_read_source_rejects_missing_remote(policy_workspace: Path) -> None:
         read_source(policy_workspace, remote="absent")
 
 
+@pytest.mark.documentation(
+    ("docs/reference/configuration.md", "bash", (0,)),
+    ("docs/tutorials/getting-started.md", "bash", (2,)),
+)
 @pytest.mark.parametrize("mode", ["reproducible", "relaxed", "custom"])
 def test_policy_example_verifies_after_exit(policy_workspace: Path, mode: str) -> None:
     """Verify each saved policy run and reject changed artifact bytes."""
@@ -1087,11 +1279,25 @@ def test_policy_example_verifies_after_exit(policy_workspace: Path, mode: str) -
     environment = {**os.environ, "PYTHONPATH": str(Path.cwd() / "src")}
     # A relaxed child must discard an inherited strict cuBLAS setting.
     environment["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+    commands = []
+    for document, block_index in (
+        ("docs/reference/configuration.md", 0),
+        ("docs/tutorials/getting-started.md", 2),
+    ):
+        lines = code_blocks((ROOT / document).read_text(), "bash")[
+            block_index
+        ].splitlines()
+        selected = next(
+            shlex.split(line) for line in lines if shlex.split(line)[-1] == mode
+        )
+        assert selected == ["python", "examples/execution_policies.py", mode]
+        commands.append((sys.executable, *selected[1:]))
+    assert commands[0] == commands[1]
     records = []
     result_paths: list[Path] = []
     for _ in range(2 if mode == "reproducible" else 1):
         completed = subprocess.run(
-            (sys.executable, "examples/execution_policies.py", mode),
+            commands[0],
             cwd=root,
             env=environment,
             check=True,
@@ -1158,6 +1364,9 @@ def test_read_source_discovers_from_nested_directory(
     assert read_source() == expected
 
 
+@pytest.mark.documentation(
+    ("docs/how-to/metrics-and-benchmarks.md", "python", (0, 1, 6, 7)),
+)
 def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
     """Run the printed metric implementations through their recording handles."""
     blocks = python_blocks(Path("docs/how-to/metrics-and-benchmarks.md").read_text())
@@ -1181,7 +1390,15 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
     mse = MetricHandle(
         namespace["mean_squared_error"], sink, MetricContext(config=config)
     )
-    assert mse.record((1.0, 3.0), (2.0, 5.0), epoch=1, step=1).value == 2.5
+    namespace["context"] = StageContext(
+        config=config,
+        inputs={},
+        outputs={},
+        metrics={"mean_squared_error": mse},
+        numpy_generators={},
+    )
+    exec(compile(blocks[1], "documented_record_call", "exec"), namespace)
+    assert namespace["measurement"].value == 2.5
     saved = json.loads(path.read_text())
     assert (saved["value"], saved["epoch"], saved["step"]) == (2.5, 1, 1)
     for predictions, targets in [((), ()), ((1.0,), (1.0, 2.0))]:

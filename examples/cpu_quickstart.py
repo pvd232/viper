@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from viper import execution
 from viper.artifact_values import FileObject
+from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
-from viper.references import GitFileRef
-from viper.repository import read_source
-from viper.restoration import ArtifactRestoreSelector
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -23,7 +20,6 @@ from viper.resume import (
     save_resume_state,
 )
 from viper.roles import DataRole
-from viper.runtime import LocalEnvSpec, observe_python_env
 from viper.stages import StageContext, train
 
 
@@ -130,31 +126,10 @@ study = experiment(
 )
 
 
-def main() -> None:
-    """Run the training experiment with the default reproducible policy."""
-    source = read_source()
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository, commit=source.commit, path="pyproject.toml"
-        ),
-        python_env=observe_python_env(),
-    )
-    draft = plan(
-        experiment=study,
-        source=source,
-        env=environment,
-    )
-    resolved_run = execution.run(draft)
-    restored = execution.restore(
-        resolved_run.reference,
-        artifacts=(ArtifactRestoreSelector(stage_id="train", artifact_name="model"),),
-        output=Path.cwd() / "restored" / f"{draft.run_id}.json",
-    )
-    model_path = restored.artifacts[0].files[0].path
-    print(f"status: {resolved_run.status}")
-    print(f"model: {model_path.read_text(encoding='utf-8').strip()}")
-    print(f"result: {resolved_run.path}")
-
-
 if __name__ == "__main__":
-    main()
+    draft = plan(experiment=study)
+    resolved_run = execution.run(draft)
+    print(f"status: {resolved_run.status}")
+    with artifact(resolved_run.reference).open() as stream:
+        print(f"model: {stream.read().decode('utf-8').strip()}")
+    print(f"result: {resolved_run.path}")

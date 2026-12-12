@@ -386,3 +386,19 @@ def test_verified_backing_survives_source_removal_and_checks_proof(
     proof.write_bytes(proof.read_bytes() + b" ")
     with pytest.raises(StorageRegistryError, match="proof changed"):
         reopened.backings(second.source, second.source_files[0])
+
+
+def test_wal_registry_still_accepts_explicit_writes(tmp_path: Path) -> None:
+    """Preserve metadata mutation while observation rejects WAL side effects."""
+    registry = StorageRegistry(tmp_path)
+    first = _inventory(tmp_path, {"first.bin": b"first"})
+    registry.register_snapshot(SnapshotSources(inventory=first))
+    with sqlite3.connect(registry.path) as connection:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    second = _inventory(tmp_path, {"second.bin": b"second"})
+
+    registry.register_snapshot(SnapshotSources(inventory=second))
+
+    with sqlite3.connect(registry.path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 2
+        assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"

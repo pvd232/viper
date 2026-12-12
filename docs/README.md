@@ -113,5 +113,5 @@ From the repository root, with `.venv` active:
 
 ```bash
 python -m pytest tests/test_documentation.py -q
-python -m pytest tests/test_readme_workflow.py -q
+python -m pytest tests -q -m documentation
 ```

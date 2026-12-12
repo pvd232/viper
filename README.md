@@ -47,15 +47,14 @@ use application-owned checkpoints. The `gcs`, `hf`, `journal`, `jax`, and
 
 ## Run the CPU quickstart
 
-VIPER requires Python 3.11 or newer. Clone the repository, create an isolated
-environment, and run the CPU example:
+VIPER requires Python 3.11 or newer. Install [uv](https://docs.astral.sh/uv/getting-started/installation/),
+then clone the current examples and install their locked dependencies:
 
 ```bash
-git clone --branch v0.7.2 https://github.com/pvd232/viper.git
+git clone https://github.com/pvd232/viper.git
 cd viper
-python -m venv .venv
+uv sync --locked --extra test
 source .venv/bin/activate
-python -m pip install -e '.[test]'
 python examples/cpu_quickstart.py
 ```
 
@@ -70,7 +69,9 @@ result: /path/to/viper/experiments/cpu_quickstart/runs/baseline/<run-id>/resolve
 ## Follow the execution
 
 The following blocks form the complete [CPU quickstart](examples/cpu_quickstart.py).
-Save them together as `examples/cpu_quickstart.py`, commit the file, and run it.
+The module-level declarations connect the computation to its inputs, outputs, and
+metric. The entry point creates and executes one plan. Save the blocks together
+as `examples/cpu_quickstart.py`, commit the file, and run it.
 
 ### Define the metric and training stage
 
@@ -93,18 +94,15 @@ shows both approaches, with complete training and saved-prediction examples.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from viper import execution
 from viper.artifact_values import FileObject
+from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
 from viper.metrics import MetricContext, measure, metric, min
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
-from viper.references import GitFileRef
-from viper.repository import read_source
-from viper.restoration import ArtifactRestoreSelector
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -113,7 +111,6 @@ from viper.resume import (
     save_resume_state,
 )
 from viper.roles import DataRole
-from viper.runtime import LocalEnvSpec, observe_python_env
 from viper.stages import StageContext, train
 
 
@@ -196,12 +193,12 @@ training = stage(
     file_access="declared",
     inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs={
-        'model': output(
+        "model": output(
             path="model.json",
             loader=load_json,
             data_role=DataRole.TRAIN,
         ),
-        'resume_state': output(
+        "resume_state": output(
             path="resume_state.pt",
             loader=load_state,
             data_role=DataRole.TRAIN,
@@ -225,38 +222,19 @@ study = experiment(
 
 ### Run the experiment
 
-`read_source()` identifies the checked-out commit and repository URL.
-`plan()` uses the reproducible policy by default.
+`plan(experiment=study)` captures the current workspace, Git commit, committed
+`uv.lock`, and installed Python environment. The declarations above describe the
+experiment; the entry point creates and executes one plan. The default execution
+policy is reproducible.
 
 ```python
-def main() -> None:
-    """Run the training experiment with the default reproducible policy."""
-    source = read_source()
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository, commit=source.commit, path="pyproject.toml"
-        ),
-        python_env=observe_python_env(),
-    )
-    draft = plan(
-        experiment=study,
-        source=source,
-        env=environment,
-    )
-    resolved_run = execution.run(draft)
-    restored = execution.restore(
-        resolved_run.reference,
-        artifacts=(ArtifactRestoreSelector(stage_id="train", artifact_name="model"),),
-        output=Path.cwd() / "restored" / f"{draft.run_id}.json",
-    )
-    model_path = restored.artifacts[0].files[0].path
-    print(f"status: {resolved_run.status}")
-    print(f"model: {model_path.read_text(encoding='utf-8').strip()}")
-    print(f"result: {resolved_run.path}")
-
-
 if __name__ == "__main__":
-    main()
+    draft = plan(experiment=study)
+    resolved_run = execution.run(draft)
+    print(f"status: {resolved_run.status}")
+    with artifact(resolved_run.reference).open() as stream:
+        print(f"model: {stream.read().decode('utf-8').strip()}")
+    print(f"result: {resolved_run.path}")
 ```
 
 The complete [policy example](examples/execution_policies.py) runs the same
@@ -292,17 +270,15 @@ for later access.
 
 ## Start your own workspace
 
-Create a dedicated environment outside VIPER's Git repository. Install
-[VIPER 0.7.2](docs/releases/0.7.2.md), then generate a workspace:
+Use the [repository environment](#run-the-cpu-quickstart) to generate the
+current starter outside VIPER's checkout. The generated project pins
+[VIPER 0.7.2](docs/releases/0.7.2.md); uv locks and installs its dependencies:
 
 ```bash
-python -m venv viper-env
-source viper-env/bin/activate
-python -m pip install 'viper-provenance==0.7.2'
-mkdir my-workspace
-cd my-workspace
-viper init
-python -m pip install -e '.[test]'
+viper init ../my-workspace
+cd ../my-workspace
+uv sync --extra test
+source .venv/bin/activate
 python -m pytest -q
 git init
 git remote add origin https://github.com/YOUR_ACCOUNT/my-workspace.git
@@ -331,8 +307,9 @@ printed by the training driver. The starter prepares fixed held-out data,
 fits a numerical model, saves its checkpoint and predictions, and independently
 confirms the benchmark. The generated `run.py` declares its stages directly, seals the holdout once,
 and prepares the current training data for each candidate.
-The scaffold pins the installed VIPER version. The sample journal's learned
-indexing is disabled for offline execution. Replace the stage computations with your model's implementation and
+The scaffold pins the installed VIPER version. Commit `uv.lock` with the
+experiment so source and environment inference can bind the plan to that commit.
+The sample journal's learned indexing is disabled for offline execution. Replace the stage computations with your model's implementation and
 commit changes before execution.
 
 ## Continue a workflow

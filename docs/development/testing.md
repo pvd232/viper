@@ -271,8 +271,10 @@ python -m pytest \
 ```
 
 `test_documentation.py` checks local links, Python snippet syntax, API and CLI
-operation names, release metadata, and documentation navigation. The protocol
-reference links to the installed schemas.
+operation names, release metadata, documentation navigation, and execution-test
+ownership for every executable fence. The `documentation` marker selects the
+tests that run the displayed examples. The protocol reference links to the
+installed schemas.
 
 ## macOS child-process launching
 

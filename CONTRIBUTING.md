@@ -5,20 +5,20 @@ execution evidence, verifier, and tests.
 
 ## Set up the repository
 
-Create and activate a project-local Python environment:
+Install the locked development environment with uv, then activate it:
 
 ```bash
-python -m venv .venv
+uv sync --locked --extra test --extra release --extra mcp
 source .venv/bin/activate
-python -m pip install --editable ".[test,release,mcp]"
 ```
 
 On Windows, activate the environment with `.venv\Scripts\activate`.
 
-The installation command reads VIPER and its dependencies from the current
-checkout. Editable mode makes source changes available immediately. The
-bracketed names add the `test`, `release`, and `mcp` dependency groups declared
-in `pyproject.toml`.
+The sync command installs the current checkout in editable mode and the
+`test`, `release`, and `mcp` extras from the committed `uv.lock`. Source changes
+are available immediately. The quickstart uses this lockfile when `plan()`
+infers the local environment. Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
+first if the command is unavailable.
 
 Confirm that Python resolves from `.venv` before running project commands:
 

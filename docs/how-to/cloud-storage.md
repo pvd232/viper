@@ -79,40 +79,30 @@ and VIPER assigns a new run ID when `plan()` is called.
 
 Save this complete training driver as `train_cloud.py` at the workspace root.
 It imports the existing committed experiment, executes it, and waits for the
-verified cloud publication.
+verified cloud publication. Use the [locked repository environment](../tutorials/getting-started.md#install-the-repository);
+`plan()` captures its source and local environment.
 
 ```python
 from examples.cpu_quickstart import study
 from viper import execution
 from viper.authoring import plan
-from viper.references import GitFileRef
-from viper.repository import read_source
-from viper.runtime import LocalEnvSpec, observe_python_env
 from viper.storage import publication_status
 
-source = read_source()
-environment = LocalEnvSpec(
-    lockfile=GitFileRef(
-        repository=source.repository,
-        commit=source.commit,
-        path="pyproject.toml",
-    ),
-    python_env=observe_python_env(),
-)
-draft = plan(experiment=study, source=source, env=environment)
-result = execution.run(draft)
+if __name__ == "__main__":
+    draft = plan(experiment=study)
+    result = execution.run(draft)
 
-print("Run ID:", result.run_id)
-print("Run YAML:", result.path)
-assert result.publication_path is not None
-print("Publication operation:", result.publication_path)
+    print("Run ID:", result.run_id)
+    print("Run YAML:", result.path)
+    assert result.publication_path is not None
+    print("Publication operation:", result.publication_path)
 
-status = publication_status(
-    result.publication_path, wait=True, timeout_seconds=600
-)
-if status.status != "complete":
-    raise RuntimeError(status.error or status.status)
-print("Publication:", status.status)
+    status = publication_status(
+        result.publication_path, wait=True, timeout_seconds=600
+    )
+    if status.status != "complete":
+        raise RuntimeError(status.error or status.status)
+    print("Publication:", status.status)
 ```
 
 ```bash

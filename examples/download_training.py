@@ -9,10 +9,7 @@ from viper.authoring import download, experiment, plan, replicate, stage, varian
 from viper.http import HttpRequestSpec
 from viper.metrics import min
 from viper.outputs import output
-from viper.references import GitFileRef
-from viper.repository import read_source
 from viper.roles import DataRole
-from viper.runtime import LocalEnvSpec, observe_python_env
 
 fetch_data = download(
     stage_id="download",
@@ -65,24 +62,6 @@ study = experiment(
 )
 
 
-def main() -> None:
-    """Retrieve the declared dataset before starting training."""
-    source = read_source()
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository, commit=source.commit, path="pyproject.toml"
-        ),
-        python_env=observe_python_env(),
-    )
-    result = execution.run(
-        plan(
-            experiment=study,
-            source=source,
-            env=environment,
-        )
-    )
-    print(f"result: {result.status} {result.path}")
-
-
 if __name__ == "__main__":
-    main()
+    result = execution.run(plan(experiment=study))
+    print(f"result: {result.status} {result.path}")

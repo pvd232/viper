@@ -9,34 +9,15 @@ from viper.authoring import plan
 from viper.catalog import ArtifactQuery, MeasurementQuery, RunQuery, catalog
 from viper.inspection import attempt_status
 from viper.knowledge import AssertionQuery, JournalAssertion, JournalEvidence, knowledge
-from viper.references import GitFileRef
-from viper.repository import read_source, resolve_root
+from viper.repository import resolve_root
 from viper.restoration import ArtifactRestoreSelector
-from viper.runtime import LocalEnvSpec, observe_python_env
 
-
-def main() -> None:
-    """Inspect two completed runs and publish the fitted slope as an observation."""
+if __name__ == "__main__":
     root = resolve_root()
-    source = read_source(root)
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository, commit=source.commit, path="pyproject.toml"
-        ),
-        python_env=observe_python_env(),
-    )
-    runs = tuple(
-        execution.run(
-            plan(
-                experiment=study,
-                source=source,
-                env=environment,
-            )
-        )
-        for _ in range(2)
-    )
+    drafts = tuple(plan(experiment=study) for _ in range(2))
+    runs = tuple(execution.run(draft) for draft in drafts)
     left, right = runs
-    trusted = frozenset({str(source.repository)})
+    trusted = frozenset({str(drafts[0].source.repository)})
     checked = api.verify_run(
         api.VerifyRunRequest(
             root=root, path=left.path, trusted_source_repositories=trusted
@@ -111,7 +92,3 @@ def main() -> None:
     index.refresh_knowledge((publication.manifest,))
     observations = index.knowledge.assertions(AssertionQuery(statuses=("proposed",)))
     print(f"observations: {len(observations.items)}")
-
-
-if __name__ == "__main__":
-    main()

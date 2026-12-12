@@ -1,3 +1,5 @@
+include tests/data/generated_project/uv.lock
+include uv.lock
 prune src/viper_provenance.egg-info
 prune docs/development
 prune docs/internal

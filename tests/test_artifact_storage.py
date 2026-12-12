@@ -1,6 +1,7 @@
 """Observe artifact policies and recorded storage without accessing payloads."""
 
 import hashlib
+import json
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -29,6 +30,7 @@ from viper.artifact_values import (
 )
 from viper.artifacts import ArtifactStorageStatus, artifact_storage
 from viper.catalog import CatalogArtifact, CatalogFile
+from viper.cli import main
 from viper.cloud import ViperCloud
 from viper.references import (
     FileIdentity,
@@ -396,3 +398,59 @@ def test_storage_observes_each_shared_identity_once(
         "stat": 3,
     }
     assert all(member.local == status.members[0].local for member in status.members)
+
+
+@pytest.mark.parametrize("sidecars", [False, True])
+@pytest.mark.parametrize("interface", ["python", "cli"])
+def test_storage_rejects_wal_without_changing_files(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    sidecars: bool,
+    interface: str,
+) -> None:
+    """Reject WAL observation before SQLite can create or alter its sidecars."""
+    artifact = catalog_artifact(tmp_path)
+    registry = StorageRegistry(tmp_path)
+    connection = sqlite3.connect(registry.path)
+    try:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        connection.execute("PRAGMA user_version=1")
+        connection.commit()
+        if not sidecars:
+            connection.close()
+        for suffix in ("-wal", "-shm"):
+            assert Path(f"{registry.path}{suffix}").exists() is sidecars
+        before = {
+            path: (path.read_bytes(), path.stat().st_mtime_ns)
+            for path in tmp_path.rglob("*")
+            if path.is_file()
+        }
+
+        if interface == "python":
+            with pytest.raises(StorageRegistryError, match="rollback journal mode"):
+                artifact_storage(artifact, root=tmp_path)
+        else:
+            assert (
+                main(
+                    [
+                        "--json",
+                        "artifact-status",
+                        "--root",
+                        str(tmp_path),
+                        "--run",
+                        str(artifact.run_id),
+                    ]
+                )
+                != 0
+            )
+            result = json.loads(capsys.readouterr().out)
+            assert result["code"] == "invalid_document"
+            assert result["message"] == "document failed validation"
+
+        assert {
+            path: (path.read_bytes(), path.stat().st_mtime_ns)
+            for path in tmp_path.rglob("*")
+            if path.is_file()
+        } == before
+    finally:
+        connection.close()

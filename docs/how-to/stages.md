@@ -31,7 +31,7 @@ config values when a setting must affect computation.
 
 For a single-file input named `dataset`, read through its file value:
 
-```text
+```python
 value = context.input_file("dataset")
 with value.open() as stream:
     dataset = stream.read()

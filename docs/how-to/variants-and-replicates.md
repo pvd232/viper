@@ -42,10 +42,8 @@ from viper.authoring import (
 )
 from viper.metrics import min
 from viper.outputs import output
-from viper.references import GitFileRef
-from viper.repository import read_source, resolve_root
+from viper.repository import resolve_root
 from viper.roles import DataRole
-from viper.runtime import LocalEnvSpec, observe_python_env
 
 training_rows = factor("training_rows", levels=("two", "three"))
 
@@ -60,7 +58,7 @@ def training_variant(name: str, rows: int, level: str) -> VariantDraft:
             input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),
         ),
         outputs={
-            'dataset': output(
+            "dataset": output(
                 path="selected.csv", loader=load_text, data_role=DataRole.TRAIN
             )
         },
@@ -70,8 +68,10 @@ def training_variant(name: str, rows: int, level: str) -> VariantDraft:
         stage_id="train",
         inputs=(prepared.outputs["dataset"],),
         outputs={
-            'model': output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
-            'resume_state': output(
+            "model": output(
+                path="model.json", loader=load_json, data_role=DataRole.TRAIN
+            ),
+            "resume_state": output(
                 path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
             ),
         },
@@ -104,16 +104,8 @@ study = experiment(
 )
 
 
-def main() -> None:
-    """Create one plan per pair and report each batch outcome."""
-    source = read_source()
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository, commit=source.commit, path="pyproject.toml"
-        ),
-        python_env=observe_python_env(),
-    )
-    drafts = expand(study, source=source, env=environment)
+if __name__ == "__main__":
+    drafts = expand(study)
     root = resolve_root()
     batch = execution.run_many(drafts, root=root, max_concurrency=2)
     for entry in batch.runs:
@@ -123,10 +115,6 @@ def main() -> None:
             print(f"{entry.run_id}: failed {entry.failure.message}")
         else:
             print(f"{entry.run_id}: skipped {entry.skip_reason}")
-
-
-if __name__ == "__main__":
-    main()
 ```
 
 Variants declare their names. `replicate(seed=7)` automatically names the
@@ -163,7 +151,7 @@ initial weight, so changing the seed alone preserves its result.
 ## Supply run IDs with expand
 
 Use `expand()` when your caller already has a run ID for every selected pair.
-Inside `main()` above, replace the `drafts = expand(...)` assignment with:
+Inside the entry-point guard above, replace the `drafts = expand(...)` assignment with:
 
 ```python
 drafts = expand(
@@ -178,8 +166,6 @@ drafts = expand(
             "seed_19": "01ARZ3NDEKTSV4RRFFQ69G5FAY",
         },
     },
-    source=source,
-    env=environment,
 )
 ```
 

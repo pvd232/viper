@@ -207,6 +207,21 @@ class StorageRegistry:
             )
             if write:
                 path.parent.mkdir(parents=True, exist_ok=True)
+            else:
+                with path.open("rb") as stream:
+                    wal_mode = 2 in stream.read(20)[18:20]
+                sidecars = (
+                    resolve_path(
+                        self.repository_root,
+                        f"{self.store}/registry.sqlite3{suffix}",
+                        operation="write",
+                    )
+                    for suffix in ("-wal", "-shm")
+                )
+                if wal_mode or any(sidecar.exists() for sidecar in sidecars):
+                    raise StorageRegistryError(
+                        "storage observation requires rollback journal mode"
+                    )
 
             mode = "rwc" if write else "ro"
             cnx = sqlite3.connect(

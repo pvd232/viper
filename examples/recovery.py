@@ -6,10 +6,8 @@ from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.execution.errors import RunError
 from viper.metrics import min
 from viper.outputs import output
-from viper.references import GitFileRef
-from viper.repository import read_source, resolve_root
+from viper.repository import resolve_root
 from viper.roles import DataRole
-from viper.runtime import LocalEnvSpec, observe_python_env
 
 training = stage(
     fit,
@@ -34,21 +32,9 @@ study = experiment(
 )
 
 
-def main() -> None:
-    """Recover the first run and discover its indexed stages in the second plan."""
+if __name__ == "__main__":
     root = resolve_root()
-    source = read_source(root)
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository, commit=source.commit, path="pyproject.toml"
-        ),
-        python_env=observe_python_env(),
-    )
-    draft = plan(
-        experiment=study,
-        source=source,
-        env=environment,
-    )
+    draft = plan(experiment=study)
     try:
         execution.run(draft, timeout_seconds=0.001)
     except RunError:
@@ -79,16 +65,6 @@ def main() -> None:
         ),
         replicates=(replicate(seed=7),),
     )
-    second = execution.run(
-        plan(
-            experiment=reuse_study,
-            source=source,
-            env=environment,
-        )
-    )
+    second = execution.run(plan(experiment=reuse_study))
     print(f"verified matching run: {second.status}")
     print(f"result: {second.path}")
-
-
-if __name__ == "__main__":
-    main()

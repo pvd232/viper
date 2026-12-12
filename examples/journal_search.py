@@ -6,15 +6,10 @@ from viper.authoring import experiment, plan
 from viper.catalog import catalog
 from viper.journals import encode_journal
 from viper.knowledge import AssertionQuery, JournalAssertion, SimilarityQuery
-from viper.references import GitFileRef
-from viper.repository import read_source, resolve_root
-from viper.runtime import LocalEnvSpec, observe_python_env
+from viper.repository import resolve_root
 
-
-def main() -> None:
-    """Create notes, execute the toy fit, and search with the same pinned encoder."""
+if __name__ == "__main__":
     root = resolve_root()
-    source = read_source(root)
     journal = root / "experiments/journal_demo/JOURNAL.md"
     if not journal.exists():
         journal.parent.mkdir(parents=True, exist_ok=True)
@@ -24,13 +19,7 @@ def main() -> None:
         variants=study.variants,
         replicates=study.replicates,
     )
-    environment = LocalEnvSpec(
-        lockfile=GitFileRef(
-            repository=source.repository, commit=source.commit, path="pyproject.toml"
-        ),
-        python_env=observe_python_env(),
-    )
-    result = execution.run(plan(experiment=selected, source=source, env=environment))
+    result = execution.run(plan(experiment=selected))
     index = catalog(root=root)
     query = AssertionQuery(statuses=("proposed",))
     current: list[JournalAssertion] = []
@@ -70,7 +59,3 @@ def main() -> None:
         assertion = match.source.record.value
         assert isinstance(assertion, JournalAssertion)
         print(assertion.kind, assertion.text, "distance:", match.distance)
-
-
-if __name__ == "__main__":
-    main()

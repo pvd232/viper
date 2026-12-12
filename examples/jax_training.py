@@ -263,8 +263,7 @@ study = experiment(
 )
 
 
-def main() -> None:
-    """Run fresh and resumed processes and compare every saved training value."""
+if __name__ == "__main__":
     root = resolve_root()
     source = read_source(root)
     environment = LocalEnvSpec(
@@ -307,7 +306,3 @@ def main() -> None:
     print(f"status: {result.status}")
     print("JAX parameters, momentum, step and next key match after checkpoint resume.")
     print("JAX fresh-process replay matches.")
-
-
-if __name__ == "__main__":
-    main()

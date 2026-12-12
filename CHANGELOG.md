@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Execute documentation examples through their unit, integration, and release tests; require a test owner for every executable fence so missing coverage fails CI.
+
+- Use inferred source and environment settings in local examples and generated starters.
+- Keep experiment declarations at module scope and open the selected estimator through the artifact accessor.
+- Synchronize the README and tutorials with executable examples and a committed uv lockfile.
+
+## 0.7.2+local.2 — local preview
+
+- Prevent artifact inspection from creating SQLite journal sidecars.
+- Execute the artifact discovery and inspection examples from both CLI documentation sections in tests.
+
 ## 0.7.2+local.1 — local preview
 
 - Show readable artifact search results with ordinary filters and exact run IDs.

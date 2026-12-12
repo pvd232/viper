@@ -62,6 +62,9 @@ def test_init_in_existing_project_preserves_metadata(tmp_path: Path) -> None:
     assert (target / "viper.toml").is_file()
     guide = (target / "VIPER.md").read_text()
     assert "PYTHONPATH=src python run.py" in guide
+    assert "uv add 'viper-provenance[torch]" in guide
+    assert "uv add --dev pytest" in guide
+    assert "`uv.lock`" in guide
     assert ".viper/*" in guide
     for name, raw in existing.items():
         assert (target / name).read_bytes() == raw
@@ -170,6 +173,9 @@ def test_init_generates_importable_python_project(
     assert result.repository_root == target.resolve()
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "1 passed" in completed.stdout
+    guide = (target / "README.md").read_text()
+    assert "uv sync --extra test" in guide
+    assert "`uv.lock`" in guide
     ignore_rules = (target / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "experiments/**/artifacts/" in ignore_rules
     assert ".venv/" in ignore_rules

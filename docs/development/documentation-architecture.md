@@ -58,9 +58,13 @@ Execute the code printed in tutorials and the README. A working source file alon
 leaves omissions in its documentation undetected. Also validate constructor
 arguments, identifiers, CLI commands, and required setup against the package.
 
-The primary Python workflow is `plan() -> execution.run()`. Batch execution
-passes drafts to `execution.run_many()`. Execution owns plan compilation and
-publication; user examples call the execution API directly.
+Declare stages, variants, and experiments at module scope. The entry-point
+guard selects a plan and calls `execution.run()` directly. Batch execution
+passes drafts to `execution.run_many()`. Local examples use the source and
+environment inferred from the committed root `uv.lock`. Explicit environment
+construction belongs beside a custom hardware or dependency-file requirement.
+Read the selected estimator through `artifact(result.reference).open()`.
+Execution owns plan compilation and publication.
 
 ## Validation
 
@@ -68,7 +72,7 @@ From the repository root, with `.venv` active:
 
 ```bash
 python -m pytest tests/test_documentation.py -q
-python -m pytest tests/test_readme_workflow.py -q
+python -m pytest tests -q -m documentation
 ```
 
 The documentation tests check local links and anchors, navigation, Python
@@ -76,3 +80,29 @@ syntax, public imports, API operations, CLI commands, and release references.
 The quickstart tests assemble the README and tutorial's Python blocks in order
 and execute each program in a temporary Git repository. They check terminal
 status, model output, every recorded measurement, and the saved checkpoint.
+
+
+Every executable Python, shell, configuration, request, and journal fence has
+an execution-test owner. Add a literal `pytest.mark.documentation` declaration
+to the test with the document path, fence language, and zero-based fence indices.
+Use column-zero triple-backtick fences with an explicit language. The coverage
+guard rejects alternative fence forms and scans all public and maintainer pages,
+including release notes. A new fence needs a test owner; an obsolete ownership declaration also
+fails the guard.
+
+Tests extract the displayed code and check its observable behavior. Complete
+programs run in temporary committed workspaces. Short examples receive the
+inputs described by their surrounding text. Assertions cover generated files,
+measurements, checkpoint continuation, queries, and saved provenance. Source
+examples shared with a tutorial also retain the exact-program equivalence check.
+
+External installers, authentication commands, and recursive validation commands
+use explicit fixtures at the external process boundary. These tests check the displayed shell
+program and its dispatched arguments. Local VIPER commands execute their real
+handlers, and cloud workflows use the existing in-memory provider. Live provider
+and hardware checks belong to the release acceptance jobs.
+
+The normal CI unit, integration, and release jobs execute the owned tests.
+Integration shard coverage verifies that every selected test runs. The
+`documentation` marker also selects the complete documentation execution suite
+for focused validation.
