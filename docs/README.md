@@ -50,6 +50,8 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
+[0.7.4](releases/0.7.4.md) expands CLI help, runnable artifact-policy examples, and synchronous/background storage guidance.
+
 [0.7.3](releases/0.7.3.md) adds artifact storage inspection, readable discovery, and shared run-ID selection for inspection and retention.
 
 [0.7.1](releases/0.7.1.md) fixes starter data selection, benchmark admission and checkpoint validation.

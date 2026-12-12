@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.7.4
+
+- Explain every CLI argument, including defaults, effects, combinations, and conflicts.
+- Connect artifact discovery, storage inspection, and policy changes with runnable help examples.
+- Distinguish saved preferences, each artifact's resolved policy, and shared-byte protection.
+- Explain synchronous restoration and verification alongside background publication and cleanup.
+- Execute printed help examples through the existing documentation fixture.
+- See the [release notes](docs/releases/0.7.4.md).
+
 ## 0.7.3 — 2026-12-12
 
 - Show readable artifact search results with repeatable filters and complete run IDs.
