@@ -262,8 +262,4 @@ def render_artifact_status(
                 "",
             )
         )
-    lines.append(
-        "Local: unchanged/total members by stat. "
-        "Remote: recorded backing/total members; saved verification."
-    )
-    return _page("\n".join(lines), cursor)
+    return _page("\n".join(lines).rstrip(), cursor)
