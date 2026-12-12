@@ -12,6 +12,7 @@ import pytest
 from mcp import types
 from pydantic import TypeAdapter
 
+from tests.test_verification_acceptance import POLICY, build_complete_fixture
 from viper import _subprocess as subprocess
 from viper import api
 from viper.api import (
@@ -83,7 +84,61 @@ from viper.restoration import (
     RestoredFile,
     RestoreResult,
 )
+from viper.serialization import serialize_document
 from viper.storage import StorageConfigurationError
+
+
+@pytest.mark.parametrize("explicit_roots", (False, True))
+def test_compare_runs_resolves_each_workspace_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_roots: bool
+) -> None:
+    """Compare separate workspaces and preserve both paths in failure details."""
+    resolved, store, _ = build_complete_fixture()
+    roots = (tmp_path / "left", tmp_path / "right")
+    for root in roots:
+        (root / "saved").mkdir(parents=True)
+        (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+        subprocess.run(("git", "init", "--quiet", str(root)), check=True)
+        (root / "saved/resolved.yaml").write_bytes(serialize_document(resolved))
+    monkeypatch.chdir(tmp_path)
+    paths = tuple(
+        Path("saved/resolved.yaml")
+        if explicit_roots
+        else root.relative_to(tmp_path) / "saved/resolved.yaml"
+        for root in roots
+    )
+    request = api.CompareRunsRequest(
+        left_path=paths[0],
+        right_path=paths[1],
+        left_root=roots[0] if explicit_roots else None,
+        right_root=roots[1] if explicit_roots else None,
+        trusted_source_repositories=POLICY.trusted_source_repositories,
+    )
+    probes: list[Path] = []
+    run = subprocess.run
+
+    def observe_git(arguments: Any, **kwargs: Any) -> Any:
+        """Record actual workspace-validation subprocesses."""
+        if list(arguments[-2:]) == ["rev-parse", "--show-toplevel"]:
+            probes.append(Path(arguments[2]))
+        return run(arguments, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", observe_git)
+    result = api.compare_runs(
+        request, left_fetcher=store.fetch, right_fetcher=store.fetch
+    )
+    assert result.identical
+    assert probes == list(roots)
+
+    (roots[1] / "saved/resolved.yaml").write_text("invalid: document\n")
+    with pytest.raises(ViperError) as raised:
+        api.compare_runs(request, left_fetcher=store.fetch, right_fetcher=store.fetch)
+    assert raised.value.failure.operation == "compare_runs"
+    assert raised.value.failure.code == "invalid_document"
+    assert raised.value.failure.details == {
+        "left_path": str(paths[0]),
+        "right_path": str(paths[1]),
+    }
 
 
 def test_mcp_tool_schemas_match_typed_operations() -> None:

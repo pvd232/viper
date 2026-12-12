@@ -2,14 +2,11 @@
 
 ## Unreleased
 
-## 0.7.2 — 2026-12-11
+## 0.7.2b4 — beta
 
-- Infer workspace roots across public execution, inspection, restoration, publication, catalog, and journal operations.
-- Add artifact retention through `viper retain` and restore missing payloads for `--keep`.
-- Verify pinned workspace source before payload admission and reuse checked file observations across execution and loaders.
-- Supply read-only file values and immutable member mappings to artifact loaders, with typed stage input accessors.
-- Default `NumPyReproducibilitySpec` to the NumPy framework.
-- See the [release notes and loader migration](docs/releases/0.7.2.md).
+- Share document verification and workspace resolution across inspection and run comparison.
+- Share workspace inference across both MCP entry points.
+- Reuse the shared verified-file cache type across execution and offload.
 
 ## 0.7.2b3 — beta
 

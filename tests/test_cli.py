@@ -120,6 +120,8 @@ def test_mcp_stdio_requires_explicit_execution_access(
         "viper.mcp.serve_stdio", lambda root, access: calls.append((root, access))
     )
 
+    assert main(["mcp"]) == 0
+    assert calls[-1] == (None, "read")
     assert main(["mcp", "--root", str(tmp_path)]) == 0
     assert calls[-1] == (tmp_path, "read")
     assert main(["mcp", "--root", str(tmp_path), "--access", "execute"]) == 0

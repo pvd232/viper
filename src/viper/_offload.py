@@ -29,7 +29,7 @@ from ._cloud import (
 from ._schema import SHA256, AbsolutePath, ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from ._storage_registry import StorageRegistry
-from ._verified_cache import verification_scope
+from ._verified_cache import VerifiedFiles, verification_scope
 from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationPolicy
 from .references import (
@@ -309,7 +309,7 @@ class PublicationSession:
         self._refs: dict[str, ResolvedFileRef] = {}
         self._terminals: dict[RelPath, RunResultRef | ResolvedBenchmarkResultRef] = {}
         self._locations: dict[str, Location] = {}
-        self.verified_files: dict[tuple[Path, str, int], tuple[int, int, int, int]] = {}
+        self.verified_files: VerifiedFiles = {}
         self.enrolled_runs: dict[
             tuple[RunResultRef, ResolvedBenchmarkResultRef | None, VerificationPolicy],
             tuple[StageResultSnapshotRef, ...],

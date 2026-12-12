@@ -1526,15 +1526,16 @@ _VerifiedT = TypeVar("_VerifiedT")
 
 def _verify_document(
     request: VerificationRequest,
-    repository_root: Path,
     operation: OperationName,
     model: type[_ModelT],
     verify: Callable[..., _VerifiedT],
     fetcher: StorageFetcher | None,
+    **error_details: Any,
 ) -> _VerifiedT:
     """Load and independently verify one saved protocol document."""
+    repository_root = _root(request.root or request.path.absolute(), operation)
     fetcher = _local_fetcher(repository_root, fetcher)
-    with _errors(operation, path=request.path):
+    with _errors(operation, **(error_details or {"path": request.path})):
         return verify(
             _load_model(
                 request.path.absolute()
@@ -1556,14 +1557,8 @@ def verify_run(
 
     May retrieve files or execute artifact loaders.
     """
-    repository_root = _root(request.root or request.path.absolute(), "verify_run")
     verified = _verify_document(
-        request,
-        repository_root,
-        "verify_run",
-        RunResult,
-        verify_run_result,
-        fetcher,
+        request, "verify_run", RunResult, verify_run_result, fetcher
     )
     return VerifyRunSuccess(
         run_id=verified.plan.run.run_id,
@@ -1580,14 +1575,8 @@ def lineage(
     fetcher: StorageFetcher | None = None,
 ) -> LineageSuccess:
     """Verify one terminal run and return its upstream lineage graph."""
-    repository_root = _root(request.root or request.path.absolute(), "lineage")
     verified = _verify_document(
-        request,
-        repository_root,
-        "lineage",
-        RunResult,
-        verify_run_result,
-        fetcher,
+        request, "lineage", RunResult, verify_run_result, fetcher
     )
     result = build_lineage(verified)
     return LineageSuccess.model_validate(result, from_attributes=True)
@@ -1604,17 +1593,18 @@ def compare_runs(
         "compare_runs", left_path=request.left_path, right_path=request.right_path
     ):
         left, right = (
-            verify_run_result(
-                _load_model(
-                    path.absolute()
-                    if root is None
-                    else _root(root, "compare_runs") / path,
-                    RunResult,
+            _verify_document(
+                VerificationRequest(
+                    path=path,
+                    root=root,
+                    trusted_source_repositories=request.trusted_source_repositories,
                 ),
-                policy=_policy(request.trusted_source_repositories),
-                fetcher=_local_fetcher(
-                    _root(root or path.absolute(), "compare_runs"), fetcher
-                ),
+                "compare_runs",
+                RunResult,
+                verify_run_result,
+                fetcher,
+                left_path=request.left_path,
+                right_path=request.right_path,
             )
             for root, path, fetcher in (
                 (request.left_root, request.left_path, left_fetcher),
@@ -1634,14 +1624,8 @@ def verify_benchmark(
 
     Supply approved source repository URLs.
     """
-    repository_root = _root(request.root or request.path.absolute(), "verify_benchmark")
     verified = _verify_document(
-        request,
-        repository_root,
-        "verify_benchmark",
-        BenchmarkResult,
-        verify_benchmark_result,
-        fetcher,
+        request, "verify_benchmark", BenchmarkResult, verify_benchmark_result, fetcher
     )
     benchmark = verified.run.plan.benchmark
     assert benchmark is not None
@@ -1659,14 +1643,8 @@ def verify_pointer(
     fetcher: StorageFetcher | None = None,
 ) -> VerifyPointerSuccess:
     """Verify one promoted artifact and report its physical file count."""
-    repository_root = _root(request.root or request.path.absolute(), "verify_pointer")
     artifact = _verify_document(
-        request,
-        repository_root,
-        "verify_pointer",
-        ArtifactPointer,
-        verify_promoted_artifact,
-        fetcher,
+        request, "verify_pointer", ArtifactPointer, verify_promoted_artifact, fetcher
     )
     return VerifyPointerSuccess(file_count=len(artifact.files))
 

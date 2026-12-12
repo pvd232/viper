@@ -382,7 +382,7 @@ def build_parser() -> ArgumentParser:
     add_root(knowledge_publish)
     knowledge_publish.add_argument("record", type=parse_query)
 
-    mcp = rooted("mcp", "serve the typed VIPER API over local MCP stdio")
+    mcp = rooted("mcp", "serve the typed VIPER API over local MCP stdio", infer=True)
     mcp.add_argument("--access", choices=("read", "execute"), default="read")
 
     export = rooted(

@@ -70,10 +70,12 @@ def test_documented_mcp_client_uses_the_live_stdio_server(
 
 
 @pytest.mark.parametrize("access", ("read", "execute"))
+@pytest.mark.parametrize("explicit_root", (False, True))
+@pytest.mark.parametrize("module", ("viper.cli", "viper.mcp"))
 def test_stdio_discovery_and_calls_use_the_server_workspace(
-    tmp_path: Path, access: str
+    tmp_path: Path, access: str, explicit_root: bool, module: str
 ) -> None:
-    """Use a real subprocess from another directory, including failed requests."""
+    """Exercise explicit roots and roots inferred from a nested working directory."""
     root = tmp_path / "workspace"
     root.mkdir()
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
@@ -83,12 +85,21 @@ def test_stdio_discovery_and_calls_use_the_server_workspace(
         "allocated", "attempt allocated", recorded_at=datetime(2026, 1, 1, tzinfo=UTC)
     )
 
+    nested = root / "nested"
+    nested.mkdir()
+    cli_arguments = ["-m", module]
+    if module == "viper.cli":
+        cli_arguments.append("mcp")
+    if explicit_root:
+        cli_arguments.extend(("--root", str(root)))
+    cli_arguments.extend(("--access", access))
+
     async def exercise() -> None:
         """Discover the server and check structured responses over its transport."""
         server = StdioServerParameters(
             command=sys.executable,
-            args=["-m", "viper.cli", "mcp", "--root", str(root), "--access", access],
-            cwd=tmp_path,
+            args=cli_arguments,
+            cwd=tmp_path if explicit_root else nested,
         )
         async with Client(server, read_timeout_seconds=30) as client:
             tools = (await client.list_tools()).tools

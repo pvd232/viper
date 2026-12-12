@@ -317,7 +317,7 @@ def build_server(
     )
 
 
-async def _run_stdio(root: Path, access: AccessMode) -> None:
+async def _run_stdio(root: Path | None, access: AccessMode) -> None:
     """Serve one MCP connection over standard input and output."""
     server = build_server(root, access)
     async with stdio_server() as (read_stream, write_stream):
@@ -330,9 +330,7 @@ async def _run_stdio(root: Path, access: AccessMode) -> None:
 
 def serve_stdio(root: Path | None = None, access: AccessMode = "read") -> None:
     """Run the local MCP server until its standard-input stream closes."""
-    anyio.run(
-        _run_stdio, resolve_root(require_git=False) if root is None else root, access
-    )
+    anyio.run(_run_stdio, root, access)
 
 
 def main(argv: list[str] | None = None) -> int:
