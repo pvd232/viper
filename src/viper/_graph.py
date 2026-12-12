@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field, SerializeAsAny, TypeAdapter
+from pydantic import BaseModel, Field, SerializeAsAny
 
 from ._cloud import PublicationSource, canonical_json_bytes
 from ._git_proof import proof_member_path
@@ -42,6 +42,7 @@ from .references import (
     StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
+    snapshot_for,
     snapshot_location,
 )
 from .repository import read_source
@@ -59,7 +60,6 @@ from .workspace import workspace_policy
 
 _DocumentDecoder = Callable[[object], BaseModel]
 SourceSnapshot = StageResultSnapshotRef | GitSource
-_SNAPSHOT_ADAPTER = TypeAdapter(SourceSnapshot)
 
 
 class _ReadBudget(Protocol):
@@ -115,11 +115,6 @@ class RunGraphReader:
         self.dependencies: dict[SourceSnapshot, set[SourceSnapshot]] = {}
         self.documents: dict[SourceSnapshot, dict[str, BaseModel]] = {}
         self._reading: list[StorageModel] = []
-
-    @staticmethod
-    def snapshot_for(location: StorageModel) -> SourceSnapshot:
-        """Return the snapshot containing a file."""
-        return _SNAPSHOT_ADAPTER.validate_python(location.model_dump(exclude={"path"}))
 
     def _record_file(self, location: StorageModel, size: int, digest: str) -> None:
         """Record a file once and reject conflicting sizes or hashes."""
@@ -216,10 +211,10 @@ class RunGraphReader:
         """Record a file and follow the links in its saved document."""
         location = reference.stored_at
         self._record_file(location, reference.bytes, reference.sha256)
-        snapshot = self.snapshot_for(location)
+        snapshot = snapshot_for(location)
         self.discover_snapshot(snapshot)
         if self._reading:
-            parent = self.snapshot_for(self._reading[-1])
+            parent = snapshot_for(self._reading[-1])
             if parent != snapshot:
                 self.dependencies.setdefault(parent, set()).add(snapshot)
         selected_decoder = decoder or self.document_decoder(reference)
@@ -345,7 +340,7 @@ class RunGraphReader:
             self.discover_reference(reference)
             return
         if isinstance(value, SnapshotFileRef) and self._reading:
-            snapshot = self.snapshot_for(self._reading[-1])
+            snapshot = snapshot_for(self._reading[-1])
             reference = resolve_snapshot_file_ref(snapshot, value)
             if reference.stored_at in self.source_files:
                 self._record_file(reference.stored_at, value.bytes, value.sha256)
@@ -429,7 +424,7 @@ def enroll_run(
             for location, (size, digest) in reader.source_files.items():
                 if (
                     not isinstance(location, GitFileRef)
-                    or reader.snapshot_for(location) != snapshot
+                    or snapshot_for(location) != snapshot
                 ):
                     continue
                 file = ResolvedGitFileRef(stored_at=location, sha256=digest, bytes=size)

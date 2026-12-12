@@ -254,11 +254,7 @@ class ViperCloud:
         service = self._service_for(location)
         return service.provider.fetch_to_path(
             location,
-            SnapshotFileRef(
-                path=location.path,
-                sha256=reference.sha256,
-                bytes=reference.bytes,
-            ),
+            reference.snapshot_member(),
             destination,
         )
 
@@ -290,11 +286,7 @@ class ViperCloud:
         service = self._service_for(location)
         service.provider.verify_file(
             location,
-            SnapshotFileRef(
-                path=location.path,
-                sha256=reference.sha256,
-                bytes=reference.bytes,
-            ),
+            reference.snapshot_member(),
         )
 
     def manifest_matches(

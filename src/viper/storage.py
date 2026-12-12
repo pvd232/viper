@@ -74,6 +74,7 @@ from .references import (
     StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from .repository import PathError, resolve_path
 from .serialization import document_digest
@@ -349,9 +350,7 @@ class LocalArtifactStore:
         location = reference.stored_at
         if isinstance(location, GitFileRef):
             raise TypeError("Git source retrieval remains with its Git reader")
-        source = TypeAdapter[StageResultSnapshotRef](
-            StageResultSnapshotRef
-        ).validate_python(location.model_dump(exclude={"path"}))
+        source = snapshot_for(location)
         record = self.registry.snapshot(source)
         if record is None:
             if isinstance(source, LocalStageResultSnapshotRef):
@@ -365,9 +364,7 @@ class LocalArtifactStore:
             else:
                 record = self._snapshot_record(source)
             self.registry.register_snapshot(SnapshotSources(inventory=record.inventory))
-        member = SnapshotFileRef(
-            path=location.path, sha256=reference.sha256, bytes=reference.bytes
-        )
+        member = reference.snapshot_member()
         if member not in record.inventory.source_files:
             raise VerificationError("adopted file differs from its snapshot inventory")
         candidate = (
@@ -530,9 +527,7 @@ class LocalArtifactStore:
         """Look up the file's recorded size and SHA-256 hash."""
         if isinstance(location, GitFileRef):
             raise TypeError("Git source retrieval remains with its Git reader")
-        source = TypeAdapter(StageResultSnapshotRef).validate_python(
-            location.model_dump(exclude={"path"})
-        )
+        source = snapshot_for(location)
         for member in self._snapshot_record(source, cloud=cloud).inventory.source_files:
             if member.path == location.path:
                 reference = resolve_snapshot_file_ref(source, member)
@@ -650,23 +645,17 @@ class LocalArtifactStore:
         self.hold(reference)
         self._check_git_reference(reference)
         location = reference.stored_at
-        git_source = isinstance(location, GitFileRef)
-        source: StageResultSnapshotRef | GitSource
-        if isinstance(location, GitFileRef):
-            source = GitSource.model_validate(location.model_dump(exclude={"path"}))
+        source = snapshot_for(location)
+        git_source = isinstance(source, GitSource)
+        if isinstance(source, GitSource):
             record = None
         else:
-            source = TypeAdapter(StageResultSnapshotRef).validate_python(
-                location.model_dump(exclude={"path"})
-            )
             record = (
                 self._snapshot_record(source, cloud=cloud)
                 if isinstance(source, LocalStageResultSnapshotRef)
                 else self.registry.snapshot(source)
             )
-        member = SnapshotFileRef(
-            path=location.path, sha256=reference.sha256, bytes=reference.bytes
-        )
+        member = reference.snapshot_member()
         failure: VerificationError | None = None
         if record is not None and member not in record.inventory.source_files:
             raise VerificationError("resolved file differs from its snapshot inventory")
@@ -774,9 +763,7 @@ class LocalArtifactStore:
                     )
                     break
         for remote in self.registry.file_backings(reference):
-            remote_member = SnapshotFileRef(
-                path=remote.stored_at.path, sha256=remote.sha256, bytes=remote.bytes
-            )
+            remote_member = remote.snapshot_member()
             candidates.append(
                 (
                     remote,
@@ -812,9 +799,9 @@ class LocalArtifactStore:
                 continue
             if not self.task_owned_cache:
                 if binding_source is None:
-                    binding_source = TypeAdapter(
-                        StageResultSnapshotRef
-                    ).validate_python(download.stored_at.model_dump(exclude={"path"}))
+                    if isinstance(download.stored_at, GitFileRef):
+                        raise VerificationError("download source is not a cloud file")
+                    binding_source = snapshot_for(download.stored_at)
                     self._snapshot_record(binding_source, cloud=service)
                 self.registry.record_materialization(
                     binding_source, binding_member, installed, custody="cache"
@@ -1021,7 +1008,7 @@ def _publish_git_sources(root: Path, session: PublicationSession) -> None:
             raise VerificationError(
                 "verified Git source disappeared before publication"
             )
-        source = GitSource.model_validate(location.model_dump(exclude={"path"}))
+        source = snapshot_for(location)
         files = groups.setdefault(source, {})
         files[location.path] = path
         files[proof_member_path(proof.reference)] = canonical_json_bytes(proof)
@@ -1263,9 +1250,7 @@ def import_publication_receipt(
                 if matched is not None
                 else ViperCloud.for_reference(store.repository_root, location)
             )
-            source = TypeAdapter(CloudStageResultSnapshotRef).validate_python(
-                location.model_dump(exclude={"path"})
-            )
+            source = snapshot_for(location)
             if matched is not None and isinstance(cloud.provider, HuggingFaceProvider):
                 manifest = cloud.provider.read_manifest(source)
                 if (manifest.owner, manifest.workspace) != (
@@ -1276,9 +1261,7 @@ def import_publication_receipt(
             if known:
                 continue
             record = store._snapshot_record(source, cloud=cloud)
-            member = SnapshotFileRef(
-                path=location.path, sha256=reference.sha256, bytes=reference.bytes
-            )
+            member = reference.snapshot_member()
             if member not in record.inventory.source_files:
                 raise VerificationError(
                     "cloud file differs from its snapshot inventory"

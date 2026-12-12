@@ -13,8 +13,8 @@ from .._offload import PublicationSession
 from .._source import RunFetcher, run_git
 from .._verification.attempt import verify_attempt_stages
 from .._verification.metrics import benchmark_status
-from .._verification.paths import run_root
-from .._verification.storage import RecordResolver, read_resolved_file
+from .._verification.paths import benchmark_mirror_path, run_root
+from .._verification.storage import RecordResolver
 from ..benchmark import (
     BenchmarkResult,
     BenchmarkSpec,
@@ -43,7 +43,7 @@ from ..verification import (
 )
 from ..workspace import RunWorkspaceLock, attempt_directories
 from ._publication import persist_terminal_reference, terminal_reference_path
-from ._restore import resolve_benchmark_reference, resolve_run_reference
+from ._restore import read_local_run_terminal, resolve_benchmark_reference
 from ._run import execute_benchmark_confirmation
 from .errors import BenchmarkExecutionError
 from .results import BenchmarkExecutionResult
@@ -60,15 +60,8 @@ def _benchmark_mirror_path(
     if len(parts) != 5 or parts[0] != "experiments" or parts[2] != "runs":
         raise BenchmarkExecutionError("candidate run path is outside experiments")
     _, experiment_id, _, variant_id, run_id = parts
-    return (
-        root
-        / "benchmarks"
-        / benchmark.benchmark_id
-        / "runs"
-        / experiment_id
-        / variant_id
-        / run_id
-        / "benchmark.result.yaml"
+    return root / benchmark_mirror_path(
+        benchmark.benchmark_id, experiment_id, variant_id, run_id
     )
 
 
@@ -119,10 +112,10 @@ def benchmark(
             raise BenchmarkExecutionError(
                 "candidate changed before benchmark admission"
             )
-        candidate_reference = resolve_run_reference(
+        candidate_reference, checked_candidate = read_local_run_terminal(
             root, candidate_path, fetcher=fetcher
         )
-        if read_resolved_file(candidate_reference, fetcher=fetcher) != candidate_raw:
+        if serialize_document(checked_candidate) != candidate_raw:
             raise BenchmarkExecutionError("stored candidate bytes differ")
         policy = VerificationPolicy(
             trusted_source_repositories=(

@@ -52,6 +52,7 @@ from ..references import (
     StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from ..runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes
@@ -436,39 +437,9 @@ def read_snapshot_file(
     return verify_resolved_file_bytes(resolved_reference, raw)
 
 
-def snapshot_identity(
-    snapshot: StageResultSnapshotRef | HuggingFaceFileRef | LocalFileRef | GcsFileRef,
-) -> tuple[str, ...]:
-    """Return a backend-qualified identity for one immutable stage snapshot."""
-    if isinstance(snapshot, (HuggingFaceStageResultSnapshotRef, HuggingFaceFileRef)):
-        return (
-            snapshot.kind,
-            snapshot.repository,
-            snapshot.commit,
-            snapshot.repo_type,
-        )
-    if isinstance(snapshot, (LocalStageResultSnapshotRef, LocalFileRef)):
-        return (
-            snapshot.kind,
-            snapshot.workspace.as_posix(),
-            snapshot.store,
-            snapshot.commit,
-        )
-    return (
-        snapshot.kind,
-        snapshot.bucket,
-        snapshot.prefix,
-        snapshot.owner,
-        snapshot.workspace,
-        snapshot.revision,
-    )
-
-
-def artifact_revision_identity(location: StorageModel) -> tuple[str, ...] | None:
-    """Return the immutable output revision containing one stored file."""
-    if isinstance(location, (HuggingFaceFileRef, LocalFileRef, GcsFileRef)):
-        return snapshot_identity(location)
-    return None
+def artifact_revision_identity(location: StorageModel) -> StageResultSnapshotRef | None:
+    """Return the output snapshot, excluding Git source revisions."""
+    return None if isinstance(location, GitFileRef) else snapshot_for(location)
 
 
 def snapshot_artifact_files(

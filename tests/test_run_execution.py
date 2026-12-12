@@ -54,7 +54,7 @@ from viper._cloud import (
 )
 from viper._graph import PromotionInventory, RunGraphReader
 from viper._source import RunFetcher
-from viper._verification.storage import read_attempt_reference, snapshot_identity
+from viper._verification.storage import read_attempt_reference
 from viper._workers.objects import reference_object
 from viper.api import CompareRunsRequest, RunSuccess
 from viper.api import compare_runs as compare_runs_application
@@ -168,6 +168,7 @@ from viper.references import (
     SnapshotFileRef,
     StageResultRef,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from viper.reuse import ReusedStageCompletion
 from viper.runs import (
@@ -1073,12 +1074,10 @@ def test_two_stage_local_run_writes_and_verifies_terminal_result(
     assert confirmation.attempt.invocations
     assert result.path.read_bytes() == candidate_run_raw
     candidate_snapshots = {
-        snapshot_identity(stage.snapshot)
-        for stage in successful_attempt.resolved_stages
+        stage.snapshot for stage in successful_attempt.resolved_stages
     }
     confirmation_snapshots = {
-        snapshot_identity(stage.snapshot)
-        for stage in confirmation.attempt.resolved_stages
+        stage.snapshot for stage in confirmation.attempt.resolved_stages
     }
     assert candidate_snapshots.isdisjoint(confirmation_snapshots)
 
@@ -4192,7 +4191,7 @@ def test_copy_worker_resumes_and_restores_a_model(
     assert all(copy.source_files == copy.expected.files for copy in receipt.copies)
     assert target.fetch(valid_root.stored_at) == original_raw
     # Removing the original HF attempt binding must prevent independent recovery.
-    missing_source = RunGraphReader.snapshot_for(case.hf_location)
+    missing_source = snapshot_for(case.hf_location)
     bad_receipt = receipt.model_copy(
         update={
             "copies": tuple(

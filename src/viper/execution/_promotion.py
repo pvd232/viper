@@ -33,6 +33,7 @@ from ..references import (
     StageResultSnapshotRef,
     StorageModel,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from ..runs import RunPlan, RunResult
 from ..serialization import (
@@ -66,7 +67,7 @@ class _ImportedReader:
             if proof is not None:
                 return proof.reference
         else:
-            snapshot = RunGraphReader.snapshot_for(location)
+            snapshot = snapshot_for(location)
             record = self.store.registry.snapshot(snapshot)
             if record is not None:
                 for member in record.inventory.source_files:
@@ -161,7 +162,7 @@ def publish_exact_graph(
             (location, document)
             for location in reader.source_files
             if isinstance(
-                document := reader.documents.get(reader.snapshot_for(location), {}).get(
+                document := reader.documents.get(snapshot_for(location), {}).get(
                     location.path
                 ),
                 BenchmarkResult,
@@ -196,7 +197,7 @@ def publish_exact_graph(
         reader.source_files.items(), key=lambda item: item[0].model_dump_json()
     ):
         if isinstance(location, GitFileRef):
-            source = GitSource.model_validate(location.model_dump(exclude={"path"}))
+            source = snapshot_for(location)
             git_groups.setdefault(source, []).append(location)
         else:
             used[location] = ResolvedFileRef(
@@ -370,7 +371,7 @@ def _copied_file(
     reference: ResolvedFileRef, copies: Mapping[SourceSnapshot, SnapshotCopy]
 ) -> ResolvedFileRef:
     """Locate a verified copy of the original content identity."""
-    copy = copies[RunGraphReader.snapshot_for(reference.stored_at)]
+    copy = copies[snapshot_for(reference.stored_at)]
     assert copy.published is not None
     member = next(
         file for file in copy.source_files if file.path == reference.stored_at.path
