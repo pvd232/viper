@@ -124,7 +124,7 @@ jobs:
           python -I -m pytest tests/test_public_api.py -q -o pythonpath=
           viper --json capabilities
           ACCEPTANCE_ROOT="$(mktemp -d)"
-          cp -R tests pyproject.toml "$ACCEPTANCE_ROOT/"
+          cp -R tests pyproject.toml dist "$ACCEPTANCE_ROOT/"
           cd "$ACCEPTANCE_ROOT"
           python -m pytest tests/test_generated_project_acceptance.py -q
 
@@ -191,7 +191,7 @@ jobs:
           python -I -m pytest tests/test_public_api.py -q -o pythonpath=
           viper --json capabilities
           ACCEPTANCE_ROOT="$(mktemp -d)"
-          cp -R tests pyproject.toml "$ACCEPTANCE_ROOT/"
+          cp -R tests pyproject.toml dist "$ACCEPTANCE_ROOT/"
           cd "$ACCEPTANCE_ROOT"
           python -m pytest tests/test_generated_project_acceptance.py -q
       - name: Store the recovered distributions

@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shutil
 import sys
 import tomllib
+from email.parser import BytesParser
+from importlib.metadata import version
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
+import viper
 from tests.git_repository import REPOSITORY, run_git
 from viper import _subprocess as subprocess
 from viper.benchmark import (
@@ -40,15 +46,88 @@ def _child_environment(root: Path) -> dict[str, str]:
     return environment
 
 
+def _candidate_wheel(tmp_path: Path) -> Path:
+    """Find or build a wheel whose runtime matches the installed candidate."""
+    project = Path(__file__).parents[1]
+    wheels = list((project / "dist").glob("viper_provenance-*.whl"))
+    if not wheels:
+        assert (project / "src/viper").is_dir(), "candidate wheel is missing from dist/"
+        output = tmp_path / "candidate-dist"
+        built = subprocess.run(
+            (
+                sys.executable,
+                "-m",
+                "build",
+                "--wheel",
+                "--no-isolation",
+                "--outdir",
+                str(output),
+                str(project),
+            ),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert built.returncode == 0, built.stdout + built.stderr
+        wheels = list(output.glob("viper_provenance-*.whl"))
+    assert len(wheels) == 1, "acceptance requires exactly one candidate wheel"
+    wheel = wheels[0]
+    with ZipFile(wheel) as archive:
+        metadata_files = [
+            name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
+        ]
+        assert len(metadata_files) == 1
+        metadata = BytesParser().parsebytes(archive.read(metadata_files[0]))
+        assert metadata["Name"] == "viper-provenance"
+        assert metadata["Version"] == version("viper-provenance")
+        packaged = {
+            name: archive.read(name)
+            for name in archive.namelist()
+            if name.startswith("viper/") and not name.endswith("/")
+        }
+    assert viper.__file__ is not None
+    runtime_roots = {Path(viper.__file__).resolve().parent}
+    if (project / "src/viper").is_dir():
+        runtime_roots.add((project / "src/viper").resolve())
+    for runtime in runtime_roots:
+        expected = {
+            "viper/" + path.relative_to(runtime).as_posix(): path.read_bytes()
+            for path in runtime.rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts
+        }
+        assert packaged == expected, f"candidate wheel differs from {runtime}"
+    return wheel
+
+
 def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
     """Execute the generated driver and retrieve its estimator from the printed YAML."""
     root = tmp_path / "starter"
     init_workspace(root, "sample_project")
-    # Regenerate this fixture with uv lock in a fresh sample_project scaffold
-    # whenever its generated dependency metadata changes.
-    lock_bytes = (Path(__file__).parent / "data/generated_project/uv.lock").read_bytes()
-    lock = tomllib.loads(lock_bytes.decode())
-    metadata = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+    metadata_path = root / "pyproject.toml"
+    metadata = tomllib.loads(metadata_path.read_text())["project"]
+    installed = version("viper-provenance")
+    assert metadata["dependencies"] == [f"viper-provenance[torch]=={installed}"]
+    wheel = _candidate_wheel(tmp_path)
+    shutil.copyfile(wheel, root / wheel.name)
+    metadata_path.write_text(
+        metadata_path.read_text()
+        + '\n[tool.uv.sources]\nviper-provenance = { path = "'
+        + wheel.name
+        + '" }\n'
+    )
+    # Regenerate transitive pins with uv lock in a fresh sample_project scaffold
+    # whenever dependency metadata changes. Keep its published hashes and replace
+    # only VIPER's source, version, and wheel hash with these template tokens.
+    template = Path(__file__).parent / "data/generated_project/uv.lock.in"
+    lock_text = template.read_text()
+    for token, value in {
+        "@VIPER_WHEEL@": wheel.name,
+        "@VIPER_VERSION@": installed,
+        "@VIPER_SHA256@": hashlib.sha256(wheel.read_bytes()).hexdigest(),
+    }.items():
+        assert token in lock_text
+        lock_text = lock_text.replace(token, value)
+    lock = tomllib.loads(lock_text)
     locked_project = next(
         item for item in lock["package"] if item["name"] == metadata["name"]
     )
@@ -59,11 +138,12 @@ def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
         for item in locked_project["metadata"]["requires-dist"]
         if item["name"] == "viper-provenance"
     )
-    assert dependency["extras"] == ["torch"]
-    assert metadata["dependencies"] == [
-        f"viper-provenance[torch]{dependency['specifier']}"
-    ]
-    (root / "uv.lock").write_bytes(lock_bytes)
+    assert dependency == {
+        "name": "viper-provenance",
+        "extras": ["torch"],
+        "path": wheel.name,
+    }
+    (root / "uv.lock").write_text(lock_text)
     run_git(root, "init", "--quiet")
     run_git(root, "config", "user.email", "viper@example.com")
     run_git(root, "config", "user.name", "VIPER Test")

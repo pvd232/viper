@@ -50,7 +50,7 @@ public interfaces and distinguishes contributor instructions.
 
 ## Release notes
 
-[0.7.2](releases/0.7.2.md) adds artifact retention, workspace inference, and read-only artifact loaders.
+[0.7.3](releases/0.7.3.md) adds artifact storage inspection, readable discovery, and shared run-ID selection for inspection and retention.
 
 [0.7.1](releases/0.7.1.md) fixes starter data selection, benchmark admission and checkpoint validation.
 

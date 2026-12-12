@@ -1,22 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.7.3 — 2026-12-12
 
-- Execute documentation examples through their unit, integration, and release tests; require a test owner for every executable fence so missing coverage fails CI.
-
-- Use inferred source and environment settings in local examples and generated starters.
-- Keep experiment declarations at module scope and open the selected estimator through the artifact accessor.
-- Synchronize the README and tutorials with executable examples and a committed uv lockfile.
-
-## 0.7.2+local.2 — local preview
-
-- Prevent artifact inspection from creating SQLite journal sidecars.
-- Execute the artifact discovery and inspection examples from both CLI documentation sections in tests.
-
-## 0.7.2+local.1 — local preview
-
-- Show readable artifact search results with ordinary filters and exact run IDs.
-- Inspect individual artifact storage preferences, shared-file policy, local copies, and recorded backing through the CLI, typed API, and read-mode MCP.
+- Show readable artifact search results with repeatable filters and complete run IDs.
+- Inspect saved retention preferences, workspace defaults, shared-file policy,
+  local copies, and recorded backing through the CLI, typed API, and read-mode MCP.
+- Select an artifact for inspection or retention through one catalog lookup by
+  full run ID and artifact name; preserve path-based retention and producer checks.
+- Keep artifact observation free of SQLite sidecar writes while preserving
+  ordinary retention against WAL registries.
+- Execute documentation examples through their unit, integration, and release
+  tests; require a test owner for every executable fence.
+- Use inferred source and environment settings in local examples and generated
+  starters; keep experiment declarations at module scope and read selected
+  estimators through the artifact accessor.
+- Bind generated-project acceptance to the actual candidate wheel before
+  publication, preserving the resolved dependency fixture.
+- See the [release notes](docs/releases/0.7.3.md).
 
 ## 0.7.2 — 2026-12-11
 

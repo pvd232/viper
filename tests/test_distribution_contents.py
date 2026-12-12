@@ -168,7 +168,7 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
         "CHANGELOG.md",
         "CONTRIBUTING.md",
         "uv.lock",
-        "tests/data/generated_project/uv.lock",
+        "tests/data/generated_project/uv.lock.in",
         ".github/workflows/release.yml",
         "docs/releases/receipts/v0.1.0a3-mantra-gpu.json",
         "docs/reference/agents.md",

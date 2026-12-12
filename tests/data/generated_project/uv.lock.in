@@ -966,7 +966,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "pytest", marker = "extra == 'test'", specifier = ">=9,<10" },
-    { name = "viper-provenance", extras = ["torch"], specifier = "==0.7.2" },
+    { name = "viper-provenance", extras = ["torch"], path = "@VIPER_WHEEL@" },
 ]
 provides-extras = ["test"]
 
@@ -1081,8 +1081,8 @@ wheels = [
 
 [[package]]
 name = "viper-provenance"
-version = "0.7.2"
-source = { registry = "https://pypi.org/simple" }
+version = "@VIPER_VERSION@"
+source = { path = "@VIPER_WHEEL@" }
 dependencies = [
     { name = "httpx" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -1090,12 +1090,42 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/67/ea/9157fae61cd0fbb6d2eb708eeab1b7a2b4bb12b7149039bef2a6befc7949/viper_provenance-0.7.2.tar.gz", hash = "sha256:003b66a612514f8c43e8cd13857426c080d0047839cdbb1f71378a0d471cc0bb", size = 796286, upload-time = "2026-12-12T01:32:05.737Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/18/89/ede99972294d74db260759632ad45315ad2dfbafffac5efb0ff5bb09b75c/viper_provenance-0.7.2-py3-none-any.whl", hash = "sha256:96319204961e1e9dcf612119c08d61e9089ddc62644760a298d74e53e29a3a57", size = 379742, upload-time = "2026-12-12T01:32:04.117Z" },
+    { filename = "@VIPER_WHEEL@", hash = "sha256:@VIPER_SHA256@" },
 ]
 
 [package.optional-dependencies]
 torch = [
     { name = "torch" },
 ]
+
+[package.metadata]
+requires-dist = [
+    { name = "build", marker = "extra == 'release'", specifier = ">=1.2,<2" },
+    { name = "google-api-core", marker = "extra == 'gcs'", specifier = ">=2.15,<3" },
+    { name = "google-auth", marker = "extra == 'gcs'", specifier = ">=2.26.1,<3" },
+    { name = "google-cloud-storage", marker = "extra == 'gcs'", specifier = ">=2.19,<4" },
+    { name = "google-resumable-media", marker = "extra == 'gcs'", specifier = ">=2.7.2,<3" },
+    { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "huggingface-hub", marker = "extra == 'hf'", specifier = ">=0.34,<3" },
+    { name = "huggingface-hub", marker = "extra == 'journal'", specifier = ">=0.34,<3" },
+    { name = "jax", marker = "extra == 'jax'", specifier = ">=0.4.36,<1" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2,<3" },
+    { name = "numpy", specifier = ">=1.26.4,<3" },
+    { name = "pydantic", specifier = ">=2.12,<3" },
+    { name = "pyrefly", marker = "extra == 'test'", specifier = "==1.4.0" },
+    { name = "pytest", marker = "extra == 'test'", specifier = ">=9,<10" },
+    { name = "pyyaml", specifier = ">=6,<7" },
+    { name = "requests", marker = "extra == 'gcs'", specifier = ">=2.22,<3" },
+    { name = "requests", marker = "extra == 'hf'", specifier = ">=2.22,<3" },
+    { name = "ruff", marker = "extra == 'test'", specifier = ">=0.12,<1" },
+    { name = "torch", marker = "extra == 'torch'", specifier = ">=2.6,<3" },
+    { name = "torchdata", marker = "extra == 'resume'", specifier = "==0.11.0" },
+    { name = "transformers", marker = "extra == 'journal'", specifier = ">=4.57.1,<6" },
+    { name = "twine", marker = "extra == 'release'", specifier = ">=6,<7" },
+    { name = "types-pyyaml", marker = "extra == 'test'", specifier = ">=6.0.12.20261122" },
+    { name = "viper-provenance", extras = ["gcs", "hf", "jax", "journal", "resume"], marker = "extra == 'test'" },
+    { name = "viper-provenance", extras = ["torch"], marker = "extra == 'journal'" },
+    { name = "viper-provenance", extras = ["torch"], marker = "extra == 'resume'" },
+]
+provides-extras = ["torch", "resume", "gcs", "hf", "journal", "jax", "test", "release", "mcp"]
