@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.7.2b3 — beta
+
+- Infer workspace roots across execution, inspection, restoration, publication, catalog, and journal APIs.
+- Add `viper retain` with `--keep`, `--offload`, and `--inherit` for a selected artifact.
+- Restore missing artifact payloads when selecting `keep`, while preserving the workspace offload policy for other artifacts.
+
 ## 0.7.2b2 — beta
 
 - Verify frozen workspace source dependencies before admitting artifact payloads.
