@@ -54,9 +54,10 @@ def add_root(
         type=Path,
         default=None if infer_from_path else Path.cwd(),
         help=(
-            "VIPER workspace root; defaults to discovery from the selected record"
+            "workspace directory (default: discover from the selected path, "
+            "or the current directory when a path is absent)"
             if infer_from_path
-            else "VIPER workspace root; defaults to the current directory"
+            else "workspace directory (default: discover from the current directory)"
         ),
     )
 
@@ -69,7 +70,13 @@ def _add_source_trust(parser: ArgumentParser, *, required: bool = False) -> None
         action="append",
         default=argparse.SUPPRESS,
         required=required,
-        help="Source repository URL approved to supply executable code",
+        help=(
+            "repository URL approved to supply executable code; repeat for each "
+            "repository (required; supply at least one URL)"
+            if required
+            else "additional repository URL approved to supply executable code; "
+            "repeat as needed (default: current workspace source only)"
+        ),
     )
 
 
@@ -241,11 +248,11 @@ def _write_json_sidecar(path: Path, value: dict[str, Any]) -> None:
 
 def _add_artifact_filters(parser: ArgumentParser) -> None:
     """Share repeatable catalog filters between artifact discovery and observation."""
-    for flag, field in (
-        ("artifact", "artifact_names"),
-        ("stage", "stage_ids"),
-        ("run", "run_ids"),
-        ("role", "data_roles"),
+    for flag, field, meaning in (
+        ("artifact", "artifact_names", "output name"),
+        ("stage", "stage_ids", "producer stage ID"),
+        ("run", "run_ids", "full run ID"),
+        ("role", "data_roles", "data role: train, tune, test, or benchmark"),
     ):
         parser.add_argument(
             f"--{flag}",
@@ -253,20 +260,37 @@ def _add_artifact_filters(parser: ArgumentParser) -> None:
             action="append",
             default=argparse.SUPPRESS,
             metavar=flag.upper(),
-            help=f"exact {flag} filter; repeat to include several values",
+            help=f"exact {meaning}; repeat to include several values "
+            "(default: all values)",
         )
-    parser.add_argument("--limit", type=int, default=argparse.SUPPRESS)
-    parser.add_argument("--cursor", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="maximum items per query page, 1 through 500 (default: 50)",
+    )
+    parser.add_argument(
+        "--cursor",
+        default=argparse.SUPPRESS,
+        help="continue a returned page using the same filters (default: first page)",
+    )
 
 
 def build_parser() -> ArgumentParser:
     """Build the VIPER command parser and its API subcommands."""
-    parser = ViperArgumentParser(prog="viper")
+    parser = ViperArgumentParser(
+        prog="viper",
+        description="Discover, inspect, and manage reproducible experiment evidence.",
+        epilog="Use viper COMMAND --help for arguments and defaults. "
+        "Artifact workflow: search-artifacts -> artifact-status -> artifact-policy. "
+        "Reference: https://github.com/pvd232/viper/blob/main/docs/reference/cli.md",
+    )
     parser.add_argument(
         "--json",
         action="store_true",
         dest="json_output",
-        help="emit compact JSON for automation",
+        help="emit one compact typed result or failure on stdout; place before "
+        "the subcommand (default: artifact tables or indented JSON)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -279,9 +303,20 @@ def build_parser() -> ArgumentParser:
         trust: Literal["optional", "required"] | None = None,
     ) -> ArgumentParser:
         """Build the common workspace-path and source-trust CLI grammar."""
-        command = commands.add_parser(name, help=help_text)
+        command = commands.add_parser(
+            name,
+            help=help_text,
+            description=help_text,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+        )
         for path in paths:
-            command.add_argument(path, type=Path)
+            command.add_argument(
+                path,
+                type=Path,
+                help="saved publication operation JSON path"
+                if path == "operation_path"
+                else f"{path.replace('_', ' ')} YAML path",
+            )
         for root in roots:
             add_root(command, root, infer_from_path=infer)
         if trust:
@@ -294,7 +329,7 @@ def build_parser() -> ArgumentParser:
         ("validate-run", "validate one frozen run specification"),
     ):
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("path", type=Path)
+        command.add_argument("path", type=Path, help="YAML document to validate")
 
     rooted(
         "preflight",
@@ -318,9 +353,14 @@ def build_parser() -> ArgumentParser:
         action=_StageInputAction,
         default=[],
         metavar="VALUE",
-        help="NAME RUN_PATH [STAGE_ID ARTIFACT_NAME]; repeat for each input",
+        help="NAME RUN_PATH [STAGE_ID ARTIFACT_NAME]; repeat for each named "
+        "input; short form selects the producer estimator "
+        "(default: no explicit input selections)",
     )
-    freeze.add_argument("--output", help="select the terminal output during authoring")
+    freeze.add_argument(
+        "--output",
+        help="terminal output name (default: infer from the stage)",
+    )
 
     for name, operand, help_text in (
         ("stage", "stage_spec", "execute a frozen stage as a complete run"),
@@ -329,7 +369,10 @@ def build_parser() -> ArgumentParser:
         ("execute-benchmark", "resolved_run", "execute benchmark confirmation"),
     ):
         rooted(name, help_text, operand, infer=True, trust="optional").add_argument(
-            "--timeout-seconds", type=float
+            "--timeout-seconds",
+            type=float,
+            help="positive time limit for each stage or metric worker "
+            "(default: wait without a time limit)",
         )
 
     run_many = rooted(
@@ -338,10 +381,30 @@ def build_parser() -> ArgumentParser:
         infer=True,
         trust="optional",
     )
-    run_many.add_argument("run_specs", nargs="+", type=Path)
-    run_many.add_argument("--max-concurrency", type=int, default=1)
-    run_many.add_argument("--timeout-seconds", type=float)
-    run_many.add_argument("--stop-on-failure", action="store_true")
+    run_many.add_argument(
+        "run_specs",
+        nargs="+",
+        type=Path,
+        help="one or more frozen run-plan YAML paths",
+    )
+    run_many.add_argument(
+        "--max-concurrency",
+        type=int,
+        default=1,
+        help="maximum simultaneous runs, at least 1 (default: 1)",
+    )
+    run_many.add_argument(
+        "--timeout-seconds",
+        type=float,
+        help="positive time limit for each stage or metric worker "
+        "(default: wait without a time limit)",
+    )
+    run_many.add_argument(
+        "--stop-on-failure",
+        action="store_true",
+        help="stop scheduling further runs after a failure "
+        "(default: continue scheduling)",
+    )
 
     catalog_refresh = rooted(
         "catalog-refresh",
@@ -349,8 +412,20 @@ def build_parser() -> ArgumentParser:
         infer=True,
         trust="required",
     )
-    catalog_refresh.add_argument("run_paths", nargs="+", type=Path)
-    catalog_refresh.add_argument("--benchmark-paths", nargs="*", type=Path, default=[])
+    catalog_refresh.add_argument(
+        "run_paths",
+        nargs="+",
+        type=Path,
+        help="terminal run YAML paths to verify and index",
+    )
+    catalog_refresh.add_argument(
+        "--benchmark-paths",
+        nargs="*",
+        type=Path,
+        default=[],
+        help="benchmark-result YAML paths to index with their runs "
+        "(default: no benchmark results)",
+    )
 
     rooted("catalog-sync", "verify and index new cloud results", trust="optional")
 
@@ -365,10 +440,23 @@ def build_parser() -> ArgumentParser:
             "--query",
             type=parse_query,
             default={},
-            help="exact query model as one JSON object",
+            help="typed query as one JSON object "
+            "(default: {}, all matches, 50 per page)",
         )
         if name == "search-artifacts":
             _add_artifact_filters(search)
+            search.epilog = (
+                "Repeated values within one filter are alternatives; different filters "
+                "intersect.\nAssign each field through --query or its flag, once. "
+                "Reuse the same filters\nwith the printed --cursor. Names are exact; "
+                "the catalog preserves every run.\n\n"
+                "Examples:\n"
+                "  viper search-artifacts --artifact atlas --limit 10\n"
+                "  viper --json search-artifacts --artifact atlas\n\n"
+                "Use a full RUN ID from the table with artifact-status or "
+                "artifact-policy.\n"
+                "See also: viper artifact-status --help; viper artifact-policy --help"
+            )
 
     knowledge = commands.add_parser(
         "knowledge",
@@ -384,7 +472,11 @@ def build_parser() -> ArgumentParser:
     )
     add_root(journal_publish, infer_from_path=True)
     _add_source_trust(journal_publish, required=True)
-    journal_publish.add_argument("resolved_run", type=Path)
+    journal_publish.add_argument(
+        "resolved_run",
+        type=Path,
+        help="terminal run YAML whose journal will be encoded",
+    )
     knowledge_refresh = knowledge_commands.add_parser(
         "refresh",
         help="rebuild the local knowledge projection",
@@ -395,23 +487,39 @@ def build_parser() -> ArgumentParser:
         action="append",
         type=parse_query,
         default=[],
-        help="immutable knowledge manifest reference as JSON",
+        help="immutable knowledge manifest reference as JSON; repeat to include "
+        "several (default: no explicit heads)",
     )
     knowledge_search = knowledge_commands.add_parser(
         "search",
         help="run one exact knowledge query",
     )
     add_root(knowledge_search)
-    knowledge_search.add_argument("--query", type=parse_query, required=True)
+    knowledge_search.add_argument(
+        "--query",
+        type=parse_query,
+        required=True,
+        help="required typed knowledge query JSON, including its kind discriminator",
+    )
     knowledge_publish = knowledge_commands.add_parser(
         "publish",
         help="publish one typed knowledge record",
     )
     add_root(knowledge_publish)
-    knowledge_publish.add_argument("record", type=parse_query)
+    knowledge_publish.add_argument(
+        "record",
+        type=parse_query,
+        help="typed knowledge record as one JSON object",
+    )
 
     mcp = rooted("mcp", "serve the typed VIPER API over local MCP stdio", infer=True)
-    mcp.add_argument("--access", choices=("read", "execute"), default="read")
+    mcp.add_argument(
+        "--access",
+        choices=("read", "execute"),
+        default="read",
+        help="read exposes observation tools; execute also permits mutation "
+        "(default: read)",
+    )
 
     export = rooted(
         "export-run",
@@ -420,7 +528,12 @@ def build_parser() -> ArgumentParser:
         infer=True,
         trust="required",
     )
-    export.add_argument("--output", type=Path, required=True)
+    export.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="required new destination directory for the verified evidence bundle",
+    )
 
     environment = commands.add_parser(
         "env",
@@ -438,47 +551,139 @@ def build_parser() -> ArgumentParser:
     restore = rooted(
         "restore", "restore verified artifacts from one successful run", infer=True
     )
-    restore.add_argument("run_reference")
+    restore.add_argument(
+        "run_reference",
+        help="successful run YAML path or immutable viper:// run URI",
+    )
     restore.add_argument(
         "--artifacts",
         nargs="+",
         default=[],
         type=parse_artifact_selector,
         metavar="STAGE.ARTIFACT",
+        help="exact stage/output selections (default: all outputs from the "
+        "successful attempt)",
     )
-    restore.add_argument("--output", type=Path)
+    restore.add_argument(
+        "--output",
+        type=Path,
+        help="destination inside the workspace; one file uses this exact path, "
+        "multiple files use it as a directory (default: recorded file paths)",
+    )
+    restore.epilog = (
+        "Restore verifies sources and copies synchronously before returning. New\n"
+        "destinations are independent user-owned copies; matching files are reused\n"
+        "and conflicting bytes cause an error. Large copies and local hashing may\n"
+        "remain quiet until completion. Use artifact-policy to manage retention.\n"
+        "See also: viper artifact-policy --help; viper artifact-status --help"
+    )
 
     artifact_policy = rooted(
         "artifact-policy", "set local artifact storage policy", infer=True
     )
     selection = artifact_policy.add_mutually_exclusive_group(required=True)
-    selection.add_argument("path", nargs="?", type=Path)
-    selection.add_argument("--run", dest="run_id", metavar="RUN_ID")
+    selection.add_argument(
+        "path",
+        nargs="?",
+        type=Path,
+        help="successful run YAML path; choose this or --run",
+    )
+    selection.add_argument(
+        "--run",
+        dest="run_id",
+        metavar="RUN_ID",
+        help="full catalog run ID; choose this or path; use --artifact for "
+        "runs with several indexed outputs",
+    )
     artifact_policy.add_argument(
         "--artifact",
         type=parse_retention_selector,
         metavar="STAGE.ARTIFACT|NAME",
         help=(
-            "artifact selector; path defaults to the run estimator; "
-            "--run requires a unique match"
+            "NAME or STAGE.ARTIFACT; a bare name must be unique across stages "
+            "(default with path: run estimator; with --run: sole indexed output)"
         ),
     )
     preferences = artifact_policy.add_mutually_exclusive_group(required=True)
-    for preference in ("keep", "offload", "inherit"):
+    for preference, effect in (
+        (
+            "keep",
+            "save keep, then synchronously verify or restore every member; "
+            "protect the shared bytes from cleanup",
+        ),
+        (
+            "offload",
+            "save permission to remove eligible managed copies; "
+            "wake the existing cleanup worker",
+        ),
+        (
+            "inherit",
+            "follow the current storage.offload workspace setting "
+            "(its default is false, meaning keep); wake the cleanup worker",
+        ),
+    ):
         preferences.add_argument(
-            f"--{preference}", dest="preference", action="store_const", const=preference
+            f"--{preference}",
+            dest="preference",
+            action="store_const",
+            const=preference,
+            help=effect,
         )
+    artifact_policy.epilog = (
+        "Choose exactly one of --keep, --offload, or --inherit; there is no\n"
+        "implicit policy change. Every choice verifies producer evidence and saves\n"
+        "policy synchronously. Keep can restore or hash large files before the\n"
+        "final result appears; an error after saving keep leaves that preference.\n\n"
+        "Offload is permission, rather than immediate deletion. Worker cleanup\n"
+        "requires completed publication, verified backing, released readers and\n"
+        "an unchanged managed copy. Another artifact's keep protects shared bytes.\n"
+        "Existing uploads and cleanup run in the detached publication worker.\n\n"
+        "Examples (replace RUN_ID with a full ID from search-artifacts):\n"
+        "  viper artifact-policy --run RUN_ID --artifact atlas --keep\n"
+        "  viper artifact-status --run RUN_ID --artifact atlas --paths\n"
+        "  viper artifact-policy --run RUN_ID --artifact atlas --inherit\n\n"
+        "See also: viper search-artifacts --help; viper publication-status --help\n"
+        "Guide: https://github.com/pvd232/viper/blob/main/docs/how-to/"
+        "cloud-storage.md#local-availability-and-retention"
+    )
 
     artifact_status = rooted("artifact-status", "inspect indexed artifact storage")
     artifact_status.add_argument(
-        "--query", type=parse_query, default={}, help="exact artifact query as JSON"
+        "--query",
+        type=parse_query,
+        default={},
+        help="artifact query JSON; a nonempty object selects paged mode "
+        "(default: {}, all matches, 50 per page)",
     )
     _add_artifact_filters(artifact_status)
     artifact_status.add_argument(
         "--paths",
         dest="show_paths",
         action="store_true",
-        help="show expanded local and recorded cloud locations",
+        help="show member states, absolute local paths and full recorded remote "
+        "addresses (default: compact table; --json keeps the typed JSON result)",
+    )
+    artifact_status.epilog = (
+        "Observe saved policy, local file metadata and recorded backing without\n"
+        "restoring, hashing payloads, or contacting remote storage. Recorded remote\n"
+        "evidence describes earlier verification; current remote availability "
+        "is unknown.\n\n"
+        "One --run and optional --artifact select one unique indexed output; use\n"
+        "STAGE.ARTIFACT to resolve a repeated name. --stage, --role, --limit,\n"
+        "--cursor, a nonempty --query, or repeated run/name flags select a page;\n"
+        "use separate --stage and --artifact name filters in paged mode.\n"
+        "Repeated values are alternatives; different filters intersect. Define each\n"
+        "field once through --query or flags, and keep filters when using --cursor.\n\n"
+        "PREFERENCE is saved per artifact. POLICY resolves that preference against\n"
+        "the workspace default. LOCAL counts unchanged members; 'shared' means\n"
+        "another reference protects bytes despite this artifact's offload policy.\n"
+        "--paths and JSON expose per-member offload permission; deletion also\n"
+        "requires publication, reader and ownership checks.\n\n"
+        "Examples (replace RUN_ID with a full ID from search-artifacts):\n"
+        "  viper artifact-status --artifact atlas\n"
+        "  viper artifact-status --run RUN_ID --artifact atlas --paths\n"
+        "  viper --json artifact-status --run RUN_ID --artifact atlas\n\n"
+        "See also: viper search-artifacts --help; viper artifact-policy --help"
     )
 
     rooted(
@@ -492,8 +697,16 @@ def build_parser() -> ArgumentParser:
 
     status = rooted("status", "read the latest durable state of one local attempt")
     selection = status.add_mutually_exclusive_group(required=True)
-    selection.add_argument("path", nargs="?", type=Path)
-    selection.add_argument("--run-id")
+    selection.add_argument(
+        "path",
+        nargs="?",
+        type=Path,
+        help="attempt journal path; choose this or --run-id",
+    )
+    selection.add_argument(
+        "--run-id",
+        help="full local run ID whose latest journal will be read; choose this or path",
+    )
 
     for name, help_text in (
         ("publication-status", "inspect saved background publication work"),
@@ -513,7 +726,8 @@ def build_parser() -> ArgumentParser:
     compare_runs.add_argument(
         "--summary-output",
         type=Path,
-        help="write a compact JSON summary with low-signal changes filtered out",
+        help="also write a compact JSON summary with low-signal changes filtered "
+        "out (default: no summary file)",
     )
 
     for name, help_text in (
@@ -525,7 +739,7 @@ def build_parser() -> ArgumentParser:
         rooted(name, help_text, "path", infer=True, trust="required")
 
     schema = commands.add_parser("schema", help="return one public JSON Schema")
-    schema.add_argument("name")
+    schema.add_argument("name", help="public schema name listed by viper capabilities")
     commands.add_parser("capabilities", help="list installed VIPER capabilities")
     initialize = commands.add_parser(
         "init",
@@ -540,7 +754,7 @@ def build_parser() -> ArgumentParser:
     )
     initialize.add_argument(
         "--package",
-        help="override the Python package inferred from the directory name",
+        help="Python import package (default: normalized workspace directory name)",
     )
     return parser
 

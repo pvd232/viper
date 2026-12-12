@@ -247,9 +247,37 @@ across the run; a stage-qualified name selects one exact output. With a run ID,
 omitting the artifact requires one indexed output. The existing
 `viper artifact-policy RUN_PATH --artifact atlas --keep` form also accepts saved run paths;
 omitting its artifact selects the run's estimator. These commands
-change only local retention policy. A bundle preference covers its complete membership. `keep` saves
-the preference before resolving every member and returns only after local availability.
-One keep subscriber preserves shared bytes. Reads add temporary reader holds.
+change local retention policy. A bundle preference covers its complete membership.
+
+- `keep` saves the preference before resolving every member and returns only
+  after verified local availability. A subsequent resolution failure leaves
+  keep saved, so inspect local coverage separately.
+- `offload` permits eligible managed copies to be removed; it leaves shared keep
+  subscribers and temporary reader holds in force.
+- `inherit` follows the current `storage.offload` setting. The workspace default
+  is `false`, meaning keep; changing that setting changes inherited policy.
+
+The status table separates saved **PREFERENCE** from the artifact's own resolved
+**POLICY**. Shared-byte permission is a further check: one keep subscriber can
+preserve bytes for an artifact whose own policy allows offload. That artifact
+can show `LOCAL 1/1 shared`; `--paths` and JSON expose per-member permission.
+With the keep workspace default, `inherit` and `keep` both resolve to
+`POLICY keep`, even though their saved choices differ.
+
+Policy selection and producer verification run synchronously. Keep then resolves
+and verifies all members; restore also waits for its selected copies. Large local
+hash checks and copies can remain quiet until the final result. The current CLI
+has no per-byte progress meter. GCS clients support optional operation-boundary
+callbacks, while the CLI policy resolver creates clients without a progress sink.
+The [policy operation](../../src/viper/retention.py),
+[storage resolver](../../src/viper/storage.py), and
+[CLI dispatch](../../src/viper/cli.py) define this behavior.
+
+Offload and inherit wake the existing detached worker after saving the preference.
+Uploads and eligible cleanup continue there. Use `publication-status` for the
+saved operation, and `retry-publication` for an existing failed operation.
+The [CLI guide](../reference/cli.md#set-artifact-policy) connects discovery,
+inspection, policy changes, and output modes.
 
 Automatic cleanup runs in the same worker after successful whole-driver completion,
 closed publication collection, verified required copies and completed discovery registration. It also

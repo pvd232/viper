@@ -155,7 +155,7 @@ def documented_run(
 @pytest.mark.documentation(
     ("docs/how-to/troubleshooting.md", "bash", (1,)),
     ("docs/reference/api.md", "bash", (0,)),
-    ("docs/reference/cli.md", "bash", (1, 3)),
+    ("docs/reference/cli.md", "bash", (1, 4)),
     ("docs/reference/configuration.md", "bash", (1,)),
     ("docs/reference/protocol.md", "bash", (0, 1)),
 )
@@ -182,7 +182,7 @@ def test_documented_discovery_commands_execute(
 
 @pytest.mark.documentation(
     ("README.md", "bash", (4,)),
-    ("docs/reference/cli.md", "bash", (0,)),
+    ("docs/reference/cli.md", "bash", (0, 3)),
     ("docs/reference/configuration.md", "bash", (2,)),
     ("docs/how-to/cloud-storage.md", "bash", (4,)),
 )
@@ -224,6 +224,30 @@ def test_documented_run_commands_execute(
                 assert response["result"]["preference"] == "inherit"
                 assert response["result"]["artifact"]["run_id"] == result.run_id
                 assert response["result"]["artifact"]["artifact_name"] == "atlas"
+    parser = build_parser()
+    for command_name in ("search-artifacts", "artifact-status", "artifact-policy"):
+        with pytest.raises(SystemExit) as exited:
+            parser.parse_args([command_name, "--help"])
+        assert exited.value.code == 0
+        help_output = capsys.readouterr().out
+        examples = [
+            shlex.split(line.strip())
+            for line in help_output.splitlines()
+            if line.strip().startswith("viper ")
+        ]
+        assert examples, command_name
+        for example in examples:
+            assert example.pop(0) == "viper"
+            arguments = [bindings.get(value, value) for value in example]
+            assert main(arguments) == 0
+            captured = capsys.readouterr()
+            assert captured.err == ""
+            if "--json" in arguments or arguments[0] == "artifact-policy":
+                assert json.loads(captured.out)["status"] == "ok"
+            else:
+                assert str(result.run_id) in captured.out
+                assert "atlas" in captured.out
+
     atlas = artifact(result.reference, "download", "atlas", root=root)
     assert isinstance(atlas, FileObject)
     assert atlas.read_bytes() == b"atlas-payload\n"

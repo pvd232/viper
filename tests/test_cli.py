@@ -1,5 +1,6 @@
 """Test VIPER's command-line interface."""
 
+import argparse
 import json
 import sys
 import tempfile
@@ -26,7 +27,13 @@ from viper.api import (
     result_json_bytes,
 )
 from viper.catalog import ArtifactPage, Catalog, RunPage
-from viper.cli import CliParseError, _operation_and_payload, build_parser, main
+from viper.cli import (
+    CLI_OPERATION_REGISTRY,
+    CliParseError,
+    _operation_and_payload,
+    build_parser,
+    main,
+)
 from viper.journal import DurableJournal
 from viper.serialization import document_digest
 
@@ -691,3 +698,21 @@ def test_artifact_status_rejects_invalid_exact_selector(capsys) -> None:
         == 1
     )
     assert json.loads(capsys.readouterr().out)["origin"] == "cli"
+
+
+def test_every_cli_argument_has_explanatory_help() -> None:
+    """Keep every exposed operand and option discoverable through command help."""
+    pending = [build_parser()]
+    commands = 0
+    while pending:
+        parser = pending.pop()
+        commands += 1
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                pending.extend(action.choices.values())
+            else:
+                assert isinstance(action.help, str) and action.help.strip(), (
+                    parser.prog,
+                    action.option_strings or action.dest,
+                )
+    assert commands > len(CLI_OPERATION_REGISTRY)

@@ -26,6 +26,24 @@ viper --json verify-run path/to/resolved.yaml \
 | Publish and query knowledge | `knowledge refresh`, `knowledge journal`, `knowledge publish`, `knowledge search` |
 | Serve agent clients | `mcp` |
 
+## Common arguments and defaults
+
+Use `-h` or `--help` on any command to see its operands, option effects,
+defaults, and selection rules. Required operands have no implicit value.
+
+| Argument | Default and effect |
+| --- | --- |
+| `--json` | Off. Put it before the subcommand to keep one typed result or failure on stdout; diagnostics use stderr. |
+| `--root` | Discover the workspace from the selected record, or from the current directory for catalog commands and selections by run ID. An explicit value selects that workspace. |
+| `--left-root`, `--right-root` | Discover each comparison record's workspace independently; override either side explicitly when needed. |
+| `--trust-source URL` | Repeat for each approved executable source repository. Verification commands require explicit approval; execution commands already trust their current workspace and accept additional approvals. |
+| `--timeout-seconds N` | Unset. A positive value bounds each stage or metric worker invocation. |
+| `run-many --max-concurrency N` | `1`. Bounds simultaneous runs; accepts values of at least one. |
+| `run-many --stop-on-failure` | Off. Enable it to stop scheduling further runs after a failure. |
+
+Specific commands describe their remaining options in `--help`, including
+restore destinations, authoring inputs, knowledge records, and MCP access.
+
 ## Discover exact arguments
 
 ```bash
@@ -77,24 +95,91 @@ viper artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas --paths
 viper --json artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact prepare.atlas
 ```
 
-Use a full run ID from the table in place of the example ID. Both discovery and status accept repeated `--artifact`,
-`--stage`, `--run`, or `--role` filters. Status name filters include every matching
-run; they preserve earlier versions rather than selecting the latest implicitly.
-Different filters intersect. `--query` accepts the existing JSON query fields;
-assign each field through either a flag or JSON to avoid conflicting definitions.
-Continue either paged command with its printed `--cursor` and the same filters.
+Use a full run ID from the table in place of the example ID. Filters use exact
+recorded values. Repeated values within one filter are alternatives; different
+filters intersect. The catalog preserves every matching run and earlier version.
 
-`artifact-status --run ID --artifact NAME` and `artifact-policy --run` share the same
-exact catalog selection. A status query uses `--limit` and `--cursor` to page
-through several selections. Supply `STAGE.ARTIFACT` when several stages use the same output name.
-Use `artifact-policy` with `--keep`, `--offload`, or `--inherit` to change that selection's
-preference; see [the retention examples](../how-to/cloud-storage.md#local-availability-and-retention).
-The status summary separates the saved
-preference, workspace default, shared-file policy, local copies, and recorded
-verified backing. The summary identifies cloud buckets; `--paths` expands local
-paths and complete cloud addresses, including shared backing under another
-filename. Missing registry evidence is reported as unknown. For the
-meaning of these observations, see [artifact storage inspection](../how-to/catalog-knowledge-mcp.md#inspect-artifact-storage).
+| Option | Default and effect |
+| --- | --- |
+| `--artifact NAME` | All output names. Repeat for several names. |
+| `--stage ID` | All producer stages. Repeat for several exact stage IDs. |
+| `--run ID` | All runs. Each value must be a full run ID; repeat to query several runs. |
+| `--role ROLE` | All roles. Choose `train`, `tune`, `test`, or `benchmark`; repeat as needed. |
+| `--limit N` | `50` per page; accepts `1` through `500`. |
+| `--cursor TOKEN` | First page. Use the returned cursor with the same filters for the next page. |
+| `--query JSON` | `{}`. Supply the typed query fields as one JSON object. Assign each field through JSON or its flag, once; overlap is an error. |
+| `artifact-status --paths` | Off. Expand each member's local states, absolute local paths, and full recorded remote addresses. `--json` continues to return the typed JSON document. |
+
+A single `artifact-status --run ID` with an optional `--artifact NAME` selects
+one unique indexed output. Use `STAGE.ARTIFACT` to resolve a repeated output name;
+omitting the artifact requires a sole indexed output. This exact selection
+shares its lookup with `artifact-policy --run`. Adding `--stage`, `--role`,
+`--limit`, `--cursor`, a nonempty `--query`, or repeated run/name flags selects
+a page instead. In paged mode, pass output and stage separately as
+`--artifact NAME --stage STAGE`.
+
+The status table's **PREFERENCE** is the saved choice. **POLICY** resolves that
+artifact's own choice against the current workspace default. With a default of
+keep, both `inherit` and `keep` display `POLICY keep`. Shared-byte protection is
+separate: an artifact with `POLICY offload` can still show `LOCAL 1/1 shared`
+when another reference requires those same bytes. One keep subscriber protects
+shared content; changing one artifact's preference preserves the others' choices.
+
+**LOCAL** counts members with an unchanged registered copy using file metadata;
+it gives no fresh hash verification. **REMOTE** summarizes historically verified
+backing recorded locally. Inspection reads the catalog, registry and local file
+metadata while leaving payloads and remote storage alone. Current remote
+availability stays unknown. Missing registry evidence is reported as unknown;
+bundles can have partial local coverage or mixed per-member permission.
+
+Use `--paths` for each member's offload permission and locations, or `--json`
+for `preference`, `default_offload`, and the complete `members` observations.
+Policy permission still leaves publication, active-reader, and ownership checks
+to cleanup. These meanings follow the [storage observations](../../src/viper/artifacts.py)
+and [CLI renderer](../../src/viper/_cli_render.py). See also
+[artifact storage inspection](../how-to/catalog-knowledge-mcp.md#inspect-artifact-storage).
+
+## Set artifact policy
+
+Start with `search-artifacts`, copy the desired full run ID, inspect it, and
+choose exactly one policy. Replace `RUN_ID` below with that ID:
+
+```bash
+viper artifact-policy --run RUN_ID --artifact atlas --keep
+viper artifact-policy --run RUN_ID --artifact download.atlas --offload
+viper artifact-policy --run RUN_ID --artifact atlas --inherit
+viper --json artifact-status --run RUN_ID --artifact atlas
+```
+
+`artifact-policy RUN_PATH` and `artifact-policy --run RUN_ID` are mutually
+exclusive. A saved path defaults to its run estimator; a catalog run ID defaults
+to its sole indexed output. Supply `--artifact NAME` or `STAGE.ARTIFACT` to choose
+another output. Every policy applies to the artifact's complete membership.
+
+| Choice | Saved effect and work performed |
+| --- | --- |
+| `--keep` | Save keep, then resolve and verify every member synchronously. Missing payloads can be restored before the command returns. A later resolution error leaves keep saved. |
+| `--offload` | Save permission for eligible managed copies to be removed and wake the existing publication/cleanup worker. Shared keep subscribers and pending readers still protect bytes. |
+| `--inherit` | Follow the current `storage.offload` setting and wake that worker. Its default `false` means keep; `true` permits eligible offload. |
+
+There is no implicit choice among these three flags. Every policy command first
+verifies producer evidence, so even offload/inherit can wait for synchronous
+reads or verification. The CLI prints its result after this local operation
+finishes. Large keep/restore calls and local hashing can remain quiet; the
+current CLI provides no per-byte progress meter. Existing GCS progress hooks
+report operation boundaries when a caller supplies a sink; the CLI policy path
+creates its storage clients without that sink.
+
+Uploads and later eligible cleanup use the existing detached publication worker.
+Inspect an existing saved publication operation with `publication-status`;
+`retry-publication` requests recovery of an existing failed operation. Offload permission alone
+promises neither an immediate deletion nor a new upload. Cleanup also requires
+successful whole-driver completion, closed publication collection, verified
+backing/discovery records, released readers, and an unchanged managed copy.
+The [policy implementation](../../src/viper/retention.py) and
+[publication worker launcher](../../src/viper/_offload.py) define those phases;
+see the [retention guide](../how-to/cloud-storage.md#local-availability-and-retention)
+for restoration and shared-byte details.
 
 ## Knowledge commands
 
