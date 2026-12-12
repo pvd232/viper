@@ -1429,7 +1429,7 @@ def test_artifact_status_matches_domain_cli_and_read_mcp(
         ("01ARZ3NDE", "atlas", "invalid_request"),
     ],
 )
-@pytest.mark.parametrize("operation", ["artifact_status", "retain"])
+@pytest.mark.parametrize("operation", ["artifact_status", "artifact_policy"])
 def test_artifact_status_rejects_absent_ambiguous_and_partial_selection(
     tmp_path, run_id, selection, code, operation
 ) -> None:
@@ -1442,7 +1442,7 @@ def test_artifact_status_rejects_absent_ambiguous_and_partial_selection(
             "root": tmp_path,
             "run_id": run_id,
             "artifact": selection,
-            **({"preference": "keep"} if operation == "retain" else {}),
+            **({"preference": "keep"} if operation == "artifact_policy" else {}),
         },
     )
     assert isinstance(result, ViperFailure)
@@ -1452,7 +1452,7 @@ def test_artifact_status_rejects_absent_ambiguous_and_partial_selection(
         assert result.details["artifacts"] == ["prepare.atlas", "second.atlas"]
 
 
-@pytest.mark.parametrize("operation", ["artifact_status", "retain"])
+@pytest.mark.parametrize("operation", ["artifact_status", "artifact_policy"])
 def test_artifact_status_checks_selector_ambiguity_beyond_one_catalog_page(
     tmp_path,
     operation,
@@ -1475,13 +1475,13 @@ def test_artifact_status_checks_selector_ambiguity_beyond_one_catalog_page(
             "root": tmp_path,
             "run_id": item.run_id,
             "artifact": "atlas",
-            **({"preference": "keep"} if operation == "retain" else {}),
+            **({"preference": "keep"} if operation == "artifact_policy" else {}),
         },
     )
     assert isinstance(result, ViperFailure)
     assert result.code == "invalid_request"
     assert "zz.atlas" in result.details["artifacts"]
-    if operation == "retain":
+    if operation == "artifact_policy":
         return
     exact = dispatch(
         "artifact_status",
@@ -1496,7 +1496,7 @@ def test_artifact_status_checks_selector_ambiguity_beyond_one_catalog_page(
     assert exact.result.artifact == item
 
 
-@pytest.mark.parametrize("operation", ["artifact_status", "retain"])
+@pytest.mark.parametrize("operation", ["artifact_status", "artifact_policy"])
 def test_artifact_status_rejects_multiple_run_records_for_one_id(
     tmp_path, operation
 ) -> None:
@@ -1520,7 +1520,7 @@ def test_artifact_status_rejects_multiple_run_records_for_one_id(
             "root": tmp_path,
             "run_id": item.run_id,
             "artifact": "atlas",
-            **({"preference": "keep"} if operation == "retain" else {}),
+            **({"preference": "keep"} if operation == "artifact_policy" else {}),
         },
     )
     assert isinstance(result, ViperFailure)
@@ -1530,7 +1530,7 @@ def test_artifact_status_rejects_multiple_run_records_for_one_id(
 
 
 @pytest.mark.parametrize("invalid", [False, True])
-@pytest.mark.parametrize("operation", ["artifact_status", "retain"])
+@pytest.mark.parametrize("operation", ["artifact_status", "artifact_policy"])
 def test_artifact_status_catalog_failures_are_classified(
     tmp_path, invalid, operation
 ) -> None:
@@ -1544,7 +1544,7 @@ def test_artifact_status_catalog_failures_are_classified(
         {
             "root": tmp_path,
             "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            **({"preference": "keep"} if operation == "retain" else {}),
+            **({"preference": "keep"} if operation == "artifact_policy" else {}),
         },
     )
     assert isinstance(result, ViperFailure)
@@ -1557,7 +1557,7 @@ def test_artifact_status_catalog_failures_are_classified(
     "selection", [None, "atlas", {"stage_id": "prepare", "artifact_name": "atlas"}]
 )
 @pytest.mark.parametrize("inferred_root", [False, True])
-def test_retain_run_selection_matches_api_cli_and_execute_mcp(
+def test_artifact_policy_run_selection_matches_api_cli_and_execute_mcp(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys,
@@ -1583,17 +1583,29 @@ def test_retain_run_selection_matches_api_cli_and_execute_mcp(
             stage_id=selected.stage_id, artifact_name=selected.artifact_name
         )
 
-    monkeypatch.setattr(api, "retain_saved_artifact", apply_retention)
+    monkeypatch.setattr(api, "set_artifact_policy", apply_retention)
     payload = {"run_id": item.run_id, "artifact": selection, "preference": "keep"}
     if not inferred_root:
         payload["root"] = tmp_path
-    result = dispatch("retain", payload)
-    assert isinstance(result, api.RetainSuccess)
+    result = dispatch("artifact_policy", payload)
+    assert isinstance(result, api.ArtifactPolicySuccess)
+    assert result.operation == "artifact_policy"
+    assert "retain" not in REQUEST_REGISTRY
+    assert "retain" not in HANDLER_REGISTRY
+    for retired in (
+        "retain",
+        "RetainRequest",
+        "RetainSuccess",
+        "retain_saved_artifact",
+    ):
+        assert not hasattr(api, retired)
+    with pytest.raises(ValueError, match="unavailable"):
+        call_tool(tmp_path, "execute", "retain", payload)
     assert call_tool(
-        tmp_path, "execute", "retain", payload
+        tmp_path, "execute", "artifact_policy", payload
     ).structured_content == result.model_dump(mode="json")
     with pytest.raises(ValueError, match="unavailable"):
-        call_tool(tmp_path, "read", "retain", payload)
+        call_tool(tmp_path, "read", "artifact_policy", payload)
     arguments = ["--json", "artifact-policy", "--run", str(item.run_id), "--keep"]
     if not inferred_root:
         arguments += ["--root", str(tmp_path)]
@@ -1603,7 +1615,9 @@ def test_retain_run_selection_matches_api_cli_and_execute_mcp(
             "atlas" if isinstance(selection, str) else "prepare.atlas",
         ]
     assert main(arguments) == 0
-    assert capsys.readouterr().out.encode() == result_json_bytes(result)
+    rendered = capsys.readouterr().out
+    assert json.loads(rendered)["operation"] == "artifact_policy"
+    assert rendered.encode() == result_json_bytes(result)
     assert received == [item, item, item]
 
 
@@ -1615,15 +1629,15 @@ def test_retain_run_selection_matches_api_cli_and_execute_mcp(
         {"run_id": "01ARZ3NDE"},
     ],
 )
-def test_retain_requires_exactly_one_complete_selector(selector) -> None:
+def test_artifact_policy_requires_exactly_one_complete_selector(selector) -> None:
     """Reject missing, conflicting, and abbreviated selectors before mutation."""
-    result = dispatch("retain", {**selector, "preference": "keep"})
+    result = dispatch("artifact_policy", {**selector, "preference": "keep"})
     assert isinstance(result, ViperFailure)
     assert result.code == "invalid_request"
-    assert result.operation == "retain"
+    assert result.operation == "artifact_policy"
 
 
-def test_retain_legacy_path_preserves_inference_and_selection(
+def test_artifact_policy_legacy_path_preserves_inference_and_selection(
     monkeypatch, capsys
 ) -> None:
     """Keep path-based dispatch and its inferred workspace behavior unchanged."""
@@ -1635,22 +1649,27 @@ def test_retain_legacy_path_preserves_inference_and_selection(
         received.append((path, preference, artifact, root))
         return selected
 
-    monkeypatch.setattr(api, "retain_saved_artifact", apply_retention)
-    result = dispatch("retain", {"path": "resolved.yaml", "preference": "keep"})
-    assert isinstance(result, api.RetainSuccess)
+    monkeypatch.setattr(api, "set_artifact_policy", apply_retention)
+    result = dispatch(
+        "artifact_policy", {"path": "resolved.yaml", "preference": "keep"}
+    )
+    assert isinstance(result, api.ArtifactPolicySuccess)
     assert main(["--json", "artifact-policy", "resolved.yaml", "--keep"]) == 0
     assert capsys.readouterr().out.encode() == result_json_bytes(result)
     assert received == [(Path("resolved.yaml"), "keep", None, None)] * 2
 
 
-def test_retain_index_requires_verified_producer_before_policy_change(tmp_path) -> None:
+def test_artifact_policy_index_requires_verified_producer_before_policy_change(
+    tmp_path,
+) -> None:
     """Reject an indexed row whose producer bytes fail existing verification."""
     item = catalog_artifact(tmp_path)
     result = dispatch(
-        "retain", {"root": tmp_path, "run_id": item.run_id, "preference": "keep"}
+        "artifact_policy",
+        {"root": tmp_path, "run_id": item.run_id, "preference": "keep"},
     )
     assert isinstance(result, ViperFailure)
-    assert result.operation == "retain"
+    assert result.operation == "artifact_policy"
     assert result.code == "verification_failed"
     assert artifact_storage(item, root=tmp_path).preference == "inherit"
 

@@ -119,8 +119,7 @@ from .restoration import (
     RestoreResult,
     ViperCloudRunUri,
 )
-from .retention import RetentionPreference
-from .retention import retain as retain_saved_artifact
+from .retention import RetentionPreference, set_artifact_policy
 from .runs import (
     RunPlan,
     RunResult,
@@ -168,7 +167,7 @@ OperationName = Literal[
     "export_run",
     "env_doctor",
     "restore",
-    "retain",
+    "artifact_policy",
     "artifact_status",
     "plan_diff",
     "lineage",
@@ -741,7 +740,7 @@ class RestoreSuccess(SuccessModel):
     result: RestoreResult
 
 
-class RetainRequest(APIModel):
+class ArtifactPolicyRequest(APIModel):
     """Select an artifact and its desired local retention policy."""
 
     path: Path | None = None
@@ -758,10 +757,10 @@ class RetainRequest(APIModel):
         return self
 
 
-class RetainSuccess(SuccessModel):
+class ArtifactPolicySuccess(SuccessModel):
     """Report the exact artifact whose local policy was updated."""
 
-    operation: Literal["retain"] = "retain"
+    operation: Literal["artifact_policy"] = "artifact_policy"
     artifact: StageArtifactRef
     preference: RetentionPreference
 
@@ -1071,7 +1070,7 @@ def _errors(operation: OperationName, **details: Any) -> Iterator[None]:
 def requires_git_root(operation: OperationName) -> bool:
     """Allow catalog queries and sync in configuration-only workspaces."""
     return operation not in {
-        "retain",
+        "artifact_policy",
         "artifact_status",
         "catalog_sync",
         "get_schema",
@@ -1855,23 +1854,25 @@ def _indexed_artifact(
     return artifacts[candidates.index(selected)]
 
 
-def retain(request: RetainRequest) -> RetainSuccess:
+def artifact_policy(request: ArtifactPolicyRequest) -> ArtifactPolicySuccess:
     """Update one saved artifact's local retention preference."""
     if request.run_id is None:
         assert request.path is not None
-        with _errors("retain", path=request.path):
-            selected = retain_saved_artifact(
+        with _errors("artifact_policy", path=request.path):
+            selected = set_artifact_policy(
                 request.path,
                 request.preference,
                 artifact=request.artifact,
                 root=request.root,
             )
     else:
-        root = _root(request.root, "retain")
-        artifact = _indexed_artifact(root, request.run_id, request.artifact, "retain")
-        with _errors("retain", run_id=str(request.run_id)):
-            selected = retain_saved_artifact(artifact, request.preference, root=root)
-    return RetainSuccess(artifact=selected, preference=request.preference)
+        root = _root(request.root, "artifact_policy")
+        artifact = _indexed_artifact(
+            root, request.run_id, request.artifact, "artifact_policy"
+        )
+        with _errors("artifact_policy", run_id=str(request.run_id)):
+            selected = set_artifact_policy(artifact, request.preference, root=root)
+    return ArtifactPolicySuccess(artifact=selected, preference=request.preference)
 
 
 def artifact_status(request: ArtifactStatusRequest) -> ArtifactStatusSuccess:
@@ -2087,7 +2088,7 @@ _OPERATION_REGISTRY: dict[OperationName, tuple[Handler, OperationEffect]] = {
     "export_run": (export_run, "excluded"),
     "env_doctor": (env_doctor, "excluded"),
     "restore": (restore_artifacts, "execute"),
-    "retain": (retain, "execute"),
+    "artifact_policy": (artifact_policy, "execute"),
     "artifact_status": (artifact_status, "observe"),
     "plan_diff": (plan_diff, "observe"),
     "lineage": (lineage, "read_effect"),
@@ -2213,7 +2214,7 @@ def dispatch(
         message = "unexpected application failure"
         if operation.startswith("search_") or operation in {
             "artifact_status",
-            "retain",
+            "artifact_policy",
         }:
             if isinstance(exc, FileNotFoundError):
                 code, message = (

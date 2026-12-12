@@ -236,7 +236,7 @@ def set_artifact_retention(
         start_publication_worker(storage.repository_root)
 
 
-def retain(
+def set_artifact_policy(
     run: RunResultRef | CatalogArtifact | Path | str,
     preference: RetentionPreference,
     *,
@@ -305,7 +305,7 @@ def retain(
 
 __all__ = [
     "RetentionPreference",
-    "retain",
+    "set_artifact_policy",
     "RunFileEvictionError",
     "set_artifact_retention",
 ]

@@ -551,7 +551,6 @@ _CLI_COMMAND_OVERRIDES: dict[OperationName, str] = {
     "get_schema": "schema",
     "get_capabilities": "capabilities",
     "init_workspace": "init",
-    "retain": "artifact-policy",
 }
 CLI_OPERATION_REGISTRY = {
     _CLI_COMMAND_OVERRIDES.get(operation, operation.replace("_", "-")): operation

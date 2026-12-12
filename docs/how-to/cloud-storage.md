@@ -230,7 +230,7 @@ outer workflow when their local files should remain available between calls.
 Viper returns a verified resident original or shared store payload first. Only a
 missing payload needs restoration. Exact-artifact preferences are `inherit`, `keep`
 and `offload`; `inherit` follows the current global setting. Use
-`retention.retain(run_path, "keep", artifact="atlas")` for a saved run, or
+`retention.set_artifact_policy(run_path, "keep", artifact="atlas")` for a saved run, or
 `retention.set_artifact_retention(snapshot, selection, preference)` for an exact
 snapshot. The CLI uses the same run ID and artifact selector as inspection:
 

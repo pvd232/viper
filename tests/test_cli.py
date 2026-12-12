@@ -630,7 +630,7 @@ def test_completion_dates_follow_immutable_records_across_run_pages(
         ["resolved.yaml", "--keep", "--offload"],
     ],
 )
-def test_retain_rejects_conflicting_or_incomplete_cli_selectors(
+def test_artifact_policy_rejects_conflicting_or_incomplete_cli_selectors(
     arguments, capsys
 ) -> None:
     """Reject invalid mutation selectors and preferences before execution."""

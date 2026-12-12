@@ -209,7 +209,7 @@ def test_documented_run_commands_execute(
                 assert response["run_id"] == result.run_id
             elif response["operation"] == "preflight":
                 assert response["ready"]
-            elif response["operation"] == "retain":
+            elif response["operation"] == "artifact_policy":
                 preference = next(
                     value.removeprefix("--")
                     for value in command
@@ -368,7 +368,7 @@ def test_documented_journal_template_preserves_its_scientific_fields() -> None:
 def test_artifact_policy_replaces_the_historical_retain_command(
     request: pytest.FixtureRequest, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Reject the retired spelling and map its replacement to the existing API."""
+    """Reject the retired spelling and map its replacement to the renamed API."""
     for _, _, program in _blocks(request, "bash"):
         for command in _commands(program):
             assert command[:2] == ["viper", "retain"]
@@ -376,7 +376,7 @@ def test_artifact_policy_replaces_the_historical_retain_command(
             assert json.loads(capsys.readouterr().out)["code"] == "invalid_request"
             arguments = build_parser().parse_args(["artifact-policy", *command[2:]])
             operation, payload = _operation_and_payload(arguments)
-            assert operation == "retain"
+            assert operation == "artifact_policy"
             assert payload["path"] == Path("RUN_PATH")
             assert payload["artifact"] == "atlas"
             assert payload["preference"] == "keep"

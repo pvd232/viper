@@ -302,8 +302,10 @@ def test_mcp_annotations_distinguish_read_effects() -> None:
     assert status.annotations is not None
     assert status.annotations.read_only_hint
     assert not status.annotations.open_world_hint
-    assert "retain" not in tools
-    assert "retain" in {tool.name for tool in tool_registry("execute")}
+    assert "artifact_policy" not in tools
+    execute_tools = {tool.name for tool in tool_registry("execute")}
+    assert "artifact_policy" in execute_tools
+    assert "retain" not in execute_tools
 
 
 def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(

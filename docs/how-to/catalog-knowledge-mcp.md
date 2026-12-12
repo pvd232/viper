@@ -138,7 +138,7 @@ assert isinstance(status.result, ArtifactStorageStatus)
 print(status.result.preference)
 ```
 
-The corresponding write operation is `viper.api.retain()`. Its `RetainRequest`
+The corresponding write operation is `viper.api.artifact_policy()`. Its `ArtifactPolicyRequest`
 accepts the same `run_id` and `artifact`, plus a `preference` of `keep`, `offload`,
 or `inherit`. See [the matching CLI commands](cloud-storage.md#local-availability-and-retention).
 
