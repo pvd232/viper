@@ -287,7 +287,7 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
             f"exec({catalog[2]!r}, scope)",
             "assert scope['query'].cursor is not None",
             "assert scope['page'].next_cursor is None",
-            f"exec({catalog[3]!r}, scope)",
+            f"exec({catalog[4]!r}, scope)",
             "assert len(scope['observations'].items) == 1",
             dedent(r"""
                 failed_training = stage(
