@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast, overload
+from typing import Annotated, Any, Literal, cast, get_args, overload
 
 import numpy as np
 from pydantic import Field, model_validator
@@ -177,6 +177,53 @@ class TorchDeterminismSpec(ProtocolModel):
     cublas_workspace_config: Literal[":16:8", ":4096:8"] | None
 
 
+TorchNumericalSetting = Literal[
+    "fp32_precision",
+    "cuda_matmul_fp32_precision",
+    "cudnn_fp32_precision",
+    "cudnn_conv_fp32_precision",
+    "cudnn_rnn_fp32_precision",
+    "mkldnn_fp32_precision",
+    "mkldnn_matmul_fp32_precision",
+    "mkldnn_conv_fp32_precision",
+    "mkldnn_rnn_fp32_precision",
+    "cuda_linalg_library",
+    "cuda_blas_library",
+    "cuda_matmul_allow_fp16_reduced_precision_reduction",
+    "cuda_matmul_allow_bf16_reduced_precision_reduction",
+    "cuda_matmul_allow_fp16_accumulation",
+    "cuda_matmul_allow_fp16_reduced_precision_reduction_split_k",
+    "cuda_matmul_allow_bf16_reduced_precision_reduction_split_k",
+    "sdp_flash",
+    "sdp_math",
+    "sdp_mem_efficient",
+    "sdp_cudnn",
+    "sdp_allow_fp16_bf16_reduction_math",
+    "cudnn_enabled",
+    "cudnn_benchmark_limit",
+    "mkldnn_enabled",
+    "mkldnn_deterministic",
+    "opt_einsum_enabled",
+    "opt_einsum_strategy",
+    "nnpack_enabled",
+    "quantized_engine",
+    "fill_uninitialized_memory",
+    "default_dtype",
+    "default_device",
+    "flush_denormal",
+    "cpu_autocast_enabled",
+    "cpu_autocast_dtype",
+    "cuda_autocast_enabled",
+    "cuda_autocast_dtype",
+    "autocast_cache_enabled",
+    "cublas_workspace_size",
+    "cublaslt_workspace_size",
+    "cublas_workspace_config",
+    "cpu_seed",
+    "cuda_seed",
+]
+
+
 class TorchPrecisionSpec(ProtocolModel):
     """PyTorch numerical-precision controls that can affect output values."""
 
@@ -185,6 +232,13 @@ class TorchPrecisionSpec(ProtocolModel):
 
     autocast_enabled: bool
     autocast_dtype: Literal["float16", "bfloat16"] | None
+    overrides: dict[TorchNumericalSetting, bool | int | str] = Field(
+        default_factory=dict,
+        exclude_if=lambda value: not value,
+        description=(
+            "Explicit supported backend and precision choices applied at startup."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_autocast(self) -> TorchPrecisionSpec:
@@ -198,6 +252,35 @@ class TorchPrecisionSpec(ProtocolModel):
             )
 
         return self
+
+
+def resolve_torch_precision(
+    precision: TorchPrecisionSpec,
+) -> dict[TorchNumericalSetting, bool | int | str]:
+    """Expand modern FP32 policy into explicit parent and child settings."""
+    overrides = precision.overrides
+    values: dict[TorchNumericalSetting, bool | int | str] = {
+        name: "none"
+        for name in get_args(TorchNumericalSetting)
+        if name.endswith("fp32_precision")
+    }
+    values["fp32_precision"] = overrides.get("fp32_precision", "ieee")
+    if "fp32_precision" not in overrides:
+        values["cuda_matmul_fp32_precision"] = (
+            "ieee" if precision.float32_matmul_precision == "highest" else "tf32"
+        )
+        if "mkldnn_fp32_precision" not in overrides:
+            values["mkldnn_matmul_fp32_precision"] = {
+                "highest": "ieee",
+                "high": "tf32",
+                "medium": "bf16",
+            }[precision.float32_matmul_precision]
+        if "cudnn_fp32_precision" not in overrides:
+            values["cudnn_fp32_precision"] = (
+                "tf32" if precision.cudnn_allow_tf32 else "ieee"
+            )
+    values.update((name, value) for name, value in overrides.items() if name in values)
+    return values
 
 
 class ParallelismSpec(ProtocolModel):
@@ -440,7 +523,23 @@ StartupVariable = Literal[
     "JAX_ENABLE_COMPILATION_CACHE",
     "XLA_FLAGS",
     "CUDA_DEVICE_ORDER",
+    "NVIDIA_TF32_OVERRIDE",
+    "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE",
+    "TORCH_CUDNN_V8_API_DISABLED",
+    "CUDNN_CONV_WSCAP_DBG",
+    "CUDNN_ERRATA_JSON_FILE",
+    "CUBLASLT_WORKSPACE_SIZE",
 ]
+
+# 1. These external CUDA choices bypass the declared framework precision controls.
+CUDA_NUMERICAL_OVERRIDES: tuple[StartupVariable, ...] = (
+    "NVIDIA_TF32_OVERRIDE",
+    "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE",
+    "TORCH_CUDNN_V8_API_DISABLED",
+    "CUDNN_CONV_WSCAP_DBG",
+    "CUDNN_ERRATA_JSON_FILE",
+    "CUBLASLT_WORKSPACE_SIZE",
+)
 
 
 class PythonEnvSpec(ProtocolModel):
@@ -529,10 +628,10 @@ class RuntimeControlsReceipt(ProtocolModel):
     cudnn_benchmark: bool = Field(
         description="Observed cuDNN benchmarking setting, checked for CUDA workers."
     )
-    cudnn_allow_tf32: bool = Field(
+    cudnn_allow_tf32: bool | None = Field(
         description="Observed cuDNN TF32 permission, checked for CUDA workers."
     )
-    float32_matmul_precision: Literal["highest", "high", "medium"] = Field(
+    float32_matmul_precision: Literal["highest", "high", "medium"] | None = Field(
         description="Observed internal precision for float32 matrix multiplication."
     )
     torch_intraop_threads: int = Field(
@@ -546,6 +645,14 @@ class RuntimeControlsReceipt(ProtocolModel):
     )
     autocast_dtype: Literal["float16", "bfloat16"] | None = Field(
         description="Autocast dtype at invocation; None when autocast was disabled."
+    )
+
+    numerical_settings: dict[TorchNumericalSetting, bool | int | str] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Independent mutable numerical settings and explicit API availability."
+        ),
     )
 
 
@@ -582,8 +689,19 @@ ObservedRuntimeControls = (
 )
 
 
+class RuntimeExecutionReceipt(ProtocolModel):
+    """Record completed numerical-control enforcement around scientific work."""
+
+    mechanism: Literal["python-monitoring-v1"]
+    framework: Literal["torch", "numpy", "jax"]
+    control_checks: int = Field(
+        ge=2, description="Completed control validations, including entry and exit."
+    )
+    final_controls: ObservedRuntimeControls
+
+
 class ProcessStartupReceipt(ProtocolModel):
-    """Record the startup env, applied controls, and seeded generators."""
+    """Record startup controls, seeded generators, and completed enforcement."""
 
     env: dict[StartupVariable, str] = Field(
         description="Allowlisted process environment read before the user call."
@@ -596,6 +714,11 @@ class ProcessStartupReceipt(ProtocolModel):
     )
     generators: tuple[GeneratorInitializationReceipt, ...] = Field(
         description="Seeds and initial-state identities recorded at initialization."
+    )
+    execution: RuntimeExecutionReceipt | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Completed enforcement evidence required for run acceptance.",
     )
 
 
@@ -795,6 +918,19 @@ def validate_execution_environment(
         reproducibility.framework or "torch"
     ):
         raise ValueError("startup.framework: observed another numerical framework")
+    if observed == "torch":
+        versions = {item.name: item.version for item in env.python_env.distributions}
+        declared = versions.get("torch", "")
+        actual = context.numerical_runtime.pytorch_version or ""
+        # 1. PyPI metadata can omit the local CUDA suffix retained by Torch itself.
+        if (
+            not declared
+            or declared.partition("+")[0] != actual.partition("+")[0]
+            or ("+" in declared and declared != actual)
+        ):
+            raise ValueError(
+                "startup.framework: observed PyTorch version differs from the plan"
+            )
     if observed == "numpy":
         if context.backend.kind != "cpu":
             raise ValueError("NumPy runtime supports CPU execution only")
@@ -978,6 +1114,9 @@ def child_process_environment(
     )
     env = os.environ.copy()
     env.pop("CUBLAS_WORKSPACE_CONFIG", None)
+    if compute.kind == "cuda":
+        for name in CUDA_NUMERICAL_OVERRIDES:
+            env.pop(name, None)
     env.update(
         process_environment(
             seed, reproducibility, compute, cuda_ordinal=cuda_ordinal
@@ -1001,7 +1140,9 @@ def _numpy_state_bytes(generator: np.random.Generator) -> bytes:
     ).encode("utf-8")
 
 
-def _startup_environment(reproducibility: RuntimeSpec) -> dict[StartupVariable, str]:
+def _startup_environment(
+    reproducibility: RuntimeSpec, backend: Literal["cpu", "cuda"]
+) -> dict[StartupVariable, str]:
     """Read the allowlisted startup variables from the active child process."""
     names: tuple[StartupVariable, ...] = (
         "CUBLAS_WORKSPACE_CONFIG",
@@ -1014,6 +1155,8 @@ def _startup_environment(reproducibility: RuntimeSpec) -> dict[StartupVariable, 
         names = tuple(dict.fromkeys((*names, *_NUMPY_THREAD_VARIABLES)))
     if isinstance(reproducibility, JaxReproducibilitySpec):
         names += _jax_runtime.STARTUP_VARIABLES
+    if backend == "cuda":
+        names += CUDA_NUMERICAL_OVERRIDES
     return {
         name: os_value
         for name in names
@@ -1162,7 +1305,7 @@ def observe_process_startup(
     else:
         controls = torch_runtime().observe_controls(backend)
     return ProcessStartupReceipt(
-        env=_startup_environment(reproducibility),
+        env=_startup_environment(reproducibility, backend),
         reproducibility=reproducibility,
         generators=initialization.generators,
         observed_controls=controls,

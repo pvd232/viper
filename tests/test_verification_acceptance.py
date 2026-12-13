@@ -406,7 +406,11 @@ def execution_context() -> ExecutionContext:
         backend=CPUBackendContext(kind="cpu", device="cpu"),
         numerical_runtime=NumericalRuntimeContext(
             python_version="3.14.0",
-            pytorch_version="2.8.0",
+            pytorch_version=next(
+                item.version
+                for item in python_environment().distributions
+                if item.name == "torch"
+            ),
             numpy_version="2.3.0",
             blas=NativeLibraryContext(implementation="openblas", version="0.3.30"),
             lapack=NativeLibraryContext(implementation="openblas", version="0.3.30"),
@@ -3697,7 +3701,9 @@ def test_knowledge_records_preserve_immutable_evidence(tmp_path: Path) -> None:
         KnowledgeRecordEnvelope(record_kind="diagnostic", value=assertion)
 
 
-def _policy_stage_reading_changed(store: DocumentStore, result: RunResult) -> RunResult:
+def _policy_stage_reading_changed(
+    store: DocumentStore, result: RunResult, *, missing_execution: bool = False
+) -> RunResult:
     """Change the saved evaluation reading and rebuild its containing references."""
     attempt = fetch_attempt(store, result.attempts[-1])
     stage = attempt.resolved_stages[-1]
@@ -3712,7 +3718,11 @@ def _policy_stage_reading_changed(store: DocumentStore, result: RunResult) -> Ru
     changed_controls = startup.observed_controls.model_copy(
         update={"deterministic_algorithms": not deterministic}
     )
-    changed_startup = startup.model_copy(update={"observed_controls": changed_controls})
+    changed_startup = startup.model_copy(
+        update={"execution": None}
+        if missing_execution
+        else {"observed_controls": changed_controls}
+    )
     completion = resolved.completion.model_copy(update={"startup": changed_startup})
     changed = resolved.model_copy(update={"completion": completion})
     assert completion.startup.reproducibility == startup.reproducibility
@@ -3730,19 +3740,37 @@ def _policy_stage_reading_changed(store: DocumentStore, result: RunResult) -> Ru
     return replace_run_attempts(store, result, (changed_attempt,))
 
 
-def test_policy_rejects_saved_stage_reading() -> None:
-    """Reject an altered stage reading with valid settings and hashes."""
+@pytest.mark.parametrize(
+    ("missing_execution", "message"),
+    [
+        (False, "execution.controls: terminal readings differ from entry"),
+        (True, "execution.evidence"),
+    ],
+)
+def test_policy_rejects_saved_stage_reading(
+    missing_execution: bool, message: str
+) -> None:
+    """Reject altered or incomplete runtime evidence with valid enclosing hashes."""
     result, store, _ = build_complete_fixture()
     verify_run_result(result, policy=POLICY, fetcher=store.fetch)
-    changed = _policy_stage_reading_changed(store, result)
-    with pytest.raises(
-        VerificationError, match="startup.controls: deterministic_algorithms"
-    ):
+    changed = _policy_stage_reading_changed(
+        store, result, missing_execution=missing_execution
+    )
+    with pytest.raises(VerificationError, match=message):
         verify_run_result(changed, policy=POLICY, fetcher=store.fetch)
 
 
 @pytest.mark.parametrize("execution", ["production", "recomputation"])
-def test_policy_rejects_saved_metric_reading(execution: str) -> None:
+@pytest.mark.parametrize(
+    ("missing_execution", "message"),
+    [
+        (False, "execution.controls: terminal readings differ from entry"),
+        (True, "execution.evidence"),
+    ],
+)
+def test_policy_rejects_saved_metric_reading(
+    execution: str, missing_execution: bool, message: str
+) -> None:
     """Reject changed controls in either saved metric invocation."""
     result, store, _ = build_complete_fixture()
     verify_run_result(result, policy=POLICY, fetcher=store.fetch)
@@ -3760,7 +3788,9 @@ def test_policy_rejects_saved_metric_reading(execution: str) -> None:
         update={"deterministic_algorithms": not controls.deterministic_algorithms}
     )
     changed_startup = invocation.startup.model_copy(
-        update={"observed_controls": changed_controls}
+        update={"execution": None}
+        if missing_execution
+        else {"observed_controls": changed_controls}
     )
     changed = invocation.model_copy(update={"startup": changed_startup})
     assert changed.startup.reproducibility == invocation.startup.reproducibility
@@ -3774,9 +3804,7 @@ def test_policy_rejects_saved_metric_reading(execution: str) -> None:
         update={"metric_verification_files": (changed_reference,)}
     )
     changed_result = replace_run_attempts(store, result, (changed_attempt,))
-    with pytest.raises(
-        VerificationError, match="startup.controls: deterministic_algorithms"
-    ):
+    with pytest.raises(VerificationError, match=message):
         verify_run_result(changed_result, policy=POLICY, fetcher=store.fetch)
 
 
@@ -3881,7 +3909,16 @@ def _policy_reused_evaluation(
     return source.model_copy(update={"attempts": (target_reference,)})
 
 
-def test_policy_rejects_reused_producer_reading() -> None:
+@pytest.mark.parametrize(
+    ("missing_execution", "message"),
+    [
+        (False, "execution.controls: terminal readings differ from entry"),
+        (True, "execution.evidence"),
+    ],
+)
+def test_policy_rejects_reused_producer_reading(
+    missing_execution: bool, message: str
+) -> None:
     """Follow reuse to its producer and reject the producer's changed controls."""
     result, store, _ = build_complete_fixture()
     verified = verify_run_result(result, policy=POLICY, fetcher=store.fetch)
@@ -3891,11 +3928,11 @@ def test_policy_rejects_reused_producer_reading() -> None:
     # A separate store preserves the accepted case and its immutable references.
     result, store, _ = build_complete_fixture()
     verified = verify_run_result(result, policy=POLICY, fetcher=store.fetch)
-    changed_source = _policy_stage_reading_changed(store, result)
+    changed_source = _policy_stage_reading_changed(
+        store, result, missing_execution=missing_execution
+    )
     changed_target = _policy_reused_evaluation(store, changed_source, verified)
-    with pytest.raises(
-        VerificationError, match="startup.controls: deterministic_algorithms"
-    ):
+    with pytest.raises(VerificationError, match=message):
         verify_run_result(changed_target, policy=POLICY, fetcher=store.fetch)
 
 

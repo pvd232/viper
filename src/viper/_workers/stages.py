@@ -14,6 +14,7 @@ from typing import cast
 import viper._subprocess as subprocess
 
 from .._config.validation import config_type_path, instantiate_config
+from .._numerical_runtime import numerical_execution
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from .._verification.paths import experiment_spec_path, run_root
@@ -277,115 +278,132 @@ def main(argv: list[str] | None = None) -> int:
             effective_environment, run.reproducibility
         )
 
-        config = instantiate_config(
-            config_type_path(root, stage.config_type),
-            stage.config_type,
-            stage.config,
-            type(stage.config),
-        )
-        function = validate_stage_definition(root, stage)
-
-        input_paths = _workspace_paths(root, worker_context.physical_inputs)
-        identities = {item.input_name: item for item in worker_context.input_identities}
-        producers = worker_context.producer_inputs
-        if (
-            len(identities) != len(worker_context.input_identities)
-            or set(identities) != set(binding.inputs)
-            or set(identities) != set(input_paths) | set(producers)
-        ):
-            raise ValueError("startup.context: input identities differ")
-        if stage.file_access == "declared" and (
-            set(producers) - set(input_paths)
-            or any(
-                observed is None for refs in producers.values() for _, observed in refs
-            )
-        ):
-            raise ValueError(
-                "startup.context: declared file access requires local inputs"
-            )
-        values = {
-            name: local_object(path, identities[name].files)
-            for name, path in input_paths.items()
-            if name not in producers
-        }
-        if producers:
-            fetcher = RunFetcher(
-                root,
-                ArtifactStore(
-                    root, worker_context.reader_store, targets=worker_context.targets
-                ),
-                str(run.source.repository),
-            )
-            values.update(
-                {
-                    name: reference_object(
-                        identities[name].files,
-                        refs,
-                        fetcher.open,
-                    )
-                    for name, refs in producers.items()
-                }
-            )
-        input_objects = MappingProxyType(values)
-        output_paths = {
-            name: resolve_path(root, path, operation="write")
-            for name, path in attempt_output_paths(
-                run.run_id,
-                binding.attempt_id,
-                binding.stage_id,
-                stage.outputs,
-            ).items()
-        }
-        for output_path in output_paths.values():
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-        context = StageContext(
-            config=config,
-            inputs=input_objects,
-            outputs=MappingProxyType(output_paths),
-            metrics=MappingProxyType(
-                _stage_metric_handles(
-                    root, run, experiment, stage, binding, input_objects, output_paths
-                )
-            ),
-            numpy_generators=MappingProxyType(initialization.numpy_generators),
-            jax_keys=MappingProxyType(initialization.jax_keys),
-        )
-        runtime_temp_path = Path(os.environ["TMPDIR"]).resolve()
-        if not runtime_temp_path.is_relative_to(root):
-            raise ValueError("startup.runtime: temporary directory escapes repository")
-        with (
-            _activate_workspace_modules(function),
-            autocast_context(
-                run.reproducibility, backend=effective_environment.compute.kind
-            ),
+        with autocast_context(
+            run.reproducibility, backend=effective_environment.compute.kind
         ):
             startup = observe_process_startup(
                 initialization, run.reproducibility, effective_environment.compute.kind
             )
-            if stage.file_access == "declared":
-                measurement_paths = tuple(
-                    root / f"experiments/{run.experiment_id}/runs/{run.variant_id}/"
-                    f"{run.run_id}/attempts/{binding.attempt_id}/measurements/"
-                    f"{binding.stage_id}.{metric_id}.jsonl"
-                    for metric_id in binding.metric_ids
+            with numerical_execution(
+                startup, numpy_generators=initialization.numpy_generators
+            ) as numerical:
+                config = instantiate_config(
+                    config_type_path(root, stage.config_type),
+                    stage.config_type,
+                    stage.config,
+                    type(stage.config),
                 )
-                observer = StageFileAccessObserver(
-                    root,
-                    input_paths,
-                    context.outputs,
-                    measurement_paths,
-                    _frozen_python_sources(root, run.source.commit),
-                    (runtime_temp_path,),
-                    logical_inputs=binding.inputs,
-                    logical_outputs=binding.outputs,
+                function = validate_stage_definition(root, stage)
+
+                input_paths = _workspace_paths(root, worker_context.physical_inputs)
+                identities = {
+                    item.input_name: item for item in worker_context.input_identities
+                }
+                producers = worker_context.producer_inputs
+                if (
+                    len(identities) != len(worker_context.input_identities)
+                    or set(identities) != set(binding.inputs)
+                    or set(identities) != set(input_paths) | set(producers)
+                ):
+                    raise ValueError("startup.context: input identities differ")
+                if stage.file_access == "declared" and (
+                    set(producers) - set(input_paths)
+                    or any(
+                        observed is None
+                        for refs in producers.values()
+                        for _, observed in refs
+                    )
+                ):
+                    raise ValueError(
+                        "startup.context: declared file access requires local inputs"
+                    )
+                values = {
+                    name: local_object(path, identities[name].files)
+                    for name, path in input_paths.items()
+                    if name not in producers
+                }
+                if producers:
+                    fetcher = RunFetcher(
+                        root,
+                        ArtifactStore(
+                            root,
+                            worker_context.reader_store,
+                            targets=worker_context.targets,
+                        ),
+                        str(run.source.repository),
+                    )
+                    values.update(
+                        {
+                            name: reference_object(
+                                identities[name].files,
+                                refs,
+                                fetcher.open,
+                            )
+                            for name, refs in producers.items()
+                        }
+                    )
+                input_objects = MappingProxyType(values)
+                output_paths = {
+                    name: resolve_path(root, path, operation="write")
+                    for name, path in attempt_output_paths(
+                        run.run_id,
+                        binding.attempt_id,
+                        binding.stage_id,
+                        stage.outputs,
+                    ).items()
+                }
+                for output_path in output_paths.values():
+                    output_path.parent.mkdir(parents=True, exist_ok=True)
+                context = StageContext(
+                    config=config,
+                    inputs=input_objects,
+                    outputs=MappingProxyType(output_paths),
+                    metrics=MappingProxyType(
+                        _stage_metric_handles(
+                            root,
+                            run,
+                            experiment,
+                            stage,
+                            binding,
+                            input_objects,
+                            output_paths,
+                        )
+                    ),
+                    numpy_generators=MappingProxyType(initialization.numpy_generators),
+                    jax_keys=MappingProxyType(initialization.jax_keys),
                 )
-                try:
-                    with observer:
+                runtime_temp_path = Path(os.environ["TMPDIR"]).resolve()
+                if not runtime_temp_path.is_relative_to(root):
+                    raise ValueError(
+                        "startup.runtime: temporary directory escapes repository"
+                    )
+                with _activate_workspace_modules(function):
+                    if stage.file_access == "declared":
+                        measurement_paths = tuple(
+                            root
+                            / f"experiments/{run.experiment_id}/runs/{run.variant_id}/"
+                            f"{run.run_id}/attempts/{binding.attempt_id}/measurements/"
+                            f"{binding.stage_id}.{metric_id}.jsonl"
+                            for metric_id in binding.metric_ids
+                        )
+                        observer = StageFileAccessObserver(
+                            root,
+                            input_paths,
+                            context.outputs,
+                            measurement_paths,
+                            _frozen_python_sources(root, run.source.commit),
+                            (runtime_temp_path,),
+                            logical_inputs=binding.inputs,
+                            logical_outputs=binding.outputs,
+                        )
+                        try:
+                            with observer:
+                                function(context)
+                        finally:
+                            file_access = observer.receipt()
+                    else:
                         function(context)
-                finally:
-                    file_access = observer.receipt()
-            else:
-                function(context)
+            startup = numerical.receipt()
     except Exception as exc:
         return finish(f"{type(exc).__name__}: {exc}")
     else:

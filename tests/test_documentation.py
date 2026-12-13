@@ -41,7 +41,7 @@ def test_public_python_examples_are_syntactically_valid() -> None:
     """Require every published Python fence to parse with supported syntax."""
     for document in PUBLIC_MARKDOWN:
         for block in python_blocks(document.read_text()):
-            ast.parse(block, filename=str(document), feature_version=(3, 11))
+            ast.parse(block, filename=str(document), feature_version=(3, 12))
 
 
 @pytest.mark.parametrize("opening", ("```python", "``` python", "```python "))

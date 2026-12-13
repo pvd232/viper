@@ -16,6 +16,7 @@ import viper._subprocess as subprocess
 
 from .._schema import RelPath
 from .._verification.metrics import resolve_metric_dependencies
+from .._verification.runtime import verify_process_execution
 from ..artifact_values import artifact_members
 from ..cloud import PublicationTarget
 from ..experiments import ExperimentSpec
@@ -147,6 +148,15 @@ def execute_metric_process(
         )
     if worker_result.receipt is None:
         raise MetricExecutionError("successful metric worker omitted its receipt")
+    try:
+        verify_process_execution(
+            worker_result.receipt.startup,
+            run.reproducibility,
+            (stage.env or run.env).compute.kind,
+            python_env=(stage.env or run.env).python_env,
+        )
+    except ValueError as exc:
+        raise MetricExecutionError(str(exc)) from exc
     return worker_result.receipt
 
 

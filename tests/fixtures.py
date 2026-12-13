@@ -60,6 +60,7 @@ from viper.runtime import (
     ProcessStartupReceipt,
     ReproducibilitySpec,
     RuntimeControlsReceipt,
+    RuntimeExecutionReceipt,
     process_environment,
 )
 from viper.runtime import (
@@ -299,27 +300,90 @@ def startup_receipt(run: RunPlan) -> ProcessStartupReceipt:
                 state_sha256="4" * 64,
             )
         )
+    opt_einsum_available = any(
+        item.name == "opt-einsum" for item in run.env.python_env.distributions
+    )
+    observed = RuntimeControlsReceipt(
+        backend="cpu",
+        deterministic_algorithms=settings.determinism.deterministic_algorithms,
+        deterministic_warn_only=settings.determinism.deterministic_warn_only,
+        cudnn_deterministic=settings.determinism.cudnn_deterministic,
+        cudnn_benchmark=settings.determinism.cudnn_benchmark,
+        cudnn_allow_tf32=settings.precision.cudnn_allow_tf32,
+        float32_matmul_precision=settings.precision.float32_matmul_precision,
+        torch_intraop_threads=settings.parallelism.torch_intraop_threads,
+        torch_interop_threads=settings.parallelism.torch_interop_threads,
+        autocast_enabled=settings.precision.autocast_enabled,
+        autocast_dtype=settings.precision.autocast_dtype,
+        numerical_settings={
+            "fp32_precision": "none",
+            "cuda_matmul_fp32_precision": (
+                "ieee"
+                if settings.precision.float32_matmul_precision == "highest"
+                else "tf32"
+            ),
+            "cudnn_fp32_precision": "none",
+            "cudnn_conv_fp32_precision": (
+                "tf32" if settings.precision.cudnn_allow_tf32 else "ieee"
+            ),
+            "cudnn_rnn_fp32_precision": (
+                "tf32" if settings.precision.cudnn_allow_tf32 else "ieee"
+            ),
+            "mkldnn_fp32_precision": "none",
+            "mkldnn_matmul_fp32_precision": "none",
+            "mkldnn_conv_fp32_precision": "none",
+            "mkldnn_rnn_fp32_precision": "none",
+            "cuda_linalg_library": "default",
+            "cuda_blas_library": "cublas",
+            "cuda_matmul_allow_fp16_reduced_precision_reduction": True,
+            "cuda_matmul_allow_bf16_reduced_precision_reduction": True,
+            "cuda_matmul_allow_fp16_accumulation": False,
+            "cuda_matmul_allow_fp16_reduced_precision_reduction_split_k": True,
+            "cuda_matmul_allow_bf16_reduced_precision_reduction_split_k": True,
+            "sdp_flash": True,
+            "sdp_math": True,
+            "sdp_mem_efficient": True,
+            "sdp_cudnn": True,
+            "sdp_allow_fp16_bf16_reduction_math": False,
+            "cudnn_enabled": True,
+            "cudnn_benchmark_limit": 10,
+            "mkldnn_enabled": True,
+            "mkldnn_deterministic": False,
+            "opt_einsum_enabled": opt_einsum_available,
+            "opt_einsum_strategy": "auto" if opt_einsum_available else "unavailable",
+            "nnpack_enabled": True,
+            "quantized_engine": "x86",
+            "fill_uninitialized_memory": True,
+            "default_dtype": "float32",
+            "default_device": "cpu",
+            "flush_denormal": False,
+            "cpu_autocast_enabled": settings.precision.autocast_enabled,
+            "cpu_autocast_dtype": settings.precision.autocast_dtype or "bfloat16",
+            "cuda_autocast_enabled": False,
+            "cuda_autocast_dtype": "float16",
+            "autocast_cache_enabled": not settings.precision.autocast_enabled,
+            "cublas_workspace_size": "inactive",
+            "cublaslt_workspace_size": "inactive",
+            "cublas_workspace_config": "inactive",
+            "cpu_seed": run.seed,
+            "cuda_seed": "inactive",
+        },
+    )
     return ProcessStartupReceipt(
         env=process_environment(
             run.seed,
             run.reproducibility,
             CPUComputeSpec(),
         ),
-        observed_controls=RuntimeControlsReceipt(
-            backend="cpu",
-            deterministic_algorithms=settings.determinism.deterministic_algorithms,
-            deterministic_warn_only=settings.determinism.deterministic_warn_only,
-            cudnn_deterministic=settings.determinism.cudnn_deterministic,
-            cudnn_benchmark=settings.determinism.cudnn_benchmark,
-            cudnn_allow_tf32=settings.precision.cudnn_allow_tf32,
-            float32_matmul_precision=settings.precision.float32_matmul_precision,
-            torch_intraop_threads=settings.parallelism.torch_intraop_threads,
-            torch_interop_threads=settings.parallelism.torch_interop_threads,
-            autocast_enabled=settings.precision.autocast_enabled,
-            autocast_dtype=settings.precision.autocast_dtype,
-        ),
+        observed_controls=observed,
         reproducibility=run.reproducibility,
         generators=tuple(generators),
+        execution=RuntimeExecutionReceipt(
+            mechanism="python-monitoring-v1",
+            framework="torch",
+            control_checks=2,
+            final_controls=observed,
+        ),
     )
 
 

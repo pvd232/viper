@@ -15,6 +15,7 @@ import viper.serialization as serialization
 from tests.fixtures import (
     artifact_loader_ref,
     config_type_ref,
+    python_environment,
     stage_implementation_ref,
 )
 from viper._storage_locks import PayloadLocks
@@ -32,6 +33,8 @@ from viper.metrics import MetricDependency, MetricSpec, ResolvedMetricDependency
 from viper.outputs import OutputSpec
 from viper.references import FileIdentity, LocalFileRef, ResolvedFileRef
 from viper.reuse import ReuseFileIdentity, ReuseInputIdentity
+from viper.runs import RunPlan
+from viper.runtime import LocalEnvSpec, NumPyReproducibilitySpec
 from viper.stages import StageApplication, StageContextBinding
 from viper.workspace import attempt_output_paths
 
@@ -207,6 +210,11 @@ def test_metric_child_holds_dependency_files_before_validation(
     locks = PayloadLocks(tmp_path, store)
     context = MetricWorkerContext.model_construct(
         repository_root=tmp_path,
+        run=RunPlan.model_construct(
+            seed=7,
+            reproducibility=NumPyReproducibilitySpec(),
+            env=LocalEnvSpec.model_construct(python_env=python_environment()),
+        ),
         reader_store=store,
         result_path=tmp_path / "result.json",
         metric=MetricSpec.model_construct(

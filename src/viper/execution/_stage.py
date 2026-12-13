@@ -21,6 +21,7 @@ from .._cloud import source_file
 from .._schema import ArtifactName, RelPath
 from .._source import RunFetcher
 from .._verification.paths import run_root
+from .._verification.runtime import verify_process_execution
 from ..artifact_values import (
     ObservedPath,
     ResolvedArtifact,
@@ -448,6 +449,20 @@ def execute_stage_process(
         or worker_result.startup is None
     ):
         raise StageExecutionError("successful stage omitted runtime evidence")
+    try:
+        verify_process_execution(
+            worker_result.startup,
+            run.reproducibility,
+            (stage_spec.env or run.env).compute.kind,
+            python_env=(stage_spec.env or run.env).python_env,
+        )
+    except ValueError as exc:
+        raise StageExecutionError(
+            str(exc),
+            invocation=worker_result.invocation,
+            stdout=stdout,
+            stderr=stderr,
+        ) from exc
 
     artifacts = {}
     publication_sources = {}

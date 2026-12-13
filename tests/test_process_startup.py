@@ -13,6 +13,7 @@ import pytest
 import viper.runtime as runtime
 from tests.jax_acceptance import acceptance
 from viper import _subprocess
+from viper._numerical_runtime import numerical_execution
 from viper._verification.runtime import verify_process_startup
 from viper.evidence import VerificationError
 from viper.references import GitFileRef
@@ -152,6 +153,8 @@ def test_runtime_observation_does_not_invoke_platform_processor(
     def reject_processor_probe() -> str:
         raise AssertionError("runtime observation launched the processor probe")
 
+    # 1. Load native binaries under the real host before simulating its metadata.
+    runtime.torch_runtime()
     monkeypatch.setattr(runtime.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(runtime.platform, "processor", reject_processor_probe)
 
@@ -256,7 +259,14 @@ def test_explicit_numpy_runtime_records_and_verifies_only_its_own_controls(
         monkeypatch.setenv(key, value)
     initialized = apply_reproducibility(7, settings)
     receipt = runtime.observe_process_startup(initialized, settings, "cpu")
-    verify_process_startup("build", 7, settings, compute, receipt)
+    with numerical_execution(
+        receipt, numpy_generators=initialized.numpy_generators
+    ) as guard:
+        initialized.numpy_generators["sampling"].random()
+    receipt = guard.receipt()
+    verify_process_startup(
+        "build", 7, settings, compute, receipt, python_env=runtime.observe_python_env()
+    )
     assert {generator.family for generator in receipt.generators} == {
         "python",
         "numpy_generator",
@@ -269,7 +279,14 @@ def test_explicit_numpy_runtime_records_and_verifies_only_its_own_controls(
     )
     changed = receipt.model_copy(update={"generators": receipt.generators[:-1]})
     with pytest.raises(VerificationError, match="generator"):
-        verify_process_startup("build", 7, settings, compute, changed)
+        verify_process_startup(
+            "build",
+            7,
+            settings,
+            compute,
+            changed,
+            python_env=runtime.observe_python_env(),
+        )
     with pytest.raises(ValueError, match="CPU execution only"):
         process_environment(
             7, settings, CUDAComputeSpec(model="NVIDIA L4", count=1), cuda_ordinal=0
@@ -367,6 +384,7 @@ def test_named_jax_startup_receipts_and_verification(tmp_path: Path) -> None:
     environment = runtime.child_process_environment(7, controls, CPUComputeSpec())
     program = """
 import hashlib
+from viper._numerical_runtime import numerical_execution
 from viper.randomness import capture_jax_key
 from viper.runtime import (
     ReproducibilitySpec, apply_reproducibility, observe_process_startup,
@@ -375,12 +393,16 @@ import sys
 controls = ReproducibilitySpec.model_validate_json(sys.argv[1])
 initialization = apply_reproducibility(7, controls)
 startup = observe_process_startup(initialization, controls, "cpu")
-for item in startup.generators:
-    if item.family == "jax_key":
-        state = capture_jax_key(initialization.jax_keys[item.name])
-        assert state.implementation == item.jax_implementation
-        digest = hashlib.sha256(state.model_dump_json().encode()).hexdigest()
-        assert digest == item.state_sha256
+with numerical_execution(
+    startup, numpy_generators=initialization.numpy_generators
+) as guard:
+    for item in startup.generators:
+        if item.family == "jax_key":
+            state = capture_jax_key(initialization.jax_keys[item.name])
+            assert state.implementation == item.jax_implementation
+            digest = hashlib.sha256(state.model_dump_json().encode()).hexdigest()
+            assert digest == item.state_sha256
+startup = guard.receipt()
 print(startup.model_dump_json())
 """
     completed = _subprocess.run(
@@ -392,7 +414,14 @@ print(startup.model_dump_json())
         text=True,
     )
     receipt = runtime.ProcessStartupReceipt.model_validate_json(completed.stdout)
-    verify_process_startup("train", 7, controls, CPUComputeSpec(), receipt)
+    verify_process_startup(
+        "train",
+        7,
+        controls,
+        CPUComputeSpec(),
+        receipt,
+        python_env=runtime.observe_python_env(),
+    )
     selected = next(item for item in receipt.generators if item.family == "jax_key")
     for changed, message in (
         (
@@ -417,6 +446,7 @@ print(startup.model_dump_json())
                 controls,
                 CPUComputeSpec(),
                 receipt.model_copy(update={"generators": changed}),
+                python_env=runtime.observe_python_env(),
             )
 
 
@@ -446,3 +476,50 @@ assert "jax" not in sys.modules
 def test_independent_jax_compiled_replay_and_resume(tmp_path: Path) -> None:
     """Exercise the JAX-only runtime contract even with Torch installed in CI."""
     acceptance(tmp_path, "cpu", require_no_torch=False)
+
+
+@pytest.mark.parametrize(
+    ("declared", "actual", "accepted"),
+    (
+        ("2.15.0", "2.15.0+cu132", True),
+        ("2.15.0+cu132", "2.15.0+cu132", True),
+        ("2.15.0+cpu", "2.15.0+cu132", False),
+        ("2.15.0", "2.6.0", False),
+    ),
+)
+def test_observed_torch_version_matches_the_frozen_distribution(
+    declared: str, actual: str, accepted: bool
+) -> None:
+    """Bind version-gated evidence to its package while preserving PyPI suffixes."""
+    python_env = runtime.observe_python_env()
+    python_env = python_env.model_copy(
+        update={
+            "distributions": tuple(
+                item.model_copy(update={"version": declared})
+                if item.name == "torch"
+                else item
+                for item in python_env.distributions
+            )
+        }
+    )
+    environment = runtime.LocalEnvSpec(
+        lockfile=GitFileRef(
+            repository="https://github.com/example/source",
+            commit="a" * 40,
+            path="uv.lock",
+        ),
+        python_env=python_env,
+    )
+    context = runtime.observe_local_execution(CPUComputeSpec())
+    context = context.model_copy(
+        update={
+            "numerical_runtime": context.numerical_runtime.model_copy(
+                update={"pytorch_version": actual}
+            )
+        }
+    )
+    if accepted:
+        runtime.validate_execution_environment(environment, context)
+    else:
+        with pytest.raises(ValueError, match="observed PyTorch version differs"):
+            runtime.validate_execution_environment(environment, context)

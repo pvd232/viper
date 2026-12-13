@@ -291,7 +291,11 @@ def execution_context(seed: int = 42) -> ExecutionContext:
         backend=CPUBackendContext(kind="cpu", device="cpu"),
         numerical_runtime=NumericalRuntimeContext(
             python_version="3.12.4",
-            pytorch_version="2.7.1",
+            pytorch_version=next(
+                item.version
+                for item in python_environment().distributions
+                if item.name == "torch"
+            ),
             numpy_version="2.2.6",
             blas=NativeLibraryContext(implementation="openblas", version="0.3.29"),
             lapack=NativeLibraryContext(implementation="openblas", version="0.3.29"),

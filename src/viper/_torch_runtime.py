@@ -13,6 +13,7 @@ import torch
 import viper._subprocess as subprocess
 
 from ._schema import RNGSeed
+from ._torch_settings import apply_precision, observe_settings
 from .runtime import (
     CUDABackendContext,
     CUDADeviceContext,
@@ -121,21 +122,30 @@ class TorchRuntime:
                 dtype = "bfloat16"
             else:
                 raise ValueError("startup.controls: unsupported autocast dtype")
-        precision = torch.get_float32_matmul_precision()
-        if precision not in ("highest", "high", "medium"):
+        # 1. Modern mixed backend choices can make legacy aggregate getters undefined.
+        try:
+            precision = torch.get_float32_matmul_precision()
+        except RuntimeError:
+            precision = None
+        if precision not in (None, "highest", "high", "medium"):
             raise ValueError("startup.controls: unsupported matmul precision")
+        try:
+            cudnn_allow_tf32 = torch.backends.cudnn.allow_tf32
+        except RuntimeError:
+            cudnn_allow_tf32 = None
         return RuntimeControlsReceipt(
             backend=backend,
             deterministic_algorithms=torch.are_deterministic_algorithms_enabled(),
             deterministic_warn_only=torch.is_deterministic_algorithms_warn_only_enabled(),
             cudnn_deterministic=torch.backends.cudnn.deterministic,
             cudnn_benchmark=torch.backends.cudnn.benchmark,
-            cudnn_allow_tf32=torch.backends.cudnn.allow_tf32,
+            cudnn_allow_tf32=cudnn_allow_tf32,
             float32_matmul_precision=precision,
             torch_intraop_threads=torch.get_num_threads(),
             torch_interop_threads=torch.get_num_interop_threads(),
             autocast_enabled=enabled,
             autocast_dtype=dtype,
+            numerical_settings=observe_settings(backend),
         )
 
     def initialize(
@@ -174,8 +184,8 @@ class TorchRuntime:
         torch.backends.cudnn.benchmark = determinism.cudnn_benchmark
 
         precision = reproducibility.precision
-        torch.set_float32_matmul_precision(precision.float32_matmul_precision)
-        torch.backends.cudnn.allow_tf32 = precision.cudnn_allow_tf32
+        torch.set_flush_denormal(False)
+        apply_precision(precision)
 
         parallelism = reproducibility.parallelism
         torch.set_num_threads(parallelism.torch_intraop_threads)

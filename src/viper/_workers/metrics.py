@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 
+from .._numerical_runtime import numerical_execution
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from ..artifact_values import ArtifactObject
@@ -63,7 +64,6 @@ def main(argv: list[str] | None = None) -> int:
             context.metric.dependencies
         ):
             raise ValueError("metric dependency bindings differ from MetricSpec")
-        validate_metric_definition(root, context.metric)
         if not is_recomputed_metric(context.metric):
             raise ValueError("dedicated metric worker requires a recomputed metric")
 
@@ -78,40 +78,6 @@ def main(argv: list[str] | None = None) -> int:
         execution_context = observe_execution(
             effective_environment, context.run.reproducibility
         )
-        callable_metric = load_metric(
-            root / context.metric.implementation.path,
-            context.metric.implementation.symbol,
-        )
-        fetcher = RunFetcher(
-            root,
-            ArtifactStore(root, context.reader_store, targets=context.targets),
-            str(context.run.source.repository),
-        )
-        inputs: dict[str, ArtifactObject] = {}
-        artifacts: dict[str, ArtifactObject] = {}
-        for binding, names in zip(
-            context.dependencies, context.member_names, strict=True
-        ):
-            dependency = binding.dependency
-            identity = ReuseInputIdentity(
-                input_name=dependency.name,
-                data_role=dependency.data_role,
-                files=tuple(
-                    ReuseFileIdentity(
-                        relative_path=name, sha256=ref.sha256, bytes=ref.bytes
-                    )
-                    for name, ref in zip(names, binding.files, strict=True)
-                ),
-            )
-            values = inputs if dependency.source == "input" else artifacts
-            values[dependency.name] = reference_object(
-                identity.files,
-                tuple((ref, None) for ref in binding.files),
-                fetcher.open,
-            )
-            # Each independent measurement still verifies every dependency.
-            for ref in binding.files:
-                fetcher.path(ref)
         with autocast_context(
             context.run.reproducibility, backend=effective_environment.compute.kind
         ):
@@ -120,15 +86,54 @@ def main(argv: list[str] | None = None) -> int:
                 reproducibility=context.run.reproducibility,
                 backend=effective_environment.compute.kind,
             )
-            value = float(
-                callable_metric(
-                    MetricContext(
-                        inputs=MappingProxyType(inputs),
-                        artifacts=MappingProxyType(artifacts),
-                        config=context.metric.config,
+            with numerical_execution(
+                startup, numpy_generators=initialization.numpy_generators
+            ) as numerical:
+                validate_metric_definition(root, context.metric)
+                callable_metric = load_metric(
+                    root / context.metric.implementation.path,
+                    context.metric.implementation.symbol,
+                )
+                fetcher = RunFetcher(
+                    root,
+                    ArtifactStore(root, context.reader_store, targets=context.targets),
+                    str(context.run.source.repository),
+                )
+                inputs: dict[str, ArtifactObject] = {}
+                artifacts: dict[str, ArtifactObject] = {}
+                for binding, names in zip(
+                    context.dependencies, context.member_names, strict=True
+                ):
+                    dependency = binding.dependency
+                    identity = ReuseInputIdentity(
+                        input_name=dependency.name,
+                        data_role=dependency.data_role,
+                        files=tuple(
+                            ReuseFileIdentity(
+                                relative_path=name, sha256=ref.sha256, bytes=ref.bytes
+                            )
+                            for name, ref in zip(names, binding.files, strict=True)
+                        ),
+                    )
+                    values = inputs if dependency.source == "input" else artifacts
+                    values[dependency.name] = reference_object(
+                        identity.files,
+                        tuple((ref, None) for ref in binding.files),
+                        fetcher.open,
+                    )
+                    # Each independent measurement still verifies every dependency.
+                    for ref in binding.files:
+                        fetcher.path(ref)
+                value = float(
+                    callable_metric(
+                        MetricContext(
+                            inputs=MappingProxyType(inputs),
+                            artifacts=MappingProxyType(artifacts),
+                            config=context.metric.config,
+                        )
                     )
                 )
-            )
+            startup = numerical.receipt()
         completed_at = datetime.now(UTC)
         receipt = MetricExecutionReceipt(
             run_id=context.run.run_id,

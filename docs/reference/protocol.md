@@ -14,6 +14,8 @@ fields.
 | `StageApplication` | Declares one stage's function, config, inputs, outputs, metrics, objective, runtime override, reuse policy, file-access mode, and input-root policy. |
 | `StageResult` | Records the artifacts of one completed stage and an immutable `application` reference to its frozen `StageApplication`. `DownloadResult` retains retrieval evidence; `ComputationResult` retains execution or reuse evidence and resolved inputs. |
 | `StageInvocationReceipt` | Records the executed callable, bound context, timing, outcome, and any governed workspace file accesses. |
+| `ProcessStartupReceipt` | Records startup environment, requested and independently observed controls, seeded-generator identities, and the completed numerical execution witness. |
+| `RuntimeExecutionReceipt` | Records the monitoring mechanism, declared framework, actual control-check count, and terminal controls after successful numerical enforcement. |
 | `RunAttempt` | Records status, timing, completed stages, measurements, logs, and failure evidence for one attempt. |
 | `RunResult` | Records a run's terminal status and the attempt that supports it. |
 
@@ -38,6 +40,18 @@ verified run plan, then checks the declared output and input contracts. Restore
 checks the referenced application against the frozen plan before materializing
 artifact bytes. Use the producing release for historical embedded specifications
 and version-3 split producer bindings.
+
+## Numerical execution evidence
+
+Successful computation and independent metric receipts require completed numerical
+monitoring evidence. The verifier checks its mechanism, framework, control-check
+count, declared settings, full supplementary Torch setting map, generator seeds,
+and matching entry and terminal readings. Historical records retain their original
+serialized shape when the optional execution field is absent; current success
+acceptance rejects that absence. See the
+[numerical runtime contract](../development/numerical-runtime-enforcement.md)
+for scientific-import scope, precision choices, interpreter compatibility,
+compilation, and the cooperative native-library boundary.
 
 ## Input references
 

@@ -96,6 +96,7 @@ def _verify_metric_worker_runtime(
         run.reproducibility,
         compute,
         receipt.startup,
+        python_env=(stage.env or run.env).python_env,
         metric=True,
     )
     effective_environment = stage.env or run.env
