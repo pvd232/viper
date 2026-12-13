@@ -12,6 +12,7 @@ import numpy as np
 
 from viper import _subprocess as subprocess
 from viper._framework import jax_module
+from viper._numerical_runtime import numerical_execution
 from viper._verification.runtime import verify_process_startup
 from viper.randomness import capture_main_process_rng, restore_main_process_rng
 from viper.resume import ResumeState
@@ -24,6 +25,7 @@ from viper.runtime import (
     child_process_environment,
     observe_local_execution,
     observe_process_startup,
+    observe_python_env,
 )
 
 SPEC = JaxReproducibilitySpec.model_validate(
@@ -49,70 +51,76 @@ def worker(root: Path, name: str, model: str, count: int, prior: str) -> None:
     compute = compute_for(model)
     rng = apply_reproducibility(7, SPEC)
     startup = observe_process_startup(rng, SPEC, compute.kind)
-    verify_process_startup("train", 7, SPEC, compute, startup)
-    execution = observe_local_execution(compute, SPEC)
-    assert execution.backend.kind == compute.kind
-    assert execution.numerical_runtime.framework == "jax"
-    assert execution.numerical_runtime.pytorch_version is None
-    assert jax.config.jax_default_matmul_precision == "highest"
-    assert "torch" not in sys.modules
-    keys = rng.jax_keys
-    weights = jnp.zeros((32, 16), dtype=jnp.float32)
-    momentum = jnp.zeros_like(weights)
-    x = jnp.arange(64 * 32, dtype=jnp.float32).reshape(64, 32) / 2048 - 0.5
-    y = x @ jnp.arange(32 * 16, dtype=jnp.float32).reshape(32, 16) / 512
-    position = 0
-    if prior:
-        saved = ResumeState.model_validate_json((root / f"{prior}.json").read_bytes())
-        weights = jnp.asarray(np.load(root / f"{prior}.npy", allow_pickle=False))
-        momentum = jnp.asarray(saved.optimizer_state["momentum"], dtype=jnp.float32)
-        assert saved.data_state is not None
-        position = int(str(saved.data_state["position"]))
-        restore_main_process_rng(
-            saved.main_process_rng, rng.numpy_generators, jax_keys=keys
+    with numerical_execution(startup, numpy_generators=rng.numpy_generators) as guard:
+        execution = observe_local_execution(compute, SPEC)
+        assert execution.backend.kind == compute.kind
+        assert execution.numerical_runtime.framework == "jax"
+        assert execution.numerical_runtime.pytorch_version is None
+        assert jax.config.jax_default_matmul_precision == "highest"
+        assert "torch" not in sys.modules
+        keys = rng.jax_keys
+        weights = jnp.zeros((32, 16), dtype=jnp.float32)
+        momentum = jnp.zeros_like(weights)
+        x = jnp.arange(64 * 32, dtype=jnp.float32).reshape(64, 32) / 2048 - 0.5
+        y = x @ jnp.arange(32 * 16, dtype=jnp.float32).reshape(32, 16) / 512
+        position = 0
+        if prior:
+            saved = ResumeState.model_validate_json(
+                (root / f"{prior}.json").read_bytes()
+            )
+            weights = jnp.asarray(np.load(root / f"{prior}.npy", allow_pickle=False))
+            momentum = jnp.asarray(saved.optimizer_state["momentum"], dtype=jnp.float32)
+            assert saved.data_state is not None
+            position = int(str(saved.data_state["position"]))
+            restore_main_process_rng(
+                saved.main_process_rng, rng.numpy_generators, jax_keys=keys
+            )
+
+        @jax.jit
+        def update(w, v, key, rate):
+            key, sample = jax.random.split(key)
+            rows = jax.random.randint(sample, (24,), 0, x.shape[0])
+
+            def loss(candidate):
+                return jnp.mean(jnp.square(x[rows] @ candidate - y[rows]))
+
+            value, gradient = jax.value_and_grad(loss)(w)
+            v = 0.9 * v + gradient
+            return w - rate * v, v, key, value
+
+        lowered = update.lower(weights, momentum, keys["training"], jnp.float32(0.01))
+        assert "dot_general" in str(lowered.compiler_ir(dialect="stablehlo"))
+        compiled = lowered.compile()
+        losses = []
+        for _ in range(count):
+            rate = jnp.float32(
+                0.01
+                + random.random() * 0.001
+                + rng.numpy_generators["sampling"].random() * 0.001
+                + np.random.random() * 0.001
+            )
+            weights, momentum, keys["training"], value = compiled(
+                weights, momentum, keys["training"], rate
+            )
+            losses.append(float(value))
+        assert weights.devices() == {jax.devices()[0]}
+        saved = ResumeState(
+            optimizer_state={"momentum": np.asarray(momentum).tolist()},
+            data_state={"position": position + count},
+            main_process_rng=capture_main_process_rng(
+                rng.numpy_generators,
+                capture_legacy_global=True,
+                capture_torch=False,
+                jax_keys=keys,
+            ),
         )
-
-    @jax.jit
-    def update(w, v, key, rate):
-        key, sample = jax.random.split(key)
-        rows = jax.random.randint(sample, (24,), 0, x.shape[0])
-
-        def loss(candidate):
-            return jnp.mean(jnp.square(x[rows] @ candidate - y[rows]))
-
-        value, gradient = jax.value_and_grad(loss)(w)
-        v = 0.9 * v + gradient
-        return w - rate * v, v, key, value
-
-    lowered = update.lower(weights, momentum, keys["training"], jnp.float32(0.01))
-    assert "dot_general" in str(lowered.compiler_ir(dialect="stablehlo"))
-    compiled = lowered.compile()
-    losses = []
-    for _ in range(count):
-        rate = jnp.float32(
-            0.01
-            + random.random() * 0.001
-            + rng.numpy_generators["sampling"].random() * 0.001
-            + np.random.random() * 0.001
-        )
-        weights, momentum, keys["training"], value = compiled(
-            weights, momentum, keys["training"], rate
-        )
-        losses.append(float(value))
-    assert weights.devices() == {jax.devices()[0]}
-    saved = ResumeState(
-        optimizer_state={"momentum": np.asarray(momentum).tolist()},
-        data_state={"position": position + count},
-        main_process_rng=capture_main_process_rng(
-            rng.numpy_generators,
-            capture_legacy_global=True,
-            capture_torch=False,
-            jax_keys=keys,
-        ),
+        np.save(root / f"{name}.npy", np.asarray(weights), allow_pickle=False)
+        (root / f"{name}.json").write_text(saved.model_dump_json())
+        (root / f"{name}-losses.json").write_text(json.dumps(losses))
+    startup = guard.receipt()
+    verify_process_startup(
+        "train", 7, SPEC, compute, startup, python_env=observe_python_env()
     )
-    np.save(root / f"{name}.npy", np.asarray(weights), allow_pickle=False)
-    (root / f"{name}.json").write_text(saved.model_dump_json())
-    (root / f"{name}-losses.json").write_text(json.dumps(losses))
     (root / f"{name}-startup.json").write_text(startup.model_dump_json())
     (root / f"{name}-execution.json").write_text(execution.model_dump_json())
 
@@ -149,7 +157,9 @@ def acceptance(root: Path, model: str, *, require_no_torch: bool = True) -> None
         startup = ProcessStartupReceipt.model_validate_json(
             (root / f"{name}-startup.json").read_bytes()
         )
-        verify_process_startup("train", 7, SPEC, compute, startup)
+        verify_process_startup(
+            "train", 7, SPEC, compute, startup, python_env=observe_python_env()
+        )
     for name in ("replay", "resumed"):
         for suffix in (".npy", ".json"):
             assert (root / f"{name}{suffix}").read_bytes() == (

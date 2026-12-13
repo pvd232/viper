@@ -1,6 +1,34 @@
 # Unreleased
 
 The current release is [0.7.4](0.7.4.md).
+
+## Mandatory numerical runtime enforcement
+
+Computation and independent metric workers now observe supported numerical
+execution from scientific imports through function completion. Numerical work
+under changed controls, observed setter violations, undeclared framework work,
+and seed-policy violations prevent acceptance, including caught violations
+followed by restoration.
+Torch evidence includes modern precision selectors, library preferences, both
+CPU and CUDA autocast state, workspace settings, and default generator seeds.
+Explicit backend and precision choices belong to the custom policy's
+`precision.overrides` mapping.
+
+This change requires CPython 3.12 or newer and updates package metadata, generated
+projects, and the supported CI matrix accordingly. Historical startup records
+retain their serialized shape, while current success verification requires the
+new completed execution receipt. Use the producing release for historical
+success claims or execute a fresh plan. Existing legacy reuse candidates are
+recomputed; mixed legacy retry histories require a fresh plan. Numerical Torch
+and JAX computations each require their applicable runtime policy; combined
+Torch/JAX numerical code must use separate runs. NumPy remains available within
+either runtime.
+
+The [numerical runtime contract](../development/numerical-runtime-enforcement.md)
+and [validation record](../development/numerical-runtime-review.md) describe
+required evidence, supported entry points, measured costs, compatibility,
+review findings, and hardware limits.
+
 ## Shared implementation owners
 
 This maintenance pass removes 1,016 net production Python lines, reducing

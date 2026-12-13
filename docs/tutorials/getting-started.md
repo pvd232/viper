@@ -6,7 +6,7 @@ which parts VIPER records.
 
 ## Install the repository
 
-VIPER requires Python 3.11 or newer. Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
+VIPER requires CPython 3.12 or newer. Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
 and clone the current examples with their committed dependency lock:
 
 ```bash

@@ -120,13 +120,20 @@ For independent JAX execution, install `viper-provenance[jax]` and pass
 `reproducibility`. This selects JAX without importing PyTorch. The default
 settings use highest matmul precision and deterministic GPU compiler options.
 For CUDA, install the matching JAX CUDA dependencies and select one device in
-the environment. Named keys remain available in `ReproducibilitySpec.jax_keys`
-for ordinary mixed-framework workloads. Benchmarks with declared JAX keys
-require `JaxReproducibilitySpec`. Stage workers supply the initialized keys
+the environment. Named keys remain available as explicit state in
+`ReproducibilitySpec.jax_keys`; numerical JAX execution requires
+`JaxReproducibilitySpec`. A stage requiring both Torch and JAX numerical work
+must separate those computations into runs with their applicable policies.
+NumPy operations remain available within either declared framework.
+Benchmarks with declared JAX keys require `JaxReproducibilitySpec`. Stage workers supply the initialized keys
 through `StageContext.jax_keys` and record each key name, implementation, seed,
 and initial-state digest.
 Saved `RunPlan` records require both fields. The verifier checks that the
 selected policy agrees with the saved settings and the worker observations.
+Every computation and independent metric requires completed numerical execution
+evidence. Imports alone remain valid; numerical framework use and runtime
+mutations follow the [enforcement contract](../development/numerical-runtime-enforcement.md).
+Explicit supported precision and backend choices use `TorchPrecisionSpec.overrides`.
 
 ## Named declarations
 

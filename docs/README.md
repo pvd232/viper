@@ -105,6 +105,8 @@ restoration.
 
 - [Contributing](../CONTRIBUTING.md) covers repository setup and change delivery.
 - [Testing VIPER](https://github.com/pvd232/viper/blob/main/docs/development/testing.md) defines the validation tiers and domains.
+- [Numerical runtime enforcement](development/numerical-runtime-enforcement.md) defines mandatory control evidence and supported execution boundaries.
+- [Numerical runtime review](development/numerical-runtime-review.md) records counterexamples, validation, and measured costs.
 - [Internal engineering index](https://github.com/pvd232/viper/blob/main/docs/internal/README.md) is the single entry point for
   maintainer guides and release evidence.
 

@@ -15,6 +15,9 @@ loaders, metric implementations, and exact training resume behavior.
 | [config-validation tests](test_config_validation.py) | Workspace config classes are byte-bound, loaded from a top-level symbol, checked against the correct config base, and invoked in a dedicated worker. |
 | [command tests](test_cli.py) | The installed command dispatches to the public validation surface and reports the validated protocol type. |
 | [execution acceptance test](test_execution_acceptance.py) | A real stage entrypoint runs with the canonical command and every declared output file receives an exact hash and byte count. |
+| [numerical observer tests](test_numerical_runtime.py) | Actual framework use, temporary runtime changes, generator identity, and successful observation lifecycle. |
+| [numerical settings tests](test_torch_numerical_settings.py) | Complete precision/backend capture, explicit overrides, version-aware availability, and entry/terminal evidence. |
+| [numerical worker tests](test_numerical_execution.py) | Fresh workers reject undeclared numerical work during imports and function execution. |
 | [run execution test](test_run_execution.py) | A real two-stage local run freezes a workspace config class, preflights, executes, publishes, verifies, and rejects a tampered artifact. |
 | [resume tests](test_resume.py) | Python, NumPy, PyTorch, optimizer, and stateful DataLoader state round-trip so resumption selects the same next batch with zero or multiple workers. |
 | [artifact-validation tests](test_artifact_validation.py) | Exact loader identities, isolated loader execution, and typed loadability or semantic-validation outcomes are enforced. |

@@ -175,7 +175,10 @@ selection with the same training experiment.
 
 `execution.run(draft)` saves the plan, checks its source and runtime
 requirements, and starts the stage worker. The worker records the active
-runtime controls immediately before calling `fit()`.
+runtime controls before scientific imports and checks supported mutable controls
+through execution. Successful completion requires a terminal enforcement receipt.
+See the [numerical runtime contract](../development/numerical-runtime-enforcement.md)
+for the observed boundary.
 
 The [execution guide](../how-to/execution.md) explains saved run files and
 batch execution with `execution.run_many()`.

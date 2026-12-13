@@ -47,7 +47,7 @@ use application-owned checkpoints. The `gcs`, `hf`, `journal`, `jax`, and
 
 ## Run the CPU quickstart
 
-VIPER requires Python 3.11 or newer. Install [uv](https://docs.astral.sh/uv/getting-started/installation/),
+VIPER requires CPython 3.12 or newer. Install [uv](https://docs.astral.sh/uv/getting-started/installation/),
 then clone the current examples and install their locked dependencies:
 
 ```bash
