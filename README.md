@@ -1,3 +1,5 @@
+<img align="right" src="docs/assets/viper-rose.png" width="144" alt="A viper coiled around a red rose">
+
 # VIPER
 
 VIPER is a Python library for reproducible ML experiments.

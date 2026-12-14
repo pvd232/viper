@@ -11,6 +11,7 @@ include Makefile
 include MANIFEST.in
 recursive-include .github/workflows *.yml
 include docs/README.md
+include docs/assets/viper-rose.png
 recursive-include docs/explanation *.md
 recursive-include docs/how-to *.md
 recursive-include docs/reference *.md
