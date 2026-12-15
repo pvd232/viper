@@ -696,6 +696,7 @@ def test_train_stage_captures_local_external_input(
         b"        return sum(self.values) / len(self.values)\n"
     )
     parameter_bytes = MetricSpec(
+        signature="context",
         config_type=config.type_ref(config.MetricConfig),
         metric_id="parameter_bytes",
         implementation=CallableRef(
@@ -717,6 +718,7 @@ def test_train_stage_captures_local_external_input(
         comparator=FloatComparator(),
     )
     epoch_mean = MetricSpec(
+        signature="stateful",
         config_type=config.type_ref(config.MetricConfig),
         metric_id="epoch_mean",
         implementation=CallableRef(

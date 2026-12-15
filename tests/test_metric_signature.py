@@ -1,0 +1,271 @@
+"""Check the frozen metric signature against source and the Lean predicate."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from tests.test_entity_resolution import _fit, _source
+from viper import _subprocess as subprocess
+from viper._entity_probe import Probe
+from viper._entity_resolution import EntityWorker
+from viper._file_identity import identify_path
+from viper._metric_signature import MetricSignature
+from viper._verification.plan import verify_metric_signature
+from viper.authoring import _compile_metric
+from viper.evidence import VerificationError
+from viper.experiments import ExperimentSpec, ReplicateSpec
+from viper.metrics import (
+    MetricError,
+    MetricSpec,
+    load_metric_object,
+    measure,
+    validate_assignment,
+    validate_metric_definition,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+PAIR = (("left", 13), ("right", 15))
+PARAMS = "left: GeneProgram, right: GeneProgram"
+SOURCE = """from __future__ import annotations
+from viper.metrics import metric
+
+class GeneProgram:
+    pass
+
+@metric(metric_id="similarity", mode="stateless"{option})
+def cosine_similarity({params}) -> {result}:
+    raise AssertionError("eligibility must precede entry")
+"""
+
+
+@pytest.fixture(scope="session")
+def probe() -> Probe:
+    """Use the actual executable for every joint decision."""
+    subprocess.run(["lake", "build", "probe"], cwd=ROOT / "lean", check=True)
+    binary = ROOT / "lean/.lake/build/bin/probe"
+    return Probe(binary, identify_path(binary)[0])
+
+
+def _declare(
+    root: Path,
+    params: str = PARAMS,
+    result: str = "float",
+    joint: str | None = None,
+    change: Callable[[str], str] = lambda x: x,
+) -> tuple[Any, MetricSpec, bytes]:
+    """Build a real decorated workspace function and freeze it through authoring."""
+    option = "" if joint is None else f', joint="{joint}"'
+    file = root / "similarity.py"
+    source = change(SOURCE.format(params=params, result=result, option=option))
+    file.write_text(source)
+    fn = load_metric_object(file, "cosine_similarity")
+    frozen = _compile_metric(root, measure(fn))
+    return fn, frozen, file.read_bytes()
+
+
+def test_derive_ordered_roles(tmp_path: Path, probe: Probe) -> None:
+    """Round-trip actual positional parameters, class bytes and result type."""
+    fn, spec, raw = _declare(tmp_path, "left: GeneProgram, /, right: GeneProgram")
+    plan = ExperimentSpec(
+        experiment_id="diagnostics",
+        factors=(),
+        variant_ids=("baseline",),
+        replicates=(ReplicateSpec(replicate_id="r1", seed=7),),
+        metrics=(spec,),
+    )
+    saved = ExperimentSpec.model_validate_json(plan.model_dump_json()).metrics[0]
+    assert saved == spec and saved.implementation.symbol == "cosine_similarity"
+    shape = saved.signature
+    assert isinstance(shape, MetricSignature)
+    assert shape.names == ("left", "right")
+    assert shape.positional_only == 1 and shape.result == "float64"
+    assert shape.value_type.symbol == "GeneProgram"
+    assert shape.value_type.path == saved.implementation.path
+    assert shape.value_type.sha256 == saved.implementation.sha256
+    verify_metric_signature(saved, raw, raw)
+    validate_metric_definition(tmp_path, saved)
+    validate_assignment(tmp_path, saved, fn, PAIR, probe)
+
+
+@pytest.mark.parametrize(
+    "params,result",
+    [
+        ("", "float"),
+        ("left, right: GeneProgram", "float"),
+        ("left: Missing", "float"),
+        ("left: GeneProgram | int", "float"),
+        ("left: GeneProgram, right: int", "float"),
+        (PARAMS, "int"),
+        ("*args: GeneProgram", "float"),
+        ("**kwargs: GeneProgram", "float"),
+        ("*, left: GeneProgram", "float"),
+        ("left: GeneProgram=None", "float"),
+        ("left: int", "float"),
+    ],
+)
+def test_reject_incomplete_signature(tmp_path: Path, params: str, result: str) -> None:
+    """Reject ambiguous declarations before selecting any value."""
+    with pytest.raises(MetricError, match="signature"):
+        _declare(tmp_path, params, result)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda s: s.replace("def cosine", "async def cosine"),
+        lambda s: s.replace("raise AssertionError", "yield AssertionError"),
+        lambda s: s + "\ncosine_similarity.__signature__ = None\n",
+        lambda s: s + "\ncosine_similarity.__wrapped__ = str\n",
+        lambda s: s.replace(
+            "@metric", '@metric(metric_id="similarity", mode="stateless")\n@metric'
+        ),
+        lambda s: s.replace(" -> float", ""),
+    ],
+)
+def test_reject_alternative_call_conventions(
+    tmp_path: Path, change: Callable[[str], str]
+) -> None:
+    """Reject reflection overrides, duplicate metadata and delayed calls."""
+    with pytest.raises(MetricError, match="signature"):
+        _declare(tmp_path, change=change)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("names", ("right", "left")),
+        ("positional_only", 1),
+        ("joint", "allow_aliases"),
+    ],
+)
+def test_corrupt_frozen_role(
+    tmp_path: Path, field: str, value: object, probe: Probe
+) -> None:
+    """Reject metadata substitution on reload and at runtime."""
+    fn, spec, raw = _declare(tmp_path, joint="distinct_keys")
+    data = spec.model_dump()
+    data["signature"][field] = value
+    corrupt = MetricSpec.model_validate(data)
+    with pytest.raises(VerificationError, match="signature"):
+        verify_metric_signature(corrupt, raw, raw)
+    with pytest.raises(MetricError, match="signature"):
+        validate_assignment(tmp_path, corrupt, fn, PAIR, probe)
+
+
+def test_signature_is_mandatory(tmp_path: Path) -> None:
+    """Deleting the signature or changing its mode cannot enable context entry."""
+    _, spec, raw = _declare(tmp_path)
+    data = spec.model_dump()
+    data.pop("signature")
+    with pytest.raises(ValidationError, match="signature"):
+        MetricSpec.model_validate(data)
+    with pytest.raises(VerificationError, match="signature"):
+        verify_metric_signature(spec.model_copy(update={"signature": "context"}), raw)
+    with pytest.raises(VerificationError, match="signature"):
+        verify_metric_signature(spec, raw, raw + b"# substituted")
+
+
+@pytest.mark.parametrize(
+    "joint,keys,valid",
+    [
+        ("allow_aliases", (13, 13), True),
+        ("distinct_keys", (13, 13), False),
+        ("distinct_keys", (15, 13), True),
+        ("increasing_keys", (15, 13), False),
+        ("increasing_keys", (13, 15), True),
+        ("increasing_keys", (13, 13), False),
+    ],
+)
+def test_joint_rule(
+    tmp_path: Path, probe: Probe, joint: str, keys: tuple[int, int], valid: bool
+) -> None:
+    """Individually admissible keys can form an inadmissible ordered pair."""
+    fn, spec, _ = _declare(tmp_path, joint=joint)
+    roles = (("left", keys[0]), ("right", keys[1]))
+    if valid:
+        validate_assignment(tmp_path, spec, fn, roles, probe)
+    else:
+        with pytest.raises(MetricError, match="signature"):
+            validate_assignment(tmp_path, spec, fn, roles, probe)
+
+
+@pytest.mark.parametrize(
+    "roles",
+    [
+        (),
+        PAIR[::-1],
+        PAIR[:1],
+        (("left", 13), ("left", 15)),
+        (("left", True), ("right", 15)),
+        (("left", 13), ("right", -1)),
+    ],
+)
+def test_reject_wrong_assignment(
+    tmp_path: Path, probe: Probe, roles: tuple[tuple[str, int], ...]
+) -> None:
+    """Retain every ordered role and require natural-number keys."""
+    fn, spec, _ = _declare(tmp_path)
+    with pytest.raises(MetricError, match="signature"):
+        validate_assignment(tmp_path, spec, fn, roles, probe)
+
+
+def test_equal_payloads_keep_distinct_keys(tmp_path: Path, probe: Probe) -> None:
+    """Two checked rows can have identical payloads and still be different inputs."""
+    file = _fit()
+    source = _source(file)
+    a, b = EntityWorker(ROOT, probe).resolve(source, file, source, PAIR)
+    assert a.key != b.key and a.value.weights.tobytes() == b.value.weights.tobytes()
+    fn, spec, _ = _declare(tmp_path, joint="distinct_keys")
+    validate_assignment(tmp_path, spec, fn, ((a.role, a.key), (b.role, b.key)), probe)
+    with pytest.raises(MetricError, match="signature"):
+        validate_assignment(
+            tmp_path, spec, fn, ((a.role, a.key), (b.role, a.key)), probe
+        )
+
+
+def test_direct_type_import(
+    tmp_path: Path, probe: Probe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pin source bytes for a type defined outside the metric implementation."""
+    module = tmp_path / "example_programs.py"
+    module.write_text("class GeneProgram:\n    pass\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    fn, spec, raw = _declare(
+        tmp_path,
+        change=lambda s: s.replace(
+            "class GeneProgram:\n    pass", "from example_programs import GeneProgram"
+        ),
+    )
+    assert isinstance(spec.signature, MetricSignature)
+    assert spec.signature.value_type.path == "example_programs.py"
+    verify_metric_signature(spec, raw, module.read_bytes())
+    validate_assignment(tmp_path, spec, fn, PAIR, probe)
+    module.write_text("class GeneProgram:\n    changed = True\n")
+    with pytest.raises(VerificationError, match="signature"):
+        verify_metric_signature(spec, raw, module.read_bytes())
+    with pytest.raises(MetricError, match="signature"):
+        validate_assignment(tmp_path, spec, fn, PAIR, probe)
+
+
+def test_context_name_is_not_a_fallback(tmp_path: Path) -> None:
+    """Use the declared entity type even if a positional role is named context."""
+    _, spec, raw = _declare(tmp_path, "context: GeneProgram")
+    assert isinstance(spec.signature, MetricSignature)
+    with pytest.raises(VerificationError, match="signature"):
+        verify_metric_signature(spec.model_copy(update={"signature": "context"}), raw)
+
+
+def test_legacy_context_roundtrip(tmp_path: Path) -> None:
+    """Read a v1 context record, then persist an explicit v2 convention."""
+    _, spec, raw = _declare(tmp_path, "context")
+    legacy = spec.model_dump()
+    legacy.pop("signature")
+    legacy["schema_version"] = 1
+    loaded = MetricSpec.model_validate(legacy)
+    assert loaded.signature == "context" and loaded.schema_version == 2
+    verify_metric_signature(loaded, raw)

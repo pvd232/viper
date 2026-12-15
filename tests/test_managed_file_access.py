@@ -210,7 +210,7 @@ def test_metric_child_holds_dependency_files_before_validation(
         reader_store=store,
         result_path=tmp_path / "result.json",
         metric=MetricSpec.model_construct(
-            metric_id="score", dependencies=(dependency,)
+            metric_id="score", signature="context", dependencies=(dependency,)
         ),
         stage=StageApplication.model_construct(metric_ids=("score",)),
         dependencies=(

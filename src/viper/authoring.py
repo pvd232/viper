@@ -106,6 +106,7 @@ from .metrics import (
     MetricObjectiveDraft,
     MetricObjectiveSpec,
     MetricSpec,
+    freeze_signature,
     metric_definition,
 )
 from .outputs import (
@@ -1261,6 +1262,7 @@ def _compile_metric(root: Path, draft: MetricDraft[Any]) -> MetricSpec:
     )
     config_reference = _config_reference(root, config_type, config_path, "metric")
     return MetricSpec(
+        signature=freeze_signature(root, implementation, draft.implementation),
         metric_id=definition.metric_id,
         implementation=implementation,
         config_type=config_reference,

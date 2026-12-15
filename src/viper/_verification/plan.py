@@ -10,6 +10,7 @@ from typing import cast
 
 from .. import keys
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
+from .._metric_signature import MetricSignature, check_source
 from .._schema import RelPath, validate_disjoint_paths
 from ..artifact_loaders import ArtifactLoaderError, verify_artifact_loader_bytes
 from ..benchmark import BenchmarkSpec
@@ -24,7 +25,7 @@ from ..inputs import (
     StoredInputRef,
     pointer_location_matches,
 )
-from ..metrics import is_recomputed_metric
+from ..metrics import MetricSpec, is_recomputed_metric
 from ..outputs import OutputSpec
 from ..references import (
     CallableRef,
@@ -310,6 +311,26 @@ def verify_run_spec(
     return file_run
 
 
+def verify_metric_signature(
+    metric: MetricSpec,
+    raw: bytes,
+    type_source: bytes | None = None,
+) -> None:
+    """Reject role edits against authenticated workspace sources without import."""
+    signature = metric.signature
+    try:
+        check_source(raw, metric.implementation, signature)
+        if isinstance(signature, MetricSignature):
+            ref = signature.value_type
+            if type_source is None or mismatch(type_source, ref.bytes, ref.sha256):
+                raise ValueError("role type bytes differ")
+            _verify_symbol(
+                type_source, ref, "metric signature type", class_definition=True
+            )
+    except (ValueError, SyntaxError) as exc:
+        raise VerificationError(f"metric signature: {exc}") from exc
+
+
 def verify_experiment_and_variant(
     run: RunPlan,
     *,
@@ -345,6 +366,15 @@ def verify_experiment_and_variant(
             f"metric {metric.metric_id!r} implementation",
             class_definition=metric.mode == "stateful",
         )
+        role_source = None
+        if isinstance(metric.signature, MetricSignature):
+            type_path = metric.signature.value_type.path
+            role_source = (
+                metric_raw
+                if type_path == implementation.path
+                else retrieve(_source_file(run, type_path))
+            )
+        verify_metric_signature(metric, metric_raw, role_source)
         if getattr(fetcher, "read_plan_source", None) is not None:
             _verify_config_type_reference(
                 run,
@@ -700,6 +730,8 @@ def verify_workspace_sources(
                 references.add(spec.http.config_type)
     for metric in experiment.metrics:
         references.add(metric.implementation)
+        if isinstance(metric.signature, MetricSignature):
+            references.add(metric.signature.value_type)
         if metric.config_type.owner == "workspace":
             references.add(metric.config_type)
 

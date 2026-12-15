@@ -1,0 +1,264 @@
+"""Freeze the homogeneous diagnostic profile defined in MetricSignature.lean."""
+
+from __future__ import annotations
+
+import ast
+import inspect
+import json
+from pathlib import Path
+from typing import Any, Literal, get_type_hints
+
+from pydantic import Field, model_validator
+
+from ._entity_probe import Probe
+from ._schema import ProtocolModel, Symbol
+from .references import CallableRef, FileIdentity
+
+JointRule = Literal["allow_aliases", "distinct_keys", "increasing_keys"]
+
+
+class MetricSignature(ProtocolModel):
+    """Required roles in call order, with one pinned entity class for all slots."""
+
+    names: tuple[Symbol, ...] = Field(min_length=1)
+    positional_only: int = Field(strict=True, ge=0)
+    value_type: CallableRef
+    result: Literal["float64"]
+    joint: JointRule
+
+    @model_validator(mode="after")
+    def validate_roles(self) -> MetricSignature:
+        """Require unique names and a possible positional-only prefix."""
+        if len(set(self.names)) != len(self.names) or self.positional_only > len(
+            self.names
+        ):
+            raise ValueError("invalid signature roles")
+        return self
+
+    def wire(self) -> bytes:
+        """Encode the Lean shape in the fixed float64 profile."""
+        ref = self.value_type
+        return json.dumps(
+            (
+                "metric/float64/v1",
+                self.names,
+                self.positional_only,
+                json.dumps((ref.path, ref.symbol, ref.sha256, ref.bytes)),
+                self.joint,
+            ),
+            ensure_ascii=False,
+        ).encode()
+
+
+Signature = Literal["context", "stateful"] | MetricSignature
+
+
+def _annotation(node: ast.expr | None) -> str:
+    """Accept direct type names and their postponed string spelling."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        if node.value.isidentifier():
+            return node.value
+    raise ValueError("signature needs an unambiguous named type")
+
+
+def _function(tree: ast.Module, symbol: str) -> ast.FunctionDef:
+    """Select one top-level function, rejecting async and duplicate definitions."""
+    found = [
+        n
+        for n in tree.body
+        if isinstance(n, (ast.AsyncFunctionDef, ast.FunctionDef, ast.ClassDef))
+        and n.name == symbol
+    ]
+    if len(found) != 1 or not isinstance(found[0], ast.FunctionDef):
+        raise ValueError("signature needs one ordinary top-level function")
+    return found[0]
+
+
+def _context_role(param: ast.arg) -> bool:
+    """Recognize the legacy context convention without misclassifying typed slots."""
+    annotation = param.annotation
+    if annotation is None:
+        return param.arg.lstrip("_") in ("context", "ctx")
+    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+        annotation = ast.parse(annotation.value, mode="eval").body
+    if isinstance(annotation, ast.Subscript):
+        annotation = annotation.value
+    return (
+        isinstance(annotation, (ast.Name, ast.Attribute))
+        and ast.unparse(annotation).split(".")[-1] == "MetricContext"
+    )
+
+
+def check_source(raw: bytes, implementation: CallableRef, signature: Signature) -> None:
+    """Compare the stored declaration to pinned source without importing it."""
+    if signature == "stateful":
+        return
+    tree = ast.parse(raw, filename=implementation.path)
+    fn = _function(tree, implementation.symbol)
+    args = fn.args
+    params = [*args.posonlyargs, *args.args]
+    policies = [
+        kw.value
+        for d in fn.decorator_list
+        if isinstance(d, ast.Call)
+        for kw in d.keywords
+        if kw.arg == "joint"
+    ]
+    if signature == "context":
+        if policies or not params or not _context_role(params[0]):
+            raise ValueError(
+                "signature cannot substitute the context calling convention"
+            )
+        return
+    if len(fn.decorator_list) != 1 or not isinstance(fn.decorator_list[0], ast.Call):
+        raise ValueError("signature excludes wrapped functions")
+    decorator = fn.decorator_list[0]
+    if not (
+        isinstance(decorator.func, (ast.Name, ast.Attribute))
+        and ast.unparse(decorator.func).split(".")[-1] == "metric"
+    ):
+        raise ValueError("signature requires the metric decorator")
+    if any(kw.arg is None for kw in decorator.keywords):
+        raise ValueError("signature requires explicit decorator fields")
+    declared = "allow_aliases"
+    if policies:
+        if len(policies) != 1 or not isinstance(policies[0], ast.Constant):
+            raise ValueError("signature requires a literal joint rule")
+        declared = policies[0].value
+    if (
+        declared != signature.joint
+        or not params
+        or args.defaults
+        or args.kwonlyargs
+        or args.vararg
+        or args.kwarg
+        or len(args.posonlyargs) != signature.positional_only
+        or tuple(x.arg for x in params) != signature.names
+        or _annotation(fn.returns) != "float"
+        or any(_annotation(x.annotation) != signature.value_type.symbol for x in params)
+        or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
+    ):
+        raise ValueError("signature differs from the pinned function")
+    # Resolve a direct class definition or an unaliased import in the workspace.
+    ref = signature.value_type
+    definitions = [
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == ref.symbol
+    ]
+    imports = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.ImportFrom)
+        and any(a.name == ref.symbol and a.asname is None for a in n.names)
+    ]
+    if definitions:
+        if len(definitions) != 1 or imports or ref.path != implementation.path:
+            raise ValueError("signature role type differs from its definition")
+    else:
+        if len(imports) != 1 or imports[0].level or not imports[0].module:
+            raise ValueError("signature needs one direct workspace type import")
+        module = imports[0].module.replace(".", "/")
+        if ref.path not in {
+            f"{base}{module}{ending}"
+            for base in ("", "src/")
+            for ending in (".py", "/__init__.py")
+        }:
+            raise ValueError("signature role type differs from its import")
+
+
+def derive(
+    root: Path, fn: Any, implementation: CallableRef, joint: JointRule | None
+) -> Signature:
+    """Resolve actual code parameters and class identity during trusted authoring."""
+    if (
+        not inspect.isfunction(fn)
+        or hasattr(fn, "__signature__")
+        or hasattr(fn, "__wrapped__")
+    ):
+        raise ValueError("signature requires an ordinary unwrapped function")
+    code = fn.__code__
+    names = code.co_varnames[: code.co_argcount]
+    raw = (root / implementation.path).read_bytes()
+    if joint is None and names:
+        fn_args = _function(ast.parse(raw), implementation.symbol).args
+        params = [*fn_args.posonlyargs, *fn_args.args]
+        if params and _context_role(params[0]):
+            return "context"
+    if (
+        not names
+        or fn.__defaults__
+        or fn.__kwdefaults__
+        or code.co_kwonlyargcount
+        or code.co_flags
+        & (
+            inspect.CO_VARARGS
+            | inspect.CO_VARKEYWORDS
+            | inspect.CO_GENERATOR
+            | inspect.CO_COROUTINE
+            | inspect.CO_ASYNC_GENERATOR
+        )
+        or fn.__qualname__ != fn.__name__
+        or fn.__name__ != code.co_name
+        or Path(code.co_filename).resolve() != (root / implementation.path).resolve()
+    ):
+        raise ValueError("signature requires synchronous required positional roles")
+    try:
+        hints = get_type_hints(fn, include_extras=True)
+        cls = hints[names[0]]
+        if (
+            not isinstance(cls, type)
+            or cls is Any
+            or cls.__name__ != cls.__qualname__
+            or hints.get("return") is not float
+            or any(hints.get(n) is not cls for n in names)
+        ):
+            raise ValueError(
+                "signature requires one concrete input type and float result"
+            )
+        path = Path(inspect.getfile(cls)).resolve()
+        rel = path.relative_to(root.resolve()).as_posix()
+        identity = FileIdentity.from_bytes(path.read_bytes())
+    except (
+        NameError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        OSError,
+        SyntaxError,
+        ValueError,
+    ) as exc:
+        raise ValueError(
+            "signature requires resolved homogeneous workspace types and float result"
+        ) from exc
+    ref = CallableRef(
+        path=rel, symbol=cls.__name__, sha256=identity.sha256, bytes=identity.bytes
+    )
+    shape = MetricSignature(
+        names=names,
+        positional_only=code.co_posonlyargcount,
+        value_type=ref,
+        result="float64",
+        joint=joint if joint is not None else "allow_aliases",
+    )
+    check_source(raw, implementation, shape)
+    return shape
+
+
+def check_assignment(
+    probe: Probe,
+    frozen: MetricSignature,
+    actual: MetricSignature,
+    roles: tuple[tuple[str, int], ...],
+) -> None:
+    """Delegate ordered binding and the joint predicate to the compiled checker."""
+    if any(
+        type(key) is not int or key < 0 or type(name) is not str for name, key in roles
+    ):
+        raise ValueError("signature requires natural keys and string names")
+    probe.check(
+        frozen.wire(),
+        actual.wire(),
+        json.dumps(roles, ensure_ascii=False).encode(),
+        "signature",
+    )

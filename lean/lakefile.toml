@@ -17,3 +17,7 @@ roots = ["Wire", "WireProof"]
 [[lean_exe]]
 name = "probe"
 root = "Probe"
+
+[[lean_lib]]
+name = "Delivery"
+roots = ["Delivery", "CertifiedEntry", "MetricSignature", "Bridge", "Diagnostic"]

@@ -176,6 +176,7 @@ def test_frozen_metric_matches_decorator_metadata(tmp_path: Path) -> None:
     path = tmp_path / "accuracy.py"
     path.write_bytes(source)
     spec = MetricSpec(
+        signature="context",
         config_type=config.type_ref(config.MetricConfig),
         metric_id="accuracy",
         implementation=CallableRef(

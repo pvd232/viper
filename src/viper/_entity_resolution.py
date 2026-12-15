@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -161,7 +162,12 @@ class _Index:
 
 
 def _admit(
-    root: Path, owner: object, source: EntitySource, file: FileObject, raw: bytes
+    root: Path,
+    owner: object,
+    source: EntitySource,
+    file: FileObject,
+    raw: bytes,
+    argument_type: type[Any] | None = None,
 ) -> tuple[_Index, bool]:
     """Load the declared bank from the same bytes used by the reference decoder."""
     loader, spec = source.declaration.loader, source.declaration.entity
@@ -191,6 +197,15 @@ def _admit(
         or rows.shape != (len(originals), len(genes))
     ):
         raise ResolutionError("decoder changed key order or representation")
+    # An isolated loader import creates a distinct Python class. Use the
+    # declared metric class only when it comes from the identical loader file.
+    if argument_type is not None:
+        if (
+            argument_type.__qualname__ != spec.value_type
+            or Path(inspect.getfile(argument_type)).resolve() != path.resolve()
+        ):
+            raise ResolutionError("argument class differs from loader")
+        value_type = argument_type
     # Keep a private array header. Share only storage backed by immutable bytes.
     stable_rows = _immutable(rows)
     if stable_rows:
@@ -234,10 +249,13 @@ def _validate_key(key: int) -> None:
 class EntityWorker:
     """Keep a process-local cache for this worker's immutable materializations."""
 
-    def __init__(self, root: Path, probe: Probe) -> None:
+    def __init__(
+        self, root: Path, probe: Probe, *, argument_type: type[Any] | None = None
+    ) -> None:
         """Start with a private cache, including inside a shared process."""
         self._root = root
         self._probe = probe
+        self._argument_type = argument_type
         self._pid = os.getpid()
         self._owner = object()
         self._cache: dict[EntitySource, _Index] = {}
@@ -260,7 +278,9 @@ class EntityWorker:
             or FileIdentity.from_bytes(raw) != source.identity
         ):
             raise ResolutionError("file identity mismatch")
-        index, reusable = _admit(self._root, self._owner, source, file, raw)
+        index, reusable = _admit(
+            self._root, self._owner, source, file, raw, self._argument_type
+        )
         if reusable:
             self._cache[source] = index
         return index
@@ -275,6 +295,18 @@ class EntityWorker:
         full: bool = False,
     ) -> tuple[MetricInput, ...]:
         """Return metric inputs in request order after all of them pass verification."""
+        return self.prepare(source, file, expected, request, full=full)[0]
+
+    def prepare(
+        self,
+        source: EntitySource,
+        file: FileObject,
+        expected: EntitySource,
+        request: Request,
+        *,
+        full: bool = False,
+    ) -> tuple[tuple[MetricInput, ...], tuple[Any, ...]]:
+        """Capture the final arguments before observing and certifying their slots."""
         try:
             if not request or source != expected:
                 raise ResolutionError("empty request or foreign source")
@@ -296,6 +328,7 @@ class EntityWorker:
                     raise ResolutionError("missing required key")
                 inputs.append(index.read_metric_input(role, row))
             result = tuple(inputs)
+            args = tuple(s.value for s in result)
             if any(metric_input.source != index.source for metric_input in result):
                 raise ResolutionError("foreign observation")
             self._probe.check(
@@ -304,7 +337,7 @@ class EntityWorker:
                 envelope(result[0].source.scope(), [_observe(s) for s in result]),
                 "full" if full else "batch",
             )
-            return result
+            return result, args
         except ResolutionError:
             raise
         except (

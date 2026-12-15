@@ -1,0 +1,333 @@
+"""Exercise the actual pinned function, compiled checker and observation identity."""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from tests.test_entity_resolution import ROOT, _fit
+from viper import _entity_resolution as er
+from viper import _subprocess as subprocess
+from viper import diagnostics as d
+from viper._diagnostic import Authorization, Job, digest
+from viper._entity_probe import Probe, ResolutionError
+from viper._file_identity import identify_path
+from viper._verification.diagnostic import verify_record
+from viper._workers import diagnostic as worker
+from viper.evidence import VerificationError
+from viper.metrics import MetricError, load_metric_object, measure
+from viper.outputs import EntitySpec, output
+from viper.roles import DataRole
+
+FIXTURE = """from dataclasses import dataclass
+import numpy as np
+from viper.diagnostics import ZeroNorm
+from viper.metrics import metric
+
+@dataclass(frozen=True,slots=True,init=False)
+class Center:
+    gene_ids: tuple
+    data: bytes
+    def __init__(self,gene_ids,weights):
+        object.__setattr__(self,"gene_ids",gene_ids)
+        object.__setattr__(self,"data",weights.tobytes())
+    @property
+    def weights(self):
+        return np.frombuffer(self.data,dtype="<f4")
+
+@dataclass
+class Bank:
+    genes: tuple
+    keys: np.ndarray
+    rows: np.ndarray
+
+def decode(file):
+    with file.open() as stream, np.load(stream) as a:
+        return Bank(tuple(a["genes"].tolist()), a["keys"], a["rows"])
+
+entries=[]
+@metric(metric_id="probe",mode="stateless",joint="distinct_keys")
+def score(left: Center,right: Center)->float:
+    entries.append((left,right))
+    if not left.weights.any() or not right.weights.any():
+        raise ZeroNorm
+    return 2.0*float(left.weights[0])+float(right.weights[0])
+"""
+
+
+def make_job(root: Path, *, zero: bool = False) -> Job:
+    """Compile an independent two-key declaration with three original occurrences."""
+    module = root / "workspace.py"
+    module.write_text(FIXTURE)
+    score = load_metric_object(module, "score")
+    decoder = sys.modules[score.__module__].decode
+    binary = ROOT / "lean/.lake/build/bin/probe"
+    subprocess.run(
+        ["lake", "build", "probe"], cwd=ROOT / "lean", check=True, capture_output=True
+    )
+    file = _fit()
+    path = root / "bank.npz"
+    path.write_bytes(file.read_bytes())
+    run = "01J00000000000000000000000"
+    source = d.source(
+        root,
+        run_root=f"runs/{run}",
+        run=run,
+        attempt=1,
+        stage="fit",
+        output="bank",
+        declaration=output(
+            relative_path="bank.npz",
+            data_role=DataRole.TRAIN,
+            loader=decoder,
+            entity=EntitySpec(
+                value_type="Center",
+                bank_type="Bank",
+                shared_field="genes",
+                key_field="keys",
+                row_field="rows",
+            ),
+        ),
+        identity=file.identity,
+    )
+    calls = tuple(
+        d.Invocation(field=field, request=(("left", left), ("right", right)))
+        for field, left, right in (
+            ("first", 21 if zero else 13, 15),
+            ("other", 15, 13),
+            ("again", 21 if zero else 13, 15),
+        )
+    )
+    plan = d.plan(
+        root,
+        producer=source,
+        inventory=file.identity,
+        metric=measure(score),
+        calls=calls,
+        checker=identify_path(binary)[0],
+        domain="zero_norm",
+    )
+    auth = Authorization(
+        origin=d.new_origin("diagnose"),
+        plan=digest(plan),
+        measurement="a" * 32,
+        verification="b" * 32,
+    )
+    return Job(
+        root=root,
+        path=path,
+        binary=binary,
+        plan=plan,
+        authorization=auth,
+        purpose="measurement",
+    )
+
+
+def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
+    """Freeze each assignment once and preserve distinct equal-valued occurrences."""
+    job = make_job(tmp_path)
+    first = job.plan.calls[0]
+    implementation = load_metric_object(tmp_path / "workspace.py", "score")
+    with patch.object(
+        worker, "load_metric_object", return_value=implementation
+    ) as load:
+        observed = []
+        observe = er._observe
+
+        def capture(slot: er.MetricInput) -> tuple[object, ...]:
+            """Record the exact evidence objects independently of the metric."""
+            observed.append(slot.value)
+            return observe(slot)
+
+        with patch.object(er, "_observe", capture):
+            result = worker.execute(job)
+        assert load.call_count == 1
+    entries = sys.modules[implementation.__module__].entries
+    assert len(observed) == 4 and len(entries) == 3
+    for (left, right), idx in zip(entries, (0, 2, 0), strict=True):
+        assert left is observed[idx] and right is observed[idx + 1]
+    assert result.observations[0].field == first.field
+    assert result.observations[0].outcome == result.observations[1].outcome
+    assert result.observations[0].binding != result.observations[1].binding
+    ref = d.execute(
+        job.plan,
+        root=tmp_path,
+        artifact=job.path,
+        binary=job.binary,
+        origin=job.authorization.origin,
+        store=tmp_path,
+    )
+    saved = d.DiagnosticRef.model_validate_json(ref.model_dump_json())
+    with patch.object(d, "_dispatch", side_effect=AssertionError):
+        record = d.reload(
+            job.plan,
+            saved,
+            root=tmp_path,
+            artifact=job.path,
+            binary=job.binary,
+            store=tmp_path,
+        )
+    assert record.measurement.execution != record.verification.execution
+    assert record.measurement.origin == job.authorization.origin
+    selected = record.select("again")
+    assert selected.origin == saved.authorization.origin
+    assert selected.measurement.ordinal == selected.verification.ordinal == 2
+    assert selected.verifier == saved.authorization.verification
+    assert selected.source == job.plan.source
+    with pytest.raises(KeyError):
+        record.select("unknown")
+    assert [f.ordinal for f in record.fields] == [0, 1, 2]
+    assert all(f.execution == saved.authorization.measurement for f in record.fields)
+    with (
+        patch.object(d, "_dispatch") as launch,
+        pytest.raises(VerificationError, match="duplicate invocation"),
+    ):
+        d.execute(
+            job.plan,
+            root=tmp_path,
+            artifact=job.path,
+            binary=job.binary,
+            origin=job.authorization.origin,
+            store=tmp_path,
+        )
+    launch.assert_not_called()
+    victim = tmp_path / ref.authorization.origin.file
+    victim.write_bytes(victim.read_bytes() + b" ")
+    with pytest.raises(VerificationError, match="binding"):
+        d.reload(
+            job.plan,
+            saved,
+            root=tmp_path,
+            artifact=job.path,
+            binary=job.binary,
+            store=tmp_path,
+        )
+
+
+def paired(job: Job) -> d.DiagnosticRecord:
+    """Construct records from two separately initialized test executions."""
+    left = worker.execute(job)
+    right = worker.execute(job.model_copy(update={"purpose": "verification"}))
+    return d.DiagnosticRecord(
+        plan=job.plan,
+        measurement=left,
+        verification=right,
+        fields=tuple(
+            d.FieldValue(
+                field=r.field,
+                execution=left.execution,
+                ordinal=r.ordinal,
+                outcome=r.outcome,
+            )
+            for r in left.observations
+        ),
+    )
+
+
+def test_reject_duplicate_invocation(tmp_path: Path) -> None:
+    """An equal score cannot replace a second occurrence, binding or execution."""
+    job = make_job(tmp_path)
+    record = paired(job)
+    a, b, c = record.measurement.observations
+    for changes in (
+        {"observations": (a, a, c)},
+        {"observations": (a, c)},
+        {"observations": (a, b.model_copy(update={"binding": ()}), c)},
+        {"execution": record.verification.execution},
+    ):
+        bad = record.model_copy(
+            update={"measurement": record.measurement.model_copy(update=changes)}
+        )
+        with pytest.raises(VerificationError, match="invocation"):
+            verify_record(
+                job.plan,
+                job.authorization,
+                job.path.read_bytes(),
+                bad,
+                Probe(job.binary, job.plan.checker),
+            )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "witness",
+        "observation",
+        "projection",
+        "roles",
+        "joint",
+        "missing",
+        "stale",
+        "timeout",
+        "malformed",
+    ],
+)
+def test_zero_entries_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """Even a reversed second projection of equal values stops before entry."""
+    job = make_job(tmp_path)
+    if fault in ("projection", "roles"):
+        original = er.EntityWorker.prepare
+
+        def substitute(*args: Any, **kwargs: Any) -> Any:
+            """Attempt an unverified projection after a successful check."""
+            slots, values = original(*args, **kwargs)
+            return (
+                (slots, values[::-1])
+                if fault == "projection"
+                else (slots[::-1], values[::-1])
+            )
+
+        monkeypatch.setattr(er.EntityWorker, "prepare", substitute)
+    elif fault in ("witness", "observation"):
+        read = er._Index.read_metric_input
+
+        def corrupt(index: er._Index, role: str, row: int) -> er.MetricInput:
+            """Change the witness or substitute an unrelated value."""
+            slot = read(index, role, row)
+            return (
+                replace(slot, row=0)
+                if fault == "witness"
+                else replace(slot, value=read(index, role, 0).value)
+            )
+
+        monkeypatch.setattr(er._Index, "read_metric_input", corrupt)
+    elif fault in ("joint", "missing"):
+        call = d.Invocation(
+            field="bad",
+            request=(("left", 13), ("right", 13 if fault == "joint" else 999)),
+        )
+        plan = job.plan.model_copy(update={"calls": (*job.plan.calls, call)})
+        job = job.model_copy(
+            update={
+                "plan": plan,
+                "authorization": job.authorization.model_copy(
+                    update={"plan": digest(plan)}
+                ),
+            }
+        )
+    else:
+        send = subprocess.run
+
+        def fail(*args: Any, **kwargs: Any) -> Any:
+            """Drop, corrupt or replay the checker response."""
+            if fault == "timeout":
+                raise subprocess.SubprocessError("timeout")
+            if fault == "malformed":
+                kwargs["input"] += b"unexpected"
+            result = send(*args, **kwargs)
+            if fault == "stale":
+                result.stdout = b"ACCEPT " + b"0" * 32 + b"\n"
+            return result
+
+        monkeypatch.setattr(subprocess, "run", fail)
+    with patch.object(worker._Call, "invoke") as entered:
+        with pytest.raises((ResolutionError, MetricError)):
+            worker.execute(job)
+        entered.assert_not_called()

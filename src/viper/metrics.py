@@ -16,6 +16,14 @@ from typing import Any, Generic, Literal, TypeVar, cast
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from ._entity_probe import Probe
+from ._metric_signature import (
+    JointRule,
+    MetricSignature,
+    Signature,
+    check_assignment,
+    derive,
+)
 from ._schema import (
     ProtocolModel,
 )
@@ -80,7 +88,8 @@ def _validate_metric_lifecycle(
 class MetricSpec(ProtocolModel):
     """Bind one metric identity to its implementation and frozen config."""
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
+    signature: Signature
     metric_id: MetricId
     implementation: CallableRef
     config_type: ConfigTypeRef
@@ -89,12 +98,27 @@ class MetricSpec(ProtocolModel):
     dependencies: tuple[MetricDependency, ...] = ()
     comparator: FloatComparator | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def read_legacy(cls, value: Any) -> Any:
+        """Read explicitly versioned context plans under the original convention."""
+        if (
+            isinstance(value, dict)
+            and value.get("schema_version") == 1
+            and "signature" not in value
+        ):
+            kind = "stateful" if value.get("mode") == "stateful" else "context"
+            return {**value, "schema_version": 2, "signature": kind}
+        return value
+
     @model_validator(mode="after")
     def validate_lifecycle(self) -> MetricSpec:
         """Match the implementation mode with its runtime configuration."""
         _validate_metric_lifecycle(
             self.mode, self.dependencies, self.comparator, ValueError
         )
+        if (self.mode == "stateful") != (self.signature == "stateful"):
+            raise ValueError("metric mode conflicts with signature")
         return self
 
 
@@ -221,6 +245,7 @@ class MetricDefinition:
 
     metric_id: MetricId
     mode: MetricMode
+    joint: JointRule | None
 
 
 MetricCallable = Callable[[MetricContext], float]
@@ -231,12 +256,22 @@ def metric(
     *,
     metric_id: MetricId,
     mode: MetricMode,
+    joint: JointRule | None = None,
 ) -> Callable[[DecoratedMetricT], DecoratedMetricT]:
-    """Declare whether one metric retains state between observations."""
-    definition = MetricDefinition(metric_id=metric_id, mode=mode)
+    """Declare the lifecycle and optional joint rule for a metric.
+
+    Homogeneous positional entity roles come from annotations. The default
+    permits the same key in multiple roles. A joint rule can require distinct
+    keys or a strictly increasing assignment.
+    """
+    definition = MetricDefinition(metric_id=metric_id, mode=mode, joint=joint)
 
     def decorate(value: DecoratedMetricT) -> DecoratedMetricT:
         """Validate the implementation shape and store its definition."""
+        if hasattr(value, "__viper_metric__"):
+            raise MetricError("duplicate metric signature declaration")
+        if mode == "stateful" and joint is not None:
+            raise MetricError("stateful signature excludes entity roles")
         is_stateful_class = inspect.isclass(value) and issubclass(value, StatefulMetric)
         if mode == "stateful" and not is_stateful_class:
             raise MetricError("stateful metrics must subclass StatefulMetric")
@@ -295,6 +330,48 @@ def metric_definition(implementation: DecoratedMetric) -> MetricDefinition:
     return definition
 
 
+def freeze_signature(
+    root: Path, implementation: CallableRef, fn: DecoratedMetric
+) -> Signature:
+    """Freeze the actual declaration independently of any supplied bindings."""
+    definition = metric_definition(fn)
+    if definition.mode == "stateful":
+        return "stateful"
+    try:
+        return derive(root, fn, implementation, definition.joint)
+    except (TypeError, ValueError, OSError) as exc:
+        raise MetricError(f"metric signature: {exc}") from exc
+
+
+def validate_assignment(
+    root: Path,
+    spec: MetricSpec,
+    fn: DecoratedMetric,
+    roles: tuple[tuple[str, int], ...],
+    probe: Probe,
+) -> None:
+    """Check actual code, pinned argument type and joint policy before entry."""
+    frozen = spec.signature
+    if not isinstance(frozen, MetricSignature):
+        raise MetricError("expected a diagnostic signature")
+    raw = (root / spec.implementation.path).read_bytes()
+    definition = metric_definition(fn)
+    if (
+        definition.metric_id != spec.metric_id
+        or definition.mode != spec.mode
+        or fn.__name__ != spec.implementation.symbol
+        or mismatch(raw, spec.implementation.bytes, spec.implementation.sha256)
+    ):
+        raise MetricError("metric signature implementation differs")
+    actual = freeze_signature(root, spec.implementation, fn)
+    if not isinstance(actual, MetricSignature):
+        raise MetricError("expected a bound metric signature")
+    try:
+        check_assignment(probe, frozen, actual, roles)
+    except ValueError as exc:
+        raise MetricError("metric signature rejects assignment") from exc
+
+
 def validate_metric_definition(
     repository_root: Path, spec: MetricSpec, *, committed_source: bytes | None = None
 ) -> None:
@@ -307,11 +384,17 @@ def validate_metric_definition(
         raise MetricError(f"metric implementation {difference[0]} differs")
     if committed_source is not None and raw != committed_source:
         raise MetricError("metric implementation differs from committed source")
-    definition = metric_definition(load_metric_object(path, spec.implementation.symbol))
+    implementation = load_metric_object(path, spec.implementation.symbol)
+    definition = metric_definition(implementation)
     if definition.metric_id != spec.metric_id:
         raise MetricError("metric decorator ID differs from MetricSpec")
     if definition.mode != spec.mode:
         raise MetricError("metric decorator mode differs from MetricSpec")
+    if (
+        freeze_signature(repository_root, spec.implementation, implementation)
+        != spec.signature
+    ):
+        raise MetricError("metric signature differs from MetricSpec")
 
 
 class MetricHandle:
@@ -366,6 +449,8 @@ def bind_stage_metric(
     context: MetricContext[Any],
 ) -> MetricHandle:
     """Validate and bind one metric recorded by the active stage."""
+    if isinstance(spec.signature, MetricSignature):
+        raise MetricError("bound signature requires verified metric inputs")
     if is_recomputed_metric(spec):
         raise MetricError("metric handle cannot bind a recomputed metric")
     validate_metric_definition(repository_root, spec)

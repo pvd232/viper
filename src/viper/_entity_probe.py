@@ -44,7 +44,7 @@ class Probe:
         source: bytes,
         request: bytes,
         observed: bytes,
-        mode: Literal["batch", "full", "absent"] = "batch",
+        mode: Literal["batch", "full", "absent", "signature", "compare"] = "batch",
     ) -> None:
         """Accept only the exact reply from this fresh synchronous process."""
         nonce = secrets.token_hex(16).encode("ascii")

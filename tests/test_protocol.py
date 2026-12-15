@@ -546,6 +546,7 @@ class ConfigContractTests(unittest.TestCase):
         """Bind a metric to any exact Python file in the user repository."""
         source = b"def compute(context):\n    return 0.0\n"
         metric = MetricSpec(
+            signature="context",
             config_type=config.type_ref(config.MetricConfig),
             metric_id="pearson_correlation",
             implementation=CallableRef(
@@ -572,6 +573,7 @@ class ConfigContractTests(unittest.TestCase):
         """Reject a metric path that does not identify a Python file."""
         with self.assertRaisesRegex(ValidationError, "Python file"):
             MetricSpec(
+                signature="context",
                 config_type=config.type_ref(config.MetricConfig),
                 metric_id="pearson_correlation",
                 implementation=CallableRef(

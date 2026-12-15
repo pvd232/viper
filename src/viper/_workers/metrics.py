@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 
+from .._metric_signature import MetricSignature
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from ..artifact_values import ArtifactObject
@@ -49,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     context = MetricWorkerContext.model_validate_json(
         Path(context_value).read_text(encoding="utf-8")
     )
+    if isinstance(context.metric.signature, MetricSignature):
+        raise ValueError("bound signature requires verified metric inputs")
     root = context.repository_root.resolve()
     started_at = datetime.now(UTC)
     readers = WorkflowReaders(PayloadLocks(root, context.reader_store))

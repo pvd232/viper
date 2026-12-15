@@ -346,6 +346,7 @@ def metric_spec(
     )
     if kind == "evaluation":
         return MetricSpec(
+            signature="context",
             config_type=config.type_ref(config.MetricConfig),
             metric_id=metric_id,
             implementation=implementation,
@@ -361,6 +362,7 @@ def metric_spec(
             comparator=FloatComparator(),
         )
     return MetricSpec(
+        signature="context",
         config_type=config.type_ref(config.MetricConfig),
         metric_id=metric_id,
         implementation=implementation,
