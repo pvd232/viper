@@ -53,16 +53,17 @@ from viper.catalog import (
     CatalogRunSource,
 )
 from viper.cloud import PublicationTarget, ViperCloud
-from viper.evidence import VerificationError, VerificationPolicy
+from viper.evidence import (
+    MetricExecutionReceipt,
+    MetricVerificationReceipt,
+    VerificationError,
+    VerificationPolicy,
+)
 from viper.execution._benchmark import benchmark
 from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import BenchmarkExecutionResult, ConfirmationRunResult
 from viper.inputs import FutureInputRef, StoredInputRef
-from viper.metrics import (
-    FloatComparator,
-    MetricExecutionReceipt,
-    MetricVerificationReceipt,
-)
+from viper.metrics import FloatComparator
 from viper.outputs import OutputSpec
 from viper.references import (
     LocalFileRef,

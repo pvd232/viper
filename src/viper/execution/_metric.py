@@ -18,6 +18,7 @@ from .._schema import RelPath
 from .._verification.metrics import resolve_metric_dependencies
 from ..artifact_values import artifact_members
 from ..cloud import PublicationTarget
+from ..evidence import MetricExecutionReceipt, MetricVerificationReceipt
 from ..experiments import ExperimentSpec
 from ..ids import InputName, StageId
 from ..inputs import ResolvedExternalInputRef
@@ -25,9 +26,7 @@ from ..metrics import (
     FloatComparator,
     MeasurementSink,
     MetricDependency,
-    MetricExecutionReceipt,
     MetricSpec,
-    MetricVerificationReceipt,
     ResolvedMetricDependency,
     compare_metric_values,
     is_recomputed_metric,

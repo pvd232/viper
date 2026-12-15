@@ -25,10 +25,10 @@ from .artifact_values import (
     StageArtifactRef,
 )
 from .benchmark import BenchmarkResult, BenchmarkSpec
+from .evidence import MetricVerificationReceipt
 from .experiments import ExperimentSpec, VariantSpec
 from .ids import InputName, StageId
 from .inputs import ResolvedExternalInputRef, StoredInputRef
-from .metrics import MetricVerificationReceipt
 from .references import (
     ArtifactPointerRef,
     GitSource,

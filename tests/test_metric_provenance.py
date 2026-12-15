@@ -25,15 +25,9 @@ from tests.test_verification_acceptance import (
     yaml_bytes,
 )
 from viper import config
-from viper.evidence import VerificationError
+from viper.evidence import MetricVerificationReceipt, VerificationError
 from viper.journal import JournalEntry
-from viper.metrics import (
-    MeasurementSink,
-    MetricContext,
-    MetricHandle,
-    MetricVerificationReceipt,
-    invoke_metric,
-)
+from viper.metrics import MeasurementSink, MetricContext, MetricHandle, invoke_metric
 from viper.reuse import input_identity
 from viper.roles import DataRole
 from viper.runs import AttemptFailure

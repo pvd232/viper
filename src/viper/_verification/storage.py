@@ -13,6 +13,7 @@ import yaml
 import viper._subprocess as subprocess
 
 from .. import keys
+from .._modules import verify_artifact_loader_bytes
 from .._schema import ArtifactName, RelPath
 from .._storage_locks import file_lock
 from .._storage_registry import StorageRegistryError
@@ -22,7 +23,6 @@ from ..artifact_loaders import (
     ArtifactLoaderWorkerContext,
     ArtifactValidationResult,
     execute_artifact_loader,
-    verify_artifact_loader_bytes,
 )
 from ..artifact_values import (
     ResolvedArtifact,

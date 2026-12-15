@@ -11,10 +11,10 @@ from typing import BinaryIO, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from . import keys
+from . import _modules, keys
 from ._schema import ArtifactName
 from .artifact_values import ObservedPath, artifact_value, open_file
-from .references import CallableRef, mismatch
+from .references import CallableRef
 from .resume import ResumeState, resume_state_load_context
 from .reuse import ReuseFileIdentity
 from .runs import RunPlan
@@ -73,16 +73,10 @@ class ArtifactLoaderWorkerResult(BaseModel):
         return self
 
 
-def verify_artifact_loader_bytes(reference: CallableRef, raw: bytes) -> None:
-    """Compare loader bytes with their frozen byte count and SHA-256."""
-    if difference := mismatch(raw, reference.bytes, reference.sha256):
-        raise ArtifactLoaderError(f"artifact.loader: loader {difference[0]} differs")
-
-
 def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
     """Invoke the exact loader on immutable values, never a writable path."""
     raw = context.loader_path.read_bytes()
-    verify_artifact_loader_bytes(context.loader, raw)
+    _modules.verify_artifact_loader_bytes(context.loader, raw)
     module_name = f"_viper_artifact_loader_{context.loader.sha256}"
     module_spec = importlib.util.spec_from_file_location(
         module_name,

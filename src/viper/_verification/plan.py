@@ -11,8 +11,9 @@ from typing import cast
 from .. import keys
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
 from .._metric_signature import MetricSignature, check_source
+from .._modules import verify_artifact_loader_bytes
 from .._schema import RelPath, validate_disjoint_paths
-from ..artifact_loaders import ArtifactLoaderError, verify_artifact_loader_bytes
+from ..artifact_loaders import ArtifactLoaderError
 from ..benchmark import BenchmarkSpec
 from ..config import Config, ConfigTypeRef
 from ..evidence import StorageFetcher, VerificationError, VerifiedRunPlan

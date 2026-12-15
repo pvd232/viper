@@ -32,7 +32,6 @@ from .config import ConfigTypeRef, MetricConfig
 from .ids import HumanId, MetricId, RunId, StageId
 from .references import CallableRef, ResolvedFileRef, mismatch
 from .roles import DataRole
-from .runtime import ExecutionContext, ProcessStartupReceipt, PythonEnvSpec
 
 MetricKind = Literal["training", "evaluation", "diagnostic"]
 
@@ -116,28 +115,6 @@ class ResolvedMetricDependency(ProtocolModel):
     files: tuple[ResolvedFileRef, ...] = Field(min_length=1)
 
 
-class MetricExecutionReceipt(ProtocolModel):
-    """Record one controlled metric worker execution and its scalar result."""
-
-    schema_version: Literal[1] = 1
-    run_id: RunId
-    attempt_id: int = Field(ge=1)
-    metric_id: MetricId
-    stage_id: StageId
-    purpose: Literal["measurement", "verification"]
-    implementation: CallableRef
-    config_type: ConfigTypeRef
-    config: MetricConfig
-    dependencies: tuple[ResolvedMetricDependency, ...] = Field(min_length=1)
-    startup: ProcessStartupReceipt
-    execution_context: ExecutionContext
-    python_env: PythonEnvSpec
-    value: float = Field(allow_inf_nan=False)
-    started_at: AwareDatetime
-    completed_at: AwareDatetime
-    outcome: Literal["succeeded"] = "succeeded"
-
-
 class MeasurementAddress(NamedTuple):
     """Locate a zero-based record within its verified producer's file."""
 
@@ -161,66 +138,6 @@ class Measurement(ProtocolModel):
 
     epoch: int | None = Field(default=None, ge=0)
     step: int | None = Field(default=None, ge=0)
-
-
-class MetricVerificationReceipt(ProtocolModel):
-    """Bind one measurement to independent recomputation evidence."""
-
-    schema_version: Literal[1] = 1
-    metric_id: MetricId
-    stage_id: StageId
-    measurement: Measurement
-    production: MetricExecutionReceipt
-    recomputation: MetricExecutionReceipt
-    comparator: FloatComparator
-    passed: bool
-    completed_at: AwareDatetime
-
-    @model_validator(mode="after")
-    def validate_execution_ownership(self) -> MetricVerificationReceipt:
-        """Require both workers to select one frozen metric invocation."""
-        expected = (
-            self.measurement.run_id,
-            self.measurement.attempt_id,
-            self.stage_id,
-            self.metric_id,
-        )
-        if self.measurement.stage_id != self.stage_id:
-            raise ValueError("verification stage ID differs from its measurement")
-        if self.measurement.metric_id != self.metric_id:
-            raise ValueError("verification metric ID differs from its measurement")
-        for receipt in (self.production, self.recomputation):
-            received = (
-                receipt.run_id,
-                receipt.attempt_id,
-                receipt.stage_id,
-                receipt.metric_id,
-            )
-            if received != expected:
-                raise ValueError("metric worker identity differs from its measurement")
-        if self.production.purpose != "measurement":
-            raise ValueError("production receipt must use measurement purpose")
-        if self.recomputation.purpose != "verification":
-            raise ValueError("recomputation receipt must use verification purpose")
-        bindings = (
-            "implementation",
-            "config_type",
-            "config",
-            "dependencies",
-        )
-        if any(
-            getattr(self.production, field) != getattr(self.recomputation, field)
-            for field in bindings
-        ):
-            raise ValueError("metric worker invocation bindings differ")
-        if self.production.value != self.measurement.value:
-            raise ValueError("production value differs from its measurement")
-        latest = self.production.completed_at
-        if self.recomputation.completed_at > latest:
-            latest = self.recomputation.completed_at
-        if self.completed_at < latest:
-            raise ValueError("verification completion precedes a worker receipt")
-        return self
 
 
 class MetricError(RuntimeError):

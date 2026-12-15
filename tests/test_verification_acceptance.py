@@ -61,6 +61,8 @@ from viper.benchmark import (
     MetricCriterionResult,
 )
 from viper.evidence import (
+    MetricExecutionReceipt,
+    MetricVerificationReceipt,
     VerificationError,
     VerificationPolicy,
     VerifiedRunResult,
@@ -101,10 +103,8 @@ from viper.knowledge import (
 )
 from viper.metrics import (
     Measurement,
-    MetricExecutionReceipt,
     MetricObjectiveSpec,
     MetricSpec,
-    MetricVerificationReceipt,
     ResolvedMetricDependency,
     is_recomputed_metric,
 )
