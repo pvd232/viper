@@ -86,6 +86,33 @@ theorem reuse_eq (checked : p.checker.values p.source (p.observed bank) = true)
     ({ p with request := c.request } : Call A K V W P X) checked c.ready
   rw [entry, Option.map_some, eq]
 
+/-- For a fixed prepared plan, splitting a valid sequence of owners at a
+    request boundary preserves the full execution history. The parent checks
+    freshness across requests and each worker retains only its own inputs. -/
+theorem run_append (plan : String) (as bs : List Authorization)
+    (calls : List (Assignment p bank prepare))
+    (inputs : Assignment p bank prepare → Option (List Y))
+    (score : Authorization → Nat → List Y → R)
+    (first : permit plan as = true) (next : permit plan bs = true)
+    (both : permit plan (as ++ bs) = true) (nonempty : calls ≠ []) :
+    run plan (as ++ bs) calls inputs score =
+      (run plan as calls inputs score).bind fun a =>
+        (run plan bs calls inputs score).map fun b => a ++ b := by
+  simp [run, first, next, both, nonempty]
+
+/-- Compare each exact sweep against the retained first vector, including
+    undefined slots. Both workers still contribute a fresh observation. -/
+theorem anchored_iff {T : Type} (anchor : T) (history : List (T × T)) :
+    (∀ pair ∈ history, pair.1 = anchor ∧ pair.1 = pair.2) ↔
+    (∀ pair ∈ history, pair = (anchor, anchor)) := by
+  constructor
+  · rintro h ⟨x,y⟩ mem
+    obtain ⟨a,b⟩ := h (x,y) mem
+    exact Prod.ext a (b.symm.trans a)
+  · intro h pair mem
+    rw [h pair mem]
+    exact ⟨rfl,rfl⟩
+
 /-- Verify the tail first, then the first owner. Moving that last reply
     back to the front preserves every pure, owner-specific observation. -/
 theorem restore_order {T : Type} (observe : Authorization → T)

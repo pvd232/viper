@@ -2,6 +2,7 @@
 
 import sys
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -127,3 +128,16 @@ def test_finite_range(record: DiagnosticRecord) -> None:
     assert root.findall("{*}g")[1][4].text == "-0.0"
     assert many.fields[1].outcome is entries[1].outcome
     assert many.select("score_1").field.outcome is entries[1].outcome
+
+
+@pytest.mark.documentation(("docs/reference/api.md", "python", (2,)))
+def test_successive_requests(tmp_path: Path) -> None:
+    """Execute the documented session and retain the first worker identity."""
+    job = make_job(tmp_path)
+    paths = dict(root=job.root, artifact=job.path, binary=job.binary, store=job.root)
+    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[2]
+    values: dict[str, Any] = {"plan": job.plan, "paths": paths}
+    exec(compile(program, "docs/reference/api.md", "exec"), values)
+    ref = values["ref"]
+    assert ref.bitwise_anchor[0] != ref.authorization.measurement
+    assert reload(job.plan, ref, **paths).measurement.origin.stage == "second"

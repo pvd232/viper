@@ -103,7 +103,7 @@ def test_api_reference_authors_and_executes_a_run(
     assert json.loads(model.read_text())["weight"] == pytest.approx(2, abs=1e-5)
 
 
-@pytest.mark.documentation(("docs/reference/api.md", "python", (2,)))
+@pytest.mark.documentation(("docs/reference/api.md", "python", (3,)))
 def test_api_reference_validates_a_stage_and_discovers_capabilities(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -111,7 +111,7 @@ def test_api_reference_validates_a_stage_and_discovers_capabilities(
     (tmp_path / "stage").mkdir()
     shutil.copy(ROOT / "tests/data/download_stage.yaml", tmp_path / "stage/spec.yaml")
     monkeypatch.chdir(tmp_path)
-    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[2]
+    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[3]
     namespace: dict[str, Any] = {"__name__": "__main__"}
     exec(compile(program, "docs/reference/api.md", "exec"), namespace)
     result = namespace["result"]

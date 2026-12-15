@@ -20,7 +20,6 @@ from ._file_identity import FileObservation
 from ._metric_signature import MetricSignature
 from ._occurrence import Natural, ObservationModel
 from ._schema import SHA256, ProtocolModel, RelPath, Symbol
-from .evidence import VerificationError
 from .ids import HumanId, RunId, StageId
 from .metrics import MeasurementAddress, MetricSpec
 from .references import FileIdentity
@@ -175,6 +174,8 @@ def check_authorizations(
         or len({a.origin.file for a in group}) != len(group)
         or len(ids) != 2 * len(group)
     ):
+        from .evidence import VerificationError  # noqa: PLC0415
+
         raise VerificationError("diagnostic binding or invocation differs")
 
 
@@ -283,6 +284,7 @@ class DiagnosticRef(ProtocolModel):
 
     authorization: Authorization
     identity: FileIdentity
+    bitwise_anchor: tuple[Token, SHA256] | None
 
 
 class Job(ProtocolModel):
@@ -301,9 +303,12 @@ class Job(ProtocolModel):
         """Admit one plan with distinct owners and fresh execution identities."""
         check_authorizations(self.plan, (self.authorization, *self.following))
         if Runtime.current() != self.plan.runtime:
+            from .evidence import VerificationError  # noqa: PLC0415
+
             raise VerificationError("diagnostic binding or runtime changed")
 
 
+authorizations_json = TypeAdapter(tuple[Authorization, ...])
 executions_json = TypeAdapter(tuple[Execution, ...])
 
 

@@ -18,6 +18,7 @@ from .._diagnostic import (
     Outcome,
     Runtime,
     ZeroNorm,
+    authorizations_json,
     executions_json,
 )
 from .._entity_probe import Probe, ResolutionError
@@ -133,7 +134,11 @@ def _initialize(job: Job) -> dict[Request, _Call]:
 
 def execute(job: Job) -> tuple[Execution, ...]:
     """Certify once, then score each occurrence under its own authorization."""
-    ready = _initialize(job)
+    return _score(job, _initialize(job))
+
+
+def _score(job: Job, ready: dict[Request, _Call]) -> tuple[Execution, ...]:
+    """Execute every occurrence using this process's certified objects."""
     executions = []
     # A lockstep verifier can repeat the same hidden counter. Check the
     # first owner last, without touching the order of calls within any owner.
@@ -175,7 +180,29 @@ def execute(job: Job) -> tuple[Execution, ...]:
     return tuple(executions)
 
 
-if __name__ == "__main__":
+def _serve() -> None:
+    """Consume consecutive groups of one plan under Batch.run_append."""
+    first = Job.model_validate_json(sys.stdin.buffer.readline())
+    ready = _initialize(first)
+    sys.stdout.buffer.write(executions_json.dump_json(_score(first, ready)) + b"\n")
+    sys.stdout.buffer.flush()
+    # Subsequent messages can supply authorizations only. The plan, purpose,
+    # executable, source and prepared arguments stay private to this worker.
+    for line in sys.stdin.buffer:
+        group = authorizations_json.validate_json(line)
+        if not group:
+            raise ResolutionError("empty diagnostic request")
+        job = first.model_copy(
+            update={"authorization": group[0], "following": group[1:]}
+        )
+        job.check()
+        sys.stdout.buffer.write(executions_json.dump_json(_score(job, ready)) + b"\n")
+        sys.stdout.buffer.flush()
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--serve"]:
+    _serve()
+elif __name__ == "__main__":
     sys.stdout.buffer.write(
         executions_json.dump_json(
             execute(Job.model_validate_json(sys.stdin.buffer.read()))

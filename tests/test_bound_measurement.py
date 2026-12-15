@@ -519,3 +519,153 @@ def test_lockstep_counter_cannot_pass_as_stateless(tmp_path: Path) -> None:
     assert tuple(r.verification.origin for r in records) == origins
     assert [r.select("first").measurement.outcome.value for r in records] == [1, 4, 7]
     assert [r.select("first").verification.outcome.value for r in records] == [7, 1, 4]
+
+
+def test_session_reuses_only_prepared_inputs(tmp_path: Path) -> None:
+    """Count actual invocations and object identities across request boundaries."""
+    fixture = FIXTURE.replace("entries=[]", "import os\nentries=[]").replace(
+        "entries.append((left,right))",
+        """entries.append((left,right))
+    with open(__file__ + ".calls", "a") as stream:
+        print(os.getpid(), id(left), id(right), file=stream)""",
+    )
+    job = make_job(tmp_path, fixture=fixture)
+    origins = tuple(d.new_origin("again") for _ in range(3))
+    paths = {
+        "root": tmp_path,
+        "store": tmp_path,
+        "artifact": job.path,
+        "binary": job.binary,
+    }
+    with d.session(reuse_workers=True):
+        first = d.execute(job.plan, origin=origins[0], **paths)
+        with pytest.raises(VerificationError, match="duplicate"):
+            d.execute(job.plan, origin=origins[0], **paths)
+        other = job.plan.model_copy(update={"policy": "absolute"})
+        with pytest.raises(VerificationError, match="fixed plan"):
+            d.execute(other, origin=origins[1], **paths)
+        raw = job.path.read_bytes()
+        job.path.write_bytes(raw + b"x")
+        with pytest.raises(VerificationError, match="binding"):
+            d.execute(job.plan, origin=origins[1], **paths)
+        job.path.write_bytes(raw)
+        refs = (first, *d.execute_many(job.plan, origins=origins[1:], **paths))
+    history: dict[str, list[str]] = {}
+    for line in (tmp_path / "workspace.py.calls").read_text().splitlines():
+        pid, args = line.split(" ", 1)
+        history.setdefault(pid, []).append(args)
+    assert len(history) == 2
+    for calls in history.values():
+        assert len(calls) == 9 and calls == calls[:3] * 3
+    records = d.reload_many(job.plan, refs, **paths)
+    assert tuple(r.measurement.origin for r in records) == origins
+    assert (
+        len(
+            {
+                side.execution
+                for r in records
+                for side in (r.measurement, r.verification)
+            }
+        )
+        == 6
+    )
+
+
+def test_session_rejects_synchronized_change(tmp_path: Path) -> None:
+    """A counter synchronized across two separate calls still differs from the first."""
+    job = make_job(
+        tmp_path,
+        fixture=FIXTURE.replace(
+            "return 2.0*float(left.weights[0])+float(right.weights[0])",
+            "return float(len(entries))",
+        ),
+    )
+    first, second = d.new_origin("count"), d.new_origin("count")
+    paths = {
+        "root": tmp_path,
+        "store": tmp_path,
+        "artifact": job.path,
+        "binary": job.binary,
+    }
+    with d.session(reuse_workers=True):
+        ref = d.execute(job.plan, origin=first, **paths)
+        with pytest.raises(VerificationError, match="drift"):
+            d.execute(job.plan, origin=second, **paths)
+        with pytest.raises(VerificationError, match="closed"):
+            d.execute(job.plan, origin=d.new_origin("count"), **paths)
+    assert d.reload(job.plan, ref, **paths).measurement.origin == first
+    assert not (tmp_path / second.file).exists()
+
+
+@pytest.mark.parametrize("failure", ["crash", "replay", "timeout"])
+def test_worker_failure_invalidates_session(tmp_path: Path, failure: str) -> None:
+    """A worker may never serve another request after a failed reply."""
+    from viper import _diagnostic_session as live  # noqa: PLC0415
+
+    job = make_job(tmp_path)
+    paths = {
+        "root": tmp_path,
+        "store": tmp_path,
+        "artifact": job.path,
+        "binary": job.binary,
+    }
+    origins = tuple(d.new_origin("run") for _ in range(3))
+    with d.session(reuse_workers=True):
+        ref = d.execute(job.plan, origin=origins[0], **paths)
+        old = d.reload(job.plan, ref, **paths)
+        state = live.current.get()
+        assert state and state.workers
+        children = tuple(state.workers._children)
+        if failure == "crash":
+            children[0].kill()
+            children[0].wait(timeout=5)
+        request = live._request
+
+        def answer(child: Any, data: bytes) -> Any:
+            actual = request(child, data)
+            return (old.measurement,) if failure == "replay" else actual
+
+        with (
+            patch.object(live, "_request", answer),
+            patch.object(live, "_TIMEOUT", 0 if failure == "timeout" else 30),
+        ):
+            with pytest.raises(VerificationError):
+                d.execute(job.plan, origin=origins[1], **paths)
+        assert all(child.poll() is not None for child in children)
+        with pytest.raises(VerificationError, match="closed"):
+            d.execute(job.plan, origin=origins[2], **paths)
+    assert not any((tmp_path / o.file).exists() for o in origins[1:])
+
+
+def test_bitwise_session_anchor_on_reload(tmp_path: Path) -> None:
+    """Recheck the first sweep after two matching substitutions and a new file hash."""
+    job = make_job(tmp_path)
+    paths = {
+        "root": tmp_path,
+        "store": tmp_path,
+        "artifact": job.path,
+        "binary": job.binary,
+    }
+    with d.session(reuse_workers=True):
+        first, second = (
+            d.execute(job.plan, origin=d.new_origin("saved"), **paths) for _ in range(2)
+        )
+    assert first.bitwise_anchor and first.bitwise_anchor == second.bitwise_anchor
+    saved = d.DiagnosticRef.model_validate_json(second.model_dump_json())
+    record = d.reload(job.plan, saved, **paths)
+    edits = {}
+    for name, side in (
+        ("measurement", record.measurement),
+        ("verification", record.verification),
+    ):
+        changed = side.observations[0].model_copy(
+            update={"outcome": Outcome(value=-0.0)}
+        )
+        edits[name] = side.model_copy(
+            update={"observations": (changed, *side.observations[1:])}
+        )
+    raw = record.model_copy(update=edits).model_dump_json().encode()
+    (tmp_path / saved.authorization.origin.file).write_bytes(raw)
+    forged = saved.model_copy(update={"identity": saved.identity.from_bytes(raw)})
+    with pytest.raises(VerificationError, match="drift"):
+        d.reload(job.plan, forged, **paths)

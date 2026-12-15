@@ -25,18 +25,18 @@ verified run evidence
 
 ## Install VIPER
 
-This checkout targets `viper-provenance==0.7.6b3`. During review, use the
+This checkout targets `viper-provenance==0.7.6b4`. During review, use the
 [source environment](#run-the-cpu-quickstart) from this branch. The following
 wheel commands apply after the preview is published.
 
 ```bash
-python -m pip install 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b3/viper_provenance-0.7.6b3-py3-none-any.whl'
+python -m pip install 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b4/viper_provenance-0.7.6b4-py3-none-any.whl'
 ```
 
 With uv, add it to your project:
 
 ```bash
-uv add 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b3/viper_provenance-0.7.6b3-py3-none-any.whl'
+uv add 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b4/viper_provenance-0.7.6b4-py3-none-any.whl'
 ```
 
 The base installation supports local artifact management, provenance inspection,
@@ -282,7 +282,7 @@ for later access.
 
 Use the [repository environment](#run-the-cpu-quickstart) to generate the
 current starter outside VIPER's checkout. The generated project pins
-the VIPER 0.7.6b3 preview wheel. uv locks and installs its dependencies.
+the VIPER 0.7.6b4 preview wheel. uv locks and installs its dependencies.
 
 ```bash
 viper init ../my-workspace

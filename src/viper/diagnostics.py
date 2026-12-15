@@ -2,6 +2,8 @@
 
 A trusted caller supplies the original producer, inventory and checker pin.
 Keep the returned reference in the owning run, separate from its result file.
+Workers import ZeroNorm here. Load authoring and verification only in the
+parent operations that need them.
 """
 
 from __future__ import annotations
@@ -9,7 +11,6 @@ from __future__ import annotations
 import secrets
 import sys
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from importlib.metadata import version
 from pathlib import Path
@@ -35,12 +36,8 @@ from ._diagnostic import (
 )
 from ._entity_probe import Probe
 from ._entity_resolution import EntitySource
-from ._file_identity import verification_scope
+from ._file_identity import identify_path, verification_scope
 from ._metric_signature import MetricSignature
-from ._verification.diagnostic import verify_records
-from ._verification.plan import verify_metric_signature
-from .authoring import _compile_metric, _freeze_output, _new_run_id
-from .evidence import VerificationError
 from .metrics import MetricDraft
 from .outputs import OutputDraft
 from .references import FileIdentity
@@ -68,14 +65,26 @@ __all__ = [
 
 
 @contextmanager
-def session() -> Iterator[None]:
-    """Share unchanged file digests across execute and reload in this scope."""
-    with verification_scope({}):
-        yield
+def session(*, reuse_workers: bool = False) -> Iterator[None]:
+    """Share file checks and optionally two private workers for one frozen plan."""
+    from ._diagnostic_session import Session, current  # noqa: PLC0415
+
+    state = Session(reuse_workers)
+    token = current.set(state)
+    try:
+        with verification_scope({}):
+            yield
+    finally:
+        current.reset(token)
+        state.accepted = None
+        if state.workers is not None:
+            state.workers.close()
 
 
 def new_origin(stage: str) -> Origin:
     """Allocate a fresh owner for a standalone diagnostic run."""
+    from .authoring import _new_run_id  # noqa: PLC0415
+
     run = _new_run_id()
     return Origin(
         run=run,
@@ -97,6 +106,8 @@ def source(
     identity: FileIdentity,
 ) -> EntitySource:
     """Attach an approved interpretation to an independently recovered artifact."""
+    from .authoring import _freeze_output  # noqa: PLC0415
+
     if run_root.split("/")[-1] != run:
         raise ValueError("run and producer path differ")
     return EntitySource(
@@ -121,6 +132,8 @@ def plan(
     domain: Literal["finite", "zero_norm"] = "finite",
 ) -> DiagnosticPlan:
     """Use ordinary authoring to pin types, code and the ordered metric signature."""
+    from .authoring import _compile_metric  # noqa: PLC0415
+
     return DiagnosticPlan(
         source=producer,
         inventory=inventory,
@@ -135,6 +148,8 @@ def plan(
 
 def _dispatch(job: Job) -> tuple[Execution, ...]:
     """Run one isolated purpose for the entire ordered set of owners."""
+    from .evidence import VerificationError  # noqa: PLC0415
+
     result = subprocess.run(
         [sys.executable, "-m", "viper._workers.diagnostic"],
         input=canonical_json_bytes(job),
@@ -155,6 +170,9 @@ def _dispatch(job: Job) -> tuple[Execution, ...]:
 
 def _check_inputs(root: Path, plan: DiagnosticPlan, binary: Path) -> Probe:
     """Verify the pinned implementation, input type and checker before use."""
+    from ._verification.plan import verify_metric_signature  # noqa: PLC0415
+    from .evidence import VerificationError  # noqa: PLC0415
+
     if plan.runtime.viper != version("viper-provenance"):
         raise VerificationError("diagnostic requires its original VIPER version")
     signature = plan.metric.signature
@@ -212,15 +230,23 @@ def execute_many(
 ) -> tuple[DiagnosticRef, ...]:
     """Run one frozen plan for distinct owners in two isolated workers.
 
-    Each worker retains its prepared inputs for this group only. Every call
-    runs again for every origin. Validate the entire group before publishing.
+    Each worker retains its inputs for this group or an explicit session.
+    Run every call for every origin and validate the group before publishing.
     """
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    from ._diagnostic_session import current  # noqa: PLC0415
+    from ._verification.diagnostic import verify_records  # noqa: PLC0415
+    from .evidence import VerificationError  # noqa: PLC0415
+
     if not origins or len({o.file for o in origins}) != len(origins):
         raise VerificationError("expected distinct diagnostic origins")
     device = _check_inputs(root, plan, binary)
-    raw = artifact.read_bytes()
-    if FileIdentity.from_bytes(raw) != plan.source.identity:
-        raise VerificationError("diagnostic binding or runtime changed")
+    artifact = artifact.resolve()
+    try:
+        identify_path(artifact, expected=plan.source.identity)
+    except (OSError, ValueError) as exc:
+        raise VerificationError("diagnostic binding or runtime changed") from exc
     fingerprint = digest(plan)
     group = tuple(
         Authorization(
@@ -233,7 +259,7 @@ def execute_many(
     )
     job = Job(
         root=root.resolve(),
-        path=artifact.resolve(),
+        path=artifact,
         binary=binary.resolve(),
         checked_file=device.checked_file,
         authorization=group[0],
@@ -242,6 +268,10 @@ def execute_many(
         purpose="measurement",
     )
     job.check()
+    state = current.get()
+    workers = state.workers if state else None
+    if workers is not None:
+        workers.reserve(job, store)
     # Reserve all owners before either worker starts. A failed reservation or
     # interrupted publication leaves a consumed attempt. Retry with new origins.
     for auth in group:
@@ -256,24 +286,40 @@ def execute_many(
             ) from exc
         if path.exists():
             raise VerificationError("duplicate invocation file")
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        a = pool.submit(_dispatch, job)
-        b = pool.submit(_dispatch, job.model_copy(update={"purpose": "verification"}))
-        left, right = a.result(), b.result()
-    if len(left) != len(group) or len(right) != len(group):
-        raise VerificationError("missing or extra diagnostic execution")
-    records = tuple(
-        DiagnosticRecord(plan=plan, measurement=m, verification=v)
-        for m, v in zip(left, right, strict=True)
-    )
-    verify_records(plan, raw, tuple(zip(group, records, strict=True)), device)
+    try:
+        if workers is not None:
+            left, right = workers.run(job)
+        else:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                a = pool.submit(_dispatch, job)
+                b = pool.submit(
+                    _dispatch, job.model_copy(update={"purpose": "verification"})
+                )
+                left, right = a.result(), b.result()
+        if len(left) != len(group) or len(right) != len(group):
+            raise VerificationError("missing or extra diagnostic execution")
+        records = tuple(
+            DiagnosticRecord(plan=plan, measurement=m, verification=v)
+            for m, v in zip(left, right, strict=True)
+        )
+        verify_records(plan, artifact, tuple(zip(group, records, strict=True)), device)
+        if workers is not None:
+            workers.check(records)
+    except BaseException:
+        if workers is not None:
+            workers.close()
+        raise
     references = []
     for auth, record in zip(group, records, strict=True):
         data = canonical_json_bytes(record)
         with (store / auth.origin.file).open("xb") as stream:
             stream.write(data)
         references.append(
-            DiagnosticRef(authorization=auth, identity=FileIdentity.from_bytes(data))
+            DiagnosticRef(
+                authorization=auth,
+                identity=FileIdentity.from_bytes(data),
+                bitwise_anchor=workers.anchor if workers else None,
+            )
         )
     return tuple(references)
 
@@ -304,13 +350,29 @@ def reload_many(
     store: Path,
 ) -> tuple[DiagnosticRecord, ...]:
     """Authenticate each original file and check all outcomes in one pass."""
+    from ._diagnostic_session import outcome_digest  # noqa: PLC0415
+    from ._verification.diagnostic import verify_records  # noqa: PLC0415
+    from .evidence import VerificationError  # noqa: PLC0415
+
     probe = _check_inputs(root, plan, binary)
     records = tuple((ref.authorization, _read_record(store, ref)) for ref in references)
-    verify_records(plan, artifact.read_bytes(), records, probe)
+    verify_records(plan, artifact.resolve(), records, probe)
+    anchors: dict[str, str] = {}
+    for ref, (_, record) in zip(references, records, strict=True):
+        if ref.bitwise_anchor is not None:
+            first, expected = ref.bitwise_anchor
+            if (
+                plan.policy != "bitwise"
+                or outcome_digest(record) != expected
+                or anchors.setdefault(first, expected) != expected
+            ):
+                raise VerificationError("bitwise diagnostic drift on reload")
     return tuple(record for _, record in records)
 
 
 def _read_record(store: Path, reference: DiagnosticRef) -> DiagnosticRecord:
+    from .evidence import VerificationError  # noqa: PLC0415
+
     auth = reference.authorization
     path = store / auth.origin.file
     if path.with_name("authorization.json").read_bytes() != canonical_json_bytes(auth):

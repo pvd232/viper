@@ -19,6 +19,7 @@ import viper.benchmark as benchmark
 import viper.catalog as catalog
 import viper.cloud as cloud
 import viper.config as config
+import viper.diagnostics as diagnostics
 import viper.execution as execution
 import viper.execution.errors as execution_errors
 import viper.http as http
@@ -54,6 +55,7 @@ DOCUMENTED_MODULES = {
         catalog,
         cloud,
         config,
+        diagnostics,
         execution,
         execution_errors,
         http,
