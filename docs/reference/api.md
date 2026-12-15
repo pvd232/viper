@@ -298,6 +298,25 @@ from viper.visualization import diagnostic_svg
 Path("diagnostic.svg").write_text(diagnostic_svg(record), encoding="utf-8")
 ```
 
+For repeated execution of the same plan, create a tuple of distinct owners
+with `diagnostics.new_origin(stage)`. Pass that tuple as `origins` to
+`diagnostics.execute_many(plan, origins=owners, **paths)`. The path arguments
+are `root`, `artifact`, `binary` and `store`. Each isolated worker prepares once
+for this group, then scores every call for every owner in order. Use
+`diagnostics.reload_many(plan, references, **paths)` to authenticate the files
+and compare their outcomes together. Each reference also works individually.
+
+Every owner is reserved before dispatch. A failed verification prevents
+publication of the entire group. A filesystem failure during publication
+can leave a subset of verified files. Treat reserved owners as consumed.
+Keep groups small enough for one worker response in memory and the
+300-second worker timeout. Both workers exit at the end of the group.
+
+`record.fields` derives its scores from the original measurement. The
+`address` on a selected field identifies the run, attempt, stage, file and
+zero-based ordinal. Preserve the original reference to authenticate those
+coordinates. See the [Lean guarantees](../explanation/lean-provenance.md).
+
 The first profile uses a frozen slotted value with immutable byte and string
 tuple fields, a fresh array header, one shared axis, natural keys and a
 stateless synchronous callable. It accepts the default metric configuration.
@@ -390,6 +409,11 @@ Successful execution automatically registers its verified result with
 `Catalog.register_run(CatalogRunSource(...))`, preserving other indexed records.
 `Catalog.refresh()` rebuilds the index from the explicitly supplied sources.
 See [automatic registration and refresh](../how-to/catalog-knowledge-mcp.md#build-the-local-catalog).
+A catalog measurement and a bound diagnostic expose the same
+[`MeasurementAddress`](../../src/viper/metrics.py). The ordinal counts
+nonblank measurement records in the original file before filtering or
+pagination. Reuse preserves the producer address. Use `catalog-refresh`
+to rebuild a derived index from a previous release.
 All run-backed queries accept exact `run_ids`.
 `viper.artifacts.artifact_storage(artifact, root=None)` observes a selected
 `CatalogArtifact` through local metadata and returns `ArtifactStorageStatus`.

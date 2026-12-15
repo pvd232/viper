@@ -144,6 +144,9 @@ class RunAttempt(ProtocolModel):
         )
         if len(set(locations)) != len(locations):
             raise ValueError("attempt evidence storage locations must be unique")
+        paths = {ref.stored_at.path for ref in self.measurement_files}
+        if len(paths) != len(self.measurement_files):
+            raise ValueError("measurement file paths must be unique within an attempt")
 
         return self
 

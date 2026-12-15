@@ -44,6 +44,7 @@ from viper.knowledge import (
     diagnostic_component_sha256,
     knowledge,
 )
+from viper.metrics import Measurement, MeasurementAddress
 from viper.references import (
     GitFileRef,
     LocalFileRef,
@@ -453,6 +454,56 @@ def test_catalog_results_retain_immutable_sources(tmp_path: Path) -> None:
         index.runs(RunQuery(run_ids=(selected_id,), cursor=page.next_cursor))
 
 
+def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
+    """Filter one row before paging identical scores across two attempts."""
+    verified = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
+    row = Measurement(
+        run_id=RUN_ID,
+        attempt_id=1,
+        stage_id="train",
+        metric_id="loss",
+        value=2.0,
+        measured_at=verified.result.completed_at,
+    )
+    first, second = (
+        ResolvedFileRef(
+            sha256=str(i) * 64,
+            bytes=42,
+            stored_at=LocalFileRef(
+                workspace=tmp_path,
+                commit="a" * 64,
+                path=f"{RUN_ROOT}/attempts/{i}/measurements/train.loss.jsonl",
+            ),
+        )
+        for i in (1, 2)
+    )
+    # A row skipped by the filter still occupies position zero in its file.
+    earlier = row.model_copy(update={"value": 0.0})
+    retry = row.model_copy(update={"attempt_id": 2, "value": 3.0})
+    source = _catalog_source(
+        replace(
+            verified,
+            measurements=(earlier, row, row, retry),
+            measurement_references=(first, first, first, second),
+        )
+    )
+    index = Catalog(tmp_path)
+    index.refresh(runs=(source,))
+    page = index.measurements(MeasurementQuery(minimum=2.0, maximum=2.0, limit=1))
+    assert page.next_cursor
+    next_page = index.measurements(
+        MeasurementQuery(minimum=2.0, maximum=2.0, cursor=page.next_cursor)
+    )
+    assert [item.address for item in page.items + next_page.items] == [
+        MeasurementAddress(RUN_ID, 1, "train", first.stored_at.path, i) for i in (1, 2)
+    ]
+    (item,) = index.measurements(MeasurementQuery(minimum=3.0)).items
+    assert item.address == MeasurementAddress(
+        RUN_ID, 2, "train", second.stored_at.path, 0
+    )
+    assert item.measurement == second
+
+
 def test_catalog_accepts_existing_unfiltered_cursors(tmp_path: Path) -> None:
     """Preserve 0.7.2 cursors when the new exact run filter is unused."""
     index = Catalog(tmp_path)
@@ -573,14 +624,17 @@ def test_catalog_writers_reject_a_conflicting_refresh(tmp_path: Path) -> None:
     assert index.path.read_bytes() == before
 
 
-def test_catalog_register_run_rejects_unknown_schema(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", [1, 99])
+def test_catalog_register_run_rejects_unknown_schema(
+    tmp_path: Path, version: int
+) -> None:
     """Preserve an unsupported catalog's version and bytes."""
     source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
     index = Catalog(tmp_path)
     index.refresh(runs=(source,))
     with closing(sqlite3.connect(index.path)) as connection:
         with connection:
-            connection.execute("PRAGMA user_version = 99")
+            connection.execute(f"PRAGMA user_version = {version}")
     before = index.path.read_bytes()
     with pytest.raises(ValueError, match="schema version is unsupported"):
         index.register_run(source)

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.7.6b3 — Development candidate
+
+- Share diagnostic initialization across a finite
+  group, derive fields from the original measurement, and expose a common
+  measurement address. Rebuild existing local catalogs with `catalog-refresh`.
+  Use the original library release to replay earlier diagnostics.
+
 ## 0.7.6b2 — Development preview
 
 - Follow downloads, stage transitions and publication on interactive stderr. Set

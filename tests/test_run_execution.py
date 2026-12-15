@@ -3381,6 +3381,13 @@ def test_verified_reuse_skips_stage_process(
         assert tuple(second_verified.reuse) == ("train",)
         assert second_verified.reuse["train"].source_run == first.reference
         assert second_verified.reuse["train"].key.schema_version == 5
+        # Reuse points to the producer's occurrence and adds no consumer row.
+        (row,) = Catalog(root).measurements().items
+        assert row.run == first.reference
+        assert row.measurement == second_verified.reuse["train"].metrics[0].measurement
+        assert row.address.run_id == first_verified.plan.run.run_id
+        assert row.address.attempt_id == first_verified.attempts[-1].attempt_id
+        assert row.address.ordinal == 0
     else:
         assert not isinstance(completion, ReusedStageCompletion)
         assert len(second_verified.attempts[-1].invocations) == 1
