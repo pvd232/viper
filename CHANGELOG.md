@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Speed up repeated diagnostic requests by sharing immutable observations,
+  reusing the two communication threads and comparing authenticated bytes
+  before decoding again. Keep the existing plan and record formats.
+
 ## 0.7.6b5 — Development candidate
 
 - Add `portable_cosine` to frozen diagnostic plans. Lean checks each worker's

@@ -344,7 +344,12 @@ Both session forms remember the last successful Lean comparison. A hit
 requires the same verified executable observation, plan digest, bindings,
 zero flags and actual outcome words. Changed inputs require fresh verification.
 All owners retain their own measurements and verification executions.
-The context manager reaps the workers on exit.
+With worker reuse enabled, the parent also retains the latest published
+group and its encoded bytes. Workers continue to return complete replies.
+Identical bodies can share immutable observations after the fresh owner and
+execution checks. Reload authenticates the files even on a cache hit. Keep
+groups small enough for the previous and current groups to coexist in memory.
+The context manager clears the group and reaps the workers on exit.
 
 `record.fields` derives its scores from the original measurement. The
 `address` on a selected field identifies the run, attempt, stage, file and

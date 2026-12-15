@@ -6,7 +6,9 @@ import json
 import os
 import platform
 import sys
-from importlib.metadata import version
+from email import message_from_string
+from functools import lru_cache
+from importlib.metadata import distribution, version
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -34,6 +36,21 @@ def digest(value: DiagnosticPlan) -> str:
     return FileIdentity.from_bytes(value.model_dump_json().encode()).sha256
 
 
+@lru_cache(maxsize=1)
+def _metadata_version(metadata: str) -> str:
+    """Parse identical distribution metadata only once."""
+    value = message_from_string(metadata)["Version"]
+    if not value:
+        raise ValueError("missing VIPER package version")
+    return str(value)
+
+
+def installed_version() -> str:
+    """Read the active distribution each time, including after a replacement."""
+    raw = distribution("viper-provenance").read_text("METADATA")
+    return _metadata_version(raw) if raw else version("viper-provenance")
+
+
 class Runtime(ProtocolModel):
     """Record the arithmetic environment of the admitted CPU profile."""
 
@@ -58,7 +75,7 @@ class Runtime(ProtocolModel):
             "PYTHONHASHSEED",
         )
         return cls(
-            viper=version("viper-provenance"),
+            viper=installed_version(),
             python=sys.version,
             numpy=np.__version__,
             platform=platform.platform(),

@@ -1,6 +1,5 @@
 """Plot the original metric occurrences of a reloaded diagnostic."""
 
-from fractions import Fraction
 from html import escape
 
 from ._diagnostic import digest
@@ -56,8 +55,11 @@ def diagnostic_svg(record: DiagnosticRecord) -> str:
     values = [v for _, _, v in rows if v is not None]
     low, high = min(values, default=0.0), max(values, default=0.0)
     # Exact subtraction also covers a range wider than binary64's maximum.
-    minimum = Fraction(low)
-    span = Fraction(high) - minimum
+    # Keep the endpoints as exact integer ratios. Cancelling denominators
+    # before the single division avoids constructing three Fractions per row.
+    lo, lo_den = low.as_integer_ratio()
+    hi, hi_den = high.as_integer_ratio()
+    span = hi * lo_den - lo * hi_den
     left = 90 + max(156, max(len(name) for name, _, _ in rows) * 9 + 24)
     start = left + max(240, max(len(args) for _, args, _ in rows) * 9 + 24)
     end = max(
@@ -134,7 +136,8 @@ def diagnostic_svg(record: DiagnosticRecord) -> str:
             ]
         )
         if value is not None:
-            ratio = float((Fraction(value) - minimum) / span) if span else 0.5
+            n, den = value.as_integer_ratio()
+            ratio = ((n * lo_den - lo * den) * hi_den) / (den * span) if span else 0.5
             x = start + ratio * (end - start)
             svg.append(
                 f'<path d="M{start} {y}H{end}" stroke="#c2d4de" stroke-width="2"/>'

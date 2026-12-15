@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import struct
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, fields, is_dataclass
@@ -40,7 +41,7 @@ class _Call:
     binding: tuple[tuple[str, int, int], ...]
     zero: bool
 
-    def invoke(self) -> Outcome:
+    def invoke(self, prior: Outcome | None = None) -> Outcome:
         """Call the original positional tuple exactly once per occurrence."""
         try:
             result = self.function(*self.args)
@@ -50,6 +51,14 @@ class _Call:
             return Outcome(reason="zero_norm")
         if self.zero or type(result) is not float:
             raise ResolutionError("unexpected metric outcome")
+        # The metric has run. Equality of binary64 encodings, including
+        # signed zero, allows the same immutable outcome to represent this word.
+        if (
+            prior is not None
+            and prior.value is not None
+            and struct.pack(">d", result) == struct.pack(">d", prior.value)
+        ):
+            return prior
         return Outcome(value=result)
 
 
@@ -139,7 +148,9 @@ def execute(job: Job) -> tuple[Execution, ...]:
     return _score(job, _initialize(job))
 
 
-def _score(job: Job, ready: dict[Request, _Call]) -> tuple[Execution, ...]:
+def _score(
+    job: Job, ready: dict[Request, _Call], prior: tuple[Observation, ...] = ()
+) -> tuple[Execution, ...]:
     """Execute every occurrence using this process's certified objects."""
     executions = []
     # A lockstep verifier can repeat the same hidden counter. Check the
@@ -154,12 +165,23 @@ def _score(job: Job, ready: dict[Request, _Call]) -> tuple[Execution, ...]:
         results = []
         for ordinal, call in enumerate(job.plan.calls):
             prepared = ready[call.request]
+            old = prior[ordinal] if prior else None
+            outcome = prepared.invoke(old.outcome if old else None)
+            if (
+                old
+                and old.outcome is outcome
+                and old.binding == prepared.binding
+                and old.field == call.field
+                and old.ordinal == ordinal
+            ):
+                results.append(old)
+                continue
             results.append(
                 Observation(
                     ordinal=ordinal,
                     field=call.field,
                     binding=prepared.binding,
-                    outcome=prepared.invoke(),
+                    outcome=outcome,
                 )
             )
         runtime = Runtime.current()
@@ -186,7 +208,10 @@ def _serve() -> None:
     """Consume consecutive groups of one plan under Batch.run_append."""
     first = Job.model_validate_json(sys.stdin.buffer.readline())
     ready = _initialize(first)
-    sys.stdout.buffer.write(executions_json.dump_json(_score(first, ready)) + b"\n")
+    initial = _score(first, ready)
+    prior = initial[0].observations
+    sys.stdout.buffer.write(executions_json.dump_json(initial) + b"\n")
+    del initial
     sys.stdout.buffer.flush()
     # Subsequent messages can supply authorizations only. The plan, purpose,
     # executable, source and prepared arguments stay private to this worker.
@@ -198,7 +223,9 @@ def _serve() -> None:
             update={"authorization": group[0], "following": group[1:]}
         )
         job.check()
-        sys.stdout.buffer.write(executions_json.dump_json(_score(job, ready)) + b"\n")
+        sys.stdout.buffer.write(
+            executions_json.dump_json(_score(job, ready, prior)) + b"\n"
+        )
         sys.stdout.buffer.flush()
 
 
