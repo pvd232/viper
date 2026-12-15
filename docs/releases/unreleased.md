@@ -1,6 +1,17 @@
 # Unreleased
 
 The current release is [0.7.5](0.7.5.md).
+
+## Verified diagnostics
+
+Each worker certifies a complete control fit once, checks the frozen
+assignments together and records each invocation. Reload and plot the
+[verified fields](../reference/api.md#verified-diagnostic-calls) without
+rescoring. The checker uses bounded POSIX pipes. Metric records missing
+their explicit signature and diagnostic plans missing the producer library
+version now fail validation. The [Lean design](../explanation/lean-provenance.md)
+separates current proofs from the proposed wider implementation.
+
 ## Shared implementation owners
 
 This maintenance pass removes 1,016 net production Python lines, reducing

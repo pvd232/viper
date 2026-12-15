@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -15,6 +16,7 @@ from pydantic import Field, model_validator
 
 from ._cloud import canonical_json_bytes
 from ._entity_resolution import EntitySource
+from ._file_identity import FileObservation
 from ._metric_signature import MetricSignature
 from ._schema import SHA256, ProtocolModel, RelPath, Symbol
 from .evidence import VerificationError
@@ -37,6 +39,7 @@ def digest(value: ProtocolModel) -> str:
 class Runtime(ProtocolModel):
     """Record the arithmetic environment of the admitted CPU profile."""
 
+    viper: str
     python: str
     numpy: str
     platform: str
@@ -57,6 +60,7 @@ class Runtime(ProtocolModel):
             "PYTHONHASHSEED",
         )
         return cls(
+            viper=version("viper-provenance"),
             python=sys.version,
             numpy=np.__version__,
             platform=platform.platform(),
@@ -77,7 +81,6 @@ class Invocation(ProtocolModel):
 class DiagnosticPlan(ProtocolModel):
     """Freeze one authenticated input, one typed metric and all requested calls."""
 
-    schema_version: Literal[1] = 1
     source: EntitySource
     inventory: FileIdentity
     metric: MetricSpec
@@ -255,6 +258,7 @@ class Job(ProtocolModel):
     root: Path
     path: Path
     binary: Path
+    checked_file: tuple[FileObservation, FileIdentity] | None = None
     plan: DiagnosticPlan
     authorization: Authorization
     purpose: Purpose

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import sys
 from dataclasses import replace
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
-from tests.test_entity_resolution import ROOT, _fit
+from tests.test_entity_resolution import KEYS, ROOT, _fit
 from viper import _entity_resolution as er
 from viper import _subprocess as subprocess
 from viper import diagnostics as d
@@ -136,21 +138,23 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
     with patch.object(
         worker, "load_metric_object", return_value=implementation
     ) as load:
-        observed = []
+        observed: dict[int, Any] = {}
         observe = er._observe
 
         def capture(slot: er.MetricInput) -> tuple[object, ...]:
             """Record the exact evidence objects independently of the metric."""
-            observed.append(slot.value)
+            assert slot.key not in observed
+            observed[slot.key] = slot.value
             return observe(slot)
 
         with patch.object(er, "_observe", capture):
             result = worker.execute(job)
         assert load.call_count == 1
     entries = sys.modules[implementation.__module__].entries
-    assert len(observed) == 4 and len(entries) == 3
-    for (left, right), idx in zip(entries, (0, 2, 0), strict=True):
-        assert left is observed[idx] and right is observed[idx + 1]
+    assert tuple(observed) == KEYS and len(entries) == 3
+    for (left, right), call in zip(entries, job.plan.calls, strict=True):
+        assert left is observed[call.request[0][1]]
+        assert right is observed[call.request[1][1]]
     assert result.observations[0].field == first.field
     assert result.observations[0].outcome == result.observations[1].outcome
     assert result.observations[0].binding != result.observations[1].binding
@@ -163,6 +167,19 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
         store=tmp_path,
     )
     saved = d.DiagnosticRef.model_validate_json(ref.model_dump_json())
+    assert job.plan.runtime.viper == version("viper-provenance")
+    with (
+        patch.object(d, "version", return_value="another.version"),
+        pytest.raises(VerificationError, match="VIPER version"),
+    ):
+        d.reload(
+            job.plan,
+            saved,
+            root=tmp_path,
+            artifact=job.path,
+            binary=job.binary,
+            store=tmp_path,
+        )
     with patch.object(d, "_dispatch", side_effect=AssertionError):
         record = d.reload(
             job.plan,
@@ -313,21 +330,52 @@ def test_zero_entries_on_failure(
             }
         )
     else:
-        send = subprocess.run
+        send = Probe._exchange
 
-        def fail(*args: Any, **kwargs: Any) -> Any:
-            """Drop, corrupt or replay the checker response."""
-            if fault == "timeout":
-                raise subprocess.SubprocessError("timeout")
-            if fault == "malformed":
-                kwargs["input"] += b"unexpected"
-            result = send(*args, **kwargs)
-            if fault == "stale":
-                result.stdout = b"ACCEPT " + b"0" * 32 + b"\n"
-            return result
+        def fail(self: Probe, frame: bytes, expected: bytes) -> None:
+            """Attack the first request after a successful readiness handshake."""
+            if frame:
+                if fault == "timeout":
+                    monkeypatch.setattr("viper._entity_probe._TIMEOUT", 0.0)
+                elif fault == "malformed":
+                    frame = frame[:4] + b"\xff" + frame[5:]
+                elif fault == "stale":
+                    expected = b"ACCEPT " + b"0" * 32 + b"\n"
+            send(self, frame, expected)
 
-        monkeypatch.setattr(subprocess, "run", fail)
+        monkeypatch.setattr(Probe, "_exchange", fail)
     with patch.object(worker._Call, "invoke") as entered:
         with pytest.raises((ResolutionError, MetricError)):
             worker.execute(job)
         entered.assert_not_called()
+
+
+def test_checked_executable_lifetime(tmp_path: Path) -> None:
+    """Reuse one stable digest, then fail before a substituted executable runs."""
+    job = make_job(tmp_path)
+    binary = tmp_path / "probe"
+    binary.write_bytes(b"pinned")
+    identity = identify_path(binary)[0]
+    plan = job.plan.model_copy(update={"checker": identity})
+    auth = job.authorization.model_copy(update={"plan": digest(plan)})
+    with patch("hashlib.file_digest", wraps=hashlib.file_digest) as hashing:
+        with d.session():
+            evidence = Probe(binary, identity).checked_file
+            assert Probe(binary, identity).checked_file == evidence
+            assert hashing.call_count == 1
+        # A private job may reuse the parent's file observation after dispatch.
+        child = job.model_copy(
+            update={
+                "binary": binary,
+                "checked_file": evidence,
+                "plan": plan,
+                "authorization": auth,
+            }
+        )
+        with patch.object(worker._Call, "invoke") as enter:
+            with binary.open("r+b") as stream:
+                stream.write(b"broken")
+            with pytest.raises(ResolutionError, match="executable"):
+                worker.execute(child)
+            enter.assert_not_called()
+        assert hashing.call_count >= 2

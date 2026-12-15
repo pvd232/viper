@@ -245,20 +245,22 @@ def derive(
     return shape
 
 
-def check_assignment(
+def check_assignments(
     probe: Probe,
     frozen: MetricSignature,
     actual: MetricSignature,
-    roles: tuple[tuple[str, int], ...],
+    requests: tuple[tuple[tuple[str, int], ...], ...],
 ) -> None:
     """Delegate ordered binding and the joint predicate to the compiled checker."""
     if any(
-        type(key) is not int or key < 0 or type(name) is not str for name, key in roles
+        type(key) is not int or key < 0 or type(name) is not str
+        for roles in requests
+        for name, key in roles
     ):
         raise ValueError("signature requires natural keys and string names")
     probe.check(
         frozen.wire(),
         actual.wire(),
-        json.dumps(roles, ensure_ascii=False).encode(),
+        json.dumps(requests, ensure_ascii=False, separators=(",", ":")).encode(),
         "signature",
     )

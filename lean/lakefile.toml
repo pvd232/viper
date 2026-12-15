@@ -12,7 +12,7 @@ roots = ["Profiles.ControlFit"]
 
 [[lean_lib]]
 name = "Wire"
-roots = ["Wire", "WireProof"]
+roots = ["Wire", "WireProof", "PackedFit", "FrameCodec"]
 
 [[lean_exe]]
 name = "probe"

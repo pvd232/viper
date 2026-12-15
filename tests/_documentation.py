@@ -39,6 +39,7 @@ import viper.serialization as serialization
 import viper.stages as stages
 import viper.storage as storage
 import viper.test_impact as test_impact
+import viper.visualization as visualization
 
 ROOT = Path(__file__).parents[1]
 
@@ -73,6 +74,7 @@ DOCUMENTED_MODULES = {
         stages,
         storage,
         test_impact,
+        visualization,
     )
 }
 

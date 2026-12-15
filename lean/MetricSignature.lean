@@ -96,11 +96,26 @@ private def decode (j : Json) : Except String Shape := do
     | _ => throw "signature rule"
   return ⟨names, n, ← Wire.label ty, r⟩
 
+/-- Compare the observed function once, then check every ordered assignment
+    before allowing the first metric call. -/
+def checkAll (plan actual : Shape) (calls : List (List (String × Nat))) : Bool :=
+  decide (calls ≠ [] ∧ actual = plan) && calls.all (eligible plan)
+
+theorem checkAll_iff (plan actual : Shape) (calls : List (List (String × Nat))) :
+    checkAll plan actual calls = true ↔
+      calls ≠ [] ∧ actual = plan ∧ ∀ roles ∈ calls,
+        roles.map Prod.fst = plan.names ∧ Permitted plan.rule (roles.map Prod.snd) := by
+  have each (roles : List (String × Nat)) :
+      eligible plan roles = true ↔ roles.map Prod.fst = plan.names ∧
+        Permitted plan.rule (roles.map Prod.snd) := by
+    simpa [check] using check_iff plan plan roles
+  simp [checkAll, List.all_eq_true, each, and_assoc]
+
 /-- Reject every malformed channel before returning an authorization. -/
 def verify (plan actual roles : String) : Except String Unit := do
   let frozen ← decode (← Wire.parse plan)
   let observed ← decode (← Wire.parse actual)
-  let assignment ← Wire.many (Wire.pair Wire.label Json.getNat?) (← Wire.parse roles)
-  unless check frozen observed assignment do throw "signature mismatch"
+  let calls ← Wire.many (Wire.many (Wire.pair Wire.label Json.getNat?)) (← Wire.parse roles)
+  unless checkAll frozen observed calls do throw "signature mismatch"
 
 end MetricSignature

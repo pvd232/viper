@@ -24,7 +24,7 @@ from viper.metrics import (
     MetricSpec,
     load_metric_object,
     measure,
-    validate_assignment,
+    validate_assignments,
     validate_metric_definition,
 )
 
@@ -89,7 +89,7 @@ def test_derive_ordered_roles(tmp_path: Path, probe: Probe) -> None:
     assert shape.value_type.sha256 == saved.implementation.sha256
     verify_metric_signature(saved, raw, raw)
     validate_metric_definition(tmp_path, saved)
-    validate_assignment(tmp_path, saved, fn, PAIR, probe)
+    validate_assignments(tmp_path, saved, fn, (PAIR,), probe)
 
 
 @pytest.mark.parametrize(
@@ -154,7 +154,7 @@ def test_corrupt_frozen_role(
     with pytest.raises(VerificationError, match="signature"):
         verify_metric_signature(corrupt, raw, raw)
     with pytest.raises(MetricError, match="signature"):
-        validate_assignment(tmp_path, corrupt, fn, PAIR, probe)
+        validate_assignments(tmp_path, corrupt, fn, (PAIR,), probe)
 
 
 def test_signature_is_mandatory(tmp_path: Path) -> None:
@@ -188,10 +188,10 @@ def test_joint_rule(
     fn, spec, _ = _declare(tmp_path, joint=joint)
     roles = (("left", keys[0]), ("right", keys[1]))
     if valid:
-        validate_assignment(tmp_path, spec, fn, roles, probe)
+        validate_assignments(tmp_path, spec, fn, (roles,), probe)
     else:
         with pytest.raises(MetricError, match="signature"):
-            validate_assignment(tmp_path, spec, fn, roles, probe)
+            validate_assignments(tmp_path, spec, fn, (roles,), probe)
 
 
 @pytest.mark.parametrize(
@@ -211,7 +211,7 @@ def test_reject_wrong_assignment(
     """Retain every ordered role and require natural-number keys."""
     fn, spec, _ = _declare(tmp_path)
     with pytest.raises(MetricError, match="signature"):
-        validate_assignment(tmp_path, spec, fn, roles, probe)
+        validate_assignments(tmp_path, spec, fn, (roles,), probe)
 
 
 def test_equal_payloads_keep_distinct_keys(tmp_path: Path, probe: Probe) -> None:
@@ -221,10 +221,12 @@ def test_equal_payloads_keep_distinct_keys(tmp_path: Path, probe: Probe) -> None
     a, b = EntityWorker(ROOT, probe).resolve(source, file, source, PAIR)
     assert a.key != b.key and a.value.weights.tobytes() == b.value.weights.tobytes()
     fn, spec, _ = _declare(tmp_path, joint="distinct_keys")
-    validate_assignment(tmp_path, spec, fn, ((a.role, a.key), (b.role, b.key)), probe)
+    validate_assignments(
+        tmp_path, spec, fn, (((a.role, a.key), (b.role, b.key)),), probe
+    )
     with pytest.raises(MetricError, match="signature"):
-        validate_assignment(
-            tmp_path, spec, fn, ((a.role, a.key), (b.role, a.key)), probe
+        validate_assignments(
+            tmp_path, spec, fn, (PAIR, ((a.role, a.key), (b.role, a.key))), probe
         )
 
 
@@ -244,12 +246,12 @@ def test_direct_type_import(
     assert isinstance(spec.signature, MetricSignature)
     assert spec.signature.value_type.path == "example_programs.py"
     verify_metric_signature(spec, raw, module.read_bytes())
-    validate_assignment(tmp_path, spec, fn, PAIR, probe)
+    validate_assignments(tmp_path, spec, fn, (PAIR,), probe)
     module.write_text("class GeneProgram:\n    changed = True\n")
     with pytest.raises(VerificationError, match="signature"):
         verify_metric_signature(spec, raw, module.read_bytes())
     with pytest.raises(MetricError, match="signature"):
-        validate_assignment(tmp_path, spec, fn, PAIR, probe)
+        validate_assignments(tmp_path, spec, fn, (PAIR,), probe)
 
 
 def test_context_name_is_not_a_fallback(tmp_path: Path) -> None:
@@ -260,12 +262,20 @@ def test_context_name_is_not_a_fallback(tmp_path: Path) -> None:
         verify_metric_signature(spec.model_copy(update={"signature": "context"}), raw)
 
 
-def test_legacy_context_roundtrip(tmp_path: Path) -> None:
-    """Read a v1 context record, then persist an explicit v2 convention."""
-    _, spec, raw = _declare(tmp_path, "context")
+def test_reject_legacy_context(tmp_path: Path) -> None:
+    """An old plan cannot acquire an inferred calling convention."""
+    _, spec, _ = _declare(tmp_path, "context")
     legacy = spec.model_dump()
     legacy.pop("signature")
     legacy["schema_version"] = 1
-    loaded = MetricSpec.model_validate(legacy)
-    assert loaded.signature == "context" and loaded.schema_version == 2
-    verify_metric_signature(loaded, raw)
+    with pytest.raises(ValidationError, match="signature"):
+        MetricSpec.model_validate(legacy)
+
+
+def test_check_every_assignment(tmp_path: Path, probe: Probe) -> None:
+    """Reject an empty plan and a valid prefix followed by a wrong role."""
+    fn, spec, _ = _declare(tmp_path)
+    validate_assignments(tmp_path, spec, fn, (PAIR, PAIR), probe)
+    for batch in ((), (PAIR, PAIR[::-1])):
+        with pytest.raises(MetricError, match="signature"):
+            validate_assignments(tmp_path, spec, fn, batch, probe)
