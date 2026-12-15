@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.7.6b4 — Development candidate
+
+- Keep two workers alive for one stateless plan with
+  `diagnostics.session(reuse_workers=True)`. New diagnostic references
+  retain the first bitwise measurement identity and outcome digest for replay
+  when workers persist. Use the writing version to read earlier records.
+
 ## 0.7.6b3 — Development candidate
 
 - Share diagnostic initialization across a finite

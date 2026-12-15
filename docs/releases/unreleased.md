@@ -4,7 +4,11 @@ The current release is [0.7.5](0.7.5.md).
 
 ## Verified diagnostics
 
-Preview candidate 0.7.6b3 groups repeated executions of a frozen plan with
+Preview candidate 0.7.6b4 adds [optional worker reuse](../reference/api.md#keep-workers-for-successive-requests)
+with `diagnostics.session(reuse_workers=True)`. Each bitwise session binds
+its diagnostic references to the first sweep for replay.
+
+VIPER groups repeated executions of a frozen plan with
 `execute_many` and `reload_many`. Every owner keeps separate execution IDs.
 Fields are projections of the original observations. Use the writing
 release to read older files. Catalog measurement rows include attempt and

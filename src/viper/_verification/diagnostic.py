@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import struct
 from io import BytesIO
+from pathlib import Path
 
 import numpy as np
 
@@ -17,7 +18,9 @@ from .._diagnostic import (
     Purpose,
     check_authorizations,
 )
+from .._diagnostic_session import current
 from .._entity_probe import Probe, ResolutionError
+from .._file_identity import open_file
 from ..evidence import VerificationError
 from ..references import FileIdentity
 
@@ -61,7 +64,7 @@ def verify_record(
 
 def verify_records(
     plan: DiagnosticPlan,
-    raw: bytes,
+    raw: bytes | Path,
     records: tuple[tuple[Authorization, DiagnosticRecord], ...],
     probe: Probe,
 ) -> None:
@@ -72,18 +75,30 @@ def verify_records(
             raise VerificationError("diagnostic binding or invocation differs")
         _worker(plan, auth, record.measurement, "measurement")
         _worker(plan, auth, record.verification, "verification")
-    if FileIdentity.from_bytes(raw) != plan.source.identity:
+    if isinstance(raw, bytes) and FileIdentity.from_bytes(raw) != plan.source.identity:
         raise VerificationError("diagnostic binding points to changed producer bytes")
     entity = plan.source.declaration.entity
     if entity is None:
         raise VerificationError("missing binding declaration")
-    with np.load(BytesIO(raw)) as archive:
-        keys = archive[entity.key_field].tolist()
-        zero_rows = (
-            set(np.flatnonzero(~archive[entity.row_field].any(axis=1)).tolist())
-            if plan.domain == "zero_norm"
-            else set()
-        )
+    # A session shares the digest only while the descriptor and directory entry
+    # retain their original identities. Re-read the actual columns on every call.
+    source = (
+        BytesIO(raw)
+        if isinstance(raw, bytes)
+        else open_file(raw, expected=plan.source.identity)
+    )
+    try:
+        with source as stream, np.load(stream) as archive:
+            keys = archive[entity.key_field].tolist()
+            zero_rows = (
+                set(np.flatnonzero(~archive[entity.row_field].any(axis=1)).tolist())
+                if plan.domain == "zero_norm"
+                else set()
+            )
+    except (OSError, ValueError) as exc:
+        raise VerificationError(
+            "diagnostic binding points to changed producer bytes"
+        ) from exc
     # Reconstruct positions from the original key column, independently
     # of the producer index and either worker's stated witnesses.
     locations = {int(k): i for i, k in enumerate(keys)}
@@ -113,6 +128,15 @@ def verify_records(
             pairs[(expected, pair)] = pair
     # A single pure comparison pass follows all structural checks, even
     # for multi-field plans. A final invalid binding precludes every comparison.
+    # group_compare_iff applies again only after every fresh binding and outcome
+    # has passed. The key keeps the exact words (including signed zeros), plan
+    # digest, ordered roles and current checked executable observation.
+    state = current.get()
+    decision: tuple[object, ...] | None = None
+    if state is not None:
+        decision = (probe.checked_file, records[0][0].plan, tuple(pairs))
+        if state.accepted == decision:
+            return
     try:
         probe.check(
             plan.policy.encode("ascii"),
@@ -122,3 +146,5 @@ def verify_records(
         )
     except ResolutionError as exc:
         raise VerificationError("diagnostic outcome comparison failed") from exc
+    if state is not None:
+        state.accepted = decision

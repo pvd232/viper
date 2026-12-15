@@ -37,6 +37,29 @@ after a one-step rotation requires a constant outcome across owners at each
 ordinal. This detects such counters in the bitwise profile. Other effects
 can still escape detection. Attribution continues to allow different values.
 
+## Successive requests
+
+[Batch.run_append](../../lean/Batch.lean) shows that, for a fixed prepared plan
+and a valid concatenated history of owners, splitting the history between
+calls preserves the execution sequence. Each process keeps its own prepared
+inputs. [The parent](../../src/viper/_diagnostic_session.py) requires distinct
+owners and execution tokens throughout the session. The worker's first
+request fixes the plan and purpose. Only authorizations can follow.
+
+For the bitwise policy, `Batch.anchored_iff` combines pairwise agreement
+with the first sweep's result at every ordinal. Replay checks the digest
+kept in the trusted reference. Its input uses the original eight-byte words
+in big-endian order. Positive infinity encodes undefinedness because measured
+values are finite. As with file identities, digest binding assumes SHA-256
+collision resistance. The theorem concerns exact values.
+
+The [verifier](../../src/viper/_verification/diagnostic.py) reuses the last
+successful `group_compare_iff` decision only after checking each binding,
+source row and outcome again. The cache key includes the authenticated plan,
+checker file observation and each distinct ordered binding and outcome pair.
+The implementation depends on truthful file observations and stateless
+metrics. A rejected reply invalidates the pair for the rest of the session.
+
 ## One schema source
 
 [Occurrence.lean](../../lean/Occurrence.lean) reflects the same structure used

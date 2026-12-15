@@ -10,7 +10,7 @@ from tests.test_bound_measurement import make_job, paired
 from viper._diagnostic import Job, Outcome, check_authorizations, digest
 from viper._entity_probe import Probe, ResolutionError
 from viper._verification.diagnostic import verify_record, verify_records
-from viper.diagnostics import DiagnosticRecord, Policy, new_origin
+from viper.diagnostics import DiagnosticRecord, Policy, new_origin, session
 from viper.evidence import VerificationError
 
 
@@ -270,3 +270,37 @@ def test_compare_group_only_after_final_binding(tmp_path: Path) -> None:
             else:
                 check.assert_called_once()
                 assert len(json.loads(check.call_args.args[2])) == 3
+
+
+def test_session_comparison_reuse(tmp_path: Path) -> None:
+    """Only a successful identical decision survives within a session."""
+    job = make_job(tmp_path)
+    record = paired(job)
+    probe = Probe(job.binary, job.plan.checker)
+    raw = job.path.read_bytes()
+
+    def check(item: DiagnosticRecord) -> None:
+        verify_record(job.plan, job.authorization, raw, item, probe)
+
+    first, second, last = record.verification.observations
+
+    def change(**changes: object) -> DiagnosticRecord:
+        other = record.verification.model_copy(
+            update={"observations": (first, second, last.model_copy(update=changes))}
+        )
+        return record.model_copy(update={"verification": other})
+
+    with patch.object(probe, "check", wraps=probe.check) as compare:
+        with session():
+            check(record)
+            check(record)
+            compare.assert_called_once()
+            with pytest.raises(VerificationError, match="binding"):
+                check(change(binding=second.binding))
+            compare.assert_called_once()
+            for _ in range(2):
+                with pytest.raises(VerificationError, match="comparison"):
+                    check(change(outcome=Outcome(value=2.0)))
+            assert compare.call_count == 3
+        check(record)
+        assert compare.call_count == 4

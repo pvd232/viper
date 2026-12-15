@@ -312,7 +312,39 @@ Every owner is reserved before dispatch. A failed verification prevents
 publication of the entire group. A filesystem failure during publication
 can leave a subset of verified files. Treat reserved owners as consumed.
 Keep groups small enough for one worker response in memory and the
-300-second worker timeout. Both workers exit at the end of the group.
+300-second worker timeout. By default both workers exit after the group.
+
+### Keep workers for successive requests
+
+Use this form when owners arrive one at a time for the same stateless plan.
+It starts two isolated processes on first use. Each process authenticates the
+source and prepares the arguments independently. Later messages contain only
+fresh authorizations. Both metrics run again for every observation.
+
+```python
+import viper.diagnostics as diagnostics
+
+with diagnostics.session(reuse_workers=True):
+    for stage in ("first", "second"):
+        owner = diagnostics.new_origin(stage)
+        ref = diagnostics.execute(plan, origin=owner, **paths)
+        result = diagnostics.reload(plan, ref, **paths)
+        print(result.select(plan.calls[0].field).measurement.outcome)
+```
+
+Keep one caller, plan, input paths and store per session. Start a new session
+if any of these changes or after a worker fails. Every request rechecks the
+runtime, implementation, source identity and ordered bindings. In a bitwise
+session each sweep must also match the first sweep at each ordinal. Its
+trusted reference records that first execution ID and a digest of the ordered
+outcomes. Retain each reference separately from the measurement file.
+Absolute and attribution policies keep their own numerical rules.
+
+Both session forms remember the last successful Lean comparison. A hit
+requires the same verified executable observation, plan digest, bindings,
+zero flags and actual outcome words. Changed inputs require fresh verification.
+All owners retain their own measurements and verification executions.
+The context manager reaps the workers on exit.
 
 `record.fields` derives its scores from the original measurement. The
 `address` on a selected field identifies the run, attempt, stage, file and
