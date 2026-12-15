@@ -3,7 +3,7 @@ import Wire
 /-! Trace success of the actual string-level verifier into the chosen
     interpretation, scope, roles, witnesses and optional total lookup. -/
 
-open Lean Artifact
+open Artifact
 namespace Wire
 
 private theorem bind_ok {α β : Type} {x : Except String α} {f : α → Except String β} {b : β} :

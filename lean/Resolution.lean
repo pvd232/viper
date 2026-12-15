@@ -1,5 +1,3 @@
-import Std
-
 namespace ViperResolution
 variable {K V I : Type}
 

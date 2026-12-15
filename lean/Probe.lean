@@ -42,13 +42,13 @@ def absent (src req obs : String) : Except String Unit := do
   let (b,want) ← Wire.envelope (← Wire.parse req)
   let (c,seen) ← Wire.envelope (← Wire.parse obs)
   unless decide (a = b ∧ b = c) && a.profile == "control-fit/v1" do throw "scope"
-  let [(role,k)] ← Wire.many (Wire.pair Wire.label Lean.Json.getNat?) want
+  let [(role,k)] ← Wire.many (Wire.pair Wire.label Wire.Json.getNat?) want
     | throw "one request required"
   let [item] ← Wire.items seen | throw "one observation required"
   let [r,key,w,v] ← Wire.items item | throw "missing observation"
   unless (← Wire.label r) == role && (← key.getNat?) == k && v.isNull do throw "claim"
-  let (ids,rows) ← Wire.pair (Wire.many Lean.Json.getStr?)
-    (Wire.many (Wire.pair Lean.Json.getNat? (Wire.many Lean.Json.getNat?))) raw
+  let (ids,rows) ← Wire.pair (Wire.many Wire.Json.getStr?)
+    (Wire.many (Wire.pair Wire.Json.getNat? (Wire.many Wire.Json.getNat?))) raw
   let some bank := Profiles.ControlFit.admit ids rows | throw "invalid source"
   unless Profiles.ControlFit.checker.check bank k none (← w.getNat?) do throw "present"
 

@@ -23,6 +23,22 @@ A first successful comparison gives evidence for that occurrence. An
 arithmetic replacement needs an equivalence argument or a per-result
 reference check. Logging the environment alone cannot fix reduction order.
 
+## Checker startup
+
+The [wire reader](../../lean/Wire.lean) uses Lean's standard parser
+combinators. It consumes one complete value per text channel. Arrays,
+unsigned decimal integers, Unicode scalar strings and null cover the
+signature, numerical comparison and missing-key messages. A path may
+visit eight values including its leaf. The deepest fit observation
+needs six. Packed frames still go through the proved binary decoder.
+
+Importing even the compiler's JSON parser makes Lean initialize the
+compiler in the standalone executable. Restricting the grammar keeps
+that dependency out of the checker. The text parser is tested against
+real frames and remains part of the trusted boundary. Its output feeds
+the existing typed predicates. Pin the digest of the chosen build in
+the plan. A previously pinned binary cannot be silently substituted.
+
 ## Check for hidden metric state
 
 Suppose two processes both return a call counter. Running them in the

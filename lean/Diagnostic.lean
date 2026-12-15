@@ -216,11 +216,11 @@ theorem two_wrong_rejected (policy : Policy) (e : Expected B) (a b field : Recei
     accept policy e a b field = false := by
   simp [accept, agrees, same, wrong]
 
-private def word (j : Lean.Json) : Except String (Option Nat) := do
+private def word (j : Wire.Json) : Except String (Option Nat) := do
   if j.isNull then return none
   return some (← j.getNat?)
 
-private def pair (j : Lean.Json) : Except String Pair := do
+private def pair (j : Wire.Json) : Except String Pair := do
   let [z,x,y] ← Wire.items j | throw "pair"
   let flag ← z.getNat?
   unless flag ≤ 1 do throw "domain"

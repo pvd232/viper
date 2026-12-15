@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ from pydantic import ValidationError
 
 from tests.test_entity_resolution import _fit, _source
 from viper import _subprocess as subprocess
-from viper._entity_probe import Probe
+from viper._entity_probe import Probe, ResolutionError
 from viper._entity_resolution import EntityWorker
 from viper._file_identity import identify_path
 from viper._metric_signature import MetricSignature
@@ -279,3 +280,54 @@ def test_check_every_assignment(tmp_path: Path, probe: Probe) -> None:
     for batch in ((), (PAIR, PAIR[::-1])):
         with pytest.raises(MetricError, match="signature"):
             validate_assignments(tmp_path, spec, fn, batch, probe)
+
+
+def test_signature_scalar_escapes(probe: Probe) -> None:
+    """Escaped controls and surrogate pairs must recover the exact role."""
+    role = '"\\/\b\f\n\r\t\0ñ\ud7ff\ue000\U00010000\U0010ffff'
+    shape = ["metric/float64/v1", [role], 1, "Point", "allow_aliases"]
+    expected = json.dumps(shape).encode()
+    actual = json.dumps(shape, ensure_ascii=False).encode()
+    roles = json.dumps([[[role, 2**64]]]).replace("/", r"\/").encode()
+    probe.check(expected, actual, roles, "signature")
+    with pytest.raises(ResolutionError, match="rejected"):
+        probe.check(expected, actual, roles.replace(b"ud800", b"ud801"), "signature")
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        b"00",
+        b"-0",
+        b"0.0",
+        b"0e0",
+        b"false",
+        b'""',
+        b"0,",
+        b"[" * 5000 + b"]" * 5000,
+    ],
+)
+def test_invalid_wire_values(probe: Probe, invalid: bytes) -> None:
+    """Reject coercion, trailing commas and excessive nesting in a real frame."""
+    with pytest.raises(ResolutionError, match="rejected"):
+        probe.check(b"bitwise", b"binary64/v1", b"[[0,0," + invalid + b"]]", "compare")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [b"\x01", rb"\q", rb"\u00XX", rb"\ud800", rb"\udc00", rb"\ud800\u0000"],
+)
+def test_bad_role_in_every_channel(probe: Probe, bad: bytes) -> None:
+    """Even three identical labels must not admit an invalid escape."""
+    shape = b'["metric/float64/v1",["' + bad + b'"],1,"Point","allow_aliases"]'
+    with pytest.raises(ResolutionError, match="rejected"):
+        probe.check(shape, shape, b'[[["' + bad + b'",1]]]', "signature")
+
+
+def test_wire_consumes_exactly_one_value(probe: Probe) -> None:
+    """A valid prefix must never hide truncation or a second verdict."""
+    frame = b"[[1,null,null], [0,0,0]]"
+    probe.check(b"bitwise", b"binary64/v1", frame, "compare")
+    for bad in (frame[:-1], frame + b" null", frame + frame):
+        with pytest.raises(ResolutionError, match="rejected"):
+            probe.check(b"bitwise", b"binary64/v1", bad, "compare")
