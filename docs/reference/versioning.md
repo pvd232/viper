@@ -25,6 +25,15 @@ The [0.3.0 release notes](../releases/0.3.0.md) describe background publication
 and its completion boundary. The [0.2.0 release notes](../releases/0.2.0.md)
 retain the earlier Python import and local-reference migration details.
 
+## Verified diagnostics
+
+A typed diagnostic pins the installed VIPER version in its runtime and the
+checker digest in its plan. Execution and reload require that version.
+Keep the original environment to replay an earlier diagnostic. Metric
+records require an explicit signature. This policy applies to the
+[verified diagnostic path](api.md#verified-diagnostic-calls). Existing run
+and stage documents retain their own schema checks.
+
 ## Execution and journal defaults
 
 Workspace stages now default to `reuse="verified"` in Python authoring and

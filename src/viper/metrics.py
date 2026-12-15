@@ -21,7 +21,7 @@ from ._metric_signature import (
     JointRule,
     MetricSignature,
     Signature,
-    check_assignment,
+    check_assignments,
     derive,
 )
 from ._schema import (
@@ -97,19 +97,6 @@ class MetricSpec(ProtocolModel):
     mode: MetricMode
     dependencies: tuple[MetricDependency, ...] = ()
     comparator: FloatComparator | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def read_legacy(cls, value: Any) -> Any:
-        """Read explicitly versioned context plans under the original convention."""
-        if (
-            isinstance(value, dict)
-            and value.get("schema_version") == 1
-            and "signature" not in value
-        ):
-            kind = "stateful" if value.get("mode") == "stateful" else "context"
-            return {**value, "schema_version": 2, "signature": kind}
-        return value
 
     @model_validator(mode="after")
     def validate_lifecycle(self) -> MetricSpec:
@@ -343,14 +330,14 @@ def freeze_signature(
         raise MetricError(f"metric signature: {exc}") from exc
 
 
-def validate_assignment(
+def validate_assignments(
     root: Path,
     spec: MetricSpec,
     fn: DecoratedMetric,
-    roles: tuple[tuple[str, int], ...],
+    requests: tuple[tuple[tuple[str, int], ...], ...],
     probe: Probe,
 ) -> None:
-    """Check actual code, pinned argument type and joint policy before entry."""
+    """Check the callable once and submit every ordered assignment together."""
     frozen = spec.signature
     if not isinstance(frozen, MetricSignature):
         raise MetricError("expected a diagnostic signature")
@@ -367,7 +354,7 @@ def validate_assignment(
     if not isinstance(actual, MetricSignature):
         raise MetricError("expected a bound metric signature")
     try:
-        check_assignment(probe, frozen, actual, roles)
+        check_assignments(probe, frozen, actual, requests)
     except ValueError as exc:
         raise MetricError("metric signature rejects assignment") from exc
 

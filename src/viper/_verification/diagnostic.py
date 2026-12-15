@@ -8,7 +8,6 @@ from io import BytesIO
 
 import numpy as np
 
-from .._cloud import canonical_json_bytes
 from .._diagnostic import (
     Authorization,
     DiagnosticPlan,
@@ -72,7 +71,11 @@ def verify_record(
         raise VerificationError("missing binding declaration")
     with np.load(BytesIO(raw)) as archive:
         keys = archive[entity.key_field].tolist()
-        weights = archive[entity.row_field]
+        zero_rows = (
+            set(np.flatnonzero(~archive[entity.row_field].any(axis=1)).tolist())
+            if plan.domain == "zero_norm"
+            else set()
+        )
     # Reconstruct positions from the original key column, independently
     # of the producer index and either worker's stated witnesses.
     locations = {int(k): i for i, k in enumerate(keys)}
@@ -99,17 +102,19 @@ def verify_record(
             raise VerificationError("missing binding key") from exc
         if not expected or left.binding != expected or right.binding != expected:
             raise VerificationError("invocation binding differs from plan")
-        if canonical_json_bytes(field.outcome) != canonical_json_bytes(left.outcome):
+        measured = _word(left.outcome)
+        if (
+            field.outcome.reason != left.outcome.reason
+            or _word(field.outcome) != measured
+        ):
             raise VerificationError("diagnostic binding changed the production outcome")
-        zero = plan.domain == "zero_norm" and any(
-            not np.any(weights[row]) for _, _, row in expected
-        )
+        zero = any(row in zero_rows for _, _, row in expected)
         for item in (left, right):
             if (item.outcome.reason == "zero_norm") != zero or (
                 item.outcome.value is None
             ) != zero:
                 raise VerificationError("invalid outcome for the admitted inputs")
-        pair = (int(zero), _word(left.outcome), _word(right.outcome))
+        pair = (int(zero), measured, _word(right.outcome))
         pairs[(expected, pair)] = pair
     # A single pure comparison pass follows all structural checks, even
     # for multi-field plans. A final invalid binding precludes every comparison.

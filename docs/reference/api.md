@@ -240,7 +240,8 @@ confirmation and criteria.
 
 Version 2 of [MetricSpec](../../src/viper/metrics.py) requires a signature.
 Existing context functions and stateful classes retain their distinct calling
-conventions. A version 1 record loads under its original convention.
+conventions. Plans require an explicit signature. VIPER rejects earlier records
+that omit it.
 
 The first diagnostic profile admits a synchronous function such as
 `cosine_similarity(left: GeneProgram, right: GeneProgram) -> float`. Use
@@ -278,6 +279,24 @@ opt-in path runs on one authenticated file in an immutable local snapshot.
 4. Use `diagnostics.reload(plan, reference, ...).select("similarity")` to
    recover the exact original field, producer, policy and both observations.
    Reload verifies the record and its bindings without running the metric.
+   The plan pins the installed VIPER library version. Run and reload it with
+   that version. Use the checker binary identified by the plan. Wrap
+   execution and reload in `with diagnostics.session():` to reuse the
+   checker digest within this scope. Each child opens the pinned file
+   independently. A change in device, inode or file clocks forces hashing
+   again. Each worker still authenticates its input and certifies its own
+   bank.
+5. Pass the reloaded record to
+   [`viper.visualization.diagnostic_svg`](../../src/viper/visualization.py).
+   The SVG displays each original measurement, including undefined outcomes.
+   Regenerate it from the authenticated record whenever needed.
+
+```python
+from pathlib import Path
+from viper.visualization import diagnostic_svg
+
+Path("diagnostic.svg").write_text(diagnostic_svg(record), encoding="utf-8")
+```
 
 The first profile uses a frozen slotted value with immutable byte and string
 tuple fields, a fresh array header, one shared axis, natural keys and a
@@ -296,9 +315,13 @@ With `domain="zero_norm"`, a verified zero vector requires the metric to raise
 define entry. [CertifiedEntry](../../lean/CertifiedEntry.lean) and
 [Diagnostic](../../lean/Diagnostic.lean) establish the following limits.
 
-* Each worker checks the signature and row evidence once per distinct
-  ordered assignment. The worker retains those exact objects and calls
-  the metric on every occurrence. Changing the plan or worker starts over.
+* Each worker starts one private Lean process. It checks every distinct
+  ordered assignment as a batch and certifies the complete immutable bank
+  once via the [packed codec](../../lean/FrameCodec.lean). The worker
+  closes the checker before metric entry, keeps the exact objects and
+  calls the metric for every occurrence. Changing the plan or worker starts
+  over. The maximum checker message body is 8 MiB. Oversized frames fail
+  before entry.
 * `repeat_eq` assumes the same operations on immutable inputs.
   `replacement_iff` states the additional requirement for another kernel.
   Logging the environment alone gives no floating-point equivalence theorem.

@@ -76,7 +76,7 @@ jobs:
           fi
           cd lean
           lake build probe CertifiedEntry
-          lake env leanchecker -v Resolution Artifact Profiles.ControlFit Wire WireProof Delivery CertifiedEntry MetricSignature Bridge Diagnostic Probe
+          lake env leanchecker -v Resolution Artifact Profiles.ControlFit Wire WireProof Delivery CertifiedEntry MetricSignature Bridge Diagnostic PackedFit FrameCodec Probe
       - name: Run integration tests
         run: |
           python -m pytest tests -q -m "integration and not live_cuda" \

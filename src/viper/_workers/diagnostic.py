@@ -15,9 +15,10 @@ from .._cloud import canonical_json_bytes
 from .._diagnostic import Execution, Job, Observation, Outcome, Runtime, ZeroNorm
 from .._entity_probe import Probe, ResolutionError
 from .._entity_resolution import EntityWorker, Request
+from .._file_identity import verification_scope
 from .._metric_signature import MetricSignature
 from ..artifact_values import FileObject
-from ..metrics import load_metric_object, validate_assignment
+from ..metrics import load_metric_object, validate_assignments
 from ..references import FileIdentity
 from ..repository import resolve_path
 
@@ -44,8 +45,10 @@ class _Call:
         return Outcome(value=result)
 
 
-def _immutable_value(arg: Any) -> bool:
+def _immutable_value(arg: Any, expected: type[Any]) -> bool:
     """Admit frozen coordinate values with immutable storage and fresh headers."""
+    if type(arg) is not expected:
+        return False
     if not is_dataclass(arg) or not getattr(type(arg), "__dataclass_params__").frozen:
         return False
     if hasattr(arg, "__dict__") or arg.weights is arg.weights:
@@ -67,12 +70,8 @@ def _initialize(job: Job) -> dict[Request, _Call]:
     signature = spec.signature
     if not isinstance(signature, MetricSignature):
         raise ResolutionError("missing signature")
-    probe = Probe(job.binary, plan.checker)
     raw = job.path.read_bytes()
-    identity = FileIdentity.from_bytes(raw)
-    if identity != plan.source.identity:
-        raise ResolutionError("producer file changed")
-    file = FileObject(identity, lambda: BytesIO(raw))
+    file = FileObject(plan.source.identity, lambda: BytesIO(raw))
     for ref in (spec.implementation, signature.value_type):
         path = resolve_path(job.root, ref.path, operation="read")
         if FileIdentity.from_bytes(path.read_bytes()) != FileIdentity(
@@ -84,28 +83,44 @@ def _initialize(job: Job) -> dict[Request, _Call]:
     first = get_type_hints(fn)[signature.names[0]]
     if not inspect.isclass(first):
         raise ResolutionError("invalid role class")
-    worker = EntityWorker(job.root, probe, argument_type=first)
-    ready: dict[Request, _Call] = {}
-    for call in plan.calls:
-        request = call.request
-        if request in ready:
-            continue
-        validate_assignment(job.root, spec, fn, request, probe)
-        slots, args = worker.prepare(plan.source, file, plan.source, request)
-        if tuple((s.role, s.key) for s in slots) != request or any(
-            s.source != plan.source or type(s.value) is not first for s in slots
+    # MetricSignature.checkAll_iff covers every distinct ordered assignment.
+    requests = tuple(dict.fromkeys(call.request for call in plan.calls))
+    # The trusted parent hashes the large binary. Each child opens the
+    # file independently and rehashes if its file observation has changed.
+    checked = {job.binary: job.checked_file} if job.checked_file else {}
+    with verification_scope(checked):
+        device = Probe(job.binary, plan.checker)
+    with device as probe:
+        validate_assignments(job.root, spec, fn, requests, probe)
+        worker = EntityWorker(job.root, probe, argument_type=first)
+        bank = worker.certify(plan.source, file, plan.source)
+    # Delivery.Call.entryFromBank_eq permits changing only the role. Keep
+    # the actual value and witness together through every physical entry.
+    zeros: set[int] = set()
+    for key, slot in bank.items():
+        if (
+            slot.source != plan.source
+            or slot.key != key
+            or not _immutable_value(slot.value, first)
         ):
-            raise ResolutionError("inconsistent argument binding")
-        if any(a is not s.value for a, s in zip(args, slots, strict=True)):
-            raise ResolutionError("second argument projection")
-        # Observations and positions come from the same private immutable slots.
-        if not all(_immutable_value(a) for a in args):
-            raise ResolutionError(
-                "argument requires immutable storage and stable coordinates"
-            )
-        binding = tuple((s.role, s.key, s.row) for s in slots)
-        zero = plan.domain == "zero_norm" and any(not np.any(a.weights) for a in args)
-        ready[request] = _Call(fn, args, binding, zero)
+            raise ResolutionError("invalid certified argument")
+        if plan.domain == "zero_norm" and not np.any(slot.value.weights):
+            zeros.add(key)
+    ready: dict[Request, _Call] = {}
+    for request in requests:
+        try:
+            slots = tuple(bank[key] for _, key in request)
+        except KeyError as exc:
+            raise ResolutionError("missing required key") from exc
+        binding = tuple(
+            (role, s.key, s.row) for (role, _), s in zip(request, slots, strict=True)
+        )
+        ready[request] = _Call(
+            fn,
+            tuple(s.value for s in slots),
+            binding,
+            any(s.key in zeros for s in slots),
+        )
     return ready
 
 

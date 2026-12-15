@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import secrets
 import sys
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
 
@@ -32,6 +35,7 @@ from ._diagnostic import (
 )
 from ._entity_probe import Probe
 from ._entity_resolution import EntitySource
+from ._file_identity import verification_scope
 from ._metric_signature import MetricSignature
 from ._verification.diagnostic import verify_record
 from ._verification.plan import verify_metric_signature
@@ -56,8 +60,16 @@ __all__ = [
     "new_origin",
     "plan",
     "reload",
+    "session",
     "source",
 ]
+
+
+@contextmanager
+def session() -> Iterator[None]:
+    """Share unchanged file digests across execute and reload in this scope."""
+    with verification_scope({}):
+        yield
 
 
 def new_origin(stage: str) -> Origin:
@@ -141,6 +153,8 @@ def _dispatch(job: Job) -> Execution:
 
 def _check_inputs(root: Path, plan: DiagnosticPlan, binary: Path) -> Probe:
     """Verify the pinned implementation, input type and checker before use."""
+    if plan.runtime.viper != version("viper-provenance"):
+        raise VerificationError("diagnostic requires its original VIPER version")
     signature = plan.metric.signature
     if not isinstance(signature, MetricSignature):
         raise VerificationError("invalid diagnostic signature")
@@ -204,6 +218,7 @@ def execute(
         root=root.resolve(),
         path=artifact.resolve(),
         binary=binary.resolve(),
+        checked_file=device.checked_file,
         authorization=auth,
         plan=plan,
         purpose="measurement",
