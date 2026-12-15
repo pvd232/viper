@@ -1,3 +1,4 @@
+import Portable
 import WireProof
 import MetricSignature
 import Diagnostic
@@ -70,7 +71,7 @@ def check (args : List String) (msg : String) : Except String String := do
 def header (h : ByteArray) : Option (Nat × UInt8) := do
   guard (h.size == 5)
   let count := PackedFit.getWord h 0
-  guard (count ≤ 8388608 && h[4]! ≤ 4)
+  guard (count ≤ 8388608 && h[4]! ≤ 5)
   return (count, h[4]!)
 
 /-- One encoding per operation. Never retry rejected data in a different mode. -/
@@ -81,6 +82,7 @@ def dispatch (mode : UInt8) (body : ByteArray) : Option String := do
   | 2 => (check ["--signature"] (← String.fromUTF8? body)).toOption
   | 3 => (check ["--compare"] (← String.fromUTF8? body)).toOption
   | 4 => (check ["--absent"] (← String.fromUTF8? body)).toOption
+  | 5 => Portable.verify body
   | _ => none
 
 private def readExact (stream : IO.FS.Stream) (n : Nat) : IO ByteArray := do
@@ -113,7 +115,7 @@ open PackedFit PackedFit.Codec
 
 /-- With an intact five-byte prefix the reader recovers the exact allowed
     body length and operation before touching any payload data. -/
-theorem header_roundtrip (n : Nat) (op : UInt8) (hn : n ≤ 8388608) (ho : op ≤ 4) :
+theorem header_roundtrip (n : Nat) (op : UInt8) (hn : n ≤ 8388608) (ho : op ≤ 5) :
     header (put32 n ++ ⟨#[op]⟩) = some (n, op) := by
   have bound : n < 2^32 := by omega
   have word : getWord (put32 n ++ ⟨#[op]⟩) 0 = n := by
@@ -133,6 +135,11 @@ theorem dispatch_iff {nonce : String} {f : Frame} (h : Encodable nonce f) (full 
   cases full
   · exact check_encode h false
   · exact check_encode h true
+
+/-- The numeric operation checks both words against the same original rows. -/
+theorem portable_sound {b : ByteArray} {nonce : String}
+    (ok : dispatch 5 b = some nonce) : Portable.Accepted b nonce :=
+  Portable.sound ok
 
 open Delivery Profiles.ControlFit
 
@@ -173,3 +180,8 @@ def main (args : List String) : IO UInt32 := do
 #print axioms Probe.header_roundtrip
 #print axioms Probe.dispatch_iff
 #print axioms Probe.packed_entry_eq
+#print axioms Probe.portable_sound
+#print axioms Portable.Exact.certifies
+#print axioms Portable.certified_parity
+#print axioms Portable.numerical_iff
+#print axioms Portable.total

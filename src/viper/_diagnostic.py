@@ -14,7 +14,6 @@ import numpy as np
 from numpy import __config__ as config
 from pydantic import Field, TypeAdapter, model_validator
 
-from ._cloud import canonical_json_bytes
 from ._entity_resolution import EntitySource
 from ._file_identity import FileObservation
 from ._metric_signature import MetricSignature
@@ -24,15 +23,15 @@ from .ids import HumanId, RunId, StageId
 from .metrics import MeasurementAddress, MetricSpec
 from .references import FileIdentity
 
-Policy = Literal["bitwise", "absolute", "attribution"]
+Policy = Literal["bitwise", "absolute", "attribution", "portable_cosine"]
 Purpose = Literal["measurement", "verification"]
 Positive = Annotated[int, Field(strict=True, gt=0)]
 Token = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
 
 
-def digest(value: ProtocolModel) -> str:
-    """Commit to every plan field, including policies, source and configuration."""
-    return FileIdentity.from_bytes(canonical_json_bytes(value)).sha256
+def digest(value: DiagnosticPlan) -> str:
+    """Commit every field in this library version's diagnostic schema order."""
+    return FileIdentity.from_bytes(value.model_dump_json().encode()).sha256
 
 
 class Runtime(ProtocolModel):
@@ -102,6 +101,10 @@ class DiagnosticPlan(ProtocolModel):
             or entity is None
         ):
             raise ValueError("diagnostic requires a typed signature and source")
+        if self.policy == "portable_cosine" and (
+            self.domain != "zero_norm" or len(signature.names) != 2
+        ):
+            raise ValueError("portable cosine requires two inputs and zero_norm")
         ref = signature.value_type
         if (ref.path, ref.sha256, ref.bytes, ref.symbol) != (
             loader.path,

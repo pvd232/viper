@@ -157,6 +157,14 @@ def _reference(raw: bytes, spec: EntitySpec) -> _Table:
         )
 
 
+def packed_source(source: EntitySource, raw: bytes) -> bytes:
+    """Use the same independent NPZ interpretation for numeric certification."""
+    entity = source.declaration.entity
+    if entity is None:
+        raise ResolutionError("missing interpretation")
+    return _reference(raw, entity).packed(source)
+
+
 def _positions(keys: tuple[int, ...]) -> Mapping[int, int]:
     """Establish both directions of IndexOK before publishing the index."""
     positions: dict[int, int] = {}

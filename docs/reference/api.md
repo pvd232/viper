@@ -361,8 +361,26 @@ With `domain="zero_norm"`, a verified zero vector requires the metric to raise
 | Policy | Required agreement after all bindings pass |
 |---|---|
 | `bitwise` (default) | The two finite binary64 words match, including signed zero. |
+| `portable_cosine` | Lean accepts both words against the exact cosine of the bound binary32 inputs, or verifies a zero norm. |
 | `absolute` | Their exact absolute distance is at most 10⁻¹². |
 | `attribution` | Both outcomes are eligible. This carries no numerical equivalence claim. |
+
+### Portable cosine
+
+Choose `policy="portable_cosine"` and `domain="zero_norm"` for a two-argument
+metric over the control-fit profile. Both workers must propose the nearest
+binary64 cosine, with ties to even and exact zero represented by +0.0.
+A zero norm requires `diagnostics.ZeroNorm`. Ordinary BLAS reductions can
+miss the required word. A disagreement fails the entire group before
+publication, even if both workers proposed the same wrong word.
+
+Independent reload checks the original source and the recorded words again.
+Within a session VIPER can reuse a numerical decision for identical inputs
+and outcomes. Every occurrence still passes ownership and binding checks.
+The guarantee concerns scores. Runtime identities, record bytes and plots
+can vary across machines.
+
+### Diagnostic proof boundaries
 
 [Delivery](../../lean/Delivery.lean) and the [wire bridge](../../lean/Bridge.lean)
 define entry. [CertifiedEntry](../../lean/CertifiedEntry.lean) and

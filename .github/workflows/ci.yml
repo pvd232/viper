@@ -75,8 +75,8 @@ jobs:
             exit 0
           fi
           cd lean
-          lake build probe CertifiedEntry Occurrence Batch StageProvenance MetricAddress
-          lake env leanchecker -v Resolution Artifact Profiles.ControlFit Wire WireProof Delivery CertifiedEntry MetricSignature Bridge Diagnostic PackedFit FrameCodec Probe Occurrence Batch StageProvenance MetricAddress
+          lake build probe CertifiedEntry Occurrence Batch StageProvenance MetricAddress Portable.Rounding Portable.Cosine Portable
+          lake env leanchecker -v Resolution Artifact Profiles.ControlFit Wire WireProof Delivery CertifiedEntry MetricSignature Bridge Diagnostic PackedFit FrameCodec Probe Occurrence Batch StageProvenance MetricAddress Portable.Rounding Portable.Cosine Portable
           lake env lean --run Occurrence.lean | diff -u ../src/viper/_occurrence.py -
       - name: Run integration tests
         run: |
