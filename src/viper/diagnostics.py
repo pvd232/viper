@@ -77,6 +77,7 @@ def session(*, reuse_workers: bool = False) -> Iterator[None]:
     finally:
         current.reset(token)
         state.accepted = None
+        state.signature_inputs = None
         if state.workers is not None:
             state.workers.close()
 
@@ -170,6 +171,7 @@ def _dispatch(job: Job) -> tuple[Execution, ...]:
 
 def _check_inputs(root: Path, plan: DiagnosticPlan, binary: Path) -> Probe:
     """Verify the pinned implementation, input type and checker before use."""
+    from ._diagnostic_session import current  # noqa: PLC0415
     from ._verification.plan import verify_metric_signature  # noqa: PLC0415
     from .evidence import VerificationError  # noqa: PLC0415
 
@@ -185,7 +187,14 @@ def _check_inputs(root: Path, plan: DiagnosticPlan, binary: Path) -> Probe:
     type_bytes = resolve_path(
         root, signature.value_type.path, operation="read"
     ).read_bytes()
-    verify_metric_signature(plan.metric, raw, type_bytes)
+    # Parsing the same declaration and two source files is deterministic.
+    # Compare the current bytes before reusing a successful signature check.
+    state = current.get()
+    inputs = (canonical_json_bytes(plan.metric), raw, type_bytes) if state else None
+    if state is None or state.signature_inputs != inputs:
+        verify_metric_signature(plan.metric, raw, type_bytes)
+        if state is not None:
+            state.signature_inputs = inputs
     entity = plan.source.declaration.entity
     if entity is None:
         raise VerificationError("missing diagnostic binding")

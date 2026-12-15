@@ -669,3 +669,33 @@ def test_bitwise_session_anchor_on_reload(tmp_path: Path) -> None:
     forged = saved.model_copy(update={"identity": saved.identity.from_bytes(raw)})
     with pytest.raises(VerificationError, match="drift"):
         d.reload(job.plan, forged, **paths)
+
+
+def test_session_signature_depends_on_declaration_and_source(tmp_path: Path) -> None:
+    """Reparse changed inputs, and never carry an acceptance into another session."""
+    from viper._verification import plan as checks  # noqa: PLC0415
+
+    job = make_job(tmp_path)
+    plan = job.plan
+    with patch.object(
+        checks, "verify_metric_signature", wraps=checks.verify_metric_signature
+    ) as verify:
+        with d.session():
+            for _ in range(2):
+                d._check_inputs(tmp_path, plan, job.binary)
+            assert verify.call_count == 1
+            shape = plan.metric.signature
+            assert not isinstance(shape, str)
+            edited = shape.model_copy(update={"names": ("right", "left")})
+            metric = plan.metric.model_copy(update={"signature": edited})
+            with pytest.raises(VerificationError, match="signature"):
+                d._check_inputs(
+                    tmp_path, plan.model_copy(update={"metric": metric}), job.binary
+                )
+            assert verify.call_count == 2
+        with d.session():
+            d._check_inputs(tmp_path, plan, job.binary)
+            assert verify.call_count == 3
+            (tmp_path / "workspace.py").write_text(FIXTURE + "# new bytes")
+            with pytest.raises(VerificationError, match="changed implementation"):
+                d._check_inputs(tmp_path, plan, job.binary)
