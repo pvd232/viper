@@ -83,13 +83,38 @@ private def agrees (rows : Array (Nat × Vector)) (c : Claim) : Bool :=
       check x y c.measured
   | _, _ => false
 
+/-- Keep the fork ahead of the second range, even with short-circuiting. -/
+@[noinline] private def joinRanges (left : Task Bool) (right : Bool) : Bool :=
+  left.get && right
+
+/-- Check disjoint ranges against the same prepared rows, with a bounded task tree. -/
+private def checkRanges (p : Claim → Bool) : Nat → List Claim → Bool
+  | 0, xs => xs.all p
+  | depth + 1, xs =>
+    if xs.length < 32 then xs.all p else
+      let n := xs.length / 2
+      let left := Task.spawn fun _ => checkRanges p depth (xs.take n)
+      let right := checkRanges p depth (xs.drop n)
+      joinRanges left right
+
+private theorem checkRanges_eq (p : Claim → Bool) (depth : Nat) (xs : List Claim) :
+    checkRanges p depth xs = xs.all p := by
+  induction depth generalizing xs with
+  | zero => rfl
+  | succ depth ih =>
+    rw [checkRanges]
+    split
+    · rfl
+    · simp only [joinRanges, Task.spawn, ih]
+      rw [← List.all_append, List.take_append_drop]
+
 /-- Admission includes every row. Convert each vector and norm only once. -/
 def validate (f : Frame) : Bool :=
   decide (f.ids ≠ []) && PackedFit.distinctFrom ∅ f.ids && decide ("" ∉ f.ids) &&
     decide (f.rows ≠ []) && decide (f.rows.map Prod.fst).Nodup &&
     f.rows.all (PackedFit.validRow f.ids.length) && decide (f.claims ≠ []) &&
-    f.claims.all (agrees ((f.rows.map (rowView f.ids.length)).map
-      (fun r => (r.1, prepare r.2))).toArray)
+    checkRanges (agrees ((f.rows.map (rowView f.ids.length)).map
+      (fun r => (r.1, prepare r.2))).toArray) 2 f.claims
 
 def verify (b : ByteArray) : Option String :=
   match (decode b).run 0 with
@@ -139,7 +164,7 @@ theorem sound {b : ByteArray} {nonce : String} (ok : verify b = some nonce) :
     split at ok
     · rename_i hv
       cases Option.some.inj ok
-      simp only [validate, Bool.and_eq_true, decide_eq_true_eq, PackedFit.distinctFrom_iff,
+      simp only [validate, checkRanges_eq, Bool.and_eq_true, decide_eq_true_eq, PackedFit.distinctFrom_iff,
         PackedFit.valid_iff, List.all_eq_true, and_assoc] at hv
       obtain ⟨hn,hd,_,he',hr,hu,hv,hc,all⟩ := hv
       have valid : Valid f.ids (f.rows.map (rowView f.ids.length)) := by

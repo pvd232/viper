@@ -119,6 +119,15 @@ def test_portable_frame(tmp_path: Path) -> None:
     # Each valid single claim is independently admissible. Both initial rows
     # point the same way, so exchanging a witness preserves the numerical value.
     probe.portable(source, claims[: claim.size], 1)
+    # Cross both fork thresholds. An odd split assigns the extra claim to
+    # the right. Corrupt matching words in each range and at the very end.
+    good = claims[: claim.size]
+    wrong = claim.pack(13, 0, 15, 1, 0, one - 1, one - 1)
+    for width in (31, 32, 33, 63, 64, 65):
+        probe.portable(source, good * width, width)
+    for index in (0, 15, 16, 31, 32, 47, 48, 64):
+        with pytest.raises(ResolutionError):
+            probe.portable(source, good * index + wrong + good * (64 - index), 65)
     for bad in (
         claims[: claim.size - 1],
         claims[: claim.size + 1],

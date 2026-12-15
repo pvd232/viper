@@ -85,6 +85,14 @@ arithmetic. `Portable.numerical_iff` connects the local tests to the nearest
 magnitude across the entire interval [0, 1], with even ties. A zero norm
 has a unique undefined result.
 
+The compiler uses `dot_eq_dotLoop` to accumulate exact integer products in
+one pass. The [batch checker](../../lean/Portable.lean) splits a range of
+at least 32 claims in half, up to two levels deep. Each task reads the
+same prepared rows. `checkRanges_eq` proves that joining the answers gives
+the same verdict as checking every claim in order, including odd splits.
+The runtime schedules up to four ranges. The checker binary has its own
+digest, so a consumer must pin its build before use.
+
 [Portable.certified_parity](../../lean/Portable.lean) gives one accepted
 outcome per admitted bank and ordered key pair. `Portable.reuse_iff`
 permits comparing later proposals to a certified result for those inputs.

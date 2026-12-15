@@ -5,6 +5,28 @@ namespace Portable
 /-- Exact dot product of coordinates in a common integral scale. -/
 def dot (x y : List Int) : Int := (List.zipWith (· * ·) x y).sum
 
+/-- Accumulate exact integer products directly, without a list of products. -/
+private def accumulate : List Int → List Int → Int → Int
+  | x :: xs, y :: ys, acc => accumulate xs ys (acc + x * y)
+  | _, _, acc => acc
+
+private theorem accumulate_eq (xs ys : List Int) (acc : Int) :
+    accumulate xs ys acc = acc + dot xs ys := by
+  induction xs generalizing ys acc with
+  | nil => simp [accumulate, dot]
+  | cons x xs ih =>
+    cases ys with
+    | nil => simp [accumulate, dot]
+    | cons y ys =>
+      rw [accumulate, ih, Int.add_assoc]
+      rfl
+
+private def dotLoop (xs ys : List Int) : Int := accumulate xs ys 0
+
+@[csimp] theorem dot_eq_dotLoop : @dot = @dotLoop := by
+  funext xs ys
+  simp [dotLoop, accumulate_eq]
+
 private theorem sq_nonneg (a : Int) : 0 ≤ a * a := by
   rw [← Int.natAbs_mul_self]
   omega
