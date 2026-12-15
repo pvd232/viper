@@ -302,7 +302,9 @@ For repeated execution of the same plan, create a tuple of distinct owners
 with `diagnostics.new_origin(stage)`. Pass that tuple as `origins` to
 `diagnostics.execute_many(plan, origins=owners, **paths)`. The path arguments
 are `root`, `artifact`, `binary` and `store`. Each isolated worker prepares once
-for this group, then scores every call for every owner in order. Use
+for this group and preserves call order within each owner. The verification
+worker scores the first owner last to expose order-dependent metric state.
+Both results return in the supplied owner order. Use
 `diagnostics.reload_many(plan, references, **paths)` to authenticate the files
 and compare their outcomes together. Each reference also works individually.
 

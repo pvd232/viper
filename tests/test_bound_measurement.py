@@ -62,10 +62,10 @@ def score(left: Center,right: Center)->float:
 """
 
 
-def make_job(root: Path, *, zero: bool = False) -> Job:
+def make_job(root: Path, *, zero: bool = False, fixture: str = FIXTURE) -> Job:
     """Compile an independent two-key declaration with three original occurrences."""
     module = root / "workspace.py"
-    module.write_text(FIXTURE)
+    module.write_text(fixture)
     score = load_metric_object(module, "score")
     decoder = sys.modules[score.__module__].decode
     binary = ROOT / "lean/.lake/build/bin/probe"
@@ -490,3 +490,32 @@ def test_unverified_group_publishes_nothing(tmp_path: Path, fault: str) -> None:
             store=tmp_path,
         )
     assert all(not (tmp_path / origin.file).exists() for origin in origins)
+
+
+def test_lockstep_counter_cannot_pass_as_stateless(tmp_path: Path) -> None:
+    """Expose a hidden counter that two identical worker schedules would miss."""
+    counter = FIXTURE.replace(
+        "return 2.0*float(left.weights[0])+float(right.weights[0])",
+        "return float(len(entries))",
+    )
+    job = make_job(tmp_path, fixture=counter)
+    owners = tuple(d.new_origin("counter") for _ in range(3))
+    paths = {
+        "root": tmp_path,
+        "artifact": job.path,
+        "binary": job.binary,
+        "store": tmp_path,
+    }
+    with pytest.raises(VerificationError, match="comparison"):
+        d.execute_many(job.plan, origins=owners, **paths)
+    assert all(not (tmp_path / owner.file).exists() for owner in owners)
+
+    # Attribution preserves the actual outcomes even when they disagree.
+    plan = job.plan.model_copy(update={"policy": "attribution"})
+    origins = tuple(d.new_origin("counter") for _ in range(3))
+    refs = d.execute_many(plan, origins=origins, **paths)
+    records = d.reload_many(plan, refs, **paths)
+    assert tuple(r.measurement.origin for r in records) == origins
+    assert tuple(r.verification.origin for r in records) == origins
+    assert [r.select("first").measurement.outcome.value for r in records] == [1, 4, 7]
+    assert [r.select("first").verification.outcome.value for r in records] == [7, 1, 4]

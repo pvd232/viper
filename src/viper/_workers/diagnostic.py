@@ -135,7 +135,15 @@ def execute(job: Job) -> tuple[Execution, ...]:
     """Certify once, then score each occurrence under its own authorization."""
     ready = _initialize(job)
     executions = []
-    for auth in (job.authorization, *job.following):
+    # A lockstep verifier can repeat the same hidden counter. Check the
+    # first owner last, without touching the order of calls within any owner.
+    rotate = job.purpose == "verification" and bool(job.following)
+    order = (
+        (*job.following, job.authorization)
+        if rotate
+        else (job.authorization, *job.following)
+    )
+    for auth in order:
         results = []
         for ordinal, call in enumerate(job.plan.calls):
             prepared = ready[call.request]
@@ -161,6 +169,9 @@ def execute(job: Job) -> tuple[Execution, ...]:
                 observations=tuple(results),
             )
         )
+    if rotate:
+        # Diagnostic.Batch.restore_order restores whole executions, IDs included.
+        executions.insert(0, executions.pop())
     return tuple(executions)
 
 

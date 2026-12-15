@@ -23,6 +23,20 @@ A first successful comparison gives evidence for that occurrence. An
 arithmetic replacement needs an equivalence argument or a per-result
 reference check. Logging the environment alone cannot fix reduction order.
 
+## Check for hidden metric state
+
+Suppose two processes both return a call counter. Running them in the
+same order can give identical answers for every owner. The verification
+worker runs the first owner last and returns whole executions to caller
+order before comparison. Calls within each owner retain their frozen order.
+
+[restore_order and rotation_iff](../../lean/Batch.lean) show why this works.
+A pure function of the owner produces the same report after reordering.
+For two workers with identical position-dependent histories, exact agreement
+after a one-step rotation requires a constant outcome across owners at each
+ordinal. This detects such counters in the bitwise profile. Other effects
+can still escape detection. Attribution continues to allow different values.
+
 ## One schema source
 
 [Occurrence.lean](../../lean/Occurrence.lean) reflects the same structure used

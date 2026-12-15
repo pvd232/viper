@@ -86,6 +86,30 @@ theorem reuse_eq (checked : p.checker.values p.source (p.observed bank) = true)
     ({ p with request := c.request } : Call A K V W P X) checked c.ready
   rw [entry, Option.map_some, eq]
 
+/-- Verify the tail first, then the first owner. Moving that last reply
+    back to the front preserves every pure, owner-specific observation. -/
+theorem restore_order {T : Type} (observe : Authorization → T)
+    (first : Authorization) (rest : List Authorization) :
+    let replies := (rest ++ [first]).map observe
+    replies.drop rest.length ++ replies.take rest.length =
+      (first :: rest).map observe := by
+  simp
+
+/-- If both workers have the same position-dependent history, a one-step
+    rotation can agree bit for bit only when the observations are constant.
+    Apply this per call ordinal, to outcome words without owner labels. -/
+theorem rotation_iff {T : Type} (x : T) (xs : List T) :
+    xs ++ [x] = x :: xs ↔ ∀ y ∈ xs, y = x := by
+  induction xs with
+  | nil => simp
+  | cons a xs ih =>
+    simp only [List.cons_append, List.cons.injEq, List.forall_mem_cons]
+    constructor
+    · rintro ⟨rfl, h⟩
+      exact ⟨rfl, ih.mp h⟩
+    · rintro ⟨rfl, h⟩
+      exact ⟨rfl, ih.mpr h⟩
+
 end Diagnostic.Batch
 
 #print axioms Diagnostic.Batch.accept_iff
