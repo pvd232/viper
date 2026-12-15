@@ -12,6 +12,8 @@ from ..benchmark import (
     MetricCriterionResult,
 )
 from ..evidence import (
+    MetricExecutionReceipt,
+    MetricVerificationReceipt,
     StorageFetcher,
     VerificationError,
     VerificationPolicy,
@@ -24,9 +26,7 @@ from ..metrics import (
     FloatComparator,
     Measurement,
     MetricDependency,
-    MetricExecutionReceipt,
     MetricSpec,
-    MetricVerificationReceipt,
     ResolvedMetricDependency,
     compare_metric_values,
     is_recomputed_metric,

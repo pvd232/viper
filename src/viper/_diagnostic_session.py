@@ -56,6 +56,7 @@ class Session:
     def __init__(self, reuse_workers: bool) -> None:
         self.workers = Workers() if reuse_workers else None
         self.accepted: tuple[object, ...] | None = None
+        self.signature_inputs: tuple[bytes, bytes, bytes] | None = None
 
 
 class Workers:

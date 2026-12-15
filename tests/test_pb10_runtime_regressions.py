@@ -19,8 +19,7 @@ from tests.test_verification_acceptance import (
 )
 from viper._verification.attempt import _verify_invocations
 from viper._verification.storage import RecordResolver, read_resolved_file
-from viper.evidence import VerificationError
-from viper.metrics import MetricVerificationReceipt
+from viper.evidence import MetricVerificationReceipt, VerificationError
 from viper.serialization import parse_yaml_bytes
 from viper.verification import verify_run_result
 from viper.worker import worker_python_path

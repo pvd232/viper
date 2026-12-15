@@ -10,7 +10,17 @@ from pathlib import Path
 from threading import RLock
 from types import MappingProxyType, ModuleType
 
+from .references import CallableRef, mismatch
+
 _IMPORT_LOCK = RLock()
+
+
+def verify_artifact_loader_bytes(reference: CallableRef, raw: bytes) -> None:
+    """Compare loader bytes with their frozen byte count and SHA-256."""
+    if difference := mismatch(raw, reference.bytes, reference.sha256):
+        from .artifact_loaders import ArtifactLoaderError  # noqa: PLC0415
+
+        raise ArtifactLoaderError(f"artifact.loader: loader {difference[0]} differs")
 
 
 @contextmanager

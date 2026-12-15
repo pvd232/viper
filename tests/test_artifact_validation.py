@@ -9,11 +9,11 @@ from tests.fixtures import (
     DEFAULT_ARTIFACT_LOADER_SOURCE,
     artifact_loader_ref,
 )
+from viper._modules import verify_artifact_loader_bytes
 from viper.artifact_loaders import (
     ArtifactLoaderError,
     ArtifactLoaderWorkerResult,
     ArtifactValidationResult,
-    verify_artifact_loader_bytes,
 )
 
 

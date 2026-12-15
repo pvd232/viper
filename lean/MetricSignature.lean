@@ -7,7 +7,8 @@ the concrete class and observes the callable. This checker decides whether
 its observed signature and ordered role assignment match the frozen plan. -/
 
 namespace MetricSignature
-open Artifact Lean
+open Artifact
+open Wire (Json)
 
 inductive Rule where
   | anyKeys

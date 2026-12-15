@@ -42,6 +42,8 @@ from viper.artifact_values import (
 from viper.authoring import freeze_run_plan
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import (
+    MetricExecutionReceipt,
+    MetricVerificationReceipt,
     VerificationError,
     VerificationPolicy,
     VerifiedProducerRun,
@@ -52,7 +54,6 @@ from viper.execution._offload_worker import drain_once
 from viper.execution.errors import RunError
 from viper.execution.results import RunExecutionResult
 from viper.experiments import ExperimentSpec, VariantSpec
-from viper.metrics import MetricExecutionReceipt, MetricVerificationReceipt
 from viper.outputs import OutputSpec
 from viper.references import (
     FileIdentity,

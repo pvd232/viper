@@ -20,9 +20,8 @@ from pydantic import Field
 from ._cloud import canonical_json_bytes
 from ._entity_probe import Probe, ResolutionError, envelope, label, u32
 from ._file_identity import identify_path
-from ._modules import load_module
+from ._modules import load_module, verify_artifact_loader_bytes
 from ._schema import ProtocolModel
-from .artifact_loaders import verify_artifact_loader_bytes
 from .artifact_values import FileObject
 from .ids import OutputName, RunId, StageId
 from .outputs import EntitySpec, OutputSpec

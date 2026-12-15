@@ -12,10 +12,10 @@ from .._metric_signature import MetricSignature
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from ..artifact_values import ArtifactObject
+from ..evidence import MetricExecutionReceipt
 from ..execution._metric import MetricWorkerContext, MetricWorkerResult
 from ..metrics import (
     MetricContext,
-    MetricExecutionReceipt,
     is_recomputed_metric,
     load_metric,
     validate_metric_definition,
