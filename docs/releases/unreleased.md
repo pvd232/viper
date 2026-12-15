@@ -4,6 +4,9 @@ The current release is [0.7.5](0.7.5.md).
 
 ## Verified diagnostics
 
+Preview candidate 0.7.6b5 adds [portable cosine](../reference/api.md#portable-cosine).
+Plan digests and observations use schema-order JSON in this version.
+
 Preview candidate 0.7.6b4 adds [optional worker reuse](../reference/api.md#keep-workers-for-successive-requests)
 with `diagnostics.session(reuse_workers=True)`. Each bitwise session binds
 its diagnostic references to the first sweep for replay.

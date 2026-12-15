@@ -112,7 +112,9 @@ def _initialize(job: Job) -> dict[Request, _Call]:
             or not _immutable_value(slot.value, first)
         ):
             raise ResolutionError("invalid certified argument")
-        if plan.domain == "zero_norm" and not np.any(slot.value.weights):
+        if plan.domain == "zero_norm" and not np.any(
+            slot.value.weights.view("<u4") & 0x7FFFFFFF
+        ):
             zeros.add(key)
     ready: dict[Request, _Call] = {}
     for request in requests:

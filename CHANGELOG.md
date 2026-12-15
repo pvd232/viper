@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.7.6b5 — Development candidate
+
+- Add `portable_cosine` to frozen diagnostic plans. Lean checks each worker's
+  binary64 result against the original binary32 inputs before publication
+  and on independent reload.
+- Encode plans and records in schema order. Replay files with the writing
+  version of VIPER.
+
 ## 0.7.6b4 — Development candidate
 
 - Keep two workers alive for one stateless plan with

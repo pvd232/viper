@@ -320,7 +320,8 @@ def execute_many(
         raise
     references = []
     for auth, record in zip(group, records, strict=True):
-        data = canonical_json_bytes(record)
+        # Hash and publish the same bytes without an intermediate Python tree.
+        data = record.model_dump_json().encode()
         with (store / auth.origin.file).open("xb") as stream:
             stream.write(data)
         references.append(

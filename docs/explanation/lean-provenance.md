@@ -76,6 +76,24 @@ checker file observation and each distinct ordered binding and outcome pair.
 The implementation depends on truthful file observations and stateless
 metrics. A rejected reply invalidates the pair for the rest of the session.
 
+## Portable cosine
+
+The [cosine checker](../../lean/Portable/Cosine.lean) represents finite
+binary32 coordinates in units of 2⁻¹⁴⁹. For dot product D and product B of
+squared norms, it compares D²/B to squared binary64 midpoints using integer
+arithmetic. `Portable.numerical_iff` connects the local tests to the nearest
+magnitude across the entire interval [0, 1], with even ties. A zero norm
+has a unique undefined result.
+
+[Portable.certified_parity](../../lean/Portable.lean) gives one accepted
+outcome per admitted bank and ordered key pair. `Portable.reuse_iff`
+permits comparing later proposals to a certified result for those inputs.
+[Probe.portable_sound](../../lean/Probe.lean) links successful dispatch to
+the decoded claims. VIPER binds the policy to the plan and checks both
+workers before writing and during independent reload. The host must
+authenticate the source, encode the intended bindings and words faithfully,
+and run the pinned checker. Other metrics need their own numerical theorem.
+
 ## One schema source
 
 [Occurrence.lean](../../lean/Occurrence.lean) reflects the same structure used

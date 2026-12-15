@@ -19,10 +19,36 @@ from .._diagnostic import (
     check_authorizations,
 )
 from .._diagnostic_session import current
-from .._entity_probe import Probe, ResolutionError
+from .._entity_probe import Probe
+from .._entity_resolution import packed_source
 from .._file_identity import open_file
 from ..evidence import VerificationError
 from ..references import FileIdentity
+
+Binding = tuple[tuple[str, int, int], ...]
+Scores = tuple[int, int | None, int | None]
+
+
+def _certify_cosine(
+    plan: DiagnosticPlan,
+    raw: bytes | Path,
+    pairs: dict[tuple[Binding, Scores], Scores],
+    probe: Probe,
+) -> None:
+    """Send original rows and both outcomes, including explicit zero-norm claims."""
+    if isinstance(raw, Path):
+        with open_file(raw, expected=plan.source.identity) as stream:
+            raw = stream.read()
+    source = packed_source(plan.source, raw)
+    claims = bytearray()
+    for binding, (zero, left, right) in pairs:
+        (_, left_key, i), (_, right_key, j) = binding
+        claims.extend(
+            struct.pack(
+                "<IIIIIQQ", left_key, i, right_key, j, zero, left or 0, right or 0
+            )
+        )
+    probe.portable(source, bytes(claims), len(pairs))
 
 
 def _word(outcome: Outcome) -> int | None:
@@ -90,8 +116,15 @@ def verify_records(
     try:
         with source as stream, np.load(stream) as archive:
             keys = archive[entity.key_field].tolist()
+            # Ignore the sign of zero without flushing subnormal inputs to zero.
             zero_rows = (
-                set(np.flatnonzero(~archive[entity.row_field].any(axis=1)).tolist())
+                set(
+                    np.flatnonzero(
+                        ~(archive[entity.row_field].view("<u4") & 0x7FFFFFFF).any(
+                            axis=1
+                        )
+                    ).tolist()
+                )
                 if plan.domain == "zero_norm"
                 else set()
             )
@@ -106,7 +139,7 @@ def verify_records(
         raise VerificationError("ambiguous source binding")
     # Diagnostic.group_compare_iff covers all actual pairs across owners.
     # Keep the ordered binding in the cache key even for equal scores.
-    pairs: dict[tuple[object, ...], tuple[int, int | None, int | None]] = {}
+    pairs: dict[tuple[Binding, Scores], Scores] = {}
     for i, call in enumerate(plan.calls):
         try:
             expected = tuple((role, k, locations[k]) for role, k in call.request)
@@ -138,13 +171,18 @@ def verify_records(
         if state.accepted == decision:
             return
     try:
-        probe.check(
-            plan.policy.encode("ascii"),
-            b"binary64/v1",
-            json.dumps(list(pairs.values()), separators=(",", ":")).encode(),
-            "compare",
-        )
-    except ResolutionError as exc:
+        if plan.policy == "portable_cosine":
+            # Portable.reuse_iff permits reuse only after the full binding,
+            # plan digest, executable and both score words match this decision.
+            _certify_cosine(plan, raw, pairs, probe)
+        else:
+            probe.check(
+                plan.policy.encode("ascii"),
+                b"binary64/v1",
+                json.dumps(list(pairs.values()), separators=(",", ":")).encode(),
+                "compare",
+            )
+    except (OSError, ValueError, struct.error) as exc:
         raise VerificationError("diagnostic outcome comparison failed") from exc
     if state is not None:
         state.accepted = decision

@@ -193,6 +193,18 @@ class Probe:
         with self if self._process is None else nullcontext():
             self._exchange(frame, b"ACCEPT " + nonce + b"\n")
 
+    def portable(self, source: bytes, claims: bytes, count: int) -> None:
+        """Ask the pinned executable to certify the score words from source bits."""
+        nonce = secrets.token_hex(16)
+        self._send(
+            5,
+            nonce.encode("ascii"),
+            label(nonce) + label("VIPER-COS-1"),
+            source,
+            u32(count),
+            claims,
+        )
+
     def packed(
         self, source: bytes, request: bytes, observed: bytes, *, full: bool = False
     ) -> None:
