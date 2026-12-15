@@ -1,0 +1,40 @@
+# Portable metrics checklist
+
+[Contract](../contracts/portable-metrics.md) · [Testing guide](../docs/development/testing.md) · [File placement](#where-files-go)
+
+Work in order. Retain the existing checker until the replacement has proofs, runtime correspondence tests and review. Each box covers a proposed capability.
+
+## Lean language and proofs
+
+- [ ] **PM-01 · Typed expressions.** Start in the [Portable module directory](../lean/Portable/) with a new `Expression.lean`. Represent the expanded four-vector expression and squared distance using shared constructors. Reject a scalar as a dot operand and two equal-length vectors with different axes.
+- [ ] **PM-02 · Exact semantics.** Evaluate rational constants, signs and cancellation. For distinct basis vectors $a,b$, setting $(c,d)$ to $(a,b)$, $(b,a)$ and $(a,a)$ must yield 1, −1 and 0 respectively. Reject missing roles.
+- [ ] **PM-03 · Compositional correctness.** Prove evaluator agreement for all constructors. Replay both examples and inspect the proof axioms. Reversing subtraction must fail a signed example.
+- [ ] **PM-04 · Optimization.** Prove the four-dot rewrite for all aligned inputs. Compare scalar-only and multi-output requests. Reject the loss of a requested component.
+- [ ] **PM-05 · Collection means.** Extend the proof. Check singleton and unequal collection sizes, equal values with distinct identities and a mean with nonunit norm. Reject empty collections, duplicate source positions and reordered axes.
+- [ ] **PM-06 · Portable encoding.** Prove the acceptance rule, existence, uniqueness and parity. Exercise halfway ties, zero signs, subnormals, overflow and undefined reasons. Reject matching proposals one representable step away from the correct word. Compare accepted words on both target hosts.
+
+## Authoring and verification
+
+- [ ] **PM-07 · Python authoring.** Compare extracted trees with the two Lean examples. Round-trip the versioned expression. Detect a changed role or constant. Reject unsupported operations. Use a single verifier for both examples.
+- [ ] **PM-08 · Provenance.** Publish and reload in a fresh process. Reject swapped roles even at equal values, a changed expression, stale owner and substituted checker. Run the [cosine regression tests](../tests/test_portable_cosine.py) and verify compatibility with records from their writing version.
+
+## Where files go
+
+These conventions apply to portable metrics. Keep shared library guarantees here. Applications own their input selection, private data and acceptance results.
+
+| Purpose | Location and naming |
+|---|---|
+| Specification and progress | [Contract](../contracts/portable-metrics.md) and [this checklist](portable-metrics.md). Both use the slug `portable-metrics`. |
+| Executable definitions and proofs | [Lean sources](../lean/Portable/). Keep each proof with the definition or transformation it justifies. |
+| Regression tests and fixed inputs | [Tests](../tests/), named `test_<behavior>.py`. Register each module’s cost tier and domain in [conftest](../tests/conftest.py). Use [test data](../tests/data/) for small inputs and [golden files](../tests/golden/) for reviewed expected answers. |
+| Repeatable standalone checks | [Tools](../tools/), named `verify_<behavior>.py` or `benchmark_<behavior>.py`. Keep the assertions that prevent regressions in tests. |
+| Retained verification results | `evidence/portable-metrics/<step>/<run-id>/` for a small summary or manifest when a checklist link alone is insufficient. Use the existing run or CI job ID, with a host or attempt suffix when needed. |
+| Generated output | Keep raw logs, builds and caches in temporary or CI storage. Put durable bulk results in versioned artifact storage. Record the immutable reference and digest alongside the check result. |
+
+## Commit and close a step
+
+Use the ID in the commit subject, for example `[PM-04] Prove the bilinear rewrite`. For combined changes, use one `PairBlock: PM-04` style trailer per step. Preserve IDs when squashing. Use descriptive test names independent of step numbering.
+
+Check a box after its listed checks pass. Append the tested commit, command and result or a link to those details. For a cross-host claim include the environment, input identity, checker digest and result digest per host. Write a fresh record for a rerun. Reopen a step if its evidence becomes invalid.
+
+This checklist uses ordinary Git review and focused proofs and tests. Formal gate plans, generated receipts and per-step release tags are outside this workflow.
