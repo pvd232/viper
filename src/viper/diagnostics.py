@@ -24,7 +24,6 @@ from ._diagnostic import (
     DiagnosticRecord,
     DiagnosticRef,
     Execution,
-    FieldValue,
     Invocation,
     Job,
     Origin,
@@ -32,12 +31,13 @@ from ._diagnostic import (
     Runtime,
     ZeroNorm,
     digest,
+    executions_json,
 )
 from ._entity_probe import Probe
 from ._entity_resolution import EntitySource
 from ._file_identity import verification_scope
 from ._metric_signature import MetricSignature
-from ._verification.diagnostic import verify_record
+from ._verification.diagnostic import verify_records
 from ._verification.plan import verify_metric_signature
 from .authoring import _compile_metric, _freeze_output, _new_run_id
 from .evidence import VerificationError
@@ -57,9 +57,11 @@ __all__ = [
     "Policy",
     "ZeroNorm",
     "execute",
+    "execute_many",
     "new_origin",
     "plan",
     "reload",
+    "reload_many",
     "session",
     "source",
 ]
@@ -131,8 +133,8 @@ def plan(
     )
 
 
-def _dispatch(job: Job) -> Execution:
-    """Use a fresh interpreter and private pipes for each authorized purpose."""
+def _dispatch(job: Job) -> tuple[Execution, ...]:
+    """Run one isolated purpose for the entire ordered set of owners."""
     result = subprocess.run(
         [sys.executable, "-m", "viper._workers.diagnostic"],
         input=canonical_json_bytes(job),
@@ -146,7 +148,7 @@ def _dispatch(job: Job) -> Execution:
             "diagnostic worker failed: " + (detail[-1] if detail else "no result")
         )
     try:
-        return Execution.model_validate_json(result.stdout)
+        return executions_json.validate_json(result.stdout)
     except ValueError as exc:
         raise VerificationError("invalid invocation evidence or outcome") from exc
 
@@ -187,65 +189,93 @@ def execute(
     origin: Origin,
     store: Path,
 ) -> DiagnosticRef:
-    """Authorize two children, validate the complete record and publish exactly once."""
+    """Execute one independent measurement and verification."""
+    (reference,) = execute_many(
+        plan,
+        root=root,
+        artifact=artifact,
+        binary=binary,
+        origins=(origin,),
+        store=store,
+    )
+    return reference
+
+
+def execute_many(
+    plan: DiagnosticPlan,
+    *,
+    root: Path,
+    artifact: Path,
+    binary: Path,
+    origins: tuple[Origin, ...],
+    store: Path,
+) -> tuple[DiagnosticRef, ...]:
+    """Run one frozen plan for distinct owners in two isolated workers.
+
+    Each worker retains its prepared inputs for this group only. Every call
+    runs again for every origin. Validate the entire group before publishing.
+    """
+    if not origins or len({o.file for o in origins}) != len(origins):
+        raise VerificationError("expected distinct diagnostic origins")
     device = _check_inputs(root, plan, binary)
     raw = artifact.read_bytes()
-    if (
-        FileIdentity.from_bytes(raw) != plan.source.identity
-        or Runtime.current() != plan.runtime
-    ):
+    if FileIdentity.from_bytes(raw) != plan.source.identity:
         raise VerificationError("diagnostic binding or runtime changed")
-    auth = Authorization(
-        origin=origin,
-        plan=digest(plan),
-        measurement=secrets.token_hex(16),
-        verification=secrets.token_hex(16),
+    fingerprint = digest(plan)
+    group = tuple(
+        Authorization(
+            origin=origin,
+            plan=fingerprint,
+            measurement=secrets.token_hex(16),
+            verification=secrets.token_hex(16),
+        )
+        for origin in origins
     )
-    # Reserve before either child can enter. A crash leaves an indeterminate
-    # attempt. Recovery always allocates a fresh origin and execution IDs.
-    path = store / origin.file
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with path.with_name("authorization.json").open("xb") as stream:
-            stream.write(canonical_json_bytes(auth))
-    except FileExistsError as exc:
-        raise VerificationError(
-            "duplicate invocation or indeterminate attempt"
-        ) from exc
-    if path.exists():
-        raise VerificationError("duplicate invocation file")
     job = Job(
         root=root.resolve(),
         path=artifact.resolve(),
         binary=binary.resolve(),
         checked_file=device.checked_file,
-        authorization=auth,
+        authorization=group[0],
+        following=group[1:],
         plan=plan,
         purpose="measurement",
     )
+    job.check()
+    # Reserve all owners before either worker starts. A failed reservation or
+    # interrupted publication leaves a consumed attempt. Retry with new origins.
+    for auth in group:
+        path = store / auth.origin.file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.with_name("authorization.json").open("xb") as stream:
+                stream.write(canonical_json_bytes(auth))
+        except FileExistsError as exc:
+            raise VerificationError(
+                "duplicate invocation or indeterminate attempt"
+            ) from exc
+        if path.exists():
+            raise VerificationError("duplicate invocation file")
     with ThreadPoolExecutor(max_workers=2) as pool:
         a = pool.submit(_dispatch, job)
         b = pool.submit(_dispatch, job.model_copy(update={"purpose": "verification"}))
         left, right = a.result(), b.result()
-    record = DiagnosticRecord(
-        plan=plan,
-        measurement=left,
-        verification=right,
-        fields=tuple(
-            FieldValue(
-                field=r.field,
-                ordinal=r.ordinal,
-                execution=left.execution,
-                outcome=r.outcome,
-            )
-            for r in left.observations
-        ),
+    if len(left) != len(group) or len(right) != len(group):
+        raise VerificationError("missing or extra diagnostic execution")
+    records = tuple(
+        DiagnosticRecord(plan=plan, measurement=m, verification=v)
+        for m, v in zip(left, right, strict=True)
     )
-    verify_record(plan, auth, raw, record, device)
-    data = canonical_json_bytes(record)
-    with path.open("xb") as stream:
-        stream.write(data)
-    return DiagnosticRef(authorization=auth, identity=FileIdentity.from_bytes(data))
+    verify_records(plan, raw, tuple(zip(group, records, strict=True)), device)
+    references = []
+    for auth, record in zip(group, records, strict=True):
+        data = canonical_json_bytes(record)
+        with (store / auth.origin.file).open("xb") as stream:
+            stream.write(data)
+        references.append(
+            DiagnosticRef(authorization=auth, identity=FileIdentity.from_bytes(data))
+        )
+    return tuple(references)
 
 
 def reload(
@@ -258,6 +288,29 @@ def reload(
     store: Path,
 ) -> DiagnosticRecord:
     """Reload the original execution without rescoring."""
+    (record,) = reload_many(
+        plan, (reference,), root=root, artifact=artifact, binary=binary, store=store
+    )
+    return record
+
+
+def reload_many(
+    plan: DiagnosticPlan,
+    references: tuple[DiagnosticRef, ...],
+    *,
+    root: Path,
+    artifact: Path,
+    binary: Path,
+    store: Path,
+) -> tuple[DiagnosticRecord, ...]:
+    """Authenticate each original file and check all outcomes in one pass."""
+    probe = _check_inputs(root, plan, binary)
+    records = tuple((ref.authorization, _read_record(store, ref)) for ref in references)
+    verify_records(plan, artifact.read_bytes(), records, probe)
+    return tuple(record for _, record in records)
+
+
+def _read_record(store: Path, reference: DiagnosticRef) -> DiagnosticRecord:
     auth = reference.authorization
     path = store / auth.origin.file
     if path.with_name("authorization.json").read_bytes() != canonical_json_bytes(auth):
@@ -266,9 +319,6 @@ def reload(
     if FileIdentity.from_bytes(data) != reference.identity:
         raise VerificationError("diagnostic binding file changed")
     try:
-        record = DiagnosticRecord.model_validate_json(data)
+        return DiagnosticRecord.model_validate_json(data)
     except ValueError as exc:
         raise VerificationError("invalid invocation evidence or outcome") from exc
-    probe = _check_inputs(root, plan, binary)
-    verify_record(plan, auth, artifact.read_bytes(), record, probe)
-    return record

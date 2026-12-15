@@ -16,7 +16,7 @@ from tests.test_entity_resolution import KEYS, ROOT, _fit
 from viper import _entity_resolution as er
 from viper import _subprocess as subprocess
 from viper import diagnostics as d
-from viper._diagnostic import Authorization, Job, digest
+from viper._diagnostic import Authorization, Job, Outcome, digest
 from viper._entity_probe import Probe, ResolutionError
 from viper._file_identity import identify_path
 from viper._verification.diagnostic import verify_record
@@ -62,10 +62,10 @@ def score(left: Center,right: Center)->float:
 """
 
 
-def make_job(root: Path, *, zero: bool = False) -> Job:
+def make_job(root: Path, *, zero: bool = False, fixture: str = FIXTURE) -> Job:
     """Compile an independent two-key declaration with three original occurrences."""
     module = root / "workspace.py"
-    module.write_text(FIXTURE)
+    module.write_text(fixture)
     score = load_metric_object(module, "score")
     decoder = sys.modules[score.__module__].decode
     binary = ROOT / "lean/.lake/build/bin/probe"
@@ -148,7 +148,7 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
             return observe(slot)
 
         with patch.object(er, "_observe", capture):
-            result = worker.execute(job)
+            (result,) = worker.execute(job)
         assert load.call_count == 1
     entries = sys.modules[implementation.__module__].entries
     assert tuple(observed) == KEYS and len(entries) == 3
@@ -228,21 +228,12 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
 
 def paired(job: Job) -> d.DiagnosticRecord:
     """Construct records from two separately initialized test executions."""
-    left = worker.execute(job)
-    right = worker.execute(job.model_copy(update={"purpose": "verification"}))
+    (left,) = worker.execute(job)
+    (right,) = worker.execute(job.model_copy(update={"purpose": "verification"}))
     return d.DiagnosticRecord(
         plan=job.plan,
         measurement=left,
         verification=right,
-        fields=tuple(
-            d.FieldValue(
-                field=r.field,
-                execution=left.execution,
-                ordinal=r.ordinal,
-                outcome=r.outcome,
-            )
-            for r in left.observations
-        ),
     )
 
 
@@ -379,3 +370,152 @@ def test_checked_executable_lifetime(tmp_path: Path) -> None:
                 worker.execute(child)
             enter.assert_not_called()
         assert hashing.call_count >= 2
+
+
+def test_owners_share_inputs_only(tmp_path: Path) -> None:
+    """Admit once per purpose and execute every requested occurrence."""
+    job = make_job(tmp_path)
+    auth = job.authorization
+    other = Authorization(
+        origin=d.new_origin("diagnose"),
+        plan=auth.plan,
+        measurement="c" * 32,
+        verification="d" * 32,
+    )
+    group = job.model_copy(update={"following": (other,)})
+    score = load_metric_object(tmp_path / "workspace.py", "score")
+    with (
+        patch.object(worker, "_initialize", wraps=worker._initialize) as prepare,
+        patch.object(worker, "load_metric_object", return_value=score),
+    ):
+        first, second = worker.execute(group)
+    assert prepare.call_count == 1
+    assert (first.origin, second.origin) == (auth.origin, other.origin)
+    assert (first.execution, second.execution) == (auth.measurement, other.measurement)
+    assert first.observations == second.observations
+    entries = sys.modules[score.__module__].entries
+    width = len(job.plan.calls)
+    assert len(entries) == 2 * width
+    for args, repeated in zip(entries[:width], entries[width:], strict=True):
+        assert all(a is b for a, b in zip(args, repeated, strict=True))
+
+    for bad in (
+        {"origin": auth.origin},
+        {"plan": "0" * 64},
+        {"verification": auth.measurement},
+        {"measurement": auth.verification},
+    ):
+        forged = job.model_copy(update={"following": (other.model_copy(update=bad),)})
+        with (
+            patch.object(worker._Call, "invoke") as enter,
+            pytest.raises(VerificationError),
+        ):
+            worker.execute(forged)
+        enter.assert_not_called()
+
+
+def test_independent_batch_publication(tmp_path: Path) -> None:
+    """Persist separate owners and reject repeated reservations."""
+    job = make_job(tmp_path, zero=True)
+    origins = (job.authorization.origin, d.new_origin("diagnose"))
+    paths: dict[str, Path] = {
+        "root": tmp_path,
+        "artifact": job.path,
+        "binary": job.binary,
+        "store": tmp_path,
+    }
+    with patch.object(d, "_dispatch", wraps=d._dispatch) as dispatch:
+        refs = d.execute_many(job.plan, origins=origins, **paths)
+    assert dispatch.call_count == 2
+    ids = {
+        token
+        for ref in refs
+        for token in (ref.authorization.measurement, ref.authorization.verification)
+    }
+    assert len(ids) == 4
+    records = d.reload_many(job.plan, refs, **paths)
+    assert len(records) == 2
+    with pytest.raises(VerificationError, match="binding"):
+        d.reload_many(job.plan, refs * 2, **paths)
+    for origin, ref, grouped in zip(origins, refs, records, strict=True):
+        record = d.reload(job.plan, ref, **paths)
+        assert grouped == record
+        address = grouped.select("again").address
+        assert address == (origin.run, origin.attempt, origin.stage, origin.file, 2)
+        assert record.measurement.origin == record.verification.origin == origin
+        assert record.fields[0].outcome.reason == "zero_norm"
+        assert "fields" not in record.model_dump()
+        assert record.fields[1].outcome is record.measurement.observations[1].outcome
+    with patch.object(d, "_dispatch") as launch:
+        for invalid in ((), (origins[0], origins[0]), origins):
+            with pytest.raises(VerificationError):
+                d.execute_many(job.plan, origins=invalid, **paths)
+        launch.assert_not_called()
+    (tmp_path / origins[-1].file).write_bytes(b"{}")
+    with pytest.raises(VerificationError, match="file changed"):
+        d.reload_many(job.plan, refs, **paths)
+
+
+@pytest.mark.parametrize("fault", ["missing", "reordered", "last_score"])
+def test_unverified_group_publishes_nothing(tmp_path: Path, fault: str) -> None:
+    """Even a bad final execution keeps every result out of the store."""
+    job = make_job(tmp_path)
+    origins = (job.authorization.origin, d.new_origin("diagnose"))
+
+    real_dispatch = d._dispatch
+
+    def dispatch(request: Job) -> tuple[d.Execution, ...]:
+        values = real_dispatch(request)
+        if request.purpose == "measurement":
+            return values
+        if fault == "missing":
+            return values[:-1]
+        if fault == "reordered":
+            return values[::-1]
+        earlier, last = values
+        *prev, end = last.observations
+        altered = end.model_copy(update={"outcome": Outcome(value=-125.0)})
+        return earlier, last.model_copy(update={"observations": (*prev, altered)})
+
+    with (
+        patch.object(d, "_dispatch", side_effect=dispatch),
+        pytest.raises(VerificationError),
+    ):
+        d.execute_many(
+            job.plan,
+            root=tmp_path,
+            artifact=job.path,
+            binary=job.binary,
+            origins=origins,
+            store=tmp_path,
+        )
+    assert all(not (tmp_path / origin.file).exists() for origin in origins)
+
+
+def test_lockstep_counter_cannot_pass_as_stateless(tmp_path: Path) -> None:
+    """Expose a hidden counter that two identical worker schedules would miss."""
+    counter = FIXTURE.replace(
+        "return 2.0*float(left.weights[0])+float(right.weights[0])",
+        "return float(len(entries))",
+    )
+    job = make_job(tmp_path, fixture=counter)
+    owners = tuple(d.new_origin("counter") for _ in range(3))
+    paths = {
+        "root": tmp_path,
+        "artifact": job.path,
+        "binary": job.binary,
+        "store": tmp_path,
+    }
+    with pytest.raises(VerificationError, match="comparison"):
+        d.execute_many(job.plan, origins=owners, **paths)
+    assert all(not (tmp_path / owner.file).exists() for owner in owners)
+
+    # Attribution preserves the actual outcomes even when they disagree.
+    plan = job.plan.model_copy(update={"policy": "attribution"})
+    origins = tuple(d.new_origin("counter") for _ in range(3))
+    refs = d.execute_many(plan, origins=origins, **paths)
+    records = d.reload_many(plan, refs, **paths)
+    assert tuple(r.measurement.origin for r in records) == origins
+    assert tuple(r.verification.origin for r in records) == origins
+    assert [r.select("first").measurement.outcome.value for r in records] == [1, 4, 7]
+    assert [r.select("first").verification.outcome.value for r in records] == [7, 1, 4]

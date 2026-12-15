@@ -3084,6 +3084,19 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         with self.assertRaisesRegex(VerificationError, "containing attempt"):
             verify_run_result(retried_run, policy=POLICY, fetcher=store.fetch)
 
+    def test_measurement_path_has_one_source_per_attempt(self) -> None:
+        """Two storage revisions cannot own the same logical record address."""
+        run, store, _ = build_complete_fixture()
+        attempt = fetch_attempt(store, run.attempts[0])
+        first = attempt.measurement_files[0]
+        other = hf_file("0" * 40, first.stored_at.path)
+        self.assertNotEqual(other, first.stored_at)
+        second = first.model_copy(update={"stored_at": other})
+        with self.assertRaisesRegex(ValueError, "measurement file paths"):
+            RunAttempt.model_validate(
+                {**attempt.model_dump(), "measurement_files": (first, second)}
+            )
+
     def test_run_accepts_shared_snapshot_for_verified_evidence(self) -> None:
         """Verify exact evidence identities across a shared storage snapshot."""
         resolved_run, store, _ = build_complete_fixture()

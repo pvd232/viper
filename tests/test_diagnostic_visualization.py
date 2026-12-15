@@ -53,15 +53,17 @@ def test_original_occurrences(
 
 def test_reject_substitution(record: DiagnosticRecord) -> None:
     """Reject even an equal-valued field with a substituted occurrence."""
-    a, b, c = record.fields
-    for fields in (
+    a, b, c = record.measurement.observations
+    for rows in (
         (a, b),
         (c, b, a),
-        (a, b, c.model_copy(update={"execution": record.verification.execution})),
-        (a, b, c.model_copy(update={"outcome": Outcome(value=0.0)})),
+        (a, b, c.model_copy(update={"field": a.field})),
+        (a, b, c.model_copy(update={"binding": b.binding})),
+        (a, b, c.model_copy(update={"ordinal": 0})),
     ):
+        wrong = record.measurement.model_copy(update={"observations": rows})
         with pytest.raises(VerificationError):
-            diagnostic_svg(record.model_copy(update={"fields": fields}))
+            diagnostic_svg(record.model_copy(update={"measurement": wrong}))
     plan = record.plan.model_copy(update={"policy": "absolute"})
     with pytest.raises(VerificationError):
         diagnostic_svg(record.model_copy(update={"plan": plan}))
@@ -78,12 +80,10 @@ def test_single_attribution(record: DiagnosticRecord) -> None:
             "calls": record.plan.calls[:1],
         }
     )
-    field = record.fields[0]
     left = record.measurement.observations[0]
     edits = {"plan": digest(plan), "observations": (left,)}
     single = DiagnosticRecord(
         plan=plan,
-        fields=(field,),
         measurement=record.measurement.model_copy(update=edits),
         verification=record.verification.model_copy(update=edits),
     )
@@ -98,12 +98,11 @@ def test_finite_range(record: DiagnosticRecord) -> None:
     """Keep all 171 occurrences and avoid overflow across opposite extremes."""
     maximum = sys.float_info.max
     values = [-maximum, -0.0, maximum] * 57
-    calls, fields, entries = [], [], []
+    calls, entries = [], []
     for i, value in enumerate(values):
         name = f"score_{i}"
         update = {"ordinal": i, "field": name, "outcome": Outcome(value=value)}
         calls.append(record.plan.calls[1].model_copy(update={"field": name}))
-        fields.append(record.fields[1].model_copy(update=update))
         entries.append(record.measurement.observations[1].model_copy(update=update))
     plan = record.plan.model_copy(
         update={"calls": tuple(calls), "policy": "attribution"}
@@ -114,7 +113,6 @@ def test_finite_range(record: DiagnosticRecord) -> None:
     )
     many = DiagnosticRecord(
         plan=plan,
-        fields=tuple(fields),
         measurement=record.measurement.model_copy(update=observed),
         verification=record.verification.model_copy(
             update={**observed, "observations": comparison}
@@ -127,6 +125,5 @@ def test_finite_range(record: DiagnosticRecord) -> None:
     assert 0 < x < y < z < int(root.attrib["width"])
     assert y == (x + z) / 2
     assert root.findall("{*}g")[1][4].text == "-0.0"
-    fields[1] = fields[1].model_copy(update={"outcome": Outcome(value=0.0)})
-    with pytest.raises(VerificationError):
-        diagnostic_svg(many.model_copy(update={"fields": tuple(fields)}))
+    assert many.fields[1].outcome is entries[1].outcome
+    assert many.select("score_1").field.outcome is entries[1].outcome

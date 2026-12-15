@@ -4,6 +4,12 @@ The current release is [0.7.5](0.7.5.md).
 
 ## Verified diagnostics
 
+Preview candidate 0.7.6b3 groups repeated executions of a frozen plan with
+`execute_many` and `reload_many`. Every owner keeps separate execution IDs.
+Fields are projections of the original observations. Use the writing
+release to read older files. Catalog measurement rows include attempt and
+original ordinal. Rebuild the local index with `catalog-refresh`.
+
 Each worker certifies a complete control fit once, checks the frozen
 assignments together and records each invocation. Reload and plot the
 [verified fields](../reference/api.md#verified-diagnostic-calls) without

@@ -12,21 +12,21 @@ from typing import Annotated, Literal, Self
 
 import numpy as np
 from numpy import __config__ as config
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 
 from ._cloud import canonical_json_bytes
 from ._entity_resolution import EntitySource
 from ._file_identity import FileObservation
 from ._metric_signature import MetricSignature
+from ._occurrence import Natural, ObservationModel
 from ._schema import SHA256, ProtocolModel, RelPath, Symbol
 from .evidence import VerificationError
 from .ids import HumanId, RunId, StageId
-from .metrics import MetricSpec
+from .metrics import MeasurementAddress, MetricSpec
 from .references import FileIdentity
 
 Policy = Literal["bitwise", "absolute", "attribution"]
 Purpose = Literal["measurement", "verification"]
-Natural = Annotated[int, Field(strict=True, ge=0)]
 Positive = Annotated[int, Field(strict=True, gt=0)]
 Token = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
 
@@ -162,6 +162,22 @@ class Authorization(ProtocolModel):
         return self
 
 
+def check_authorizations(
+    plan: DiagnosticPlan, group: tuple[Authorization, ...]
+) -> None:
+    """Enforce Diagnostic.Batch.permit on each worker and before comparison."""
+    expected = digest(plan)
+    ids = {token for a in group for token in (a.measurement, a.verification)}
+    if (
+        not group
+        or not plan.calls
+        or any(a.plan != expected for a in group)
+        or len({a.origin.file for a in group}) != len(group)
+        or len(ids) != 2 * len(group)
+    ):
+        raise VerificationError("diagnostic binding or invocation differs")
+
+
 class Outcome(ProtocolModel):
     """Exactly one finite binary64 payload or a declared undefined reason."""
 
@@ -176,13 +192,8 @@ class Outcome(ProtocolModel):
         return self
 
 
-class Observation(ProtocolModel):
-    """The ordinal in this execution identifies one original measurement."""
-
-    ordinal: Natural
-    field: HumanId
-    binding: tuple[tuple[Symbol, Natural, Natural], ...] = Field(min_length=1)
-    outcome: Outcome
+class Observation(ObservationModel[Outcome]):
+    """Decode the Lean observation's optional binary64 word as a typed outcome."""
 
 
 class Execution(ProtocolModel):
@@ -218,24 +229,46 @@ class BoundMeasurement(ProtocolModel):
     metric: MetricSpec
     policy: Policy
 
+    @property
+    def address(self) -> MeasurementAddress:
+        """Locate this occurrence in its authenticated measurement file."""
+        return MeasurementAddress(
+            self.origin.run,
+            self.origin.attempt,
+            self.origin.stage,
+            self.origin.file,
+            self.measurement.ordinal,
+        )
+
 
 class DiagnosticRecord(ProtocolModel):
-    """Store both execution records and the exact diagnostic projection."""
+    """Store each original measurement and its independent verification."""
 
     plan: DiagnosticPlan
     measurement: Execution
     verification: Execution
-    fields: tuple[FieldValue, ...]
+
+    def _field(self, obs: Observation) -> FieldValue:
+        return FieldValue(
+            execution=self.measurement.execution,
+            field=obs.field,
+            ordinal=obs.ordinal,
+            outcome=obs.outcome,
+        )
+
+    @property
+    def fields(self) -> tuple[FieldValue, ...]:
+        """Project original measurements in order without storing a third score."""
+        return tuple(self._field(obs) for obs in self.measurement.observations)
 
     def select(self, name: str) -> BoundMeasurement:
         """Follow a verified field to its exact original occurrence by ordinal."""
-        for field in self.fields:
-            if field.field == name:
-                index = field.ordinal
+        for index, obs in enumerate(self.measurement.observations):
+            if obs.field == name:
                 return BoundMeasurement(
                     origin=self.measurement.origin,
-                    field=field,
-                    measurement=self.measurement.observations[index],
+                    field=self._field(obs),
+                    measurement=obs,
                     verification=self.verification.observations[index],
                     verifier=self.verification.execution,
                     source=self.plan.source,
@@ -262,14 +295,16 @@ class Job(ProtocolModel):
     plan: DiagnosticPlan
     authorization: Authorization
     purpose: Purpose
+    following: tuple[Authorization, ...] = ()
 
     def check(self) -> None:
-        """Reject a substituted plan or environment before invoking user code."""
-        if (
-            digest(self.plan) != self.authorization.plan
-            or Runtime.current() != self.plan.runtime
-        ):
+        """Admit one plan with distinct owners and fresh execution identities."""
+        check_authorizations(self.plan, (self.authorization, *self.following))
+        if Runtime.current() != self.plan.runtime:
             raise VerificationError("diagnostic binding or runtime changed")
+
+
+executions_json = TypeAdapter(tuple[Execution, ...])
 
 
 class ZeroNorm(ValueError):

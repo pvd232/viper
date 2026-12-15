@@ -15,7 +15,7 @@ from .._diagnostic import (
     Execution,
     Outcome,
     Purpose,
-    digest,
+    check_authorizations,
 )
 from .._entity_probe import Probe, ResolutionError
 from ..evidence import VerificationError
@@ -43,7 +43,9 @@ def _worker(
     ):
         raise VerificationError("invocation binding or execution identity differs")
     if tuple(o.ordinal for o in actual.observations) != tuple(range(len(plan.calls))):
-        raise VerificationError("missing or duplicate invocation")
+        raise VerificationError(
+            "diagnostic binding has a missing or duplicate invocation"
+        )
 
 
 def verify_record(
@@ -53,19 +55,25 @@ def verify_record(
     record: DiagnosticRecord,
     probe: Probe,
 ) -> None:
-    """Apply the same admission test before publication and on every reload."""
-    if (
-        record.plan != plan
-        or auth.plan != digest(plan)
-        or auth.measurement == auth.verification
-    ):
-        raise VerificationError("diagnostic binding or invocation differs")
+    """Apply the same admission test on reload as before publication."""
+    verify_records(plan, raw, ((auth, record),), probe)
+
+
+def verify_records(
+    plan: DiagnosticPlan,
+    raw: bytes,
+    records: tuple[tuple[Authorization, DiagnosticRecord], ...],
+    probe: Probe,
+) -> None:
+    """Check every worker and occurrence before comparing the entire group."""
+    check_authorizations(plan, tuple(auth for auth, _ in records))
+    for auth, record in records:
+        if record.plan != plan:
+            raise VerificationError("diagnostic binding or invocation differs")
+        _worker(plan, auth, record.measurement, "measurement")
+        _worker(plan, auth, record.verification, "verification")
     if FileIdentity.from_bytes(raw) != plan.source.identity:
         raise VerificationError("diagnostic binding points to changed producer bytes")
-    _worker(plan, auth, record.measurement, "measurement")
-    _worker(plan, auth, record.verification, "verification")
-    if len(record.fields) != len(plan.calls):
-        raise VerificationError("missing invocation field")
     entity = plan.source.declaration.entity
     if entity is None:
         raise VerificationError("missing binding declaration")
@@ -81,41 +89,28 @@ def verify_record(
     locations = {int(k): i for i, k in enumerate(keys)}
     if len(locations) != len(keys):
         raise VerificationError("ambiguous source binding")
-    # Diagnostic.compare_representatives_iff permits exactly this reduction.
+    # Diagnostic.group_compare_iff covers all actual pairs across owners.
     # Keep the ordered binding in the cache key even for equal scores.
     pairs: dict[tuple[object, ...], tuple[int, int | None, int | None]] = {}
     for i, call in enumerate(plan.calls):
-        left = record.measurement.observations[i]
-        right = record.verification.observations[i]
-        field = record.fields[i]
-        if (
-            field.field != call.field
-            or field.ordinal != i
-            or field.execution != auth.measurement
-            or left.field != call.field
-            or right.field != call.field
-        ):
-            raise VerificationError("diagnostic binding refers to another invocation")
         try:
             expected = tuple((role, k, locations[k]) for role, k in call.request)
         except KeyError as exc:
             raise VerificationError("missing binding key") from exc
-        if not expected or left.binding != expected or right.binding != expected:
-            raise VerificationError("invocation binding differs from plan")
-        measured = _word(left.outcome)
-        if (
-            field.outcome.reason != left.outcome.reason
-            or _word(field.outcome) != measured
-        ):
-            raise VerificationError("diagnostic binding changed the production outcome")
         zero = any(row in zero_rows for _, _, row in expected)
-        for item in (left, right):
-            if (item.outcome.reason == "zero_norm") != zero or (
-                item.outcome.value is None
-            ) != zero:
-                raise VerificationError("invalid outcome for the admitted inputs")
-        pair = (int(zero), measured, _word(right.outcome))
-        pairs[(expected, pair)] = pair
+        for _, record in records:
+            left = record.measurement.observations[i]
+            right = record.verification.observations[i]
+            # Diagnostic.project_iff identifies this exact measurement as the field.
+            for item in (left, right):
+                if item.field != call.field or not expected or item.binding != expected:
+                    raise VerificationError("invocation binding differs from plan")
+                if (item.outcome.reason == "zero_norm") != zero or (
+                    item.outcome.value is None
+                ) != zero:
+                    raise VerificationError("invalid outcome for the admitted inputs")
+            pair = (int(zero), _word(left.outcome), _word(right.outcome))
+            pairs[(expected, pair)] = pair
     # A single pure comparison pass follows all structural checks, even
     # for multi-field plans. A final invalid binding precludes every comparison.
     try:

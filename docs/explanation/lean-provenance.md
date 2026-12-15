@@ -2,45 +2,63 @@
 
 ## What runs today
 
-The [diagnostic worker](../../src/viper/_workers/diagnostic.py) starts with a
-fixed metric, an ordered list of requests and one authenticated source. Two
-independent workers each call Lean twice during initialization. One request
-checks every distinct assignment. The other checks the complete bank. Each
-worker closes its checker before scoring. The parent compares the results
-before publication and again on reload.
+A [diagnostic plan](../reference/api.md#verified-diagnostic-calls) fixes
+one source, loader, checker, metric, runtime, numerical policy and ordered
+set of calls. A group adds a finite list of distinct owners. For example,
+eight repetitions of 171 comparisons require two worker initializations.
+Each worker still makes 1,368 metric calls. Each owner receives a separate
+file, a measurement ID and an independent verification ID.
 
-| Claim | Implementation and boundary |
-|---|---|
-| Encoding preserves the frame and the acceptance decision. | [FrameCodec](../../lean/FrameCodec.lean) proves the Lean round trip. [Transport](../../lean/Probe.lean) verifies operation and length. The Python encoder must emit those bytes. |
-| A different combination of certified rows can reuse their evidence. | [CertifiedEntry](../../lean/CertifiedEntry.lean) proves entry equivalence. [MetricSignature](../../lean/MetricSignature.lean) checks the ordered roles and joint rule for every distinct request. Missing or disallowed keys stop the plan before scoring. |
-| Each occurrence still belongs to the original measurement. | [Diagnostic](../../lean/Diagnostic.lean) requires the original field and both bindings before comparing outcomes. The [plot](../../src/viper/visualization.py) projects the reloaded measurements in their original order. Python owns actual entry, recording and rendering. |
-
-A sample match gives evidence for that sample. Reuse across arbitrary keys
-requires coverage of the complete admitted bank. A different source, loader,
-metric, policy or authorization starts a new check. A new numerical kernel
-needs its own proof or explicit per-result comparison against a reference.
-Recording an environment cannot establish the reduction order of a BLAS call.
-
-## Proposal for the rest of VIPER
-
-Use Lean to define one decision for each provenance claim. Keep storage,
-scheduling, device execution and display in their native runtimes. Have the
-library release pin the checker, the wire layout and the generated Python
-bindings together. Refuse a different release at the reader boundary. Retain
-the original release to replay its artifacts.
-
-| Order | Lean decision | Python boundary and removal criterion |
+| Decision | Formal result | Runtime obligation |
 |---|---|---|
-| 1. Metric and diagnostic | One typed description of source, assignment, execution, outcome and projection. | Generate the Python wire types and rejection fixtures from that description. Retire handwritten field lists when codec round trips and adversarial tests pass. |
-| 2. Run and stage | A frozen plan permits this transition for this attempt and these exact inputs. | [Run records](../../src/viper/runs.py) supply observations. Replace duplicate checks in [plan verification](../../src/viper/_verification/plan.py) after matching both accepted and rejected fixtures. |
-| 3. Artifact and reuse | Consumption follows a verified producer edge. Reuse preserves the input identities, code and numerical contract. | [File identity](../../src/viper/_file_identity.py) authenticates bytes. Prove reuse under a fixed observation. Test replacement, replay and interrupted publication before removing repeat work. |
-| 4. Benchmark and reporting | Every aggregate follows from authorized measurements, a declared selection rule and ordered field references. | Store occurrence references once. Render tables and charts from that projection. Test reordered, duplicated, missing and equal-valued substitutions. |
+| Which values may enter a metric? | [FrameCodec](../../lean/FrameCodec.lean) connects the packed bytes to ER-01. [CertifiedEntry](../../lean/CertifiedEntry.lean) and [MetricSignature](../../lean/MetricSignature.lean) establish entry for each allowed assignment. | Each [worker](../../src/viper/_workers/diagnostic.py) authenticates the input, checks the complete bank and all distinct assignments, then closes its checker before calling the metric. |
+| Which work can repeat cheaply? | [Batch.reuse_eq](../../lean/Batch.lean) preserves ordered entries and execution IDs with fixed inputs. The modeled score may depend on the authorization and ordinal. | Reuse immutable arguments within a worker. Isolate the two processes. Run every occurrence and reject runtime drift. The metric must obey its stateless declaration. |
+| When may a group be published? | [Batch.accept_iff](../../lean/Batch.lean) requires unique owners and execution IDs, ordered reports and valid outcomes. [group_compare_iff](../../lean/Occurrence.lean) permits one comparison per distinct observed triple after the binding checks. | The [verifier](../../src/viper/_verification/diagnostic.py) reconstructs every role, key and row independently. It keeps the binding with each pair of results before comparing. Every record must pass before the first write. |
+| Which score supports a field? | [project_iff](../../lean/Occurrence.lean) identifies the original observation. [MetricAddress](../../lean/MetricAddress.lean) preserves its address through selection and reordering. | The [catalog](../../src/viper/catalog.py) numbers records before filtering and pagination. The [plot](../../src/viper/visualization.py) projects reloaded observations. Keep the verified file reference alongside the address. |
+| Which stage can supply an artifact? | [StageProvenance](../../lean/StageProvenance.lean) requires an ordered prefix and an earlier producer with the exact stage reference and output. The invocation list covers executed computations in order, plus at most the next in-flight computation. | The [attempt verifier](../../src/viper/_verification/attempt.py) checks authenticated records. [Correspondence tests](../../tests/test_stage_provenance.py) exercise the Python and Lean decisions. Python owns storage, prior-run pointers and payload checks. |
 
-Start the next migration with a shared occurrence type. Keep the measurement
-and verification executions independent. Derive the diagnostic field by
-ordinal so a third copy of the score can be removed. Use the current
-[occurrence tests](../../tests/test_bound_measurement.py) and
-[comparison tests](../../tests/test_bound_verification.py) as the acceptance
-boundary. Measure bytes, peak memory, initialization, steady-state calls,
-publication and reload separately. Remove the superseded implementation in
-the same release as its replacement.
+The Lean declarations describe decisions over decoded values. Python still
+owns process execution, truthful observation, file authentication and display.
+A first successful comparison gives evidence for that occurrence. An
+arithmetic replacement needs an equivalence argument or a per-result
+reference check. Logging the environment alone cannot fix reduction order.
+
+## Check for hidden metric state
+
+Suppose two processes both return a call counter. Running them in the
+same order can give identical answers for every owner. The verification
+worker runs the first owner last and returns whole executions to caller
+order before comparison. Calls within each owner retain their frozen order.
+
+[restore_order and rotation_iff](../../lean/Batch.lean) show why this works.
+A pure function of the owner produces the same report after reordering.
+For two workers with identical position-dependent histories, exact agreement
+after a one-step rotation requires a constant outcome across owners at each
+ordinal. This detects such counters in the bitwise profile. Other effects
+can still escape detection. Attribution continues to allow different values.
+
+## One schema source
+
+[Occurrence.lean](../../lean/Occurrence.lean) reflects the same structure used
+in the projection proof into the [Python observation model](../../src/viper/_occurrence.py).
+The generator rejects unknown field types. CI regenerates this file and
+compares it byte for byte. The [Python adapter](../../src/viper/_diagnostic.py)
+validates identifiers, strict natural numbers, finite binary64 values and
+zero-norm reasons. Diagnostic records store the two executions. The owning
+execution and original ordinal recover the field without a third score copy.
+
+## Next migrations
+
+1. Extend the typed schema source to authorization and execution records.
+   Require byte-level fixtures for accepted and rejected Python encodings.
+2. Extend the stage model to named inputs from earlier runs, storage
+   generations and interrupted publication. Retire overlapping checks only
+   after replay and substitution tests agree on both outcomes.
+3. Carry measurement addresses through benchmark selection and aggregation.
+   Require the authorized set, aggregation rule and original observations
+   for every reported quantity.
+
+Keep storage, scheduling, device execution and rendering in their native
+runtimes. Measure initialization, repeated scoring, peak memory, evidence
+size, publication and reload separately. Each incompatible change belongs
+to a distinct library release.

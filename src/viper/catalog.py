@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 from typing import Generic, Literal, TypeVar
 
@@ -49,6 +50,7 @@ from .knowledge import (
     SimilarityPage,
     SimilarityQuery,
 )
+from .metrics import MeasurementAddress
 from .references import (
     LocalFileRef,
     ResolvedBenchmarkResultRef,
@@ -124,6 +126,8 @@ class CatalogMeasurement(BaseModel):
     run: RunResultRef
     measurement: ResolvedFileRef
     run_id: RunId
+    attempt_id: int = Field(strict=True, ge=1)
+    ordinal: int = Field(strict=True, ge=0)
     stage_id: StageId
     metric_id: MetricId
     value: float = Field(allow_inf_nan=False)
@@ -131,6 +135,17 @@ class CatalogMeasurement(BaseModel):
     step: int | None = Field(default=None, ge=0)
     origin: MeasurementOrigin
     measured_at: AwareDatetime
+
+    @property
+    def address(self) -> MeasurementAddress:
+        """Keep the original record number through filtering and pagination."""
+        return MeasurementAddress(
+            self.run_id,
+            self.attempt_id,
+            self.stage_id,
+            self.measurement.stored_at.path,
+            self.ordinal,
+        )
 
 
 class CatalogBenchmark(BaseModel):
@@ -272,8 +287,9 @@ class CatalogBenchmarkSource:
     verified: VerifiedBenchmarkResult
 
 
-_SCHEMA = """
-PRAGMA user_version = 1;
+_CATALOG_VERSION = 2
+_SCHEMA = f"""
+PRAGMA user_version = {_CATALOG_VERSION};
 CREATE TABLE sources (
     source_key TEXT PRIMARY KEY,
     reference_json TEXT NOT NULL,
@@ -402,21 +418,23 @@ def _artifact_rows(source: CatalogRunSource) -> tuple[CatalogArtifact, ...]:
     return tuple(rows)
 
 
-def _measurement_rows(source: CatalogRunSource) -> tuple[CatalogMeasurement, ...]:
-    """Pair each verified measurement with its immutable measurement file."""
-    return tuple(
-        CatalogMeasurement(
-            run=source.reference,
-            measurement=reference,
-            origin="executed",
-            **measurement.model_dump(include=set(CatalogMeasurement.model_fields)),
-        )
-        for measurement, reference in zip(
-            source.verified.measurements,
-            source.verified.measurement_references,
-            strict=True,
-        )
+def _measurement_rows(source: CatalogRunSource) -> Iterator[CatalogMeasurement]:
+    """Number verified JSONL records in file order before querying the catalog."""
+    rows = zip(
+        source.verified.measurements,
+        source.verified.measurement_references,
+        strict=True,
     )
+    # verify_attempt_files emits contiguous records for each unique file.
+    for reference, records in groupby(rows, key=lambda row: row[1]):
+        for ordinal, (measurement, _) in enumerate(records):
+            yield CatalogMeasurement(
+                run=source.reference,
+                measurement=reference,
+                origin="executed",
+                ordinal=ordinal,
+                **measurement.model_dump(),
+            )
 
 
 def _query_key(query: BaseModel) -> str:
@@ -503,7 +521,7 @@ def connect_catalog_reader(path: Path, *, recover: bool = False) -> sqlite3.Conn
     connection = sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True)
     try:
         connection.execute("BEGIN")
-        if connection.execute("PRAGMA user_version").fetchone()[0] != 1:
+        if connection.execute("PRAGMA user_version").fetchone()[0] != _CATALOG_VERSION:
             raise _InvalidCatalog("catalog schema version is unsupported")
         if recover and connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise _InvalidCatalog("catalog integrity check failed")
@@ -528,7 +546,7 @@ def _catalog_writer(path: Path) -> Iterator[sqlite3.Connection]:
             for statement in _SCHEMA.split(";"):
                 if statement.strip():
                     connection.execute(statement)
-        elif version != 1:
+        elif version != _CATALOG_VERSION:
             raise ValueError("catalog schema version is unsupported")
         yield connection
 
@@ -1092,6 +1110,7 @@ class Catalog:
                 item.measured_at,
                 document_digest(item.measurement),
                 document_digest(item.run),
+                item.ordinal,
             ),
         )
         return _page(query, values, MeasurementPage)

@@ -11,7 +11,7 @@ __all__ = ["diagnostic_svg"]
 
 
 def _rows(record: DiagnosticRecord) -> list[tuple[str, str, float | None]]:
-    """Project Diagnostic.accept_iff onto the original measurement, in order."""
+    """Apply Diagnostic.project_iff onto the original measurement, in order."""
     plan, measured, checked = record.plan, record.measurement, record.verification
     if (
         measured.purpose != "measurement"
@@ -24,23 +24,18 @@ def _rows(record: DiagnosticRecord) -> list[tuple[str, str, float | None]]:
         or measured.source != plan.source
         or len(checked.observations) != len(plan.calls)
         or not plan.calls
-        or len(record.fields) != len(plan.calls)
+        or measured.runtime != plan.runtime
+        or checked.runtime != plan.runtime
         or len(measured.observations) != len(plan.calls)
     ):
         raise VerificationError("inconsistent diagnostic execution")
     rows = []
     for i, call in enumerate(plan.calls):
-        field = record.fields[i]
         obs, other = measured.observations[i], checked.observations[i]
         if (
-            field.execution != measured.execution
-            or any(
-                item.ordinal != i or item.field != call.field
-                for item in (field, obs, other)
-            )
+            any(item.ordinal != i or item.field != call.field for item in (obs, other))
             or obs.binding != other.binding
             or tuple((role, key) for role, key, _ in obs.binding) != call.request
-            or field.outcome.model_dump_json() != obs.outcome.model_dump_json()
         ):
             raise VerificationError("diagnostic field differs from its measurement")
         inputs = "  ·  ".join(f"{role} {key} ({row})" for role, key, row in obs.binding)

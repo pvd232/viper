@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Generic, Literal, TypeVar, cast
+from typing import Any, Generic, Literal, NamedTuple, TypeVar, cast
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -136,6 +136,16 @@ class MetricExecutionReceipt(ProtocolModel):
     started_at: AwareDatetime
     completed_at: AwareDatetime
     outcome: Literal["succeeded"] = "succeeded"
+
+
+class MeasurementAddress(NamedTuple):
+    """Locate a zero-based record within its verified producer's file."""
+
+    run_id: RunId
+    attempt_id: int
+    stage_id: StageId
+    file: str
+    ordinal: int
 
 
 class Measurement(ProtocolModel):

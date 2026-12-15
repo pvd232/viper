@@ -11,8 +11,15 @@ from typing import Any, get_type_hints
 
 import numpy as np
 
-from .._cloud import canonical_json_bytes
-from .._diagnostic import Execution, Job, Observation, Outcome, Runtime, ZeroNorm
+from .._diagnostic import (
+    Execution,
+    Job,
+    Observation,
+    Outcome,
+    Runtime,
+    ZeroNorm,
+    executions_json,
+)
 from .._entity_probe import Probe, ResolutionError
 from .._entity_resolution import EntityWorker, Request
 from .._file_identity import verification_scope
@@ -124,33 +131,53 @@ def _initialize(job: Job) -> dict[Request, _Call]:
     return ready
 
 
-def execute(job: Job) -> Execution:
-    """Finish all checks before any metric enters. Never cache a score."""
+def execute(job: Job) -> tuple[Execution, ...]:
+    """Certify once, then score each occurrence under its own authorization."""
     ready = _initialize(job)
-    results = []
-    for ordinal, call in enumerate(job.plan.calls):
-        prepared = ready[call.request]
-        results.append(
-            Observation(
-                ordinal=ordinal,
-                field=call.field,
-                binding=prepared.binding,
-                outcome=prepared.invoke(),
+    executions = []
+    # A lockstep verifier can repeat the same hidden counter. Check the
+    # first owner last, without touching the order of calls within any owner.
+    rotate = job.purpose == "verification" and bool(job.following)
+    order = (
+        (*job.following, job.authorization)
+        if rotate
+        else (job.authorization, *job.following)
+    )
+    for auth in order:
+        results = []
+        for ordinal, call in enumerate(job.plan.calls):
+            prepared = ready[call.request]
+            results.append(
+                Observation(
+                    ordinal=ordinal,
+                    field=call.field,
+                    binding=prepared.binding,
+                    outcome=prepared.invoke(),
+                )
+            )
+        runtime = Runtime.current()
+        if runtime != job.plan.runtime:
+            raise ResolutionError("diagnostic runtime changed")
+        executions.append(
+            Execution(
+                execution=getattr(auth, job.purpose),
+                purpose=job.purpose,
+                origin=auth.origin,
+                plan=auth.plan,
+                runtime=runtime,
+                source=job.plan.source,
+                observations=tuple(results),
             )
         )
-    job.check()
-    return Execution(
-        execution=getattr(job.authorization, job.purpose),
-        purpose=job.purpose,
-        origin=job.authorization.origin,
-        plan=job.authorization.plan,
-        runtime=Runtime.current(),
-        source=job.plan.source,
-        observations=tuple(results),
-    )
+    if rotate:
+        # Diagnostic.Batch.restore_order restores whole executions, IDs included.
+        executions.insert(0, executions.pop())
+    return tuple(executions)
 
 
 if __name__ == "__main__":
     sys.stdout.buffer.write(
-        canonical_json_bytes(execute(Job.model_validate_json(sys.stdin.buffer.read())))
+        executions_json.dump_json(
+            execute(Job.model_validate_json(sys.stdin.buffer.read()))
+        )
     )

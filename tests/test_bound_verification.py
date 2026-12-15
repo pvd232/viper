@@ -7,10 +7,10 @@ from unittest.mock import patch
 import pytest
 
 from tests.test_bound_measurement import make_job, paired
-from viper._diagnostic import Job, Outcome, digest
+from viper._diagnostic import Job, Outcome, check_authorizations, digest
 from viper._entity_probe import Probe, ResolutionError
-from viper._verification.diagnostic import verify_record
-from viper.diagnostics import DiagnosticRecord, Policy
+from viper._verification.diagnostic import verify_record, verify_records
+from viper.diagnostics import DiagnosticRecord, Policy, new_origin
 from viper.evidence import VerificationError
 
 
@@ -92,19 +92,55 @@ def test_reject_same_score_wrong_binding(tmp_path: Path) -> None:
         ):
             verify(job, record.model_copy(update=changes))
         compare.assert_not_called()
-    x, y, z = record.fields
-    for fault in (
-        {"ordinal": 1},
-        {"execution": record.verification.execution},
-        {"outcome": Outcome(value=1.0)},
+    a, b, c = record.measurement.observations
+    for rows in (
+        (a, b, c.model_copy(update={"field": a.field})),
+        (c, b, a),
     ):
-        wrong = record.model_copy(update={"fields": (x.model_copy(update=fault), y, z)})
+        wrong = record.measurement.model_copy(update={"observations": rows})
         with (
             patch.object(Probe, "check") as compare,
-            pytest.raises(VerificationError, match="binding"),
+            pytest.raises(VerificationError),
         ):
-            verify(job, wrong)
+            verify(job, record.model_copy(update={"measurement": wrong}))
         compare.assert_not_called()
+
+
+def test_one_serialized_occurrence(tmp_path: Path) -> None:
+    """A field always projects the original observation, including repeated keys."""
+    job = make_job(tmp_path)
+    record = paired(job)
+    payload = json.loads(record.model_dump_json())
+    assert set(payload) == {"plan", "measurement", "verification"}
+    decoded = DiagnosticRecord.model_validate_json(json.dumps(payload))
+    verify(job, decoded)
+    for i, call in enumerate(job.plan.calls):
+        selection = decoded.select(call.field)
+        assert selection.field == decoded.fields[i]
+        assert selection.field.execution == job.authorization.measurement
+        assert selection.field.ordinal == i
+        assert selection.field.outcome is decoded.measurement.observations[i].outcome
+    payload["fields"] = [field.model_dump() for field in record.fields]
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        DiagnosticRecord.model_validate_json(json.dumps(payload))
+
+
+def test_observation_schema(tmp_path: Path) -> None:
+    """The generated occurrence rejects invalid witnesses and missing payloads."""
+    payload = json.loads(paired(make_job(tmp_path)).model_dump_json())
+    row = payload["measurement"]["observations"][0]
+    for update in (
+        {"ordinal": True},
+        {"ordinal": -1},
+        {"binding": []},
+        {"binding": [["left", True, 0]]},
+        {"binding": [["left", 1, -1]]},
+        {"outcome": {}},
+        {"ignored": 0},
+    ):
+        payload["measurement"]["observations"][0] = {**row, **update}
+        with pytest.raises(ValueError):
+            DiagnosticRecord.model_validate_json(json.dumps(payload))
 
 
 @pytest.mark.parametrize(
@@ -185,3 +221,52 @@ def test_one_comparison_per_unchanged_assignment(tmp_path: Path) -> None:
                 probe,
             )
         assert len(json.loads(compare.call_args.args[2])) == 3
+
+
+def test_compare_group_only_after_final_binding(tmp_path: Path) -> None:
+    """Every owner contributes actual words to one post-validation comparison."""
+    job = make_job(tmp_path)
+    first = paired(job)
+    auth = job.authorization.model_copy(
+        update={
+            "origin": new_origin("diagnose"),
+            "measurement": "c" * 32,
+            "verification": "d" * 32,
+        }
+    )
+    second = paired(job.model_copy(update={"authorization": auth}))
+    probe = Probe(job.binary, job.plan.checker)
+    raw = job.path.read_bytes()
+
+    def compare(record: DiagnosticRecord) -> None:
+        verify_records(
+            job.plan, raw, ((job.authorization, first), (auth, record)), probe
+        )
+
+    with patch.object(probe, "check", wraps=probe.check) as check:
+        with pytest.raises(VerificationError, match="binding"):
+            verify_records(job.plan, raw, (), probe)
+        empty = job.plan.model_copy(update={"calls": ()})
+        with pytest.raises(VerificationError, match="binding"):
+            check_authorizations(
+                empty, (auth.model_copy(update={"plan": digest(empty)}),)
+            )
+        check.assert_not_called()
+        compare(second)
+        check.assert_called_once()
+        assert len(json.loads(check.call_args.args[2])) == 2
+        a, b, c = second.verification.observations
+        for edit, error in (
+            ({"binding": b.binding}, "binding"),
+            ({"outcome": Outcome(value=2.0)}, "comparison"),
+        ):
+            check.reset_mock()
+            rows = (a, b, c.model_copy(update=edit))
+            bad = second.verification.model_copy(update={"observations": rows})
+            with pytest.raises(VerificationError, match=error):
+                compare(second.model_copy(update={"verification": bad}))
+            if error == "binding":
+                check.assert_not_called()
+            else:
+                check.assert_called_once()
+                assert len(json.loads(check.call_args.args[2])) == 3
