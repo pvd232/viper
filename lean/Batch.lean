@@ -1,4 +1,4 @@
-import Diagnostic
+import Occurrence
 
 /-! One finite group of executions under a single frozen plan. The parent
     reserves origins and authenticates each worker's ordered reply. File
@@ -37,6 +37,52 @@ theorem accept_iff (plan : String) (group : List Authorization) (count : Nat)
       ∀ r ∈ reports, r.2.length = count ∧ r.2 ≠ [] ∧
         ∀ item ∈ r.2, Valid policy item.1 item.2.1 item.2.2 := by
   simp [accept, permit, List.all_eq_true, compareAll_iff, and_assoc]
+
+/-- Only an exact byte hit takes the cached branch. A miss runs the same
+    decoder, including failures. Different encodings may decode identically. -/
+theorem decode_reuse {T : Type} (decode : ByteArray → Option T)
+    {saved : ByteArray} {value : T} (ok : decode saved = some value) (raw : ByteArray) :
+    (if raw = saved then some value else decode raw) = decode raw := by
+  split
+  · next h => exact h.symm ▸ ok.symm
+  · rfl
+
+/-- The host supplies the round trip of a typed prediction, including its
+    new authorization. A mismatch still runs the ordinary validating decoder. -/
+theorem prediction_iff {T : Type} (decode : ByteArray → Option T)
+    (encode : T → ByteArray) (predicted : T)
+    (ok : decode (encode predicted) = some predicted) (raw : ByteArray) (value : T) :
+    (if raw = encode predicted then some predicted else decode raw) = some value ↔
+      decode raw = some value := by
+  rw [decode_reuse decode ok raw]
+
+/-- Reusing a row after a fresh metric call preserves the complete observation.
+    The outcome is an exact word, including the sign bit of zero. -/
+theorem reuse_observation (saved fresh : Observation)
+    (ordinal : saved.ordinal = fresh.ordinal) (field : saved.field = fresh.field)
+    (binding : saved.binding = fresh.binding) (word : saved.outcome = fresh.outcome) :
+    saved = fresh := by
+  cases saved
+  cases fresh
+  simp_all
+
+/-- Both ordered worker lists include ordinal, field, role/key/row bindings
+    and the exact outcome word or undefined marker. -/
+abbrev Body := List Observation × List Observation
+
+/-- Fix the plan, authenticated source and checker in the body predicate.
+    Repeating an accepted body for any number of new owners removes only
+    that predicate. Every fresh envelope and the cumulative permit remain. -/
+theorem body_reuse_iff (plan : String) (history group : List Authorization)
+    (reports : List (Authorization × Body)) (envelope : Authorization → Prop)
+    (check : Body → Prop) {saved : Body} (ok : check saved)
+    (same : ∀ r ∈ reports, r.2 = saved) :
+    (group ≠ [] ∧ permit plan (history ++ group) = true ∧
+      reports.map Prod.fst = group ∧ ∀ r ∈ reports, envelope r.1 ∧ check r.2) ↔
+    (group ≠ [] ∧ permit plan (history ++ group) = true ∧
+      reports.map Prod.fst = group ∧ ∀ r ∈ reports, envelope r.1) := by
+  refine and_congr_right fun _ => and_congr_right fun _ => and_congr_right fun _ => ?_
+  exact ⟨fun h r hr => (h r hr).1, fun h r hr => ⟨h r hr, (same r hr).symm ▸ ok⟩⟩
 
 -- Even equal scores cannot authorize a swapped batch or a recycled token.
 private def a : Authorization := ⟨"run1", "p", "m1", "v1"⟩
@@ -141,3 +187,7 @@ end Diagnostic.Batch
 
 #print axioms Diagnostic.Batch.accept_iff
 #print axioms Diagnostic.Batch.reuse_eq
+#print axioms Diagnostic.Batch.decode_reuse
+#print axioms Diagnostic.Batch.reuse_observation
+#print axioms Diagnostic.Batch.prediction_iff
+#print axioms Diagnostic.Batch.body_reuse_iff

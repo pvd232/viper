@@ -1,6 +1,7 @@
 """Inspect the SVG projection of real observations and synthetic scale limits."""
 
 import sys
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -95,10 +96,19 @@ def test_single_attribution(record: DiagnosticRecord) -> None:
     assert root.findall("{*}g")[0][4].text == "undefined · zero norm"
 
 
-def test_finite_range(record: DiagnosticRecord) -> None:
+@pytest.mark.parametrize(
+    "limits",
+    [
+        (-sys.float_info.max, -0.0, sys.float_info.max),
+        (-(2**-1074), 2**-1074, 5 * 2**-1074),
+        (-0.7859, -0.00101, 0.88),
+    ],
+)
+def test_finite_range(
+    record: DiagnosticRecord, limits: tuple[float, float, float]
+) -> None:
     """Keep all 171 occurrences and avoid overflow across opposite extremes."""
-    maximum = sys.float_info.max
-    values = [-maximum, -0.0, maximum] * 57
+    values = list(limits) * 57
     calls, entries = [], []
     for i, value in enumerate(values):
         name = f"score_{i}"
@@ -124,8 +134,10 @@ def test_finite_range(record: DiagnosticRecord) -> None:
     assert len(dots) == 171
     x, y, z = [float(dot.attrib["cx"]) for dot in dots[:3]]
     assert 0 < x < y < z < int(root.attrib["width"])
-    assert y == (x + z) / 2
-    assert root.findall("{*}g")[1][4].text == "-0.0"
+    low, middle, high = map(Fraction, limits)
+    expected = x + float((middle - low) / (high - low)) * (z - x)
+    assert dots[1].attrib["cx"] == f"{expected:.2f}"
+    assert root.findall("{*}g")[1][4].text == repr(limits[1])
     assert many.fields[1].outcome is entries[1].outcome
     assert many.select("score_1").field.outcome is entries[1].outcome
 

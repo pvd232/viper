@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import shutil
 import sys
 from dataclasses import replace
 from importlib.metadata import version
@@ -16,7 +18,7 @@ from tests.test_entity_resolution import KEYS, ROOT, _fit
 from viper import _entity_resolution as er
 from viper import _subprocess as subprocess
 from viper import diagnostics as d
-from viper._diagnostic import Authorization, Job, Outcome, digest
+from viper._diagnostic import Authorization, Job, Outcome, digest, executions_json
 from viper._entity_probe import Probe, ResolutionError
 from viper._file_identity import identify_path
 from viper._verification.diagnostic import verify_record
@@ -168,12 +170,10 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
     )
     saved = d.DiagnosticRef.model_validate_json(ref.model_dump_json())
     assert job.plan.runtime.viper == version("viper-provenance")
-    with (
-        patch.object(d, "version", return_value="another.version"),
-        pytest.raises(VerificationError, match="VIPER version"),
-    ):
+    other = job.plan.runtime.model_copy(update={"viper": "another.version"})
+    with pytest.raises(VerificationError, match="VIPER version"):
         d.reload(
-            job.plan,
+            job.plan.model_copy(update={"runtime": other}),
             saved,
             root=tmp_path,
             artifact=job.path,
@@ -492,13 +492,15 @@ def test_unverified_group_publishes_nothing(tmp_path: Path, fault: str) -> None:
     assert all(not (tmp_path / origin.file).exists() for origin in origins)
 
 
+_SCORE_PREFIX = FIXTURE.rsplit("    return ", 1)[0]
+_COUNTER = _SCORE_PREFIX + "    return float(len(entries))\n"
+# Three calls per sweep. Only the second sweep's last word changes.
+_SIGNED_ZERO = _SCORE_PREFIX + "    return -0.0 if len(entries) == 6 else 0.0\n"
+
+
 def test_lockstep_counter_cannot_pass_as_stateless(tmp_path: Path) -> None:
     """Expose a hidden counter that two identical worker schedules would miss."""
-    counter = FIXTURE.replace(
-        "return 2.0*float(left.weights[0])+float(right.weights[0])",
-        "return float(len(entries))",
-    )
-    job = make_job(tmp_path, fixture=counter)
+    job = make_job(tmp_path, fixture=_COUNTER)
     owners = tuple(d.new_origin("counter") for _ in range(3))
     paths = {
         "root": tmp_path,
@@ -521,7 +523,23 @@ def test_lockstep_counter_cannot_pass_as_stateless(tmp_path: Path) -> None:
     assert [r.select("first").verification.outcome.value for r in records] == [7, 1, 4]
 
 
-def test_session_reuses_only_prepared_inputs(tmp_path: Path) -> None:
+def test_version_tracks_distribution_replacement() -> None:
+    """Only an exact metadata match can reuse a parsed version."""
+    from viper import _diagnostic as model  # noqa: PLC0415
+
+    with patch.object(model, "distribution") as dist:
+        dist.return_value.read_text.side_effect = [
+            "Version: 1.1",
+            "Version: 1.1",
+            "Version: 1.2",
+            "Name: missing",
+        ]
+        assert [model.installed_version() for _ in range(3)] == ["1.1", "1.1", "1.2"]
+        with pytest.raises(ValueError, match="version"):
+            model.installed_version()
+
+
+def test_session_preserves_entry_and_replay(tmp_path: Path) -> None:
     """Count actual invocations and object identities across request boundaries."""
     fixture = FIXTURE.replace("entries=[]", "import os\nentries=[]").replace(
         "entries.append((left,right))",
@@ -550,6 +568,10 @@ def test_session_reuses_only_prepared_inputs(tmp_path: Path) -> None:
             d.execute(job.plan, origin=origins[1], **paths)
         job.path.write_bytes(raw)
         refs = (first, *d.execute_many(job.plan, origins=origins[1:], **paths))
+        warm = d.reload_many(job.plan, refs[1:], **paths)
+        for record in warm:
+            path = tmp_path / record.measurement.origin.file
+            assert record.model_dump_json().encode() == path.read_bytes()
     history: dict[str, list[str]] = {}
     for line in (tmp_path / "workspace.py.calls").read_text().splitlines():
         pid, args = line.split(" ", 1)
@@ -559,6 +581,9 @@ def test_session_reuses_only_prepared_inputs(tmp_path: Path) -> None:
         assert len(calls) == 9 and calls == calls[:3] * 3
     records = d.reload_many(job.plan, refs, **paths)
     assert tuple(r.measurement.origin for r in records) == origins
+    assert executions_json.dump_json(
+        tuple(r.measurement for r in warm)
+    ) == executions_json.dump_json(tuple(r.measurement for r in records[1:]))
     assert (
         len(
             {
@@ -571,15 +596,64 @@ def test_session_reuses_only_prepared_inputs(tmp_path: Path) -> None:
     )
 
 
-def test_session_rejects_synchronized_change(tmp_path: Path) -> None:
-    """A counter synchronized across two separate calls still differs from the first."""
-    job = make_job(
-        tmp_path,
-        fixture=FIXTURE.replace(
-            "return 2.0*float(left.weights[0])+float(right.weights[0])",
-            "return float(len(entries))",
-        ),
-    )
+@pytest.mark.parametrize("fault", ["source", "binding", "execution"])
+def test_session_reload_authenticates_latest_record(tmp_path: Path, fault: str) -> None:
+    """Challenge the warm path immediately after a second successful publication."""
+    job = make_job(tmp_path)
+    paths = dict(root=tmp_path, store=tmp_path, artifact=job.path, binary=job.binary)
+    with d.session(reuse_workers=True):
+        old, ref = (
+            d.execute(job.plan, origin=d.new_origin("saved"), **paths) for _ in range(2)
+        )
+        if fault == "source":
+            raw = job.path.read_bytes()
+            job.path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+        else:
+            path = tmp_path / ref.authorization.origin.file
+            payload = json.loads(path.read_bytes())
+            if fault == "execution":
+                payload["measurement"]["execution"] = old.authorization.measurement
+            else:
+                for purpose in ("measurement", "verification"):
+                    rows = payload[purpose]["observations"]
+                    rows[-1]["binding"] = rows[1]["binding"]
+            raw = json.dumps(payload, separators=(",", ":")).encode()
+            path.write_bytes(raw)
+            with pytest.raises(VerificationError, match="file changed"):
+                d.reload(job.plan, ref, **paths)
+            ref = ref.model_copy(update={"identity": ref.identity.from_bytes(raw)})
+        with pytest.raises(VerificationError, match="binding"):
+            d.reload(job.plan, ref, **paths)
+
+
+def test_session_reuse_tracks_published_checker(tmp_path: Path) -> None:
+    """A reload under a replacement checker cannot refresh an earlier publication."""
+    job = make_job(tmp_path)
+    binary = tmp_path / "probe"
+    shutil.copy2(job.binary, binary)
+    paths = dict(root=tmp_path, store=tmp_path, artifact=job.path, binary=binary)
+    other = job.plan.model_copy(update={"policy": "attribution"})
+    saved = d.execute(other, origin=d.new_origin("other"), **paths)
+    with d.session(reuse_workers=True):
+        ref = d.execute(job.plan, origin=d.new_origin("first"), **paths)
+        # Keep the approved digest and path, change the executable's inode.
+        replacement = tmp_path / "replacement"
+        shutil.copy2(job.binary, replacement)
+        replacement.replace(binary)
+        d.reload(other, saved, **paths)
+        with patch.object(
+            Probe, "check", autospec=True, side_effect=Probe.check
+        ) as check:
+            d.reload(job.plan, ref, **paths)
+            check.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "fixture", [_COUNTER, _SIGNED_ZERO], ids=["counter", "signed-zero"]
+)
+def test_session_rejects_synchronized_change(tmp_path: Path, fixture: str) -> None:
+    """Catch drift in both workers, even a single sign bit at the final ordinal."""
+    job = make_job(tmp_path, fixture=fixture)
     first, second = d.new_origin("count"), d.new_origin("count")
     paths = {
         "root": tmp_path,
@@ -595,6 +669,22 @@ def test_session_rejects_synchronized_change(tmp_path: Path) -> None:
             d.execute(job.plan, origin=d.new_origin("count"), **paths)
     assert d.reload(job.plan, ref, **paths).measurement.origin == first
     assert not (tmp_path / second.file).exists()
+
+
+def test_session_attribution_preserves_changed_words(tmp_path: Path) -> None:
+    """Attribution keeps the last zero's actual sign through reuse and reload."""
+    job = make_job(tmp_path, fixture=_SIGNED_ZERO)
+    plan = job.plan.model_copy(update={"policy": "attribution"})
+    paths = dict(root=tmp_path, store=tmp_path, artifact=job.path, binary=job.binary)
+    with d.session(reuse_workers=True):
+        for expected in (0.0, -0.0, 0.0):
+            ref = d.execute(plan, origin=d.new_origin("signed"), **paths)
+            record = d.reload(plan, ref, **paths)
+            raw = (tmp_path / ref.authorization.origin.file).read_bytes()
+            assert record.model_dump_json().encode() == raw
+            for side in (record.measurement, record.verification):
+                value = side.observations[-1].outcome.value
+                assert value is not None and value.hex() == expected.hex()
 
 
 @pytest.mark.parametrize("failure", ["crash", "replay", "timeout"])
@@ -621,9 +711,11 @@ def test_worker_failure_invalidates_session(tmp_path: Path, failure: str) -> Non
             children[0].wait(timeout=5)
         request = live._request
 
-        def answer(child: Any, data: bytes) -> Any:
+        def answer(child: Any, data: bytes) -> bytes:
             actual = request(child, data)
-            return (old.measurement,) if failure == "replay" else actual
+            if failure == "replay" and child is children[0]:
+                return executions_json.dump_json((old.measurement,)) + b"\n"
+            return actual
 
         with (
             patch.object(live, "_request", answer),

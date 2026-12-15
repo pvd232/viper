@@ -12,7 +12,6 @@ import secrets
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
 
@@ -33,6 +32,7 @@ from ._diagnostic import (
     ZeroNorm,
     digest,
     executions_json,
+    installed_version,
 )
 from ._entity_probe import Probe
 from ._entity_resolution import EntitySource
@@ -175,7 +175,7 @@ def _check_inputs(root: Path, plan: DiagnosticPlan, binary: Path) -> Probe:
     from ._verification.plan import verify_metric_signature  # noqa: PLC0415
     from .evidence import VerificationError  # noqa: PLC0415
 
-    if plan.runtime.viper != version("viper-provenance"):
+    if plan.runtime.viper != installed_version():
         raise VerificationError("diagnostic requires its original VIPER version")
     signature = plan.metric.signature
     if not isinstance(signature, MetricSignature):
@@ -318,12 +318,15 @@ def execute_many(
         if workers is not None:
             workers.close()
         raise
+    published = {}
     references = []
     for auth, record in zip(group, records, strict=True):
         # Hash and publish the same bytes without an intermediate Python tree.
         data = record.model_dump_json().encode()
         with (store / auth.origin.file).open("xb") as stream:
             stream.write(data)
+        if workers is not None:
+            published[data] = record
         references.append(
             DiagnosticRef(
                 authorization=auth,
@@ -331,6 +334,9 @@ def execute_many(
                 bitwise_anchor=workers.anchor if workers else None,
             )
         )
+    if workers is not None:
+        workers.checker = job.checked_file
+        workers.published = published
     return tuple(references)
 
 
@@ -381,6 +387,7 @@ def reload_many(
 
 
 def _read_record(store: Path, reference: DiagnosticRef) -> DiagnosticRecord:
+    from ._diagnostic_session import current  # noqa: PLC0415
     from .evidence import VerificationError  # noqa: PLC0415
 
     auth = reference.authorization
@@ -390,6 +397,13 @@ def _read_record(store: Path, reference: DiagnosticRef) -> DiagnosticRecord:
     data = path.read_bytes()
     if FileIdentity.from_bytes(data) != reference.identity:
         raise VerificationError("diagnostic binding file changed")
+    # Batch.decode_reuse. This lookup follows both file checks and uses
+    # complete bytes. Independent readers always take the normal decoder.
+    state = current.get()
+    if state is not None and state.workers is not None:
+        saved = state.workers.published.get(data)
+        if saved is not None:
+            return saved
     try:
         return DiagnosticRecord.model_validate_json(data)
     except ValueError as exc:

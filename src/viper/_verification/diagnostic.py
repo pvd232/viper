@@ -21,7 +21,7 @@ from .._diagnostic import (
 from .._diagnostic_session import current
 from .._entity_probe import Probe
 from .._entity_resolution import packed_source
-from .._file_identity import open_file
+from .._file_identity import identify_path, open_file
 from ..evidence import VerificationError
 from ..references import FileIdentity
 
@@ -103,11 +103,33 @@ def verify_records(
         _worker(plan, auth, record.verification, "verification")
     if isinstance(raw, bytes) and FileIdentity.from_bytes(raw) != plan.source.identity:
         raise VerificationError("diagnostic binding points to changed producer bytes")
+    state = current.get()
+    if state is not None and state.workers is not None:
+        previous = next(iter(state.workers.published.values()), None)
+        # Batch.body_reuse_iff. Never use Python float equality here: it
+        # collapses the two signs of zero. A hit shares both immutable tuples.
+        if (
+            previous is not None
+            and previous.measurement.plan == records[0][0].plan
+            and state.workers.checker == probe.checked_file
+            and all(
+                r.measurement.observations is previous.measurement.observations
+                and r.verification.observations is previous.verification.observations
+                for _, r in records
+            )
+        ):
+            if isinstance(raw, Path):
+                try:
+                    identify_path(raw, expected=plan.source.identity)
+                except (OSError, ValueError) as exc:
+                    raise VerificationError(
+                        "diagnostic binding points to changed producer bytes"
+                    ) from exc
+            return
     entity = plan.source.declaration.entity
     if entity is None:
         raise VerificationError("missing binding declaration")
-    # A session shares the digest only while the descriptor and directory entry
-    # retain their original identities. Re-read the actual columns on every call.
+    # A miss reconstructs the original key and zero-norm columns independently.
     source = (
         BytesIO(raw)
         if isinstance(raw, bytes)
@@ -164,7 +186,6 @@ def verify_records(
     # group_compare_iff applies again only after every fresh binding and outcome
     # has passed. The key keeps the exact words (including signed zeros), plan
     # digest, ordered roles and current checked executable observation.
-    state = current.get()
     decision: tuple[object, ...] | None = None
     if state is not None:
         decision = (probe.checked_file, records[0][0].plan, tuple(pairs))

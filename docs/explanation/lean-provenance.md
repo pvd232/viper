@@ -69,12 +69,32 @@ in big-endian order. Positive infinity encodes undefinedness because measured
 values are finite. As with file identities, digest binding assumes SHA-256
 collision resistance. The theorem concerns exact values.
 
-The [verifier](../../src/viper/_verification/diagnostic.py) reuses the last
-successful `group_compare_iff` decision only after checking each binding,
-source row and outcome again. The cache key includes the authenticated plan,
-checker file observation and each distinct ordered binding and outcome pair.
-The implementation depends on truthful file observations and stateless
-metrics. A rejected reply invalidates the pair for the rest of the session.
+### Reusing evidence
+
+The [session theorems](../../lean/Batch.lean) distinguish the changing
+authorization from the ordered list of observations.
+
+* `reuse_observation` preserves the ordinal, field, ordered bindings and
+  exact outcome word. A worker always invokes the metric first. It can
+  share the immutable observation when all four match, including zero signs.
+* `prediction_iff` requires a round trip for the predicted message. The
+  parent supplies the current owner and execution token, then compares the
+  entire encoded prediction with each real worker reply. A mismatch runs
+  the normal decoder and checks the actual evidence.
+* `body_reuse_iff` preserves the decision for two identical observation
+  lists under a fixed plan, authenticated source and checker. The
+  [verifier](../../src/viper/_verification/diagnostic.py) checks every
+  envelope independently and requires the identical frozen tuples for this
+  shortcut. Changed tuples go through binding and outcome verification.
+* `decode_reuse` permits sharing a previous decode for byte-identical input.
+  Reload reads the authorization and measurement files and verifies the
+  content identity before consulting the most recent published group.
+  Independent readers use the full decoder and verifier.
+
+Python still owes faithful serialization and round trips for the frozen
+models, truthful file observations, immutable objects and stateless metrics.
+A checker change invalidates reuse of an earlier decision. A rejected
+worker reply closes the session's worker pair.
 
 ## Portable cosine
 
