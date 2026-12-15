@@ -343,8 +343,12 @@ def test_status_identifies_partial_shared_retention_in_a_mixed_bundle(
     assert "offload: blocked)" in detailed
 
 
-def test_progress_renders_transitions_rate_and_quiet_heartbeat(capsys) -> None:
+def test_progress_renders_transitions_rate_and_quiet_heartbeat(
+    monkeypatch, capsys
+) -> None:
     """Throttle transfers, keep silent phases visible, and leave stdout clean."""
+    # Keep the exact 10 s and 25 s boundaries independent of host uptime.
+    monkeypatch.setattr("viper._progress.time.monotonic", lambda: 0.0)
     reporter = Reporter()
     reporter.stage("1/2  atlas", "Downloading")
     first = reporter.last
@@ -358,6 +362,7 @@ def test_progress_renders_transitions_rate_and_quiet_heartbeat(capsys) -> None:
     assert not captured.out
     lines = captured.err.splitlines()
     assert len(lines) == 4 and lines[1].startswith("[00:10]")
+    assert lines[2].startswith("[00:35]")
     assert "25.0%" in lines[1] and "ETA 00:03" in lines[1]
     assert "train" in lines[-1] and "ETA" not in lines[-1]
     assert "ETA" not in transfer(12, None, 0)
