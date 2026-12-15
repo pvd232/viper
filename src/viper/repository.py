@@ -559,10 +559,14 @@ holdout = stage(
     ),
     outputs={{
         'test_data': output(
-            path="test.csv", loader=load_bytes, data_role=DataRole.BENCHMARK
+            relative_path="test.csv",
+            loader=load_bytes,
+            data_role=DataRole.BENCHMARK
         ),
         'test_split': output(
-            path="holdout.json", loader=load_bytes, data_role=DataRole.BENCHMARK
+            relative_path="holdout.json",
+            loader=load_bytes,
+            data_role=DataRole.BENCHMARK
         ),
     }},
 )
@@ -573,7 +577,9 @@ prepared = stage(
     inputs=(input("dataset", path="inputs/train.csv", data_role=DataRole.TRAIN),),
     outputs={{
         "result": output(
-            path="training.csv", loader=load_bytes, data_role=DataRole.TRAIN
+            relative_path="training.csv",
+            loader=load_bytes,
+            data_role=DataRole.TRAIN
         )
     }},
 )
@@ -639,7 +645,9 @@ if __name__ == "__main__":
             inputs=(run_artifact(training_data.reference),),
             outputs={{
                 'embedding': output(
-                    path="features.json", loader=load_bytes, data_role=DataRole.TRAIN
+                    relative_path="features.json",
+                    loader=load_bytes,
+                    data_role=DataRole.TRAIN
                 )
             }},
         )
@@ -652,10 +660,12 @@ if __name__ == "__main__":
             inputs=(embedded.outputs["embedding"],),
             outputs={{
                 "model": output(
-                    path="model.json", loader=load_bytes, data_role=DataRole.TRAIN
+                    relative_path="model.json",
+                    loader=load_bytes,
+                    data_role=DataRole.TRAIN
                 ),
                 'resume_state': output(
-                    path="resume_state.pt", loader=load_resume_state,
+                    relative_path="resume_state.pt", loader=load_resume_state,
                     data_role=DataRole.TRAIN,
                 ),
             }},
@@ -675,7 +685,7 @@ if __name__ == "__main__":
             split_inputs=("holdout",),
             outputs={{
                 'predictions': output(
-                    path="predictions.json",
+                    relative_path="predictions.json",
                     loader=load_bytes,
                     data_role=DataRole.BENCHMARK,
                 )
@@ -690,7 +700,9 @@ if __name__ == "__main__":
             inputs=(evaluation.outputs["predictions"],),
             outputs={{
                 'report': output(
-                    path="report.json", loader=load_bytes, data_role=DataRole.BENCHMARK
+                    relative_path="report.json",
+                    loader=load_bytes,
+                    data_role=DataRole.BENCHMARK
                 )
             }},
         )

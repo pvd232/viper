@@ -4,34 +4,12 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
-from ._cloud import LocalSource
-from .artifact_values import FileObservation, open_file
+from ._file_identity import FileObservation, identify_path
 from .evidence import VerificationError
 from .references import FileIdentity, ResolvedFileRef, mismatch
-
-VerifiedFiles = dict[tuple[Path, str, int], FileObservation]
-_CHECKED_FILES: ContextVar[VerifiedFiles | None] = ContextVar(
-    "viper_checked_files", default=None
-)
-
-
-@contextmanager
-def verification_scope(checked: VerifiedFiles) -> Iterator[None]:
-    """Share checked observations only during an active reader lifetime."""
-    if _CHECKED_FILES.get() is not None:
-        yield
-        return
-    token = _CHECKED_FILES.set(checked)
-    try:
-        yield
-    finally:
-        _CHECKED_FILES.reset(token)
 
 
 def verify_resolved_file_bytes(
@@ -69,19 +47,10 @@ class VerifiedObjectCache:
     @staticmethod
     def observe_path(reference: FileIdentity, path: Path) -> FileObservation:
         """Bind verification to an unchanged opened descriptor."""
-        checked = _CHECKED_FILES.get()
-        key = (path, reference.sha256, reference.bytes)
-        observed = LocalSource.observation(path.lstat())
-        cached = checked is not None and checked.get(key) == observed
         try:
-            with open_file(
-                path, expected=reference, observation=observed if cached else None
-            ) as stream:
-                observed = LocalSource.observation(os.fstat(stream.fileno()))
+            _, observed = identify_path(path, expected=reference)
         except ValueError as exc:
             raise VerificationError(str(exc)) from exc
-        if checked is not None:
-            checked[key] = observed
         return observed
 
     @staticmethod

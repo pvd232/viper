@@ -7,15 +7,20 @@ import multiprocessing
 import os
 from multiprocessing.synchronize import Event
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+from viper._cloud import source_file
+from viper._file_identity import identify_path, verification_scope
 from viper._source import RunFetcher
 from viper._storage_locks import PayloadLocks, WorkflowReaders
 from viper._verified_cache import VerifiedObjectCache
 from viper.artifact_values import open_file
 from viper.evidence import VerificationError
 from viper.references import FileIdentity
+from viper.reuse import input_identity
+from viper.roles import DataRole
 from viper.storage import ArtifactStore, workflow
 
 
@@ -185,3 +190,33 @@ def test_post_hash_mutation_never_becomes_verified(
         monkeypatch.setattr(hashlib, "file_digest", digest)
         with pytest.raises(VerificationError, match="SHA-256 mismatch"):
             VerifiedObjectCache.observe_path(identity, path)
+
+
+def test_transfer_capture_and_reader_share_only_unchanged_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One full pass per unchanged payload per workflow, including after replacement."""
+    path = tmp_path / "body"
+    path.write_bytes(b"original")
+    digest = Mock(wraps=hashlib.file_digest)
+    monkeypatch.setattr(hashlib, "file_digest", digest)
+    with verification_scope({}):
+        expected, _ = identify_path(path)
+        member = source_file(tmp_path, "out.bin", path)
+        (input_file,) = input_identity("data", DataRole.TRAIN, path).files
+        assert member.sha256 == input_file.sha256 == expected.sha256
+        VerifiedObjectCache.observe_path(member, path)
+        assert digest.call_count == 1
+        with pytest.raises(VerificationError, match="SHA-256 mismatch"):
+            VerifiedObjectCache.observe_path(_identity(), path)
+        replacement = tmp_path / "replacement"
+        replacement.write_bytes(b"modified")
+        os.replace(replacement, path)
+        with pytest.raises(VerificationError, match="SHA-256 mismatch"):
+            VerifiedObjectCache.observe_path(member, path)
+        assert digest.call_count == 2
+        assert source_file(tmp_path, "out.bin", path).sha256 != member.sha256
+    assert digest.call_count == 3
+    with verification_scope({}):
+        identify_path(path)
+    assert digest.call_count == 4

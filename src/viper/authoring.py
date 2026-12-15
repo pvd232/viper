@@ -895,10 +895,15 @@ def _freeze_output(
     draft: OutputDraft,
 ) -> OutputSpec:
     """Freeze one promised output into its pre-execution declaration."""
-    path = _python_source(draft.loader, "output loader has no Python source")
-    loader = _callable_reference(
-        root, draft.loader, path, outside="output loader is outside the workspace root"
-    )
+    loader = None
+    if draft.loader is not None:
+        path = _python_source(draft.loader, "output loader has no Python source")
+        loader = _callable_reference(
+            root,
+            draft.loader,
+            path,
+            outside="output loader is outside the workspace root",
+        )
     relative_output_path = run_output_path(
         stage_id=stage_id,
         output_name=output_name,
@@ -909,6 +914,7 @@ def _freeze_output(
         path=f"{run_root}/{relative_output_path}",
         relative_path=draft.path,
         loader=loader,
+        entity=draft.entity,
         data_role=draft.data_role,
     )
 

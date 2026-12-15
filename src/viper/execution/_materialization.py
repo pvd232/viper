@@ -8,6 +8,7 @@ import shutil
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import copy_context
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -438,9 +439,11 @@ def retrieve_download_inputs(
             ) as transport,
             ThreadPoolExecutor(max_workers=workers) as executor,
         ):
-            results = list(
-                executor.map(partial(retrieve, transport=transport), stage.inputs)
-            )
+            futures = [
+                executor.submit(copy_context().run, retrieve, name, transport=transport)
+                for name in stage.inputs
+            ]
+            results = [future.result() for future in futures]
     else:
         results = list(map(retrieve, stage.inputs))
     return (

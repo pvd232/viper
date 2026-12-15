@@ -12,6 +12,7 @@ import yaml
 
 import viper._subprocess as subprocess
 
+from .. import keys
 from .._schema import ArtifactName, RelPath
 from .._storage_locks import file_lock
 from .._storage_registry import StorageRegistryError
@@ -51,6 +52,7 @@ from ..references import (
     StageResultRef,
     StageResultSnapshotRef,
     StorageModel,
+    mismatch,
     resolve_snapshot_file_ref,
     same_git_repository,
 )
@@ -547,20 +549,36 @@ def load_verified_artifact(
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
 ) -> ArtifactValidationResult:
-    """Run the trusted loader over read-only verified artifact values."""
+    """Verify ordinary files directly or invoke the pinned workspace loader."""
     if not policy.permits_source(run.source.repository):
         raise VerificationError(
             "artifact-loader execution requires an explicitly trusted source repository"
         )
 
     retrieve = fetch_storage_bytes if fetcher is None else fetcher
+    owner = getattr(retrieve, "__self__", retrieve)
+    observe = getattr(owner, "observe_path", VerifiedObjectCache.observe_path)
     loader_reference = declaration.loader
+    if loader_reference is None:
+        if artifact_name == keys.Train.RESUME_STATE or not isinstance(
+            artifact.artifact, ResolvedSingleFileArtifact
+        ):
+            raise VerificationError("this output requires an explicit loader")
+        (file,) = artifact.files
+        expected = artifact.artifact.file
+        if file.local_path is not None:
+            observe(expected, file.local_path)
+        elif file.content is None or mismatch(
+            file.content, expected.bytes, expected.sha256
+        ):
+            raise VerificationError("file content differs from the saved artifact")
+        return ArtifactValidationResult(guarantee="artifact.loadability")
+
     loader_location = GitFileRef(
         repository=run.source.repository,
         commit=run.source.commit,
         path=loader_reference.path,
     )
-    owner = getattr(retrieve, "__self__", retrieve)
     if isinstance(owner, _ExecutableSourceReader):
         loader_raw = owner.read_executable_source(loader_location, policy)
     else:
@@ -590,7 +608,6 @@ def load_verified_artifact(
     if cached is not None:
         return cached
 
-    observe = getattr(owner, "observe_path", VerifiedObjectCache.observe_path)
     with tempfile.TemporaryDirectory(prefix="viper-artifact-") as directory:
         root = Path(directory)
         members = []

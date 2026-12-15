@@ -26,7 +26,7 @@ def _load_bytes(path: FileObject) -> bytes:
 
 def _output(path: str) -> OutputDraft:
     """Build one future output declaration."""
-    return output(path=path, loader=_load_bytes, data_role=DataRole.TRAIN)
+    return output(relative_path=path, loader=_load_bytes, data_role=DataRole.TRAIN)
 
 
 def test_output_paths_are_relative_to_the_named_output() -> None:

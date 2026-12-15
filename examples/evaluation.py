@@ -40,10 +40,10 @@ data_stage = stage(
     ),
     outputs={
         "test_data": output(
-            path="test.csv", loader=load_text, data_role=DataRole.BENCHMARK
+            relative_path="test.csv", loader=load_text, data_role=DataRole.BENCHMARK
         ),
         "test_split": output(
-            path="holdout.json", loader=load_text, data_role=DataRole.BENCHMARK
+            relative_path="holdout.json", loader=load_text, data_role=DataRole.BENCHMARK
         ),
     },
 )
@@ -88,7 +88,9 @@ def evaluation_stage(
         split_inputs=("holdout",),
         outputs={
             "predictions": output(
-                path="predictions.json", loader=load_text, data_role=DataRole.BENCHMARK
+                relative_path="predictions.json",
+                loader=load_text,
+                data_role=DataRole.BENCHMARK,
             )
         },
         metrics=(rmse,),

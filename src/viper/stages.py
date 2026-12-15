@@ -183,8 +183,13 @@ class StageInvocationReceipt(ProtocolModel):
         return self
 
 
-def validate_required_outputs(kind: str, outputs: Mapping[OutputName, object]) -> None:
-    """Require the canonical named outputs for training and evaluation."""
+def validate_required_outputs(
+    kind: str, outputs: Mapping[OutputName, OutputDraft | OutputSpec]
+) -> None:
+    """Require canonical outputs and preserve checkpoint validation."""
+    checkpoint = outputs.get(keys.Train.RESUME_STATE)
+    if checkpoint is not None and checkpoint.loader is None:
+        raise ValueError("resume_state requires an explicit loader")
     if kind == "train":
         missing = {keys.Train.MODEL, keys.Train.RESUME_STATE} - outputs.keys()
         if missing:

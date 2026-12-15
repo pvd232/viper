@@ -76,7 +76,7 @@ The storage destination selects where VIPER publishes immutable run evidence. Th
 
 ### Rejected counterexample
 
-A stage declares `model = output(path="artifacts/train/model/model.pt", ...)`. With local storage, the callable receives `context.outputs["model"] == root / "artifacts/train/model/model.pt"`. With cloud storage, `_stage_output_paths()` makes the callable receive `context.outputs["model"] == root / ".viper/workspaces/<run_id>/attempt-1/stages/train/outputs/model/model.pt"`. Both executions can publish a cloud snapshot whose `SnapshotFileRef.path` is `artifacts/train/model/model.pt`, so existing verification can pass while the public stage path contract differs.
+A stage declares `model = output(relative_path="artifacts/train/model/model.pt", ...)`. With local storage, the callable receives `context.outputs["model"] == root / "artifacts/train/model/model.pt"`. With cloud storage, `_stage_output_paths()` makes the callable receive `context.outputs["model"] == root / ".viper/workspaces/<run_id>/attempt-1/stages/train/outputs/model/model.pt"`. Both executions can publish a cloud snapshot whose `SnapshotFileRef.path` is `artifacts/train/model/model.pt`, so existing verification can pass while the public stage path contract differs.
 
 ### Retained evidence
 

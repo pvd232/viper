@@ -44,9 +44,9 @@ from viper.metrics import min
 from viper.outputs import output
 
 training_outputs = {
-    'model': output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
+    'model': output(relative_path="model.json", loader=load_json, data_role=DataRole.TRAIN),
     'resume_state': output(
-        path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
+        relative_path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
     ),
 }
 
@@ -108,7 +108,7 @@ fetch_data = download(
     },
     outputs={
         'dataset': output(
-            path="train.csv",
+            relative_path="train.csv",
             loader=load_text,
             data_role=DataRole.TRAIN,
         )
@@ -170,7 +170,7 @@ reference](../reference/api.md) and [`viper.http`](../../src/viper/http.py).
 
 ## Output names and paths
 
-`output(path="model.json", ...)` selects a path beneath that output's directory. For a
+`output(relative_path="model.json", ...)` selects a path beneath that output's directory. For a
 stage named `train` and an output named `model`, the working file is
 `artifacts/train/model/model.json` beneath the run directory. Use `kind="bundle"` for a
 directory whose member files are recorded together.
@@ -240,8 +240,13 @@ own credentials, cookies, timeout, and verification.
 
 For large, trusted, credential-free files, select `download(http="aria2", ...)`.
 Install `aria2c` separately; authoring pins the executable bytes and execution
-checks that pin. This transport uses four segmented connections, bounded
-retries and partial files within the retrieval workspace. Its inferred policy
+checks that pin. This transport uses up to eight connections for large files,
+bounded retries and partial files within the retrieval workspace. If an HTTP
+response error (aria2 exit 22) follows a redirect, VIPER probes the original URL
+once more within the same deadline. A new link can resume partial bytes only
+with a pinned SHA-256 or a matching strong ETag, origin, path and reported length.
+VIPER checks the final size against the probe when available. The receipt
+records the successful probe. Its inferred policy
 has `request_scope="probe"`: an HTTPX GET checks the declared origin, redirect
 and status rules before delegating the transfer to aria2. The receipt's URL,
 status and headers describe that probe, not every subsequent request. aria2

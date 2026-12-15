@@ -208,7 +208,7 @@ def _freeze_signal_plan(
 
     fixture = _load_fixture_module(root / "jobs/train.py")
     prior_artifact = output(
-        path="prior.bin",
+        relative_path="prior.bin",
         loader=fixture.load_bytes,
         data_role=DataRole.TRAIN,
     )
@@ -234,12 +234,12 @@ def _freeze_signal_plan(
         inputs={"prior": acquisition.outputs["prior"]},
         outputs={
             "model": output(
-                path="model.bin",
+                relative_path="model.bin",
                 loader=fixture.load_bytes,
                 data_role=DataRole.TRAIN,
             ),
             "resume_state": output(
-                path="resume_state.bin",
+                relative_path="resume_state.bin",
                 loader=fixture.load_resume_state,
                 data_role=DataRole.TRAIN,
             ),

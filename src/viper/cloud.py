@@ -18,10 +18,11 @@ from ._cloud import (
     ViperCloudError,
     ViperCloudProvider,
     ViperCloudRepository,
+    copy_version_digest,
     validate_snapshot_copy,
 )
 from ._gcs_progress import GcsProgressSink
-from ._schema import ProtocolModel, RelPath
+from ._schema import SHA256, ProtocolModel, RelPath
 from .references import (
     CloudFileRef,
     CloudStageResultSnapshotRef,
@@ -32,6 +33,7 @@ from .references import (
     ResolvedFileRef,
     SnapshotFileRef,
     resolve_snapshot_file_ref,
+    snapshot_location,
 )
 
 if TYPE_CHECKING:
@@ -204,7 +206,7 @@ class ViperCloud:
         service = self._service_for(snapshot)
         return service.provider.list_files(snapshot)
 
-    def verify_file(self, reference: ResolvedFileRef) -> None:
+    def verify_file(self, reference: ResolvedFileRef) -> str | None:
         """Verify a cloud file against its original artifact identity."""
         location = reference.stored_at
         if not isinstance(
@@ -213,10 +215,7 @@ class ViperCloud:
         ):
             raise TypeError("resolved file is not cloud-backed")
         service = self._service_for(location)
-        service.provider.verify_file(
-            location,
-            reference.snapshot_member(),
-        )
+        return service.provider.verify_file(location, reference.snapshot_member())
 
     def manifest_matches(
         self, snapshot: CloudStageResultSnapshotRef, expected: RevisionManifest
@@ -232,11 +231,34 @@ class ViperCloud:
             return False
         return self.provider.read_manifest(snapshot) == expected
 
+    def matches_copy_version(self, copy: SnapshotCopy, trusted_digest: SHA256) -> bool:
+        """Compare current file versions to a digest from a trusted verification."""
+        snapshot = copy.published
+        if snapshot is None or not self.manifest_matches(snapshot, copy.expected):
+            return False
+
+        versions: dict[RelPath, str] = {}
+        for member in copy.expected.files:
+            location = snapshot_location(snapshot, member.path)
+            version = self.provider.file_version(location)
+            if version is None:
+                return False
+            versions[member.path] = version
+        return copy_version_digest(copy, versions) == trusted_digest
+
     def verify_copy(self, value: object) -> SnapshotCopy:
-        """Validate an exact snapshot copy and independently verify its cloud bytes."""
+        """Verify the complete cloud copy against its original inventory."""
+        copy, _ = self.verify_copy_with_versions(value)
+        return copy
+
+    def verify_copy_with_versions(
+        self, value: object
+    ) -> tuple[SnapshotCopy, dict[RelPath, str] | None]:
+        """Verify every member and return its version if all are available."""
         copy = validate_snapshot_copy(SnapshotCopy.model_validate(value))
         if copy.published is None:
             raise ViperCloudError("snapshot copy is not published")
+
         snapshot = copy.published
         if not self.manifest_matches(snapshot, copy.expected):
             detail = (
@@ -245,9 +267,18 @@ class ViperCloud:
                 else "file inventory"
             )
             raise ViperCloudError(f"snapshot copy {detail} differs")
+
+        versions: dict[RelPath, str] = {}
         for member in copy.expected.files:
-            self.verify_file(resolve_snapshot_file_ref(snapshot, member))
-        return copy
+            reference = resolve_snapshot_file_ref(snapshot, member)
+            version = self.verify_file(reference)
+            if version is not None:
+                versions[member.path] = version
+
+        if len(versions) != len(copy.expected.files):
+            return copy, None
+
+        return copy, versions
 
     def _service_for(self, reference: CloudReference) -> ViperCloud:
         """Reuse this service or construct the service named by a reference."""

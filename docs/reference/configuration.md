@@ -62,7 +62,7 @@ limited = stage(
     config=RowLimit(rows=2),
     inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs={
-        'dataset': output(path="limited.csv", loader=load_text, data_role=DataRole.TRAIN)
+        'dataset': output(relative_path="limited.csv", loader=load_text, data_role=DataRole.TRAIN)
     },
 )
 ```

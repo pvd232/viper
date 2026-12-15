@@ -33,7 +33,7 @@ def training_variant(name: str, rows: int, level: str) -> VariantDraft:
         ),
         outputs={
             "dataset": output(
-                path="selected.csv", loader=load_text, data_role=DataRole.TRAIN
+                relative_path="selected.csv", loader=load_text, data_role=DataRole.TRAIN
             )
         },
     )
@@ -43,10 +43,12 @@ def training_variant(name: str, rows: int, level: str) -> VariantDraft:
         inputs=(prepared.outputs["dataset"],),
         outputs={
             "model": output(
-                path="model.json", loader=load_json, data_role=DataRole.TRAIN
+                relative_path="model.json", loader=load_json, data_role=DataRole.TRAIN
             ),
             "resume_state": output(
-                path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
+                relative_path="resume_state.pt",
+                loader=load_state,
+                data_role=DataRole.TRAIN,
             ),
         },
         metrics=(mse,),

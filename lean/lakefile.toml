@@ -1,0 +1,19 @@
+name = "artifactChecker"
+version = "0.2.0"
+defaultTargets = ["probe"]
+
+[[lean_lib]]
+name = "Artifact"
+roots = ["Resolution", "Artifact"]
+
+[[lean_lib]]
+name = "Profiles"
+roots = ["Profiles.ControlFit"]
+
+[[lean_lib]]
+name = "Wire"
+roots = ["Wire", "WireProof"]
+
+[[lean_exe]]
+name = "probe"
+root = "Probe"

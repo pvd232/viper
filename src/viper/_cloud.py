@@ -7,13 +7,14 @@ import json
 import os
 import tempfile
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
+from ._file_identity import file_observation, identify_path
 from ._schema import SHA256, NonEmptyStr, ProtocolModel, RelPath
 from .ids import HumanId
 from .references import (
@@ -56,7 +57,7 @@ class CloudRateLimitError(ViperCloudError):
 
 
 @contextmanager
-def restore_path(root: Path, destination: Path) -> Iterator[tuple[Path, Path]]:
+def restore_path(root: Path, destination: Path) -> Generator[tuple[Path, Path]]:
     """Stage an immutable file beside its confined destination until verified."""
     target = (root / destination).resolve()
     if not target.is_relative_to(root):
@@ -199,7 +200,7 @@ class LocalSource(ProtocolModel):
     @staticmethod
     def observation(status: os.stat_result) -> tuple[int, int, int, int]:
         """Return the stat fields that identify a previously observed local copy."""
-        return status.st_dev, status.st_ino, status.st_mtime_ns, status.st_ctime_ns
+        return file_observation(status)
 
 
 class SnapshotSources(ProtocolModel):
@@ -271,6 +272,21 @@ def canonical_json_bytes(record: ProtocolModel) -> bytes:
     )
 
 
+def copy_version_digest(copy: SnapshotCopy, versions: dict[RelPath, str]) -> SHA256:
+    """Bind a published snapshot copy to its complete set of file versions."""
+    validate_snapshot_copy(copy)
+    if copy.published is None:
+        raise ValueError("snapshot copy is not published")
+
+    paths = {member.path for member in copy.expected.files}
+    if versions.keys() != paths or not all(versions.values()):
+        raise ValueError("file versions differ from snapshot inventory")
+
+    digest = hashlib.sha256(canonical_json_bytes(copy))
+    digest.update(json.dumps(versions, sort_keys=True, separators=(",", ":")).encode())
+    return digest.hexdigest()
+
+
 def resolve_publication_source(root: Path, source: PublicationSource) -> bytes | Path:
     """Return in-memory bytes or one validated root-confined source path."""
     if isinstance(source, bytes):
@@ -295,9 +311,8 @@ def source_file(
         digest = hashlib.sha256(resolved).hexdigest()
         size = len(resolved)
     else:
-        with resolved.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        size = resolved.stat().st_size
+        identity, _ = identify_path(resolved)
+        digest, size = identity.sha256, identity.bytes
     return SnapshotFileRef(path=path, sha256=digest, bytes=size)
 
 
@@ -415,11 +430,18 @@ class ViperCloudProvider(ABC):
         """Return the exact members named by a sealed snapshot."""
         return self.read_manifest(snapshot).files
 
-    def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> None:
-        """Verify one referenced file against its declared identity."""
+    def file_version(self, reference: CloudFileRef) -> str | None:
+        """Read the immutable file version from metadata when supported."""
+        return None
+
+    def verify_file(
+        self, reference: CloudFileRef, identity: SnapshotFileRef
+    ) -> str | None:
+        """Verify file contents and return the provider version if available."""
         raw = self.fetch(reference)
         if mismatch(raw, identity.bytes, identity.sha256):
             raise ViperCloudError("cloud file identity changed")
+        return None
 
 
 __all__ = [
@@ -432,6 +454,7 @@ __all__ = [
     "ViperCloudProvider",
     "ViperCloudRepository",
     "canonical_json_bytes",
+    "copy_version_digest",
     "manifest_revision",
     "resolve_publication_source",
     "source_file",

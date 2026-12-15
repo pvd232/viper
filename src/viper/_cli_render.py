@@ -1,10 +1,19 @@
-"""Format artifact observations for people without performing I/O."""
+"""Format execution receipts and artifact observations without performing I/O."""
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from urllib.parse import quote
 
 from ._cloud import gcs_file_key
+from ._progress import size as _size
+from .api import (
+    ExecuteStageSuccess,
+    PublicationStatusSuccess,
+    RetryPublicationSuccess,
+    RetrySuccess,
+    RunSuccess,
+    StatusSuccess,
+)
 from .artifacts import ArtifactStorageStatus
 from .catalog import ArtifactPage, CatalogPage
 from .references import GcsFileRef, GitFileRef, HuggingFaceFileRef, ResolvedFileRef
@@ -63,18 +72,6 @@ def _table(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
         ).rstrip()
         for row in cells
     )
-
-
-def _size(value: int) -> str:
-    """Express byte counts with binary units."""
-    if value < 1024:
-        return f"{value} B"
-    scaled = float(value)
-    for unit in ("KiB", "MiB", "GiB", "TiB", "PiB"):
-        scaled /= 1024
-        if scaled < 1024 or unit == "PiB":
-            return f"{scaled:.1f} {unit}"
-    raise AssertionError("unreachable size unit")
 
 
 def render_artifacts(page: ArtifactPage, completed_at: Mapping[str, datetime]) -> str:
@@ -235,3 +232,46 @@ def render_artifact_status(
             )
         )
     return _page("\n".join(lines).rstrip(), cursor)
+
+
+ExecutionReceipt = (
+    RunSuccess
+    | ExecuteStageSuccess
+    | RetrySuccess
+    | StatusSuccess
+    | PublicationStatusSuccess
+    | RetryPublicationSuccess
+)
+
+
+def render_execution(result: ExecutionReceipt) -> str:
+    """Keep run and transfer state distinct in human-readable receipts."""
+    if isinstance(result, StatusSuccess):
+        when = (
+            result.recorded_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+            if result.recorded_at
+            else "No events"
+        )
+        stage = result.details.get("stage_id")
+        rows = [("Attempt", result.event or "Waiting for first event")]
+        if stage:
+            rows.append(("Stage", str(stage)))
+        rows.extend([("Recorded", when), ("Journal", str(result.path))])
+    elif isinstance(result, (PublicationStatusSuccess, RetryPublicationSuccess)):
+        status = result.result
+        rows = [
+            ("Publication", status.status),
+            ("Snapshots", f"{status.completed}/{status.total} complete"),
+            ("Operation", str(status.operation_path)),
+        ]
+        if status.error:
+            rows.append(("Error", status.error))
+    else:
+        rows = [
+            ("Run", f"{result.run_id}  ·  verified  ·  attempt {result.attempt_id}"),
+            ("Result", str(result.resolved_run)),
+            ("Journal", str(result.journal)),
+        ]
+        if result.publication_path:
+            rows.append(("Publication", str(result.publication_path)))
+    return _table(("VIPER", "STATUS"), rows)

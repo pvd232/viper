@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from typing import cast
 
@@ -15,11 +16,12 @@ import httpx
 import pytest
 from pydantic import HttpUrl, ValidationError
 
-from viper import config
+from viper import config, http
+from viper._file_identity import identify_path
+from viper._progress import Reporter
 from viper.artifact_values import (
     FileObject,
     ResolvedSingleFileArtifact,
-    stream_file_identity,
 )
 from viper.authoring import DownloadSpecDraft, _freeze_stage, download
 from viper.config import ConfigTypeRef
@@ -120,10 +122,24 @@ def local_http_server() -> Iterator[tuple[str, int, list[tuple[str, str | None]]
                 )
                 self.end_headers()
                 return
-            if self.path == "/body":
+            if self.path in ("/stable", "/changed"):
+                lease = received.count((self.path, None))
+                self.send_response(302)
+                self.send_header("Location", f"/body?lease={lease}")
+                self.end_headers()
+                return
+            if self.path == "/body?lease=1" and received.count((self.path, None)) > 1:
+                self.send_error(403)
+                return
+            if self.path == "/body" or self.path.startswith("/body?lease="):
                 body = b"verified response"
                 self.send_response(206 if self.headers.get("Range") else 200)
                 self.send_header("Content-Type", "application/octet-stream")
+                if "?lease=" in self.path:
+                    changed = (
+                        self.path.endswith("=2") and ("/changed", None) in received
+                    )
+                    self.send_header("ETag", '"different"' if changed else '"stable"')
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -476,7 +492,7 @@ def test_inferred_policy_follows_only_same_origin_redirects(
     )
     outputs = {
         "body": output(
-            path="body", loader=FileObject.read_bytes, data_role=DataRole.TRAIN
+            relative_path="body", loader=FileObject.read_bytes, data_role=DataRole.TRAIN
         )
     }
     transport = resolve_http(tmp_path, BuiltinHttpImplementationSpec())
@@ -549,7 +565,9 @@ def test_https_redirect_defaults(
         inputs={"body": request},
         outputs={
             "body": output(
-                path="body", loader=FileObject.read_bytes, data_role=DataRole.TRAIN
+                relative_path="body",
+                loader=FileObject.read_bytes,
+                data_role=DataRole.TRAIN,
             )
         },
         policy=restrictive if explicit else None,
@@ -905,8 +923,7 @@ def test_file_identity_streams_without_read_bytes(
 
     monkeypatch.setattr(Path, "read_bytes", reject_read_bytes)
 
-    with body.open("rb") as stream:
-        identity = stream_file_identity(stream)
+    identity, _ = identify_path(body)
 
     assert identity.bytes == len(payload)
     assert identity.sha256 == hashlib.sha256(payload).hexdigest()
@@ -1029,7 +1046,9 @@ def test_pooled_downloads_reuse_connections_without_sharing_cookies(
             inputs=inputs,
             outputs={
                 name: output(
-                    path=f"{name}.bin", loader=_load_body, data_role=DataRole.TRAIN
+                    relative_path=f"{name}.bin",
+                    loader=_load_body,
+                    data_role=DataRole.TRAIN,
                 )
                 for name in names
             },
@@ -1076,7 +1095,9 @@ def test_authoring_pins_and_resolves_aria2(tmp_path: Path) -> None:
     stage = download(
         inputs={"body": _request()},
         outputs={
-            "body": output(path="body", loader=_load_body, data_role=DataRole.TRAIN)
+            "body": output(
+                relative_path="body", loader=_load_body, data_role=DataRole.TRAIN
+            )
         },
         http="aria2",
     )
@@ -1091,7 +1112,9 @@ def test_authoring_pins_and_resolves_aria2(tmp_path: Path) -> None:
     resolved = resolve_http(tmp_path, saved)
     (executable,) = resolved.external_executables
     with executable.path.open("rb") as stream:
-        assert stream_file_identity(stream).sha256 == executable.spec.sha256
+        assert (
+            hashlib.file_digest(stream, "sha256").hexdigest() == executable.spec.sha256
+        )
     changed = saved.model_copy(
         update={
             "executables": (executable.spec.model_copy(update={"sha256": "0" * 64}),)
@@ -1119,7 +1142,11 @@ def test_aria2_rejects_transfer_scoped_http_policy_before_contact(
         expected_body_sha256=None,
         expected_body_bytes=None,
     )
-    outputs = {"body": output(path="body", loader=_load_body, data_role=DataRole.TRAIN)}
+    outputs = {
+        "body": output(
+            relative_path="body", loader=_load_body, data_role=DataRole.TRAIN
+        )
+    }
     policy = _policy(host=host, port=port)
     with pytest.raises(ValidationError, match="cannot enforce transfer-wide"):
         download(inputs={"body": request}, outputs=outputs, http="aria2", policy=policy)
@@ -1161,3 +1188,51 @@ def test_aria2_rejects_transfer_scoped_http_policy_before_contact(
     with pytest.raises(ValidationError, match="probe-only HTTP policy requires aria2"):
         download(inputs={"body": request}, outputs=outputs, http="httpx", policy=probe)
     assert not received
+
+
+def test_aria2_summary_exposes_only_numeric_progress() -> None:
+    """Discard raw logs, paths and signed URLs while showing measured bytes."""
+    reporter = Reporter()
+    http._read_summaries(
+        BytesIO(
+            b"FILE: https://host.invalid/private?signature=hidden\n"
+            b"[#bcdd85 1024B/4096B(25%) CN:8 DL:1024B ETA:3s]\n"
+            b"malformed 8B/9B DL:10B\n"
+        ),
+        reporter,
+    )
+    assert "25.0%" in reporter.detail
+    assert "1.0 KiB/s" in reporter.detail and "ETA 00:03" in reporter.detail
+    assert "private" not in reporter.detail and "hidden" not in reporter.detail
+
+
+@ARIA2_REQUIRED
+@pytest.mark.parametrize("source", ["/stable", "/changed"])
+def test_aria2_refreshes_expired_redirect_once(
+    tmp_path: Path, local_http_server, source: str
+) -> None:
+    """Refresh the expired link once and refuse to mix bytes from changed sources."""
+    host, port, received = local_http_server
+    request = HttpRequestSpec.model_validate(
+        dict(url=f"http://{host}:{port}{source}", version="one")
+    )
+    policy = _policy(host=host, port=port).model_copy(update={"request_scope": "probe"})
+    destination = tmp_path / "body"
+    args = (
+        tmp_path,
+        resolve_http(tmp_path, observe_aria2()),
+        request,
+        policy,
+        tmp_path,
+        destination,
+    )
+    if source == "/changed":
+        (tmp_path / ".body.part").write_bytes(b"ve")
+        with pytest.raises(HttpRetrievalError, match="cannot resume"):
+            invoke_http(*args)
+        assert not destination.exists()
+    else:
+        value = invoke_http(*args)
+        assert value.body.read_bytes() == b"verified response"
+        assert value.response.response_url.query == "lease=2"
+    assert received.count((source, None)) == 2

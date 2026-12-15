@@ -77,7 +77,7 @@ def test_diagnostic_output_can_be_terminal_result() -> None:
         config=DiagnosticConfig(),
         outputs={
             "report": outputs.output(
-                path="report.json", loader=load_bytes, data_role=DataRole.TEST
+                relative_path="report.json", loader=load_bytes, data_role=DataRole.TEST
             )
         },
     )
@@ -120,7 +120,7 @@ def test_diagnostic_output_cannot_feed_a_later_stage() -> None:
         },
         outputs={
             "report": outputs.output(
-                path="report.json", loader=load_bytes, data_role=DataRole.TEST
+                relative_path="report.json", loader=load_bytes, data_role=DataRole.TEST
             )
         },
     )
@@ -138,7 +138,9 @@ def test_diagnostic_output_cannot_feed_a_later_stage() -> None:
                 inputs=selected,
                 outputs={
                     "result": outputs.output(
-                        path="result.json", loader=load_bytes, data_role=DataRole.TEST
+                        relative_path="result.json",
+                        loader=load_bytes,
+                        data_role=DataRole.TEST,
                     )
                 },
             )

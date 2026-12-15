@@ -46,7 +46,7 @@ prepared = stage(
     stage_id="prepare",
     inputs=(input("source", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs={
-        "dataset": output(path="sorted.csv", loader=load_text, data_role=DataRole.TRAIN)
+        "dataset": output(relative_path="sorted.csv", loader=load_text, data_role=DataRole.TRAIN)
     },
     file_access="declared",
 )
@@ -69,7 +69,7 @@ embedded = stage(
     inputs=(prepared.outputs["dataset"],),
     outputs={
         "features": output(
-            path="features.json", loader=load_text, data_role=DataRole.TRAIN
+            relative_path="features.json", loader=load_text, data_role=DataRole.TRAIN
         )
     },
 )
@@ -89,7 +89,7 @@ report = stage(
     stage_id="report",
     inputs=(prepared.outputs["dataset"],),
     outputs={
-        "report": output(path="rows.txt", loader=load_text, data_role=DataRole.TRAIN)
+        "report": output(relative_path="rows.txt", loader=load_text, data_role=DataRole.TRAIN)
     },
 )
 training = stage(
@@ -97,9 +97,9 @@ training = stage(
     stage_id="train",
     inputs=(prepared.outputs["dataset"],),
     outputs={
-        "model": output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
+        "model": output(relative_path="model.json", loader=load_json, data_role=DataRole.TRAIN),
         "resume_state": output(
-            path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
+            relative_path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
     },
     metrics=(mse,),

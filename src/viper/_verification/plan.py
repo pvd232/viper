@@ -682,7 +682,11 @@ def verify_workspace_sources(
     """Admit all pinned workspace source bytes before any payload is resolved."""
     references: set[CallableRef | ConfigTypeRef | StageDependencyRef] = set()
     for spec in stages.values():
-        references.update(output.loader for output in spec.outputs.values())
+        references.update(
+            output.loader
+            for output in spec.outputs.values()
+            if output.loader is not None
+        )
         if isinstance(spec, ComputationApplication):
             references.add(spec.implementation)
             references.update(spec.implementation.dependencies)
@@ -745,6 +749,8 @@ def verify_stage_plan(
         if plan_reader is not None:
             for artifact_name, artifact in spec.outputs.items():
                 loader = artifact.loader
+                if loader is None:
+                    continue
                 try:
                     loader_raw = plan_reader(_source_file(run, loader.path))
                     verify_artifact_loader_bytes(loader, loader_raw)

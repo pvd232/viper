@@ -7,7 +7,7 @@ import importlib
 import logging
 import os
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from functools import lru_cache
 from io import BytesIO
@@ -122,7 +122,7 @@ def _hub_failure(message: str, error: Exception) -> ViperCloudError:
 
 
 @contextmanager
-def _translate_rate_limits() -> Iterator[None]:
+def _translate_rate_limits() -> Generator[None]:
     """Translate raw SDK quota errors while preserving other SDK failures."""
     try:
         yield
@@ -133,7 +133,7 @@ def _translate_rate_limits() -> Iterator[None]:
 
 
 @contextmanager
-def _stream_hub_file(url: str, headers: dict[str, str]) -> Iterator[Iterator[bytes]]:
+def _stream_hub_file(url: str, headers: dict[str, str]) -> Generator[Iterator[bytes]]:
     """Yield chunks from the installed Hub HTTP transport."""
     session = get_session()
     if not isinstance(session, requests.Session):
@@ -444,12 +444,41 @@ class HuggingFaceProvider(ViperCloudProvider):
         self._transfer(location, None, output.write)
         return output.getvalue()
 
-    def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> None:
+    def file_version(self, reference: CloudFileRef) -> str | None:
+        """Confirm the file exists at its pinned commit without reading its bytes."""
+        if not isinstance(reference, HuggingFaceFileRef):
+            raise TypeError("HuggingFaceProvider requires a HuggingFaceFileRef")
+        if (
+            reference.repository != self.repository
+            or reference.repo_type != self.repo_type
+        ):
+            raise ViperCloudError("Hugging Face file belongs to another repository")
+        path = f"files/{reference.path}"
+        try:
+            entries = self.api.get_paths_info(
+                self.repository,
+                path,
+                revision=reference.commit,
+                repo_type=self._api_repo_type,
+            )
+        except HfHubHTTPError as error:
+            if error.response.status_code == 404:
+                return None
+            raise _hub_failure("Hugging Face metadata lookup failed", error) from error
+        if (
+            len(entries) != 1
+            or not isinstance(entries[0], RepoFile)
+            or entries[0].path != path
+        ):
+            return None
+        return reference.commit
+
+    def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> str:
         """Check the complete sealed identity without retaining file bytes."""
-        self._transfer(reference, identity)
+        return self._transfer(reference, identity)
 
     @contextmanager
-    def _chunks(self, location: HuggingFaceFileRef) -> Iterator[Iterator[bytes]]:
+    def _chunks(self, location: HuggingFaceFileRef) -> Generator[Iterator[bytes]]:
         """Read chunks from the Hub or its pinned cache."""
         path = f"files/{location.path}"
         if self.stream_files:
@@ -474,7 +503,7 @@ class HuggingFaceProvider(ViperCloudProvider):
         location: CloudFileRef,
         identity: SnapshotFileRef | None,
         write: Callable[[bytes], object] | None = None,
-    ) -> None:
+    ) -> str:
         """Validate and stream a sealed file to an optional sink."""
         if not isinstance(location, HuggingFaceFileRef):
             raise TypeError("HuggingFaceProvider requires a HuggingFaceFileRef")
@@ -503,6 +532,7 @@ class HuggingFaceProvider(ViperCloudProvider):
             raise _hub_failure("Hugging Face restore failed", error) from error
         if size != member.bytes or digest.hexdigest() != member.sha256:
             raise ViperCloudError("Hugging Face file identity changed")
+        return location.commit
 
     def fetch_to_path(
         self, location: CloudFileRef, identity: SnapshotFileRef, destination: Path

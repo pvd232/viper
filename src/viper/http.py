@@ -14,7 +14,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Any, Generic, Literal, Protocol, TypeVar, cast
+from threading import Thread
+from typing import Annotated, Any, BinaryIO, Generic, Literal, Protocol, TypeVar, cast
 from urllib.parse import urljoin
 
 import httpx
@@ -29,18 +30,19 @@ from pydantic import (
     model_validator,
 )
 
+from . import _progress
 from . import _subprocess as subprocess
 from ._config.validation import (
     instantiate_config,
     verify_config_type_bytes,
 )
+from ._file_identity import identify_path
 from ._modules import load_module
 from ._schema import (
     SHA256,
     NonEmptyStr,
     ProtocolModel,
 )
-from .artifact_values import stream_file_identity
 from .config import Config, ConfigTypeRef, HttpConfig
 from .ids import HumanId, InputName
 from .references import CallableRef, FileIdentity, SnapshotFileRef, mismatch
@@ -517,8 +519,8 @@ def _observe_executable(command: str) -> tuple[Path, FileIdentity]:
     path = Path(selected).resolve()
     if not path.is_file():
         raise HttpRetrievalError("resolved HTTP executable is not a regular file")
-    with path.open("rb") as stream:
-        return path, stream_file_identity(stream)
+    identity, _ = identify_path(path)
+    return path, identity
 
 
 def observe_aria2() -> BuiltinHttpImplementationSpec:
@@ -680,6 +682,15 @@ def _httpx_request(
         temporary_path = Path(temporary_name)
         try:
             size = 0
+            reporter = _progress.active()
+            length = response.headers.get("content-length", "")
+            total = context.request.expected_body_bytes
+            if (
+                length.isdigit()
+                and response.headers.get("content-encoding", "identity") == "identity"
+            ):
+                total = int(length)
+            next_update = started + 1
             with os.fdopen(descriptor, "wb") as body:
                 for chunk in response.iter_bytes():
                     size += len(chunk)
@@ -687,12 +698,66 @@ def _httpx_request(
                         raise HttpRetrievalError("HTTP body exceeds the policy limit")
                     _remaining(context, started)
                     body.write(chunk)
+                    if reporter and (now := time.monotonic()) >= next_update:
+                        reporter.update(
+                            _progress.transfer(size, total, int(size / (now - started)))
+                        )
+                        next_update = now + 1
                 body.flush()
                 os.fsync(body.fileno())
             os.replace(temporary_path, destination)
             return HttpResult(body=destination, response=_observed_response(response))
         finally:
             temporary_path.unlink(missing_ok=True)
+
+
+def _read_summaries(stream: BinaryIO, reporter: _progress.Reporter) -> None:
+    """Extract numeric counters only. Child logs can contain signed URLs."""
+    for line in stream:
+        match = re.match(
+            rb"^\[#[0-9a-f]+ (\d{1,20})B/(\d{1,20})B.*? DL:(\d{1,20})B", line
+        )
+        if match:
+            done, total, rate = map(int, match.groups())
+            reporter.update(_progress.transfer(done, total, rate))
+
+
+def _run_aria2(command: list[str], timeout: float) -> int:
+    """Drain live summaries without buffering logs or extending the deadline."""
+    reporter = _progress.active()
+    with subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE if reporter else subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as process:
+        reader = None
+        try:
+            if reporter and process.stdout:
+                reader = Thread(
+                    target=_read_summaries, args=(process.stdout, reporter), daemon=True
+                )
+                reader.start()
+            return process.wait(timeout=timeout)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            if reader and reader.is_alive():
+                reader.join()
+
+
+def _aria2_probe(
+    context: HttpContext[HttpConfig], started: float
+) -> ObservedHttpResponse:
+    """Validate a terminal URL within the original request's policy and deadline."""
+    with _open_response(context, started, identity_encoding=True) as response:
+        observed = _observed_response(response)
+        if response.headers.get("content-encoding", "identity").lower() != "identity":
+            raise HttpRetrievalError("aria2 requires identity response encoding")
+        length = response.headers.get("content-length")
+        if length is not None and int(length) > context.policy.max_body_bytes:
+            raise HttpRetrievalError("HTTP body exceeds the policy limit")
+        return observed
 
 
 def _aria2_request(context: HttpContext[HttpConfig]) -> HttpResult:
@@ -702,16 +767,8 @@ def _aria2_request(context: HttpContext[HttpConfig]) -> HttpResult:
     if context.request.headers.get("accept-encoding", "identity").lower() != "identity":
         raise HttpRetrievalError("aria2 requires identity response encoding")
     started = time.monotonic()
-    with _open_response(context, started, identity_encoding=True) as response:
-        observed = _observed_response(response)
-        if response.headers.get("content-encoding", "identity").lower() != "identity":
-            raise HttpRetrievalError("aria2 requires identity response encoding")
-        length = response.headers.get("content-length")
-        if length is not None and int(length) > context.policy.max_body_bytes:
-            raise HttpRetrievalError("HTTP body exceeds the policy limit")
-
     # Enforce the file-size limit in the child before exec, including range writes.
-    # aria2 owns its subsequent HTTP requests; the receipt records the probe above.
+    # aria2 owns its later requests. The receipt records the accepted probe.
     partial_path = context.destination.with_name(f".{context.destination.name}.part")
     if (
         partial_path.is_symlink()
@@ -750,12 +807,17 @@ def _aria2_request(context: HttpContext[HttpConfig]) -> HttpResult:
         "--allow-overwrite=true",
         "--auto-file-renaming=false",
         "--file-allocation=none",
-        "--split=4",
-        "--max-connection-per-server=4",
+        "--split=8",
+        "--max-connection-per-server=8",
         "--min-split-size=16M",
         "--max-tries=3",
         "--retry-wait=1",
-        "--summary-interval=0",
+        "--summary-interval=2" if _progress.active() else "--summary-interval=0",
+        "--enable-color=false",
+        "--show-console-readout=false",
+        "--human-readable=false",
+        "--console-log-level=warn",
+        "--download-result=hide",
         *(
             (f"--timeout={idle}", f"--connect-timeout={idle}")
             if (idle := context.policy.inactivity_timeout_seconds) is not None
@@ -765,19 +827,50 @@ def _aria2_request(context: HttpContext[HttpConfig]) -> HttpResult:
         f"--dir={partial_path.parent}",
         f"--out={partial_path.name}",
         *(f"--header={name}: {value}" for name, value in headers.items()),
-        str(observed.response_url),
     ]
-    try:
-        completed = subprocess.run(
-            command,
-            timeout=_remaining(context, started),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+
+    def transfer(response: ObservedHttpResponse) -> int:
+        """Keep the same command and deadline when a signed URL expires."""
+        return _run_aria2(
+            [*command, str(response.response_url)], _remaining(context, started)
         )
+
+    observed = _aria2_probe(context, started)
+    try:
+        code = transfer(observed)
+        # A redirected lease can expire during a long transfer. Refresh once,
+        # and only splice partial data with a stable validator or a pinned hash.
+        if code == 22 and observed.response_url != context.request.url:
+            fresh = _aria2_probe(context, started)
+            etag = observed.response_headers.get("etag", "")
+            same = (
+                etag.startswith('"')
+                and etag.endswith('"')
+                and etag == fresh.response_headers.get("etag")
+                and http_origin(observed.response_url)
+                == http_origin(fresh.response_url)
+                and observed.response_url.path == fresh.response_url.path
+                and observed.response_headers.get("content-length")
+                == fresh.response_headers.get("content-length")
+            )
+            if partial_path.exists() and not (
+                same or context.request.expected_body_sha256
+            ):
+                raise HttpRetrievalError(
+                    "aria2 cannot resume an unverified changed source"
+                )
+            if fresh.response_url != observed.response_url:
+                observed = fresh
+                if reporter := _progress.active():
+                    reporter.update("Refreshing download link")
+                code = transfer(observed)
     except subprocess.TimeoutExpired:
         raise HttpRetrievalError("HTTP retrieval exceeded its timeout") from None
-    if completed.returncode:
-        raise HttpRetrievalError(f"aria2 transfer failed (exit {completed.returncode})")
+    if code:
+        raise HttpRetrievalError(f"aria2 transfer failed (exit {code})")
+    length = observed.response_headers.get("content-length")
+    if length is not None and partial_path.stat().st_size != int(length):
+        raise HttpRetrievalError("aria2 body length differs from the HTTP probe")
     os.replace(partial_path, context.destination)
     return HttpResult(body=context.destination, response=observed)
 
@@ -854,8 +947,15 @@ def invoke_http(
     if result.response.status not in policy.accepted_statuses:
         raise HttpRetrievalError("HTTP terminal status is unaccepted")
     validate_request_policy(request, policy, redirect_url=result.response.response_url)
-    with result.body.open("rb") as stream:
-        identity = stream_file_identity(stream)
+    if reporter := _progress.active():
+        elapsed = time.monotonic() - started
+        size = result.body.stat().st_size
+        rate = int(size / elapsed) if elapsed else 0
+        reporter.update(f"{_progress.transfer(size, size, rate)}  ·  Checking SHA-256")
+    try:
+        identity, _ = identify_path(result.body)
+    except ValueError as exc:
+        raise HttpRetrievalError("HTTP body changed during verification") from exc
     if identity.bytes > policy.max_body_bytes:
         raise HttpRetrievalError("HTTP body exceeds the policy limit")
     if (

@@ -127,10 +127,14 @@ def documented_run(
         file_access="declared",
         outputs={
             "model": output(
-                path="model.json", loader=module.read_bytes, data_role=DataRole.TRAIN
+                relative_path="model.json",
+                loader=module.read_bytes,
+                data_role=DataRole.TRAIN,
             ),
             "atlas": output(
-                path="atlas.bin", loader=module.read_bytes, data_role=DataRole.TRAIN
+                relative_path="atlas.bin",
+                loader=module.read_bytes,
+                data_role=DataRole.TRAIN,
             ),
         },
     )

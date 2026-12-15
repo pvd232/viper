@@ -11,7 +11,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
-from ._cli_render import render_artifact_status, render_artifacts
+from ._cli_render import (
+    ExecutionReceipt,
+    render_artifact_status,
+    render_artifacts,
+    render_execution,
+)
+from ._progress import machine_output
 from .api import (
     OPERATIONS,
     APIModel,
@@ -290,7 +296,7 @@ def build_parser() -> ArgumentParser:
         action="store_true",
         dest="json_output",
         help="emit one compact typed result or failure on stdout; place before "
-        "the subcommand (default: artifact tables or indented JSON)",
+        "the subcommand (default: summaries, artifact tables or indented JSON)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -881,12 +887,15 @@ def _render(
     """Write one result to its declared channel and return an exit status."""
     if json_output:
         sys.stdout.buffer.write(result_json_bytes(result))
-    elif isinstance(result, (SearchArtifactsSuccess, ArtifactStatusSuccess)):
-        print(
-            render_artifacts(result.page, completion_times or {})
-            if isinstance(result, SearchArtifactsSuccess)
-            else render_artifact_status(result.result, show_paths=show_paths)
-        )
+    elif isinstance(
+        result, ExecutionReceipt | SearchArtifactsSuccess | ArtifactStatusSuccess
+    ):
+        if isinstance(result, SearchArtifactsSuccess):
+            print(render_artifacts(result.page, completion_times or {}))
+        elif isinstance(result, ArtifactStatusSuccess):
+            print(render_artifact_status(result.result, show_paths=show_paths))
+        else:
+            print(render_execution(result))
         for warning in result.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
     else:
@@ -941,7 +950,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     operation, payload = request
-    result = dispatch(operation, payload)
+    with machine_output(parsed.json_output):
+        result = dispatch(operation, payload)
     if isinstance(result, CompareRunsSuccess) and parsed.summary_output is not None:
         _write_json_sidecar(parsed.summary_output, _compare_runs_summary(result))
     completion_times = None

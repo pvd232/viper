@@ -242,7 +242,14 @@ See [Define metrics and benchmarks](../how-to/metrics-and-benchmarks.md).
 
 ## Inputs, artifacts, and HTTP
 
-`viper.outputs.output()` declares an output path, loader, role, and file or bundle kind.
+For a single file, use `output(relative_path="values.npz", data_role=DataRole.TRAIN)`
+from [viper.outputs](../../src/viper/outputs.py). VIPER verifies the byte count
+and SHA-256. The path names the output within its run. Downstream stages read
+the verified content through `context.input_file(name).open()`.
+
+Supply `loader=` for format-specific checks. Bundles and `resume_state` require
+an explicit loader. VIPER records its source and runs it in an isolated worker.
+Saved runs retain their original loader declarations.
 `viper.authoring.input()` selects local bytes. `viper.authoring.download()` combines
 `HttpRequestSpec`, outputs, and an optional workspace HTTP implementation.
 Omit `policy` to derive a frozen, single-origin `HttpRetrievalPolicy` from the

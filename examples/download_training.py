@@ -28,7 +28,7 @@ fetch_data = download(
     },
     outputs={
         "dataset": output(
-            path="train.csv",
+            relative_path="train.csv",
             loader=load_text,
             data_role=DataRole.TRAIN,
         )
@@ -40,9 +40,11 @@ training = stage(
     stage_id="train",
     inputs=(fetch_data.outputs["dataset"],),
     outputs={
-        "model": output(path="model.json", loader=load_json, data_role=DataRole.TRAIN),
+        "model": output(
+            relative_path="model.json", loader=load_json, data_role=DataRole.TRAIN
+        ),
         "resume_state": output(
-            path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
+            relative_path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
     },
     metrics=(mse,),

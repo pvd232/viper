@@ -193,9 +193,13 @@ def test_output_constructor_selects_file_or_bundle() -> None:
     def load(path: FileObject) -> bytes:
         return path.read_bytes()
 
-    file = output(path="model.bin", loader=load, data_role=DataRole.TRAIN)
+    plain = output(relative_path="values.npz", data_role=DataRole.TRAIN)
+    assert plain.loader is None
+    with pytest.raises(ValueError, match="explicit loader"):
+        output(relative_path="bundle", kind="bundle", data_role=DataRole.TRAIN)
+    file = output(relative_path="model.bin", loader=load, data_role=DataRole.TRAIN)
     bundle = output(
-        path="tokenizer",
+        relative_path="tokenizer",
         loader=load,
         data_role=DataRole.TRAIN,
         kind="bundle",
@@ -239,7 +243,7 @@ def test_python_stage_drafts_replace_yaml_authoring() -> None:
         context.outputs["model"].write_bytes(b"model")
 
     model = output(
-        path="model.bin",
+        relative_path="model.bin",
         loader=lambda path: path.read_bytes(),
         data_role=DataRole.TRAIN,
     )
@@ -256,7 +260,7 @@ def test_python_stage_drafts_replace_yaml_authoring() -> None:
         outputs={
             "model": model,
             "resume_state": output(
-                path="resume_state.bin",
+                relative_path="resume_state.bin",
                 loader=lambda path: path.read_bytes(),
                 data_role=DataRole.TRAIN,
             ),
@@ -296,12 +300,12 @@ def _immutable_plan() -> tuple[RunPlanDraft, dict[str, VariantDraft]]:
         },
         outputs={
             "model": output(
-                path="model.bin",
+                relative_path="model.bin",
                 loader=lambda path: path.read_bytes(),
                 data_role=DataRole.TRAIN,
             ),
             "resume_state": output(
-                path="resume_state.bin",
+                relative_path="resume_state.bin",
                 loader=lambda path: path.read_bytes(),
                 data_role=DataRole.TRAIN,
             ),
@@ -359,7 +363,7 @@ def test_workspace_stage_may_derive_outputs_without_input_artifacts() -> None:
         config=config.BuildConfig(),
         outputs={
             "dataset": output(
-                path="generated.txt",
+                relative_path="generated.txt",
                 loader=load_generated,
                 data_role=DataRole.TRAIN,
             )
@@ -392,7 +396,7 @@ def test_plan_copies_config_and_output_extras(expanded: bool) -> None:
     extras["first"] = shared
     extras["second"] = shared
     outputs["report"] = output(
-        path="report.bin", loader=load_generated, data_role=DataRole.TRAIN
+        relative_path="report.bin", loader=load_generated, data_role=DataRole.TRAIN
     )
     study = old.experiment.model_copy(update={"variants": variants})
     arguments = dict(
@@ -504,7 +508,7 @@ def test_workspace_source_freeze_preserves_exact_reference_fields(
             module.compute,
             outputs={
                 "report": output(
-                    path="report.bin",
+                    relative_path="report.bin",
                     loader=module.load,
                     data_role=DataRole.TRAIN,
                 )
@@ -533,7 +537,9 @@ def test_workspace_source_freeze_preserves_exact_reference_fields(
             "symbol": "compute",
             "dependencies": [],
         }
-        assert application.outputs["report"].loader.model_dump() == {
+        loader = application.outputs["report"].loader
+        assert loader is not None
+        assert loader.model_dump() == {
             **identity,
             "symbol": "load",
         }
@@ -619,12 +625,12 @@ def _compiled_plan(
         },
         outputs={
             "model": output(
-                path="model.bin",
+                relative_path="model.bin",
                 loader=module.load,
                 data_role=DataRole.TRAIN,
             ),
             "resume_state": output(
-                path="resume_state.bin",
+                relative_path="resume_state.bin",
                 loader=module.load,
                 data_role=DataRole.TRAIN,
             ),
@@ -1058,7 +1064,9 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
         inputs={"model": training.outputs["model"], "test": dataset, "holdout": split},
         outputs={
             "predictions": output(
-                path="predictions.bin", loader=module.load, data_role=DataRole.BENCHMARK
+                relative_path="predictions.bin",
+                loader=module.load,
+                data_role=DataRole.BENCHMARK,
             )
         },
         metrics=(loss,),
@@ -1465,7 +1473,7 @@ def test_download_only_variant_compiles_without_workspace_stage_config(
     }
     outputs = {
         name: output(
-            path=f"{name}.bin", loader=load_generated, data_role=DataRole.TRAIN
+            relative_path=f"{name}.bin", loader=load_generated, data_role=DataRole.TRAIN
         )
         for name in inputs
     }
@@ -1535,7 +1543,7 @@ def test_download_mixed_origins_require_explicit_policy(second_url: str) -> None
     }
     outputs = {
         name: output(
-            path=f"{name}.bin", loader=load_generated, data_role=DataRole.TRAIN
+            relative_path=f"{name}.bin", loader=load_generated, data_role=DataRole.TRAIN
         )
         for name in inputs
     }

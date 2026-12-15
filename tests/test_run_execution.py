@@ -1563,7 +1563,9 @@ def _freeze_retry_plan(
             inputs={"prior": request},
             outputs={
                 "prior": output(
-                    path="prior.bin", loader=module.load, data_role=DataRole.TRAIN
+                    relative_path="prior.bin",
+                    loader=module.load,
+                    data_role=DataRole.TRAIN,
                 )
             },
             policy=http_policy(hosts=frozenset({host}), ports=frozenset({port})),
@@ -1580,7 +1582,7 @@ def _freeze_retry_plan(
         input_roots="any" if downloaded is None else "download",
         outputs={
             "features": output(
-                path="features.bin",
+                relative_path="features.bin",
                 loader=module.load,
                 data_role=DataRole.TRAIN,
             )
@@ -1591,7 +1593,7 @@ def _freeze_retry_plan(
         inputs={"features": prepared.outputs["features"]},
         outputs={
             "embedding": output(
-                path="embedding.bin",
+                relative_path="embedding.bin",
                 loader=module.load,
                 data_role=DataRole.TRAIN,
             )
@@ -1773,12 +1775,12 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
         },
         outputs={
             "model": output(
-                path="model.bin",
+                relative_path="model.bin",
                 loader=module.load,
                 data_role=DataRole.TRAIN,
             ),
             "resume_state": output(
-                path="resume_state.bin",
+                relative_path="resume_state.bin",
                 loader=module.load_state,
                 data_role=DataRole.TRAIN,
             ),
@@ -2350,12 +2352,12 @@ def test_transitive_source_admission_precedes_payload_access(
                     module.produce,
                     outputs={
                         "atlas": output(
-                            path="atlas.bin",
+                            relative_path="atlas.bin",
                             loader=module.load,
                             data_role=DataRole.TRAIN,
                         ),
                         "bundle": output(
-                            path="bundle",
+                            relative_path="bundle",
                             kind="bundle",
                             loader=module.load_bundle,
                             data_role=DataRole.TRAIN,
@@ -2408,7 +2410,9 @@ def test_transitive_source_admission_precedes_payload_access(
                     },
                     outputs={
                         "qc": output(
-                            path="qc.bin", loader=module.load, data_role=DataRole.TRAIN
+                            relative_path="qc.bin",
+                            loader=module.load,
+                            data_role=DataRole.TRAIN,
                         )
                     },
                 ),
@@ -3093,7 +3097,7 @@ def test_workspace_config_helper_change_invalidates_reuse(
             module.prepare,
             outputs={
                 "model": output(
-                    path="model.bin",
+                    relative_path="model.bin",
                     loader=sys.modules["config_test_loader"].load,
                     data_role=DataRole.TRAIN,
                 )
@@ -3230,12 +3234,12 @@ def test_verified_reuse_skips_stage_process(
         },
         outputs={
             "model": output(
-                path="model.bin",
+                relative_path="model.bin",
                 loader=module.load,
                 data_role=DataRole.TRAIN,
             ),
             "resume_state": output(
-                path="resume_state.bin",
+                relative_path="resume_state.bin",
                 loader=module.load_state,
                 data_role=DataRole.TRAIN,
             ),

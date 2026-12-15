@@ -100,12 +100,12 @@ training = stage(
     inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs={
         "model": output(
-            path="model.json",
+            relative_path="model.json",
             loader=load_json,
             data_role=DataRole.TRAIN,
         ),
         "resume_state": output(
-            path="resume_state.pt",
+            relative_path="resume_state.pt",
             loader=load_state,
             data_role=DataRole.TRAIN,
         ),

@@ -14,15 +14,14 @@ from weakref import finalize
 import viper._subprocess as subprocess
 
 from ._cloud import ViperCloudError
+from ._file_identity import VerifiedFiles, verification_scope
 from ._git_proof import GitFileProof, capture_git_file_proof, verify_git_file_proof
 from ._offload import current_session
 from ._schema import RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders
 from ._verification.storage import fetch_git_file_bytes
 from ._verified_cache import (
-    VerifiedFiles,
     VerifiedObjectCache,
-    verification_scope,
     verify_resolved_file_bytes,
 )
 from .artifact_values import FileObservation, open_file

@@ -25,16 +25,16 @@ verified run evidence
 
 ## Install VIPER
 
-Install VIPER [0.7.5](docs/releases/0.7.5.md) in your project environment:
+This development preview provides `viper-provenance==0.7.6b2`. Install the wheel from GitHub:
 
 ```bash
-python -m pip install 'viper-provenance==0.7.5'
+python -m pip install 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b2/viper_provenance-0.7.6b2-py3-none-any.whl'
 ```
 
 With uv, add it to your project:
 
 ```bash
-uv add 'viper-provenance==0.7.5'
+uv add 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b2/viper_provenance-0.7.6b2-py3-none-any.whl'
 ```
 
 The base installation supports local artifact management, provenance inspection,
@@ -194,12 +194,12 @@ training = stage(
     inputs=(input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs={
         "model": output(
-            path="model.json",
+            relative_path="model.json",
             loader=load_json,
             data_role=DataRole.TRAIN,
         ),
         "resume_state": output(
-            path="resume_state.pt",
+            relative_path="resume_state.pt",
             loader=load_state,
             data_role=DataRole.TRAIN,
         ),
@@ -242,6 +242,14 @@ experiment with `reproducible`, `relaxed`, or `custom` settings. Relaxed permits
 nondeterministic algorithms. Verification checks each run against its own plan;
 comparing artifacts from two runs is a separate operation.
 
+## Monitor progress
+
+The Python runner and CLI print stage transitions and timed progress on
+interactive stderr. Downloads show measured bytes and speed, with an ETA
+when the total is known. Use `VIPER_PROGRESS=1` for redirected logs or
+`VIPER_PROGRESS=0` for quiet runs. See [progress and output modes](docs/reference/cli.md#follow-a-run)
+for cloud publication, status checks and machine-readable output.
+
 ## What the run preserves
 
 Each run saves its plan and the files produced by its stages. The records identify
@@ -272,7 +280,7 @@ for later access.
 
 Use the [repository environment](#run-the-cpu-quickstart) to generate the
 current starter outside VIPER's checkout. The generated project pins
-[VIPER 0.7.5](docs/releases/0.7.5.md); uv locks and installs its dependencies:
+the VIPER 0.7.6b2 preview wheel. uv locks and installs its dependencies.
 
 ```bash
 viper init ../my-workspace

@@ -5,7 +5,9 @@ The installed `viper` command maps each subcommand to one typed operation.
 ## Output mode
 
 `search-artifacts` and `artifact-status` print compact tables. Add `--paths` to
-`artifact-status` for labeled local and recorded cloud locations. Other commands print indented JSON. Put `--json` before any subcommand
+`artifact-status` for labeled local and recorded cloud locations. The commands
+`run`, `stage`, `retry`, `status`, `publication-status` and `retry-publication`
+print concise receipts. Other commands print indented JSON. Put `--json` before any subcommand
 for its typed success or failure document in compact JSON:
 
 ```bash
@@ -13,6 +15,29 @@ viper --json verify-run path/to/resolved.yaml \
   --root . \
   --trust-source https://github.com/example/workspace
 ```
+
+## Follow a run
+
+Interactive Python execution and the CLI show elapsed time, stage number,
+stage name and work in progress on stderr. A typical transfer looks like this.
+
+    [00:00]  1/3  atlas  ·  Downloading
+    [00:10]  1/3  atlas  ·  100.0 MiB / 200.0 MiB  50.0%  ·  10.0 MiB/s  ·  ETA 00:10
+    [00:21]  2/3  select_cells  ·  Running
+
+Stage changes print immediately. Changing counters refresh every ten seconds.
+Quiet work gets a heartbeat every 25 seconds, then every minute after two
+minutes. Transfer times are estimates. A complete download still needs its
+integrity check. A verified run can still have pending cloud uploads.
+When Python waits for publication, the display counts completed snapshots
+and verified payload bytes. A pending snapshot shows its largest file and
+size. The verified count advances only after the snapshot passes its checks.
+
+Use `VIPER_PROGRESS=0` to silence the display or `VIPER_PROGRESS=1` to
+include it in redirected logs. The default follows stderr's terminal status.
+`--json` suppresses these updates. Use `viper status --run-id RUN_ID` in
+another terminal to see the last recorded transition. That timestamp describes
+the journal, so a quiet stage can continue to run after the last event.
 
 ## Command groups
 

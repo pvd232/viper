@@ -274,7 +274,11 @@ The [policy operation](../../src/viper/retention.py),
 [CLI dispatch](../../src/viper/cli.py) define this behavior.
 
 Offload and inherit wake the existing detached worker after saving the preference.
-Uploads and eligible cleanup continue there. Use `publication-status` for the
+Uploads and eligible cleanup continue there. Foreground publication waits show
+the number of complete snapshots and their verified bytes on interactive stderr.
+When custom metadata is absent, a retry
+checks the actual generation against the expected SHA-256 and size. Conflicting
+metadata or different bytes still fail verification. Use `publication-status` for the
 saved operation, and `retry-publication` for an existing failed operation.
 The [CLI guide](../reference/cli.md#set-artifact-policy) connects discovery,
 inspection, policy changes, and output modes.

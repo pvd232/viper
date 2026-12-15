@@ -26,10 +26,11 @@ from ._cloud import (
     canonical_json_bytes,
     validate_snapshot_copy,
 )
+from ._file_identity import VerifiedFiles, verification_scope
+from ._progress import reporting, size
 from ._schema import SHA256, AbsolutePath, ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from ._storage_registry import StorageRegistry
-from ._verified_cache import VerifiedFiles, verification_scope
 from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationPolicy
 from .references import (
@@ -364,6 +365,23 @@ class PublicationSession:
         selection = Location(reference=base, location=location)
         self._locations[document_digest(selection)] = selection
 
+    def has_verified_copies(self, inventory: SnapshotInventory) -> bool:
+        """Return whether every publication target has a verified snapshot copy."""
+        if not self.targets:
+            return False
+
+        registry = StorageRegistry(self.root, self.store)
+        copies = registry.backings(inventory.source)
+
+        return all(
+            any(
+                copy.source_files == inventory.source_files
+                and copy_matches_target(copy, target)
+                for copy in copies
+            )
+            for target in self.targets
+        )
+
     def admit(
         self,
         inventory: SnapshotInventory,
@@ -594,6 +612,60 @@ def _wake_if_idle(operation: Operation) -> None:
     start_publication_worker(operation.root)
 
 
+class _PublicationWait:
+    """Back off while a job is unchanged, respecting the caller's deadline."""
+
+    def __init__(self, timeout: float | None) -> None:
+        """Start with an immediate check that a drainer is available."""
+        self.deadline = None if timeout is None else time.monotonic() + timeout
+        self.next_probe = 0.0
+        self.delay = 0.1
+        self.completed = -1
+
+    def pause(self, operation: Operation, message: str, completed: int = 0) -> None:
+        """Restart a stopped drainer and wait briefly for the next change."""
+        if time.monotonic() >= self.next_probe:
+            _wake_if_idle(operation)
+            self.next_probe = time.monotonic() + 5.0
+        if self.completed != completed:
+            self.delay, self.completed = 0.1, completed
+        remaining = (
+            self.delay if self.deadline is None else self.deadline - time.monotonic()
+        )
+        if remaining <= 0:
+            raise TimeoutError(message)
+        time.sleep(min(self.delay, remaining))
+        self.delay = min(2.0, self.delay * 2)
+
+
+def _publication_detail(
+    result: PublicationStatus, jobs: tuple[PublicationJob, ...]
+) -> str:
+    """Report verified payload separately from pending snapshots."""
+    if result.status == "pending" and result.completed == result.total:
+        return "Finalizing verified copies"
+    verified = sum(
+        member.bytes
+        for job in jobs
+        if job.status == "complete"
+        for member in job.inventory.source_files
+    )
+    summary = (
+        f"{result.completed}/{result.total} snapshots  ·  {size(verified)} verified"
+    )
+    for job in jobs:
+        if job.status == "pending" and job.attempts:
+            if job.error:
+                return f"{summary}  ·  Retrying snapshot"
+            largest = max(
+                job.inventory.source_files, key=lambda file: file.bytes, default=None
+            )
+            if largest:
+                name = re.sub(r"[^a-zA-Z0-9_.-]", "_", Path(largest.path).name)[:48]
+                return f"{summary}  ·  Pending {name} ({size(largest.bytes)})"
+    return summary
+
+
 def read_publication_status(
     operation_path: Path,
     *,
@@ -602,21 +674,29 @@ def read_publication_status(
 ) -> PublicationStatus:
     """Return publication status; waiting is always an explicit caller choice."""
     path = operation_path.absolute()
-    deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
-    next_probe = 0.0
-    while True:
-        operation = load_operation(path)
-        if wait and operation.status == "running":
-            raise PublicationError("workflow is still open; observe a snapshot instead")
-        result = _status(path, operation, _jobs(path, operation))
-        if not wait or result.status != "pending":
-            return result
-        if time.monotonic() >= next_probe:
-            _wake_if_idle(operation)
-            next_probe = time.monotonic() + 5.0
-        if deadline is not None and time.monotonic() >= deadline:
-            raise TimeoutError("publication is still pending")
-        time.sleep(0.1)
+    waiter = _PublicationWait(timeout_seconds)
+    with reporting("Checking publication", enabled=wait) as progress:
+        while True:
+            operation = load_operation(path)
+            if wait and operation.status == "running":
+                raise PublicationError(
+                    "workflow is still open; observe a snapshot instead"
+                )
+            jobs = _jobs(path, operation)
+            result = _status(path, operation, jobs)
+            if progress:
+                summary = (
+                    _publication_detail(result, jobs)
+                    if operation.targets
+                    else "Local artifacts only"
+                )
+                if result.status == "pending":
+                    progress.update(summary)
+                else:
+                    progress.stage(f"Publication {result.status}", summary)
+            if not wait or result.status != "pending":
+                return result
+            waiter.pause(operation, "publication is still pending", result.completed)
 
 
 def read_publication_copies(
@@ -629,13 +709,12 @@ def read_publication_copies(
     """Observe verified copies of one snapshot, including during an open workflow."""
     path = operation_path.absolute()
     key = document_digest(source)
-    deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
+    waiter = _PublicationWait(timeout_seconds)
     operation = load_operation(path)
     if not operation.targets:
         return ()
     if key not in operation.jobs:
         raise PublicationError("snapshot is not enrolled in this workflow")
-    next_probe = 0.0
     while True:
         job = load_job(path.parent / "jobs" / f"{key}.json")
         if job.status == "complete":
@@ -644,12 +723,7 @@ def read_publication_copies(
             raise PublicationError(job.error or "snapshot publication failed")
         if not wait:
             return ()
-        if time.monotonic() >= next_probe:
-            _wake_if_idle(operation)
-            next_probe = time.monotonic() + 5.0
-        if deadline is not None and time.monotonic() >= deadline:
-            raise TimeoutError("snapshot publication is still pending")
-        time.sleep(0.1)
+        waiter.pause(operation, "snapshot publication is still pending")
 
 
 def copy_matches_target(copy: SnapshotCopy, target: PublicationTarget) -> bool:

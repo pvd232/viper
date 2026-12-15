@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
+from pathlib import Path
 from typing import TypeVar
+
+from viper._schema import SHA256
 
 from ._cloud import (
     SnapshotCopy,
@@ -32,6 +35,7 @@ from .references import (
     resolve_snapshot_file_ref,
     snapshot_for,
 )
+from .repository import read_local_git_source, read_source, resolve_path
 from .serialization import document_digest
 
 
@@ -60,6 +64,32 @@ def _write(
             raise ViperCloudError("discovery record differs from verified evidence")
     else:
         cloud.provider.write_discovery(destination, path, raw)
+
+
+def copy_version_path(copy: SnapshotCopy) -> RelPath:
+    """Locate the Git pointer for one exact published copy."""
+    return f".viper/pointers/versions/{document_digest(copy)}.sha256"
+
+
+def committed_copy_version(root: Path, copy: SnapshotCopy) -> SHA256 | None:
+    """Read the verification digest from the checked-out Git commit."""
+    path = copy_version_path(copy)
+    try:
+        resolve_path(root, path, operation="read")
+        source = read_source(root)
+        location = GitFileRef(
+            repository=source.repository,
+            commit=source.commit,
+            path=path,
+        )
+        raw = read_local_git_source(root, location)
+    except (OSError, ValueError):
+        return None
+
+    if not re.fullmatch(rb"[0-9a-f]{64}\n", raw):
+        return None
+
+    return raw[:-1].decode("ascii")
 
 
 def register_copy(

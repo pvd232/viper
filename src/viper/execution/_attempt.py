@@ -13,6 +13,7 @@ from typing import Literal, overload
 
 from .._graph import enroll_plan_inputs, register_stage_artifacts
 from .._offload import PublicationSession
+from .._progress import reporting
 from .._source import RunFetcher, resolve_git_file
 from .._terminal import read_local_run_terminal
 from .._verification.paths import experiment_spec_path, stage_invocation_path
@@ -404,6 +405,11 @@ def execute_attempt(
         run_path = (root / run_spec_path).resolve()
         run_raw = run_path.read_bytes()
         run = RunPlan.model_validate(parse_yaml_bytes(run_raw))
+        progress = ownership.enter_context(
+            reporting(f"VIPER  ·  {run.experiment_id}  ·  {run.run_id}")
+        )
+        if progress:
+            progress.update("Checking plan and environment")
         run_lock = RunWorkspaceLock.for_run(root / ".viper/workspaces", run.run_id)
         try:
             if _held_lock is None:
@@ -644,10 +650,18 @@ def execute_attempt(
                         previous_attempt.attempt_id,
                     ):
                         retry_candidates.setdefault(candidate.key.stage_id, candidate)
-            for stage_reference in run.stages:
+            for number, stage_reference in enumerate(run.stages, start=1):
                 active_stage_id = stage_reference.stage_id
+                stage = allocation.stages[active_stage_id]
+                label = f"{number}/{len(run.stages)}  {active_stage_id}"
+                if progress:
+                    progress.stage(
+                        label,
+                        "Downloading"
+                        if isinstance(stage, DownloadApplication)
+                        else "Running",
+                    )
                 application = stage_reference.resolve(plan_location)
-                stage = allocation.stages[stage_reference.stage_id]
                 loaded_stages[stage_reference.stage_id] = stage
                 effective_environment = stage.env or run.env
                 resolved_inputs: dict[InputName, ResolvedInputRef] | None = None
@@ -791,6 +805,8 @@ def execute_attempt(
                             ),
                         )
                         if reused is not None:
+                            if progress:
+                                progress.stage(label, "Reused verified output")
                             journal.append(
                                 "publishing_stage",
                                 "verified stage reuse published",
@@ -926,6 +942,8 @@ def execute_attempt(
                     recorded_at=datetime.now(UTC),
                     details={"stage_id": stage_reference.stage_id},
                 )
+                if progress:
+                    progress.update("Saving snapshot")
                 snapshot, published_files = store.capture(
                     {resolved_path: resolved_raw, **snapshot_paths},
                     path_custody="output",
@@ -990,6 +1008,8 @@ def execute_attempt(
                 "attempt succeeded",
                 recorded_at=datetime.now(UTC),
             )
+            if progress:
+                progress.stage("Checking run evidence")
             attempt, attempt_reference = close_attempt("succeeded")
             if purpose == "benchmark_confirmation":
                 return ConfirmationRunResult(
@@ -1009,6 +1029,13 @@ def execute_attempt(
             result._run_id = verified_run.plan.run.run_id
             _index_completed_run(root, result.reference, verified_run)
             capture_completed_journal(root, result.reference, verified_run)
+            if progress:
+                progress.stage(
+                    "Run verified",
+                    "Cloud publication queued"
+                    if publication.targets
+                    else "Local artifacts saved",
+                )
             return result
         except (Exception, KeyboardInterrupt) as exc:
             publication.note_result(False)

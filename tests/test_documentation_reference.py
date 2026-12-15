@@ -84,11 +84,16 @@ def _execute_program(root: Path) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.mark.documentation(("docs/reference/api.md", "python", (0,)))
-def test_api_reference_authors_and_executes_a_run(tmp_path: Path) -> None:
+def test_api_reference_authors_and_executes_a_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Run the printed default plan and load its actual trained estimator."""
     program = python_blocks((ROOT / "docs/reference/api.md").read_text())[0]
     root = _workspace(tmp_path, program)
+    monkeypatch.setenv("VIPER_PROGRESS", "1")
     completed = _execute_program(root)
+    assert "Run verified  ·  Local artifacts saved" in completed.stderr
+    assert "Cloud publication" not in completed.stderr
     lines = completed.stdout.strip().splitlines()
     assert lines[-2] == "succeeded"
     result_path = root / lines[-1]

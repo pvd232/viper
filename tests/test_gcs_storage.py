@@ -14,16 +14,21 @@ from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed
 from google.cloud import storage
 from google_crc32c import value as crc32c
 
+from tests.test_storage import _git_origin
 from viper._cloud import (
     GcsRepository,
     RevisionManifest,
     SnapshotCopy,
+    SnapshotInventory,
     ViperCloudError,
+    copy_version_digest,
     manifest_revision,
 )
-from viper._discovery import register_copy
+from viper._discovery import copy_version_path, register_copy
+from viper._source import run_git
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError
+from viper.execution._promotion_journal import PublicationJournal
 from viper.gcs import (
     GCS_OPERATION_TIMEOUT_SECONDS,
     GcsProgressEvent,
@@ -147,6 +152,8 @@ class _Blob:
     def reload(self, *, timeout: float) -> None:
         """Load the current object's metadata and generation."""
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
+        if self.name not in self.bucket.objects:
+            raise NotFound("object missing")
         raw, metadata, generation = self.bucket.objects[self.name]
         assert raw is not None
         self.metadata = dict(metadata)
@@ -322,6 +329,20 @@ def test_idempotent_upload_verifies_existing_payload_by_streaming(
 
     assert key not in fake.value.download_calls
     assert fake.value.stream_download_calls == [key, f"{prefix}/manifest.json"]
+    location = snapshot_location(snapshot, path)
+    assert client.verify_file(location, files[0]) == str(fake.value.objects[key][2])
+    assert fake.value.stream_download_calls.count(key) == 1
+
+    _, metadata, generation = fake.value.objects[key]
+    assert client.file_version(location) == str(generation)
+    fake.value.objects[key] = (b"changed blocks", metadata, generation + 1)
+    assert client.file_version(location) == str(generation + 1)
+    assert fake.value.stream_download_calls.count(key) == 1
+
+    with pytest.raises(ViperCloudError, match="identity changed"):
+        client.verify_file(location, files[0])
+
+    assert fake.value.stream_download_calls.count(key) == 2
     assert (
         GcsProgressEvent(
             phase="upload_reuse",
@@ -335,6 +356,124 @@ def test_idempotent_upload_verifies_existing_payload_by_streaming(
         )
         in events
     )
+
+
+def test_fresh_provider_checks_copy_versions_without_payloads(tmp_path: Path) -> None:
+    """Reject replaced or missing members using only a manifest and metadata."""
+    provider, fake = _client(tmp_path)
+    repository = GcsRepository(bucket="mantra-fixture")
+    cloud = ViperCloud(tmp_path, repository, provider=provider)
+    destination = ViperCloudDestination(owner="machina", workspace="mantra")
+    data = {"a.bin": b"first", "b.bin": b"second"}
+    snapshot, members = cloud.publish(destination, data)
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    copy = SnapshotCopy(
+        source=ArtifactStore(tmp_path).snapshot(data),
+        source_files=members,
+        expected=provider.read_manifest(snapshot),
+        dependencies_sha256="0" * 64,
+        previous_head=None,
+        published=snapshot,
+    )
+    _, versions = cloud.verify_copy_with_versions(copy)
+    assert versions is not None
+    digest = copy_version_digest(copy, versions)
+
+    fresh = GcsProvider(tmp_path, repository.bucket, client=cast(Any, fake))
+    reader = ViperCloud(tmp_path, repository, provider=fresh)
+    bucket = fake.value
+    bucket.download_calls.clear()
+    bucket.stream_download_calls.clear()
+    assert reader.matches_copy_version(copy, digest)
+
+    prefix = f"viper/machina/mantra/{snapshot.revision}"
+    key = f"{prefix}/files/b.bin"
+    raw, metadata, generation = bucket.objects[key]
+    bucket.objects[key] = (raw, metadata, generation + 1)
+    assert not reader.matches_copy_version(copy, digest)
+    del bucket.objects[key]
+    assert not reader.matches_copy_version(copy, digest)
+    assert bucket.download_calls == [f"{prefix}/manifest.json"]
+    assert not bucket.stream_download_calls
+    assert not bucket.file_download_calls
+
+
+@pytest.mark.parametrize("case", ("committed", "staged", "stale", "malformed"))
+def test_clone_requires_committed_matching_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Require committed matching versions and verify bytes on later reads."""
+    producer = tmp_path / "producer"
+    _git_origin(producer, {"viper.toml": b"[workspace]\nschema_version = 2\n"})
+    provider, fake = _client(producer)
+    target = PublicationTarget(
+        repository=GcsRepository(bucket="mantra-fixture"),
+        destination=ViperCloudDestination(owner="machina", workspace="mantra"),
+    )
+    cloud = ViperCloud(producer, target.repository, provider=provider)
+    store = ArtifactStore(producer)
+    source = store.snapshot({"weights.bin": b"weights"})
+    members = store.snapshot_files(source)
+    inventory = SnapshotInventory(source=source, source_files=members)
+    with PublicationJournal(
+        producer / "journal.json", "a" * 64, cloud, target.destination
+    ) as journal:
+        copy = journal.publish(inventory, {"weights.bin": b"weights"})
+    register_copy(cloud, target.destination, copy)
+    pin = copy_version_path(copy)
+    original = (producer / pin).read_bytes()
+    if case == "malformed":
+        (producer / pin).write_bytes(b"invalid\n")
+    if case != "staged":
+        run_git(producer, "add", "--", pin)
+        run_git(
+            producer,
+            "-c",
+            "user.name=VIPER",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--quiet",
+            "-m",
+            "Record verified versions",
+        )
+
+    clone = tmp_path / "clone"
+    run_git(tmp_path, "clone", "--quiet", str(producer), str(clone))
+    run_git(clone, "remote", "set-url", "origin", "https://example.com/team/repo.git")
+    if case == "staged":
+        (clone / pin).parent.mkdir(parents=True, exist_ok=True)
+        (clone / pin).write_bytes(original)
+        run_git(clone, "add", "--", pin)
+    elif case == "malformed":
+        (clone / pin).write_bytes(original)
+
+    key = f"viper/machina/mantra/{source.commit}/files/weights.bin"
+    bucket = fake.value
+    raw, metadata, generation = bucket.objects[key]
+    if case == "stale":
+        bucket.objects[key] = (raw, metadata, generation + 1)
+    bucket.download_calls.clear()
+    bucket.stream_download_calls.clear()
+    fresh = GcsProvider(clone, "mantra-fixture", client=cast(Any, fake))
+    reader = ViperCloud(clone, target.repository, provider=fresh)
+    monkeypatch.setattr(ViperCloud, "for_target", classmethod(lambda *args: reader))
+    consumer = ArtifactStore(clone, targets=(target,), allow_foreign_local=False)
+    assert consumer.snapshot_files(source) == members
+    expected = (copy,) if case == "committed" else ()
+    assert consumer.registry.backings(source) == expected
+    assert key not in bucket.download_calls
+    assert not bucket.stream_download_calls
+    assert not bucket.file_download_calls
+
+    ref = resolve_snapshot_file_ref(source, members[0])
+    if case == "committed":
+        bucket.objects[key] = (b"changed", metadata, generation + 1)
+        with pytest.raises(ViperCloudError, match="identity changed"):
+            consumer.read(ref)
+    else:
+        assert consumer.read(ref) == raw
+    assert bucket.file_download_calls == [key]
 
 
 def test_rejects_existing_upload_with_spoofed_identity_metadata(
@@ -623,3 +762,21 @@ def test_revision_manifest_is_separate_from_named_payload(tmp_path: Path) -> Non
     }
     assert provider.list_files(snapshot) == files
     assert provider.fetch(snapshot_location(snapshot, "manifest.json")) == b"payload"
+
+
+@pytest.mark.parametrize("stored", [b"same", b"else"])
+def test_recheck_existing_discovery_bytes_without_metadata(
+    tmp_path: Path, stored: bytes
+) -> None:
+    """An exact generation can be recovered after metadata loss, never overwritten."""
+    client, fake = _client(tmp_path)
+    target = ViperCloudDestination(owner="test", workspace="data")
+    key = "viper/test/data/discovery/result.json"
+    fake.value.objects[key] = (stored, {}, 17)
+    if stored == b"same":
+        client.write_discovery(target, "result.json", b"same")
+    else:
+        with pytest.raises(ViperCloudError, match="different bytes"):
+            client.write_discovery(target, "result.json", b"same")
+    assert fake.value.stream_download_calls == [key]
+    assert fake.value.objects[key] == (stored, {}, 17)

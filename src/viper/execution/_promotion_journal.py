@@ -10,6 +10,10 @@ from typing import Literal, Self
 
 from pydantic import Field
 
+from viper._cloud import copy_version_digest
+from viper._discovery import copy_version_path
+from viper.repository import resolve_path
+
 from .._cloud import (
     PublicationSource,
     RevisionManifest,
@@ -19,7 +23,8 @@ from .._cloud import (
     manifest_revision,
     source_file,
 )
-from .._schema import SHA256, ProtocolModel
+from .._file_identity import verification_scope
+from .._schema import SHA256, NonEmptyStr, ProtocolModel, RelPath
 from .._storage_locks import file_lock
 from ..cloud import ViperCloud
 from ..references import (
@@ -41,6 +46,10 @@ class _Progress(ProtocolModel):
     copies: dict[str, SnapshotCopy] = Field(
         default_factory=dict,
         description="Expected and completed copies, keyed by source snapshot.",
+    )
+    versions: dict[SHA256, dict[RelPath, NonEmptyStr]] = Field(
+        default_factory=dict,
+        description="Verified file versions keyed by completed snapshot copy digest",
     )
 
 
@@ -85,6 +94,7 @@ class PublicationJournal:
                     self.progress = saved
             except (OSError, ValueError) as error:
                 raise RunPromotionError("publication journal differs") from error
+            ownership.enter_context(verification_scope({}))
             self._lock = ownership.pop_all()
         return self
 
@@ -177,9 +187,19 @@ class PublicationJournal:
                     "remote publication outcome is unresolved"
                 ) from error
 
-        completed = self.cloud.verify_copy(
+        completed, versions = self.cloud.verify_copy_with_versions(
             saved.model_copy(update={"published": published})
         )
         self.progress.copies[key] = completed
+        if versions is not None:
+            self.progress.versions[document_digest(completed)] = versions
+
+            if (self.cloud.root / ".git").exists():
+                path = resolve_path(
+                    self.cloud.root, copy_version_path(completed), operation="write"
+                )
+                digest = copy_version_digest(completed, versions)
+                replace_synchronized(path, f"{digest}\n".encode("ascii"))
+
         self._save()
-        return self.progress.copies[key]
+        return completed

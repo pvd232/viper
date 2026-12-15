@@ -32,6 +32,7 @@ from viper._cloud import (
     ViperCloudDestination,
     ViperCloudError,
     canonical_json_bytes,
+    copy_version_digest,
     manifest_revision,
 )
 from viper._discovery import register_copy
@@ -58,6 +59,7 @@ from viper.references import (
     resolve_snapshot_file_ref,
     snapshot_location,
 )
+from viper.serialization import document_digest
 from viper.storage import (
     ArtifactStore,
     RunPromotionPolicy,
@@ -464,6 +466,22 @@ def test_republication_recovers_commit_after_lost_response(
         assert isinstance(copy.published, HuggingFaceStageResultSnapshotRef)
         assert copy.published.commit == committed
         assert copy.expected.files == files
+        assert journal.progress.versions == {
+            document_digest(copy): {"weights.bin": copy.published.commit}
+        }
+        versions = journal.progress.versions[document_digest(copy)]
+        digest = copy_version_digest(copy, versions)
+        with monkeypatch.context() as checks:
+            checks.setattr(provider, "_chunks", Mock(side_effect=AssertionError))
+            assert cloud.matches_copy_version(copy, digest)
+            assert not cloud.matches_copy_version(copy, "0" * 64)
+            checks.delitem(api.commits[copy.published.commit], "files/weights.bin")
+            assert not cloud.matches_copy_version(copy, digest)
+
+        assert digest != copy_version_digest(copy, {"weights.bin": "changed"})
+
+        with pytest.raises(ValueError, match="file versions differ"):
+            copy_version_digest(copy, {})
         with pytest.raises(RunPromotionError, match="publication journal is locked"):
             with PublicationJournal(path, "a" * 64, cloud, destination):
                 pytest.fail("a second writer acquired the lock")
@@ -1197,12 +1215,12 @@ def test_hub_verification_rejects_changed_identity_and_payload(
     )
     location = snapshot_location(snapshot, "weights.bin")
     provider.read_manifest(snapshot)
-    provider.verify_file(location, identity)
+    assert isinstance(snapshot, HuggingFaceStageResultSnapshotRef)
+    assert provider.verify_file(location, identity) == snapshot.commit
 
     with pytest.raises(ViperCloudError, match="identity changed"):
         provider.verify_file(location, identity.model_copy(update={"sha256": "0" * 64}))
 
-    assert isinstance(snapshot, HuggingFaceStageResultSnapshotRef)
     api.commits[snapshot.commit]["files/weights.bin"] = b"X" * len(payload)
     with pytest.raises(ViperCloudError, match="identity changed"):
         provider.verify_file(location, identity)

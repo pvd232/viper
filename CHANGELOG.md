@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## 0.7.6b2 — Development preview
+
+- Follow downloads, stage transitions and publication on interactive stderr. Set
+  `VIPER_PROGRESS=1` for redirected logs or `VIPER_PROGRESS=0` for quiet runs.
+- Reuse a file's SHA-256 within a workflow while the opened file and path stay
+  unchanged. GCS verification uses the standard generation-pinned stream.
+- Allow up to eight aria2 connections and refresh an expired redirect once
+  within the original deadline. Resuming a partial file requires a pinned SHA-256
+  or matching source validators.
+- **Migration from 0.7.6b1** — use `output(relative_path=...)` in place of
+  `output(path=...)`. Single files default to byte count and SHA-256 checks.
+  Bundles and resume state still require an explicit loader.
+
+## 0.7.6b1 — Development preview
+
+- Reuse verified cloud copies when all publication targets already have the snapshot.
+- Remember verified GCS generations within a provider to avoid duplicate downloads.
+- Record immutable file versions for GCS and Hugging Face publications.
+- Commit the generated files under `.viper/pointers/versions/` with the run records.
+  A fresh clone can use them to check current cloud versions without reading artifact
+  payloads. VIPER still verifies the bytes when restoring a file.
+
 ## 0.7.5
 
 - Select compute when inferring an environment in `plan()` and `expand()`.

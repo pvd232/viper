@@ -18,6 +18,9 @@ from pydantic import (
     model_validator,
 )
 
+from viper._discovery import committed_copy_version
+from viper._offload import copy_matches_target
+
 from ._cloud import (
     GcsRepository,
     LocalSource,
@@ -321,9 +324,32 @@ class ArtifactStore:
             manifest_revision(inventory.source_files) != source.revision
         ):
             raise VerificationError("discovered inventory differs from source revision")
+
         registered = self._register_snapshot(SnapshotSources(inventory=inventory))
+        for copy in copies:
+            if self._matches_committed_version(copy):
+                proof = f"{self.store}/proofs/{document_digest(copy)}.json"
+                self.registry.persist_backing(copy, proof)
+
         self._discovered[source] = copies
         return registered
+
+    def _matches_committed_version(self, copy: SnapshotCopy) -> bool:
+        """Check the published copy against its committed verification digest ."""
+        digest = committed_copy_version(self.repository_root, copy)
+        if digest is None:
+            return False
+
+        for target, cloud in self.discovery_clients():
+            if not copy_matches_target(copy, target):
+                continue
+
+            try:
+                if cloud.matches_copy_version(copy, digest):
+                    return True
+            except (OSError, ViperCloudError):
+                continue
+        return False
 
     def _discovered_remotes(
         self, reference: ResolvedFileRef

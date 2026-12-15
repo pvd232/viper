@@ -408,17 +408,17 @@ def enroll_run(
     )
     admitted: list[StageResultSnapshotRef] = []
     for snapshot in ordered:
-        members = fetcher.snapshot_files(snapshot)
-        if isinstance(snapshot, LocalStageResultSnapshotRef):
-            for member in members:
-                file = resolve_snapshot_file_ref(snapshot, member)
-                adopted = store.adopt_verified_reference(file, fetcher.path(file))
-                fetcher.remember_path(file, adopted)
-        else:
-            store.snapshot_files(snapshot)
         registered = store.registry.snapshot(snapshot)
         if registered is None:
             raise ValueError("producer snapshot was not registered")
+
+        if isinstance(
+            snapshot, LocalStageResultSnapshotRef
+        ) and not session.has_verified_copies(registered.inventory):
+            for member in registered.inventory.source_files:
+                file = resolve_snapshot_file_ref(snapshot, member)
+                adopted = store.adopt_verified_reference(file, fetcher.path(file))
+                fetcher.remember_path(file, adopted)
         session.admit(registered.inventory)
         admitted.append(snapshot)
     for documents in reader.documents.values():

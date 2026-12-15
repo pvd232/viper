@@ -7,8 +7,10 @@ from typing import NoReturn
 import pytest
 
 from tests.fixtures import catalog_artifact
-from viper._cli_render import render_artifact_status
+from viper._cli_render import render_artifact_status, render_execution
 from viper._cloud import LocalSource
+from viper._progress import Reporter, active, machine_output, reporting, transfer
+from viper.api import StatusSuccess
 from viper.artifacts import (
     ArtifactLocalCopy,
     ArtifactMemberStorage,
@@ -339,3 +341,62 @@ def test_status_identifies_partial_shared_retention_in_a_mixed_bundle(
     assert "Local: 2/3 shared" in detailed.splitlines()
     assert "offload: allowed)" in detailed
     assert "offload: blocked)" in detailed
+
+
+def test_progress_renders_transitions_rate_and_quiet_heartbeat(capsys) -> None:
+    """Throttle transfers, keep silent phases visible, and leave stdout clean."""
+    reporter = Reporter()
+    reporter.stage("1/2  atlas", "Downloading")
+    first = reporter.last
+    reporter.update(transfer(1024, 4096, 1024))
+    reporter.tick(first + 9)
+    reporter.tick(first + 10)
+    reporter.tick(first + 34)
+    reporter.tick(first + 35)
+    reporter.stage("2/2  train", "Running")
+    captured = capsys.readouterr()
+    assert not captured.out
+    lines = captured.err.splitlines()
+    assert len(lines) == 4 and lines[1].startswith("[00:10]")
+    assert "25.0%" in lines[1] and "ETA 00:03" in lines[1]
+    assert "train" in lines[-1] and "ETA" not in lines[-1]
+    assert "ETA" not in transfer(12, None, 0)
+
+
+def test_progress_scope_resets_after_failure(monkeypatch, capsys) -> None:
+    """A failed interactive run must leave no live reporter or structured output."""
+    monkeypatch.setenv("VIPER_PROGRESS", "1")
+    with machine_output(True), reporting("hidden") as silent:
+        assert silent is None
+    with pytest.raises(ValueError), reporting("loading") as progress:
+        assert progress is not None and active() is progress
+        raise ValueError("credential omitted")
+    assert active() is None
+    monkeypatch.setenv("VIPER_PROGRESS", "0")
+    with reporting("quiet") as quiet:
+        assert quiet is None
+    output = capsys.readouterr()
+    assert not output.out and "Failed" in output.err
+    assert not any(s in output.err for s in ("credential", "hidden", "quiet"))
+
+
+def test_human_receipt_contains_stage_and_observed_time(tmp_path: Path) -> None:
+    """Identify the recorded transition without claiming current liveness."""
+    status = StatusSuccess.model_validate(
+        dict(
+            path=tmp_path / "journal",
+            entry_count=3,
+            state="running_stage",
+            event="stage execution started",
+            recorded_at="2026-12-14T11:36:41Z",
+            details={"stage_id": "load"},
+            next_states=("publishing_stage",),
+            terminal=False,
+        )
+    )
+    shown = render_execution(status)
+    assert (
+        "11:36:41 UTC" in shown
+        and "load" in shown
+        and "stage execution started" in shown
+    )

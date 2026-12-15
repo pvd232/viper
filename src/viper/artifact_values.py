@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
-import os
-import stat
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -18,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from ._cloud import LocalSource
+from ._file_identity import FileObservation, open_file  # noqa: F401
 from ._schema import (
     ArtifactName,
     ProtocolModel,
@@ -144,64 +141,7 @@ class FileObject:
         return self.read_bytes().decode(encoding)
 
 
-def stream_file_identity(stream: BinaryIO) -> FileIdentity:
-    """Hash an open file in bounded chunks and rewind it for reading."""
-    digest = hashlib.sha256()
-    size = 0
-    stream.seek(0)
-    while chunk := stream.read(1024 * 1024):
-        digest.update(chunk)
-        size += len(chunk)
-    stream.seek(0)
-    return FileIdentity(sha256=digest.hexdigest(), bytes=size)
-
-
-FileObservation = tuple[int, int, int, int]
 ObservedPath = tuple[Path, FileObservation]
-
-
-@contextmanager
-def open_file(
-    path: Path,
-    *,
-    expected: FileIdentity | None = None,
-    observation: FileObservation | None = None,
-) -> Iterator[BinaryIO]:
-    """Open read-only bytes and check mutable content when an identity is supplied."""
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    try:
-        stream = os.fdopen(descriptor, "rb")
-    except BaseException:
-        os.close(descriptor)
-        raise
-    with stream:
-        status = os.fstat(stream.fileno())
-        observed = LocalSource.observation(status)
-        if not stat.S_ISREG(status.st_mode):
-            raise ValueError("artifact payload is not a regular file")
-        if observation is not None and (expected is None or observed != observation):
-            raise ValueError("verified payload changed before opening")
-        if expected is not None:
-            if status.st_size != expected.bytes:
-                raise ValueError("live output bytes differ: byte-count mismatch")
-            if observation is None:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()  # type: ignore[arg-type]
-                stream.seek(0)
-                if digest != expected.sha256:
-                    raise ValueError("live output bytes differ: SHA-256 mismatch")
-            if (
-                LocalSource.observation(os.fstat(stream.fileno())) != observed
-                or LocalSource.observation(path.lstat()) != observed
-            ):
-                raise ValueError("payload changed during verification")
-        try:
-            yield stream
-        finally:
-            if expected is not None and (
-                LocalSource.observation(os.fstat(stream.fileno())) != observed
-                or LocalSource.observation(path.lstat()) != observed
-            ):
-                raise ValueError("verified payload changed while open")
 
 
 ArtifactObject = FileObject | Mapping[RelPath, FileObject]

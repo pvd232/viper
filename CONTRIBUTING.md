@@ -26,6 +26,24 @@ Confirm that Python resolves from `.venv` before running project commands:
 python -c 'import sys; print(sys.executable)'
 ```
 
+### Entity resolution tests
+
+Install [Elan](https://lean-lang.org/install/) for the compiled checker tests.
+The [toolchain file](lean/lean-toolchain) selects the Lean release.
+The [entity resolution suite](tests/test_entity_resolution.py) builds the
+executable once before the first lookup. Run it with
+`python -m pytest -q tests/test_entity_resolution.py`. To replay the proofs,
+run `lake env leanchecker -v Resolution Artifact Profiles.ControlFit Wire WireProof Probe`
+from the [Lean project directory](lean/).
+
+Outputs can opt into a single-file interpretation with
+[`EntitySpec`](src/viper/outputs.py). The worker checks the requested keys,
+row positions, shared labels and exact binary32 words against the original
+file through a fresh checker process. Index reuse applies to the same
+immutable materialization within a worker. Each request still verifies its
+own observations. The worker accepts an independently supplied checker
+identity. The test fixture trusts its local build.
+
 ## Make a change
 
 Keep each public type or operation in the module that owns its domain. Prefer

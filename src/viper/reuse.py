@@ -10,6 +10,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
+from ._file_identity import identify_path
 from ._schema import (
     SHA256,
     ArtifactName,
@@ -20,8 +21,6 @@ from ._schema import (
 from .artifact_values import (
     ResolvedArtifact,
     artifact_members,
-    open_file,
-    stream_file_identity,
     validate_member_paths,
 )
 from .ids import InputName, MetricId, StageId
@@ -198,8 +197,7 @@ def input_identity(
             raise ValueError("stage input contains a symbolic link")
         if not path.is_file():
             continue
-        with open_file(path) as stream:
-            identity = stream_file_identity(stream)
+        identity, _ = identify_path(path)
         name = None if single else path.relative_to(selected).as_posix()
         members[name] = identity
     if not members:

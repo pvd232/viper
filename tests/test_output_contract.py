@@ -39,7 +39,7 @@ def _load_bytes(path: FileObject) -> bytes:
 
 def _draft(path: str) -> OutputDraft:
     """Declare one output through the approved public constructor."""
-    return output(path=path, loader=_load_bytes, data_role=DataRole.TRAIN)
+    return output(relative_path=path, loader=_load_bytes, data_role=DataRole.TRAIN)
 
 
 def _request() -> HttpRequestSpec:
@@ -71,6 +71,40 @@ def test_output_constructor_returns_an_output_draft() -> None:
     assert isinstance(_draft("model.json"), OutputDraft)
 
 
+def test_plain_file_freezes_without_a_workspace_loader(tmp_path: Path) -> None:
+    """Persist the built-in check without looking up workspace source code."""
+    plain = output(relative_path="train.csv", data_role=DataRole.TRAIN)
+    selected = download(
+        inputs={"dataset": _request()}, outputs={"dataset": plain}, policy=_policy()
+    )
+    application = _freeze_stage(
+        tmp_path,
+        "experiments/example/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "download",
+        {},
+        selected.spec,
+    )
+    assert application.outputs["dataset"].loader is None
+    assert (
+        type(application).model_validate_json(application.model_dump_json())
+        == application
+    )
+
+
+def test_resume_state_requires_a_loader() -> None:
+    """Preserve the semantic checks on training state."""
+    with pytest.raises(ValidationError, match="resume_state"):
+        BaseSpecDraft(
+            kind="train",
+            outputs={
+                "model": output(relative_path="model.bin", data_role=DataRole.TRAIN),
+                "resume_state": output(
+                    relative_path="resume.bin", data_role=DataRole.TRAIN
+                ),
+            },
+        )
+
+
 def test_flexible_stage_outputs_accept_workspace_names() -> None:
     """Return output references through the same mapping interface."""
     selected = download(
@@ -90,7 +124,7 @@ def test_flexible_stage_outputs_accept_workspace_names() -> None:
     [
         {},
         {"not-a-name": _draft("value.bin")},
-        {"valid": {"path": "value.bin", "data_role": "train"}},
+        {"valid": {"path": "value.bin", "data_role": "train", "loader": 42}},
     ],
 )
 def test_output_mapping_validates_keys_and_values(outputs: dict) -> None:
@@ -169,7 +203,7 @@ def test_download_requires_matching_input_and_output_names() -> None:
 def test_download_rejects_bundle_outputs() -> None:
     """Require every downloaded response body to resolve as one file."""
     bundle = output(
-        path="downloaded",
+        relative_path="downloaded",
         loader=_load_bytes,
         data_role=DataRole.TRAIN,
         kind="bundle",

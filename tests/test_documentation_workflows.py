@@ -413,7 +413,7 @@ def test_documented_independent_stage_python_cli_and_mcp(tmp_path: Path) -> None
             ),
             outputs={
                 "features": output(
-                    path="features.csv",
+                    relative_path="features.csv",
                     loader=load_text,
                     data_role=DataRole.TRAIN,
                 )
@@ -425,7 +425,7 @@ def test_documented_independent_stage_python_cli_and_mcp(tmp_path: Path) -> None
             inputs=(producer.outputs["features"],),
             outputs={
                 "embedding": output(
-                    path="embedding.json",
+                    relative_path="embedding.json",
                     loader=load_text,
                     data_role=DataRole.TRAIN,
                 )

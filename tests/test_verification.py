@@ -643,6 +643,45 @@ class FileVerificationTests(unittest.TestCase):
                 fetcher=lambda _: loader_raw,
             )
 
+    def test_plain_file_checks_content_without_a_worker(self) -> None:
+        """Check both in-memory and local files, including same-length changes."""
+        spec = train_spec()
+        run, _ = run_spec([("train", spec)])
+        declaration = spec.outputs[TrainKeys.MODEL].model_copy(update={"loader": None})
+        content = b"abcd"
+        saved = SnapshotFileRef(
+            path=str(declaration.path), sha256=sha256(content), bytes=len(content)
+        )
+        resolved = ResolvedSingleFileArtifact(
+            relative_path=declaration.relative_path, file=saved
+        )
+
+        def check(file: VerifiedSnapshotFile) -> None:
+            verified = VerifiedArtifact(
+                artifact=resolved, data_role=declaration.data_role, files=(file,)
+            )
+            result = load_verified_artifact(
+                run, declaration, TrainKeys.MODEL, verified, policy=POLICY
+            )
+            self.assertEqual(result.guarantee, "artifact.loadability")
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            unittest.mock.patch(
+                "viper._verification.storage.execute_artifact_loader"
+            ) as worker,
+        ):
+            path = Path(directory) / "renamed.bin"
+            path.write_bytes(content)
+            check(VerifiedSnapshotFile(reference=saved, content=content))
+            check(VerifiedSnapshotFile(reference=saved, local_path=path))
+            path.write_bytes(b"abce")
+            with self.assertRaises(VerificationError):
+                check(VerifiedSnapshotFile(reference=saved, local_path=path))
+            with self.assertRaises(VerificationError):
+                check(VerifiedSnapshotFile(reference=saved, content=b"abce"))
+            worker.assert_not_called()
+
     def test_artifact_loader_requires_explicit_source_trust(self) -> None:
         """Reject loader execution when the source repository is not trusted."""
         spec = train_spec()

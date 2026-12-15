@@ -1,0 +1,30 @@
+3.14.6 2.5.5 04a3cd33a7e4d409ed10d66f0ad3925ede0381767a97bf8a5aea0205673b5acf score 0.8998083548180015
+packed_len 381508
+native test ready 8398864
+negative 22 batch modes 3 passed
+json total,probe,other [190.8052, 166.3214, 24.773] trial_ms [194.516, 206.447, 192.036, 223.045, 192.297, 182.976, 189.574, 172.807, 180.125, 175.367, 198.591, 188.692, 185.954, 223.87, 193.686, 187.409]
+packed total,probe,other [19.7879, 8.8857, 10.2772] trial_ms [20.169, 21.047, 21.548, 20.155, 17.855, 18.415, 19.748, 16.889, 16.533, 17.771, 17.151, 19.828, 20.144, 20.379, 20.366, 19.592]
+speedup 9.642528133818448
+session data, ms median and p95
+shared False startup [10.88507   11.1277022]
+initial fit total, checker, other [[11.53014   2.6135    8.92705 ]
+ [13.18959   2.799014 10.528922]]
+cached index, full recert total, checker [[3.62263   2.54278  ]
+ [4.403975  3.2014155]]
+shared True startup [13.140641 13.396264]
+initial fit total, checker, other [[11.5738    2.458899  9.11366 ]
+ [12.799496  2.52821  10.344842]]
+cached index, full recert total, checker [[3.09924  2.238571]
+ [3.657415 2.51713 ]]
+8 rejected with zero calls, 401 verified plan sweeps p50 p95 [0.27386 0.32979]
+ordinary p25,50,95 [[11.176485    2.3121875   8.85276   ]
+ [11.5069845   2.357505    9.0769595 ]
+ [13.93787225  2.83083425 11.26959975]]
+overlap p25,50,95 [[ 9.3601775   2.28455     7.02071675]
+ [ 9.47185     2.335165    7.14159   ]
+ [13.2989075   2.91631825 10.3471025 ]]
+loaded p25,50,95 [[8.99381725 2.2777925  6.6703525 ]
+ [9.115295   2.3210695  6.7838355 ]
+ [9.883461   2.86358525 7.2889165 ]]
+altered file rejected
+60 cross-checks passed, including 15 accepts and 45 rejections

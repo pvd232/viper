@@ -131,7 +131,7 @@ prepared = stage(
     stage_id="prepare",
     inputs=(input("source", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),),
     outputs={
-        'dataset': output(path="sorted.csv", loader=load_text, data_role=DataRole.TRAIN)
+        'dataset': output(relative_path="sorted.csv", loader=load_text, data_role=DataRole.TRAIN)
     },
     file_access="declared",
 )
@@ -174,7 +174,7 @@ embedded = stage(
     stage_id="embed",
     inputs=(prepared.outputs["dataset"],),
     outputs={
-        'features': output(path="features.json", loader=load_text, data_role=DataRole.TRAIN)
+        'features': output(relative_path="features.json", loader=load_text, data_role=DataRole.TRAIN)
     },
 )
 ```
@@ -307,7 +307,7 @@ def evaluation_stage(
         split_inputs=("holdout",),
         outputs={
             'predictions': output(
-                path="predictions.json",
+                relative_path="predictions.json",
                 loader=load_text,
                 data_role=DataRole.BENCHMARK,
             )
@@ -361,7 +361,7 @@ report = stage(
     stage_id="report",
     inputs=(prepared.outputs["dataset"],),
     outputs={
-        'report': output(path="rows.txt", loader=load_text, data_role=DataRole.TRAIN)
+        'report': output(relative_path="rows.txt", loader=load_text, data_role=DataRole.TRAIN)
     },
 )
 ```

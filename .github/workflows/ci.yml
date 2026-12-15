@@ -60,6 +60,12 @@ jobs:
           cache: pip
       - name: Install project and test dependencies
         run: python -m pip install --upgrade pip && python -m pip install -e ".[test,mcp,gcs]"
+      - name: Install the checker toolchain for integration tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends elan
+          cd lean
+          lake --version
       - name: Run integration tests
         run: |
           python -m pytest tests -q -m "integration and not live_cuda" \

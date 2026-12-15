@@ -1169,7 +1169,7 @@ def test_standalone_download_infers_local_environment(
         f"        'expected_body_bytes': {len(body)},\n"
         "    })},\n"
         "    outputs={'dataset': output(\n"
-        "        path='data.bin', loader=load, data_role=DataRole.TRAIN)},\n"
+        "        relative_path='data.bin', loader=load, data_role=DataRole.TRAIN)},\n"
         ")\n"
         "result = execution.run(plan(stage=selected))\n"
         "assert result.status == 'succeeded'\n"
