@@ -1,3 +1,5 @@
+import Portable.Certification.Projection
+import Portable.Certification.Batch
 import Lean
 import Batch
 import StageProvenance
@@ -12,6 +14,25 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Projection.projection_preserves_occurrences,
+    ``Portable.Certification.Projection.invalid_rejected,
+    ``Portable.Certification.Projection.source_order,
+    ``Portable.Certification.Projection.repeated_use_witness,
+    ``Portable.Certification.Projection.original_index,
+    ``Portable.Certification.Projection.replay_iff,
+    ``Portable.Certification.Projection.boundary_witnesses,
+    ``Portable.Certification.Batch.evaluateEach_iff,
+    ``Portable.Certification.Batch.evaluateBatch_iff,
+    ``Portable.Certification.Batch.overflow_witness,
+    ``Portable.Certification.Projection.complete_index,
+    ``Portable.Certification.Projection.binding_correct,
+    ``Portable.Certification.Batch.compatible_iff,
+    ``Portable.Certification.Batch.check_iff,
+    ``Portable.Certification.Batch.batch_acceptance_iff,
+    ``Portable.Certification.Batch.invalid_rejected,
+    ``Portable.Certification.Batch.failed_call_rejected,
+    ``Portable.Certification.Batch.replay_iff,
+    ``Portable.Certification.Batch.boundary_witnesses,
     -- Reconstruct formulas before checking the reported bits.
     ``Portable.Decoder.decode_correct,
     ``Portable.Decoder.readJob_correct,
@@ -98,3 +119,17 @@ run_cmd do
     for dependency in ← collectAxioms claim do
       unless allowed.contains dependency do
         throwError "{claim} depends on forbidden axiom {dependency}"
+
+-- Pin the full types separately from the name and dependency audit above.
+open Portable.Certification.Batch in
+example : ∀ (cs : List Call) (rs : Replies),
+    accept cs rs = true ↔ Valid cs ∧ Separate cs rs :=
+  batch_acceptance_iff
+
+open Portable.Certification.Projection in
+example : ∀ (s : Source) (qs : List Selection) (p : Reply),
+    accept s qs p = true ↔
+    Valid s qs ∧ p.identity = s.identity ∧ p.axis = s.axis ∧ p.selection = qs ∧
+    p.groups = qs.map (members s) ∧
+    ∀ i j, read p i j = (qs[i]?.bind fun q => (members s q)[j]?) :=
+  projection_preserves_occurrences
