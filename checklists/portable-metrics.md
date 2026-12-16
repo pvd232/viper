@@ -23,6 +23,10 @@ current when a boundary changes. Python model round trips alone do not close PM-
 - [ ] **PM-07 · Python authoring.** Compare extracted trees with the two Lean examples. Round-trip the versioned expression. Detect a changed role or constant. Reject unsupported operations. Use a single verifier for both examples.
 - [ ] **PM-08 · Provenance.** Publish and reload in a fresh process. Reject swapped roles even at equal values, a changed expression, stale owner and substituted checker. Run the [cosine regression tests](../tests/test_portable_cosine.py) and verify compatibility with records from their writing version.
 
+The [GPU execution checklist](portable-gpu.md) uses these same numerical
+semantics. Batching can start with Lean requests. PM-07 supplies decoded
+requests for the planner and PM-08 supplies authorization for publication.
+
 ## PM-01 through PM-05 verification
 
 The [PM-05 implementation](https://github.com/pvd232/viper/commit/e6da2185768934c391eb474e40d40f30d64db3ca) passed all five modules on Linux x86-64 with Lean 4.37.0. The build completed 16 jobs. The axiom audit checked 49 declarations and exited successfully. These checks cover the exact rational results before binary64 encoding.

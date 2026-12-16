@@ -247,3 +247,44 @@ authorized input source, owner and executable. The
 [portable metrics checklist](../../checklists/portable-metrics.md) tracks
 these separately so that adding an operation to the schema cannot be
 mistaken for end-to-end verification.
+
+## 7. Batched GPU execution (proposed)
+
+Suppose two calls have the same vectors but different owners. A device can
+return identical bits for both. Those bits cannot tell the host which
+occurrence produced each reply. The host must check the assignment against
+the authorized source rows and restore the requested order before publication.
+
+The [GPU contract](../../contracts/portable-gpu.md) puts scheduling below
+the expression language. One request can run on many sets of inputs.
+A restart score alone can use the one-dot plan. A request for all five
+fields must keep the four component products. This choice precedes any
+decision about kernel fusion, memory layout or tile size.
+
+```mermaid
+flowchart TB
+    A["Request and authorized calls"] --> B["Check bindings and assign work"]
+    B --> C["GPU tiles"]
+    B --> D["Expected positions and fields"]
+    C --> E{"Replies match assignments?"}
+    D --> E
+    E -->|No| F["Reject attempt"]
+    E -->|Yes| G{"Numerical check"}
+    G -->|Certified| H["Restore original order"]
+    G -->|Inconclusive| I["Evaluate exactly"]
+    G -->|Invalid evidence| F
+    I -->|Success| H
+    I -->|Failure| F
+    H --> J["Check complete group and owners"]
+```
+
+The current [verifier](../../lean/Portable/Output.lean) recomputes the exact
+value. A GPU can propose a number, but verification may still dominate the
+runtime. The [execution checklist](../../checklists/portable-gpu.md) therefore
+separates device timing from the time to obtain a verified report.
+
+Two candidate techniques could reduce that cost. An integer accumulator
+must have enough bits for every permitted partial sum, including sums that
+later cancel. A certified interval must fit entirely inside a single
+rounding region. For example, if it straddles the boundary between two
+adjacent binary64 values, recompute exactly. Neither path is qualified yet.
