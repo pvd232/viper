@@ -1,4 +1,5 @@
 import Lean
+import Portable.Certification.Routing
 import Batch
 import StageProvenance
 import MetricAddress
@@ -12,6 +13,20 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Interface.select_iff,
+    ``Portable.Certification.Interface.ordinary_entry_preserved,
+    ``Portable.Certification.Interface.standalone_matches_managed,
+    ``Portable.Certification.Interface.boundaries,
+    ``Portable.Certification.Routing.classify_iff,
+    ``Portable.Certification.Routing.native_once,
+    ``Portable.Certification.Routing.event_count,
+    ``Portable.Certification.Routing.routing_boundaries,
+    ``Portable.Certification.Interface.invocation_witnesses,
+    ``Portable.Certification.Interface.legacy_witnesses,
+    ``Portable.Certification.Routing.event_order,
+    ``Portable.Certification.Routing.rejection_iff,
+    ``Portable.Certification.Routing.portable_iff,
+    ``Portable.Certification.Routing.repeated_failure,
     -- Reconstruct formulas before checking the reported bits.
     ``Portable.Decoder.decode_correct,
     ``Portable.Decoder.readJob_correct,
