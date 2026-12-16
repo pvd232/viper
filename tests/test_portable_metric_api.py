@@ -1,0 +1,402 @@
+"""Observe ordinary framework calls, frozen stage signatures and bound previews."""
+
+from __future__ import annotations
+
+import inspect
+from dataclasses import replace
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+
+from tests.test_documentation_workflows import run_documented_script
+from viper import portable
+from viper._metric_call import Group
+from viper._metric_signature import ArraySignature
+from viper._verification.plan import verify_metric_signature
+from viper.artifact_values import FileObject
+from viper.authoring import _compile_metric
+from viper.config import BuildConfig, MetricConfig
+from viper.evidence import VerificationError
+from viper.metrics import (
+    Measurement,
+    MeasurementSink,
+    MetricContext,
+    MetricError,
+    MetricHandle,
+    MetricSpec,
+    bind_stage_metric,
+    load_metric_object,
+    measure,
+    metric,
+)
+from viper.references import FileIdentity
+from viper.stages import StageContext
+
+
+@metric(metric_id="restart_separation", mode="stateless")
+def restart_separation(a_r, b_r, a_s, b_s):
+    """Use the four documented products and the framework's own reductions."""
+    a = a_r.mean(dim=0)
+    b = b_r.mean(dim=0)
+    c = a_s.mean(dim=0)
+    d = b_s.mean(dim=0)
+    same = torch.dot(a, c) + torch.dot(b, d)
+    swapped = torch.dot(a, d) + torch.dot(b, c)
+    return (same - swapped) / 2
+
+
+SOURCE = "import torch\nfrom viper.metrics import metric\n" + inspect.getsource(
+    restart_separation
+)
+NAMES = ("a_r", "b_r", "a_s", "b_s")
+
+
+def sink(path: Path) -> MeasurementSink:
+    """Use an actual synchronized measurement file for every managed assertion."""
+    return MeasurementSink(
+        path,
+        run_id="01JABCDEFGHJKMNPQRSTVWXYZ0",
+        attempt_id=1,
+        stage_id="measure",
+        metric_id="restart_separation",
+    )
+
+
+def _registration(root: Path, source: str = SOURCE) -> tuple[Any, MetricSpec]:
+    path = root / "restart.py"
+    path.write_text(source)
+    fn = load_metric_object(path, "restart_separation")
+    spec = _compile_metric(root, measure(fn))
+    saved = MetricSpec.model_validate_json(spec.model_dump_json())
+    verify_metric_signature(saved, path.read_bytes())
+    assert isinstance(saved.signature, ArraySignature)
+    assert saved.signature.names == NAMES
+    return fn, saved
+
+
+def _groups() -> dict[str, Group]:
+    data = torch.tensor([[2.0], [0.0], [2.0], [0.0]])
+    raw = data.numpy().tobytes()
+    file = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    return {
+        name: Group(file, ("x",), (i,), data[i : i + 1]) for i, name in enumerate(NAMES)
+    }
+
+
+@pytest.mark.parametrize(
+    "workspace", [False, True], ids=["registration", "execution_run_restart"]
+)
+def test_ordinary_stage_and_direct_calls(tmp_path: Path, workspace: bool) -> None:
+    """Exercise autograd, real stage registration, loaded plans and persisted rows."""
+    if workspace:
+        _execution_run_restart(tmp_path)
+        return
+    args = [torch.tensor([[v]], requires_grad=True) for v in (2.0, 0.0, 2.0, 0.0)]
+    score = restart_separation(*args)
+    assert type(score) is torch.Tensor and score.dtype == args[0].dtype
+    assert score.device == args[0].device and score.item() == 2.0
+    score.backward()
+    assert [x.grad.item() for x in args if x.grad is not None] == [1.0, -1.0, 1.0, -1.0]
+    with pytest.raises(RuntimeError, match="1D|size|inconsistent"):
+        restart_separation(args[0], args[1], args[2], torch.zeros((1, 3)))
+    _, spec = _registration(tmp_path, _stage_source())
+    file = tmp_path / "measurements.jsonl"
+    handle = bind_stage_metric(
+        tmp_path, spec, sink(file), MetricContext(MetricConfig())
+    )
+    stage_fn = load_metric_object(tmp_path / "restart.py", "measure_groups")
+    out = tmp_path / "score.txt"
+    stage_fn(
+        StageContext(
+            config=BuildConfig(),
+            inputs={"groups": _groups()["a_r"].file},
+            outputs={"score": out},
+            metrics={"restart_separation": handle},
+            numpy_generators={},
+        )
+    )
+    result = Measurement.model_validate_json(file.read_bytes())
+    assert out.read_text() == str(result.value)
+    assert (result.value, result.epoch, result.step, result.status) == (
+        2.0,
+        3,
+        8,
+        "native",
+    )
+    assert result.observation and len(result.observation.sources) == 4
+    assert result.observation.reason == "unavailable_adapter"
+
+
+def _stage_source() -> str:
+    return (
+        SOURCE
+        + """
+from pathlib import Path
+from viper import execution
+from viper._metric_call import Group
+from viper.authoring import stage, plan, input
+from viper.config import BuildConfig
+from viper.metrics import Measurement, measure
+from viper.outputs import output
+from viper.roles import DataRole
+from viper.stages import build, StageContext
+from examples.workflow_functions import load_text
+
+@build(config=BuildConfig)
+def measure_groups(context: StageContext[BuildConfig]) -> None:
+    file=context.input_file("groups")
+    data=torch.frombuffer(bytearray(file.read_bytes()),dtype=torch.float32).reshape(4,1)
+    groups={name:Group(file,("x",),(i,),data[i:i+1])
+            for i,name in enumerate(("a_r","b_r","a_s","b_s"))}
+    row=context.metrics["restart_separation"].record(**groups,epoch=3,step=8)
+    out=context.outputs["score"]
+    out.parent.mkdir(parents=True,exist_ok=True)
+    out.write_text(str(row.value))
+
+selected=stage(measure_groups,stage_id="measure",file_access="declared",
+    inputs=(input("groups",path="groups.bin",data_role=DataRole.TRAIN),),
+    outputs={"score":output(relative_path="score.txt",loader=load_text,
+                            data_role=DataRole.TRAIN)},
+    metrics=(measure(restart_separation),))
+"""
+    )
+
+
+def _execution_run_restart(tmp_path: Path) -> None:
+    """Run a separate workspace and recover the saved route by immutable reference."""
+    declarations = _stage_source()
+    actions = """result=execution.run(plan(stage=selected))
+assert result.status=="succeeded"
+assert execution.resolve_run_reference(result.path)==result.reference
+ref,=result.latest_attempt.measurement_files
+raw=Path(ref.stored_at.path).read_bytes()
+assert __import__("hashlib").sha256(raw).hexdigest()==ref.sha256
+row=Measurement.model_validate_json(raw)
+assert (row.value,row.epoch,row.step,row.status)==(2.,3,8,"native")
+assert row.observation.route=="native" and len(row.observation.sources)==4
+assert row.observation.reason=="unavailable_adapter"
+"""
+    run_documented_script(
+        tmp_path,
+        "restart",
+        declarations,
+        actions,
+        files={"groups.bin": "\x00\x00\x00@\x00\x00\x00\x00" * 2},
+    )
+
+
+def test_decorator_wraps_function() -> None:
+    """Catch replacement by a wrapper even if its metadata looks identical."""
+
+    def original(x):
+        return x
+
+    code = original.__code__
+    decorated = metric(metric_id="identity", mode="stateless")(original)
+    assert decorated is original and decorated.__code__ is code
+    x = torch.tensor(2.0, requires_grad=True)
+    assert decorated(x) is x
+    with pytest.raises(MetricError, match="duplicate"):
+        metric(metric_id="again", mode="stateless")(original)
+
+
+def test_injected_context(tmp_path: Path) -> None:
+    """Check exact arguments and reject ambiguous calls before any effects."""
+    seen = []
+
+    def once(x, y=1):
+        seen.append(x)
+        return x + y
+
+    path = tmp_path / "out"
+    handle = MetricHandle(once, sink(path), MetricContext(MetricConfig()))
+    with pytest.raises(MetricError, match="VR-ENTRY"):
+        handle.record(torch.tensor(3.0))
+    assert seen == [] and not path.exists()
+    x = torch.tensor(3.0)
+    assert handle.record(x=x).value == 4.0 and seen[0] is x
+
+    def legacy(c: MetricContext, x=3):
+        assert isinstance(c, MetricContext)
+        return x
+
+    assert (
+        MetricHandle(legacy, sink(path), MetricContext(MetricConfig())).record().value
+        == 3
+    )
+
+
+def test_signature_substitution(tmp_path: Path) -> None:
+    """Reject changed role order, calling convention and false source bindings."""
+    _, spec = _registration(tmp_path)
+    assert isinstance(spec.signature, ArraySignature)
+    raw = (tmp_path / "restart.py").read_bytes()
+    path = tmp_path / "rows"
+    for signature in (
+        "context",
+        spec.signature.model_copy(update={"names": NAMES[::-1]}),
+    ):
+        bad = spec.model_copy(update={"signature": signature})
+        with pytest.raises(VerificationError, match="signature"):
+            verify_metric_signature(bad, raw)
+        with pytest.raises(MetricError, match="VR-ENTRY"):
+            bind_stage_metric(tmp_path, bad, sink(path), MetricContext(MetricConfig()))
+    handle = bind_stage_metric(
+        tmp_path, spec, sink(path), MetricContext(MetricConfig())
+    )
+    groups = _groups()
+    groups["a_r"] = replace(groups["a_r"], rows=(1,))
+    with pytest.raises(VerificationError, match="VR-ENTRY"):
+        handle.record(**groups, epoch=None, step=None)
+    assert not path.exists()
+    (tmp_path / "restart.py").write_bytes(raw + b"\n# changed after registration\n")
+    with pytest.raises(MetricError, match="VR-ENTRY"):
+        handle.record(**_groups(), epoch=None, step=None)
+    assert not path.exists()
+
+
+def test_standalone_and_managed_agree(tmp_path: Path) -> None:
+    """Compare three real invocations and their ordered input references."""
+    fn, spec = _registration(tmp_path)
+    groups = _groups()
+    preview = portable.compile(fn, **groups)
+    assert preview.route == "native" and preview.frontend == "PyTorch"
+    assert preview.expression is None and preview.reason == "unavailable_adapter"
+    direct = portable.evaluate(fn, **groups)
+    compiled = portable.evaluate(preview)
+    stage = bind_stage_metric(
+        tmp_path, spec, sink(tmp_path / "rows"), MetricContext(MetricConfig())
+    )
+    row = stage.record(**groups, epoch=None, step=None)
+    assert direct.fields == compiled.fields == (("value", row.value),)
+    assert row.observation
+    observations = (direct.evidence, compiled.evidence, row.observation)
+    assert len({o.owner for o in observations}) == 3
+    assert all(
+        o.sources == preview.sources and o.status == "native" for o in observations
+    )
+
+    def plain(x):
+        return {"z": x.sum(), "a": x.mean()}
+
+    x = torch.tensor([1.0, 3.0])
+    assert portable.evaluate(plain, x=x).fields == (("z", 4.0), ("a", 2.0))
+
+
+def test_stale_compilation(tmp_path: Path) -> None:
+    """Reject changed source, loaded code and mutable tensor contents."""
+    fn, _ = _registration(tmp_path)
+    plan = portable.compile(fn, **_groups())
+    (tmp_path / "restart.py").write_text(SOURCE.replace("/ 2", "/ 3") + "\n# changed\n")
+    with pytest.raises(VerificationError, match="VR-TOOLS"):
+        portable.evaluate(plan)
+
+    def square(x):
+        return x * x
+
+    x = torch.tensor(2.0)
+    frozen = portable.compile(square, x=x)
+    x.add_(1)
+    with pytest.raises(VerificationError, match="VR-TOOLS"):
+        portable.evaluate(frozen)
+    updated = portable.compile(square, x=x)
+    square.__code__ = (lambda x: x + x).__code__
+    with pytest.raises(VerificationError, match="VR-TOOLS"):
+        portable.evaluate(updated)
+
+
+def test_changed_bindings() -> None:
+    """Substitution by equal values still changes the original occurrence."""
+    groups = _groups()
+    plan = portable.compile(restart_separation, **groups)
+    with pytest.raises(VerificationError, match="VR-TOOLS"):
+        portable.evaluate(plan, **groups)
+    groups["a_r"], groups["a_s"] = groups["a_s"], groups["a_r"]
+    with pytest.raises(VerificationError, match="VR-TOOLS"):
+        portable.evaluate(replace(plan, _kwargs=tuple(groups.items())))
+
+
+def test_compile_runs_native() -> None:
+    """Inspection must not enter a mutating body or produce an observation."""
+    calls = []
+
+    def mutating(x):
+        calls.append(x)
+        return x.add_(1)
+
+    x = torch.tensor(2.0)
+    plan = portable.compile(mutating, x=x)
+    assert plan.reason == "unsupported_effect" and not calls and x.item() == 2.0
+    assert portable.evaluate(plan).value == 3.0
+    assert len(calls) == 1 and calls[0] is x and x.item() == 3.0
+
+
+def test_guard_closure_and_defaults() -> None:
+    """Reject changed option defaults and captured constants before side effects."""
+    state = {"bias": 1.0}
+    seen = []
+
+    def shift(x, scale=2.0):
+        seen.append(x)
+        return x * scale + state["bias"]
+
+    x = torch.tensor(1.0)
+    plan = portable.compile(shift, x=x)
+    state["bias"] = 3.0
+    with pytest.raises(VerificationError, match="VR-TOOLS"):
+        portable.evaluate(plan)
+    plan = portable.compile(shift, x=x)
+    shift.__defaults__ = (4.0,)
+    with pytest.raises(VerificationError, match="VR-TOOLS"):
+        portable.evaluate(plan)
+    assert not seen
+
+
+def test_no_inspection_hooks() -> None:
+    """A callable object may have effectful reflection hooks."""
+    seen = []
+
+    class Foreign:
+        def __getattr__(self, name):
+            seen.append(name)
+            raise AttributeError(name)
+
+        def __call__(self, x):
+            seen.append(x)
+            return x
+
+    with pytest.raises(TypeError, match="VR-TOOLS"):
+        portable.compile(Foreign(), x=1)
+    assert not seen
+
+
+def test_unavailable_source_and_options() -> None:
+    """Keep native options and disclose unavailable inspection separately."""
+    dynamic = eval(compile("lambda x: x.sum()", "<cell>", "eval"))
+    x = torch.tensor([2.0, 4.0])
+    answer = portable.evaluate(dynamic, x=x)
+    assert answer.value == 6 and answer.evidence.reason == "unavailable_source"
+
+    def variance(x, *, correction):
+        return torch.var(x, correction=correction)
+
+    for option in (0, 1):
+        result = portable.evaluate(variance, x=x, correction=option)
+        assert result.value == variance(x, correction=option).item()
+        assert result.evidence.reason == "unsupported_option"
+
+    def total(x):
+        return x.sum()
+
+    for dtype in (torch.bfloat16, torch.float64):
+        assert (
+            portable.evaluate(total, x=x.to(dtype)).evidence.reason
+            == "unsupported_dtype"
+        )
+    assert (
+        portable.evaluate(total, x=x.reshape(1, 1, 2)).evidence.reason
+        == "unsupported_shape"
+    )
