@@ -15,6 +15,11 @@ Work in order. Retain the existing checker until the replacement has proofs, run
 
 ## Authoring and verification
 
+The [generated expression classes](../src/viper/_portable_expression.py)
+cover the seven current constructors. Follow the [interoperability reference](../docs/reference/lean-python.md)
+for schema changes and keep the [worked diagrams](../docs/explanation/portable-metrics.md)
+current when a boundary changes. Python model round trips alone do not close PM-07.
+
 - [ ] **PM-07 · Python authoring.** Compare extracted trees with the two Lean examples. Round-trip the versioned expression. Detect a changed role or constant. Reject unsupported operations. Use a single verifier for both examples.
 - [ ] **PM-08 · Provenance.** Publish and reload in a fresh process. Reject swapped roles even at equal values, a changed expression, stale owner and substituted checker. Run the [cosine regression tests](../tests/test_portable_cosine.py) and verify compatibility with records from their writing version.
 

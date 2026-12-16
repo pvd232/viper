@@ -1,10 +1,6 @@
 import Lean
 import Batch
 import Probe
-import Portable.Correctness
-import Portable.Collection
-import Portable.Encoder
-import Portable.Optimization
 import Portable.Output
 
 /-! Audit the transitive axiom dependencies of VIPER's certification theorems.

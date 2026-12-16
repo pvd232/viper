@@ -64,21 +64,20 @@ jobs:
       - name: Install the checker toolchain for integration tests
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends elan
+          sudo apt-get install -y --no-install-recommends elan make
           cd lean
           lake --version
       - name: Replay affected Lean proofs once
         if: matrix.shard == 1
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
-              git diff --quiet HEAD^1 HEAD -- lean src/viper/_occurrence.py .github/workflows/ci.yml; then
+              git diff --quiet HEAD^1 HEAD -- lean Makefile .github/workflows/ci.yml \
+                tools/generate_lean_models.py tools/verify_lean.py src/viper/_occurrence.py \
+                src/viper/_portable_expression.py src/viper/_portable_types.py \
+                'tests/golden/portable_expression_v*.json'; then
             exit 0
           fi
-          cd lean
-          lake build probe CertifiedEntry Occurrence Batch StageProvenance MetricAddress Portable.Rounding Portable.Cosine Portable
-          lake env leanchecker -v Resolution Artifact Profiles.ControlFit Wire WireProof Delivery CertifiedEntry MetricSignature Bridge Diagnostic PackedFit FrameCodec Probe Occurrence Batch StageProvenance MetricAddress Portable.Rounding Portable.Cosine Portable
-          lake -q lean VerifyAxioms.lean
-          lake env lean --run GenerateOccurrence.lean | diff -u ../src/viper/_occurrence.py -
+          make check-lean
       - name: Run integration tests
         run: |
           python -m pytest tests -q -m "integration and not live_cuda" \

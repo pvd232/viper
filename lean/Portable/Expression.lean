@@ -52,33 +52,23 @@ inductive Expr : Shape → Type where
       Expr (.vector axis)
 
   /-- Subtract two vectors sharing the same ordered coordinates. -/
-  | vsub {axis : List String} :
-      Expr (.vector axis) →
-      Expr (.vector axis) →
-      Expr (.vector axis)
+  | vsub {axis : List String}
+      (left right : Expr (.vector axis)) : Expr (.vector axis)
 
   /-- Compute the dot product of two aligned vectors. -/
-  | dot {axis : List String} :
-      Expr (.vector axis) →
-      Expr (.vector axis) →
-      Expr .scalar
+  | dot {axis : List String}
+      (left right : Expr (.vector axis)) : Expr .scalar
 
   /-- Add two scalar expressions. -/
-  | add :
-      Expr .scalar →
-      Expr .scalar →
-      Expr .scalar
+  | add
+      (left right : Expr .scalar) : Expr .scalar
 
   /-- Subtract the second scalar from the first. -/
-  | sub :
-      Expr .scalar →
-      Expr .scalar →
-      Expr .scalar
+  | sub
+      (left right : Expr .scalar) : Expr .scalar
 
   /-- Multiply a scalar expression by an exact rational constant. -/
-  | scale (factor : Rat) :
-      Expr .scalar →
-      Expr .scalar
+  | scale (factor : Rat) (operand : Expr .scalar) : Expr .scalar
 
 
 /-! ## 3. Metric definitions -/
@@ -104,7 +94,7 @@ Restart separation expressed as four individual dot products.
     (aᵀc + bᵀd - aᵀd - bᵀc) / 2
 
 This is the original, expanded mathematical expression.
-PM-04 will establish the correctness of its optimization.
+The optimization proof preserves this expanded expression.
 -/
 def restartSeparation {axis : List String}
     (a b c d : Expr (.vector axis)) : Expr .scalar :=

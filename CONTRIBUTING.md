@@ -26,17 +26,23 @@ Confirm that Python resolves from `.venv` before running project commands:
 python -c 'import sys; print(sys.executable)'
 ```
 
-### Entity resolution tests
+### Lean and entity resolution tests
+
+Install GNU Make for the repository targets. On Ubuntu use
+`apt-get install make` as an administrator after refreshing the package index.
 
 Install [Elan](https://lean-lang.org/install/) for the compiled checker tests.
 The [toolchain file](lean/lean-toolchain) selects the Lean release.
 The [entity resolution suite](tests/test_entity_resolution.py) builds the
 executable once before the first lookup. Run it with
-`python -m pytest -q tests/test_entity_resolution.py`. To replay the proofs,
-run `lake env leanchecker -v Resolution Artifact Profiles.ControlFit Wire WireProof Probe`
-from the [Lean project directory](lean/).
+`python -m pytest -q tests/test_entity_resolution.py`. Run `make check-lean`
+from the repository root to build the checkers, replay library proofs, audit
+axioms and check generated files. After a reviewed schema change, run
+`python tools/generate_lean_models.py --write` and inspect the diff.
+Follow the [Lean and Python interoperability reference](docs/reference/lean-python.md)
+when adding an operation or changing a shared type.
 
-In that directory, run `lake -q lean VerifyAxioms.lean` to build the imports and
+In the [Lean project](lean/), run `lake -q lean VerifyAxioms.lean` to build the imports and
 [audit the listed theorems](lean/VerifyAxioms.lean). The audit accepts only
 `propext`, `Classical.choice` and `Quot.sound` as transitive axiom dependencies.
 It exits silently on success. Add new certification theorems to `claims`.

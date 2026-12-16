@@ -29,6 +29,10 @@ Here $\operatorname{eval}$ gives the mathematical value and $\operatorname{encod
 
 ## Authoring and evidence
 
+The [interoperability reference](../docs/reference/lean-python.md) defines
+cross-language names and ownership. The [worked example](../docs/explanation/portable-metrics.md)
+traces execution and separates the implemented and planned paths.
+
 - **PM-07** · Capture supported Python expressions. Freeze the language version, ordered roles, operations, constants, requested outputs and numerical policy. Reject unsupported behavior during authoring. A name, signature or sample result alone cannot establish a formula.
 - **PM-08** · Bind the expression and source interpretation to the trusted plan. Both workers independently resolve the authorized inputs. Check roles, keys, positions, multiplicities, owner and execution IDs before comparing values. Verify each proposal against the source and expression before publication and on independent reload. Retain each measurement address. Preserve the existing cosine policy and its version-bound records.
 

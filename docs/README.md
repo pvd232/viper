@@ -39,6 +39,12 @@ actual measurements and retrieves their diagnostic vectors while retaining index
 
 ## Reference
 
+[How VIPER evaluates a portable metric](explanation/portable-metrics.md)
+follows a restart score from binary32 inputs through exact rational arithmetic
+to the same binary64 result on two architectures. The
+[Lean and Python reference](reference/lean-python.md) maps each constructor
+to its generated Python model.
+
 The [reference index](reference/README.md) routes to the Python API, CLI,
 configuration, formal protocol, and versioning policy.
 

@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: check check-fast check-integration check-release check-live
+.PHONY: check check-fast check-integration check-release check-live check-lean
 
 check: check-fast
 
@@ -18,3 +18,6 @@ check-release:
 
 check-live:
 	VIPER_LIVE_CUDA=1 $(PYTHON) -m pytest tests -q -m live_cuda
+
+check-lean:
+	$(PYTHON) tools/verify_lean.py

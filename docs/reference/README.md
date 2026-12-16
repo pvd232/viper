@@ -11,6 +11,7 @@ workflow.
 | [CLI](cli.md) | Command groups, argument conventions, JSON mode, and discovery commands. |
 | [Configuration and schemas](configuration.md) | Workspace root, environment, storage, reproducibility, and schema discovery. |
 | [Formal protocol](protocol.md) | Serialized records, identities, state transitions, and verification relationships. |
+| [Lean and Python](lean-python.md) | Schema generation, expression names, proof boundaries and checks. |
 | [Versioning](versioning.md) | Package, schema, and compatibility policy. |
 
 The [Python API](api.md) links each interface to its defining module. Use
