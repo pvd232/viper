@@ -17,6 +17,7 @@ named `right`.
 | Where can I see a complete call? | [Example programs](#worked-examples) and [diagnostic tests](#tests-for-measurements-diagnostics-and-analysis) |
 
 See [portable sharing](../../docs/explanation/portable-sharing.md) for a worked example.
+See [portable scheduling](../explanation/portable-scheduling.md) for shared failures.
 
 ## Lean
 
@@ -72,6 +73,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [Portable.lean](../../lean/Portable.lean) | Check each cosine against the two rows selected by ID. Prove that splitting the comparisons preserves the verdict. |
 | [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define which operations return a vector and which return a number. Combine them to express squared distance and restart separation. |
 | [Portable/Certification/Batch.lean](../../lean/Portable/Certification/Batch.lean) | Prove whole-batch acceptance and rejection against the ordered single-call reports. |
+| [Portable/Certification/Scheduling.lean](../../lean/Portable/Certification/Scheduling.lean) | Prove global discovery, exact schedule coverage and atomic failure. |
 | [Portable/Certification/Sharing.lean](../../lean/Portable/Certification/Sharing.lean) | Prove ordered use preservation, scoped interning and expansion of shared computations. |
 | [Portable/Certification/Projection.lean](../../lean/Portable/Certification/Projection.lean) | Prove that selected groups retain each original source position and word. |
 | [Portable/Decoder.lean](../../lean/Portable/Decoder.lean) | Prove that Lean preserves the operations and argument order in each formula. Check the report against the exact results. |
@@ -244,6 +246,7 @@ using operations that Lean can evaluate.
 | [_portable_execution.py](../../src/viper/_portable_execution.py) | Run two independent calculations. Verify who ran them, which rows they used and every answer before saving and again on reload. |
 | [_portable_batch.py](../../src/viper/_portable_batch.py) | Authenticate each call and replay the complete ordered response before returning a batch. |
 | [_portable_sharing.py](../../src/viper/_portable_sharing.py) | Build and check a shared graph while retaining the original authenticated uses. |
+| [_portable_scheduling.py](../../src/viper/_portable_scheduling.py) | Schedule original calls and suppress every field of each failed batch. |
 | [_portable_checker.py](../../src/viper/_portable_checker.py) | Bind a Lean executable to its expected file identity and check its response. |
 | [_portable_projection.py](../../src/viper/_portable_projection.py) | Read keyed matrices and assigned tensors and verify the selected rows in Lean. |
 | [_portable_plan.py](../../src/viper/_portable_plan.py) | Tie formulas to a producer and vector IDs. Rebuild the Lean request from that file and record each use of each row. |
@@ -415,6 +418,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_uses.py](../../tests/test_portable_uses.py) | Rebuild use paths and exercise rejection of missing or moved occurrences. |
 | [test_portable_sharing_reference.py](../../tests/test_portable_sharing_reference.py) | Compare shared execution with independently derived values and projections. |
 | [test_portable_sharing.py](../../tests/test_portable_sharing.py) | Check collisions, scope boundaries and reconstruction of ordered field outputs. |
+| [test_portable_scheduling.py](../../tests/test_portable_scheduling.py) | Check physical node counts, tiling, caller order and late failures. |
 | [_sharing_cases.py](../../tests/_sharing_cases.py) | Provide small authenticated inputs for the sharing tests. |
 | [test_portable_projection.py](../../tests/test_portable_projection.py) | Check source membership, equal-valued substitutions and projected batch inputs. |
 | [test_portable_plan.py](../../tests/test_portable_plan.py) | Reload the plan and both executions in a fresh process. Reject swapped IDs, changed inputs and two matching wrong answers. |

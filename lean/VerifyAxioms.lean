@@ -1,3 +1,4 @@
+import Portable.Certification.Scheduling
 import Portable.Certification.Sharing
 import Portable.Certification.Projection
 import Portable.Certification.Batch
@@ -15,6 +16,19 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Sharing.resident_mem,
+    ``Portable.Certification.Sharing.resident_unique,
+    ``Portable.Certification.Sharing.discovery_precedes_partition,
+    ``Portable.Certification.Batch.failure_iff,
+    ``Portable.Certification.Batch.shared_failure,
+    ``Portable.Certification.Batch.lookup_order,
+    ``Portable.Certification.Batch.schedule_preserves_batch,
+    ``Portable.Certification.Batch.invalid_schedule,
+    ``Portable.Certification.Batch.live_once,
+    ``Portable.Certification.Batch.visit_coverage,
+    ``Portable.Certification.Batch.independent_success,
+    ``Portable.Certification.Batch.scatter_batch_failure,
+    ``Portable.Certification.Batch.schedule_witnesses,
     ``Portable.Certification.Sharing.path_order,
     ``Portable.Certification.Sharing.unique_paths,
     ``Portable.Certification.Sharing.trace_iff,
@@ -41,11 +55,12 @@ run_cmd do
     ``Portable.Certification.Sharing.typed_iff,
     ``Portable.Certification.Sharing.lower_typed,
     ``Portable.Certification.Sharing.ordinal_conflict,
+    ``Portable.Certification.Sharing.ordinal_after_projection,
     ``Portable.Certification.Sharing.projection_first,
     ``Portable.Certification.Sharing.projected_success_iff,
     ``Portable.Certification.Sharing.projected_key_iff,
     ``Portable.Certification.Sharing.projected_expansion,
-    ``Portable.Certification.Sharing.ordinal_after_projection,
+    ``Portable.Certification.Sharing.projected_partition,
     ``Portable.Certification.Sharing.projected_witnesses,
     ``Portable.Certification.Sharing.classes_iff,
     ``Portable.Certification.Sharing.expansion_preserves_request,
@@ -154,6 +169,8 @@ run_cmd do
     ``Portable.total
   ]
   let required := #[
+    ``Portable.Certification.Sharing.discovery_precedes_partition,
+    ``Portable.Certification.Batch.schedule_preserves_batch,
     ``Portable.Certification.Sharing.uses_preserved,
     ``Portable.Certification.Sharing.interning_iff,
     ``Portable.Certification.Sharing.expansion_preserves_request,
@@ -364,6 +381,61 @@ run_cmd do
   let expected ← `(∀ {V : Type} (a : Algebra Key V) (code : List (Instr Key)) (ids : List Nat)
         (ts : List (Tree Key)) (_ : check code ids ts = true),
       results a code ids = ts.mapM (eval a))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
+run_cmd do
+  let target := ``Portable.Certification.Sharing.discovery_precedes_partition
+  let expected ← `(∀ (hash : Tree Key → Nat) (env : Envs)
+    (fs : Fields) (visits : List Occ) (ok : ready env fs = true)
+    (p : visits.Perm (occurrences fs)),
+    (∃ out, discover hash env fs = some out ∧
+      (visits.map fun x => (x, assign hash fs x)).Perm out) ∧
+    (∀ x ∈ visits, ∀ y ∈ visits,
+      assign hash fs x = assign hash fs y ↔
+        scope x.1 = scope y.1 ∧ erase x.2.2 = erase y.2.2) ∧
+    (∀ x ∈ visits, (resident (visits.map (assign hash fs))).count
+      (assign hash fs x) = 1) ∧
+    (visits.map (assign hash fs)).length = (occurrences fs).length)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Certification.Batch in
+run_cmd do
+  let target := ``Portable.Certification.Batch.schedule_preserves_batch
+  let expected ← `(∀ (r : Inputs) (xs : List Ticket) (ts : Tiles)
+    (out : List (Ticket × Option (List Nat × Option (List Rat)))),
+    scatter r xs ts = some out ↔
+      Covers xs ts ∧ out = xs.map (fun x => (x,some (outcome r xs x))))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Certification.Batch in
+run_cmd do
+  let target := ``Portable.Certification.Batch.failure_iff
+  let expected ← `(∀ (r : Inputs) (xs : List Ticket) (x : Ticket) (hx : x ∈ xs),
+    (outcome r xs x).2 = none ↔
+    ∃ y ∈ xs, y.batch = x.batch ∧
+      (r.value y = none ∨ ∃ k ∈ r.uses y, r.failed k = true))
   liftTermElabM do
     let ty ← Term.elabType expected
     Term.synthesizeSyntheticMVarsNoPostponing
