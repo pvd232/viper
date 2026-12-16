@@ -38,6 +38,8 @@ records from repeating that call, such as eight separate pairs of results.
 | [Delivery.lean](../../lean/Delivery.lean) | Specify which checked values a worker may pass to each parameter and which combinations the function allows. |
 | [CertifiedEntry.lean](../../lean/CertifiedEntry.lean) | Prove that reusing checked arguments from an unchanged table gives the same decision as checking each call again. |
 | [Bridge.lean](../../lean/Bridge.lean) | State what the bytes sent to Lean must preserve about the requested arguments and the values Python passes to the function. |
+| [Portable/Certification/Interface.lean](../../lean/Portable/Certification/Interface.lean) | Prove convention selection, rejection and agreement between two evaluations of a current plan under the same runtime observations. |
+| [Portable/Certification/Routing.lean](../../lean/Portable/Certification/Routing.lean) | Prove that the native event sequence preserves every scheduled unsupported call, including failures. |
 | [MetricSignature.lean](../../lean/MetricSignature.lean) | Check parameter order and apply the function's rule for repeated, distinct or increasing IDs. |
 
 ### Messages and runtime decisions
@@ -224,10 +226,32 @@ Start with `diagnostics.py` to run an existing function on a saved file.
 Start with `portable.py` to describe a formula such as squared distance
 using operations that Lean can evaluate.
 
+For an ordinary stateless function, [compile and evaluate](../../src/viper/portable.py)
+use the same [binding and invocation code](../../src/viper/_metric_call.py)
+as [stage recording](../../src/viper/metrics.py). A preview is process-local.
+Evaluation rechecks the callable, supplied arguments and selected rows.
+The original Python body runs once for a native observation. The scalar
+sink rejects dictionaries. Standalone reports preserve dictionary order.
+This implementation has no checked frontend for ordinary functions.
+A supported-looking call with file-backed groups therefore reports
+`unavailable_adapter`. A live array without a source reports `unbound_inputs`
+when no earlier limitation applies. These observations carry no numerical
+certificate. Explicit typed plans retain the [verified execution path](../../src/viper/_portable_execution.py).
+
+The [entry model](../../lean/Portable/Certification/Interface.lean) takes
+the observed signature, binding outcomes and callable behavior as inputs.
+The [routing model](../../lean/Portable/Certification/Routing.lean) takes
+ordered capability limits and runtime transitions. The
+[correspondence test](../../tests/test_portable_routing.py) compares all
+twelve plain and context binding decisions and selected native outcomes
+with Lean. It cannot establish that arbitrary Python code is pure or
+that the runtime observer saw every event.
+
 | File | Responsibility |
 | --- | --- |
 | [diagnostics.py](../../src/viper/diagnostics.py) | Plan the calls, start the workers, verify the results, save the records and check them again on reload. |
 | [_diagnostic.py](../../src/viper/_diagnostic.py) | Define what VIPER saves for a diagnostic, from the requested arguments to the two workers’ reports. |
+| [_metric_call.py](../../src/viper/_metric_call.py) | Bind native previews to code, arguments and available file rows. Check them again before invoking the original function once. |
 | [_metric_signature.py](../../src/viper/_metric_signature.py) | Check the function's code and parameter types. Ask Lean whether the requested IDs can fill the parameters in that order. |
 | [_entity_resolution.py](../../src/viper/_entity_resolution.py) | Look up a program by ID. Check its row, gene names and weights against a second reading of the file. |
 | [_entity_probe.py](../../src/viper/_entity_probe.py) | Run the selected Lean executable. Send the data and check that a successful reply carries the current request ID. |
@@ -235,7 +259,7 @@ using operations that Lean can evaluate.
 | [_diagnostic_session.py](../../src/viper/_diagnostic_session.py) | Keep two workers alive between calls. Check that each repetition has fresh IDs and compare incoming replies byte by byte. |
 | [_verification/diagnostic.py](../../src/viper/_verification/diagnostic.py) | Read the file’s ID column again to find the expected rows. Compare both workers’ records before saving and on reload. |
 | [_occurrence.py](../../src/viper/_occurrence.py) | Describe the Python record for one call using the fields generated from Lean. |
-| [portable.py](../../src/viper/portable.py) | Build formulas from named inputs, means, vector differences, dot products and arithmetic on single numbers. |
+| [portable.py](../../src/viper/portable.py) | Inspect and evaluate ordinary functions or build explicit formulas for the verified evaluator. |
 | [_portable_execution.py](../../src/viper/_portable_execution.py) | Run two independent calculations. Verify who ran them, which rows they used and every answer before saving and again on reload. |
 | [_portable_plan.py](../../src/viper/_portable_plan.py) | Tie formulas to a producer and vector IDs. Rebuild the Lean request from that file and record each use of each row. |
 | [_portable_expression.py](../../src/viper/_portable_expression.py) | Build vector and scalar expressions. Require the same column names in the same order for subtraction and dot products. |
@@ -398,6 +422,8 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_journals.py](../../tests/test_journals.py) | Check journal source identity, publication and learned-vector records. |
 | [test_metric_interface.py](../../tests/test_metric_interface.py) | Check metric declaration, invocation and output contracts. |
 | [test_metric_provenance.py](../../tests/test_metric_provenance.py) | Reject changed measurement values or owners, mismatched configuration and invalid dependency evidence. |
+| [test_portable_metric_api.py](../../tests/test_portable_metric_api.py) | Check gradients, stage entry, saved measurements and rejection of changed plans. |
+| [test_portable_routing.py](../../tests/test_portable_routing.py) | Count native entries and effects, check independent typed execution and replay the convention table in Lean. |
 | [test_metric_signature.py](../../tests/test_metric_signature.py) | Compare the function’s declared parameters with its saved source and check key order in Lean. |
 | [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Reject two identical wrong scores and a correct cosine calculated from the wrong row. |
 | [test_portable_expression.py](../../tests/test_portable_expression.py) | Check the formulas that Python builds, saves and reads. Reject reversed columns, unknown operations, repeated positions and invalid fractions. |
