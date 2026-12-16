@@ -26,6 +26,14 @@ Confirm that Python resolves from `.venv` before running project commands:
 python -c 'import sys; print(sys.executable)'
 ```
 
+### Keeping the architecture current
+
+Use the [architecture specification](docs/explanation/architecture.md)
+to locate the boundary affected by a change. Add or move the corresponding
+row in the [component index](docs/reference/component-index.md) when a
+tracked Python or Lean file changes its path or responsibility. Update
+the relevant diagram when changing a data flow or a proof assumption.
+
 ### Lean and entity resolution tests
 
 Install GNU Make for the repository targets. On Ubuntu use

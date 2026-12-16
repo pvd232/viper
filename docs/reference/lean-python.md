@@ -6,6 +6,10 @@ will compose those representations through a separate public interface.
 The [worked example](../explanation/portable-metrics.md) follows one score from
 binary32 inputs to an accepted binary64 result.
 
+See the [architecture specification](../explanation/architecture.md) for
+the runtime path and the [component index](component-index.md) to locate
+the Python and Lean sources behind each check.
+
 ## Who owns each decision?
 
 | Decision | Source of truth | Correspondence check |
@@ -13,7 +17,7 @@ binary32 inputs to an accepted binary64 result.
 | Constructors, operand order, shapes and shared axes | [Portable.Expr](../../lean/Portable/Expression.lean) | [Lean reflection](../../lean/GenerateSchema.lean) visits every constructor and checks index identity. |
 | Observation field order and domain aliases | [Diagnostic.Observation](../../lean/Occurrence.lean) | The same reflection command reads the structure projections. |
 | Operation spelling in Python, field descriptions and supported type mappings | [Python renderer](../../tools/generate_lean_models.py) | Regenerate the two private modules and compare their bytes. |
-| Admissible host values | [Python field types](../../src/viper/_portable_types.py) | [Contract tests](../../tests/test_portable_expression.py) exercise accepted and rejected trees. Lean checks admitted values at execution. |
+| Admissible host values | [Python field types](../../src/viper/_portable_types.py) | [Contract tests](../../tests/test_portable_expression.py) exercise accepted and rejected trees. The planned Lean request decoder must independently validate incoming expressions. |
 | Mathematical meaning, rewrites and rounding | [Exact semantics](../../lean/Portable/Correctness.lean), [plans](../../lean/Portable/Optimization.lean) and [output verification](../../lean/Portable/Output.lean) | Replay the proofs and audit the declarations. |
 | Source identity, faithful transport and checker selection | VIPER runtime | [PM-07 and PM-08](../../checklists/portable-metrics.md) track the remaining integration work. |
 
@@ -138,6 +142,7 @@ executable its own root module and keep `main` out of library imports.
 | [Wire](../../lean/Wire.lean), [PackedFit](../../lean/PackedFit.lean), [FrameCodec](../../lean/FrameCodec.lean) | Decode text and packed inputs. |
 | [Delivery](../../lean/Delivery.lean), [Diagnostic](../../lean/Diagnostic.lean), [Occurrence](../../lean/Occurrence.lean), [Batch](../../lean/Batch.lean) | Check entry, observations and authorized reuse. |
 | [Portable](../../lean/Portable.lean) | Integrate cosine with the existing bank and checker. |
+| [Binary32](../../lean/Portable/Binary32.lean) and [Rounding](../../lean/Portable/Rounding.lean) | Share input units and the midpoint comparison between cosine and rational expressions. |
 | [Portable modules](../../lean/Portable/) | Define expressions, evaluation, collection means, rewrites and numerical certification. |
 | [Main](../../lean/Main.lean), [VerifyPortableOutput](../../lean/VerifyPortableOutput.lean) | Run the production probe and the standalone restart example respectively. |
 | [GenerateSchema](../../lean/GenerateSchema.lean), [VerifyAxioms](../../lean/VerifyAxioms.lean) | Reflect declarations at development time and audit proof dependencies. |

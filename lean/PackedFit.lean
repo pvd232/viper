@@ -121,6 +121,13 @@ theorem checked_iff (f : Frame) (full : Bool) :
   cases full <;> simp [checked, Exact, distinctFrom_iff, valid_iff, Checker.bindings,
     Checker.Bound, hitAt_iff, List.all_eq_true, List.any_eq_true, and_assoc]
 
+/-! ## Reading the packed body
+
+The state is the byte offset of the next field. A successful read
+advances the offset. A malformed or truncated field returns an error
+instead of supplying a default value. Only after decoding does the
+checker decide whether the supplied claims are true.
+-/
 abbrev Reader := StateT Nat (Except String)
 
 def take (buf : ByteArray) (n : Nat) : Reader Nat := do
@@ -195,6 +202,8 @@ def check (buf : ByteArray) (full : Bool) : Option String :=
   | .ok ((nonce,frame),_) =>
     if checked frame full then some nonce else none
 
+/-- Recover the n original word patterns for a typed row. Width and
+finiteness checks are separate from this change of representation. -/
 def words (n : Nat) (b : ByteArray) :=
   (List.range n).map fun i => getWord b (4*i)
 

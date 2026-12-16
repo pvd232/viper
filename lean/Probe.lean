@@ -4,15 +4,28 @@ import MetricSignature
 import Diagnostic
 import FrameCodec
 
-/-! Each frame owns its evidence. No checker state survives a verdict,
-    even when a process handles several requests in the same worker. -/
+/-!
+# Dispatching one checker request
+
+For a session, read a five-byte header, then exactly the declared
+number of bytes. The operation chooses a single decoder. Successful
+dispatch returns the request nonce. Failure ends the session.
+
+The process can handle many requests, but every frame must carry its
+own evidence. See the last section for proofs about dispatch.
+-/
 namespace Probe
+
+/-- Text requests use 32 lowercase hexadecimal characters. Echoing this
+value lets the Python caller associate a reply with its pending request. -/
+private def validNonce (nonce : String) : Bool :=
+  nonce.length == 32 && nonce.toList.all (fun character =>
+    character.isDigit || ('a' ≤ character && character ≤ 'f'))
 
 /-- Read exactly one four-line frame. The last newline must be followed by EOF. -/
 def accept (msg : String) : Except String String := do
   let [nonce,src,req,obs,""] := msg.splitOn "\n" | throw "framing"
-  unless nonce.length == 32 && nonce.toList.all (fun c =>
-    c.isDigit || ('a' ≤ c && c ≤ 'f')) do throw "nonce"
+  unless validNonce nonce do throw "nonce"
   Wire.verify false src req obs
   return nonce
 
@@ -24,8 +37,7 @@ theorem bound {msg nonce : String} (h : accept msg = .ok nonce) :
   unfold accept at h
   split at h
   · rename_i r src req obs eq
-    by_cases valid : r.length == 32 && r.toList.all (fun c =>
-      c.isDigit || ('a' ≤ c && c ≤ 'f'))
+    by_cases valid : validNonce r
     · cases hv : Wire.verify false src req obs with
       | error e => simp [valid, hv] at h; contradiction
       | ok v =>
@@ -57,8 +69,7 @@ def absent (src req obs : String) : Except String Unit := do
 def check (args : List String) (msg : String) : Except String String := do
   if args.isEmpty then return ← accept msg
   let [nonce,src,req,obs,""] := msg.splitOn "\n" | throw "framing"
-  unless nonce.length == 32 && nonce.toList.all (fun c =>
-    c.isDigit || ('a' ≤ c && c ≤ 'f')) do throw "nonce"
+  unless validNonce nonce do throw "nonce"
   match args with
   | ["--compare"] => Diagnostic.verify src req obs
   | ["--signature"] => MetricSignature.verify src req obs
@@ -77,11 +88,14 @@ def header (h : ByteArray) : Option (Nat × UInt8) := do
 /-- One encoding per operation. Never retry rejected data in a different mode. -/
 def dispatch (mode : UInt8) (body : ByteArray) : Option String := do
   match mode with
+  -- Packed source observations, first requested keys then full coverage.
   | 0 => PackedFit.check body false
   | 1 => PackedFit.check body true
+  -- Text requests check assignments, paired outcomes or an absent key.
   | 2 => (check ["--signature"] (← String.fromUTF8? body)).toOption
   | 3 => (check ["--compare"] (← String.fromUTF8? body)).toOption
   | 4 => (check ["--absent"] (← String.fromUTF8? body)).toOption
+  -- A portable cosine claim also needs the original source rows.
   | 5 => Portable.verify body
   | _ => none
 
@@ -110,6 +124,8 @@ def serve : IO UInt32 := do
     sout.putStr s!"ACCEPT {nonce}\n"
     sout.flush
   return 0
+
+/-! ## From an accepted frame to the selected predicate -/
 
 open PackedFit PackedFit.Codec
 

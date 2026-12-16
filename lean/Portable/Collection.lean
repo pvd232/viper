@@ -37,6 +37,8 @@ def align
 
     Option (Member expected) :=
 
+  -- The equality proof changes the index of Member without moving a
+  -- single coordinate. A permutation would require different data.
   if h : actual = expected then
     some (h ▸ member)
   else
@@ -59,36 +61,36 @@ private def accumulate
 
 
 /--
-Compute the componentwise mean of a validated collection.
+Check the source positions once, before scheduling arithmetic.
 
-The expected positions originate from the frozen request.
-The supplied members originate from the resolved inputs.
-
-Require a nonempty collection with unique positions and
-exact agreement with the expected sequence.
+The outer Option describes admission. The inner function takes the
+single value of type Unit, written (), to start the calculation.
+Two identical vectors at distinct positions count as two observations.
 -/
-def mean
+def prepare
     {axis : List String}
     (expected : List Nat)
     (rows : List (Member axis)) :
-
-    Option (_root_.Vector Rat axis.length) :=
+    Option (Unit → _root_.Vector Rat axis.length) :=
 
   if expected ≠ [] ∧
       expected.Nodup ∧
       rows.map Member.position = expected then
-
-    -- Initialize one exact zero per coordinate.
-    let zero := _root_.Vector.replicate axis.length (0 : Rat)
-
-    -- Accumulate every occurrence exactly once.
-    let totals := rows.foldl accumulate zero
-
-    -- Divide each coordinate by the collection size.
-    some (totals.map (fun x => x / (rows.length : Rat)))
-
+    some (fun _ =>
+      let zero := _root_.Vector.replicate axis.length (0 : Rat)
+      let totals := rows.foldl accumulate zero
+      totals.map (fun x => x / (rows.length : Rat)))
   else
     none
+
+/-- Standalone callers execute the same calculation immediately. -/
+def mean
+    {axis : List String}
+    (expected : List Nat)
+    (rows : List (Member axis)) :
+    Option (_root_.Vector Rat axis.length) := do
+  let compute ← prepare expected rows
+  return compute ()
 
 
 /-! ## 3. Membership correctness -/
@@ -108,39 +110,22 @@ theorem mean_accepts_iff
       expected.Nodup ∧
       rows.map Member.position = expected := by
 
-  unfold mean
-
-  -- Separate valid and invalid collections.
+  unfold mean prepare
   split
-
   · rename_i valid
-    exact ⟨fun _ => valid, fun _ => rfl⟩
-
-  · rename_i invalidCollection
-
-    -- A biconditional requires proving both directions.
-    apply Iff.intro
-
-    -- Forward implication.
-    · intro successfulEvaluation
-
-      -- An invalid collection returns none.
-      -- Consequently, this hypothesis asserts false = true.
-      change false = true at successfulEvaluation
-
-      -- The two Boolean constructors are distinct.
-      -- This eliminates the impossible hypothesis.
-      cases successfulEvaluation
-
-    -- Reverse implication.
-    · intro validCollection
-
-      -- We now possess contradictory assumptions.
-      have contradiction : False :=
-        invalidCollection validCollection
-
-      -- Any proposition follows from a contradiction.
-      exact False.elim contradiction
+    constructor
+    · intro _
+      exact valid
+    · intro _
+      rfl
+  · rename_i invalid
+    constructor
+    · intro success
+      -- The rejected branch cannot return a value.
+      change false = true at success
+      cases success
+    · intro valid
+      exact False.elim (invalid valid)
 
 
 /-! ## 4. Arithmetic correctness -/
@@ -206,7 +191,7 @@ theorem mean_correct
       (rows.map (fun row => row.values[i])).sum /
       (rows.length : Rat) := by
 
-  unfold mean at h
+  unfold mean prepare at h
 
   -- Successful evaluation requires valid membership.
   split at h

@@ -6,6 +6,13 @@ import Profiles.ControlFit
     strings and null. Decode this grammar directly so the standalone checker
     does not load the Lean compiler. Authentication remains external. -/
 namespace Wire
+
+/-! ## Text grammar
+
+A syntax error rejects the channel. A parsed null is a value whose
+meaning depends on the selected operation. For example, an absent-key
+query carries an explicit null observation and a witness.
+-/
 open Artifact
 
 inductive Json where
@@ -96,6 +103,8 @@ private def value : Nat → Parser Json
 def parse (s : String) : Except String Json :=
   (value 8 <* ws <* eof).run s
 end
+
+/-! ## From parsed channels to a scoped request -/
 
 /-- Provenance asserted by each channel. Equality cannot authenticate a source. -/
 structure Scope where

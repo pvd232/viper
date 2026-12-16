@@ -11,6 +11,14 @@ open Artifact
 def label (s : String) := put32 s.toUTF8.size ++ s.toUTF8
 def Label (s : String) := s.toUTF8.size ≠ 0 ∧ s.toUTF8.size < 2^32
 
+/-! ## Build the round trip from field readers
+
+A field can start anywhere in a larger message. Each proof recovers both
+the value and the position of the next unread byte. That second result
+lets the following reader start exactly where the previous one stopped.
+Only the final reader must establish that no bytes remain.
+-/
+
 /-- The same reader works at every offset with arbitrary surrounding bytes. -/
 def Reads {α : Type} (parse : ByteArray → Reader α) (data : ByteArray) (v : α) :=
   ∀ a b : ByteArray, (parse (a ++ (data ++ b))).run a.size =

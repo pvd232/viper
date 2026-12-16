@@ -1,8 +1,17 @@
 import Delivery
 import WireProof
 
-/-! The typed bridge. The decoder must recover the real prepared observations.
-    The hypotheses are about data correspondence, independent of acceptance. -/
+/-!
+# When does a wire check justify a function call?
+
+Read the premises of entry_iff_wire as a checklist for the host. The
+three decoded scopes must describe this call. The decoded keys and
+observations must describe these exact slots, including order.
+
+Only then can the proof replace the executable wire check with the
+typed membership predicate. The joint argument rule and the projection
+of slots to actual arguments remain separate obligations.
+-/
 namespace Delivery.Call
 open Artifact Wire
 

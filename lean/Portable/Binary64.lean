@@ -68,24 +68,10 @@ def acceptsMagnitude
     (value : Rat)
     (proposedMagnitude : Nat) : Bool :=
 
-  -- Extract the absolute numerator.
-  let numerator : Nat := value.num.natAbs
-
-  -- Rational denominators are strictly positive.
-  let denominator : Nat := value.den
-
-  -- Convert the rational magnitude into the existing
-  -- square-root representation.
-  let squaredNumerator : Nat := numerator ^ 2
-  let squaredDenominator : Nat := denominator ^ 2
-
-  -- Check the proposed magnitude against adjacent midpoints.
-  Rounding.accepts
-    Portable.units64
-    overflowIndex
-    squaredNumerator
-    squaredDenominator
-    proposedMagnitude
+  -- The magnitude |p/q| equals sqrt(p²/q²). The same midpoint
+  -- predicate therefore works for rationals and cosine magnitudes.
+  Rounding.accepts Portable.units64 overflowIndex
+    (value.num.natAbs ^ 2) (value.den ^ 2) proposedMagnitude
 
 
 /-! ## 3. Existence of a rounded magnitude -/
@@ -102,24 +88,11 @@ theorem magnitude_exists
     ∃ magnitude : Nat,
       acceptsMagnitude value magnitude = true := by
 
-  -- Every rational number has a positive denominator.
-  have positiveDenominator :
-      0 < value.den :=
-    value.den_pos
-
-  -- Squaring a positive number preserves positivity.
-  have positiveSquaredDenominator :
-      0 < value.den ^ 2 :=
-    Nat.pow_pos positiveDenominator
-
-  -- Instantiate the existing general existence theorem
-  -- with the squared rational numerator and denominator.
-  exact Rounding.exists_accepted
-    Portable.units64
-    overflowIndex
-    (value.num.natAbs ^ 2)
-    (value.den ^ 2)
-    positiveSquaredDenominator
+  -- Lean's Rat stores a positive denominator. Squaring preserves that
+  -- premise of the general existence theorem, even when the value is zero.
+  have positive : 0 < value.den ^ 2 := Nat.pow_pos value.den_pos
+  exact Rounding.exists_accepted Portable.units64 overflowIndex
+    (value.num.natAbs ^ 2) (value.den ^ 2) positive
 
 
 /-! ## 4. Uniqueness of the rounded magnitude -/
@@ -149,13 +122,7 @@ theorem magnitude_unique
     intro index
     intro _withinRange
 
-    -- Every natural number is smaller than its successor.
-    have nextIndexIsLarger :
-        index < index + 1 :=
-      Nat.lt_succ_self index
-
-    -- Apply the verified ordering property of binary64.
-    exact Portable.units64_strict nextIndexIsLarger
+    exact Portable.units64_strict (Nat.lt_succ_self index)
 
   -- The denominator remains positive after squaring.
   have positiveSquaredDenominator :
@@ -191,7 +158,8 @@ def accepts
   -- Determine the required sign from the exact input.
   let requiredSign : Nat := signOffset value
 
-  -- Remove the sign contribution from the proposed word.
+  -- Nat subtraction stops at zero. The lower-bound check below is
+  -- essential, or a missing negative sign could look like magnitude zero.
   let magnitude : Nat := proposedWord - requiredSign
 
   -- Reject an inconsistent sign or nonfinite magnitude

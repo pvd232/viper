@@ -1,8 +1,14 @@
 import Artifact.Core
 
-/-! Keyed collections with a shared component and a per-key payload.
-The relation uses membership in the original sequence. The executable checker
-inspects a proposed position. No assumption about a producer's index is needed. -/
+/-!
+# From a proposed position to a certified row
+
+A table has one shared field, such as an ordered axis, and one payload
+per key. For a hit, inspect the proposed position in the original rows.
+For a miss, check the complete key sequence. Two equal payloads at different
+keys are legitimate. Two rows at the same key would make lookup ambiguous.
+-/
+
 namespace Artifact
 
 /-- The admitted source retains every original row, even at repeated values. -/

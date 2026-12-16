@@ -56,6 +56,13 @@ theorem producer_unique {plan : List String} {done : List (Stage R)} {complete :
   apply ((pre.sublist.nodup unique).getElem?_inj (i := i) (by simpa using bound)).mp
   simp [List.getElem?_map, hi, hj, same]
 
+/-! ## Separate stage completion from function invocation
+
+A download and a reused stage can each complete without a local Python
+call. Conversely, a failed attempt can have started its next call without
+recording completion. Comparing the two list lengths would lose both cases.
+-/
+
 /-- Only actually executed computations require a local invocation receipt. -/
 inductive Completion where
   | executed (owner : String)

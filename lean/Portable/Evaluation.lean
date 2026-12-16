@@ -1,6 +1,6 @@
 import Portable.Expression
 import Portable.Collection
-import Portable.Cosine
+import Portable.Binary32
 
 
 /-!
@@ -10,7 +10,10 @@ Decode finite binary32 inputs into exact rational values.
 Validate every supplied input and resolve every required role
 before performing metric arithmetic.
 
-All intermediate calculations preserve exact mathematical values.
+A successful lookup returns a function waiting for (). This lets us
+finish checking every dependency before starting the arithmetic. The
+correctness proof compares the resulting value with a direct definition
+that has no scheduling step.
 -/
 
 namespace Portable.Exact
@@ -100,20 +103,6 @@ structure Decoded where
 /-! ## 3. Exact binary32 decoding -/
 
 /--
-Decode one finite IEEE binary32 word.
-
-Every finite binary32 value is an integer multiple of 2⁻¹⁴⁹.
-The existing units32 function supplies that signed integer.
-
-Reject oversized words, infinities and NaNs.
--/
-def decodeWord (w : Nat) : Option Rat := do
-  guard (w < 2^32)
-  guard ((w / 2^23) % 256 ≠ 255)
-
-  return Rat.divInt (Portable.units32 w) (2^149)
-
-/--
 Validate and decode an entire input vector.
 
 The proof h establishes that the coordinate count agrees
@@ -131,6 +120,17 @@ def decodeBinding (b : Binding) : Option Decoded := do
   else
     none
 
+
+/--
+Admit the whole list before resolving any individual expression.
+
+Uniqueness applies to complete roles. Two positions in collection A are
+distinct roles, but supplying the same position twice rejects the list.
+A malformed row also rejects the list when no expression requests it.
+-/
+def decodeInputs (inputs : List Binding) : Option (List Decoded) := do
+  guard (inputs.map Binding.role).Nodup
+  inputs.mapM decodeBinding
 
 /-! ## 4. Exact vector arithmetic -/
 
@@ -205,52 +205,39 @@ def resolveMembers
             -- This row belongs to another collection.
             return remainingMembers
 
-/--
-Validate collection membership before performing arithmetic.
-
-A successful result contains a deferred calculation.
-The calculation becomes available only after Lean has
-established that the requested mean exists.
--/
+/-- Keep the evaluator's shape-indexed interface to the collection check. -/
 def prepareMean
     {axis : List String}
     (expectedPositions : List Nat)
     (members : List (Collection.Member axis)) :
     Option (Unit → Coords axis.length) :=
-
-  -- Establish all three membership requirements.
-  if validMembership :
-      expectedPositions ≠ [] ∧
-      expectedPositions.Nodup ∧
-      members.map Collection.Member.position = expectedPositions
-  then
-
-    -- Apply the theorem we proved in Collection.lean.
-    -- Its reverse implication establishes that valid membership
-    -- guarantees the existence of a mean.
-    have meanExists :
-        (Collection.mean expectedPositions members).isSome = true :=
-
-      (Collection.mean_accepts_iff expectedPositions members).mpr
-        validMembership
-
-    -- Define the calculation without executing it.
-    let computeMean : Unit → Coords axis.length :=
-
-      fun _ =>
-        Option.get
-          (Collection.mean expectedPositions members)
-          meanExists
-
-    -- Return the validated, deferred calculation.
-    some computeMean
-
-  else
-
-    -- Invalid collections cannot produce an execution plan.
-    none
+  Collection.prepare expectedPositions members
 
 /-! ## 5. Expression evaluation -/
+
+/-- Execute a successfully prepared calculation. -/
+def runPlan {α : Type}
+    (plan : Option (Unit → α)) : Option α := do
+
+  let compute ← plan
+  return compute ()
+
+
+/--
+Delay the right lookup so a failed left lookup stops the traversal.
+Only after both operands are present can the returned function perform
+arithmetic. A dot product returns a scalar from two vectors. This is
+why the output type β can differ from the input type α.
+-/
+def prepareBinary {α β : Type}
+    (operation : α → α → β)
+    (left : Option (Unit → α))
+    (prepareRight : Unit → Option (Unit → α)) :
+    Option (Unit → β) := do
+  let leftValue ← left
+  let rightValue ← prepareRight ()
+  return fun _ => operation (leftValue ()) (rightValue ())
+
 
 /--
 Resolve an expression against its decoded inputs.
@@ -283,29 +270,19 @@ def bindExpr (rows : List Decoded) :
       -- Check membership and defer the numerical calculation.
       prepareMean expectedPositions members
 
-  -- Resolve both operands before scheduling subtraction.
-  | _, .vsub a b => do
-      let x ← bindExpr rows a
-      let y ← bindExpr rows b
-      return fun _ => vectorSub (x ()) (y ())
+  | _, .vsub left right =>
+      prepareBinary vectorSub (bindExpr rows left) (fun _ => bindExpr rows right)
 
-  -- Resolve both operands before scheduling a dot product.
-  | _, .dot a b => do
-      let x ← bindExpr rows a
-      let y ← bindExpr rows b
-      return fun _ => dotProduct (x ()) (y ())
+  | _, .dot left right =>
+      prepareBinary dotProduct (bindExpr rows left) (fun _ => bindExpr rows right)
 
-  -- Exact scalar addition.
-  | _, .add a b => do
-      let x ← bindExpr rows a
-      let y ← bindExpr rows b
-      return fun _ => x () + y ()
+  | _, .add left right =>
+      prepareBinary (fun x y => x + y)
+        (bindExpr rows left) (fun _ => bindExpr rows right)
 
-  -- Exact scalar subtraction.
-  | _, .sub a b => do
-      let x ← bindExpr rows a
-      let y ← bindExpr rows b
-      return fun _ => x () - y ()
+  | _, .sub left right =>
+      prepareBinary (fun x y => x - y)
+        (bindExpr rows left) (fun _ => bindExpr rows right)
 
   -- Exact multiplication by a rational constant.
   | _, .scale factor a => do
@@ -322,17 +299,8 @@ def evaluate {s : Shape}
     (expr : Expr s)
     (inputs : List Binding) : Option (Value s) := do
 
-  -- Each role must identify a unique supplied vector.
-  guard (inputs.map Binding.role).Nodup
-
-  -- Validate every supplied input.
-  let rows ← inputs.mapM decodeBinding
-
-  -- Resolve every expression dependency.
-  let compute ← bindExpr rows expr
-
-  -- Execute the complete mathematical expression.
-  return compute ()
+  let rows ← decodeInputs inputs
+  runPlan (bindExpr rows expr)
 
 
 /-! ## 6. Numerical regression checks -/
@@ -380,16 +348,10 @@ private def inputs
     ]
 
 
--- Binary32 decoding.
-#guard decodeWord 0x3f800000 == some 1
-#guard decodeWord 0xbf800000 == some (-1)
-#guard decodeWord 0x80000000 == some 0
-
--- Reject infinity, NaN and oversized words.
-#guard (decodeWord 0x7f800000).isNone
-#guard (decodeWord 0x7fc00000).isNone
-#guard (decodeWord (2^32)).isNone
-
+-- Admission covers the whole supplied list. Even an unused binding
+-- with a nonfinite coordinate rejects an otherwise valid distance.
+#guard (evaluate distance
+  (baseInputs ++ [Binding.mk (InputRole.single "extra") genes #[0, 0x7f800000]])).isNone
 
 -- Corresponding vectors match perfectly.
 #guard evaluate separation (inputs e1 e2) == some 1

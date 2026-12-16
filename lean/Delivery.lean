@@ -2,7 +2,8 @@ import Artifact
 
 /-! A model of a single synchronous entry. The argument is distinct from
     its observable value. The entry function has no second argument channel.
-    All data here are immutable Lean values. See D2 for the Python assumptions. -/
+    All data here are immutable Lean values. Python must preserve the
+    identity and contents of each slot until the actual invocation. -/
 namespace Delivery
 open Artifact
 

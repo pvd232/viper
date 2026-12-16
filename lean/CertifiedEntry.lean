@@ -9,6 +9,13 @@ open Artifact
 variable {A K V W P X : Type}
 variable (p : Call A K V W P X)
 
+/-! ## Selecting an argument from a certified bank
+
+Think of a pick as a position together with proof that it belongs to
+this bank. When a caller changes the role label, the proof follows
+the selected value. The ordered roles and joint rule still need checking.
+-/
+
 /-- A caller can only draw a slot from this particular initialized bank. -/
 abbrev Pick (bank : List (Slot K W X)) := String × { s // s ∈ bank }
 

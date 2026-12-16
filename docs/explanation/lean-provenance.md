@@ -1,5 +1,9 @@
 # A Lean core for VIPER
 
+The [architecture specification](architecture.md) explains how the
+checker, generated models and Python runtime work together. This page
+details the evidence needed to reuse work across calls.
+
 ## What runs today
 
 A [diagnostic plan](../reference/api.md#verified-diagnostic-calls) fixes

@@ -1,7 +1,19 @@
 import Diagnostic
 
+/-!
+# One address for each physical call
+
+The metric can return identical bits twice. The ordinal still distinguishes
+the calls. A displayed field points to the original measurement observation,
+so it cannot acquire an independently supplied third score.
+
+The schema generator reads the fields of Observation directly. Preserve
+their wire meanings when changing how a receipt is projected.
+-/
+
 namespace Diagnostic
 
+/-- Each triple records the role name, entity key and position in the source. -/
 abbrev Roles := List (String × Nat × Nat)
 abbrev OutcomeWord := Option Nat
 

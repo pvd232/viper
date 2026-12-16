@@ -6,8 +6,12 @@ import Portable.Evaluation
 Define mathematical semantics independently of the executable
 expression evaluator.
 
-Prove agreement for individual vector operations, input lookup
-and arbitrary compositions of supported expressions.
+Start with `evaluate_correct` for the complete statement. Its key lemma,
+`bindExpr_correct`, handles one case per constructor. The earlier lemmas
+justify the vector arithmetic and input lookups in those cases.
+
+The two sides share binary32 admission. The proof does not establish
+that the caller supplied the right artifact or authenticated its origin.
 -/
 
 namespace Portable.Exact
@@ -116,14 +120,6 @@ def inputSpec (role : String) (axis : List String) :
           none
       else
         inputSpec role axis rest
-
-
-/-- Execute a successfully prepared calculation. -/
-def runPlan {α : Type}
-    (plan : Option (Unit → α)) : Option α := do
-
-  let compute ← plan
-  return compute ()
 
 
 /--
@@ -368,85 +364,37 @@ theorem prepareMean_correct
     runPlan (prepareMean expectedPositions members) =
       meanSpec expectedPositions members := by
 
-  -- Expose the executable membership checks.
-  unfold prepareMean
+  -- The standalone mean runs the same deferred calculation.
+  change Collection.mean expectedPositions members = _
+  have membership := Collection.mean_accepts_iff expectedPositions members
+  cases result : Collection.mean expectedPositions members with
+  | none =>
+      -- Admission failed. The specification must reject for the same reason.
+      rw [result] at membership
+      unfold meanSpec
+      split
+      · rename_i valid
+        have impossible := membership.mpr valid
+        cases impossible
+      · rfl
+  | some computed =>
+      rw [result] at membership
+      have valid := membership.mp rfl
+      unfold meanSpec
+      rw [ite_eq_left valid]
 
-  -- Generate separate proof obligations for valid and
-  -- invalid collection membership.
-  split
+      -- Vector equality follows from the formula for each coordinate.
+      apply congrArg some
+      apply _root_.Vector.ext
+      intro coordinate inBounds
+      unfold coordinateMean
+      rw [_root_.Vector.getElem_ofFn]
+      have formula :=
+        Collection.mean_correct expectedPositions members computed
+          result coordinate inBounds
+      rw [List.sum_eq_foldr] at formula
+      exact formula
 
-  -- Case 1. The collection satisfies every requirement.
-  · rename_i validMembership
-
-    unfold meanSpec
-
-    -- The mathematical specification accepts this collection.
-    rw [ite_eq_left validMembership]
-
-    -- Recover the proof that the executable mean exists.
-    have meanExists :
-        (Collection.mean expectedPositions members).isSome = true :=
-
-      (Collection.mean_accepts_iff expectedPositions members).mpr
-        validMembership
-
-    -- Give the successfully computed vector a descriptive name.
-    let computedMean : Coords axis.length :=
-      Option.get
-        (Collection.mean expectedPositions members)
-        meanExists
-
-    -- Establish the relationship between the optional result
-    -- and the extracted vector.
-    have computationSucceeded :
-        Collection.mean expectedPositions members =
-          some computedMean :=
-
-      Option.eq_some_of_isSome meanExists
-
-    -- Express the remaining goal as equality of two vectors.
-    change some computedMean = some (coordinateMean members)
-
-    -- Equality of the underlying vectors establishes equality
-    -- of the two successful optional results.
-    apply congrArg some
-
-    -- Two vectors are equal if every coordinate is equal.
-    apply _root_.Vector.ext
-
-    intro coordinate
-    intro coordinateInBounds
-
-    -- Expose the independent mathematical calculation.
-    unfold coordinateMean
-
-    rw [_root_.Vector.getElem_ofFn]
-
-    -- Apply our previously established arithmetic theorem.
-    have coordinateCorrect :=
-      Collection.mean_correct
-        expectedPositions
-        members
-        computedMean
-        computationSucceeded
-        coordinate
-        coordinateInBounds
-
-    -- Express mathematical summation using a right fold.
-    rw [List.sum_eq_foldr] at coordinateCorrect
-
-    -- The existing theorem now matches our proof obligation.
-    exact coordinateCorrect
-
-  -- Case 2. The collection violates a membership requirement.
-  · rename_i invalidMembership
-
-    unfold meanSpec
-
-    -- Both the executable calculation and specification reject.
-    change (none : Option (Coords axis.length)) = _
-
-    rw [ite_eq_right invalidMembership]
 
 /-! ## 4. Mathematical expression semantics -/
 
@@ -463,6 +411,23 @@ def both {α β : Type}
   | some a, some b => some (f a b)
   | _, _ => none
 
+
+/--
+One proof handles the four binary constructors. With either operand
+missing, both sides reject. With both present, both sides apply the
+same operation to the two computed values.
+-/
+private theorem run_binary {α β : Type}
+    (operation : α → α → β)
+    (left right : Option (Unit → α)) :
+    runPlan (prepareBinary operation left (fun _ => right)) =
+      both operation (runPlan left) (runPlan right) := by
+  cases left with
+  | none => rfl
+  | some computeLeft =>
+      cases right with
+      | none => rfl
+      | some computeRight => rfl
 
 /--
 The mathematical meaning of each expression constructor.
@@ -548,35 +513,32 @@ theorem bindExpr_correct
             expectedPositions
             resolvedMembers
 
-  -- Vector subtraction.
-  | vsub a b ha hb =>
-      simp only [bindExpr, denote, ← ha, ← hb,
-                 vectorSub_correct]
+  -- The @ pattern names the otherwise implicit axis so we can refer to
+  -- its length in the proof. Each induction hypothesis replaces one child with its mathematical
+  -- meaning. The vector operations also need their coordinatewise proofs.
+  | @vsub axis left right leftCorrect rightCorrect =>
+      have sameOperation :
+          vectorSub (n := axis.length) = subSpec := by
+        -- Two functions agree if they agree for every input pair.
+        funext x y
+        exact vectorSub_correct x y
+      simp only [bindExpr, run_binary, leftCorrect, rightCorrect, denote,
+        sameOperation]
 
-      cases bindExpr rows a <;>
-        cases bindExpr rows b <;> rfl
+  | @dot axis left right leftCorrect rightCorrect =>
+      have sameOperation :
+          dotProduct (n := axis.length) = dotSpec := by
+        -- Two functions agree if they agree for every input pair.
+        funext x y
+        exact dotProduct_correct x y
+      simp only [bindExpr, run_binary, leftCorrect, rightCorrect, denote,
+        sameOperation]
 
-  -- Dot product.
-  | dot a b ha hb =>
-      simp only [bindExpr, denote, ← ha, ← hb,
-                 dotProduct_correct]
+  | add left right leftCorrect rightCorrect =>
+      simp only [bindExpr, run_binary, leftCorrect, rightCorrect, denote]
 
-      cases bindExpr rows a <;>
-        cases bindExpr rows b <;> rfl
-
-  -- Scalar addition.
-  | add a b ha hb =>
-      simp only [bindExpr, denote, ← ha, ← hb]
-
-      cases bindExpr rows a <;>
-        cases bindExpr rows b <;> rfl
-
-  -- Scalar subtraction.
-  | sub a b ha hb =>
-      simp only [bindExpr, denote, ← ha, ← hb]
-
-      cases bindExpr rows a <;>
-        cases bindExpr rows b <;> rfl
+  | sub left right leftCorrect rightCorrect =>
+      simp only [bindExpr, run_binary, leftCorrect, rightCorrect, denote]
 
   -- Rational scaling.
   | scale factor a ha =>
@@ -607,6 +569,6 @@ theorem evaluate_correct
 
   -- Replace mathematical interpretation with the equivalent
   -- executable calculation established by structural induction.
-  simp only [← bindExpr_correct, runPlan]
+  simp only [decodeInputs, bind_assoc, ← bindExpr_correct]
 
 end Portable.Exact

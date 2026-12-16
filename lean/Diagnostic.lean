@@ -78,6 +78,13 @@ theorem replacement_iff
   rw [h]
   simp [eq]
 
+/-! ## How strong a numerical claim can the two observations support?
+
+First bind both receipts to the request. Then apply the chosen policy.
+Bitwise equality distinguishes signed zeros. The absolute bound compares
+values in integer units. Attribution alone allows different finite scores.
+The separate portable cosine checker also tests arithmetic against inputs.
+-/
 inductive Policy where
   | bits
   | absolute

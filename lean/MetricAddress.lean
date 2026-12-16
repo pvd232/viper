@@ -1,8 +1,14 @@
 import Occurrence
 
-/-! In a verified result each owner denotes one authenticated file.
-    Stage rows count nonblank JSONL records. Diagnostic rows count the
-    original measurement observations inside the authenticated record. -/
+/-!
+# Keep the address stable when the display changes
+
+Within an authenticated file, number the source observations before
+filtering or sorting. A page showing rows 7 and 2 must still refer to
+7 and 2, even though their display positions are 0 and 1. Stage files
+count nonblank JSONL records. Diagnostics count measurement observations.
+-/
+
 namespace MetricAddress
 
 structure Owner where

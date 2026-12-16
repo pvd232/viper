@@ -15,59 +15,26 @@ namespace Portable.Binary64
 /-! ## 1. Binary search -/
 
 /--
-Search an ordered interval of numerical magnitude codes.
-
-target:
-  The exact quantity being compared.
-
-boundary:
-  A function returning the exact comparison threshold
-  between an index and its immediate successor.
-
-steps:
-  The remaining number of permitted search iterations.
-
-lower and upper:
-  The inclusive endpoints of the current search interval.
+Search the inclusive interval from lower to upper. The pivot names the
+last code of the lower half, so its boundary separates the two halves.
+At equality the even neighbor wins. The proof below shows that the step
+budget runs out only when the interval already contains a single code.
 -/
 private def search
     (target : Nat)
     (boundary : Nat → Nat)
     (steps lower upper : Nat) : Nat :=
-
   match steps with
-
-  -- Exhausting the iteration budget terminates the search.
-  -- We will prove that only one candidate remains at this point.
-  | 0 =>
-      lower
-
-  -- At least one search iteration remains.
+  | 0 => lower
   | remaining + 1 =>
-
-      -- A singleton interval already identifies the answer.
       if lower = upper then
         lower
-
       else
-
-        -- Select the central magnitude code.
-        let pivot : Nat := (lower + upper) / 2
-
-        -- Compute the mathematical boundary between the
-        -- central code and the immediately following code.
-        let threshold : Nat := boundary pivot
-
-        -- Select the lower interval when the target lies
-        -- below the boundary or an even lower code wins a tie.
-        if target < threshold ∨
-            (target = threshold ∧ pivot % 2 = 0) then
-
+        let pivot := (lower + upper) / 2
+        let threshold := boundary pivot
+        if target < threshold ∨ (target = threshold ∧ pivot % 2 = 0) then
           search target boundary remaining lower pivot
-
         else
-
-          -- Otherwise retain the upper interval.
           search target boundary remaining (pivot + 1) upper
 
 
@@ -134,152 +101,61 @@ private theorem search_correct
 
     Window target boundary limit result result := by
 
-  -- Each recursive call consumes one search iteration.
-  -- The interval endpoints change during recursion.
+  -- The endpoints change at every step. Induction must therefore cover
+  -- every valid interval of this width, including intervals away from zero.
   induction steps generalizing lower upper with
-
-  -- Base case. No iterations remain.
   | zero =>
-
-      have ordered : lower ≤ upper :=
-        valid.ordered
-
-      -- Two raised to zero equals one.
+      have ordered := valid.ordered
       rw [Nat.pow_zero] at budget
-
-      -- A nonnegative integer interval with width below
-      -- one must have identical endpoints.
-      have same : upper = lower := by
-        omega
-
-      -- Replace the upper endpoint with the lower endpoint.
+      -- An ordered integer interval of width less than one is a singleton.
+      have same : upper = lower := by omega
       subst upper
-
-      -- The existing interval proof establishes the result.
       exact valid
 
-
-  -- Inductive case. One or more iterations remain.
   | succ remaining inductionHypothesis =>
-
-      -- Extract the interval bounds for arithmetic reasoning.
-      have ordered : lower ≤ upper :=
-        valid.ordered
-
-      have bounded : upper ≤ limit :=
-        valid.bounded
-
-      -- Express the available interval width as twice
-      -- the permitted width of the next search interval.
+      have ordered := valid.ordered
+      have bounded := valid.bounded
       rw [Nat.pow_succ] at budget
-
-      -- Expand one iteration of the executable algorithm.
       rw [search]
-
-      -- Consider whether the interval is already a singleton.
       split
-
       · rename_i same
-
         subst upper
-
         exact valid
-
       · rename_i distinct
-
-        let pivot : Nat := (lower + upper) / 2
-
-        -- Expand local definitions so Lean can inspect
-        -- the remaining conditional expression.
+        let pivot := (lower + upper) / 2
         dsimp only
-
-        -- Consider the two possible search directions.
         split
 
-        -- Case A. The algorithm selects the lower interval.
+        -- Keep the old lower boundary. The test at the pivot gives us
+        -- the upper boundary, including the case of an even pivot at a tie.
         · rename_i chooseLower
-
-          -- Establish all four invariant properties for
-          -- the new interval.
-          have nextWindow :
-              Window target boundary limit lower pivot := by
-
+          have nextWindow : Window target boundary limit lower pivot := by
             apply Window.mk
-
-            -- The pivot lies at or above the lower endpoint.
             · omega
-
-            -- The pivot remains within the permitted grid.
             · omega
-
-            -- The lower boundary remains unchanged.
             · exact valid.lowerValid
-
-            -- The search comparison establishes the new
-            -- upper boundary.
             · exact Or.inr chooseLower
 
-          -- Halving the interval preserves a sufficient budget.
-          have enoughSteps :
-              pivot - lower < 2 ^ remaining := by
+          have enoughSteps : pivot - lower < 2 ^ remaining := by omega
+          exact inductionHypothesis lower pivot nextWindow enoughSteps
 
-            omega
-
-          -- Apply the induction hypothesis to the smaller interval.
-          exact inductionHypothesis
-            lower
-            pivot
-            nextWindow
-            enoughSteps
-
-
-        -- Case B. The algorithm selects the upper interval.
+        -- The pivot lost. On a tie this means the pivot was odd and
+        -- its successor is even. The upper boundary stays unchanged.
         · rename_i chooseUpper
-
-          -- Express the failed lower-interval comparison
-          -- using our named pivot.
           change ¬ (target < boundary pivot ∨
-            (target = boundary pivot ∧ pivot % 2 = 0))
-            at chooseUpper
+            (target = boundary pivot ∧ pivot % 2 = 0)) at chooseUpper
 
-          -- Establish the invariant for the upper interval.
-          have nextWindow :
-              Window target boundary limit (pivot + 1) upper := by
-
+          have nextWindow : Window target boundary limit (pivot + 1) upper := by
             apply Window.mk
-
-            -- At least one candidate remains above the pivot.
             · omega
-
-            -- The upper endpoint remains unchanged.
             · exact bounded
-
-            -- The failed lower-interval comparison establishes
-            -- the required new lower boundary.
             · apply Or.inr
-
               rw [Nat.add_sub_cancel]
-
-              -- This also establishes that an exact midpoint
-              -- rejected by an odd pivot belongs to its even
-              -- successor.
               omega
-
-            -- Preserve the existing upper rounding boundary.
             · exact valid.upperValid
 
-          -- Establish that sufficient iterations remain.
-          have enoughSteps :
-              upper - (pivot + 1) < 2 ^ remaining := by
-
-            omega
-
-          -- Apply the induction hypothesis to the upper interval.
-          exact inductionHypothesis
-            (pivot + 1)
-            upper
-            nextWindow
-            enoughSteps
+          have enoughSteps : upper - (pivot + 1) < 2 ^ remaining := by omega
+          exact inductionHypothesis (pivot + 1) upper nextWindow enoughSteps
 
 
 /-! ## 4. Specialization to binary64 arithmetic -/
@@ -290,7 +166,7 @@ comparison scale used by the rounding acceptance checker.
 -/
 private def scaledTarget (value : Rat) : Nat :=
 
-  4 * (value.num.natAbs ^ 2) * 2 ^ 2148
+  Rounding.scaledTarget (value.num.natAbs ^ 2)
 
 
 /--
@@ -333,73 +209,35 @@ theorem roundedMagnitude_correct
 
     acceptsMagnitude value (roundedMagnitude value) = true := by
 
-  -- Establish that the entire numerical grid forms a valid
-  -- initial search interval.
+  -- At the endpoints there is no outer neighbor, so both outer
+  -- inequalities hold without inspecting the target.
   have initialWindow :
-      Window
-        (scaledTarget value)
-        (scaledBoundary value)
-        overflowIndex
-        0
-        overflowIndex := by
-
+      Window (scaledTarget value) (scaledBoundary value)
+        overflowIndex 0 overflowIndex := by
     apply Window.mk
-
-    -- Zero is the smallest possible magnitude.
     · exact Nat.zero_le overflowIndex
-
-    -- The upper endpoint equals the permitted limit.
     · exact Nat.le_refl overflowIndex
-
-    -- Zero requires no lower-neighbor comparison.
+    · exact Or.inl rfl
     · exact Or.inl rfl
 
-    -- The final grid point requires no upper comparison.
-    · exact Or.inl rfl
-
-  -- Verify that 63 iterations cover the complete grid.
-  have enoughSteps :
-      overflowIndex - 0 < 2 ^ 63 := by
-
-    decide
-
-  -- Instantiate the general binary search correctness theorem.
+  -- The sign is handled separately. The magnitude grid, including
+  -- the overflow sentinel, fits in the remaining 63 bits.
+  have enoughSteps : overflowIndex - 0 < 2 ^ 63 := by decide
   have finalWindow :=
-    search_correct
-      (scaledTarget value)
-      (scaledBoundary value)
-      overflowIndex
-      63
-      0
-      overflowIndex
-      initialWindow
-      enoughSteps
+    search_correct (scaledTarget value) (scaledBoundary value)
+      overflowIndex 63 0 overflowIndex initialWindow enoughSteps
 
-  -- Expand the original numerical acceptance procedure.
-  unfold acceptsMagnitude
-  unfold Rounding.accepts
-
-  -- Convert the Boolean goal into mathematical propositions.
+  -- The checker asks only about the winning code and its neighbors.
+  -- The two interval bounds now describe that same single code.
+  unfold acceptsMagnitude Rounding.accepts
   apply decide_eq_true
-
-  -- Establish each acceptance requirement.
-  apply And.intro
-
-  -- The squared rational denominator is positive.
+  constructor
   · exact Nat.pow_pos value.den_pos
-
-  · apply And.intro
-
-    -- The resulting magnitude lies within the permitted grid.
-    · exact finalWindow.bounded
-
-    · apply And.intro
-
-      -- The result satisfies its lower rounding boundary.
-      · exact finalWindow.lowerValid
-
-      -- The result satisfies its upper rounding boundary.
-      · exact finalWindow.upperValid
+  constructor
+  · exact finalWindow.bounded
+  constructor
+  · exact finalWindow.lowerValid
+  · exact finalWindow.upperValid
 
 
 /-! ## 6. Complete signed binary64 encoding -/

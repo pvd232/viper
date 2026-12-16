@@ -2,8 +2,12 @@ import Lean.Data.Json
 import Portable.Output
 
 /-!
-Run the restart example as a standalone executable. Emit its input bindings
-and ordered binary64 results together only after numerical verification.
+# Native regression example
+
+The request, plan and bindings come from Portable.Output.Example. This
+executable has no request parser. It produces the five fields, checks them
+against the original request, then emits the inputs and results so the
+Python runner can compare independent builds.
 -/
 
 open Portable.Exact

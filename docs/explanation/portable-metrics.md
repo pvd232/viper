@@ -40,10 +40,11 @@ flowchart TB
     C -->|No| N["Reject proposal"]
 ```
 
-1. [Decode](../../lean/Portable/Evaluation.lean) each finite binary32
+1. [Decode](../../lean/Portable/Binary32.lean) each finite binary32
    coordinate as a signed integer divided by $2^{149}$. For example, the
-   bits `0x3f000000` give $2^{148}/2^{149}=1/2$. Reject infinities, NaNs,
-   oversized inputs, duplicate roles and invalid bindings.
+   bits `0x3f000000` give $2^{148}/2^{149}=1/2$.
+   [Input validation](../../lean/Portable/Evaluation.lean) rejects infinities,
+   NaNs, oversized inputs, duplicate roles and invalid bindings.
 2. [Evaluate](../../lean/Portable/Correctness.lean) the expression over exact
    rationals. The structural induction proof covers the meaning of each
    constructor, including expressions nested inside other expressions.

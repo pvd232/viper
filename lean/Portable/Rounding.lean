@@ -4,6 +4,10 @@
     magnitudes, so the test uses only exact natural-number arithmetic. -/
 namespace Rounding
 
+/-- Twice the binary64 scale exponent is 2148. Squaring 2 gives 4. -/
+def scaledTarget (squaredNumerator : Nat) : Nat :=
+  4 * squaredNumerator * 2^2148
+
 /-- Cross-multiplied square of the midpoint between codes i and i+1. -/
 def midpoint (f : Nat → Nat) (B i : Nat) : Nat :=
   B * (f i + f (i + 1)) ^ 2
@@ -11,7 +15,7 @@ def midpoint (f : Nat → Nat) (B i : Nat) : Nat :=
 /-- Zero has no lower neighbor. The last code has no upper neighbor.
     At either exact midpoint only the even code can claim the tie. -/
 def accepts (f : Nat → Nat) (top A B u : Nat) : Bool :=
-  let n := 4 * A * 2^2148
+  let n := scaledTarget A
   let m := midpoint f B
   decide (0 < B ∧ u ≤ top ∧
     (u = 0 ∨ m (u-1) < n ∨ (m (u-1) = n ∧ u % 2 = 0)) ∧
@@ -34,6 +38,8 @@ theorem midpoint_lt {f : Nat → Nat} {top B i j : Nat}
   exact Nat.add_lt_add (increasing inc lt (by omega))
     (increasing inc (by omega) (by omega))
 
+/-- Adjacent winners would both have to be even. For a wider gap,
+strictly increasing midpoints would put the target on incompatible sides. -/
 private theorem exclude_larger {f : Nat → Nat} {top A B u v : Nat}
     (inc : ∀ i, i < top → f i < f (i+1)) (pos : 0 < B)
     (hu : accepts f top A B u = true) (hv : accepts f top A B v = true) :

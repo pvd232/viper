@@ -137,7 +137,7 @@ theorem evaluate_factored (inputs : List Binding) :
     evaluate (factored a b c d) inputs =
       evaluate (restartSeparation a b c d) inputs := by
 
-  -- PM-03 connects executable evaluation to mathematical meaning.
+  -- Evaluator correctness connects execution to mathematical meaning.
   -- The preceding theorem establishes equality of those meanings.
   simp only [evaluate_correct, factored_correct]
 
@@ -146,7 +146,8 @@ end
 
 /-! ## 3. General execution-plan abstraction -/
 
-/-- A collection of named mathematical expressions. -/
+/-- The requested fields in order. A caller asking for the component
+products constrains the plan more than a caller asking only for the score. -/
 abbrev Request := List (String × Expr .scalar)
 
 /-- The corresponding ordered collection of exact results. -/
@@ -194,9 +195,7 @@ def execute {request : Request}
     (plan : Plan request)
     (inputs : List Binding) : Option Results := do
 
-  guard (inputs.map Binding.role).Nodup
-
-  let rows ← inputs.mapM decodeBinding
+  let rows ← decodeInputs inputs
   runPlan (plan.prepare rows)
 
 
@@ -216,7 +215,7 @@ theorem execute_correct
         reference rows request) := by
 
   unfold execute
-  simp only [plan.correct]
+  simp only [decodeInputs, bind_assoc, plan.correct]
 
 
 /-! ## 4. Scalar-only execution plan -/
@@ -304,7 +303,8 @@ def detailedPlan : Plan (detailedRequest a b c d) where
 
     return fun _ =>
 
-      -- Materialize each component exactly once.
+      -- Each call with () executes one deferred dot product. Bind its
+      -- result here so both the score and the returned field use it.
       let p := ac ()
       let q := bd ()
       let r := ad ()

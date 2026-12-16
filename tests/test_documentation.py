@@ -22,6 +22,7 @@ from tests._documentation import (
     python_blocks,
 )
 from tests.fixtures import catalog_artifact
+from viper import _subprocess as subprocess
 from viper.api import OPERATIONS, REQUEST_REGISTRY, OperationName
 from viper.cli import CLI_OPERATION_REGISTRY, build_parser, main
 
@@ -131,6 +132,26 @@ def test_documented_mcp_knowledge_queries_match_live_requests(
     arguments = json.loads(programs[block])
     request = REQUEST_REGISTRY[operation].model_validate({"root": ROOT, **arguments})
     assert request.model_dump(mode="json")["query"]["limit"] == 20
+
+
+def test_component_index_covers_tracked_sources() -> None:
+    """Require one primary responsibility per tracked Python or Lean file."""
+    index = ROOT / "docs/reference/component-index.md"
+    tracked = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*.py", "*.lean"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    expected = set(tracked.stdout.rstrip("\0").split("\0"))
+    entries = re.findall(
+        r"^\| \[[^]]+\]\(\.\./\.\./([^)]+\.(?:py|lean))\) \| \S.+ \|$",
+        index.read_text(),
+        re.MULTILINE,
+    )
+    assert set(entries) == expected
+    assert len(entries) == len(expected), "A file has more than one primary role"
 
 
 def test_public_markdown_links_resolve() -> None:

@@ -1,4 +1,17 @@
+import Portable.Binary32
 import Portable.Rounding
+
+/-!
+# Verifying an exact cosine
+
+First bound the integer dot product using Cauchy–Schwarz. This bounds
+the magnitude by one whenever both norms are positive. Next check the
+sign and the two neighboring rounding boundaries. Finally prove that
+these local tests agree with comparison against every legal magnitude.
+
+The caller verifies the original finite input words and coordinate order.
+Here d denotes the signed dot product and b the product of squared norms.
+-/
 
 namespace Portable
 
@@ -23,6 +36,8 @@ private theorem accumulate_eq (xs ys : List Int) (acc : Int) :
 
 private def dotLoop (xs ys : List Int) : Int := accumulate xs ys 0
 
+-- The compiler may replace the list-based definition with the loop.
+-- The equality is proved for all inputs before the replacement is enabled.
 @[csimp] theorem dot_eq_dotLoop : @dot = @dotLoop := by
   funext xs ys
   simp [dotLoop, accumulate_eq]
@@ -79,18 +94,7 @@ theorem bounded (x y : List Int) (len : x.length = y.length) :
   have q := quadratic x y len (dot y y) (dot x y)
   grind
 
-end Portable
-
-/-! A portable numerical profile, separate from BLAS cosine.
-    Every finite binary32 value is an integer in units of 2^(-149).
-    The scale cancels in cosine. Inputs come from one admitted ordered axis. -/
-namespace Portable
-
-def units32 (w : Nat) : Int :=
-  let f : Nat := w % 2^23
-  let e := (w / 2^23) % 256
-  let n : Nat := if e = 0 then f else (2^23 + f) * 2^(e - 1)
-  if w < 2^31 then (n : Int) else -(n : Int)
+/-! ## Admitting a proposed cosine result -/
 
 abbrev oneCode : Nat := 0x3ff0000000000000
 def offset (d : Int) : Nat := if d < 0 then 2^63 else 0
@@ -171,9 +175,8 @@ theorem total (xs ys : List Nat) :
     ∃ w, check (prepare xs) (prepare ys) w = true :=
   exists_result _ _
 
-end Portable
+/-! ## From neighboring codes to all legal codes -/
 
-namespace Portable
 /-- In units of 2^(-1074), the exact magnitude is on the u side of
     every midpoint with another legal code. Equality favors the even code.
     This specification quantifies over the entire encoding interval. -/
@@ -189,7 +192,7 @@ def nearest (a b u : Nat) : Prop :=
 theorem nearest_iff (a b u : Nat) :
     Rounding.accepts units64 oneCode a b u = true ↔ nearest a b u := by
   simp only [Rounding.accepts, decide_eq_true_eq]
-  simp only [nearest, Rounding.midpoint]
+  simp only [nearest, Rounding.midpoint, Rounding.scaledTarget]
   constructor
   · rintro ⟨hb, htop, lo, hi⟩
     refine ⟨hb, htop, ?_, ?_⟩
@@ -223,10 +226,19 @@ theorem nearest_iff (a b u : Nat) :
       · exact Or.inl last
       exact Or.inr (hi (u+1) (by omega) (by omega))
 
+/-- Relate the executable signed test to the all-codes specification. -/
 theorem numerical_iff (d : Int) (b w : Nat) :
     verdict d b (some w) = true ↔
     offset d ≤ w ∧ nearest (d.natAbs^2) b (w-offset d) := by
   rw [defined_iff, nearest_iff]
-  exact ⟨fun h => ⟨h.1,h.2.2⟩, fun h => ⟨h.1,h.2.2.1,h.2⟩⟩
+  constructor
+  · intro accepted
+    obtain ⟨sign, _, closest⟩ := accepted
+    exact ⟨sign, closest⟩
+  · intro specification
+    obtain ⟨sign, closest⟩ := specification
+    -- The legal range is already part of the nearest-code definition.
+    have withinRange : w - offset d ≤ oneCode := closest.right.left
+    exact ⟨sign, withinRange, closest⟩
 
 end Portable

@@ -6,7 +6,13 @@ Define the mathematical operations supported by VIPER.
 Every expression carries its result shape in its type.
 The constructors enforce compatibility between operands.
 
-Numerical evaluation and correctness proofs follow separately.
+Read Expr (.vector axis) as “an expression that will produce a vector
+on exactly this ordered axis.” An axis in braces is inferred from the
+operands. For example, a dot product can only be built when its two
+inputs have the same axis. The result type records that it is scalar.
+
+The constructor argument names also become fields in the operation
+schema. Evaluation supplies values later, after checking input bindings.
 -/
 
 namespace Portable

@@ -6,6 +6,11 @@ import Portable.Expression
 /-!
 Reflect the declarations used by the proofs. Emit data for the development
 tool only. Runtime checkers never import the elaborator or the generator.
+
+There are two different uses of Expr in this file. Lean.Expr is a term
+that the elaborator can inspect. Portable.Expr is the metric language
+described by some of those terms. The renderer receives plain data about
+the latter, including which arguments refer to the same axis.
 -/
 
 namespace Schema

@@ -147,7 +147,9 @@ theorem run_append (plan : String) (as bs : List Authorization)
   simp [run, first, next, both, nonempty]
 
 /-- Compare each exact sweep against the retained first vector, including
-    undefined slots. Both workers still contribute a fresh observation. -/
+    undefined slots. Pairwise agreement within a sweep and agreement with
+    the anchor across sweeps are distinct conditions. Both workers still
+    contribute a fresh observation. -/
 theorem anchored_iff {T : Type} (anchor : T) (history : List (T × T)) :
     (∀ pair ∈ history, pair.1 = anchor ∧ pair.1 = pair.2) ↔
     (∀ pair ∈ history, pair = (anchor, anchor)) := by

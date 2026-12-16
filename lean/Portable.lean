@@ -1,6 +1,17 @@
 import Portable.Cosine
 import FrameCodec
 
+/-!
+# Checking portable cosine against a source bank
+
+This is the cosine entry point used by probe mode 5. For each key pair,
+a positional witness selects the two rows. Acceptance ties both reported
+outcomes to this pair. The arithmetic lives in Portable.Cosine.
+
+The separate expression language starts in Portable.Expression. Its
+general report verifier is in Portable.Output and has no probe mode yet.
+-/
+
 namespace Portable
 open Profiles.ControlFit
 
@@ -148,6 +159,9 @@ private theorem exact_rows (a : Bank) (c : Claim)
       obtain ⟨⟨l,r,eq⟩,yes⟩ := ok
       exact ⟨eq,x.2,y.2,by rw [hx,← l],by rw [hy,← r],yes⟩
 
+/-- A successful decode identifies a bank and a nonempty sequence of
+claims. Every claim must have a witness in this very bank. The runtime
+still owns the link from these bytes to the authenticated artifact. -/
 def Accepted (b : ByteArray) (nonce : String) : Prop :=
   ∃ f : Frame, ∃ off, (decode b).run 0 = .ok ((nonce, f), off) ∧
     ∃ a : Bank, admit f.ids (f.rows.map (rowView f.ids.length)) = some a ∧
@@ -167,6 +181,8 @@ theorem sound {b : ByteArray} {nonce : String} (ok : verify b = some nonce) :
       simp only [validate, checkRanges_eq, Bool.and_eq_true, decide_eq_true_eq, PackedFit.distinctFrom_iff,
         PackedFit.valid_iff, List.all_eq_true, and_assoc] at hv
       obtain ⟨hn,hd,_,he',hr,hu,hv,hc,all⟩ := hv
+      -- Reassemble the bank's admission proof from the frame checks.
+      -- A successful numeric comparison alone would not justify its keys.
       have valid : Valid f.ids (f.rows.map (rowView f.ids.length)) := by
         refine ⟨hn,hd,he',by simpa using hr,?_⟩
         intro row mem

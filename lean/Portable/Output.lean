@@ -1,3 +1,4 @@
+import Portable.Cosine
 import Portable.Encoder
 import Portable.Optimization
 
@@ -22,7 +23,8 @@ open Portable.Optimization
 /--
 A numerical result has one of two representations.
 
-A binary64 contains the raw binary64 bits of a finite number.
+The binary64 constructor carries a candidate bit pattern. Its Nat type
+alone imposes no width or finiteness check. Acceptance establishes both.
 
 An undefined result carries a specific mathematical reason.
 Currently, cosine similarity permits zeroNorm.
@@ -93,6 +95,8 @@ theorem checkFields_iff
     checkFields values proposal = true ↔
       encodeFields values = some proposal := by
 
+  -- A recursive step consumes one field from each list. Generalizing
+  -- the proposal lets the induction hypothesis apply to its shorter tail.
   induction values generalizing proposal with
   | nil =>
     cases proposal with
@@ -184,9 +188,7 @@ def expectedResults
     (request : Request)
     (inputs : List Binding) : Option Results := do
 
-  guard (inputs.map Binding.role).Nodup
-
-  let rows ← inputs.mapM decodeBinding
+  let rows ← decodeInputs inputs
 
   reference rows request
 
@@ -245,10 +247,10 @@ theorem produce_correct
 
   unfold produce
 
-  -- Apply the execution correctness theorem from PM-04.
+  -- Replace the selected plan with the reference request. Unfold
+  -- admission to see the same checks in the same order on both sides.
   rw [execute_correct plan inputs]
-
-  rfl
+  simp only [canonical, expectedResults, decodeInputs, bind_assoc]
 
 
 /--

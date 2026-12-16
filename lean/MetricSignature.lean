@@ -10,6 +10,8 @@ namespace MetricSignature
 open Artifact
 open Wire (Json)
 
+/-- These rules constrain ordered keys. None of them inspects the
+function body or determines which arithmetic the callable performs. -/
 inductive Rule where
   | anyKeys
   | distinct
