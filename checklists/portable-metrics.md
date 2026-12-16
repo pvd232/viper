@@ -6,17 +6,33 @@ Work in order. Retain the existing checker until the replacement has proofs, run
 
 ## Lean language and proofs
 
-- [ ] **PM-01 · Typed expressions.** Start in the [Portable module directory](../lean/Portable/) with a new `Expression.lean`. Represent the expanded four-vector expression and squared distance using shared constructors. Reject a scalar as a dot operand and two equal-length vectors with different axes.
-- [ ] **PM-02 · Exact semantics.** Evaluate rational constants, signs and cancellation. For distinct basis vectors $a,b$, setting $(c,d)$ to $(a,b)$, $(b,a)$ and $(a,a)$ must yield 1, −1 and 0 respectively. Reject missing roles.
-- [ ] **PM-03 · Compositional correctness.** Prove evaluator agreement for all constructors. Replay both examples and inspect the proof axioms. Reversing subtraction must fail a signed example.
-- [ ] **PM-04 · Optimization.** Prove the four-dot rewrite for all aligned inputs. Compare scalar-only and multi-output requests. Reject the loss of a requested component.
-- [ ] **PM-05 · Collection means.** Extend the proof. Check singleton and unequal collection sizes, equal values with distinct identities and a mean with nonunit norm. Reject empty collections, duplicate source positions and reordered axes.
+- [x] **PM-01 · Typed expressions.** Start in the [Portable module directory](../lean/Portable/) with a new `Expression.lean`. Represent the expanded four-vector expression and squared distance using shared constructors. Reject a scalar as a dot operand and two equal-length vectors with different axes.
+- [x] **PM-02 · Exact semantics.** Evaluate rational constants, signs and cancellation. For distinct basis vectors $a,b$, setting $(c,d)$ to $(a,b)$, $(b,a)$ and $(a,a)$ must yield 1, −1 and 0 respectively. Reject missing roles.
+- [x] **PM-03 · Compositional correctness.** Prove evaluator agreement for all constructors. Replay both examples and inspect the proof axioms. Reversing subtraction must fail a signed example.
+- [x] **PM-04 · Optimization.** Prove the four-dot rewrite for all aligned inputs. Compare scalar-only and multi-output requests. Reject the loss of a requested component.
+- [x] **PM-05 · Collection means.** Extend the proof. Check singleton and unequal collection sizes, equal values with distinct identities and a mean with nonunit norm. Reject empty collections, duplicate source positions and reordered axes.
 - [ ] **PM-06 · Portable encoding.** Prove the acceptance rule, existence, uniqueness and parity. Exercise halfway ties, zero signs, subnormals, overflow and undefined reasons. Reject matching proposals one representable step away from the correct word. Compare accepted words on both target hosts.
 
 ## Authoring and verification
 
 - [ ] **PM-07 · Python authoring.** Compare extracted trees with the two Lean examples. Round-trip the versioned expression. Detect a changed role or constant. Reject unsupported operations. Use a single verifier for both examples.
 - [ ] **PM-08 · Provenance.** Publish and reload in a fresh process. Reject swapped roles even at equal values, a changed expression, stale owner and substituted checker. Run the [cosine regression tests](../tests/test_portable_cosine.py) and verify compatibility with records from their writing version.
+
+## PM-01 through PM-05 verification
+
+The [PM-05 implementation](https://github.com/pvd232/viper/commit/e6da2185768934c391eb474e40d40f30d64db3ca) passed all five modules on Linux x86-64 with Lean 4.37.0. The build completed 16 jobs. The axiom audit checked 49 declarations and exited successfully. These checks cover the exact rational results before binary64 encoding.
+
+Run the following commands from the [Lean project](../lean/).
+
+```bash
+lake build Portable.Optimization
+lake env lean Portable/Expression.lean
+lake env lean Portable/Collection.lean
+lake env lean Portable/Evaluation.lean
+lake env lean Portable/Correctness.lean
+lake env lean Portable/Optimization.lean
+lake -q lean VerifyAxioms.lean
+```
 
 ## Where files go
 
