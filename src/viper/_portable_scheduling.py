@@ -144,6 +144,18 @@ def execute(
     Failure of a node invalidates every consuming batch, even a prior tile.
     """
     _check(request, plan, sharing)
+    return _execute_checked(plan, request.batches, flush_after)
+
+
+def execute_single(graph: cs.Graph) -> Result:
+    """Give a reconstructed single-call graph the same scheduler and fresh cache."""
+    return _execute_checked(Schedule(graph, ((Slot(0, 0),),)), ("single",), ())
+
+
+def _execute_checked(
+    plan: Schedule, batches: tuple[str, ...], flush_after: tuple[int, ...]
+) -> Result:
+    """Resolve checked roots and record actual visits, including every cache miss."""
     if (
         type(flush_after) is not tuple
         or any(type(t) is not int or not 0 <= t < len(plan.tiles) for t in flush_after)
@@ -154,7 +166,7 @@ def execute(
     consumers: list[set[str]] = [set() for _ in graph.nodes]
     for use, node in zip(graph.uses, graph.links, strict=True):
         consumers[node].add(use.address.batch)
-    roots: list[list[tuple[cs.Address, int]]] = [[] for _ in request.calls]
+    roots: list[list[tuple[cs.Address, int]]] = [[] for _ in batches]
     for address, node in graph.roots:
         roots[address.call].append((address, node))
     failed: set[str] = set()
@@ -208,7 +220,7 @@ def execute(
             evictions.append((t, tuple(sorted(cache))))
             cache.clear()
     fields = tuple((a, staged[a]) for a, _ in graph.roots if a.batch not in failed)
-    rejected = tuple(b for b in dict.fromkeys(request.batches) if b in failed)
+    rejected = tuple(b for b in dict.fromkeys(batches) if b in failed)
     return Result(fields, rejected, tuple(attempts), tuple(evictions))
 
 

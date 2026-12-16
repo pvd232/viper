@@ -24,7 +24,7 @@ from .references import FileIdentity
 class Formula(ProtocolModel):
     """One named scalar in the order requested by the caller."""
 
-    name: NonEmptyStr = Field(description="Unique name in the Lean report.")
+    name: NonEmptyStr = Field(description="Unique name in the Lean metric result.")
     expression: expr.ScalarExpr = Field(description="Full formula before optimization.")
 
 
@@ -169,7 +169,16 @@ def plan(
 
 
 def _request(original: Plan, artifact: Path) -> tuple[bytes, tuple[InputUse, ...]]:
-    """Build the Lean request from the original file. A report supplies only answers."""
+    """Rebuild the Lean request from the original file and trusted plan."""
+    data, uses, _ = resolve(original, artifact)
+    return data, uses
+
+
+Rows = tuple[tuple[int, list[int]], ...]
+
+
+def resolve(original: Plan, artifact: Path) -> tuple[bytes, tuple[InputUse, ...], Rows]:
+    """Produce the Lean request and graph inputs from the same authenticated bytes."""
     with open_file(artifact, expected=original.source.identity) as stream:
         raw = stream.read()
     columns, rows = selected_rows(
@@ -204,20 +213,20 @@ def _request(original: Plan, artifact: Path) -> tuple[bytes, tuple[InputUse, ...
         fields=[f.model_dump(mode="json") for f in original.fields],
     )
     data = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
-    return data, tuple(uses)
+    return data, tuple(uses), rows
 
 
 def verify(
-    original: Plan, report: bytes, *, artifact: Path, checker: Path
+    original: Plan, result: bytes, *, artifact: Path, checker: Path
 ) -> tuple[InputUse, ...]:
     """Verify against a trusted plan or one recovered with Plan.restore."""
     request, uses = _request(original, artifact)
-    _run_checker(original, checker, request, report)
+    _run_checker(original, checker, request, result)
     return uses
 
 
 def _run_checker(
-    original: Plan, checker: Path, request: bytes, report: bytes | None = None
+    original: Plan, checker: Path, request: bytes, result: bytes | None = None
 ) -> bytes:
     """Evaluate a request or check supplied answers with the same pinned binary."""
     binary = checker.absolute()
@@ -226,16 +235,16 @@ def _run_checker(
         source = Path(folder) / "request.json"
         source.write_bytes(request)
         command: list[str | Path] = [binary, "--evaluate", source]
-        if report is not None:
-            answers = Path(folder) / "report.json"
-            answers.write_bytes(report)
+        if result is not None:
+            answers = Path(folder) / "result.json"
+            answers.write_bytes(result)
             command = [binary, "--verify", source, answers]
-        result = subprocess.run(command, capture_output=True, timeout=30)
+        verdict = subprocess.run(command, capture_output=True, timeout=30)
     if file_observation(binary.lstat()) != before:
         raise VerificationError("portable checker changed while running")
-    if report is None:
-        if result.returncode:
+    if result is None:
+        if verdict.returncode:
             raise VerificationError("portable evaluation failed")
-    elif result.returncode or result.stdout != b"true\n":
-        raise VerificationError("portable report verification failed")
-    return result.stdout
+    elif verdict.returncode or verdict.stdout != b"true\n":
+        raise VerificationError("portable result verification failed")
+    return verdict.stdout

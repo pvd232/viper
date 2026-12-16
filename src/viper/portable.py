@@ -1,24 +1,24 @@
-"""Build formulas for Lean to evaluate once the input rows are available."""
+"""Build portable formulas and retrieve or audit a previously verified metric."""
 
 from __future__ import annotations
 
 from . import _portable_expression as _expr
-from ._portable_execution import Record, execute, reload
 from ._portable_plan import InputUse, Plan, plan, verify
+from ._portable_run import MetricResult, audit, load
 from ._portable_types import Axis, Positions, Rational
 
 __all__ = [
     "InputUse",
+    "MetricResult",
     "Plan",
     "Rational",
-    "Record",
     "add",
+    "audit",
     "dot",
-    "execute",
     "input",
+    "load",
     "mean",
     "plan",
-    "reload",
     "scale",
     "sub",
     "verify",

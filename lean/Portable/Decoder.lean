@@ -271,7 +271,7 @@ theorem readJob_correct (text : String) (maxDepth : Nat) (job : Job)
     (success : readJob text maxDepth = .ok job) : DescribesRequest text job.request := by
   exact projected (checkedJob text maxDepth) job success
 
-/-- Read exactly two entries per answer, matching the original restart report. -/
+/-- Read exactly two entries per answer, matching the original restart result. -/
 private def answer (obj : Json) : Except String (String × Output.Outcome) := do
   let pair ← obj.getArr?
   match pair.toList with
@@ -283,28 +283,28 @@ private def answer (obj : Json) : Except String (String × Output.Outcome) := do
   | _ => throw "expected a result name and its binary64 bits"
 
 /-- Preserve field order. The verifier detects omitted, extra and swapped answers. -/
-def readReport (text : String) : Except String Output.Report := do
+def readMetricResult (text : String) : Except String Output.MetricResult := do
   let fields ← (← Json.parse text).getArr?
   fields.toList.mapM answer
 
-/-- A malformed file raises an error. A well-formed, incorrect report returns false. -/
-def verify (request report : String) (maxDepth : Nat) : Except String Bool := do
+/-- A malformed file raises an error. A well-formed, incorrect result returns false. -/
+def verify (request result : String) (maxDepth : Nat) : Except String Bool := do
   let job ← readJob request maxDepth
-  let answers ← readReport report
+  let answers ← readMetricResult result
   return Output.verify job.request job.inputs answers
 
 /--
-After decoding, the checker accepts exactly the ordered, correctly rounded report.
+After decoding, the checker accepts exactly the ordered, correctly rounded result.
 This proof concerns the values Lean read. The caller must still supply the right files.
 -/
-theorem verify_iff (request report : String) (maxDepth : Nat)
-    (job : Job) (answers : Output.Report)
+theorem verify_iff (request result : String) (maxDepth : Nat)
+    (job : Job) (answers : Output.MetricResult)
     (hJob : readJob request maxDepth = .ok job)
-    (hReport : readReport report = .ok answers) :
-    verify request report maxDepth = .ok true ↔
+    (hResult : readMetricResult result = .ok answers) :
+    verify request result maxDepth = .ok true ↔
       Output.canonical job.request job.inputs = some answers := by
   unfold verify
-  rw [hJob, hReport]
+  rw [hJob, hResult]
   change (Except.ok (Output.verify job.request job.inputs answers) :
     Except String Bool) = .ok true ↔ _
   rw [Except.ok.injEq]

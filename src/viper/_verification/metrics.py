@@ -52,6 +52,39 @@ def resolve_metric_dependencies(
     )
 
 
+def _portable_evidence(
+    reference: ResolvedFileRef,
+    attempt: RunAttempt,
+    records: storage.RecordResolver,
+    run: RunPlan | None = None,
+    stages: Mapping[StageId, StageResult] | None = None,
+) -> bool:
+    """Require multi-field evidence to match its declared stage output exactly."""
+    if not reference.stored_at.path.endswith(".portable.json"):
+        return False
+
+    from .._portable_run import decode_result, result_path  # noqa: PLC0415
+
+    result = records.resolve(reference, decode_result, "invalid portable result")
+    owner = result.authorization.origin
+    if (
+        owner.attempt != attempt.attempt_id
+        or not any(s.stage_id == owner.stage for s in attempt.resolved_stages)
+        or result.path != reference.stored_at.path
+        or (run is not None and result.path != result_path(owner, run))
+    ):
+        raise VerificationError("portable result belongs to a different attempt")
+
+    if stages is not None:
+        stage = stages.get(owner.stage)
+        if stage is None or not any(
+            item.kind == "file" and item.file == reference.snapshot_member()
+            for item in stage.artifacts.values()
+        ):
+            raise VerificationError("portable result differs from the stage output")
+    return True
+
+
 def eval_metric_receipts(
     attempt: RunAttempt,
     stage_id: str,
@@ -70,6 +103,11 @@ def eval_metric_receipts(
             references.append(evidence.verification)
     receipts: dict[str, tuple[ResolvedFileRef, MetricVerificationReceipt]] = {}
     for reference in references:
+        if reference in attempt.metric_verification_files and _portable_evidence(
+            reference, attempt, records
+        ):
+            # Scalar comparators still require their own measurement receipts.
+            continue
         receipt = records.resolve(
             reference,
             MetricVerificationReceipt.model_validate,
@@ -148,6 +186,8 @@ def verify_recomputed_metrics(
             raise VerificationError(
                 "metric verification files must use immutable artifact storage"
             )
+        if _portable_evidence(reference, attempt, records, plan.run, resolved_stages):
+            continue
         receipt = records.resolve(
             reference,
             MetricVerificationReceipt.model_validate,

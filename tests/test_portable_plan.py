@@ -1,4 +1,4 @@
-"""Verify portable reports with the original producer, formula and row identities."""
+"""Verify metric results with the original producer, formula and row identities."""
 
 from __future__ import annotations
 
@@ -151,7 +151,7 @@ def test_verify_rejects_changes(tmp_path: Path, checker: Path) -> None:
     """Catch a one-bit error, a substitute executable and a changed artifact."""
     artifact = tmp_path / "bank.npz"
     plan = _example(checker, artifact)
-    with pytest.raises(VerificationError, match="report verification failed"):
+    with pytest.raises(VerificationError, match="result verification failed"):
         portable.verify(plan, _answers(THIRD ^ 1), artifact=artifact, checker=checker)
     with pytest.raises(ValueError, match="byte-count mismatch"):
         portable.verify(plan, _answers(), artifact=artifact, checker=artifact)
@@ -212,14 +212,14 @@ def test_execute_and_reload_in_fresh_process(tmp_path: Path, checker: Path) -> N
     artifact = tmp_path / "bank.npz"
     plan = _example(checker, artifact)
     owner = diagnostics.new_origin("portable")
-    ref = portable.execute(
+    ref = _portable_execution.execute(
         plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
     )
     with ProcessPoolExecutor(
         max_workers=1, mp_context=multiprocessing.get_context("spawn")
     ) as pool:
         record = pool.submit(
-            portable.reload,
+            _portable_execution.audit,
             plan,
             ref,
             artifact=artifact,
@@ -232,8 +232,8 @@ def test_execute_and_reload_in_fresh_process(tmp_path: Path, checker: Path) -> N
     assert left.execution != right.execution
     assert left.origin == right.origin == owner
     assert (
-        left.report
-        == right.report
+        left.result
+        == right.result
         == (
             ("separation", THIRD),
             ("distance", 0x3FF0000000000000),
@@ -257,30 +257,40 @@ def test_execute_and_reload_in_fresh_process(tmp_path: Path, checker: Path) -> N
         record.address("unknown")
 
     with pytest.raises(VerificationError, match="duplicate invocation"):
-        portable.execute(
+        _portable_execution.execute(
             plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
         )
     # Reversing the difference preserves the numeric answer.
     other = _example(checker, artifact, reverse=True)
     with pytest.raises(VerificationError, match="different portable plan"):
-        portable.reload(other, ref, artifact=artifact, checker=checker, store=tmp_path)
+        _portable_execution.audit(
+            other, ref, artifact=artifact, checker=checker, store=tmp_path
+        )
     with pytest.raises(ValueError, match="byte-count mismatch"):
-        portable.reload(plan, ref, artifact=artifact, checker=artifact, store=tmp_path)
+        _portable_execution.audit(
+            plan, ref, artifact=artifact, checker=artifact, store=tmp_path
+        )
     raw = artifact.read_bytes()
     artifact.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
-        portable.reload(plan, ref, artifact=artifact, checker=checker, store=tmp_path)
+        _portable_execution.audit(
+            plan, ref, artifact=artifact, checker=checker, store=tmp_path
+        )
     artifact.write_bytes(raw)
 
     path = tmp_path / owner.file
     data = path.read_bytes()
     path.write_bytes(data + b" ")
     with pytest.raises(VerificationError, match="file changed"):
-        portable.reload(plan, ref, artifact=artifact, checker=checker, store=tmp_path)
+        _portable_execution.audit(
+            plan, ref, artifact=artifact, checker=checker, store=tmp_path
+        )
     path.write_bytes(data)
     path.with_name("authorization.json").write_bytes(b"{}")
     with pytest.raises(VerificationError, match="authorization"):
-        portable.reload(plan, ref, artifact=artifact, checker=checker, store=tmp_path)
+        _portable_execution.audit(
+            plan, ref, artifact=artifact, checker=checker, store=tmp_path
+        )
 
 
 def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> None:
@@ -288,7 +298,7 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
     artifact = tmp_path / "bank.npz"
     plan = _example(checker, artifact)
     owner = diagnostics.new_origin("portable")
-    ref = portable.execute(
+    ref = _portable_execution.execute(
         plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
     )
     path = tmp_path / owner.file
@@ -298,7 +308,7 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
         for purpose in ("measurement", "verification"):
             child = obj[purpose]
             if change == "answers":
-                child["report"][0][1] ^= 1
+                child["result"][0][1] ^= 1
             elif change == "rows":
                 first, second = child["uses"][:2]
                 assert first["key"] == 13 and second["key"] == 15
@@ -315,7 +325,7 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
         with pytest.raises(
             VerificationError, match="verification failed|uses|execution"
         ):
-            portable.reload(
+            _portable_execution.audit(
                 plan, forged, artifact=artifact, checker=checker, store=tmp_path
             )
 
@@ -323,7 +333,7 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
 @pytest.mark.parametrize(
     "change, message",
     [
-        ("both_wrong", "report verification failed"),
+        ("both_wrong", "result verification failed"),
         ("one_wrong", "workers disagree"),
         ("omitted_use", "input uses"),
         ("prior_execution", "wrong portable execution"),
@@ -355,7 +365,7 @@ def test_bad_worker_never_publishes(
         if change == "both_wrong" or (
             change == "one_wrong" and job.purpose == "measurement"
         ):
-            obj["report"][0][1] ^= 1
+            obj["result"][0][1] ^= 1
         elif change == "omitted_use":
             obj["uses"].pop()
         elif change == "prior_execution":
@@ -364,11 +374,11 @@ def test_bad_worker_never_publishes(
 
     monkeypatch.setattr(diagnostics, "_worker_bytes", response)
     with pytest.raises(VerificationError, match=message):
-        portable.execute(
+        _portable_execution.execute(
             plan, artifact=artifact, checker=checker, origin=origin, store=tmp_path
         )
     assert not (tmp_path / origin.file).exists()
     with pytest.raises(VerificationError, match="duplicate invocation"):
-        portable.execute(
+        _portable_execution.execute(
             plan, artifact=artifact, checker=checker, origin=origin, store=tmp_path
         )

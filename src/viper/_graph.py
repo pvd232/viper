@@ -212,9 +212,15 @@ class RunGraphReader:
                 self.discover_reference(document.application, load_stage_document)
             if isinstance(document, RunAttempt):
                 for metric in document.metric_verification_files:
-                    self.discover_reference(
-                        metric, MetricVerificationReceipt.model_validate
-                    )
+                    if metric.stored_at.path.endswith(".portable.json"):
+                        from ._portable_run import decode_result  # noqa: PLC0415
+
+                        # Visit both immutable audit dependencies during export.
+                        self.discover_reference(metric, decode_result)
+                    else:
+                        self.discover_reference(
+                            metric, MetricVerificationReceipt.model_validate
+                        )
             if isinstance(document, BenchmarkResult):
                 for metric in document.metrics:
                     self.discover_reference(

@@ -1,3 +1,4 @@
+import Portable.Certification.Replay
 import Portable.Certification.Scheduling
 import Portable.Certification.Sharing
 import Portable.Certification.Projection
@@ -16,6 +17,12 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Sharing.matching_results_iff,
+    ``Portable.Certification.Sharing.metric_result_reuse_iff,
+    ``Portable.Certification.Sharing.load_preserves_verified_result,
+    ``Portable.Certification.Sharing.retained_metric_reuse,
+    ``Portable.Certification.Sharing.checked_worker_faithful,
+    ``Portable.Certification.Sharing.isolated_replay,
     ``Portable.Certification.Sharing.resident_mem,
     ``Portable.Certification.Sharing.resident_unique,
     ``Portable.Certification.Sharing.discovery_precedes_partition,
@@ -139,7 +146,7 @@ run_cmd do
     ``Portable.Binary64.roundedMagnitude_correct,
     ``Portable.Binary64.encode_correct,
     ``Portable.Binary64.encode_overflow_iff,
-    -- Exact interpretation, plan equivalence and complete reports.
+    -- Exact interpretation, plan equivalence and complete metric results.
     ``Portable.Collection.mean_accepts_iff,
     ``Portable.Collection.mean_correct,
     ``Portable.Exact.resolveMembers_correct,

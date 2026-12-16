@@ -10,14 +10,14 @@ from typing import Annotated
 from pydantic import Field, TypeAdapter
 
 from ._portable_checker import evaluate, replay
-from ._portable_execution import Report
 from ._portable_plan import Formula, Plan, _request, _requirements
 from ._portable_projection import BoundPin, Selection, verify_projection
+from ._portable_types import FieldBits
 from .evidence import VerificationError
 from .references import FileIdentity
 
 Ordinal = Annotated[int, Field(strict=True, ge=0)]
-Replies = tuple[tuple[Ordinal, Report], ...]
+Replies = tuple[tuple[Ordinal, FieldBits], ...]
 _replies = TypeAdapter(Replies)
 
 

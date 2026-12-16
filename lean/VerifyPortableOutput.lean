@@ -4,7 +4,7 @@ import Lean.Data.Json
 import Portable.Decoder
 
 /-!
-# Check numerical reports
+# Check numerical results
 
 The default run reproduces the built-in restart example. Each worker uses
 --evaluate to compute answers from its own inputs. The parent uses --verify
@@ -31,12 +31,12 @@ private def describeField (field : String × Outcome) : IO Lean.Json := do
   | Outcome.zeroNorm => throw (IO.userError s!"Unexpected zeroNorm for {name}")
 
 /-- Execute the certified plan and check it against the original request. -/
-private def exampleReport : IO Unit := do
-  let some report := produce plan inputs
+private def exampleResult : IO Unit := do
+  let some result := produce plan inputs
     | throw (IO.userError "Restart report production failed")
-  unless verify request inputs report do
+  unless verify request inputs result do
     throw (IO.userError "Restart report verification failed")
-  let results ← report.mapM describeField
+  let results ← result.mapM describeField
   let evidence := Lean.Json.mkObj [
     ("inputs", Lean.toJson (inputs.map describeInput)),
     ("results", Lean.toJson results)
@@ -63,9 +63,9 @@ def main (args : List String) : IO UInt32 := do
     let text ← (← IO.getStdin).readToEnd
     let .ok calls := (Lean.Json.parse text).bind Portable.Certification.Batch.readCalls
       | return 2
-    let some reports := Portable.Certification.Batch.evaluateBatch calls
+    let some results := Portable.Certification.Batch.evaluateBatch calls
       | IO.println "false"; return 1
-    let items ← reports.mapM fun (i, fields) => do
+    let items ← results.mapM fun (i, fields) => do
       let values ← fields.mapM describeField
       return Lean.toJson (i, values)
     IO.println (Lean.toJson items).compress
@@ -76,7 +76,7 @@ def main (args : List String) : IO UInt32 := do
     | .error reason => IO.eprintln reason; return 2
     | .ok result => IO.println result; return if result then 0 else 1
   | [] =>
-    exampleReport
+    exampleResult
     return 0
   | ["--evaluate", requestPath] =>
     let request ← IO.FS.readFile requestPath
@@ -86,16 +86,16 @@ def main (args : List String) : IO UInt32 := do
       return 2
     | .ok job =>
       -- Use exact fractions until the final rounding of each requested field.
-      let some report := canonical job.request job.inputs
+      let some result := canonical job.request job.inputs
         | throw (IO.userError "Cannot evaluate the complete portable request")
-      let results ← report.mapM describeField
+      let results ← result.mapM describeField
       IO.println (Lean.toJson results).compress
       return 0
-  | ["--verify", requestPath, reportPath] =>
+  | ["--verify", requestPath, resultPath] =>
     let request ← IO.FS.readFile requestPath
-    let report ← IO.FS.readFile reportPath
+    let result ← IO.FS.readFile resultPath
     -- Limit nesting to 64 operations along any path through a formula.
-    match Portable.Decoder.verify request report 64 with
+    match Portable.Decoder.verify request result 64 with
     | .ok true =>
       IO.println "true"
       return 0

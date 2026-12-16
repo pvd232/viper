@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -12,7 +12,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from . import _portable_expression as ex
 from ._portable_batch import ProjectedCall
-from ._portable_plan import Formula
+from ._portable_plan import Formula, Plan, Rows
 from ._portable_projection import (
     BoundPin,
     Member,
@@ -58,12 +58,20 @@ class Source:
 
 
 @dataclass(frozen=True)
+class KeyedSource:
+    """Rows from one authenticated plan, including equal values at distinct keys."""
+
+    plan: str
+    members: tuple[Member, ...]
+
+
+@dataclass(frozen=True)
 class Op:
     """A frontend-independent resolved operator with ordered vector labels."""
 
     tag: str
     axis: tuple[str, ...] | None
-    source: Source | None = None
+    source: Source | KeyedSource | None = None
     factor: Fraction | None = None
     positions: tuple[int, ...] = ()
     schema: int = 1
@@ -255,7 +263,6 @@ def authenticate(request: Request) -> tuple[Use, ...]:
 
     uses: list[Use] = []
     for i, (c, p) in enumerate(zip(request.calls, projections, strict=True)):
-        names = tuple(n for n, _ in c.bindings)
         if (
             type(c.fields) is not tuple
             or not c.fields
@@ -265,54 +272,10 @@ def authenticate(request: Request) -> tuple[Use, ...]:
         ):
             raise VerificationError("VR-USE missing or duplicate field")
 
-        def visit(x: Expr, path: tuple[int, ...], address: Address) -> None:
-            if len(path) >= 64 or type(x) not in (
-                ex.Input,
-                ex.Mean,
-                ex.VectorSub,
-                ex.Dot,
-                ex.Add,
-                ex.Sub,
-                ex.Scale,
-            ):
-                raise VerificationError("VR-USE unsupported expression")
-            role = None
-            reads: tuple[tuple[int, Member], ...] = ()
-            source = None
-            positions: tuple[int, ...] = ()
-            if isinstance(x, (ex.Input, ex.Mean)):
-                role = x.role if isinstance(x, ex.Input) else x.collection_name
-                declared = None if isinstance(x, ex.Input) else x.expected_positions
-                if x.axis != p.axis:
-                    raise VerificationError("VR-USE unresolved axis")
-                j = names.index(role)
-                positions = declared if declared is not None else (0,)
-                reads = tuple((k, p.read(j, k)) for k in positions)
-                source = Source(c.pin.pin, c.bindings[j][1], tuple(m for _, m in reads))
-            axis = (
-                x.left.axis
-                if isinstance(x, ex.Dot)
-                else x.axis
-                if isinstance(x, (ex.Input, ex.Mean, ex.VectorSub))
-                else None
-            )
-            weight = (
-                Fraction(x.factor.numerator, x.factor.denominator)
-                if isinstance(x, ex.Scale)
-                else None
-            )
-            uses.append(
-                Use(
-                    address,
-                    path,
-                    role,
-                    Op(x.op, axis, source, weight, positions),
-                    reads,
-                )
-            )
-            for k, y in enumerate(_children(x)):
-                visit(y, (*path, k), address)
-
+        sources = {
+            role: Source(c.pin.pin, selection, p.groups[j])
+            for j, (role, selection) in enumerate(c.bindings)
+        }
         for j, f in enumerate(c.fields):
             try:
                 checked = Formula.model_validate(_data(f), strict=True)
@@ -320,19 +283,106 @@ def authenticate(request: Request) -> tuple[Use, ...]:
                 raise VerificationError("VR-USE invalid typed field") from exc
             if not same(checked, f):
                 raise VerificationError("VR-USE noncanonical field")
-            visit(
-                f.expression,
-                (),
-                Address(request.scope, i, c.ordinal, request.batches[i], j, f.name),
+            address = Address(
+                request.scope, i, c.ordinal, request.batches[i], j, f.name
             )
+            uses.extend(_field_uses(f.expression, address, p.axis, sources))
     return tuple(uses)
+
+
+def _field_uses(
+    expression: Expr,
+    field: Address,
+    axis_labels: tuple[str, ...] | None,
+    sources: Mapping[str, Source | KeyedSource],
+) -> tuple[Use, ...]:
+    """Preserve each path and role before sharing any arithmetic."""
+    uses: list[Use] = []
+
+    def visit(x: Expr, path: tuple[int, ...], address: Address) -> None:
+        if len(path) >= 64 or type(x) not in (
+            ex.Input,
+            ex.Mean,
+            ex.VectorSub,
+            ex.Dot,
+            ex.Add,
+            ex.Sub,
+            ex.Scale,
+        ):
+            raise VerificationError("VR-USE unsupported expression")
+        role = None
+        reads: tuple[tuple[int, Member], ...] = ()
+        source: Source | KeyedSource | None = None
+        positions: tuple[int, ...] = ()
+        if isinstance(x, (ex.Input, ex.Mean)):
+            role = x.role if isinstance(x, ex.Input) else x.collection_name
+            positions = (0,) if isinstance(x, ex.Input) else x.expected_positions
+            if axis_labels is not None and x.axis != axis_labels:
+                raise VerificationError("VR-USE unresolved axis")
+            source = sources[role]
+            reads = tuple(zip(positions, source.members, strict=True))
+        axis = (
+            x.left.axis
+            if isinstance(x, ex.Dot)
+            else x.axis
+            if isinstance(x, (ex.Input, ex.Mean, ex.VectorSub))
+            else None
+        )
+        weight = (
+            Fraction(x.factor.numerator, x.factor.denominator)
+            if isinstance(x, ex.Scale)
+            else None
+        )
+        uses.append(
+            Use(
+                address,
+                path,
+                role,
+                Op(x.op, axis, source, weight, positions),
+                reads,
+            )
+        )
+        for k, y in enumerate(_children(x)):
+            visit(y, (*path, k), address)
+
+    visit(expression, (), field)
+    return tuple(uses)
+
+
+def keyed_graph(scope: Scope, plan: Plan, rows: Rows) -> Graph:
+    """Build and reconstruct a single plan using original NPZ row positions."""
+    members: dict[str, list[Member]] = {}
+    for arg, (row, words) in zip(plan.arguments, rows, strict=True):
+        item = Member(restart=0, column=row, label=arg.key, words=tuple(words))
+        members.setdefault(arg.role, []).append(item)
+
+    sources = {
+        role: KeyedSource(scope.workload, tuple(group))
+        for role, group in members.items()
+    }
+    uses: list[Use] = []
+    for index, field in enumerate(plan.fields):
+        address = Address(scope, 0, 0, "single", index, field.name)
+        # resolve has checked each leaf against the original source columns.
+        uses.extend(_field_uses(field.expression, address, None, sources))
+
+    expected = tuple(uses)
+    graph = _intern(expected, True, hash)
+    _reconstruct(scope, ((0, "single", plan.fields),), expected, graph, True)
+    return graph
 
 
 def discover(
     request: Request, *, sharing: bool = True, digest: Callable[[Node], int] = hash
 ) -> Graph:
     """Intern only after all reads succeed. A digest selects a candidate list."""
-    uses = authenticate(request)
+    return _intern(authenticate(request), sharing, digest)
+
+
+def _intern(
+    uses: tuple[Use, ...], sharing: bool, digest: Callable[[Node], int]
+) -> Graph:
+    """Use a local table for the complete set of authenticated occurrences."""
     if type(sharing) is not bool:
         raise VerificationError("VR-KEY unknown sharing mode")
     nodes: list[Node] = []
@@ -373,6 +423,21 @@ def expand(
 ) -> tuple[tuple[Formula, ...], ...]:
     """Rebuild original expressions along checked paths, allowing renumbering."""
     uses = authenticate(request)
+    calls = tuple(
+        (c.ordinal, batch, c.fields)
+        for c, batch in zip(request.calls, request.batches, strict=True)
+    )
+    return _reconstruct(request.scope, calls, uses, g, sharing)
+
+
+def _reconstruct(
+    scope: Scope,
+    calls: tuple[tuple[int, str, tuple[Formula, ...]], ...],
+    uses: tuple[Use, ...],
+    g: Graph,
+    sharing: bool,
+) -> tuple[tuple[Formula, ...], ...]:
+    """Check every edge and recover each authorized formula from the graph."""
     if type(g) is not Graph:
         raise VerificationError("VR-GRAPH malformed graph")
     if (
@@ -439,10 +504,10 @@ def expand(
 
     output = []
     root = 0
-    for i, c in enumerate(request.calls):
+    for i, (ordinal, batch, formulas) in enumerate(calls):
         rebuilt = []
-        for j, f in enumerate(c.fields):
-            a = Address(request.scope, i, c.ordinal, request.batches[i], j, f.name)
+        for j, f in enumerate(formulas):
+            a = Address(scope, i, ordinal, batch, j, f.name)
             if (
                 root >= len(g.roots)
                 or type(g.roots[root]) is not tuple
@@ -455,7 +520,7 @@ def expand(
                 raise VerificationError("VR-GRAPH wrong result type")
             rebuilt.append(Formula(name=a.name, expression=x))
             root += 1
-        if not same(tuple(rebuilt), c.fields):
+        if not same(tuple(rebuilt), formulas):
             raise VerificationError("VR-GRAPH reconstruction mismatch")
         output.append(tuple(rebuilt))
     if root != len(g.roots) or cursor != len(uses) or len(touched) != len(g.nodes):

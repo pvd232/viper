@@ -11,7 +11,7 @@ structure Call where
   ordinal : Nat
   job : Job
 
-abbrev Replies := List (Nat × Report)
+abbrev Replies := List (Nat × MetricResult)
 
 /-- Visit the leaves in first-use order, retaining every position within a mean. -/
 def leaves : {s : Shape} → Expr s → List (InputRole × List String)
@@ -108,7 +108,7 @@ theorem failed_call_rejected (cs : List Call) (rs : Replies) (c : Call)
       · rw [h] at sep; simp at sep
       · exact ih ps later sep.2.2
 
-/-- Compute reports in caller order. A failed tail cannot return a prefix. -/
+/-- Compute results in caller order. A failed tail cannot return a prefix. -/
 def evaluateEach : List Call → Option Replies
   | [] => some []
   | c :: cs => do
@@ -143,12 +143,12 @@ def readCalls (obj : Lean.Json) : Except String (List Call) := do
     let [id, job] := (← item.getArr?).toList | throw "invalid call"
     return ⟨← id.getNat?, ← readJob job.compress 64⟩
 
-/-- Decode each wire report independently of the caller's typed jobs. -/
+/-- Decode each wire result independently of the caller's typed jobs. -/
 def readReplies (text : String) : Except String Replies := do
   let items ← (← Lean.Json.parse text).getArr?
   items.toList.mapM fun item => do
     let [id, fields] := (← item.getArr?).toList | throw "invalid reply"
-    return (← id.getNat?, ← readReport fields.compress)
+    return (← id.getNat?, ← readMetricResult fields.compress)
 
 def replay (cs : List Call) (text : String) : Bool :=
   match readReplies text with
@@ -164,7 +164,7 @@ private def sample (i : Nat) (k : Rat) (w : Nat := 0) : Call :=
   let x := Expr.input "x" ["a"]
   ⟨i, ⟨[("s", .scale k (.dot x x))], [⟨.single "x", ["a"], #[w]⟩]⟩⟩
 
-private def zero (i : Nat) : Nat × Report := (i, [("s", .binary64 0)])
+private def zero (i : Nat) : Nat × MetricResult := (i, [("s", .binary64 0)])
 
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 2000000 in

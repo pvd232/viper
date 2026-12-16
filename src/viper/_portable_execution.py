@@ -1,59 +1,78 @@
-"""Run one portable request under VIPER's two independent diagnostic workers."""
+"""Verify a metric, load its saved bytes or audit the original computation."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
 
-from pydantic import Field, TypeAdapter
+from pydantic import Field
 
+from . import _portable_trace as tracing
 from . import diagnostics
 from ._cloud import canonical_json_bytes
 from ._diagnostic import Authorization, DiagnosticRef, Origin, Purpose, Token
-from ._portable_plan import InputUse, Plan, _request, _run_checker, verify
-from ._schema import SHA256, NonEmptyStr, ProtocolModel
+from ._portable_plan import InputUse, Plan, _run_checker, resolve
+from ._portable_types import FieldBits
+from ._schema import SHA256, ProtocolModel
 from .evidence import VerificationError
 from .metrics import MeasurementAddress
 from .references import FileIdentity
-
-# Keep integer bits throughout transport, including the sign bit of negative zero.
-Binary64 = Annotated[int, Field(strict=True, ge=0, lt=2**64)]
-Report = tuple[tuple[NonEmptyStr, Binary64], ...]
-_reports = TypeAdapter(Report)
 
 
 class _Job(ProtocolModel):
     """Only send the plan and file locations. Each worker must find its own rows."""
 
-    plan: Plan
-    artifact: Path
-    checker: Path
-    authorization: Authorization
-    purpose: Purpose
+    plan: Plan = Field(description="Original metric definition and input identities.")
+    artifact: Path = Field(
+        description="Location of the original source for this worker."
+    )
+    checker: Path = Field(description="Location of the pinned Lean executable.")
+    authorization: Authorization = Field(
+        description="Owner and distinct execution IDs assigned before dispatch."
+    )
+    purpose: Purpose = Field(description="Calculation assigned to this worker.")
 
 
 class _Execution(ProtocolModel):
     """Record every input use and every result in the order the user requested."""
 
-    execution: Token
-    purpose: Purpose
-    origin: Origin
-    plan: SHA256
-    uses: tuple[InputUse, ...] = Field(min_length=1)
-    report: Report = Field(min_length=1)
+    execution: Token = Field(description="Invocation ID reserved for this worker.")
+    purpose: Purpose = Field(description="Calculation assigned to this worker.")
+    origin: Origin = Field(
+        description="Run, attempt, stage and output file that own this calculation."
+    )
+    plan: SHA256 = Field(
+        description="Identity of the authorized formula, inputs and checker."
+    )
+    uses: tuple[InputUse, ...] = Field(
+        min_length=1, description="Each input occurrence in formula order."
+    )
+    result: FieldBits = Field(
+        min_length=1, description="Binary64 bits for each requested field in order."
+    )
+
+    trace: tracing.Trace = Field(
+        description="This worker's executed graph and ordered visits."
+    )
+    trace_sha256: SHA256 = Field(
+        description="Identity of the trace and its ordered result."
+    )
 
 
 class Record(ProtocolModel):
     """Keep the original formulas and both independent accounts of the calculation."""
 
-    plan: Plan
-    measurement: _Execution
-    verification: _Execution
+    plan: Plan = Field(description="Original metric definition and input identities.")
+    measurement: _Execution = Field(
+        description="Ordered uses and result from the measurement calculation."
+    )
+    verification: _Execution = Field(
+        description="Ordered uses and result from the independent calculation."
+    )
 
     def address(self, field: str) -> MeasurementAddress:
-        """Locate the original result by its position in the unsorted report."""
+        """Locate the original result by its position in the ordered metric result."""
         owner = self.measurement.origin
-        for ordinal, (name, _) in enumerate(self.measurement.report):
+        for ordinal, (name, _) in enumerate(self.measurement.result):
             if name == field:
                 return MeasurementAddress(
                     owner.run, owner.attempt, owner.stage, owner.file, ordinal
@@ -61,7 +80,7 @@ class Record(ProtocolModel):
         raise KeyError(field)
 
 
-def _fingerprint(plan: Plan) -> str:
+def fingerprint(plan: Plan) -> str:
     """Use the same identity the caller retains for Plan.restore."""
     return FileIdentity.from_bytes(plan.to_bytes()).sha256
 
@@ -70,17 +89,21 @@ def run_worker(data: bytes) -> bytes:
     """Resolve keys and compute all fields from scratch inside one child process."""
     job = _Job.model_validate_json(data)
     auth = job.authorization
-    if auth.plan != _fingerprint(job.plan):
+    if auth.plan != fingerprint(job.plan):
         raise VerificationError("worker received a different portable plan")
-    request, uses = _request(job.plan, job.artifact)
-    result = _run_checker(job.plan, job.checker, request)
+    request, uses, rows = resolve(job.plan, job.artifact)
+    result, trace = tracing.calculate(job.plan, rows, auth, job.purpose)
+    # Lean checks the graph's actual bits against the original unshared expression.
+    _run_checker(job.plan, job.checker, request, tracing.encode_result(result))
     execution = _Execution(
         execution=getattr(auth, job.purpose),
         purpose=job.purpose,
         origin=auth.origin,
         plan=auth.plan,
         uses=uses,
-        report=_reports.validate_json(result),
+        result=result,
+        trace=trace,
+        trace_sha256=tracing.digest(trace, result),
     )
     return canonical_json_bytes(execution)
 
@@ -94,11 +117,9 @@ def _dispatch(job: _Job) -> _Execution:
         raise VerificationError("invalid portable worker response") from exc
 
 
-def _check(
-    plan: Plan, auth: Authorization, record: Record, artifact: Path, checker: Path
-) -> None:
-    """Bind both executions to the trusted owner, formula, rows and exact result."""
-    if record.plan != plan or auth.plan != _fingerprint(plan):
+def check_bindings(plan: Plan, auth: Authorization, record: Record) -> None:
+    """Match the plan, owner and two worker replies without evaluating a metric."""
+    if record.plan != plan or auth.plan != fingerprint(plan):
         raise VerificationError("different portable plan")
     for purpose, child in (
         ("measurement", record.measurement),
@@ -113,22 +134,43 @@ def _check(
             raise VerificationError("wrong portable execution or owner")
 
     left, right = record.measurement, record.verification
-    if left.report != right.report or left.uses != right.uses:
+    if left.result != right.result or left.uses != right.uses:
         raise VerificationError("portable workers disagree")
 
-    # The reports are now identical. Rebuild the request in the parent and check
-    # their common answer once. Two matching mistakes must still fail.
-    report = _reports.dump_json(left.report)
-    expected = verify(plan, report, artifact=artifact, checker=checker)
+
+def check_original(
+    plan: Plan, auth: Authorization, record: Record, artifact: Path, checker: Path
+) -> None:
+    """Rebuild every source use and let Lean verify the agreed result against it."""
+    left = record.measurement
+    request, expected, rows = resolve(plan, artifact)
+    _run_checker(plan, checker, request, tracing.encode_result(left.result))
     if left.uses != expected:
         raise VerificationError("portable input uses differ from the original rows")
+
+    for worker in (record.measurement, record.verification):
+        if worker.trace_sha256 != tracing.digest(worker.trace, worker.result):
+            raise VerificationError("VR-REPLAY detached trace or result")
+        tracing.check(plan, rows, auth, worker.purpose, worker.trace)
 
 
 def execute(
     plan: Plan, *, artifact: Path, checker: Path, origin: Origin, store: Path
 ) -> DiagnosticRef:
-    """Record a verified calculation. Keep this reference with its owning run."""
-    auth = diagnostics._authorize(origin, _fingerprint(plan))
+    """Publish only after both computations agree and Lean verifies their result.
+
+    Retain receipt_identity(returned_reference) with the trusted run at publication.
+    """
+    auth = diagnostics._authorize(origin, fingerprint(plan))
+    diagnostics._reserve(store, auth)
+    record = compute_verified(plan, auth, artifact, checker)
+    return diagnostics._publish(store, auth, canonical_json_bytes(record))
+
+
+def compute_verified(
+    plan: Plan, auth: Authorization, artifact: Path, checker: Path
+) -> Record:
+    """Verify both worker accounts in memory before any publication."""
     job = _Job(
         plan=plan,
         artifact=artifact.absolute(),
@@ -136,14 +178,60 @@ def execute(
         authorization=auth,
         purpose="measurement",
     )
-    diagnostics._reserve(store, auth)
     left, right = diagnostics._run_pair(job, _dispatch)
     record = Record(plan=plan, measurement=left, verification=right)
-    _check(plan, auth, record, artifact, checker)
-    return diagnostics._publish(store, auth, canonical_json_bytes(record))
+    check_bindings(plan, auth, record)
+    check_original(plan, auth, record, artifact, checker)
+    return record
 
 
-def reload(
+def receipt_identity(reference: DiagnosticRef) -> FileIdentity:
+    """Pin the reference returned by execute before it leaves the owning run.
+
+    The authorization identifies the owner, both executions and the exact plan.
+    The plan in turn fixes the input bytes, formula, row selections and checker.
+    The other half of the reference identifies every byte of the published record.
+    """
+    return FileIdentity.from_bytes(
+        b"viper.portable.verified.v1\x00" + canonical_json_bytes(reference)
+    )
+
+
+def _read_record(plan: Plan, reference: DiagnosticRef, store: Path) -> Record:
+    """Decode exactly the bytes that passed the authorization and identity checks."""
+    if reference.bitwise_anchor is not None:
+        raise VerificationError("unexpected session anchor for portable record")
+    try:
+        data = diagnostics._read_bytes(store, reference)
+    except OSError as exc:
+        raise VerificationError("cannot read portable evidence") from exc
+    try:
+        record = Record.model_validate_json(data)
+    except ValueError as exc:
+        raise VerificationError("invalid portable record") from exc
+    check_bindings(plan, reference.authorization, record)
+    return record
+
+
+def load(
+    plan: Plan,
+    reference: DiagnosticRef,
+    *,
+    expected: FileIdentity,
+    store: Path,
+) -> Record:
+    """Read a verified result without the input artifact or the Lean executable.
+
+    Use the identity saved independently by the owning run at publication.
+    Recomputing expected from a reference in the editable store defeats this check.
+    """
+    # Check the owner's pin before using the supplied reference to locate any file.
+    if receipt_identity(reference) != expected:
+        raise VerificationError("portable receipt differs from the owning run")
+    return _read_record(plan, reference, store)
+
+
+def audit(
     plan: Plan,
     reference: DiagnosticRef,
     *,
@@ -151,13 +239,7 @@ def reload(
     checker: Path,
     store: Path,
 ) -> Record:
-    """Recheck the saved executions against the caller's plan and original file."""
-    if reference.bitwise_anchor is not None:
-        raise VerificationError("unexpected session anchor for portable record")
-    data = diagnostics._read_bytes(store, reference)
-    try:
-        record = Record.model_validate_json(data)
-    except ValueError as exc:
-        raise VerificationError("invalid portable record") from exc
-    _check(plan, reference.authorization, record, artifact, checker)
+    """Reopen the pinned source and independently verify every use and result bit."""
+    record = _read_record(plan, reference, store)
+    check_original(plan, reference.authorization, record, artifact, checker)
     return record

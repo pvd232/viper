@@ -8,7 +8,7 @@ import Portable.Optimization
 Convert exact mathematical results into portable numerical
 representations and independently verify proposed results.
 
-Every accepted report must preserve the requested names,
+Every accepted result must preserve the requested names,
 ordering, numerical values and definedness policy.
 -/
 
@@ -36,22 +36,21 @@ inductive Outcome where
 
 
 /--
-An ordered collection of named numerical outcomes.
-
-The order and names are part of the report's identity.
+One metric call returns its named outcomes in the requested order.
+The checker compares field names, positions and values.
 -/
-abbrev Report := List (String × Outcome)
+abbrev MetricResult := List (String × Outcome)
 
-/-! ## 2. Report encoding and verification -/
+/-! ## 2. Metric result encoding and verification -/
 
 /--
 Encode every requested exact scalar.
 
-If any scalar overflows, reject the entire report.
+If any scalar overflows, reject the entire result.
 -/
-def encodeFields : Results → Option Report
+def encodeFields : Results → Option MetricResult
 
-  -- An empty request produces an empty report.
+  -- An empty request produces an empty result.
   | [] => some []
 
   -- Encode the current value and recursively encode the rest.
@@ -64,12 +63,12 @@ def encodeFields : Results → Option Report
 
 
 /--
-Independently verify a proposed report against exact results.
+Independently verify a proposed result against exact results.
 
 Each field must have the expected name and numerical value.
 Missing, additional or undefined fields are rejected.
 -/
-def checkFields : Results → Report → Bool
+def checkFields : Results → MetricResult → Bool
 
   -- Both lists have been consumed successfully.
   | [], [] => true
@@ -85,12 +84,12 @@ def checkFields : Results → Report → Bool
   | _, _ => false
 
 /--
-A proposed report passes independent verification if and
-only if it equals the report constructed by the encoder.
+A proposed result passes independent verification if and
+only if it equals the result constructed by the encoder.
 -/
 theorem checkFields_iff
     (values : Results)
-    (proposal : Report) :
+    (proposal : MetricResult) :
 
     checkFields values proposal = true ↔
       encodeFields values = some proposal := by
@@ -200,7 +199,7 @@ First evaluate exactly, then round each requested scalar.
 -/
 def canonical
     (request : Request)
-    (inputs : List Binding) : Option Report := do
+    (inputs : List Binding) : Option MetricResult := do
 
   let values ← expectedResults request inputs
 
@@ -208,12 +207,12 @@ def canonical
 
 
 /--
-Produce a numerical report using a certified execution plan.
+Produce a numerical result using a certified execution plan.
 -/
 def produce
     {request : Request}
     (plan : Plan request)
-    (inputs : List Binding) : Option Report := do
+    (inputs : List Binding) : Option MetricResult := do
 
   let values ← execute plan inputs
 
@@ -221,12 +220,12 @@ def produce
 
 
 /--
-Verify a proposed report against the original expression.
+Verify a proposed result against the original expression.
 -/
 def verify
     (request : Request)
     (inputs : List Binding)
-    (proposal : Report) : Bool :=
+    (proposal : MetricResult) : Bool :=
 
   match expectedResults request inputs with
 
@@ -236,7 +235,7 @@ def verify
       checkFields values proposal
 
 /--
-Every certified execution plan produces the canonical report.
+Every certified execution plan produces the canonical result.
 -/
 theorem produce_correct
     {request : Request}
@@ -256,13 +255,13 @@ theorem produce_correct
 /--
 The portable metrics acceptance rule.
 
-A proposed report is accepted exactly when it is the
+A proposed result is accepted exactly when it is the
 canonical numerical representation of the original request.
 -/
 theorem verify_iff
     (request : Request)
     (inputs : List Binding)
-    (proposal : Report) :
+    (proposal : MetricResult) :
 
     verify request inputs proposal = true ↔
       canonical request inputs = some proposal := by
@@ -276,7 +275,7 @@ theorem verify_iff
   | none =>
       simp
 
-  -- Apply our report-level encoding theorem.
+  -- Apply our result-level encoding theorem.
   | some values =>
       exact checkFields_iff values proposal
 
@@ -284,7 +283,7 @@ theorem verify_iff
 
 /--
 Any two certified execution plans for the same request
-produce identical numerical reports.
+produce identical numerical results.
 -/
 theorem plan_parity
     {request : Request}
@@ -293,58 +292,58 @@ theorem plan_parity
 
     produce left inputs = produce right inputs := by
 
-  -- Both reports equal the same canonical report.
+  -- Both results equal the same canonical result.
   rw [produce_correct left inputs]
   rw [produce_correct right inputs]
 
 
 /--
-Any two independently accepted reports are identical.
+Any two independently accepted results are identical.
 
 This includes every output name and every numerical bit.
 -/
 theorem accepted_unique
     (request : Request)
     (inputs : List Binding)
-    (first second : Report)
+    (first second : MetricResult)
     (firstAccepted : verify request inputs first = true)
     (secondAccepted : verify request inputs second = true) :
 
     first = second := by
 
-  -- Both accepted reports equal the canonical result.
+  -- Both accepted results equal the canonical result.
   have firstCanonical :=
     (verify_iff request inputs first).mp firstAccepted
 
   have secondCanonical :=
     (verify_iff request inputs second).mp secondAccepted
 
-  -- Substitute the first report into the second equality.
+  -- Substitute the first result into the second equality.
   rw [firstCanonical] at secondCanonical
 
   -- Remove the surrounding Option.some constructors.
   exact Option.some.inj secondCanonical
 
 /--
-Numerically verify the first report and compare the second
-report against it using exact equality.
+Numerically verify the first result and compare the second
+result against it using exact equality.
 -/
 def verifyPair
     (request : Request)
     (inputs : List Binding)
-    (first second : Report) : Bool :=
+    (first second : MetricResult) : Bool :=
 
   verify request inputs first && decide (first = second)
 
 
 /--
 Reusing an accepted numerical result is equivalent to
-independently verifying both numerical reports.
+independently verifying both numerical results.
 -/
 theorem verifyPair_iff
     (request : Request)
     (inputs : List Binding)
-    (first second : Report) :
+    (first second : MetricResult) :
 
     verifyPair request inputs first second = true ↔
       verify request inputs first = true ∧
@@ -357,7 +356,7 @@ theorem verifyPair_iff
   apply Iff.intro
 
   -- Forward direction.
-  -- Equal reports inherit the same verification result.
+  -- Equal results inherit the same verification result.
   · intro checked
 
     have same := checked.right
@@ -367,7 +366,7 @@ theorem verifyPair_iff
     exact And.intro checked.left checked.left
 
   -- Reverse direction.
-  -- Independently accepted reports must be identical.
+  -- Independently accepted results must be identical.
   · intro both
 
     have same :=
@@ -376,7 +375,7 @@ theorem verifyPair_iff
 
     exact And.intro both.left same
 
-/-! ## 6. Existence of accepted reports -/
+/-! ## 6. Existence of accepted results -/
 
 /--
 Every requested value lies below the binary64 overflow
@@ -391,13 +390,13 @@ def Fits (values : Results) : Prop :=
 
 /--
 Every finite collection of representable exact values
-has an encoded report.
+has an encoded result.
 -/
 private theorem encodeFields_exists
     (values : Results)
     (fits : Fits values) :
 
-    ∃ report, encodeFields values = some report := by
+    ∃ result, encodeFields values = some result := by
 
   induction values with
 
@@ -442,14 +441,14 @@ private theorem encodeFields_exists
 
       | some bits =>
 
-          -- Construct the complete encoded report.
+          -- Construct the complete encoded result.
           apply Exists.intro ((name, Outcome.binary64 bits) :: tail)
 
           simp [encodeFields, headResult, tailResult]
 
 
 /--
-Every certified plan produces an accepted report whenever
+Every certified plan produces an accepted result whenever
 evaluation succeeds and all requested results are representable.
 -/
 theorem accepted_exists
@@ -460,32 +459,32 @@ theorem accepted_exists
     (valid : expectedResults request inputs = some values)
     (fits : Fits values) :
 
-    ∃ report,
-      produce plan inputs = some report ∧
-      verify request inputs report = true := by
+    ∃ result,
+      produce plan inputs = some result ∧
+      verify request inputs result = true := by
 
   -- Obtain the encoded representation.
-  obtain ⟨report, encoded⟩ :=
+  obtain ⟨result, encoded⟩ :=
     encodeFields_exists values fits
 
-  -- Establish that it is the canonical report.
-  have result : canonical request inputs = some report := by
+  -- Establish that it is the canonical result.
+  have canonicalValue : canonical request inputs = some result := by
 
     unfold canonical
     rw [valid]
 
     exact encoded
 
-  -- Supply the report as our existence witness.
-  apply Exists.intro report
+  -- Supply the result as our existence witness.
+  apply Exists.intro result
 
   -- Prove both production and acceptance.
   apply And.intro
 
   · rw [produce_correct plan inputs]
-    exact result
+    exact canonicalValue
 
-  · exact (verify_iff request inputs report).mpr result
+  · exact (verify_iff request inputs result).mpr canonicalValue
 
 /-! ## 7. Restart separation regression tests -/
 
@@ -520,8 +519,8 @@ def request := detailedRequest a b c d
 def plan := detailedPlan a b c d
 
 
--- Construct a proposed report with a configurable score.
-def reportWith (score : Nat) : Report :=
+-- Construct a proposed result with a configurable score.
+def resultWith (score : Nat) : MetricResult :=
   [
     ("separation", Outcome.binary64 score),
     ("ac", Outcome.binary64 0x3fe5555555555555),
@@ -532,22 +531,22 @@ def reportWith (score : Nat) : Report :=
 
 
 -- Correctly rounded binary64 representation of 1/3.
-def expected := reportWith 0x3fd5555555555555
+def expected := resultWith 0x3fd5555555555555
 
 -- Exactly one representable step above the correct answer.
-def adjacent := reportWith 0x3fd5555555555556
+def adjacent := resultWith 0x3fd5555555555556
 
 
 -- The certified plan produces every expected binary64.
 #guard produce plan inputs == some expected
 
--- Two correct reports pass.
+-- Two correct results pass.
 #guard verifyPair request inputs expected expected
 
--- Two identical but incorrect reports fail.
+-- Two identical but incorrect results fail.
 #guard verifyPair request inputs adjacent adjacent == false
 
--- Incorrect ordering and incomplete reports fail.
+-- Incorrect ordering and incomplete results fail.
 #guard verify request inputs expected.reverse == false
 
 #guard verify request inputs expected.dropLast == false
@@ -557,7 +556,7 @@ def adjacent := reportWith 0x3fd5555555555556
 
 #guard (produce plan inputs.dropLast).isNone
 
--- A single overflow invalidates the entire report.
+-- A single overflow invalidates the entire result.
 #guard (encodeFields [
   ("ok", 1),
   ("huge", Rat.ofInt (2 ^ 1024))

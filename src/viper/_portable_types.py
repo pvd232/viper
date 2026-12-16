@@ -7,7 +7,11 @@ from typing import Annotated, Self
 
 from pydantic import AfterValidator, ConfigDict, Field, model_validator
 
-from ._schema import ProtocolModel
+from ._schema import NonEmptyStr, ProtocolModel
+
+# Keep every bit in transit, including the sign of a rounded zero.
+Binary64 = Annotated[int, Field(strict=True, ge=0, lt=2**64)]
+FieldBits = tuple[tuple[NonEmptyStr, Binary64], ...]
 
 
 def _unique(positions: tuple[int, ...]) -> tuple[int, ...]:
