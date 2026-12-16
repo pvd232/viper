@@ -76,6 +76,24 @@ Running `python tools/verify_portable_output.py` on both hosts preserved the
 digests. This verifies the Lean example after naming its operands. The Python
 authoring interface and the Lean request decoder remain open.
 
+### Architecture and proof maintenance
+
+[Revision 15ccb26](https://github.com/pvd232/viper/commit/15ccb26b6c7815895e4b8c0a97449af614a52f18)
+separates [binary32 decoding](../lean/Portable/Binary32.lean) from cosine,
+shares admission and rounding rules, and explains the proof steps.
+The [architecture paper](../docs/explanation/architecture.md) traces the
+claims across Python and Lean. The [component index](../docs/reference/component-index.md)
+covers 236 Python files and 38 Lean files, each exactly once.
+
+On Linux x86-64 and macOS arm64 with Lean 4.37.0, `make check-lean`
+replayed 34 modules, audited 69 named theorems and checked three generated
+files. On both hosts `python tools/verify_portable_output.py` reproduced
+the same five ordered binary64 results as the schema check above.
+The [comparison and test commands](../evidence/portable-metrics/PM-07/20261216T051214Z-b07cc715/comparison.json) record 182 passing
+Linux integration and regression tests and 42 passing macOS documentation
+and architecture tests. The three diagrams in the paper rendered in both
+light and dark themes.
+
 ## Where files go
 
 These conventions apply to portable metrics. Keep shared library guarantees here. Applications own their input selection, private data and acceptance results.

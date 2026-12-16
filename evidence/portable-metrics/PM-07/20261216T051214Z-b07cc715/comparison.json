@@ -1,0 +1,89 @@
+{
+  "run_id": "20261216T051214Z-b07cc715",
+  "target": "verifyPortableOutput",
+  "commit": "15ccb26b6c7815895e4b8c0a97449af614a52f18",
+  "command": "python tools/verify_portable_output.py",
+  "case": "Portable.Output.Example",
+  "linux": {
+    "environment": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "lean": "Lean (version 4.37.0, x86_64-unknown-linux-gnu, commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)"
+    },
+    "source_sha256": "c5fe2a284232f354c6ec63ae25fcb1bb3c2895227fe746c962a89960accefe59",
+    "input_sha256": "67566e7912ce5368da00e9e2948ace4d211aa8d2e1845c939589d52828206ee4",
+    "checker_sha256": "4c6fa7deca841bc743ec21d3e4e6af017435ae9634f3b7159f4d087c12dfc542",
+    "result_sha256": "5df7bf6f71df227b630243cd7ea4d46e7b65fa0497722c9c6ab9c8bebac8d968",
+    "results": [
+      {
+        "name": "separation",
+        "binary64": "0x3fd5555555555555"
+      },
+      {
+        "name": "ac",
+        "binary64": "0x3fe5555555555555"
+      },
+      {
+        "name": "bd",
+        "binary64": "0x0000000000000000"
+      },
+      {
+        "name": "ad",
+        "binary64": "0x0000000000000000"
+      },
+      {
+        "name": "bc",
+        "binary64": "0x0000000000000000"
+      }
+    ]
+  },
+  "macos": {
+    "environment": {
+      "os": "Darwin",
+      "architecture": "arm64",
+      "lean": "Lean (version 4.37.0, arm64-apple-darwin24.6.0, commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)"
+    },
+    "source_sha256": "c5fe2a284232f354c6ec63ae25fcb1bb3c2895227fe746c962a89960accefe59",
+    "input_sha256": "67566e7912ce5368da00e9e2948ace4d211aa8d2e1845c939589d52828206ee4",
+    "checker_sha256": "57faffb9391feb377f535ea3c363e69856b41457fc3a2277368993e29633ad61",
+    "result_sha256": "5df7bf6f71df227b630243cd7ea4d46e7b65fa0497722c9c6ab9c8bebac8d968",
+    "results": [
+      {
+        "name": "separation",
+        "binary64": "0x3fd5555555555555"
+      },
+      {
+        "name": "ac",
+        "binary64": "0x3fe5555555555555"
+      },
+      {
+        "name": "bd",
+        "binary64": "0x0000000000000000"
+      },
+      {
+        "name": "ad",
+        "binary64": "0x0000000000000000"
+      },
+      {
+        "name": "bc",
+        "binary64": "0x0000000000000000"
+      }
+    ]
+  },
+  "additional_checks": {
+    "both": {
+      "command": "make check-lean",
+      "replayed_modules": 34,
+      "audited_theorems": 69,
+      "generated_files": 3
+    },
+    "linux": {
+      "command": "python -m pytest -q tests/test_portable_expression.py tests/test_portable_cosine.py tests/test_bound_measurement.py tests/test_bound_verification.py tests/test_entity_resolution.py tests/test_metric_signature.py tests/test_diagnostic_visualization.py tests/test_probe_session.py tests/test_stage_provenance.py --tb=short --maxfail=3",
+      "passed": 182
+    },
+    "macos": {
+      "command": "python -m pytest -q tests/test_documentation.py tests/test_workflow_documentation.py tests/test_validation_architecture.py --tb=short --maxfail=3",
+      "passed": 42
+    }
+  }
+}
