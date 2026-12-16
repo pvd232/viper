@@ -2,6 +2,7 @@ import Lean
 import Batch
 import Probe
 import Portable.Correctness
+import Portable.Collection
 import Portable.Optimization
 
 /-! Audit the transitive axiom dependencies of VIPER's certification theorems.
@@ -42,6 +43,10 @@ run_cmd do
     ``Probe.dispatch_iff,
     ``Probe.packed_entry_eq,
     ``Probe.portable_sound,
+    ``Portable.Collection.mean_accepts_iff,
+    ``Portable.Collection.mean_correct,
+    ``Portable.Exact.resolveMembers_correct,
+    ``Portable.Exact.prepareMean_correct,
     ``Portable.Exact.certifies,
     ``Portable.Exact.vectorSub_correct,
     ``Portable.Exact.dotProduct_correct,

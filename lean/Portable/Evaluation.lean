@@ -1,5 +1,7 @@
 import Portable.Expression
+import Portable.Collection
 import Portable.Cosine
+
 
 /-!
 # Exact evaluation of portable mathematical expressions
@@ -36,28 +38,64 @@ abbrev Value : Shape → Type
 
 /-! ## 2. Input representation -/
 
-/-- A caller-supplied vector before numerical validation. -/
+/--
+Identify either an individual vector or a particular occurrence
+within a named collection.
+
+Two members of the same collection have distinct identities
+when their source positions differ.
+-/
+inductive InputRole where
+
+  /-- An independently supplied vector. -/
+  | single (name : String)
+
+  /-- One occurrence within a named collection. -/
+  | member (collectionName : String) (position : Nat)
+
+  deriving DecidableEq
+
+
+/--
+Extract the name associated with either kind of input.
+
+This supports the existing validation requirement that
+every input must have a nonempty name.
+-/
+def InputRole.name (role : InputRole) : String :=
+
+  match role with
+
+  | InputRole.single individualName =>
+      individualName
+
+  | InputRole.member collectionName _ =>
+      collectionName
+
+/-- A supplied vector before numerical validation. -/
 structure Binding where
-  /-- The expression input this vector supplies. -/
-  role : String
+
+  /-- Individual input identity or collection membership. -/
+  role : InputRole
 
   /-- Ordered coordinate identifiers. -/
   axis : List String
 
-  /-- Original unsigned IEEE binary32 bit patterns. -/
+  /-- Original IEEE binary32 bit patterns. -/
   words : Array Nat
 
-/-- A decoded vector whose length agrees with its axis. -/
-structure Decoded where
-  /-- The original input role. -/
-  role : String
 
-  /-- The original ordered coordinate identifiers. -/
+/-- A validated vector with exact rational coordinates. -/
+structure Decoded where
+
+  /-- Preserve the original supplied identity. -/
+  role : InputRole
+
+  /-- Preserve the original ordered coordinate identifiers. -/
   axis : List String
 
-  /-- Exact rational coordinates indexed by axis length. -/
+  /-- Require exactly one rational value per coordinate. -/
   values : Coords axis.length
-
 
 /-! ## 3. Exact binary32 decoding -/
 
@@ -82,7 +120,7 @@ The proof h establishes that the coordinate count agrees
 with the declared axis length.
 -/
 def decodeBinding (b : Binding) : Option Decoded := do
-  guard (b.role ≠ "")
+  guard (b.role.name ≠ "")
 
   -- Decode every coordinate. Any failure rejects the vector.
   let xs ← b.words.mapM decodeWord
@@ -105,6 +143,112 @@ def dotProduct {n : Nat} (x y : Coords n) : Rat :=
   let products := _root_.Vector.zipWith (· * ·) x y
   products.foldl (· + ·) 0
 
+/-! ## Collection input resolution -/
+
+/--
+Select the members belonging to a requested collection.
+
+Preserve their original order and source positions.
+Reject any selected member whose coordinate axis differs
+from the requested axis.
+
+Inputs belonging to other collections remain available
+for their own expressions.
+-/
+def resolveMembers
+    (collectionName : String)
+    (expectedAxis : List String)
+    (rows : List Decoded) :
+    Option (List (Collection.Member expectedAxis)) :=
+
+  match rows with
+
+  -- An exhausted input list contains no additional members.
+  | [] =>
+      some []
+
+  -- Separate the first supplied row from the remaining rows.
+  | currentRow :: remainingRows => do
+
+      -- Resolve the remaining collection recursively.
+      let remainingMembers ←
+        resolveMembers collectionName expectedAxis remainingRows
+
+      -- Determine how the current row participates.
+      match currentRow.role with
+
+      -- Individual vectors belong to separate expressions.
+      | InputRole.single _ =>
+          return remainingMembers
+
+      -- A collection member carries its own source position.
+      | InputRole.member suppliedName suppliedPosition =>
+
+          if suppliedName = collectionName then
+
+            -- Preserve the actual axis until alignment succeeds.
+            let suppliedMember : Collection.Member currentRow.axis :=
+              {
+                position := suppliedPosition
+                values := currentRow.values
+              }
+
+            -- Verify the exact ordering of coordinate identifiers.
+            let alignedMember ←
+              Collection.align expectedAxis suppliedMember
+
+            -- Restore the original source ordering.
+            return List.cons alignedMember remainingMembers
+
+          else
+
+            -- This row belongs to another collection.
+            return remainingMembers
+
+/--
+Validate collection membership before performing arithmetic.
+
+A successful result contains a deferred calculation.
+The calculation becomes available only after Lean has
+established that the requested mean exists.
+-/
+def prepareMean
+    {axis : List String}
+    (expectedPositions : List Nat)
+    (members : List (Collection.Member axis)) :
+    Option (Unit → Coords axis.length) :=
+
+  -- Establish all three membership requirements.
+  if validMembership :
+      expectedPositions ≠ [] ∧
+      expectedPositions.Nodup ∧
+      members.map Collection.Member.position = expectedPositions
+  then
+
+    -- Apply the theorem we proved in Collection.lean.
+    -- Its reverse implication establishes that valid membership
+    -- guarantees the existence of a mean.
+    have meanExists :
+        (Collection.mean expectedPositions members).isSome = true :=
+
+      (Collection.mean_accepts_iff expectedPositions members).mpr
+        validMembership
+
+    -- Define the calculation without executing it.
+    let computeMean : Unit → Coords axis.length :=
+
+      fun _ =>
+        Option.get
+          (Collection.mean expectedPositions members)
+          meanExists
+
+    -- Return the validated, deferred calculation.
+    some computeMean
+
+  else
+
+    -- Invalid collections cannot produce an execution plan.
+    none
 
 /-! ## 5. Expression evaluation -/
 
@@ -120,13 +264,24 @@ def bindExpr (rows : List Decoded) :
 
   -- Locate the requested role and verify its ordered axis.
   | _, .input role axis => do
-      let row ← rows.find? (fun r => r.role == role)
+      let row ← rows.find?
+        (fun candidate => candidate.role == InputRole.single role)
 
       if h : row.axis = axis then
         let v := row.values.cast (congrArg List.length h)
         return fun _ => v
       else
         none
+
+  -- Resolve and validate a collection before preparing its mean.
+  | _, Expr.mean collectionName axis expectedPositions => do
+
+      -- Retrieve every supplied member of this collection.
+      let members ←
+        resolveMembers collectionName axis rows
+
+      -- Check membership and defer the numerical calculation.
+      prepareMean expectedPositions members
 
   -- Resolve both operands before scheduling subtraction.
   | _, .vsub a b => do
@@ -205,16 +360,24 @@ private def distance : Expr .scalar :=
     (.input "a" genes)
     (.input "b" genes)
 
--- Supply fixed values for a and b.
+/-- Supply the two fixed individual vectors. -/
 private def baseInputs : List Binding :=
-  [⟨"a", genes, e1⟩,
-   ⟨"b", genes, e2⟩]
+  [
+    Binding.mk (InputRole.single "a") genes e1,
+    Binding.mk (InputRole.single "b") genes e2
+  ]
 
--- Vary c and d independently.
-private def inputs (c d : Array Nat) : List Binding :=
+
+/-- Supply the two additional comparison vectors. -/
+private def inputs
+    (c : Array Nat)
+    (d : Array Nat) : List Binding :=
+
   baseInputs ++
-    [⟨"c", genes, c⟩,
-     ⟨"d", genes, d⟩]
+    [
+      Binding.mk (InputRole.single "c") genes c,
+      Binding.mk (InputRole.single "d") genes d
+    ]
 
 
 -- Binary32 decoding.
@@ -261,10 +424,12 @@ private def large : Expr .scalar :=
 -- Incorrect coordinate counts must reject the request.
 #guard (evaluate separation (inputs #[0] e2)).isNone
 
--- Reversed coordinates must reject the request.
+-- Reject an individual vector with reversed coordinates.
 #guard (evaluate distance
-  [⟨"a", genes.reverse, e1⟩,
-   ⟨"b", genes, e2⟩]).isNone
+  [
+    Binding.mk (InputRole.single "a") genes.reverse e1,
+    Binding.mk (InputRole.single "b") genes e2
+  ]).isNone
 
 -- Deliberately reverse the outer scalar subtraction.
 -- The signed example must distinguish this incorrect formula.
@@ -276,6 +441,63 @@ private def reversedSeparation : Expr .scalar :=
 -- The original formula returns +1 for these same inputs.
 #guard evaluate reversedSeparation (inputs e1 e2) == some (-1)
 
+/-! ### Collection expression regression checks -/
+
+/--
+Three source occurrences, including two numerically identical
+vectors with distinct source positions.
+-/
+private def firstMean : Expr (.vector genes) :=
+  Expr.mean "A" genes [4, 9, 12]
+
+
+/-- A second collection containing a single occurrence. -/
+private def secondMean : Expr (.vector genes) :=
+  Expr.mean "B" genes [4]
+
+
+/-- Interleave collections to exercise independent resolution. -/
+private def collectionInputs : List Binding :=
+  [
+    Binding.mk (InputRole.member "A" 4) genes e1,
+    Binding.mk (InputRole.member "B" 4) genes e2,
+    Binding.mk (InputRole.member "A" 9) genes e1,
+    Binding.mk (InputRole.member "A" 12) genes e2
+  ]
+
+
+-- Verify that repeated numerical values contribute independently.
+#guard evaluate firstMean collectionInputs ==
+  some #v[(2 / 3 : Rat), (1 / 3 : Rat)]
+
+
+-- Verify that a singleton preserves its original value.
+#guard evaluate secondMean collectionInputs ==
+  some #v[(0 : Rat), (1 : Rat)]
+
+
+-- Compose collection means with an existing metric.
+private def collectionDistance : Expr .scalar :=
+  squaredDistance firstMean secondMean
+
+
+-- Verify the exact squared distance between unequal collections.
+#guard evaluate collectionDistance collectionInputs ==
+  some (8 / 9 : Rat)
+
+
+-- Removing the final occurrence invalidates collection A.
+#guard (evaluate firstMean collectionInputs.dropLast).isNone
+
+
+-- An unexpected source position must invalidate the expression.
+private def substitutedInputs : List Binding :=
+  collectionInputs.dropLast ++
+    [
+      Binding.mk (InputRole.member "A" 99) genes e2
+    ]
+
+#guard (evaluate firstMean substitutedInputs).isNone
 
 end
 

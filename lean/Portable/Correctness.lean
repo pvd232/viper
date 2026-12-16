@@ -109,7 +109,7 @@ def inputSpec (role : String) (axis : List String) :
   | [] => none
 
   | row :: rest =>
-      if row.role = role then
+      if row.role = InputRole.single role then
         if h : row.axis = axis then
           some (row.values.cast (congrArg List.length h))
         else
@@ -151,7 +151,7 @@ theorem input_correct
 
       -- Either the first row matches the requested role,
       -- or resolution continues through the remaining rows.
-      by_cases hr : row.role = role
+      by_cases hr : row.role = InputRole.single role
 
       · rw [ite_eq_left hr, beq_iff_eq.mpr hr]
 
@@ -164,6 +164,289 @@ theorem input_correct
         -- Apply the result already established for the tail.
         exact ih
 
+/-! ## Collection membership specification -/
+
+/--
+Select a source occurrence belonging to a requested collection.
+
+Return its original position and complete decoded row.
+Ignore individual inputs and members of other collections.
+-/
+def selectMember
+    (collectionName : String)
+    (row : Decoded) :
+    Option (Nat × Decoded) :=
+
+  match row.role with
+
+  | InputRole.single _ =>
+      none
+
+  | InputRole.member suppliedName suppliedPosition =>
+
+      if suppliedName = collectionName then
+        some (suppliedPosition, row)
+      else
+        none
+
+
+/--
+Convert a selected source occurrence into an aligned member.
+
+The accumulated result remains unavailable if any selected
+occurrence has an incompatible coordinate axis.
+-/
+private def prependMember
+    (expectedAxis : List String)
+    (occurrence : Nat × Decoded)
+    (remaining : Option (List (Collection.Member expectedAxis))) :
+    Option (List (Collection.Member expectedAxis)) := do
+
+  let position : Nat := occurrence.fst
+  let row : Decoded := occurrence.snd
+
+  -- Require successful alignment of the remaining members.
+  let remainingMembers ← remaining
+
+  -- Preserve the actual axis and original source position.
+  let suppliedMember : Collection.Member row.axis :=
+    {
+      position := position
+      values := row.values
+    }
+
+  -- Require agreement with the requested axis.
+  let alignedMember ←
+    Collection.align expectedAxis suppliedMember
+
+  return List.cons alignedMember remainingMembers
+
+
+/--
+Mathematical specification of collection resolution.
+
+First select the relevant occurrences in source order.
+Then require every selected occurrence to be aligned.
+-/
+def membersSpec
+    (collectionName : String)
+    (expectedAxis : List String)
+    (rows : List Decoded) :
+    Option (List (Collection.Member expectedAxis)) :=
+
+  let selected : List (Nat × Decoded) :=
+    rows.filterMap (selectMember collectionName)
+
+  selected.foldr
+    (prependMember expectedAxis)
+    (some [])
+
+
+/--
+The executable recursive resolver agrees with the specification
+that independently selects and aligns collection members.
+-/
+theorem resolveMembers_correct
+    (collectionName : String)
+    (expectedAxis : List String)
+    (rows : List Decoded) :
+
+    resolveMembers collectionName expectedAxis rows =
+      membersSpec collectionName expectedAxis rows := by
+
+  induction rows with
+
+  -- Both implementations return an empty collection.
+  | nil =>
+      rfl
+
+  -- Establish correctness for one additional supplied row.
+  | cons currentRow remainingRows remainingCorrect =>
+
+      -- Expand one recursive step of the executable resolver.
+      rw [resolveMembers]
+
+      -- Replace the recursive calculation with its specification.
+      rw [remainingCorrect]
+
+      -- Expand the mathematical selection procedure.
+      unfold membersSpec
+
+      rw [List.filterMap_cons]
+
+      -- Consider each possible kind of input.
+      cases roleIdentity : currentRow.role with
+
+      -- Individual vectors are ignored by both implementations.
+      | single individualName =>
+          simp [selectMember, roleIdentity]
+
+      -- Collection members require an additional name comparison.
+      | member suppliedName suppliedPosition =>
+
+          by_cases sameCollection :
+              suppliedName = collectionName
+
+          -- Both implementations preserve and align this member.
+          · simp [
+              selectMember,
+              roleIdentity,
+              sameCollection,
+              prependMember
+            ]
+
+          -- Both implementations ignore this unrelated member.
+          · simp [
+              selectMember,
+              roleIdentity,
+              sameCollection
+            ]
+
+/-! ## Mathematical specification of collection means -/
+
+/--
+Compute the mathematical mean independently at each coordinate.
+
+For coordinate j, collect every member's j-th value,
+sum those values and divide by the collection size.
+-/
+private def coordinateMean
+    {axis : List String}
+    (members : List (Collection.Member axis)) :
+    Coords axis.length :=
+
+  _root_.Vector.ofFn fun coordinate : Fin axis.length =>
+
+    -- Extract one coordinate across the entire collection.
+    let coordinateValues : List Rat :=
+      members.map
+        (fun member => member.values[coordinate.val])
+
+    -- Sum the coordinate values using exact rational addition.
+    let coordinateTotal : Rat :=
+      coordinateValues.foldr
+        (fun value subtotal => value + subtotal)
+        0
+
+    -- Convert the collection size into an exact rational.
+    let memberCount : Rat := members.length
+
+    coordinateTotal / memberCount
+
+
+/--
+The mathematical meaning of a collection mean.
+
+The result exists precisely when the requested collection
+is nonempty and all expected occurrences are present in order.
+-/
+def meanSpec
+    {axis : List String}
+    (expectedPositions : List Nat)
+    (members : List (Collection.Member axis)) :
+    Option (Coords axis.length) :=
+
+  if expectedPositions ≠ [] ∧
+      expectedPositions.Nodup ∧
+      members.map Collection.Member.position = expectedPositions
+  then
+    some (coordinateMean members)
+  else
+    none
+
+/--
+Executing a prepared mean agrees with the mathematical
+coordinatewise definition for every supplied collection.
+
+This includes successful calculations and rejected collections.
+-/
+theorem prepareMean_correct
+    {axis : List String}
+    (expectedPositions : List Nat)
+    (members : List (Collection.Member axis)) :
+
+    runPlan (prepareMean expectedPositions members) =
+      meanSpec expectedPositions members := by
+
+  -- Expose the executable membership checks.
+  unfold prepareMean
+
+  -- Generate separate proof obligations for valid and
+  -- invalid collection membership.
+  split
+
+  -- Case 1. The collection satisfies every requirement.
+  · rename_i validMembership
+
+    unfold meanSpec
+
+    -- The mathematical specification accepts this collection.
+    rw [ite_eq_left validMembership]
+
+    -- Recover the proof that the executable mean exists.
+    have meanExists :
+        (Collection.mean expectedPositions members).isSome = true :=
+
+      (Collection.mean_accepts_iff expectedPositions members).mpr
+        validMembership
+
+    -- Give the successfully computed vector a descriptive name.
+    let computedMean : Coords axis.length :=
+      Option.get
+        (Collection.mean expectedPositions members)
+        meanExists
+
+    -- Establish the relationship between the optional result
+    -- and the extracted vector.
+    have computationSucceeded :
+        Collection.mean expectedPositions members =
+          some computedMean :=
+
+      Option.eq_some_of_isSome meanExists
+
+    -- Express the remaining goal as equality of two vectors.
+    change some computedMean = some (coordinateMean members)
+
+    -- Equality of the underlying vectors establishes equality
+    -- of the two successful optional results.
+    apply congrArg some
+
+    -- Two vectors are equal if every coordinate is equal.
+    apply _root_.Vector.ext
+
+    intro coordinate
+    intro coordinateInBounds
+
+    -- Expose the independent mathematical calculation.
+    unfold coordinateMean
+
+    rw [_root_.Vector.getElem_ofFn]
+
+    -- Apply our previously established arithmetic theorem.
+    have coordinateCorrect :=
+      Collection.mean_correct
+        expectedPositions
+        members
+        computedMean
+        computationSucceeded
+        coordinate
+        coordinateInBounds
+
+    -- Express mathematical summation using a right fold.
+    rw [List.sum_eq_foldr] at coordinateCorrect
+
+    -- The existing theorem now matches our proof obligation.
+    exact coordinateCorrect
+
+  -- Case 2. The collection violates a membership requirement.
+  · rename_i invalidMembership
+
+    unfold meanSpec
+
+    -- Both the executable calculation and specification reject.
+    change (none : Option (Coords axis.length)) = _
+
+    rw [ite_eq_right invalidMembership]
 
 /-! ## 4. Mathematical expression semantics -/
 
@@ -193,6 +476,14 @@ def denote (rows : List Decoded) :
 
   | _, .input role axis =>
       inputSpec role axis rows
+  -- A collection mean derives its meaning from the selected
+  -- source occurrences and their coordinatewise mean.
+  | _, Expr.mean collectionName axis expectedPositions => do
+
+      let members ←
+        membersSpec collectionName axis rows
+
+      meanSpec expectedPositions members
 
   | _, .vsub a b =>
       both subSpec (denote rows a) (denote rows b)
@@ -231,6 +522,31 @@ theorem bindExpr_correct
   -- Base case. Inputs are correct by the lookup theorem.
   | input role axis =>
       exact input_correct rows role axis
+
+  -- Collection means are resolved from supplied source rows.
+  | mean collectionName axis expectedPositions =>
+
+      -- Expand the executable implementation.
+      rw [bindExpr]
+
+      -- Expand the mathematical specification.
+      rw [denote]
+
+      -- Substitute the independently verified member resolution.
+      rw [resolveMembers_correct]
+
+      -- Consider successful and unsuccessful member resolution.
+      cases membersSpec collectionName axis rows with
+
+      -- Both implementations reject an unavailable collection.
+      | none =>
+          rfl
+
+      -- Both implementations agree on the resulting mean.
+      | some resolvedMembers =>
+          exact prepareMean_correct
+            expectedPositions
+            resolvedMembers
 
   -- Vector subtraction.
   | vsub a b ha hb =>

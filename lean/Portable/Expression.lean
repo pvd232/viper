@@ -35,6 +35,21 @@ inductive Expr : Shape → Type where
   /-- Reference a named vector supplied by the caller. -/
   | input (role : String) (axis : List String) :
       Expr (.vector axis)
+  /--
+  Compute the componentwise arithmetic mean of a collection.
+
+  The collection name identifies the group of supplied vectors.
+  The axis specifies the required coordinate ordering.
+  The positions specify exactly which source occurrences belong
+  to this collection.
+
+  The resulting expression is itself a vector.
+  -/
+  | mean
+      (collectionName : String)
+      (axis : List String)
+      (expectedPositions : List Nat) :
+      Expr (.vector axis)
 
   /-- Subtract two vectors sharing the same ordered coordinates. -/
   | vsub {axis : List String} :

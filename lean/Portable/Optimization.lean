@@ -377,12 +377,14 @@ private def e1 : Array Nat := #[0x3f800000, 0]
 private def e2 : Array Nat := #[0, 0x3f800000]
 
 -- Corresponding inputs are identical.
+/-- Individual vector inputs for the original plan regression. -/
 private def sample : List Binding :=
-  [⟨"a", ["x", "y"], e1⟩,
-   ⟨"b", ["x", "y"], e2⟩,
-   ⟨"c", ["x", "y"], e1⟩,
-   ⟨"d", ["x", "y"], e2⟩]
-
+  [
+    Binding.mk (InputRole.single "a") ["x", "y"] e1,
+    Binding.mk (InputRole.single "b") ["x", "y"] e2,
+    Binding.mk (InputRole.single "c") ["x", "y"] e1,
+    Binding.mk (InputRole.single "d") ["x", "y"] e2
+  ]
 -- Scalar-only execution produces the expected score.
 #guard execute scoreOnly sample ==
   some [("separation", 1)]
@@ -406,6 +408,75 @@ private def sample : List Binding :=
 -- Both plans reject missing input roles.
 #guard (execute scoreOnly sample.dropLast).isNone
 #guard (execute withComponents sample.dropLast).isNone
+/-! ### Optimized execution over collection means -/
+
+/-- Shared coordinate ordering for all four collections. -/
+private def sharedAxis : List String :=
+  ["x", "y"]
+
+/-- Collection A contains three source occurrences. -/
+private def meanA : Expr (.vector sharedAxis) :=
+  Expr.mean "A" sharedAxis [4, 9, 12]
+
+/-- Collection B contains one source occurrence. -/
+private def meanB : Expr (.vector sharedAxis) :=
+  Expr.mean "B" sharedAxis [4]
+
+/-- Collection C contains one source occurrence. -/
+private def meanC : Expr (.vector sharedAxis) :=
+  Expr.mean "C" sharedAxis [7]
+
+/-- Collection D contains two source occurrences. -/
+private def meanD : Expr (.vector sharedAxis) :=
+  Expr.mean "D" sharedAxis [2, 8]
+
+
+/-- Supply aligned vectors with unequal collection sizes. -/
+private def restartInputs : List Binding :=
+  [
+    Binding.mk (InputRole.member "A" 4) sharedAxis e1,
+    Binding.mk (InputRole.member "A" 9) sharedAxis e1,
+    Binding.mk (InputRole.member "A" 12) sharedAxis e2,
+
+    Binding.mk (InputRole.member "B" 4) sharedAxis e2,
+
+    Binding.mk (InputRole.member "C" 7) sharedAxis e1,
+
+    Binding.mk (InputRole.member "D" 2) sharedAxis e1,
+    Binding.mk (InputRole.member "D" 8) sharedAxis e2
+  ]
+
+
+/-- Reuse the existing scalar-only execution plan. -/
+private def restartScoreOnly :=
+  scalarPlan meanA meanB meanC meanD
+
+
+/-- Reuse the existing multi-output execution plan. -/
+private def restartWithComponents :=
+  detailedPlan meanA meanB meanC meanD
+
+
+-- Verify the optimized calculation.
+#guard execute restartScoreOnly restartInputs ==
+  some [("separation", (1 / 3 : Rat))]
+
+
+-- Verify every component of the expanded calculation.
+#guard execute restartWithComponents restartInputs ==
+  some [
+    ("separation", (1 / 3 : Rat)),
+    ("ac", (2 / 3 : Rat)),
+    ("bd", (1 / 2 : Rat)),
+    ("ad", (1 / 2 : Rat)),
+    ("bc", (0 : Rat))
+  ]
+
+
+-- Both execution plans must reject a missing occurrence.
+#guard (execute restartScoreOnly restartInputs.dropLast).isNone
+
+#guard (execute restartWithComponents restartInputs.dropLast).isNone
 
 end
 
