@@ -1,3 +1,4 @@
+import Portable.Certification.Sharing
 import Portable.Certification.Projection
 import Portable.Certification.Batch
 import Lean
@@ -14,6 +15,45 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Sharing.path_order,
+    ``Portable.Certification.Sharing.unique_paths,
+    ``Portable.Certification.Sharing.trace_iff,
+    ``Portable.Certification.Sharing.bad_use,
+    ``Portable.Certification.Sharing.bucket_iff,
+    ``Portable.Certification.Sharing.step_ok,
+    ``Portable.Certification.Sharing.run_ok,
+    ``Portable.Certification.Sharing.gather_ok,
+    ``Portable.Certification.Sharing.execution_eq,
+    ``Portable.Certification.Sharing.decode_iff,
+    ``Portable.Certification.Sharing.graph_witnesses,
+    ``Portable.Certification.Sharing.P.member_origin,
+    ``Portable.Certification.Sharing.uses_preserved,
+    ``Portable.Certification.Sharing.annotated_trace,
+    ``Portable.Certification.Sharing.occurrence_order,
+    ``Portable.Certification.Sharing.discovery_complete,
+    ``Portable.Certification.Sharing.table_exact,
+    ``Portable.Certification.Sharing.interning_iff,
+    ``Portable.Certification.Sharing.conflicting_declarations,
+    ``Portable.Certification.Sharing.restore_roles,
+    ``Portable.Certification.Sharing.restore_fields,
+    ``Portable.Certification.Sharing.lower_exact,
+    ``Portable.Certification.Sharing.complete_results,
+    ``Portable.Certification.Sharing.typed_iff,
+    ``Portable.Certification.Sharing.lower_typed,
+    ``Portable.Certification.Sharing.ordinal_conflict,
+    ``Portable.Certification.Sharing.projection_first,
+    ``Portable.Certification.Sharing.projected_success_iff,
+    ``Portable.Certification.Sharing.projected_key_iff,
+    ``Portable.Certification.Sharing.projected_expansion,
+    ``Portable.Certification.Sharing.ordinal_after_projection,
+    ``Portable.Certification.Sharing.projected_witnesses,
+    ``Portable.Certification.Sharing.classes_iff,
+    ``Portable.Certification.Sharing.expansion_preserves_request,
+    ``Portable.Certification.Sharing.index_iff,
+    ``Portable.Certification.Sharing.field_witnesses,
+    ``Portable.Certification.Sharing.audit_witnesses,
+    ``Portable.Certification.Sharing.discovery_witnesses,
+    ``Portable.Certification.Sharing.malformed_witnesses,
     ``Portable.Certification.Projection.projection_preserves_occurrences,
     ``Portable.Certification.Projection.invalid_rejected,
     ``Portable.Certification.Projection.source_order,
@@ -114,6 +154,9 @@ run_cmd do
     ``Portable.total
   ]
   let required := #[
+    ``Portable.Certification.Sharing.uses_preserved,
+    ``Portable.Certification.Sharing.interning_iff,
+    ``Portable.Certification.Sharing.expansion_preserves_request,
     ``Portable.Certification.Batch.batch_acceptance_iff,
     ``Portable.Certification.Projection.projection_preserves_occurrences
   ]
@@ -163,6 +206,164 @@ run_cmd do
       Valid s qs ∧ p.identity = s.identity ∧ p.axis = s.axis ∧ p.selection = qs ∧
       p.groups = qs.map (members s) ∧
       ∀ i j, read p i j = (qs[i]?.bind fun q => (members s q)[j]?))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
+run_cmd do
+  let target := ``Portable.Certification.Sharing.uses_preserved
+  let expected ← `(∀ (env : Env) (x : Tree Label) (us : List (Use Label)),
+      authenticate (bound env) x = some us ↔ us = trace x ∧
+        us.map Prod.fst = paths x ∧ (us.map Prod.fst).Nodup ∧
+        ∀ u ∈ us, bound env u = true)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+
+open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
+run_cmd do
+  let target := ``Portable.Certification.Sharing.interning_iff
+  let expected ← `(∀ (hash : Tree Key → Nat) (env : Envs) (fs : Fields) (x y : Occ),
+      (∃ out i, discover hash env fs = some out ∧ (x,i) ∈ out ∧ (y,i) ∈ out) ↔
+        (∀ f ∈ fs, ordered env fs f.1.call = true) ∧
+        (∀ r ∈ records fs, bound (env r.1.call) r.2 = true) ∧
+        ordinalsAgree fs ∧ distinctNames fs ∧ (∀ f ∈ fs, typed f.2 .scalar = true) ∧
+        x ∈ occurrences fs ∧ y ∈ occurrences fs ∧
+        scope x.1 = scope y.1 ∧ erase x.2.2 = erase y.2.2)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+
+open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
+run_cmd do
+  let target := ``Portable.Certification.Sharing.discovery_complete
+  let expected ← `(∀ (hash : Tree Key → Nat) (env : Envs) (fs : Fields),
+      (discover hash env fs).map (List.map Prod.fst) =
+        if ready env fs then some (occurrences fs) else none)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+
+open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
+run_cmd do
+  let target := ``Portable.Certification.Sharing.conflicting_declarations
+  let expected ← `(∀ (hash : Tree Key → Nat) (env : Envs) (fs : Fields)
+        (a b : Address) (p q : Path) (n : String) (ax ay : List String)
+        (o v : Origin) (ps : List Nat) (sameCall : a.call = b.call)
+        (hx : (a,p,some n,⟨1,"exact/binary64-nearest-even",.input ax o⟩) ∈ records fs)
+        (hy : (b,q,some n,⟨1,"exact/binary64-nearest-even",.mean ay ps v⟩) ∈ records fs),
+      discover hash env fs = none)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+
+open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
+run_cmd do
+  let target := ``Portable.Certification.Sharing.expansion_preserves_request
+  let expected ← `(∀ {V : Type} (a : Algebra Key V) (env : Envs) (fs : Fields)
+        (code : List (Instr Key)) (roots : Roots) (us : List Record) (links : List Nat),
+      audit env fs code roots us links = true ↔
+        fs ≠ [] ∧ (fs.map Prod.fst).Nodup ∧
+        (fs.map fun f => scope f.1).Pairwise Eq ∧
+        (∀ f ∈ fs, ordered env fs f.1.call = true) ∧
+        (∀ r ∈ records fs, bound (env r.1.call) r.2 = true) ∧
+        ordinalsAgree fs ∧ distinctNames fs ∧ (∀ f ∈ fs, HasShape f.2 .scalar) ∧
+        us = records fs ∧ roots.map Prod.fst = fs.map Prod.fst ∧
+        references code roots fs = links.map some ∧
+        (∀ i < code.length, i ∈ links) ∧
+        (∃ ts, run build [] code = some ts ∧ ts.Nodup) ∧
+        decode code (roots.map Prod.snd) = some (fs.map fun f => erase f.2) ∧
+        reconstruct code roots us = some (fs.map Prod.snd) ∧
+        execute a code (roots.map Prod.snd) = some (fs.map fun f => eval a (erase f.2)))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+
+open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
+run_cmd do
+  let target := ``Portable.Certification.Sharing.typed_iff
+  let expected ← `(∀ (x : Tree Label) (s : Portable.Shape), typed x s = true ↔ HasShape x s)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+
+open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
+run_cmd do
+  let target := ``Portable.Certification.Sharing.lower_typed
+  let expected ← `(∀ (o : String → Origin) {s : Portable.Shape} (x : Portable.Expr s), HasShape (lower o x) s)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+
+open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
+run_cmd do
+  let target := ``Portable.Certification.Sharing.lower_exact
+  let expected ← `(∀ (o : String → Origin) {s : Portable.Shape} (x : Portable.Expr s),
+      eval exactOps (erase (lower o x)) = (meaning o x).map (pack s))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+
+open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
+run_cmd do
+  let target := ``Portable.Certification.Sharing.complete_results
+  let expected ← `(∀ {V : Type} (a : Algebra Key V) (code : List (Instr Key)) (ids : List Nat)
+        (ts : List (Tree Key)) (_ : check code ids ts = true),
+      results a code ids = ts.mapM (eval a))
   liftTermElabM do
     let ty ← Term.elabType expected
     Term.synthesizeSyntheticMVarsNoPostponing
