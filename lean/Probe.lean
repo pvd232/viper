@@ -122,7 +122,7 @@ theorem header_roundtrip (n : Nat) (op : UInt8) (hn : n ≤ 8388608) (ho : op �
     simpa using in_word ByteArray.empty ⟨#[op]⟩ n bound
   have last : (put32 n ++ ⟨#[op]⟩)[4]! = op := by
     have h := at_byte (put32 n) ⟨#[op]⟩ ByteArray.empty 0 (by change 0 < 1; decide)
-    simpa only [ByteArray.append_empty, put32_size, Nat.add_zero] using h
+    simpa only [ByteArray.append_empty, put32_size, Nat.add_zero] using! h
   have one : (⟨#[op]⟩ : ByteArray).size = 1 := rfl
   unfold header
   rw [word, last]

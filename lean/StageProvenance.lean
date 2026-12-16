@@ -53,8 +53,7 @@ theorem producer_unique {plan : List String} {done : List (Stage R)} {complete :
     (same : a.name = b.name) : i = j := by
   obtain ⟨unique, pre, _⟩ := (order_iff ..).mp valid
   obtain ⟨bound, _⟩ := List.getElem?_eq_some_iff.mp hi
-  apply List.getElem?_inj (xs := done.map Stage.name) (by simpa using bound)
-    (pre.sublist.nodup unique)
+  apply ((pre.sublist.nodup unique).getElem?_inj (i := i) (by simpa using bound)).mp
   simp [List.getElem?_map, hi, hj, same]
 
 /-- Only actually executed computations require a local invocation receipt. -/

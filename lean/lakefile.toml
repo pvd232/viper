@@ -14,13 +14,13 @@ roots = ["Profiles.ControlFit"]
 name = "Wire"
 roots = ["Wire", "WireProof", "PackedFit", "FrameCodec"]
 
-[[lean_exe]]
-name = "probe"
-root = "Probe"
-
 [[lean_lib]]
 name = "Delivery"
 roots = ["Delivery", "CertifiedEntry", "MetricSignature", "Bridge", "Diagnostic", "Occurrence", "Batch", "StageProvenance", "MetricAddress"]
 
 [[lean_lib]]
 name = "Portable"
+
+[[lean_exe]]
+name = "probe"
+root = "Probe"

@@ -43,7 +43,7 @@ def relates (a : Table K S R) (k : K) (v : S × R) : Prop :=
 theorem position_unique (a : Table K S R) (k : K) {i j : Nat} {r t : R}
     (hi : a.rows[i]? = some (k, r)) (hj : a.rows[j]? = some (k, t)) : i = j := by
   obtain ⟨bound, _⟩ := List.getElem?_eq_some_iff.mp hi
-  apply List.getElem?_inj (xs := a.rows.map Prod.fst) (by simpa using bound) a.distinct
+  apply (a.distinct.getElem?_inj (i := i) (by simpa using bound)).mp
   simp only [List.getElem?_map, hi, hj]
   rfl
 

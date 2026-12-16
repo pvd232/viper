@@ -39,7 +39,7 @@ theorem extract_correct (xs : List T) :
     refine ⟨h, ?_, ?_⟩
     · rw [List.length_take, List.length_drop]; omega
     · intro i hi
-      rw [List.getElem?_take, if_pos hi, List.getElem?_drop]
+      rw [List.getElem?_take, ite_eq_left hi, List.getElem?_drop]
   unfold extract
   split
   · rename_i h

@@ -101,7 +101,7 @@ theorem counted_reads {α : Type} (p : ByteArray → Reader α) (enc : α → By
   have proof := loop p enc vs ok (List.range' 0 vs.length) (by simp) [] (a ++ put32 vs.length) b
   simp only [List.append_nil,ByteArray.append_assoc,ByteArray.size_append,put32_size] at proof
   simp only [counted,ByteArray.append_assoc,readList,StateT.run_bind,u32_roundtrip a _ _ bound,
-    step,StateT.run_get,pure_bind,if_neg fits,Std.Legacy.Range.forIn_eq_forIn_range',
+    step,StateT.run_get,pure_bind,ite_eq_right fits,Std.Legacy.Range.forIn_eq_forIn_range',
     Std.Legacy.Range.size,Nat.sub_zero,Nat.add_sub_cancel,Nat.div_one,proof,
     List.reverse_reverse,ByteArray.size_append,put32_size]
   rfl
@@ -176,7 +176,7 @@ theorem header {s : Wire.Scope} (h : ScopeOK s) : Reads readScope (scope s) s :=
   apply Reads.bind (string h.interp)
   have valid := h.valid
   unfold hex at valid
-  simp only [valid, if_true, pure_bind]
+  simp only [valid, ite_true]
   exact done s
 
 theorem labels {xs : List String} (h : Fits Label xs) :
@@ -247,9 +247,9 @@ theorem finish {nonce : String} {f : Frame} (h : Encodable nonce f) :
   apply Reads.finish (string h.nonceLabel)
   have ok := h.nonceOK
   unfold hex at ok
-  simp only [ok, if_true, pure_bind]
+  simp only [ok, ite_true]
   apply Reads.finish (string (s := "VIPER-PACK-1") (by unfold Label; decide))
-  simp only [beq_self_eq_true, if_true]
+  simp only [beq_self_eq_true, ite_true]
   apply Reads.finish (header h.src)
   apply Reads.finish (labels h.ids)
   apply Reads.finish (table h.rows)
@@ -259,7 +259,7 @@ theorem finish {nonce : String} {f : Frame} (h : Encodable nonce f) :
   apply Reads.finish (labels h.axis)
   apply Reads.finish (hits h.hits)
   intro a
-  simp only [ByteArray.append_empty,StateT.run_bind,StateT.run_get,pure_bind,beq_self_eq_true,if_true]
+  simp only [ByteArray.append_empty,StateT.run_bind,StateT.run_get,pure_bind,beq_self_eq_true,ite_true]
   rfl
 
 /-- Parsing consumes the entire body and recovers every field in order. -/

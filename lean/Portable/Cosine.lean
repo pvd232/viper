@@ -188,7 +188,8 @@ def nearest (a b u : Nat) : Prop :=
 /-- The executable needs only the two immediate neighbors. -/
 theorem nearest_iff (a b u : Nat) :
     Rounding.accepts units64 oneCode a b u = true ↔ nearest a b u := by
-  simp only [Rounding.accepts, decide_eq_true_eq, nearest, Rounding.midpoint]
+  simp only [Rounding.accepts, decide_eq_true_eq]
+  simp only [nearest, Rounding.midpoint]
   constructor
   · rintro ⟨hb, htop, lo, hi⟩
     refine ⟨hb, htop, ?_, ?_⟩

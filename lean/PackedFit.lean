@@ -282,7 +282,7 @@ theorem slice_roundtrip (pre data post : ByteArray) :
 
 theorem take_done (buf : ByteArray) (off n : Nat) (hle : ¬off+n > buf.size) :
     (take buf n).run off = .ok (off,off+n) := by
-  simp only [take, StateT.run_bind, StateT.run_get, pure_bind, if_neg hle]
+  simp only [take, StateT.run_bind, StateT.run_get, pure_bind, ite_eq_right hle]
   rfl
 
 theorem vector_roundtrip (pre data post : ByteArray) (n : Nat) (h : data.size = 4*n) :
@@ -321,7 +321,7 @@ theorem u32_roundtrip (pre post : ByteArray) (x : Nat) (h : x < 2^32) :
 
 theorem utf8_roundtrip (s : String) : String.fromUTF8? s.toUTF8 = some s := by
   change String.fromUTF8? s.toByteArray = _
-  rw [String.fromUTF8?, dif_pos s.isValidUTF8]
+  rw [String.fromUTF8?, dite_eq_left s.isValidUTF8]
   rfl
 
 theorem label_roundtrip (pre post : ByteArray) (s : String)
@@ -340,6 +340,6 @@ theorem label_roundtrip (pre post : ByteArray) (s : String)
   have step {α β : Type} (v : α) (g : α → Except String β) :
       (Except.ok v >>= g) = g v := rfl
   dsimp [buf,n] at sl le
-  simp only [step,beq_iff_eq,if_neg hn,pure_bind,StateT.run_bind,take_done _ _ _ le, sl,utf8_roundtrip]
+  simp only [step,beq_iff_eq,ite_eq_right hn,StateT.run_bind,take_done _ _ _ le, sl,utf8_roundtrip]
   rfl
 end PackedFit
