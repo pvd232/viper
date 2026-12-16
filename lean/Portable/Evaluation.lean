@@ -266,6 +266,17 @@ private def large : Expr .scalar :=
   [⟨"a", genes.reverse, e1⟩,
    ⟨"b", genes, e2⟩]).isNone
 
+-- Deliberately reverse the outer scalar subtraction.
+-- The signed example must distinguish this incorrect formula.
+private def reversedSeparation : Expr .scalar :=
+  match separation with
+  | .scale k (.sub x y) => .scale k (.sub y x)
+  | e => e
+
+-- The original formula returns +1 for these same inputs.
+#guard evaluate reversedSeparation (inputs e1 e2) == some (-1)
+
+
 end
 
 end Portable.Exact

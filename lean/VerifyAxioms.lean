@@ -1,6 +1,7 @@
 import Lean
 import Batch
 import Probe
+import Portable.Correctness
 
 /-! Audit the transitive axiom dependencies of VIPER's certification theorems.
 Run `lake -q lean VerifyAxioms.lean` from the Lean project directory. -/
@@ -41,6 +42,11 @@ run_cmd do
     ``Probe.packed_entry_eq,
     ``Probe.portable_sound,
     ``Portable.Exact.certifies,
+    ``Portable.Exact.vectorSub_correct,
+    ``Portable.Exact.dotProduct_correct,
+    ``Portable.Exact.input_correct,
+    ``Portable.Exact.bindExpr_correct,
+    ``Portable.Exact.evaluate_correct,
     ``Portable.certified_parity,
     ``Portable.numerical_iff,
     ``Portable.total
