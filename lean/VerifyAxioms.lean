@@ -1,3 +1,5 @@
+import Portable.Certification.Projection
+import Portable.Certification.Batch
 import Lean
 import Batch
 import StageProvenance
@@ -12,6 +14,25 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Projection.projection_preserves_occurrences,
+    ``Portable.Certification.Projection.invalid_rejected,
+    ``Portable.Certification.Projection.source_order,
+    ``Portable.Certification.Projection.repeated_use_witness,
+    ``Portable.Certification.Projection.original_index,
+    ``Portable.Certification.Projection.replay_iff,
+    ``Portable.Certification.Projection.boundary_witnesses,
+    ``Portable.Certification.Batch.evaluateEach_iff,
+    ``Portable.Certification.Batch.evaluateBatch_iff,
+    ``Portable.Certification.Batch.overflow_witness,
+    ``Portable.Certification.Projection.complete_index,
+    ``Portable.Certification.Projection.binding_correct,
+    ``Portable.Certification.Batch.compatible_iff,
+    ``Portable.Certification.Batch.check_iff,
+    ``Portable.Certification.Batch.batch_acceptance_iff,
+    ``Portable.Certification.Batch.invalid_rejected,
+    ``Portable.Certification.Batch.failed_call_rejected,
+    ``Portable.Certification.Batch.replay_iff,
+    ``Portable.Certification.Batch.boundary_witnesses,
     -- Reconstruct formulas before checking the reported bits.
     ``Portable.Decoder.decode_correct,
     ``Portable.Decoder.readJob_correct,
@@ -92,9 +113,61 @@ run_cmd do
     ``Portable.numerical_iff,
     ``Portable.total
   ]
+  let required := #[
+    ``Portable.Certification.Batch.batch_acceptance_iff,
+    ``Portable.Certification.Projection.projection_preserves_occurrences
+  ]
+  for target in required do
+    unless (claims.filter (· == target)).size == 1 do
+      throwError "expected exactly one axiom audit for {target}"
   for claim in claims do
     let .thmInfo _ ← getConstInfo claim
       | throwError "{claim} must be a theorem"
     for dependency in ← collectAxioms claim do
       unless allowed.contains dependency do
         throwError "{claim} depends on forbidden axiom {dependency}"
+
+-- Pin the full types separately from the name and dependency audit above.
+-- Ignore bound names, including syntax hygiene. Preserve every binder mode,
+-- including quantifiers below applications, lambda terms and local definitions.
+private def batchStatement : Lean.Expr → Lean.Expr
+  | .forallE _ t b i => .forallE .anonymous (batchStatement t) (batchStatement b) i
+  | .lam _ t b i => .lam .anonymous (batchStatement t) (batchStatement b) i
+  | .letE _ t v b i =>
+    .letE .anonymous (batchStatement t) (batchStatement v) (batchStatement b) i
+  | .app f a => .app (batchStatement f) (batchStatement a)
+  | .proj n i e => .proj n i (batchStatement e)
+  | .mdata m e => .mdata m (batchStatement e)
+  | e => e
+
+-- Compare declaration types before Lean can insert implicit arguments.
+open Lean Elab Command Portable.Certification.Batch in
+run_cmd do
+  let target := ``Portable.Certification.Batch.batch_acceptance_iff
+  let expected ← `(∀ (cs : List Call) (rs : Replies),
+      accept cs rs = true ↔ Valid cs ∧ Separate cs rs)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Certification.Projection in
+run_cmd do
+  let target := ``Portable.Certification.Projection.projection_preserves_occurrences
+  let expected ← `(∀ (s : Source) (qs : List Selection) (p : Reply),
+      accept s qs p = true ↔
+      Valid s qs ∧ p.identity = s.identity ∧ p.axis = s.axis ∧ p.selection = qs ∧
+      p.groups = qs.map (members s) ∧
+      ∀ i j, read p i j = (qs[i]?.bind fun q => (members s q)[j]?))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"

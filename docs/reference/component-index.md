@@ -69,6 +69,8 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [Portable/Cosine.lean](../../lean/Portable/Cosine.lean) | Check a cosine using integer dot products and squared lengths. Handle zero vectors and prove the loop agrees with the formula. |
 | [Portable.lean](../../lean/Portable.lean) | Check each cosine against the two rows selected by ID. Prove that splitting the comparisons preserves the verdict. |
 | [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define which operations return a vector and which return a number. Combine them to express squared distance and restart separation. |
+| [Portable/Certification/Batch.lean](../../lean/Portable/Certification/Batch.lean) | Prove whole-batch acceptance and rejection against the ordered single-call reports. |
+| [Portable/Certification/Projection.lean](../../lean/Portable/Certification/Projection.lean) | Prove that selected groups retain each original source position and word. |
 | [Portable/Decoder.lean](../../lean/Portable/Decoder.lean) | Prove that Lean preserves the operations and argument order in each formula. Check the report against the exact results. |
 | [Portable/Collection.lean](../../lean/Portable/Collection.lean) | Require exactly the requested rows in order. Prove the mean for each column separately. |
 | [Portable/Evaluation.lean](../../lean/Portable/Evaluation.lean) | Match each input to the name and columns in the formula, then calculate with exact fractions. |
@@ -237,6 +239,9 @@ using operations that Lean can evaluate.
 | [_occurrence.py](../../src/viper/_occurrence.py) | Describe the Python record for one call using the fields generated from Lean. |
 | [portable.py](../../src/viper/portable.py) | Build formulas from named inputs, means, vector differences, dot products and arithmetic on single numbers. |
 | [_portable_execution.py](../../src/viper/_portable_execution.py) | Run two independent calculations. Verify who ran them, which rows they used and every answer before saving and again on reload. |
+| [_portable_batch.py](../../src/viper/_portable_batch.py) | Authenticate each call and replay the complete ordered response before returning a batch. |
+| [_portable_checker.py](../../src/viper/_portable_checker.py) | Bind a Lean executable to its expected file identity and check its response. |
+| [_portable_projection.py](../../src/viper/_portable_projection.py) | Read keyed matrices and assigned tensors and verify the selected rows in Lean. |
 | [_portable_plan.py](../../src/viper/_portable_plan.py) | Tie formulas to a producer and vector IDs. Rebuild the Lean request from that file and record each use of each row. |
 | [_portable_expression.py](../../src/viper/_portable_expression.py) | Build vector and scalar expressions. Require the same column names in the same order for subtraction and dot products. |
 | [_portable_types.py](../../src/viper/_portable_types.py) | Require fractions in lowest terms and distinct row numbers. Reject using an unevaluated formula as a Python condition. |
@@ -402,6 +407,8 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Reject two identical wrong scores and a correct cosine calculated from the wrong row. |
 | [test_portable_expression.py](../../tests/test_portable_expression.py) | Check the formulas that Python builds, saves and reads. Reject reversed columns, unknown operations, repeated positions and invalid fractions. |
 | [PortableExamples.lean](../../tests/PortableExamples.lean) | Compare the six formulas from Python with the original Lean definitions. Detect swapped arguments even when the scores agree. |
+| [test_portable_batch.py](../../tests/test_portable_batch.py) | Check ordered batch replies, incompatible calls and atomic rejection. |
+| [test_portable_projection.py](../../tests/test_portable_projection.py) | Check source membership, equal-valued substitutions and projected batch inputs. |
 | [test_portable_plan.py](../../tests/test_portable_plan.py) | Reload the plan and both executions in a fresh process. Reject swapped IDs, changed inputs and two matching wrong answers. |
 | [test_portable_verification.py](../../tests/test_portable_verification.py) | Send restart separation and squared distance to Lean. Change one output bit at a time and check that Lean rejects each altered report. |
 | [test_probe_session.py](../../tests/test_probe_session.py) | Test how Python starts the Lean checker, sends requests and handles bad replies. |

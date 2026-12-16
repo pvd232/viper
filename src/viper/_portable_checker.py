@@ -1,0 +1,68 @@
+"""Replay independent replies against an authenticated Lean executable."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Literal
+
+from . import _subprocess as subprocess
+from ._file_identity import file_observation, identify_path
+from .evidence import VerificationError
+from .references import FileIdentity
+
+
+def _run(
+    rule: Literal["VR-BATCH", "VR-MAP"],
+    checker: Path,
+    expected: FileIdentity,
+    request: object,
+    reply: bytes | None,
+) -> bytes:
+    """Send separate request and wire text without accepting partial stdout."""
+    mode = "--batch" if rule == "VR-BATCH" else "--projection"
+    if reply is None:
+        mode = "--evaluate-batch"
+    binary = checker.absolute()
+    try:
+        _, before = identify_path(binary, expected=expected)
+        payload = json.dumps(
+            request if reply is None else [request, reply.decode("utf-8")],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode()
+        result = subprocess.run(
+            [binary, mode], input=payload, capture_output=True, timeout=120
+        )
+        if file_observation(binary.lstat()) != before:
+            raise VerificationError(f"{rule} checker changed during replay")
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        raise VerificationError(f"{rule} cannot replay request") from exc
+    if result.returncode == 1 and result.stdout == b"false\n":
+        raise VerificationError(f"{rule} rejected by Lean")
+    if (
+        result.returncode
+        or result.stderr
+        or (reply is not None and result.stdout != b"true\n")
+    ):
+        raise VerificationError(f"{rule} invalid checker response")
+
+    return result.stdout
+
+
+def replay(
+    rule: Literal["VR-BATCH", "VR-MAP"],
+    checker: Path,
+    expected: FileIdentity,
+    request: object,
+    reply: bytes,
+) -> None:
+    """Verify only a supplied byte string, never fall through to evaluation."""
+    if type(reply) is not bytes:
+        raise VerificationError(f"{rule} missing wire reply")
+    _run(rule, checker, expected, request, reply)
+
+
+def evaluate(checker: Path, expected: FileIdentity, request: object) -> bytes:
+    """Return the compiled Lean evaluator's whole ordered reply."""
+    return _run("VR-BATCH", checker, expected, request, None)

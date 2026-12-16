@@ -1,3 +1,5 @@
+import Portable.Certification.Batch
+import Portable.Certification.Projection
 import Lean.Data.Json
 import Portable.Decoder
 
@@ -41,9 +43,38 @@ private def exampleReport : IO Unit := do
   ]
   IO.println evidence.compress
 
+/-- The parent supplies a trusted request and an independently serialized reply. -/
+private def replay (mode : String) (text : String) : Except String Bool := do
+  let [request, reply] := (← (← Lean.Json.parse text).getArr?).toList
+    | throw "expected request and reply"
+  let wire ← reply.getStr?
+  if mode == "--batch" then
+    return Portable.Certification.Batch.replay
+      (← Portable.Certification.Batch.readCalls request) wire
+  else
+    let [source, selection] := (← request.getArr?).toList | throw "invalid projection"
+    return Portable.Certification.Projection.replay
+      (← Lean.fromJson? source) (← Lean.fromJson? selection) wire
+
 /-- Read the caller’s request in both modes, with the same depth limit. -/
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["--evaluate-batch"] =>
+    let text ← (← IO.getStdin).readToEnd
+    let .ok calls := (Lean.Json.parse text).bind Portable.Certification.Batch.readCalls
+      | return 2
+    let some reports := Portable.Certification.Batch.evaluateBatch calls
+      | IO.println "false"; return 1
+    let items ← reports.mapM fun (i, fields) => do
+      let values ← fields.mapM describeField
+      return Lean.toJson (i, values)
+    IO.println (Lean.toJson items).compress
+    return 0
+  | [mode] =>
+    unless mode == "--batch" || mode == "--projection" do return 2
+    match replay mode (← (← IO.getStdin).readToEnd) with
+    | .error reason => IO.eprintln reason; return 2
+    | .ok result => IO.println result; return if result then 0 else 1
   | [] =>
     exampleReport
     return 0
