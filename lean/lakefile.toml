@@ -27,3 +27,7 @@ name = "Probe"
 [[lean_exe]]
 name = "probe"
 root = "Main"
+
+[[lean_exe]]
+name = "verifyPortableOutput"
+root = "VerifyPortableOutput"

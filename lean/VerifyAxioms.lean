@@ -3,7 +3,9 @@ import Batch
 import Probe
 import Portable.Correctness
 import Portable.Collection
+import Portable.Encoder
 import Portable.Optimization
+import Portable.Output
 
 /-! Audit the transitive axiom dependencies of VIPER's certification theorems.
 Run `lake -q lean VerifyAxioms.lean` from the Lean project directory. -/
@@ -43,6 +45,13 @@ run_cmd do
     ``Probe.dispatch_iff,
     ``Probe.packed_entry_eq,
     ``Probe.portable_sound,
+    ``Portable.Binary64.magnitude_exists,
+    ``Portable.Binary64.magnitude_unique,
+    ``Portable.Binary64.accepts_iff,
+    ``Portable.Binary64.acceptedWord_unique,
+    ``Portable.Binary64.roundedMagnitude_correct,
+    ``Portable.Binary64.encode_correct,
+    ``Portable.Binary64.encode_overflow_iff,
     ``Portable.Collection.mean_accepts_iff,
     ``Portable.Collection.mean_correct,
     ``Portable.Exact.resolveMembers_correct,
@@ -58,6 +67,14 @@ run_cmd do
     ``Portable.Optimization.evaluate_factored,
     ``Portable.Optimization.execute_correct,
     ``Portable.Optimization.restart_plans_correct,
+    ``Portable.Output.checkFields_iff,
+    ``Portable.Output.cosine_zeroNorm_iff,
+    ``Portable.Output.produce_correct,
+    ``Portable.Output.verify_iff,
+    ``Portable.Output.plan_parity,
+    ``Portable.Output.accepted_unique,
+    ``Portable.Output.verifyPair_iff,
+    ``Portable.Output.accepted_exists,
     ``Portable.certified_parity,
     ``Portable.numerical_iff,
     ``Portable.total
