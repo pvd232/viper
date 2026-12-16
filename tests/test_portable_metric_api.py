@@ -891,3 +891,73 @@ def test_quantization_binding_before_entry(channel: bool) -> None:
     assert calls == []
     assert portable.evaluate(score, x=x).value == 2.0
     assert calls == [1]
+
+
+@pytest.mark.parametrize(
+    "kind", ["pass", "nested", "getattr", "vars", "alias", "returned", "lazy"]
+)
+def test_module_escape_before_entry(kind: str) -> None:
+    """Unknown member paths must fail before either helper or metric entry."""
+    lib = types.ModuleType("library")
+    sub = types.ModuleType("settings")
+    vars(lib).update(settings=sub, scale=2.0)
+    vars(sub)["scale"] = 2.0
+    calls = []
+
+    def helper(m, x):
+        calls.append("helper")
+        return m.scale * x
+
+    def passed(x):
+        calls.append("metric")
+        return helper(lib, x)
+
+    def nested(x):
+        calls.append("metric")
+        return helper(lib.settings, x)
+
+    def indirect(x):
+        calls.append("metric")
+        return getattr(lib, "scale") * x
+
+    def namespace(x):
+        calls.append("metric")
+        return vars(lib)["scale"] * x
+
+    def alias(x):
+        calls.append("metric")
+        m = lib
+        return helper(m, x)
+
+    def select():
+        return lib
+
+    def returned(x):
+        calls.append("metric")
+        return select().scale * x
+
+    def lazy(x):
+        calls.append("metric")
+        return lib.dynamic * x
+
+    def lookup(name):
+        calls.append(name)
+        return lib.scale
+
+    vars(lib)["__getattr__"] = lookup
+    fn = {
+        "pass": passed,
+        "nested": nested,
+        "getattr": indirect,
+        "vars": namespace,
+        "alias": alias,
+        "returned": returned,
+        "lazy": lazy,
+    }[kind]
+    plan = portable.compile(fn, x=1.0)
+    vars(lib)["scale"] = vars(sub)["scale"] = 3.0
+    with pytest.raises(VerificationError, match="VR-TOOLS"):
+        portable.evaluate(plan)
+    assert calls == []
+    assert portable.evaluate(fn, x=1.0).value == 3.0
+    assert calls.count("metric") == 1

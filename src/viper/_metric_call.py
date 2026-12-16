@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dis
 import hashlib
 import inspect
 import marshal
@@ -418,10 +419,45 @@ def _binding(fn: types.FunctionType, name: str) -> Any:
     return fn.__globals__.get(name)
 
 
+def _check_module_reads(fn: types.FunctionType, code: types.CodeType) -> None:
+    """Allow stored plans to read modules only through bound attribute paths.
+
+    A module passed to a helper, returned, or stored as data can be read by
+    code with a different set of names. The per-function snapshot cannot
+    cover that escape. Check the bytecode used for execution, including
+    nested functions, without invoking descriptors or lazy module hooks.
+    """
+    instructions = list(dis.get_instructions(code))
+    for index, ins in enumerate(instructions):
+        if ins.opname == "IMPORT_NAME":
+            raise _failure("VR-TOOLS: cannot revalidate a dynamic import")
+        if ins.opname == "LOAD_GLOBAL":
+            value = fn.__globals__.get(ins.argval, fn.__builtins__.get(ins.argval))
+            if value is globals or value is __import__:
+                raise _failure("VR-TOOLS: cannot revalidate dynamic module lookup")
+        elif ins.opname == "LOAD_DEREF":
+            value = _binding(fn, ins.argval)
+        else:
+            continue
+        while type(value) is types.ModuleType:
+            index += 1
+            if index >= len(instructions) or instructions[index].opname != "LOAD_ATTR":
+                raise _failure("VR-TOOLS: cannot revalidate escaped module data")
+            name = instructions[index].argval
+            if name.startswith("__") or name not in vars(value):
+                raise _failure("VR-TOOLS: cannot revalidate dynamic module member")
+            value = vars(value)[name]
+    for item in code.co_consts:
+        if type(item) is types.CodeType:
+            _check_module_reads(fn, item)
+
+
 def _module_members(
     fn: types.FunctionType, seen: frozenset[int], reusable: bool
 ) -> tuple[Any, ...]:
     """Snapshot referenced module members, including closure and nested aliases."""
+    if reusable:
+        _check_module_reads(fn, fn.__code__)
     names = _names(fn.__code__)
     pending = [_binding(fn, n) for n in names + fn.__code__.co_freevars]
     pending.extend(fn.__globals__[n] for n in names if n in fn.__globals__)
