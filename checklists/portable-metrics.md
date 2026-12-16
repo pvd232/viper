@@ -11,7 +11,7 @@ Work in order. Retain the existing checker until the replacement has proofs, run
 - [x] **PM-03 · Compositional correctness.** Prove evaluator agreement for all constructors. Replay both examples and inspect the proof axioms. Reversing subtraction must fail a signed example.
 - [x] **PM-04 · Optimization.** Prove the four-dot rewrite for all aligned inputs. Compare scalar-only and multi-output requests. Reject the loss of a requested component.
 - [x] **PM-05 · Collection means.** Extend the proof. Check singleton and unequal collection sizes, equal values with distinct identities and a mean with nonunit norm. Reject empty collections, duplicate source positions and reordered axes.
-- [ ] **PM-06 · Portable encoding.** Prove the acceptance rule, existence, uniqueness and parity. Exercise halfway ties, zero signs, subnormals, overflow and undefined reasons. Reject matching proposals one representable step away from the correct word. Compare accepted words on both target hosts.
+- [x] **PM-06 · Portable encoding.** Prove the acceptance rule, existence, uniqueness and parity. Exercise halfway ties, zero signs, subnormals, overflow and undefined reasons. Reject matching proposals one representable step away from the correct word. Compare accepted words on both target hosts.
 
 ## Authoring and verification
 
@@ -33,6 +33,25 @@ lake env lean Portable/Correctness.lean
 lake env lean Portable/Optimization.lean
 lake -q lean VerifyAxioms.lean
 ```
+
+## PM-06 verification
+
+[Implementation 3f564d5](https://github.com/pvd232/viper/commit/3f564d5a68546c9d11831074f008d953f3085092)
+passed the [restart comparison](../evidence/portable-metrics/PM-06/20261216T042506Z-1ab491b4/comparison.json) on Linux x86-64 and macOS arm64
+with Lean 4.37.0. Both clean builds accepted the same five named binary64
+results. The separation was `0x3fd5555555555555` (one third, rounded once).
+The input and result digests also match the [earlier inline probe](../evidence/portable-metrics/PM-06/20261216T042116Z-12340b59/comparison.json).
+
+Run `python3 tools/verify_portable_output.py` from the repository root on each host.
+The [runner](../tools/verify_portable_output.py) builds and runs the
+[Lean executable](../lean/VerifyPortableOutput.lean). Compare the source, input
+and result digests and the ordered results. Each checker digest identifies
+the native executable on its host. The earlier probe recorded a Lean module digest.
+
+On Linux, `lake -q lean VerifyAxioms.lean` from the [Lean project](../lean/)
+passed for 64 declarations. From the repository root,
+`python -m pytest -q tests/test_portable_cosine.py --disable-warnings --maxfail=1`
+passed all five tests.
 
 ## Where files go
 
