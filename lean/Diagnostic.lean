@@ -7,8 +7,6 @@ import MetricSignature
     Execution history and the Python encoder remain external premises. -/
 open Artifact Delivery Profiles.ControlFit
 -- ER-PB-07 · ER-VR-AC-01. Recover source words at modeled parameter entry.
-#check Profiles.ControlFit.batch_source
-#check Artifact.Checker.covers_iff_contract
 namespace Bami
 
 /-- With honest decoding and observation, entry preserves the complete ordered
@@ -34,7 +32,6 @@ theorem entry_exact_source {P X : Type} [DecidableEq P]
   exact ⟨rfl, eligible, batch_source admitted checked⟩
 
 end Bami
-#print axioms Bami.entry_exact_source
 
 namespace Diagnostic
 variable {A K V W P X Y R : Type} [DecidableEq K] [DecidableEq P]
@@ -238,11 +235,3 @@ def verify (mode version raw : String) : Except String Unit := do
   unless compareAll policy ps do throw "invalid outcomes"
 
 end Diagnostic
-#print axioms Diagnostic.repeat_eq
-#print axioms Diagnostic.replacement_iff
-#print axioms Diagnostic.compareAll_iff
-
-#print axioms Diagnostic.compare_representatives_iff
-#print axioms Diagnostic.first_iff
-#print axioms Diagnostic.accept_iff
-#print axioms Diagnostic.two_wrong_rejected

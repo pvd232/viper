@@ -134,8 +134,3 @@ theorem freeze_rejects_iff
     · intro hbad; rw [hbad] at h; contradiction
 
 end Delivery.Call
-
-#print axioms Delivery.Call.entryFromBank_eq
-#print axioms Delivery.Call.prepared_score_eq
-#print axioms Delivery.Call.frozen_score_eq
-#print axioms Delivery.Call.freeze_rejects_iff

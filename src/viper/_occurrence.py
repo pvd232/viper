@@ -1,4 +1,4 @@
-"""Generated from Diagnostic.Observation by lean/Occurrence.lean."""
+"""Generated from Diagnostic.Observation by lean/GenerateOccurrence.lean."""
 
 from typing import Annotated, Generic, TypeVar
 

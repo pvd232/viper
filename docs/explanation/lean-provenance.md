@@ -124,8 +124,9 @@ and run the pinned checker. Other metrics need their own numerical theorem.
 
 ## One schema source
 
-[Occurrence.lean](../../lean/Occurrence.lean) reflects the same structure used
-in the projection proof into the [Python observation model](../../src/viper/_occurrence.py).
+[GenerateOccurrence.lean](../../lean/GenerateOccurrence.lean) derives the
+[Python observation model](../../src/viper/_occurrence.py) from the
+[structure used in the projection proof](../../lean/Occurrence.lean).
 The generator rejects unknown field types. CI regenerates this file and
 compares it byte for byte. The [Python adapter](../../src/viper/_diagnostic.py)
 validates identifiers, strict natural numbers, finite binary64 values and

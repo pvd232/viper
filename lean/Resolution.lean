@@ -50,6 +50,3 @@ theorem projection_correct (key : I → K) (index : K → Option I)
     rw [(ok k i).mpr hit]
     rfl
 end ViperResolution
-#print axioms ViperResolution.contract_iff
-#print axioms ViperResolution.rows_unique
-#print axioms ViperResolution.projection_correct

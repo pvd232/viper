@@ -164,24 +164,3 @@ theorem packed_entry_eq {X : Type} {nonce : String} {f : Frame}
   exact (Bool.and_eq_true_iff.mp batch).2
 
 end Probe
-
-def main (args : List String) : IO UInt32 := do
-  if args == ["--serve"] then return ← Probe.serve
-  let some msg := String.fromUTF8? (← (← IO.getStdin).readBinToEnd) | return 1
-  match Probe.check args msg with
-  | .error _ => return 1
-  | .ok nonce =>
-    IO.println s!"ACCEPT {nonce}"
-    return 0
-
-#print axioms Probe.bound
-#print axioms MetricSignature.checkAll_iff
-#print axioms PackedFit.Codec.encoded_ER01
-#print axioms Probe.header_roundtrip
-#print axioms Probe.dispatch_iff
-#print axioms Probe.packed_entry_eq
-#print axioms Probe.portable_sound
-#print axioms Portable.Exact.certifies
-#print axioms Portable.certified_parity
-#print axioms Portable.numerical_iff
-#print axioms Portable.total

@@ -33,5 +33,3 @@ theorem entry_iff_wire (p : Call A K V W Scope X) (ss : List (Slot K W X)) (args
     · exact ⟨fun _ => rfl, fun _ => rfl⟩
   rw [bridge]
 end Delivery.Call
-
-#print axioms Delivery.Call.entry_iff_wire

@@ -36,6 +36,11 @@ executable once before the first lookup. Run it with
 run `lake env leanchecker -v Resolution Artifact Profiles.ControlFit Wire WireProof Probe`
 from the [Lean project directory](lean/).
 
+In that directory, run `lake -q lean VerifyAxioms.lean` to build the imports and
+[audit the listed theorems](lean/VerifyAxioms.lean). The audit accepts only
+`propext`, `Classical.choice` and `Quot.sound` as transitive axiom dependencies.
+It exits silently on success. Add new certification theorems to `claims`.
+
 Outputs can opt into a single-file interpretation with
 [`EntitySpec`](src/viper/outputs.py). The worker checks the requested keys,
 row positions, shared labels and exact binary32 words against the original

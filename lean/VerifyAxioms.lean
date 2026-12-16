@@ -1,0 +1,53 @@
+import Lean
+import Batch
+import Probe
+
+/-! Audit the transitive axiom dependencies of VIPER's certification theorems.
+Run `lake -q lean VerifyAxioms.lean` from the Lean project directory. -/
+
+open Lean in
+run_cmd do
+  let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+  let claims := #[
+    ``ViperResolution.contract_iff,
+    ``ViperResolution.rows_unique,
+    ``ViperResolution.projection_correct,
+    ``Delivery.Call.entryFromBank_eq,
+    ``Delivery.Call.prepared_score_eq,
+    ``Delivery.Call.frozen_score_eq,
+    ``Delivery.Call.freeze_rejects_iff,
+    ``Delivery.Call.entry_iff_wire,
+    ``Profiles.ControlFit.batch_source,
+    ``Artifact.Checker.covers_iff_contract,
+    ``Bami.entry_exact_source,
+    ``Diagnostic.repeat_eq,
+    ``Diagnostic.replacement_iff,
+    ``Diagnostic.compareAll_iff,
+    ``Diagnostic.compare_representatives_iff,
+    ``Diagnostic.first_iff,
+    ``Diagnostic.accept_iff,
+    ``Diagnostic.two_wrong_rejected,
+    ``Diagnostic.Batch.accept_iff,
+    ``Diagnostic.Batch.reuse_eq,
+    ``Diagnostic.Batch.decode_reuse,
+    ``Diagnostic.Batch.reuse_observation,
+    ``Diagnostic.Batch.prediction_iff,
+    ``Diagnostic.Batch.body_reuse_iff,
+    ``Probe.bound,
+    ``MetricSignature.checkAll_iff,
+    ``PackedFit.Codec.encoded_ER01,
+    ``Probe.header_roundtrip,
+    ``Probe.dispatch_iff,
+    ``Probe.packed_entry_eq,
+    ``Probe.portable_sound,
+    ``Portable.Exact.certifies,
+    ``Portable.certified_parity,
+    ``Portable.numerical_iff,
+    ``Portable.total
+  ]
+  for claim in claims do
+    let .thmInfo _ ← getConstInfo claim
+      | throwError "{claim} must be a theorem"
+    for dependency in ← collectAxioms claim do
+      unless allowed.contains dependency do
+        throwError "{claim} depends on forbidden axiom {dependency}"

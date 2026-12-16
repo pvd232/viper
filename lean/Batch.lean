@@ -184,10 +184,3 @@ theorem rotation_iff {T : Type} (x : T) (xs : List T) :
       exact ⟨rfl, ih.mpr h⟩
 
 end Diagnostic.Batch
-
-#print axioms Diagnostic.Batch.accept_iff
-#print axioms Diagnostic.Batch.reuse_eq
-#print axioms Diagnostic.Batch.decode_reuse
-#print axioms Diagnostic.Batch.reuse_observation
-#print axioms Diagnostic.Batch.prediction_iff
-#print axioms Diagnostic.Batch.body_reuse_iff
