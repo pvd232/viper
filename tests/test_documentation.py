@@ -382,3 +382,16 @@ def test_every_executable_document_fence_has_an_execution_test() -> None:
         "fences_missing_execution_tests": missing,
         "test_markers_for_missing_fences": stale,
     }
+
+
+def test_gpu_checklist_preserves_contract_headings() -> None:
+    """Keep the approved headings and their links together in contract order."""
+    contract = (ROOT / "contracts/portable-gpu.md").read_text()
+    checklist = (ROOT / "checklists/portable-gpu.md").read_text()
+    headings = re.findall(r"^## (GPU-\d+ .+)$", contract, re.MULTILINE)
+    links = re.findall(r"\[(GPU-\d+ [^\]]+)\]\(([^)]+)\)", checklist)
+    assert headings
+    assert links == [
+        (title, "../contracts/portable-gpu.md#" + title.lower().replace(" ", "-"))
+        for title in headings
+    ]

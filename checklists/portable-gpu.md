@@ -13,7 +13,7 @@ can run before the Python formula reader is ready.
 
 ## Implementation order
 
-- [ ] **[GPU-01 · Define the expected answers](../contracts/portable-gpu.md#gpu-01-define-the-batch-result)**.
+- [ ] **[GPU-01 Define the batch result](../contracts/portable-gpu.md#gpu-01-define-the-batch-result)**.
   Prove that the checker accepts exactly the list produced by running each
   call separately. Test a single call and two calls with equal answers.
   Reject an empty group, a duplicate number, missing or extra replies,
@@ -21,31 +21,35 @@ can run before the Python formula reader is ready.
   Test squared distance and both restart requests. Add the theorem to
   [the axiom audit](../lean/VerifyAxioms.lean). Run `lake build Portable.Batch`
   in the Lean project and `make check-lean` at the repository root.
-- [ ] **[GPU-02 · Split the work](../contracts/portable-gpu.md#gpu-02-preserve-meaning-under-scheduling-and-reuse)**.
-  Prove that splitting the list and restoring its order gives the same
-  answers. Prove the same for a mean computed once and used twice. Test
-  groups of size one, a short final group, a failed middle group, repeated
-  and missing calls, exchanged IDs with equal scores and a changed row
-  in a mean. Run `make check-lean`.
-- [ ] **[GPU-03 · Choose the calculation](../contracts/portable-gpu.md#gpu-03-select-a-plan-independently-of-the-device)**.
+- [ ] **[GPU-02 Preserve meaning under scheduling and reuse](../contracts/portable-gpu.md#gpu-02-preserve-meaning-under-scheduling-and-reuse)**.
+  Prove that splitting and reordering work, then restoring call order,
+  preserves all results and failures. Prove this for reuse of any checked
+  intermediate with the same inputs and computation. Test a repeated mean
+  and a repeated difference, changed rows or constants, equal values at
+  distinct rows, and independent workers. Split 65 calls into 32, 32 and 1.
+  Test single-call tiles, a failed middle tile, missing and repeated calls
+  and swapped IDs with equal scores. Run `make check-lean`.
+- [ ] **[GPU-03 Select a plan independently of the device](../contracts/portable-gpu.md#gpu-03-select-a-plan-independently-of-the-device)**.
   Run `python -m pytest -q tests/test_portable_planning.py`.
-  Check the score alone, the five-field report and squared distance.
+  Force both proved plans for the score alone. Vary device costs and
+  verify that the legal alternatives stay the same. Check all five fields
+  when requested and test squared distance with the same planner.
   Reject reversed columns, a missing field and a changed multiplier.
   Try a valid calculation outside the GPU's supported range.
-- [ ] **[GPU-04 · Run on a GPU](../contracts/portable-gpu.md#gpu-04-execute-and-reconstruct-gpu-proposals)**.
+- [ ] **[GPU-04 Execute and reconstruct GPU proposals](../contracts/portable-gpu.md#gpu-04-execute-and-reconstruct-gpu-proposals)**.
   Run `python -m pytest -q tests/test_portable_gpu.py -rs` on a GPU.
   Compare separate operations with a kernel that combines them.
   Test one row and batches one below, exactly at and one above the
   number of calls a tile holds. Select a wrong row, include a padding
   row and swap equal answers between calls. Time transfers and kernels.
-- [ ] **[GPU-05 · Check rounding](../contracts/portable-gpu.md#gpu-05-certify-accelerated-arithmetic)**.
+- [ ] **[GPU-05 Certify accelerated arithmetic](../contracts/portable-gpu.md#gpu-05-certify-accelerated-arithmetic)**.
   Run `make check-lean` and `python -m pytest -q tests/test_portable_arithmetic.py`.
   Try cancellation, means with odd row counts, subnormal numbers,
   positive and negative zero, exact ties and overflow. Force the exact
   calculation to run. Corrupt an integer carry or a rounding bound.
   Give both workers the same answer one step too high. Record the proof
   and device tests for each method separately.
-- [ ] **[GPU-06 · Compare accuracy and time](../contracts/portable-gpu.md#gpu-06-establish-parity-and-measure-cost)**.
+- [ ] **[GPU-06 Establish parity and measure cost](../contracts/portable-gpu.md#gpu-06-establish-parity-and-measure-cost)**.
   Run `python tools/verify_portable_gpu.py` and `python tools/benchmark_portable_gpu.py`.
   Check a real GPU against exact CPU answers. Check which run owns each
   result and reload in a new process. Compare a few selected pairs with

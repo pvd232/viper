@@ -54,21 +54,32 @@ Prove that the tiles cover each call exactly once. Return each answer to
 the caller's original position and prove the result equals GPU-01. Reject
 the entire batch if any tile fails.
 
-If two calculations use the same mean, a worker may compute it once after
-checking the file, rows, labels and values. Equal values at rows 4 and 9
-still count twice. Prove the shortcut preserves all results and rejects
-the same bad inputs. Each worker checks its own data. Each run keeps its
-own execution records.
+A worker may reuse any intermediate result when it has checked that both
+calls require the same computation on the same immutable inputs. Check the
+source file, row identities, column order, values, operations and constants.
+Prove that reuse preserves every requested field, each input's position and
+multiplicity, and every rejection. Each worker must check its own inputs
+and compute its own results. Keep separate execution records for each owner.
+
+For example, two calls may use the same mean. If rows 4, 9 and 12 contain
+1, 1 and 0, both ones count. Computing the mean once still gives $2/3$.
+Dropping row 9 because it matches row 4 would give $1/2$.
 
 ## GPU-03 Select a plan independently of the device
 
 **Owner** · VIPER's proposed planner. **Requires** · GPU-02 and the PM-07 reader.
 
 Keep the original formula and record which call each piece of work serves.
-Use the [one-dot calculation](../docs/explanation/portable-metrics.md#why-the-requested-fields-change-the-calculation)
-when the user requests just the restart score. When the user requests five
-fields, keep the four products and compute the score before rounding them.
-Use the same operations to plan squared distance.
+Define the valid calculations and prove their equivalence independently of
+the device. The planner may use device costs to choose among those proved
+alternatives, group calls, arrange memory, select kernels and schedule work.
+
+For example, when the user asks only for restart separation, the planner
+may choose the [one-dot calculation](../docs/explanation/portable-metrics.md#why-the-requested-fields-change-the-calculation)
+or the original four products. If the user also requests the four products,
+return all four and the score. Compute the score from exact quantities
+before rounding each field once. Apply the same planning rules to squared
+distance and other supported formulas.
 
 Reject malformed requests before selecting a device. Check which fields
 the caller wants, where each vector comes from and how its columns are

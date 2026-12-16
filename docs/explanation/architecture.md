@@ -249,3 +249,55 @@ The current verifier computes the exact answer again. That work could cost
 more than the GPU saves. The [benchmark plan](../../checklists/portable-gpu.md)
 measures the time from reading the inputs to saving the checked results,
 alongside the time the GPU spends on arithmetic alone.
+
+### How 1,978 comparisons fit on a GPU
+
+For one restart comparison, the user supplies four vectors and asks for
+
+$$
+S(a,b,c,d) = \frac{a^\top c + b^\top d - a^\top d - b^\top c}{2}
+           = \frac{(a-b)^\top(c-d)}{2}.
+$$
+
+[Lean proves the equality](../../lean/Portable/Optimization.lean). If the
+score is the only field requested, VIPER could use the right-hand formula
+to replace four dot products with one. If the user also wants the four
+products, VIPER must return them too.
+
+Imagine stacking the 1,978 comparisons in four matrices, one for each of
+$a,b,c,d$. Each matrix has 1,978 rows and 2,000 columns. Row $i$ in all
+four matrices belongs to comparison $i$. With the matrices already on the
+GPU, the PyTorch expression `((A - B) * (C - D)).sum(dim=1) / 2` performs
+the two differences and multiplication at 3,956,000 positions. Summing
+across each row and halving gives 1,978 scores. A user would write the
+formula once. VIPER would generate the batched calculation.
+
+This illustrates the parallel work. Floating-point subtraction, products
+and sums can each round. Even a repeatable GPU result can differ by a bit
+from the exact score rounded once. The initial implementation must check
+each proposed answer against Lean and recompute an incorrectly rounded
+score exactly. Invalid inputs or missing calls invalidate the batch.
+
+### How other formulas use the same operations
+
+Let $B$ be the number of compatible calls and $D$ the number of columns in
+each vector. Each row of a vector result belongs to one call. Each scalar
+operation returns one number per call.
+
+| Lean operation | Work for the GPU | Result shape |
+| --- | --- | --- |
+| `Expr.input` | Gather the vector requested by each call. | $B \times D$ |
+| `Expr.mean` | Sum each group's rows by column and divide by that group's size. | $B \times D$ |
+| `Expr.vsub` | Subtract matching entries. | $B \times D$ |
+| `Expr.dot` | Multiply matching entries and sum across each row. | $B$ |
+| `Expr.add` | Add corresponding scores. | $B$ |
+| `Expr.sub` | Subtract corresponding scores. | $B$ |
+| `Expr.scale` | Multiply each score by the same rational constant. | $B$ |
+
+The planner could batch compatible calls automatically. It could combine
+several operations in one GPU kernel, compute a repeated expression once,
+and keep checked vectors and means in device memory within each worker.
+For all 171 unordered pairs of 19 vectors, it could form a matrix of dot
+products with one matrix multiplication and gather the requested entries.
+For just a few pairs, computing each pair directly may cost less. [GPU-06](../../contracts/portable-gpu.md#gpu-06-establish-parity-and-measure-cost)
+requires measuring the cost of checking and saving the answers too.
