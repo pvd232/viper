@@ -1,4 +1,4 @@
-"""Freeze the homogeneous diagnostic profile defined in MetricSignature.lean."""
+"""Freeze entity, ordinary array, context and stateful calling conventions."""
 
 from __future__ import annotations
 
@@ -50,7 +50,69 @@ class MetricSignature(ProtocolModel):
         ).encode()
 
 
-Signature = Literal["context", "stateful"] | MetricSignature
+class ArraySignature(ProtocolModel):
+    """Freeze the ordinary Python parameter layout before record supplies values."""
+
+    version: Literal["metric/array/v1"]
+    names: tuple[Symbol, ...] = Field(min_length=1)
+    positional_only: int = Field(strict=True, ge=0)
+    keyword_only: tuple[Symbol, ...]
+    optional: tuple[Symbol, ...]
+    annotated: bool = Field(strict=True)
+
+    @model_validator(mode="after")
+    def check_layout(self) -> ArraySignature:
+        """Require the parameter partition and defaults in declaration order."""
+        if (
+            len(set(self.names)) != len(self.names)
+            or self.positional_only + len(self.keyword_only) > len(self.names)
+            or (
+                self.keyword_only
+                and self.names[-len(self.keyword_only) :] != self.keyword_only
+            )
+            or tuple(n for n in self.names if n in self.optional) != self.optional
+            or set(self.names).intersection(("epoch", "step"))
+        ):
+            raise ValueError("VR-ENTRY: invalid signature layout")
+        return self
+
+
+Signature = Literal["context", "stateful"] | MetricSignature | ArraySignature
+
+
+def _array_shape(fn: ast.FunctionDef) -> ArraySignature:
+    """Keep entity declarations and context annotations out of array inference."""
+    args = fn.args
+    params = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+    if (
+        not params
+        or args.vararg
+        or args.kwarg
+        or any(p.arg in ("epoch", "step") for p in params)
+        or any(
+            p.annotation is not None
+            and ast.unparse(p.annotation).strip("'\"").split(".")[-1]
+            not in ("Tensor", "ndarray", "Array")
+            for p in params
+        )
+        or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
+    ):
+        raise ValueError("invalid array signature")
+    positional = [*args.posonlyargs, *args.args]
+    optional = positional[len(positional) - len(args.defaults) :]
+    optional.extend(
+        p
+        for p, d in zip(args.kwonlyargs, args.kw_defaults, strict=True)
+        if d is not None
+    )
+    return ArraySignature(
+        version="metric/array/v1",
+        names=tuple(p.arg for p in params),
+        positional_only=len(args.posonlyargs),
+        keyword_only=tuple(p.arg for p in args.kwonlyargs),
+        optional=tuple(p.arg for p in optional),
+        annotated=params[0].annotation is not None,
+    )
 
 
 def _annotation(node: ast.expr | None) -> str:
@@ -106,6 +168,17 @@ def check_source(raw: bytes, implementation: CallableRef, signature: Signature) 
         for kw in d.keywords
         if kw.arg == "joint"
     ]
+    if isinstance(signature, ArraySignature):
+        if (
+            policies
+            or (params and _context_role(params[0]))
+            or len(fn.decorator_list) != 1
+            or not isinstance(fn.decorator_list[0], ast.Call)
+            or ast.unparse(fn.decorator_list[0].func).split(".")[-1] != "metric"
+            or _array_shape(fn) != signature
+        ):
+            raise ValueError("VR-ENTRY: signature differs from array declaration")
+        return
     if signature == "context":
         if policies or not params or not _context_role(params[0]):
             raise ValueError(
@@ -180,11 +253,44 @@ def derive(
     code = fn.__code__
     names = code.co_varnames[: code.co_argcount]
     raw = (root / implementation.path).read_bytes()
-    if joint is None and names:
+    if joint is None and (names or code.co_kwonlyargcount):
         fn_args = _function(ast.parse(raw), implementation.symbol).args
         params = [*fn_args.posonlyargs, *fn_args.args]
         if params and _context_role(params[0]):
             return "context"
+        all_params = [*params, *fn_args.kwonlyargs]
+        if all(
+            p.annotation is None
+            or ast.unparse(p.annotation).strip("'\"").split(".")[-1]
+            in ("Tensor", "ndarray", "Array")
+            for p in all_params
+        ):
+            shape = _array_shape(_function(ast.parse(raw), implementation.symbol))
+            if (
+                code.co_name != implementation.symbol
+                or Path(code.co_filename).resolve()
+                != (root / implementation.path).resolve()
+                or code.co_flags
+                & (
+                    inspect.CO_GENERATOR
+                    | inspect.CO_COROUTINE
+                    | inspect.CO_ASYNC_GENERATOR
+                    | inspect.CO_VARARGS
+                    | inspect.CO_VARKEYWORDS
+                )
+                or tuple(inspect.signature(fn).parameters) != shape.names
+                or code.co_posonlyargcount != shape.positional_only
+                or code.co_kwonlyargcount != len(shape.keyword_only)
+                or tuple(
+                    n
+                    for n, p in inspect.signature(fn).parameters.items()
+                    if p.default is not inspect.Parameter.empty
+                )
+                != shape.optional
+            ):
+                raise ValueError("VR-ENTRY: array signature differs from callable")
+            check_source(raw, implementation, shape)
+            return shape
     if (
         not names
         or fn.__defaults__
@@ -264,3 +370,16 @@ def check_assignments(
         json.dumps(requests, ensure_ascii=False, separators=(",", ":")).encode(),
         "signature",
     )
+
+
+def select_call(
+    plain: bool, injected: bool, convention: Literal["array", "context"] | None
+) -> Literal["array", "context"] | None:
+    """Choose one matching call shape, respecting a previously fixed convention."""
+    if convention == "context":
+        return "context" if injected else None
+    if convention == "array":
+        return "array" if plain else None
+    if plain == injected:
+        return None
+    return "array" if plain else "context"

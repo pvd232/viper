@@ -1,4 +1,5 @@
 import Lean
+import Portable.Certification.Routing
 import Batch
 import StageProvenance
 import MetricAddress
@@ -12,6 +13,20 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Interface.select_iff,
+    ``Portable.Certification.Interface.ordinary_entry_preserved,
+    ``Portable.Certification.Interface.standalone_matches_managed,
+    ``Portable.Certification.Interface.boundaries,
+    ``Portable.Certification.Routing.classify_iff,
+    ``Portable.Certification.Routing.native_once,
+    ``Portable.Certification.Routing.event_count,
+    ``Portable.Certification.Routing.routing_boundaries,
+    ``Portable.Certification.Interface.invocation_witnesses,
+    ``Portable.Certification.Interface.legacy_witnesses,
+    ``Portable.Certification.Routing.event_order,
+    ``Portable.Certification.Routing.rejection_iff,
+    ``Portable.Certification.Routing.portable_iff,
+    ``Portable.Certification.Routing.repeated_failure,
     -- Reconstruct formulas before checking the reported bits.
     ``Portable.Decoder.decode_correct,
     ``Portable.Decoder.readJob_correct,
@@ -92,9 +107,93 @@ run_cmd do
     ``Portable.numerical_iff,
     ``Portable.total
   ]
+  let required := #[
+    ``Portable.Certification.Interface.ordinary_entry_preserved,
+    ``Portable.Certification.Interface.standalone_matches_managed,
+    ``Portable.Certification.Routing.native_once
+  ]
+  for target in required do
+    unless (claims.filter (· == target)).size == 1 do
+      throwError "expected exactly one axiom audit for {target}"
   for claim in claims do
     let .thmInfo _ ← getConstInfo claim
       | throwError "{claim} must be a theorem"
     for dependency in ← collectAxioms claim do
       unless allowed.contains dependency do
         throwError "{claim} depends on forbidden axiom {dependency}"
+
+-- A theorem name and its dependency list alone cannot rule out a weaker type.
+-- Keep these signatures independent of the implementation declarations.
+-- Ignore bound names, including syntax hygiene. Preserve every binder mode,
+-- including quantifiers below applications, lambda terms and local definitions.
+private def entryStatement : Lean.Expr → Lean.Expr
+  | .forallE _ t b i => .forallE .anonymous (entryStatement t) (entryStatement b) i
+  | .lam _ t b i => .lam .anonymous (entryStatement t) (entryStatement b) i
+  | .letE _ t v b i =>
+    .letE .anonymous (entryStatement t) (entryStatement v) (entryStatement b) i
+  | .app f a => .app (entryStatement f) (entryStatement a)
+  | .proj n i e => .proj n i (entryStatement e)
+  | .mdata m e => .mdata m (entryStatement e)
+  | e => e
+
+-- Compare declaration types before Lean can insert implicit arguments.
+open Lean Elab Command Portable.Certification.Interface in
+run_cmd do
+  let target := ``Portable.Certification.Interface.ordinary_entry_preserved
+  let expected ← `(∀ (e : Entry) (f : List Nat → Outcome) (metadata : String) (args : List Nat),
+      decorate f metadata = f ∧ decorate f metadata args = f args ∧
+      (∀ k, selectCall e = some k ↔ Valid e k) ∧
+      (∀ k, Valid e k → record e (decorate f metadata) =
+        some (k, e.epoch, e.step, f (if k = .context then e.context :: e.arguments else e.arguments))) ∧
+      (record e f = none ↔ ¬ ∃ k, Valid e k))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (entryStatement actual.type).equal (entryStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Certification.Interface in
+run_cmd do
+  let target := ``Portable.Certification.Interface.standalone_matches_managed
+  let expected ← `(∀ (planner : List String → Option Plan) (run : Plan → Except String Evidence)
+      (inputs : List String) (saved : Option Plan) (a b : Nat) (replace : Bool),
+      inspectPlan planner inputs = planner inputs ∧
+      (evaluate run a saved (planner inputs) replace = none ↔
+        saved = none ∨ replace = true ∨ saved ≠ planner inputs) ∧
+      (∀ p, saved = some p → planner inputs = some p →
+        evaluate run a saved (planner inputs) false = some (a, p.route, run p) ∧
+        evaluate run b (inspectPlan planner inputs) (planner inputs) false =
+          some (b, p.route, run p) ∧
+        (a ≠ b → (a, p.route, run p) ≠ (b, p.route, run p))))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (entryStatement actual.type).equal (entryStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Certification.Routing in
+run_cmd do
+  let target := ``Portable.Certification.Routing.native_once
+  let expected ← `(∀ (runtime : Runtime) (s : Nat) (c : Call) (cs : List Call),
+      (∀ r op, classify c = .native r op →
+        schedule runtime s (c :: cs) =
+          have answer := runtime s c
+          have rest := schedule runtime answer.1 cs
+          (rest.1, (c,r,op,answer.2) :: rest.2)) ∧
+      ((classify c = .reject ∨ classify c = .portable) →
+        schedule runtime s (c :: cs) = schedule runtime s cs) ∧
+      (c :: cs).map classify = classify c :: cs.map classify)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (entryStatement actual.type).equal (entryStatement ty) do
+      throwError "{target} type changed: {actual.type}"
