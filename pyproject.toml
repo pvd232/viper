@@ -28,6 +28,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
+    "aria2>=0.0.1b0",
     "httpx>=0.28,<1",
     "numpy>=1.26.4,<3",
     "pydantic>=2.12,<3",

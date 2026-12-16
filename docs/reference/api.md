@@ -243,55 +243,76 @@ Existing context functions and stateful classes retain their distinct calling
 conventions. Plans require an explicit signature. VIPER rejects earlier records
 that omit it.
 
-For a diagnostic that compares two rows in one file, use a synchronous
-function such as `cosine_similarity(left: GeneProgram, right: GeneProgram) -> float`.
-The **roles** are the parameters `left` and `right`. Both are required
-positional arguments of the same concrete class. Define that class beside
-the function or import it directly by name. VIPER records the source of the
-class and the order of the arguments, including which must be positional.
-The result is a 64-bit floating-point number.
+### Compare programs from one saved file
 
-Each row has an ID called a **key**. In the [worked example](../explanation/architecture.md),
-the first row has key 13 and the second has key 15. Two rows may contain
-identical weights. The [signature checker](../../lean/MetricSignature.lean)
-applies the following rule to the keys, independently of the weights.
+In the [cosine example](../explanation/architecture.md), a model saves a
+table of gene programs. One row describes one program. Each column holds
+that program's weight for one gene. The row's **key** is the program ID
+you use to look it up. Program 13 sits at row 0 and program 9 at row 5.
 
-| Argument to `metric()` | Accepted assignment |
-|---|---|
-| `joint="allow_aliases"` (default for entity inputs) | A key may fill several roles. |
-| `joint="distinct_keys"` | Each role needs a different key. |
-| `joint="increasing_keys"` | Keys must increase strictly in parameter order. |
+A function such as `cosine_similarity(left: GeneProgram, right: GeneProgram) -> float`
+receives two objects, each containing the gene names and weights for one
+program. `left` and `right` are the **roles**, the parameter names in call
+order. Use a synchronous, stateless function with required positional
+arguments of the same concrete class. Define that class beside the
+function or import it directly by name. VIPER records the class source,
+parameter order, which parameters are positional-only and the 64-bit
+floating-point result type.
+
+The [signature checker](../../lean/MetricSignature.lean) checks program IDs.
+Two programs can have identical weights and still satisfy `distinct_keys`.
+
+| Argument to `metric()` | Rule for `(left, right)` | Example |
+| --- | --- | --- |
+| `joint="allow_aliases"` (default for these inputs) | An ID can appear twice. | `(13, 13)` passes. |
+| `joint="distinct_keys"` | All IDs must differ. | `(13, 9)` passes and `(13, 13)` fails. |
+| `joint="increasing_keys"` | Each ID must exceed the previous one. | `(9, 13)` passes and `(13, 9)` fails even though row 0 precedes row 5. |
 
 ### Verified diagnostic calls
 
-Use [viper.diagnostics](../../src/viper/diagnostics.py) when a metric
-takes rows from one saved file as arguments. Keep an immutable local copy
-of that file. The ordinary context worker rejects functions with these
-row arguments.
+Use [`viper.diagnostics`](../../src/viper/diagnostics.py) for metrics
+that take rows of one saved file. The ordinary metric worker expects a
+context argument and rejects this signature.
 
-1. Check that the saved inventory lists the file as an output of the
-   expected run, attempt and stage. Call `diagnostics.source` with those
-   identifiers, the output name, the file identity and its typed declaration.
-2. Call `diagnostics.plan` with the source, inventory identity, a `measure(...)`
-   draft, the identity of the checker executable and the calls to make.
-   For example, `Invocation(field="similarity", request=(("left", 13), ("right", 15)))`
-   passes vector 13 first and vector 15 second. Give each call its own field
-   name, even if you ask for the same pair twice.
-3. Use `diagnostics.new_origin(stage)` to identify where this execution will
-   save its results. Pass that origin to `diagnostics.execute`. Two worker
-   processes independently read the file, check the inputs and run the metric.
-   VIPER reserves the output file before starting the workers. Use a fresh
-   origin for each retry. Keep the returned reference in trusted storage.
-4. Run `diagnostics.reload(plan, reference, ...).select("similarity")` to check
-   the saved arguments and read both answers. Only execution calls the
-   metric. Reload checks the recorded scores. Use the VIPER version and
-   checker executable recorded in the plan. A `diagnostics.session()` can
-   reuse a checker's file hash. A change to the device, inode or file
-   timestamps triggers a fresh hash. Each worker opens and checks the file
-   independently.
-5. Pass the reloaded record to
-   [`diagnostic_svg`](../../src/viper/visualization.py) to display the
-   original measurements, including undefined results.
+Import `diagnostics` from `viper` and `Invocation` from `viper.diagnostics`.
+Keep a read-only local copy of the model output. The [cosine test](../../tests/test_portable_cosine.py) and
+its [setup](../../tests/test_bound_measurement.py) show the complete call.
+
+1. **Identify the input file.** Check the saved list of outputs (the
+   inventory) against the producing run, attempt and stage. Pass those
+   identifiers, the workspace root, run directory, output name, file
+   identity and output declaration to `diagnostics.source`. A file
+   identity records its byte count and SHA-256 hash.
+2. **Specify the calculation.** Pass the workspace root, source, inventory identity,
+   `measure(...)` draft, checker identity and calls to `diagnostics.plan`.
+   The call `Invocation(field="pair_9", request=(("left", 13), ("right", 9)))`
+   gives program 13 to `left` and program 9 to `right`. `pair_9` names
+   the result. Each call needs a unique name, even for a repeated pair.
+3. **Run both workers.** Create `origin = diagnostics.new_origin(stage)`
+   to name the destination for this run. Call
+   `ref = diagnostics.execute(plan, origin=origin, **paths)` using the
+   paths below. VIPER reserves the destination before the workers start.
+   Each worker reads the file, checks the arguments and runs the metric.
+   Keep `ref` separately from the result file. Use a fresh origin for a retry.
+4. **Read the result.** Run `record = diagnostics.reload(plan, ref, **paths)`
+   using the VIPER version and checker recorded in the plan. Reload checks
+   the saved records and scores. Only execution calls the metric.
+   `record.select("pair_9")` gives you both workers' observations of that pair.
+5. **Plot the measurements.** Pass the full `record` to
+   [`diagnostic_svg`](../../src/viper/visualization.py) to display every
+   measurement, including undefined results.
+
+Both `execute` and `reload` take the following four paths. In the examples,
+`paths` is a dictionary mapping each argument name to a `pathlib.Path`.
+
+| Argument | What it points to |
+| --- | --- |
+| `root` | The workspace containing the metric and loader code |
+| `artifact` | The saved input file with the programs |
+| `binary` | The compiled Lean checker named in the plan |
+| `store` | The directory in which VIPER saves and reads diagnostic records |
+
+To write the chart from the reloaded record, run the following code.
 
 ```python
 from pathlib import Path
@@ -300,26 +321,35 @@ from viper.visualization import diagnostic_svg
 Path("diagnostic.svg").write_text(diagnostic_svg(record), encoding="utf-8")
 ```
 
-To repeat a plan, call `diagnostics.new_origin(stage)` once per repetition.
-Pass the tuple of origins to `diagnostics.execute_many(plan, origins=owners, **paths)`.
-Supply `root`, `artifact`, `binary` and `store` in `paths`. Each worker
-prepares the arguments once and runs every call for every origin. The
-second worker runs the first origin last to [expose hidden state](../explanation/lean-provenance.md#why-the-second-worker-changes-the-order).
-VIPER returns both sets of results in the order you requested.
+### Run the same plan several times
 
-Call `diagnostics.reload_many(plan, references, **paths)` to check all the
-files together, or reload any single reference. VIPER checks the whole
-group before writing the first result. A disk error during writing may
-leave some verified files on disk. Use new origins for the next attempt.
-Keep the group small enough that each worker can return its results
-in memory within 300 seconds. Both workers exit after the group by default.
+For eight repetitions, call `diagnostics.new_origin(stage)` eight times
+and collect the results in a tuple named `owners`. Use
+`references = diagnostics.execute_many(plan, origins=owners, **paths)`.
+Each worker prepares the arguments once and runs every call eight times.
+The second worker moves the first repetition to the end to
+[expose a dependence on earlier calls](../explanation/lean-provenance.md#why-the-second-worker-changes-the-order).
+VIPER returns the references in the order of `owners`.
+
+VIPER verifies the entire group before saving the first result. A disk
+error during writing can leave some verified files on disk. Retry the
+group with new origins. Size the group so each worker can return its
+results in memory within 300 seconds. Both workers exit after the group
+by default.
+
+Use `diagnostics.reload_many(plan, references, **paths)` to check all
+files together. Each reference also works with `diagnostics.reload`.
 
 ### Keep workers for successive requests
 
-Use this form when owners arrive one at a time for the same stateless plan.
-It starts two isolated processes on first use. Each process authenticates the
-source and prepares the arguments independently. Later messages contain only
-fresh authorizations. Both metrics run again for every observation.
+Use `diagnostics.session()` to reuse the checker's file hash. A change to
+the device, inode or file timestamps triggers a fresh hash.
+
+If repetitions arrive one at a time, `reuse_workers=True` also keeps both
+workers alive. Each prepares the inputs on first use and calls the metric
+again for every repetition. In this example `plan` and `paths` are the
+same as in [the single-run instructions](#verified-diagnostic-calls).
+`owner` is the new origin for each repetition.
 
 ```python
 import viper.diagnostics as diagnostics
@@ -347,24 +377,33 @@ Allow room for two groups at once. [Session checks](../explanation/lean-provenan
 explain when VIPER can reuse an earlier message. Closing the session
 releases those records and stops the workers.
 
-`record.fields` gives the original measurements. Each field's `address`
-identifies its run, attempt, stage, file and zero-based call number. Keep
-the reference returned by `execute` so the reader can verify the file.
+`record.fields` gives the measurements in call order. The `address` of
+`record.select("pair_9")` gives the run, attempt, stage, file and original
+call number. In the [five-call example](../explanation/architecture.md)
+that number is 4. It counts calls from zero. The input row for program 9
+is still 5.
 
 ### What the metric receives
 
-For the control-fit file, the loader returns a table of 32-bit weights.
-Every row uses the file's gene names in the same order. If the first two
-columns are x and y, the first two weights in **every** row belong to x
-and y respectively. A nonnegative integer key selects the row.
+The [file declaration](../../src/viper/outputs.py) names the three arrays
+that the [reader](../../src/viper/_entity_resolution.py) expects in the
+control-fit file. The names in this table come from the test.
 
-The function receives a frozen object with slots. The object stores the
-gene names as a tuple of strings and the weights as immutable bytes. Each
-access to the weight array creates a fresh NumPy array header. Use a
-stateless function and the default metric configuration. A missing source,
-invalid row or failed execution prevents VIPER from saving a measurement.
-With `domain="zero_norm"`, both workers must report `diagnostics.ZeroNorm`
-when a checked input vector has length zero.
+| Setting | Array contents | Example |
+| --- | --- | --- |
+| `shared_field="genes"` | Gene names in the order used by every row | The first name identifies the gene for the first weight. |
+| `key_field="keys"` | One unique, nonnegative 32-bit signed integer ID per row | `keys[5]` is 9. |
+| `row_field="rows"` | One row of 32-bit floating-point weights per program | `rows[5]` contains `(3, 4, 0)`. |
+
+The function receives a frozen, slotted object for each argument.
+`gene_ids` is a tuple of names. Each access to `weights` returns a new
+NumPy view over immutable bytes. Use the default metric configuration.
+A missing file, invalid row or failed execution prevents VIPER from
+saving a result.
+
+Choose a comparison policy when you make the plan. With `domain="zero_norm"`,
+the metric must raise `diagnostics.ZeroNorm` when a checked input has
+length zero. Both workers must report that reason.
 
 | Policy | What VIPER requires after checking the arguments |
 |---|---|
@@ -376,7 +415,7 @@ when a checked input vector has length zero.
 ### Portable cosine
 
 Choose `policy="portable_cosine"` and `domain="zero_norm"` for a two-argument
-control-fit metric. Both workers must report the nearest binary64 value to
+control-fit metric. Both workers must report the nearest 64-bit floating-point value to
 the exact cosine. At a tie, choose the value whose last bit is zero. Report
 exact zero as +0.0. For an input of length zero, raise `diagnostics.ZeroNorm`.
 
@@ -405,8 +444,8 @@ may differ between machines.
   the program ran.
 * `first_iff` explains when an earlier score comparison applies again.
   VIPER still checks the execution IDs and rows for every call. Different
-  inputs or result bits need a fresh comparison. Lean can compare finite
-  binary64 values exactly by counting steps of size 2⁻¹⁰⁷⁴.
+  inputs or result bits need a fresh comparison. Lean compares finite
+  64-bit floating-point values by counting steps of size 2⁻¹⁰⁷⁴.
 
 Keep the approved plan, checker hash and original file reference separate
 from the returned record.

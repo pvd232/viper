@@ -1,33 +1,15 @@
 # How Lean definitions become Python classes
 
-To find the Python class for a dot product, start with
-[`Expr.dot` in Lean](../../lean/Portable/Expression.lean). It takes two
-vectors and returns one number. Both vectors must have the same column
-names in the same order. Here is the relevant part of the declaration.
-
-```text
-| dot {axis : List String}
-    (left right : Expr (.vector axis)) : Expr .scalar
-```
-
-Read `axis` as the list of column names, for example `["x", "y"]`. Both
-arguments mention the **same variable**. Once `left` sets the order to x
-then y, `right` must use x then y too. The braces tell Lean to infer the
-list from the arguments. The caller supplies just the two vectors.
-
-In Python the [generated class](../../src/viper/_portable_expression.py)
-is called `Dot`. It compares `left.axis` with `right.axis` and raises
-`vector axes differ` if the lists disagree. The
-[test](../../tests/test_portable_expression.py) reverses the two names
-on one side and checks that the operation fails. It also tries to pass
-a third argument called `axis`. The class rejects that argument because
-the two vectors already specify the order.
+Suppose you have three points on a map and want the squared distance
+from their average position to a fourth point. You can describe the
+calculation in Python before the coordinates arrive. Lean defines the
+operations and the types of values each operation accepts.
 
 ## Building a formula in Python
 
-Use [viper.portable](../../src/viper/portable.py) to build a formula one
-operation at a time. This example describes the squared distance from
-vector b to the mean of three rows in collection A.
+Call the table of points `A` and the fourth point `b`. Each point has
+two coordinates, `x` followed by `y`. The row numbers identify the three
+points in `A` that you want to average.
 
 ```python
 from viper import portable
@@ -39,13 +21,53 @@ delta = portable.vsub(a, b)
 distance_squared = portable.dot(delta, delta)
 ```
 
-`mean` records which rows to average in each column. `input` records
-the name of the vector the caller must supply. `vsub` subtracts b from
-the mean. `dot` uses that difference twice.
+The [Python test](../../tests/test_portable_expression.py) checks the
+formula that these calls build. To work out its value, try these inputs.
 
-If the mean is `(4, 6)` and b is `(1, 2)`, the difference is `(3, 4)`.
-The squared distance is $3^2 + 4^2 = 25$. At this point Python holds the
-formula. Calculating 25 requires supplying the rows and running the evaluator.
+| Source | `x` | `y` |
+| --- | ---: | ---: |
+| Row 4 of `A` | 2 | 4 |
+| Row 9 of `A` | 4 | 6 |
+| Row 12 of `A` | 6 | 8 |
+| Point `b` | 1 | 2 |
+
+1. `mean` records which rows to average. Their average position is
+   `(4, 6)` because $(2+4+6)/3=4$ and $(4+6+8)/3=6$.
+2. `input` names a point the caller will supply separately. Here `b` is
+   `(1, 2)`.
+3. `vsub` subtracts the corresponding coordinates, giving `(3, 4)`.
+4. `dot` multiplies corresponding coordinates and sums the products.
+   Giving it the difference twice computes $3^2+4^2=25$.
+
+After the Python block runs, `distance_squared` holds a description of
+those steps. The [builder functions](../../src/viper/portable.py) have
+only seen the names and row numbers. An evaluator needs the actual
+coordinates to return 25.
+
+## Why both points need the same column order
+
+The name `axis` in the code means the ordered column names, here
+`("x", "y")`. If `b` lists `y` first, subtraction would pair the mean
+of the x coordinates with the y coordinate of `b`. Python rejects the
+formula before it sees a single number.
+
+Here is how [Lean defines a dot product](../../lean/Portable/Expression.lean).
+
+```text
+| dot {axis : List String}
+    (left right : Expr (.vector axis)) : Expr .scalar
+```
+
+Read `Expr (.vector axis)` as “a calculation that returns one number per
+column, in this order.” Both `left` and `right` use the same `axis`.
+The braces tell Lean to infer the column names from the arguments.
+`Expr .scalar` means that the result is a single number.
+
+The [generated Python class](../../src/viper/_portable_expression.py)
+`Dot` checks `left.axis == right.axis`. Reversing the columns raises
+`vector axes differ`. [The tests](../../tests/test_portable_expression.py)
+also check that `Dot` rejects a third argument named `axis`. The inputs
+already determine the column order.
 
 ## What the build generates
 
@@ -72,11 +94,11 @@ check the behavior of the Python rules the generator chose.
 
 ## How Lean checks a Python formula
 
-The [integration tests](../../tests/test_portable_verification.py) send the
-restart formula and squared distance through the same executable. For
-squared distance, Python asks for the squared length of `(4, 6) − (1, 2)`.
-Lean calculates $3^2 + 4^2 = 25$ and accepts the 64 bits for 25. Changing
-the last bit makes the check fail.
+The [integration test](../../tests/test_portable_verification.py) supplies
+`a = (4, 6)` directly, giving the same point as the average in our example.
+It asks for one result named `distance`, the squared distance to `b = (1, 2)`.
+Python sends the formula and coordinates in one file and the proposed answer
+in a second file. Lean recomputes the answer and checks every bit.
 
 ```mermaid
 flowchart TB
@@ -89,44 +111,57 @@ flowchart TB
     E -->|No| H["Reject"]
 ```
 
-Build with `lake -d lean build verifyPortableOutput`. Run
+From the repository root, run `lake -d lean build verifyPortableOutput`.
+Run the [program](../../lean/VerifyPortableOutput.lean) with zero arguments
+to reproduce the [fixed restart example](../explanation/portable-metrics.md).
+To check a request and report like the ones the tests write, use
 `lean/.lake/build/bin/verifyPortableOutput --verify request.json report.json`.
-With zero arguments the [program](../../lean/VerifyPortableOutput.lean)
-still runs the [fixed restart example](../explanation/portable-metrics.md).
 
-| File | Contents |
+The request has three fields. Set `version` to 1. List each requested
+result in `fields` with a unique `name` and the formula from
+`expression.model_dump(mode="json")` under `expression`. Supply the
+coordinates in `inputs`. Here is how to read the input for point `a`.
+
+| Input field | Value in the distance test | Meaning |
+| --- | --- | --- |
+| `role` | `"a"` | This row supplies the point named `a` in the formula. |
+| `position` | `null` | The point stands alone. For a row in a collection such as `A`, supply its row number here. |
+| `axis` | `["x","y"]` | The first number is the x coordinate, the second is y. |
+| `words` | `[1082130432,1086324736]` | These integers hold the 32-bit floating-point encodings of 4 and 6. |
+
+The report lists each name and answer in the requested order. For this test
+the whole report is `[["distance",4627730092099895296]]`. The large integer
+holds the 64 bits for **25.0**. Increasing it by one changes the last bit.
+Lean rejects that answer even though the difference is tiny.
+
+| Exit code | What happened |
+| ---: | --- |
+| 0 | Lean prints `true`. Every field matches. |
+| 1 | Lean prints `false`. The report failed verification or the inputs failed evaluation. |
+| 2 | Lean prints a diagnostic. Check the command arguments and file formats. The reader allows at most 64 operations along a path through a formula. |
+
+### How Lean checks the formula itself
+
+Swapping the arguments of a dot product leaves its value unchanged. The
+[Python test](../../tests/test_portable_verification.py) sends both versions.
+Both pass the numerical check. A [separate comparison](../../tests/PortableExamples.lean)
+checks all six formulas against the original Lean definitions and detects
+the swap.
+
+The [decoder](../../lean/Portable/Decoder.lean) proves that the first input
+to a dot product came from the JSON field `left` and the second from
+`right`. Lean checks a similar rule for each operation.
+
+| Theorem | What the proof establishes |
 | --- | --- |
-| Request | Set `version` to 1. Each entry in `fields` has a unique `name` and the `expression` from `model_dump(mode="json")`. Supply the input rows in `inputs`. |
-| Input row | Set `role` to the vector or collection name. Use `position: null` for one vector or a row number for a collection member. Supply column names in `axis` and their binary32 bits as integers in `words`. |
-| Report | A list of pairs in the requested order. For a single result of one third the file contains `[["separation",4599676419421066581]]`. The integer holds the binary64 bits. |
+| `decode_correct` | A decoded formula preserves the operations, argument order, input names, columns, row numbers and fractions in the parsed JSON. |
+| `readJob_correct` | Each named formula matches the file. The names appear in the requested order. |
+| `verify_iff` | Given the decoded request, inputs and report, the checker accepts exactly the correctly rounded answers in order. |
 
-The command prints `true` and exits with 0 on success. A wrong answer or
-an invalid set of input rows gives `false` and exit code 1. A decoding error
-gives a diagnostic and exit code 2. The command allows 64 nested operations
-along a path through the formula.
-
-### How we check the formula itself
-
-Changing a dot product from $a^T c$ to $c^T a$ leaves the result unchanged.
-The [test](../../tests/test_portable_verification.py) sends both formulas
-through the same checker. Both pass the numerical check. A separate
-[comparison in Lean](../../tests/PortableExamples.lean) checks the operations
-and their arguments against the original definitions of restart separation
-and squared distance. It detects the swap.
-
-The [decoder](../../lean/Portable/Decoder.lean) builds a proof as it reads
-each operation. For a dot product, the proof for the first vector must
-refer to the JSON field named `left`. The second must refer to `right`.
-
-| Theorem | What it guarantees |
-| --- | --- |
-| `decode_correct` | A successfully decoded formula preserves the operations, operand order, input names, columns, row numbers and exact fractions in the parsed JSON. |
-| `readJob_correct` | This holds for every requested formula. The output names and their order also match the file. |
-| `verify_iff` | Given the decoded request, input rows and report, the checker accepts exactly the correctly rounded answers in order. |
-
-These proofs start with Lean's JSON parser and field readers. Python tests
-exercise the writer. The caller must supply the intended request file.
-[PM-08](../../checklists/portable-metrics.md) connects it to the saved run.
+The proofs rely on Lean's JSON parser and field readers. Python tests
+check what the writer sends. A different formula could also give 25.
+[PM-08](../../checklists/portable-metrics.md) covers how to establish which
+request belonged to the original run.
 
 ## How a plan identifies the original rows
 
@@ -212,20 +247,24 @@ the [API naming conventions](api.md#naming-conventions) for public types.
 
 ## How a formula becomes a result
 
-| Term | Example from the [restart calculation](../explanation/portable-metrics.md) |
+In the [restart example](../explanation/portable-metrics.md), the caller
+compares two ways to pair four programs. Each program has one weight.
+The names below appear in the code that takes the formula to a report.
+
+| Term | What it means in the restart example |
 | --- | --- |
-| Shape | A mean takes several vectors and returns one vector. A dot product takes two vectors and returns one number. |
-| Expression | `Mean` describes taking the average of rows 4, 9 and 12 from collection A. |
-| Binding | The input record for row 4 supplies the collection name, row number, column names and 32-bit weights. |
-| Value | The average of 1, 1 and 0 is the exact fraction $2/3$. |
-| Request | The caller asks for `separation` followed by `ac`, `bd`, `ad` and `bc`. |
-| Plan | Calculate the four products once and reuse them to compute the score. |
-| Outcome | The score $1/3$ rounds to `0x3fd5555555555555`. |
+| Shape | A mean produces a vector, even with just one column. A dot product produces a single number. |
+| Expression | `Mean` specifies rows 4, 9 and 12 of table `A` and the column name `x`. |
+| Binding | One input record supplies the actual weight 1 for column `x` at row 4 of `A`. Two more records supply 1 and 0 at rows 9 and 12. |
+| Value | Averaging the three weights gives $2/3$. |
+| Request | The caller asks for the score `separation`, then the four products `ac`, `bd`, `ad` and `bc`. |
+| Plan | Compute the four products and use their exact values to calculate the score. |
+| Outcome | The score $1/3$ rounds to the 64-bit pattern `0x3fd5555555555555`. |
 | Report | All five names and outcomes appear in the requested order. |
 
 ## Which rules need handwritten code?
 
-A list of natural numbers in Lean can be empty. The mean of an empty
+The type `List Nat` in Lean allows an empty list of row numbers. The mean of an empty
 collection is undefined. The [Python field rules](../../src/viper/_portable_types.py)
 require a nonempty list of distinct nonnegative row numbers and preserve the order.
 The [Lean calculation](../../lean/Portable/Collection.lean) checks the actual
@@ -233,8 +272,8 @@ rows against the list in the request.
 
 The multiplier in `Scale` is an exact fraction. For half, send
 `{"numerator":1,"denominator":2}`. Python requires integer terms, a positive
-denominator and a fraction in lowest terms. It rejects `0.5` and `2/4`.
-This gives each fraction a single spelling.
+denominator and a fraction in lowest terms. It rejects both `0.5` and
+the unreduced pair `(2, 4)`. This gives each fraction a single spelling.
 
 ## How to add an operation
 

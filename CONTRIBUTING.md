@@ -28,40 +28,50 @@ python -c 'import sys; print(sys.executable)'
 
 ### Keeping the architecture current
 
-Use the [architecture specification](docs/explanation/architecture.md)
-to find which part of the calculation you are changing. Update the
-row in the [component index](docs/reference/component-index.md) when a
-tracked Python or Lean file changes its path or responsibility. Update
-the relevant diagram when changing a data flow or a proof assumption.
+The [architecture guide](docs/explanation/architecture.md) follows one
+cosine score from a saved file to a chart. If you change how information
+passes between Python and Lean, update the example and diagram that show
+the change. The [component index](docs/reference/component-index.md)
+lists each tracked Python and Lean file once. Add or revise its row when
+a file moves or takes on a different job.
 
 ### Lean and entity resolution tests
+
+**Entity resolution** means finding the saved data that a caller asked
+for. In the [cosine test](tests/test_portable_cosine.py), program 9 sits
+at row 5. The metric needs the gene names and weights from that row.
+The [lookup tests](tests/test_entity_resolution.py) check what happens
+if the loader supplies the wrong row or changes one of its values.
 
 Install GNU Make for the repository targets. On Ubuntu use
 `apt-get install make` as an administrator after refreshing the package index.
 
 Install [Elan](https://lean-lang.org/install/) for the compiled checker tests.
 The [toolchain file](lean/lean-toolchain) selects the Lean release.
-The [entity resolution suite](tests/test_entity_resolution.py) builds the
-executable once before the first lookup. Run it with
-`python -m pytest -q tests/test_entity_resolution.py`. Run `make check-lean`
-from the repository root to build the checkers, replay library proofs, audit
-axioms and check generated files. After a reviewed schema change, run
-`python tools/generate_lean_models.py --write` and inspect the diff.
-Follow the [Lean and Python interoperability reference](docs/reference/lean-python.md)
-when adding an operation or changing a shared type.
+Run these checks from the repository root with the environment active.
 
-In the [Lean project](lean/), run `lake -q lean VerifyAxioms.lean` to build the imports and
-[audit the listed theorems](lean/VerifyAxioms.lean). The audit accepts only
-`propext`, `Classical.choice` and `Quot.sound` as transitive axiom dependencies.
-It exits silently on success. Add new certification theorems to `claims`.
+| When | Command | What it does |
+| --- | --- | --- |
+| After changing how VIPER reads a row | `python -m pytest -q tests/test_entity_resolution.py` | Builds the Lean checker before the first lookup and exercises it from Python. |
+| After changing a definition or proof | `make check-lean` | Builds the checkers, replays the proofs, audits their assumptions and compares generated files with the checked-in copies. |
+| After reviewing a change to the schema | `python tools/generate_lean_models.py --write` | Rewrites the generated files. Inspect the diff and rerun `make check-lean`. |
 
-Outputs can opt into a single-file interpretation with
-[`EntitySpec`](src/viper/outputs.py). The worker checks the requested keys,
-row positions, shared labels and exact binary32 words against the original
-file through a fresh checker process. Index reuse applies to the same
-immutable materialization within a worker. Each request still verifies its
-own observations. The worker accepts an independently supplied checker
-identity. The test fixture trusts its local build.
+Add new theorems that justify a check to `claims` in the
+[axiom audit](lean/VerifyAxioms.lean). To run just the audit after a build,
+use `lake -q lean VerifyAxioms.lean` from the [Lean directory](lean/).
+Success is silent. The audit follows each proof's dependencies and permits
+only `propext`, `Classical.choice` and `Quot.sound` as axioms.
+
+For a saved table, [`EntitySpec`](src/viper/outputs.py) tells the worker
+where to find the program IDs, gene names and weights. Each worker asks
+its own Lean process to check that the selected rows match the original
+file, down to the bits of every weight. A worker can reuse its lookup
+table while the inputs remain unchanged. Each new call still needs its
+own record. Supply the expected checker identity independently. The tests
+use their local build.
+
+See [the Python and Lean reference](docs/reference/lean-python.md) for
+the changes required when adding an operation or changing a shared type.
 
 ## Make a change
 

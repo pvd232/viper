@@ -80,6 +80,24 @@ claim = "Within one RICO preparation or registration invocation, read each recov
 depends_on = ["RGP-REQ-10"]
 verifier_ids = ["RGP-VR-13"]
 
+[[requirements]]
+id = "RGP-REQ-14"
+claim = "Reuse verified payloads within a reader while respecting the transfer operation staging and cache budgets. Reclaim only owned cache files when the next reservation exceeds a budget. Preserve source bytes and shared caches, resource failures, task-owned cleanup, and fresh-reader byte verification. This cache policy does not require a handoff between graph comparison and ordinary verification or an additional destination traversal."
+depends_on = ["RGP-REQ-07", "RGP-REQ-12"]
+verifier_ids = ["RGP-VR-14"]
+
+[[requirements]]
+id = "RGP-REQ-15"
+claim = "Hash metric dependency files with bounded memory in the worker. Preserve ordered SHA-256 and byte counts, changed-byte rejection before invoking the metric, and missing, empty, or symbolic-link rejection. Each worker independently checks its actual input bytes."
+depends_on = ["RGP-REQ-14"]
+verifier_ids = ["RGP-VR-15"]
+
+[[requirements]]
+id = "RGP-REQ-16"
+claim = "Reuse the candidate and confirmation-stage verification completed within the same benchmark invocation and verification policy. Keep independent confirmation execution and all cross-execution lineage, parity, metric, and status checks. Independently supplied benchmark results still receive full public verification. Share metric criteria and status calculation without changing serialized records or adding durable caches."
+depends_on = ["RGP-REQ-15"]
+verifier_ids = ["RGP-VR-16"]
+
 [[verifiers]]
 id = "RGP-VR-01"
 requirement_ids = ["RGP-REQ-01"]
@@ -171,6 +189,27 @@ acceptance_conditions = ["Count one request-byte read per request and one pointe
 success_case = { repository_id = "rico", path = "tests/test_graph_publication.py", symbol = "test_registration_reuses_request_and_pointer_reads" }
 rejection_cases = [{ repository_id = "rico", path = "tests/test_graph_publication.py", symbol = "test_registration_requires_all_selected_models" }, { repository_id = "rico", path = "tests/test_graph_publication.py", symbol = "test_model_checks_preserve_valid_saved_addresses" }]
 
+[[verifiers]]
+id = "RGP-VR-14"
+requirement_ids = ["RGP-REQ-14"]
+acceptance_conditions = ["A reader reuses a previously verified payload when it fits the cache budget and downloads it again after budget-driven eviction; observed peak cache bytes remain within the budget.", "A fresh reader detects changed cached bytes and downloads verified bytes again.", "Task-owned cache release preserves original source files; insufficient capacity and escaping cache paths retain their explicit failures."]
+success_case = { repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_republication_retains_bounded_destination_cache" }
+rejection_cases = [{ repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_transfer_space_checks_capacity_and_preserves_source_files" }, { repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_directory_bytes_rejects_links_outside_the_copy" }]
+
+[[verifiers]]
+id = "RGP-VR-15"
+requirement_ids = ["RGP-REQ-15"]
+acceptance_conditions = ["Hash metric dependency files with bounded memory in the worker. Preserve ordered SHA-256 and byte counts, changed-byte rejection before invoking the metric, and missing, empty, or symbolic-link rejection. Each worker independently checks its actual input bytes."]
+success_case = { repository_id = "viper", path = "tests/test_metric_provenance.py", symbol = "test_metric_dependency_hashing_streams_files" }
+rejection_cases = [{ repository_id = "viper", path = "tests/test_metric_provenance.py", symbol = "test_metric_dependency_hashing_rejects_invalid_paths" }]
+
+[[verifiers]]
+id = "RGP-VR-16"
+requirement_ids = ["RGP-REQ-16"]
+acceptance_conditions = ["Reuse the candidate and confirmation-stage verification completed within the same benchmark invocation and verification policy. Keep independent confirmation execution and all cross-execution lineage, parity, metric, and status checks. Independently supplied benchmark results still receive full public verification. Share metric criteria and status calculation without changing serialized records or adding durable caches."]
+success_case = { repository_id = "viper", path = "tests/test_benchmark_execution.py", symbol = "test_benchmark_reuses_verified_execution" }
+rejection_cases = [{ repository_id = "viper", path = "tests/test_benchmark_execution.py", symbol = "test_benchmark_public_verifier_rejects_changed_evidence" }]
+
 [[pair_blocks]]
 id = "RGP-PB-01"
 requirement_ids = ["RGP-REQ-01"]
@@ -259,19 +298,6 @@ repository_id = "rico"
 requirement_contribution = "Reuse request bytes and pointer digests within each recovery-tool invocation."
 completion_evidence = ["implementation_review"]
 
-[[requirements]]
-id = "RGP-REQ-14"
-claim = "Reuse verified payloads within a reader while respecting the transfer operation staging and cache budgets. Reclaim only owned cache files when the next reservation exceeds a budget. Preserve source bytes and shared caches, resource failures, task-owned cleanup, and fresh-reader byte verification. This cache policy does not require a handoff between graph comparison and ordinary verification or an additional destination traversal."
-depends_on = ["RGP-REQ-07", "RGP-REQ-12"]
-verifier_ids = ["RGP-VR-14"]
-
-[[verifiers]]
-id = "RGP-VR-14"
-requirement_ids = ["RGP-REQ-14"]
-acceptance_conditions = ["A reader reuses a previously verified payload when it fits the cache budget and downloads it again after budget-driven eviction; observed peak cache bytes remain within the budget.", "A fresh reader detects changed cached bytes and downloads verified bytes again.", "Task-owned cache release preserves original source files; insufficient capacity and escaping cache paths retain their explicit failures."]
-success_case = { repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_republication_retains_bounded_destination_cache" }
-rejection_cases = [{ repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_transfer_space_checks_capacity_and_preserves_source_files" }, { repository_id = "viper", path = "tests/test_cloud_service.py", symbol = "test_directory_bytes_rejects_links_outside_the_copy" }]
-
 [[pair_blocks]]
 id = "RGP-PB-12"
 requirement_ids = ["RGP-REQ-14"]
@@ -280,19 +306,6 @@ repository_id = "viper"
 requirement_contribution = "Retain bounded destination downloads."
 completion_evidence = ["implementation_review"]
 
-[[requirements]]
-id = "RGP-REQ-15"
-claim = "Hash metric dependency files with bounded memory in the worker. Preserve ordered SHA-256 and byte counts, changed-byte rejection before invoking the metric, and missing, empty, or symbolic-link rejection. Each worker independently checks its actual input bytes."
-depends_on = ["RGP-REQ-14"]
-verifier_ids = ["RGP-VR-15"]
-
-[[verifiers]]
-id = "RGP-VR-15"
-requirement_ids = ["RGP-REQ-15"]
-acceptance_conditions = ["Hash metric dependency files with bounded memory in the worker. Preserve ordered SHA-256 and byte counts, changed-byte rejection before invoking the metric, and missing, empty, or symbolic-link rejection. Each worker independently checks its actual input bytes."]
-success_case = { repository_id = "viper", path = "tests/test_metric_provenance.py", symbol = "test_metric_dependency_hashing_streams_files" }
-rejection_cases = [{ repository_id = "viper", path = "tests/test_metric_provenance.py", symbol = "test_metric_dependency_hashing_rejects_invalid_paths" }]
-
 [[pair_blocks]]
 id = "RGP-PB-13"
 requirement_ids = ["RGP-REQ-15"]
@@ -300,19 +313,6 @@ depends_on = ["RGP-PB-12"]
 repository_id = "viper"
 requirement_contribution = "Stream metric dependency hashing."
 completion_evidence = ["implementation_review"]
-
-[[requirements]]
-id = "RGP-REQ-16"
-claim = "Reuse the candidate and confirmation-stage verification completed within the same benchmark invocation and verification policy. Keep independent confirmation execution and all cross-execution lineage, parity, metric, and status checks. Independently supplied benchmark results still receive full public verification. Share metric criteria and status calculation without changing serialized records or adding durable caches."
-depends_on = ["RGP-REQ-15"]
-verifier_ids = ["RGP-VR-16"]
-
-[[verifiers]]
-id = "RGP-VR-16"
-requirement_ids = ["RGP-REQ-16"]
-acceptance_conditions = ["Reuse the candidate and confirmation-stage verification completed within the same benchmark invocation and verification policy. Keep independent confirmation execution and all cross-execution lineage, parity, metric, and status checks. Independently supplied benchmark results still receive full public verification. Share metric criteria and status calculation without changing serialized records or adding durable caches."]
-success_case = { repository_id = "viper", path = "tests/test_benchmark_execution.py", symbol = "test_benchmark_reuses_verified_execution" }
-rejection_cases = [{ repository_id = "viper", path = "tests/test_benchmark_execution.py", symbol = "test_benchmark_public_verifier_rejects_changed_evidence" }]
 
 [[pair_blocks]]
 id = "RGP-PB-14"

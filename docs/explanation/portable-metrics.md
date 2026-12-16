@@ -1,40 +1,65 @@
 # How VIPER gets the same score on two computers
 
-The restart example gives an exact score of $1/3$. The nearest 64-bit
-floating-point number is slightly smaller. VIPER keeps the fraction until
-the last step, then writes the bits `0x3fd5555555555555`. The
-[Linux and macOS runs](../../evidence/portable-metrics/PM-06/20261216T042506Z-1ab491b4/comparison.json)
-produced the same bits for all five fields.
+Train the same model twice from different starting values. Each fresh
+start is a **restart**. Suppose each fit gives you two gene programs, each
+described by a list of weights in gene order. Which program in the second
+fit best matches each program in the first?
+
+There are two ways to pair them. The **restart separation** score compares
+the average similarity of those two pairings. A positive score favors the
+first pairing, a negative score favors the second and zero means they tie.
+Here similarity is the **dot product**. Multiply the two weights for each
+gene, then add the products. Larger weights can change this score even when
+the [cosine similarity](lean-provenance.md#how-the-cosine-check-works) stays
+the same.
+
+The [fixed Lean example](../../lean/Portable/Output.lean) gives a score of
+exactly $1/3$. A 64-bit floating-point number can only approximate that
+fraction. The [Linux and macOS runs](../../evidence/portable-metrics/PM-06/20261216T042506Z-1ab491b4/comparison.json)
+chose the same number for the score and agreed on all four products.
 
 To reproduce the example, run `python tools/verify_portable_output.py`
 from the repository root. The [script](../../tools/verify_portable_output.py)
 builds a [Lean program](../../lean/VerifyPortableOutput.lean) that uses a
 fixed set of inputs. The [Python and Lean guide](../reference/lean-python.md)
-explains how much of this calculation a Python user can describe today.
+shows how to send a formula and inputs to the same program for checking.
 
 ## Reproduce the restart example by hand
 
-The [example](../../lean/Portable/Output.lean) compares two possible
-pairings of four vectors. Each vector has just one number so you can check
-the arithmetic by hand. The score is half the difference between the sum
-of the two matching products and the sum of the two crossed products.
+Call the two programs from the first fit $a$ and $b$, and the two from
+the second $c$ and $d$. To make the calculation easy to check, the example
+uses a single column named `x`. Imagine keeping just one gene. Its weight
+is the only entry in each program, so each dot product is ordinary
+multiplication.
 
-First form vector $a$. Rows 4, 9 and 12 of collection A contain 1, 1 and 0.
-The [mean](../../lean/Portable/Collection.lean) is $(1+1+0)/3=2/3$.
-Both ones count because they came from different rows. Repeating row 4
-in place of row 9 would leave the mean unchanged. VIPER rejects that input
-because the request specified rows 4, 9 and 12 in that order.
+| Program | Where its number comes from | Value in column `x` |
+| --- | --- | ---: |
+| $a$ | Average rows 4, 9 and 12 in the input table named `A`. Those rows contain 1, 1 and 0. | $(1+1+0)/3=2/3$ |
+| $b$ | Input `B` | 0 |
+| $c$ | Input `C` | 1 |
+| $d$ | Input `D` | 0 |
 
-The other three vectors are $b=0$, $c=1$ and $d=0$.
+Here 4, 9 and 12 are positions in table `A`. The [mean](../../lean/Portable/Collection.lean)
+counts both ones because they come from different rows. Supplying row 4
+twice would give exactly the same number. VIPER rejects `(4, 4, 12)`
+because the caller requested `(4, 9, 12)`.
+
+The first pairing keeps the order of the two programs, pairing $a$ with
+$c$ and $b$ with $d$. The second exchanges $c$ and $d$.
 
 | Pairing | First product | Second product | Sum |
 | --- | --- | --- | --- |
 | Matching | $ac=(2/3)\cdot 1$ | $bd=0\cdot 0$ | $2/3$ |
 | Crossed | $ad=(2/3)\cdot 0$ | $bc=0\cdot 1$ | $0$ |
 
-Subtract the sums and divide by two. The score is $(2/3-0)/2=1/3$.
-When the caller asks for the score and its four components, the report
-contains these five fields in this order.
+Each pairing contains two pairs, so divide each sum by two to get its
+average. Subtracting the two averages gives $(2/3-0)/2=1/3$. The first
+pairing wins by one third.
+
+The caller can ask for just `separation` or for a report that also includes
+the four dot products. The last column shows each rounded number as 16
+hexadecimal digits. Each digit represents four bits, so the digits specify
+all 64 bits of the stored number (**binary64**).
 
 | Output field | Exact value | Binary64 bits in the report |
 | --- | ---: | --- |
@@ -46,9 +71,13 @@ contains these five fields in this order.
 
 ## Why the requested fields change the calculation
 
-For longer vectors, $a^\top c$ means multiply corresponding entries of $a$
-and $c$, then add the products. This is a **dot product**. Expanding the
-right side of the following equality gives the left side.
+A **request** lists the results the caller wants. A **plan** specifies how
+to compute them. For the score alone, subtract $b$ from $a$ and $d$ from
+$c$, multiply the differences, then halve the product. In the example this
+gives $(2/3-0)(1-0)/2=1/3$.
+
+For programs with several genes, write $a^\top c$ for the dot product of
+$a$ and $c$. Expanding the right side of this equation gives the left side.
 
 $$
 \frac{(a^\top c+b^\top d)-(a^\top d+b^\top c)}{2}
@@ -75,14 +104,14 @@ flowchart TB
     T --> R
 ```
 
-A **request** lists the answers a caller wants. A **plan** gives the
-steps for computing them. Lean requires every plan for a given request to
-preserve every field, including its name and position. Today VIPER has two
-handwritten restart plans. Automatically choosing a plan for a Python
-formula is future compiler work.
+Lean requires each plan to preserve every requested field's name, position
+and value. The [two restart plans](../../lean/Portable/Optimization.lean)
+are handwritten. Automatically choosing a plan for a Python formula is
+future compiler work.
 
 ## How the same operations express squared distance
 
+For a separate example, consider two points with coordinates `(x, y)`.
 Take $a=(4,6)$ and $b=(1,2)$. Their difference is $(3,4)$, so the squared
 distance is $3^2+4^2=25$. The [expression](../../lean/Portable/Expression.lean)
 uses that difference for both arguments of a dot product.
@@ -127,16 +156,18 @@ flowchart TB
     Q -->|No| R
 ```
 
-The **encoder** writes each requested result in **binary64**, the 64-bit
-floating-point format. It rounds the score from the exact fraction, even
-when the report also includes rounded copies of the four products.
-[Both workers](../reference/lean-python.md#how-two-workers-produce-one-checked-record)
+The **encoder** converts each exact fraction into the nearest binary64
+number. For example, VIPER calculates `separation` from the exact value
+$2/3$ for `ac`. The rounded copy of `ac` goes into the report. It stays out
+of the calculation of `separation`. [Both workers](../reference/lean-python.md#how-two-workers-produce-one-checked-record)
 check the original file and look up the requested rows independently.
 
 ## How the encoder chooses one binary64 value
 
-The [encoder](../../lean/Portable/Encoder.lean) searches the positive
-magnitudes in order, starting at zero. It reserves one extra code after the
+The [encoder](../../lean/Portable/Encoder.lean) first searches for the
+absolute value of the answer. Starting at zero, the bit patterns for
+nonnegative finite numbers follow numerical order. Each pattern is a
+possible code for the result. Lean reserves one extra code after the
 largest finite value to signal overflow. A binary search cuts the range in
 half each time, so at most 63 steps leave a single code.
 
@@ -181,8 +212,8 @@ arithmetic lets the program decide even a tie exactly.
 
 ## Why two matching answers can still fail
 
-Suppose two workers return `0x3fd5555555555556` for one third. Both picked
-the next number above the correct answer. The
+Suppose both workers return `0x3fd5555555555556` for one third. The
+correct encoding ends in `5`. Both workers picked the next number up. The
 [verifier](../../lean/Portable/Binary64.lean) compares the exact value with
 the two rounding boundaries around the first answer and rejects it.
 

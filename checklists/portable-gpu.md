@@ -2,14 +2,16 @@
 
 [GPU contract](../contracts/portable-gpu.md) · [Portable metrics](portable-metrics.md) · [Testing guide](../docs/development/testing.md)
 
-The first test asks for calls 9 and 4 in that order. Their scores are
-identical. A correct implementation must keep both answers in the requested
-order. The last test compares the time needed to save verified reports on
-the CPU and GPU.
+Start with a list of comparisons. The user selects comparison 9 and then
+comparison 4. Both give a [restart score](../docs/explanation/portable-metrics.md)
+of one third. A test that compares just the scores would pass even if the
+GPU returned the answers in reverse order. Check each call number together
+with its complete list of named results.
 
-All six steps are open. The commands below describe the tests to add as
-each module lands. The [first Lean example](#first-pair-programming-block)
-can run before the Python formula reader is ready.
+The six steps below are open. The commands specify the checks to run as
+the implementations become available. The [first Lean example](#first-pair-programming-block)
+defines the expected answers on the CPU. The last step measures how long
+it takes to produce, verify and save the same answers on a GPU.
 
 ## Implementation order
 
@@ -38,15 +40,17 @@ can run before the Python formula reader is ready.
   Try a valid calculation outside the GPU's supported range.
 - [ ] **[GPU-04 Execute and reconstruct GPU proposals](../contracts/portable-gpu.md#gpu-04-execute-and-reconstruct-gpu-proposals)**.
   Run `python -m pytest -q tests/test_portable_gpu.py -rs` on a GPU.
-  Compare separate operations with a kernel that combines them.
-  Test one row and batches one below, exactly at and one above the
-  number of calls a tile holds. Select a wrong row, include a padding
-  row and swap equal answers between calls. Time transfers and kernels.
+  Compare separate GPU routines with a single routine (kernel) that
+  combines them. Test one row and batches just below, at and just above
+  the tile size. For a tile size of 32, use 31, 32 and 33 calls.
+  Try a wrong input row, an unused slot returned as a real answer and a
+  swap of equal scores between calls. Time transfers and kernels.
 - [ ] **[GPU-05 Certify accelerated arithmetic](../contracts/portable-gpu.md#gpu-05-certify-accelerated-arithmetic)**.
   Run `make check-lean` and `python -m pytest -q tests/test_portable_arithmetic.py`.
-  Try cancellation, means with odd row counts, subnormal numbers,
-  positive and negative zero, exact ties and overflow. Force the exact
-  calculation to run. Corrupt an integer carry or a rounding bound.
+  Try nearly equal terms that cancel, means with odd row counts, tiny
+  nonzero values in the subnormal range, both signs of zero, exact ties
+  and overflow. Force the exact calculation to run. Corrupt an integer
+  carry or a rounding bound.
   Give both workers the same answer one step too high. Record the proof
   and device tests for each method separately.
 - [ ] **[GPU-06 Establish parity and measure cost](../contracts/portable-gpu.md#gpu-06-establish-parity-and-measure-cost)**.
@@ -60,15 +64,20 @@ can run before the Python formula reader is ready.
 
 ## First pair programming block
 
-**GPU-01A** · Create `lean/Portable/Batch.lean`. This file defines the
-answers a batch must return. The [existing Batch module](../lean/Batch.lean)
-checks which execution owns the results. GPU-01B will add the checker and
-prove that it accepts exactly the expected answers.
+**GPU-01A** · Create `lean/Portable/Batch.lean` to define the expected
+answers for a list of calls. The [existing Batch module](../lean/Batch.lean)
+checks which run and execution produced a record. GPU-01B will add the
+numerical checker and prove that it accepts exactly the expected answers.
 
-`evaluateCall` runs the [one-third example](../lean/Portable/Output.lean)
-when given the example request. `mapM` visits the calls in order.
-If any call returns `none`, the whole batch returns `none`. That is why
-the last check rejects the complete list even though the first call worked.
+In the example, `ordinal` is a call's number in the original list.
+`inputs` supplies the values for that call. `evaluateCall` pairs the
+original number with the [five-field report](../lean/Portable/Output.lean).
+`mapM` visits the calls in the order the user selected them.
+
+The four `#guard` checks expect calls 9 and 4 to succeed in that order,
+an empty list to fail, two copies of call 9 to fail and a final call with
+a missing input to fail. A single failure returns `none` for the whole list,
+which prevents a partial report from reaching the caller.
 
 ```lean
 import Portable.Output

@@ -1,21 +1,27 @@
 # VIPER component index
 
-Use the [worked example](../explanation/architecture.md) to follow one
-cosine calculation. Use this index to find the file that performs a
-particular step. Each Python and Lean file appears once.
+Use this index to locate the code behind a calculation. The
+[cosine example](../explanation/architecture.md) compares two gene programs.
+Each program assigns one weight to each gene. The program's ID serves as
+the **key** for looking up its row in the saved file. For example, the
+request `("right", 9)` asks for program 9. Python finds it at row 5 and
+passes its three weights `(3, 4, 0)` and gene names to the parameter
+named `right`.
 
-| To follow | Start with |
+| Question | Where to start |
 | --- | --- |
-| A diagnostic call | [Workers and records](#typed-diagnostics-and-portable-metrics), [how the worker selects the inputs](#inputs-and-function-entry) and [checker modes](#messages-and-runtime-decisions) |
-| A mathematical expression | [Numerical semantics](#numerical-semantics-and-verification) and [generation](#build-generation-and-test-selection) |
-| A saved experiment | [Authoring](#interfaces-and-declarations), [execution](#execution-and-workers) and [verification](#measurement-and-verification) |
-| A concrete example | [Programs](#worked-examples) and [diagnostic tests](#tests-for-measurements-diagnostics-and-analysis) |
+| How does program 9 reach `right`? | [Python lookup and workers](#typed-diagnostics-and-portable-metrics), then [Lean checks on the arguments](#inputs-and-function-entry) |
+| How does Lean check a score of 0.6? | [Messages from Python](#messages-and-runtime-decisions), then [cosine and rounding](#numerical-semantics-and-verification) |
+| How does a formula written in Python get checked? | [Python builders](#typed-diagnostics-and-portable-metrics), [generated classes](#build-generation-and-test-selection) and [Lean evaluation](#numerical-semantics-and-verification) |
+| Which files record a run? | [Plan declarations](#interfaces-and-declarations), [execution](#execution-and-workers) and [verification](#measurement-and-verification) |
+| Where can I see a complete call? | [Example programs](#worked-examples) and [diagnostic tests](#tests-for-measurements-diagnostics-and-analysis) |
 
 ## Lean
 
-The [Lean project](../../lean/) has two files named Batch. For the call
-`left=13, right=15`, Artifact/Batch checks the two arguments. For eight
-repetitions of that call, the top-level Batch checks all eight executions.
+Two modules in the [Lean project](../../lean/) share the name `Batch`.
+[Artifact/Batch](../../lean/Artifact/Batch.lean) checks the arguments of a
+call, such as `left` and `right`. [Batch](../../lean/Batch.lean) checks the
+records from repeating that call, such as eight separate pairs of results.
 
 ### Inputs and function entry
 
@@ -24,15 +30,15 @@ repetitions of that call, the top-level Batch checks all eight executions.
 | [Resolution.lean](../../lean/Resolution.lean) | Prove that a lookup returns the right value, finds every existing key and gives at most one answer per key. |
 | [Artifact.lean](../../lean/Artifact.lean) | Collect the reusable checks for tables, stream windows and groups of lookups in one import. |
 | [Artifact/Core.lean](../../lean/Artifact/Core.lean) | Define how a checker accepts a value for a key or confirms that the key is missing. |
-| [Artifact/Keyed.lean](../../lean/Artifact/Keyed.lean) | Check the ID and weights at the row Python supplies. Compare the column names with the file header. For a missing ID, search all keys. |
+| [Artifact/Keyed.lean](../../lean/Artifact/Keyed.lean) | Check the requested ID, column names and values against the original row. To confirm a missing ID, search the full ID list. |
 | [Artifact/Window.lean](../../lean/Artifact/Window.lean) | Check the items in a requested slice of a stream. Distinguish an empty slice from a missing one. |
 | [Artifact/Batch.lean](../../lean/Artifact/Batch.lean) | Match each argument to its requested key and check that every row comes from the same source. |
 | [Artifact/Coverage.lean](../../lean/Artifact/Coverage.lean) | Prove when the checked rows cover all keys in the original file. |
-| [Profiles/ControlFit.lean](../../lean/Profiles/ControlFit.lean) | Reject duplicate cluster IDs and invalid 32-bit weights. Keep each vector in the file’s gene order. |
-| [Delivery.lean](../../lean/Delivery.lean) | Define when a worker may pass the selected values to a function, including rules that involve several arguments. |
+| [Profiles/ControlFit.lean](../../lean/Profiles/ControlFit.lean) | Check the gene names, the IDs assigned to retained programs and the 32-bit weights. Reject duplicate IDs and invalid weights. |
+| [Delivery.lean](../../lean/Delivery.lean) | Specify which checked values a worker may pass to each parameter and which combinations the function allows. |
 | [CertifiedEntry.lean](../../lean/CertifiedEntry.lean) | Prove that reusing checked arguments from an unchanged table gives the same decision as checking each call again. |
 | [Bridge.lean](../../lean/Bridge.lean) | State what the bytes sent to Lean must preserve about the requested arguments and the values Python passes to the function. |
-| [MetricSignature.lean](../../lean/MetricSignature.lean) | Check argument order and whether the function allows repeated keys or requires distinct or increasing keys. |
+| [MetricSignature.lean](../../lean/MetricSignature.lean) | Check parameter order and apply the function's rule for repeated, distinct or increasing IDs. |
 
 ### Messages and runtime decisions
 
@@ -52,21 +58,25 @@ repetitions of that call, the top-level Batch checks all eight executions.
 
 ### Numerical semantics and verification
 
+The cosine checker starts with two rows and two reported scores. The
+formula checker starts with named calculations and a separate report.
+Both need to decide which 64-bit number is closest to an exact answer.
+
 | File | Responsibility |
 | --- | --- |
 | [Portable/Binary32.lean](../../lean/Portable/Binary32.lean) | Convert a finite 32-bit number to an integer count of steps of size 2⁻¹⁴⁹ and recover its exact fraction. |
 | [Portable/Rounding.lean](../../lean/Portable/Rounding.lean) | Decide which of two neighboring numbers is closer. Prove that the tie rule selects one answer. |
 | [Portable/Cosine.lean](../../lean/Portable/Cosine.lean) | Check a cosine using integer dot products and squared lengths. Handle zero vectors and prove the loop agrees with the formula. |
 | [Portable.lean](../../lean/Portable.lean) | Check each cosine against the two rows selected by ID. Prove that splitting the comparisons preserves the verdict. |
-| [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define the seven operations, the values each can return, squared distance and restart separation. |
-| [Portable/Decoder.lean](../../lean/Portable/Decoder.lean) | Prove that each formula keeps its operations and argument order as Lean reads it. Check the reported answers against the exact results. |
+| [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define which operations return a vector and which return a number. Combine them to express squared distance and restart separation. |
+| [Portable/Decoder.lean](../../lean/Portable/Decoder.lean) | Prove that Lean preserves the operations and argument order in each formula. Check the report against the exact results. |
 | [Portable/Collection.lean](../../lean/Portable/Collection.lean) | Require exactly the requested rows in order. Prove the mean for each column separately. |
-| [Portable/Evaluation.lean](../../lean/Portable/Evaluation.lean) | Read each input, check its role and column names, then calculate with exact fractions. |
+| [Portable/Evaluation.lean](../../lean/Portable/Evaluation.lean) | Match each input to the name and columns in the formula, then calculate with exact fractions. |
 | [Portable/Correctness.lean](../../lean/Portable/Correctness.lean) | Give each operation a mathematical definition and prove that evaluating any tree of operations gives the defined result. |
-| [Portable/Optimization.lean](../../lean/Portable/Optimization.lean) | Prove when four dot products can become one. Keep all four when the caller requests their values. |
+| [Portable/Optimization.lean](../../lean/Portable/Optimization.lean) | Prove that one dot product gives the same restart score as four. Return all four products when the caller asks for them. |
 | [Portable/Binary64.lean](../../lean/Portable/Binary64.lean) | Check that the reported bits give the correctly rounded fraction, including its sign and the overflow limit. |
 | [Portable/Encoder.lean](../../lean/Portable/Encoder.lean) | Find the nearest 64-bit number by binary search. Prove that the checker accepts exactly the encoder’s answer. |
-| [Portable/Output.lean](../../lean/Portable/Output.lean) | Check field names, order and bits. Prove that two accepted reports agree. Define the one-third restart example. |
+| [Portable/Output.lean](../../lean/Portable/Output.lean) | Check result names, order and bits. Prove that at most one report can pass for a given request and inputs. Define the one-third example. |
 
 ### Development and evidence
 
@@ -92,11 +102,11 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [_local_scope.py](../../src/viper/_local_scope.py) | Confine framework local-storage access during an MCP request. |
 | [authoring.py](../../src/viper/authoring.py) | Turn an experiment declaration into a run plan and the specifications for each stage. |
 | [experiments.py](../../src/viper/experiments.py) | Define experiments, variants, factors, and replicate selections. |
-| [stages.py](../../src/viper/stages.py) | Define the workspace-facing stage callable and its live invocation context. |
+| [stages.py](../../src/viper/stages.py) | Define the function that runs a stage and the context that gives it access to inputs and outputs. |
 | [inputs.py](../../src/viper/inputs.py) | Represent local, stored, downloaded and earlier-stage inputs and their producer references. |
 | [outputs.py](../../src/viper/outputs.py) | Declare the outputs a stage promises to write. |
 | [keys.py](../../src/viper/keys.py) | Define the standard input and output names used by built-in stages. |
-| [roles.py](../../src/viper/roles.py) | Define the scientific data-use roles. |
+| [roles.py](../../src/viper/roles.py) | Describe how an experiment uses data, such as training or evaluation. |
 | [config.py](../../src/viper/config.py) | Define built-in and workspace-owned stage config types. |
 | [_config/__init__.py](../../src/viper/_config/__init__.py) | Group the private configuration checks used by the public configuration API. |
 | [_config/validation.py](../../src/viper/_config/validation.py) | Verify workspace config classes and validate frozen config values. |
@@ -142,8 +152,8 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [worker.py](../../src/viper/worker.py) | Execute workspace commands through one bounded worker interface. |
 | [_subprocess.py](../../src/viper/_subprocess.py) | Launch macOS child processes through posix_spawn. |
 | [_workers/__init__.py](../../src/viper/_workers/__init__.py) | Mark the package containing the isolated Python worker implementations. |
-| [_workers/stages.py](../../src/viper/_workers/stages.py) | Construct one typed stage context and invoke its frozen callable once. |
-| [_workers/file_access.py](../../src/viper/_workers/file_access.py) | Observe CPython file-open events during one governed stage invocation. |
+| [_workers/stages.py](../../src/viper/_workers/stages.py) | Prepare a stage's inputs and settings and call its saved function once. |
+| [_workers/file_access.py](../../src/viper/_workers/file_access.py) | Track which files Python opens while a stage runs. |
 | [_workers/objects.py](../../src/viper/_workers/objects.py) | Expose already verified local payloads as read-only scientific values. |
 | [_progress.py](../../src/viper/_progress.py) | Write occasional elapsed-time updates to standard error using a timer. |
 
@@ -162,7 +172,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 
 | File | Responsibility |
 | --- | --- |
-| [artifact_loaders.py](../../src/viper/artifact_loaders.py) | Validate verified artifact representations through workspace-owned loaders. |
+| [artifact_loaders.py](../../src/viper/artifact_loaders.py) | Use the project's loader to check that a saved file can be read as its declared type. |
 | [_workers/artifacts.py](../../src/viper/_workers/artifacts.py) | Run one workspace-owned artifact loader and write its validation result. |
 | [artifact_values.py](../../src/viper/artifact_values.py) | Describe expected outputs, saved output files, and references to those files. |
 | [artifacts.py](../../src/viper/artifacts.py) | Select and read artifacts from saved runs. |
@@ -210,22 +220,26 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 
 ### Typed diagnostics and portable metrics
 
+Start with `diagnostics.py` to run an existing function on a saved file.
+Start with `portable.py` to describe a formula such as squared distance
+using operations that Lean can evaluate.
+
 | File | Responsibility |
 | --- | --- |
 | [diagnostics.py](../../src/viper/diagnostics.py) | Plan the calls, start the workers, verify the results, save the records and check them again on reload. |
 | [_diagnostic.py](../../src/viper/_diagnostic.py) | Define what VIPER saves for a diagnostic, from the requested arguments to the two workers’ reports. |
-| [_metric_signature.py](../../src/viper/_metric_signature.py) | Read the function’s parameter names and types, check its source file and ask Lean whether the selected keys are allowed. |
-| [_entity_resolution.py](../../src/viper/_entity_resolution.py) | Look up a vector ID in the original file. Check the loader’s column names and weights before preparing each argument. |
+| [_metric_signature.py](../../src/viper/_metric_signature.py) | Check the function's code and parameter types. Ask Lean whether the requested IDs can fill the parameters in that order. |
+| [_entity_resolution.py](../../src/viper/_entity_resolution.py) | Look up a program by ID. Check its row, gene names and weights against a second reading of the file. |
 | [_entity_probe.py](../../src/viper/_entity_probe.py) | Run the selected Lean executable. Send the data and check that a successful reply carries the current request ID. |
 | [_workers/diagnostic.py](../../src/viper/_workers/diagnostic.py) | Check the input file, prepare each distinct set of arguments, call the metric for every repetition and record its answer. |
 | [_diagnostic_session.py](../../src/viper/_diagnostic_session.py) | Keep two workers alive between calls. Check that each repetition has fresh IDs and compare incoming replies byte by byte. |
 | [_verification/diagnostic.py](../../src/viper/_verification/diagnostic.py) | Read the file’s ID column again to find the expected rows. Compare both workers’ records before saving and on reload. |
 | [_occurrence.py](../../src/viper/_occurrence.py) | Describe the Python record for one call using the fields generated from Lean. |
-| [portable.py](../../src/viper/portable.py) | Build a formula in Python. Name a vector, average rows, subtract two vectors or take their dot product. |
+| [portable.py](../../src/viper/portable.py) | Build formulas from named inputs, means, vector differences, dot products and arithmetic on single numbers. |
 | [_portable_execution.py](../../src/viper/_portable_execution.py) | Run two independent calculations. Verify who ran them, which rows they used and every answer before saving and again on reload. |
 | [_portable_plan.py](../../src/viper/_portable_plan.py) | Tie formulas to a producer and vector IDs. Rebuild the Lean request from that file and record each use of each row. |
 | [_portable_expression.py](../../src/viper/_portable_expression.py) | Build vector and scalar expressions. Require the same column names in the same order for subtraction and dot products. |
-| [_portable_types.py](../../src/viper/_portable_types.py) | Require fractions in lowest terms and distinct row numbers. Reject `if expression` because Python needs a Boolean. |
+| [_portable_types.py](../../src/viper/_portable_types.py) | Require fractions in lowest terms and distinct row numbers. Reject using an unevaluated formula as a Python condition. |
 | [visualization.py](../../src/viper/visualization.py) | Draw an SVG from the measurements in a verified record. |
 
 ### Catalog and scientific records
@@ -234,7 +248,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | --- | --- |
 | [catalog.py](../../src/viper/catalog.py) | Build and query the local provenance catalog. |
 | [knowledge.py](../../src/viper/knowledge.py) | Define and save experiment findings, measurements and related knowledge records. |
-| [journals.py](../../src/viper/journals.py) | Parse scientific journals and publish exact-source learned search vectors. |
+| [journals.py](../../src/viper/journals.py) | Read scientific journals and link search vectors to the passages they describe. |
 | [_journal_encoder.py](../../src/viper/_journal_encoder.py) | Run a text model in a separate process to turn journal passages into vectors for search. |
 
 ## Tools and examples
@@ -336,7 +350,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_process_startup.py](../../tests/test_process_startup.py) | Test process startup settings and the recorded random generator state. |
 | [test_resume.py](../../tests/test_resume.py) | Runtime tests for exact training-resume state. |
 | [test_run_execution.py](../../tests/test_run_execution.py) | Acceptance test for a complete two-stage trusted-local VIPER run. |
-| [test_runtime.py](../../tests/test_runtime.py) | Tests for active Python-environment observation and diagnosis. |
+| [test_runtime.py](../../tests/test_runtime.py) | Check how VIPER identifies the active Python environment and reports problems. |
 | [test_runtime_boundary.py](../../tests/test_runtime_boundary.py) | Check measurement persistence and runtime policy defaults, validation and overrides. |
 | [test_stage_file_access.py](../../tests/test_stage_file_access.py) | Tests for declared stage file-access enforcement and evidence. |
 | [test_stage_invocation.py](../../tests/test_stage_invocation.py) | Tests for frozen stage-callable identity and live typed contexts. |
@@ -380,13 +394,13 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_diagnostic_imports.py](../../tests/test_diagnostic_imports.py) | Check that starting a worker avoids loading modules used only by its parent process. |
 | [test_diagnostic_stage.py](../../tests/test_diagnostic_stage.py) | Run a diagnostic as the last stage of an experiment. |
 | [test_diagnostic_visualization.py](../../tests/test_diagnostic_visualization.py) | Check how the SVG displays saved scores, including values at the edges of the scale. |
-| [test_entity_resolution.py](../../tests/test_entity_resolution.py) | Read an NPZ file and test whether the compiled checker catches a wrong ID, row or value. |
+| [test_entity_resolution.py](../../tests/test_entity_resolution.py) | Read the file of gene programs and check that Lean catches a wrong program ID, row number or weight. |
 | [test_journals.py](../../tests/test_journals.py) | Check journal source identity, publication and learned-vector records. |
 | [test_metric_interface.py](../../tests/test_metric_interface.py) | Check metric declaration, invocation and output contracts. |
 | [test_metric_provenance.py](../../tests/test_metric_provenance.py) | Reject changed measurement values or owners, mismatched configuration and invalid dependency evidence. |
 | [test_metric_signature.py](../../tests/test_metric_signature.py) | Compare the function’s declared parameters with its saved source and check key order in Lean. |
-| [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Reject two matching wrong cosine answers and catch a correct score attached to the wrong row. |
-| [test_portable_expression.py](../../tests/test_portable_expression.py) | Save and read both example formulas. Reject reversed columns, unknown operations, bad row numbers and inexact multipliers. |
+| [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Reject two identical wrong scores and a correct cosine calculated from the wrong row. |
+| [test_portable_expression.py](../../tests/test_portable_expression.py) | Check the formulas that Python builds, saves and reads. Reject reversed columns, unknown operations, repeated positions and invalid fractions. |
 | [PortableExamples.lean](../../tests/PortableExamples.lean) | Compare the six formulas from Python with the original Lean definitions. Detect swapped arguments even when the scores agree. |
 | [test_portable_plan.py](../../tests/test_portable_plan.py) | Reload the plan and both executions in a fresh process. Reject swapped IDs, changed inputs and two matching wrong answers. |
 | [test_portable_verification.py](../../tests/test_portable_verification.py) | Send restart separation and squared distance to Lean. Change one output bit at a time and check that Lean rejects each altered report. |

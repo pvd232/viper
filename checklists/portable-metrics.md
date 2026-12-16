@@ -2,26 +2,37 @@
 
 [Contract](../contracts/portable-metrics.md) · [Testing guide](../docs/development/testing.md) · [Where files go](#where-files-go)
 
-The Lean library can calculate the [restart score of one third](../docs/explanation/portable-metrics.md#reproduce-the-restart-example-by-hand)
-and verify its 64-bit encoding. The [Python tests](../tests/test_portable_verification.py) now send
-both formulas to Lean and check a separate report. Keep the existing checker until the replacement passes
-the proof checks, tests with real messages and review.
+Use two calculations to check that VIPER can verify a formula supplied by
+a caller. Both go through the [same Lean program](../lean/VerifyPortableOutput.lean).
+
+| Example | Inputs | Expected answer |
+| --- | --- | --- |
+| [Restart separation](../docs/explanation/portable-metrics.md#reproduce-the-restart-example-by-hand) | Compare two ways to pair four programs. The first program averages rows 4, 9 and 12, whose values are 1, 1 and 0. The others have values 0, 1 and 0. | The first pairing wins by $1/3$. The detailed report also returns all four products. |
+| [Squared distance](../docs/reference/lean-python.md#how-lean-checks-a-python-formula) | Subtract the point `(1, 2)` from `(4, 6)`. | The difference is `(3, 4)`, so the answer is $3^2+4^2=25$. |
+
+The [Python tests](../tests/test_portable_verification.py) send each
+formula and its inputs to Lean alongside a separate report to check.
+Keep the existing checker until the replacement passes the proof checks,
+tests with real messages and review.
 
 ## Lean language and proofs
 
 - [x] **PM-01 · Expressions.** Build restart separation and squared distance from the same [operations](../lean/Portable/Expression.lean). Reject a number used as a vector and vectors whose column names appear in different orders.
-- [x] **PM-02 · Exact calculation.** Check fractions, signs and cancellation. Use $a=(1,0)$ and $b=(0,1)$. The pairs $(c,d)=(a,b),(b,a),(a,a)$ must give 1, −1 and 0 respectively. Reject missing arguments.
+- [x] **PM-02 · Exact calculation.** Check fractions, signs and cancellation. For the first two programs use $a=(1,0)$ and $b=(0,1)$. Use those programs in the same order for the second pair to get 1, reverse the order to get −1, and use $a$ twice to get 0. Reject missing arguments.
 - [x] **PM-03 · Correctness.** Prove the evaluator agrees with the formula for every operation. Replay both examples and audit the proof assumptions. A reversed subtraction must fail a test that checks the sign.
 - [x] **PM-04 · Faster plans.** Prove that one dot product gives the same restart score as four. When all four products are requested, reject a report that omits any of them.
-- [x] **PM-05 · Means.** Extend the proof to the average of a collection. Check a single row, groups of different sizes, identical values at distinct rows and a mean whose length differs from one. Reject empty groups, repeated rows and reordered columns.
+- [x] **PM-05 · Means.** Extend the proof to the average of a collection. Check a single row, groups of different sizes, identical values at distinct rows and a mean whose vector length differs from one. Reject empty groups, repeated rows and reordered columns.
 - [x] **PM-06 · Rounding.** Prove that every representable result has exactly one accepted encoding and that different valid plans agree. Test ties, both signs of zero, subnormals, overflow and undefined results. Reject two matching answers one step away from the correct number. Compare the bits on both target machines.
 
 ## Authoring and verification
 
-The [Python classes](../src/viper/_portable_expression.py) describe all
-seven operations. The [mapping](../docs/reference/lean-python.md) shows how
-to regenerate them. Update the [worked diagrams](../docs/explanation/portable-metrics.md)
-when the calculation changes.
+The [Python classes](../src/viper/_portable_expression.py) describe
+seven operations. Three produce vectors (input, mean and subtraction).
+Four produce single numbers (dot product, addition, subtraction and
+multiplication by a fraction). The [Python and Lean guide](../docs/reference/lean-python.md)
+shows how to regenerate the classes. Update the
+[worked diagrams](../docs/explanation/portable-metrics.md) when the
+calculation changes.
 
 - [x] **PM-07 · Python authoring.** Save a formula with its version, then have Lean read it. Compare the reconstructed operations with both Lean examples. Detect a changed argument or constant and reject unsupported operations. Verify both formulas with the same checker.
 - [x] **PM-08 · Trace results to inputs.** Save and reload in a fresh process. Swap two arguments with equal values, change the formula, reuse a previous execution ID and substitute a different checker. Reject each change. Run the [cosine tests](../tests/test_portable_cosine.py) and check that existing records work with the version that wrote them.
@@ -118,9 +129,10 @@ interface and Lean decoder were still under development.
 [Revision 15ccb26](https://github.com/pvd232/viper/commit/15ccb26b6c7815895e4b8c0a97449af614a52f18)
 separates [binary32 decoding](../lean/Portable/Binary32.lean) from cosine,
 reuses the input checks and rounding rules, and explains the proof steps.
-The [architecture paper](../docs/explanation/architecture.md) shows how
-Python sends rows and scores to Lean. The [component index](../docs/reference/component-index.md)
-covers 236 Python files and 38 Lean files, each exactly once.
+The [architecture guide](../docs/explanation/architecture.md) follows the
+rows and scores from Python to Lean. At that revision, the
+[component index](../docs/reference/component-index.md) covered 236 Python
+files and 38 Lean files, each exactly once.
 
 On Linux x86-64 and macOS arm64 with Lean 4.37.0, `make check-lean`
 replayed 34 modules, audited 69 named theorems and checked three generated
@@ -128,8 +140,8 @@ files. On both hosts `python tools/verify_portable_output.py` reproduced
 the same five ordered binary64 results as the schema check above.
 The [comparison and test commands](../evidence/portable-metrics/PM-07/20261216T051214Z-b07cc715/comparison.json) record 182 passing
 Linux integration and regression tests and 42 passing macOS documentation
-and architecture tests. The three diagrams in the paper rendered in both
-light and dark themes.
+and architecture tests. The three diagrams at that revision rendered in
+both light and dark themes.
 
 ## Where files go
 

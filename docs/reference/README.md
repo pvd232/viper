@@ -11,8 +11,8 @@ workflow.
 | [CLI](cli.md) | Command groups, argument conventions, JSON mode, and discovery commands. |
 | [Configuration and schemas](configuration.md) | Workspace root, environment, storage, reproducibility, and schema discovery. |
 | [Formal protocol](protocol.md) | Serialized records, identities, state transitions, and verification relationships. |
-| [Component index](component-index.md) | Find the role of each Python and Lean file, including tests and tools. |
-| [Lean and Python](lean-python.md) | See which Python classes come from Lean and which checks Python performs. |
+| [Component index](component-index.md) | Find the code that reads a saved row, calculates a score or checks a report. Includes tests and tools. |
+| [Lean and Python](lean-python.md) | Build a squared-distance formula in Python, trace each operation to Lean and interpret the checker's reply. |
 | [Versioning](versioning.md) | Package, schema, and compatibility policy. |
 
 The [Python API](api.md) links each interface to its defining module. Use

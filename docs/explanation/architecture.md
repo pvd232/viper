@@ -1,27 +1,66 @@
 # How VIPER checks a metric result
 
-VIPER asks two questions before saving a cosine score. Did the metric receive
-the two vectors the user asked for? Is the score correct for those vectors?
+Suppose you train a model to find patterns in gene expression data.
+The model describes each pattern, or **gene program**, with one number
+per gene. That number is the gene's **weight**. It tells you how strongly
+the gene contributes to that pattern.
 
-The [cosine test](../../tests/test_portable_cosine.py) shows why both checks
-matter. It asks for the cosine of vectors **13** and **15**. The correct
-answer is **1**. A program that accidentally compares vector 15 with itself
-also returns **1**.
+Cosine similarity measures how closely two programs agree on the relative
+weights of the genes. The [cosine test](../../tests/test_portable_cosine.py)
+compares programs **13** and **15**. Their similarity score is **1**. Comparing
+program 15 with itself would also give **1**. To catch that mistake, VIPER
+checks which programs the function received as well as the score it returned.
 
-## 1. How VIPER finds the two vectors
+## 1. From a program ID to a vector
 
-Here are four rows from the test file. VIPER starts counting rows at zero.
+The code that fits the model assigns each program a number, its **ID**.
+Imagine keeping only a few programs. Program 13 might end up first in
+the saved file. It keeps its ID, and its **row number** is now 0 because
+Python counts from zero. A different model fit can use ID 13 for a
+different program.
 
-| Row in the file | Vector ID | Three weights in file order |
-| ---: | ---: | --- |
-| 0 | 13 | $(1, 0, 0)$ |
-| 1 | 15 | $(2^{-149}, 0, 0)$ |
-| 4 | 21 | $(0, 0, 0)$ |
-| 5 | 9 | $(3, 4, 0)$ |
+The [test file](../../tests/test_portable_cosine.py) contains six made-up
+programs. Each row gives the weights for the same three genes in the same
+order.
 
-The **key** is the ID stored in the file. The **row** is where the vector
-sits in that file. The **role** is the name of the argument that receives
-the vector. Here is the actual call the test asks VIPER to make.
+| Row number | Program ID | Weight for gene 1 | Weight for gene 2 | Weight for gene 3 |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 13 | 1 | 0 | 0 |
+| 1 | 15 | $2^{-149}$ | 0 | 0 |
+| 2 | 7 | −1 | 0 | 0 |
+| 3 | 2 | 0 | 1 | 0 |
+| 4 | 21 | 0 | 0 | 0 |
+| 5 | 9 | 3 | 4 | 0 |
+
+Read across the last row. Program 9 gives the first gene a weight of 3,
+the second a weight of 4 and the third a weight of 0. Those three numbers,
+in order, form the **vector** `(3, 4, 0)`. The term “vector ID” here
+means the ID of the program those weights describe, in this case 9.
+Only the three weights enter the calculation.
+
+### Why the code calls a program ID a key
+
+A **key** is a value you use to find a row. The program ID serves as the
+key because it identifies exactly one program in this file. Two programs
+can have identical weights and still have different IDs.
+
+The [test saves three arrays](../../tests/test_entity_resolution.py).
+`genes` lists the gene names once for the whole file. At position 5,
+`keys[5]` holds the ID `9` and `rows[5]` holds the weights `(3, 4, 0)`.
+
+Different projects can choose different array names. VIPER's
+[`key_field` setting](../../src/viper/outputs.py) tells it where to read
+the IDs. The [test](../../tests/test_bound_measurement.py) uses
+`key_field="keys"`. A project that stores IDs in an array called
+`program_ids` would use `key_field="program_ids"`. Either way, the
+[Python lookup](../../src/viper/_entity_resolution.py) uses ID 9 to find
+row 5. The ID stays 9.
+
+### Ask for a comparison
+
+The test fixes program 13 as the first argument and compares it with each
+of the other five programs. Its first [request](../../src/viper/_diagnostic.py)
+describes one call to `score(left, right)`.
 
 ```python
 from viper.diagnostics import Invocation
@@ -29,129 +68,154 @@ from viper.diagnostics import Invocation
 call = Invocation(field="pair_15", request=(("left", 13), ("right", 15)))
 ```
 
-The [Python lookup](../../src/viper/_entity_resolution.py) reads the ID
-column and builds a dictionary. Looking up `13` returns `0`. That gives
-Python a fast way to find the weights for `left`. The
-[Lean checker](../../lean/Artifact/Keyed.lean) can check the answer directly
-against the original table. It looks at row 0 and asks whether the ID is 13
-and the weights match what Python supplied.
+Read `("left", 13)` as “give program 13 to the parameter named `left`.”
+VIPER calls a parameter's name its **role**. The caller chooses `pair_15`
+as the name for the result. Only `request` selects the inputs.
 
-```mermaid
-flowchart TB
-    A["Call asks for left = 13"] --> B["Python looks up ID 13"]
-    B --> C{"Which row did Python return?"}
-    C -->|"Row 0"| D["File says ID 13"]
-    C -->|"Row 1"| E["File says ID 15"]
-    E --> F["Reject the lookup"]
-    D --> G{"Do labels and weights match the file?"}
-    G -->|Yes| H["Accept the left argument"]
-    G -->|No| F
-```
+| Parameter | Requested program ID | Row found by Python | Weights the function reads |
+| --- | ---: | ---: | --- |
+| `left` | 13 | 0 | `left.weights` = $(1, 0, 0)$ |
+| `right` | 15 | 1 | `right.weights` = $(2^{-149}, 0, 0)$ |
 
-This is **certificate checking**. Python supplies a small piece of evidence
-that another program can check. Here the evidence is a row number. To
-check a claim that ID 13 is missing, Lean has to examine every key.
-[Checking the whole table](../../lean/Artifact/Coverage.lean) also establishes
-that the lookup includes every key in the file. VIPER rejects duplicate IDs
-because a single ID must select exactly one row.
+VIPER passes two objects to the [scoring function](../../tests/test_portable_cosine.py).
+Each contains the gene names and the corresponding weights. VIPER separately
+records `("left", 13, 0)` and `("right", 15, 1)`. A reader can now see
+both the ID the caller requested and the row VIPER read.
 
 ### Why column order matters
 
-Each column has a name. VIPER calls the ordered list of names the **axis**.
-In a gene program, the names identify the genes. The file stores the list
-once because every row uses the same column order.
+Suppose one program lists genes `(A, B)` with weights `(3, 4)`. Another
+lists `(B, A)` with weights `(1, 0)`. To calculate a **dot product**, multiply
+the weights for each gene and add the products.
 
-Consider two vectors with weights `(3, 4)` and `(1, 0)`.
+Multiplying by position would give $3 \times 1 + 4 \times 0 = 3$. That
+pairs gene A with gene B. Write the second program in `(A, B)` order and
+its weights become `(0, 1)`. Now the result is $3 \times 0 + 4 \times 1 = 4$.
 
-| Column names on the first vector | Column names on the second | What the dot product would measure |
-| --- | --- | --- |
-| `(x, y)` | `(x, y)` | The 1 selects the weight for x, so the result is 3. |
-| `(x, y)` | `(y, x)` | The 1 belongs to y. Multiplying by position would still give 3 even though the weight for y is 4. |
+VIPER calls the ordered list of gene names the **axis**. The
+[Python expression builder](../../src/viper/_portable_expression.py) rejects
+a dot product when the lists differ. The [Lean definition](../../lean/Portable/Expression.lean)
+requires the same names in the same order.
 
-VIPER rejects the second pair. The caller must put the values and their
-labels in matching order. The [Python model](../../src/viper/_portable_expression.py)
-checks the labels when the expression is built. The
-[Lean definition](../../lean/Portable/Expression.lean) requires both vectors
-to carry the same list of names.
+## 2. How VIPER checks the inputs and the score
 
-## 2. Who runs the metric and who checks it?
+A [diagnostic plan](../../src/viper/_diagnostic.py) names the saved file,
+the scoring function, the calls to make and the rule for checking the
+results. [VIPER](../../src/viper/diagnostics.py) starts two Python processes
+called workers. Each worker runs all five comparisons independently.
 
-A [stage](../../src/viper/stages.py) writes an output file. A
-[diagnostic plan](../../src/viper/_diagnostic.py) identifies that file and
-specifies the function to run, the arguments for each call and the rule
-for checking the answers. VIPER calls each named result an **observation**.
-For the call above, the observation records `pair_15`, the two selected
-rows and the outcome.
+### Check the lookup before calling the function
 
-[VIPER](../../src/viper/diagnostics.py) starts two separate Python processes.
-Each [worker](../../src/viper/_workers/diagnostic.py) checks the file, verifies
-the rows and runs the metric. The parent process reads the file's ID column
-itself so it can catch a mistake made by both workers.
+Each [worker](../../src/viper/_workers/diagnostic.py) reads the file once
+and interprets the bytes in two ways. The project's [loader](../../tests/test_bound_measurement.py)
+prepares the programs for the metric. VIPER's [own reader](../../src/viper/_entity_resolution.py)
+extracts the IDs, gene names and weights independently. The worker sends
+both versions to a checking program written in Lean.
+
+For program 13, Python reports row 0. The [Lean checker](../../lean/Artifact/Keyed.lean)
+looks at row 0 in VIPER's copy, confirms the ID is 13 and compares the
+gene names and the exact bits of each weight with the object the metric
+will receive. Row 1 would fail because its ID is 15.
+
+The row number is a **certificate** for the lookup. It tells the checker
+where to verify the answer. To verify that an ID is missing, the checker
+must examine the entire ID list. Each worker [checks all six rows](../../lean/Artifact/Coverage.lean)
+once, then passes the same checked objects to the scoring function. All
+five calls reuse program 13.
+
+### Check the results before saving them
+
+Each worker returns one **observation** per call. It records the call's
+position in the plan, its result name, the ID and row for each argument,
+and the outcome. The [parent process](../../src/viper/_verification/diagnostic.py)
+that started the workers looks up the requested IDs independently and
+checks both sets of observations.
 
 ```mermaid
 flowchart TB
-    P["Plan and saved file"] --> A["First worker scores the pair"]
-    P --> B["Second worker scores the pair"]
-    P --> C["Parent looks up the IDs again"]
-    A --> D{"Do both workers report the expected rows?"}
+    P["Plan and saved file"] --> A["First worker scores each pair"]
+    P --> B["Second worker scores each pair"]
+    P --> C["Parent looks up the program IDs"]
+    A --> D{"Do both workers report the requested pairs in order?"}
     B --> D
     C --> D
     D -->|No| R["Reject the group"]
     D -->|Yes| E{"Do the scores pass the chosen rule?"}
-    E -->|Yes| W["Write the records"]
+    E -->|Yes| W["Save both sets of observations"]
     E -->|No| R
 ```
 
-The [comparison rule](../reference/api.md#portable-cosine) determines what
-the reader can conclude from two matching scores.
+The test uses `portable_cosine`. For two nonzero vectors, **cosine
+similarity** divides their dot product by the product of their lengths.
+Programs 13 and 15 both put all their weight on the first gene. The tiny
+positive weight $2^{-149}$ appears in both the numerator and denominator,
+so their score is exactly 1.
 
-| Rule | What VIPER requires after it has checked the inputs |
+Here are all five [expected outcomes](../../tests/test_portable_cosine.py).
+Program 13 is always on the left.
+
+| Result name | Program on the right | Outcome | Why |
+| --- | ---: | --- | --- |
+| `pair_15` | 15 | 1 | Both vectors point in the same direction. |
+| `pair_7` | 7 | −1 | The two vectors point in opposite directions. |
+| `pair_2` | 2 | 0 | The programs put weight on different genes, so their dot product is zero. |
+| `pair_21` | 21 | `zero_norm` | Program 21 has length zero, so the division is undefined. |
+| `pair_9` | 9 | 0.6 | The dot product is 3. The lengths are 1 and 5, giving $3/5$. |
+
+A chart should plot `pair_2` at zero and mark `pair_21` as undefined.
+
+### What agreement between workers establishes
+
+The plan's [comparison rule](../reference/api.md#portable-cosine) determines
+what VIPER checks after confirming the inputs and whether a score is defined.
+
+| Rule | Requirement for a numerical result |
 | --- | --- |
-| `bitwise` | The two numbers have identical 64-bit encodings, including the sign of zero. Both workers could make the same arithmetic mistake. |
-| `absolute` | The two numbers differ by at most $10^{-12}$. |
-| `attribution` | Each outcome belongs to the requested call. The numbers may differ. |
-| `portable_cosine` | Lean checks both answers against the cosine of the original vectors. A zero vector requires the reason `zero_norm`. |
+| `attribution` | Both results belong to the requested call. The numbers may differ. |
+| `absolute` | The numbers differ by at most $10^{-12}$. |
+| `bitwise` | Both numbers have identical 64-bit representations, including the sign of zero. |
+| `portable_cosine` | Both numbers equal the correctly rounded cosine of the original vectors. |
 
-For IDs 13 and 9, the dot product is 3 and the lengths are 1 and 5. Their
-cosine is $3/5$. For IDs 13 and 21, the second length is zero, so division
-would be undefined. For IDs 13 and 15, both vectors point in the same
-direction. Lean rejects even two matching answers one floating-point step
-below 1. The [regression tests](../../tests/test_portable_cosine.py) exercise
-all three cases.
+One [regression test](../../tests/test_portable_cosine.py) makes both
+workers return the floating-point number immediately below 1 for `pair_15`.
+The answers agree bit for bit. The [cosine checker](../../lean/Portable/Cosine.lean)
+rejects both because the exact answer is 1.
 
-## 3. What does Lean prove about Python?
+## 3. What Lean checks and what Python must do
 
-A proof applies to the data and operations described in Lean. Three distinct
-checks connect those proofs to the Python program.
+The [example metric](../../tests/test_bound_measurement.py) declares
+`joint="distinct_keys"`. The [signature check](../../lean/MetricSignature.lean)
+enforces that rule before the call. Asking for 15 twice fails here.
+Asking for 13 and 15 passes. If a worker then reports row 1 for both
+programs, the parent catches the substitution.
 
-| Question | What VIPER checks | What remains to check |
-| --- | --- | --- |
-| Do both languages describe a dot product the same way? | [Lean reads its own declarations](../../lean/GenerateSchema.lean). A [generator](../../tools/generate_lean_models.py) turns them into Python classes. The build compares the generated files byte for byte. | [Tests](../../tests/test_portable_expression.py) check the Python rules for rejecting reversed columns and inexact constants. |
-| Did this call receive vector 13? | The compiled Lean program checks the supplied row against the table it decoded. | Python must read the intended file and pass the checked values to the actual function. |
-| Did Python send the right data to Lean? | [Tests](../../tests/test_probe_session.py) send real messages to the compiled checker and corrupt individual fields. | Each test covers the messages it exercises. The [proof for Lean's encoder](../../lean/FrameCodec.lean) applies to the bytes Lean itself writes. |
-
-Two Python functions can accept the same argument types and calculate
-different formulas. The [signature check](../../lean/MetricSignature.lean)
-establishes which keys may fill each argument. A numerical check such as
-`portable_cosine` establishes what the answer must be.
+Lean proves properties of the data its checker receives. Python opens the
+file named in the plan, sends the data to Lean and calls the metric with
+the checked objects. The [worker tests](../../tests/test_bound_measurement.py)
+check that the exact objects examined during verification reach the function.
+The [message tests](../../tests/test_probe_session.py) change individual
+fields and check how the compiled program responds.
 
 ### How Python calls the checker
 
 The [Python client](../../src/viper/_entity_probe.py) runs the executable
-identified in the plan. In a session, the first four bytes tell Lean how
-many bytes to read. The fifth byte chooses the operation. The
-[dispatcher](../../lean/Probe.lean) rejects bodies over 8 MiB. On success
-it echoes the request's random identifier, called a *nonce*, so Python
-can match the reply to the pending request.
+named in the plan. In a session, four bytes give the message body length
+and a fifth byte selects the check. The [Lean dispatcher](../../lean/Probe.lean)
+rejects bodies over 8 MiB. On success, it echoes a random request identifier
+called a *nonce* so Python can match the reply to its request.
 
 | Operation byte | Question Lean answers |
 | ---: | --- |
-| 0 | Do the supplied rows match the requested keys and values? |
-| 1 | Do those checks pass for a set that covers every key in the file? |
-| 2 | Are the argument names in order and the key choices allowed? |
-| 3 | Do the two recorded outcomes meet the comparison rule? |
-| 4 | Is this key absent from the file? |
-| 5 | Are these the requested rows, and are both cosine answers correct? |
+| 0 | Do the requested IDs, rows, gene names and weights agree with the source? |
+| 1 | Do those checks pass and cover every ID in the file? |
+| 2 | Does the request follow the function's parameter order and ID rules? |
+| 3 | Do the two outcomes satisfy the selected comparison rule? |
+| 4 | Is the requested ID missing from the file? |
+| 5 | Do the rows match the requested IDs and are both cosine results correct? |
+
+The [message format proof](../../lean/FrameCodec.lean) covers bytes written
+by Lean's own encoder. Python writes its messages separately, which is
+why the tests exercise the connection to the compiled checker.
 
 ## 4. How VIPER evaluates a new formula
 
@@ -159,81 +223,80 @@ For a portable formula, [two independent workers](../reference/lean-python.md#ho
 read the original rows and calculate the answer. The parent checks both
 executions against the formula and input file before saving the result.
 
-Users can already run ordinary [Python metrics](../../src/viper/metrics.py).
-For those metrics, VIPER can [rerun the function](../../src/viper/_verification/metrics.py)
-and compare measurements. The Python code defines the arithmetic.
+For an ordinary [Python metric](../../src/viper/metrics.py), VIPER can
+[run the function again](../../src/viper/_verification/metrics.py) and
+compare measurements. To check the arithmetic independently, Lean needs a
+definition of the formula. The cosine checker has one built in.
 
-The portable expression library takes a different approach. A formula is a
-tree of operations. For squared distance, subtract the vectors and take the
-dot product of the difference with itself. Lean defines what each operation
-means. A proof for each way to build the tree covers every formula assembled
-from those operations.
+The [portable expression library](../../src/viper/portable.py) lets a
+caller describe a formula by combining operations. For example, squared
+distance subtracts two vectors and takes the dot product of the difference
+with itself. [Lean defines each operation](../../lean/Portable/Expression.lean).
+A [generator](../../tools/generate_lean_models.py) reads those
+[definitions](../../lean/GenerateSchema.lean) to produce the Python classes.
+The build checks that the generated files match. [Python tests](../../tests/test_portable_expression.py)
+exercise the rules for column order and exact fractions.
 
 The [restart example](portable-metrics.md#reproduce-the-restart-example-by-hand)
-shows how the pieces fit together. Its answer is exactly one third.
+compares two ways of pairing four vectors. Its score is half the difference
+between the two sums of dot products. The example shows why the outputs a
+caller wants can change how VIPER computes the answer.
 
-| Component | What it does in this example |
+| Component | What it does in the restart example |
 | --- | --- |
-| [Expression](../../lean/Portable/Expression.lean) | Specifies the score using four dot products. |
-| [Request and plan](../../lean/Portable/Optimization.lean) | A request lists the outputs to keep. A plan for the score alone can use one dot product. A request for all four products must return them too. |
-| [Evaluator](../../lean/Portable/Evaluation.lean) | Calculates with fractions and keeps the exact value $1/3$. |
-| [Encoder](../../lean/Portable/Encoder.lean) | Finds the nearest representable 64-bit number, `0x3fd5555555555555`. |
-| [Verifier](../../lean/Portable/Output.lean) | Evaluates the original formula and checks the returned names, order and bits. The next number up fails. |
+| [Request and calculation plan](../../lean/Portable/Optimization.lean) | Computing just the score takes one dot product after two vector subtractions. Asking for the four individual products as well requires the plan to return each one. |
+| [Evaluator](../../lean/Portable/Evaluation.lean) | Computes with exact fractions. The score is $1/3$. |
+| [Encoder](../../lean/Portable/Encoder.lean) | Rounds each requested result once. The nearest 64-bit floating-point representation of $1/3$ is `0x3fd5555555555555`. |
+| [Verifier](../../lean/Portable/Output.lean) | Evaluates the original formula and checks the names, order and bits of every reported result. |
 
-The word **compiler** here refers to turning a formula into a calculation
-that preserves the requested results. Today the restart plans are written
-explicitly in Lean. The [Python classes](../reference/lean-python.md) can
-describe both formulas. The [standalone checker](../../lean/VerifyPortableOutput.lean)
-evaluates each worker's request and checks their answers. [PM-08](../../checklists/portable-metrics.md)
-ties that request to its original run.
+A **compiler** would choose a calculation plan from the formula and the
+requested outputs. The two restart plans are handwritten in Lean. The
+[standalone program](../../lean/VerifyPortableOutput.lean) runs the fixed
+example. The [implementation checklist](../../checklists/portable-metrics.md)
+tracks how Python supplies a formula and how VIPER connects its results
+to a saved run.
 
-### Why cosine and restart separation use different arithmetic
+### Why the size of the weights matters for the restart score
 
-Both calculations start by [reading a 32-bit weight](../../lean/Portable/Binary32.lean)
-as a whole number of steps of size $2^{-149}$. For example, the first
-weight of vector 15 is exactly one step. In [cosine](lean-provenance.md#how-the-cosine-check-works),
-the step size cancels when we divide by the lengths. For restart separation,
-changing the size of the weights changes the score.
-
-```mermaid
-flowchart TB
-    A["Read each 32-bit weight"] --> B["Count steps of size 2⁻¹⁴⁹"]
-    B -->|"Cosine"| C["Cancel the common scale"]
-    B -->|"Restart separation"| D["Keep the exact fractions"]
-    C --> E["Check rounding using squared lengths"]
-    D --> F["Round each requested result once"]
-    E --> G["Check the reported bits"]
-    F --> G
-```
+Program 15's first weight, $2^{-149}$, is the smallest positive value in
+**binary32**, the 32-bit floating-point format used for the weights.
+[Lean reads each weight](../../lean/Portable/Binary32.lean) as a whole number
+of steps of that size. In the [cosine calculation](lean-provenance.md#how-the-cosine-check-works),
+the common scale cancels when dividing by the lengths. In the restart score,
+the scale affects the answer, so the evaluator keeps the exact fractions
+until it rounds each requested output.
 
 ## 5. How to trace a plotted point back to the call
 
-Suppose a chart displays `pair_15` after sorting the scores. Its place on the
-chart can change. The [recorded address](../../lean/MetricAddress.lean)
-still identifies the original file and the call's zero-based position in that
-file. VIPER calls this position the **ordinal**. The ordinal counts calls.
-The row number counts vectors in the input file.
+Find `pair_9` on the [chart](../../src/viper/visualization.py). The label
+`left 13 (0) · right 9 (5)` means the worker used program 13 from row 0
+and program 9 from row 5. The score is 0.6.
 
-The [plotter](../../src/viper/visualization.py) reads the saved measurements
-after [reload](../../src/viper/diagnostics.py) verifies the records. Keep the
-file reference with the chart so a reader can recover the original call.
-See [how VIPER checks repeated runs](lean-provenance.md) for the checks that
-still run when workers reuse data.
+The [saved address](../../lean/MetricAddress.lean) identifies the results
+file and the call's position in the plan, called its **ordinal**. The fifth
+call has ordinal 4, even if you sort the chart and display it first. The
+input row numbers 0 and 5 tell you where to find the two programs in the
+model's file.
+
+Keep the reference returned by `diagnostics.execute`. Use
+[`diagnostics.reload`](../../src/viper/diagnostics.py) to check the saved
+record, then `record.select("pair_9")` to inspect both workers' observations
+for that call. The [guide to repeated runs](lean-provenance.md) explains
+which checks VIPER repeats when workers reuse data.
 
 ## 6. Where to find the code
 
-The [component index](../reference/component-index.md) lists every Python
-and Lean file. Start with the [Python and Lean mapping](../reference/lean-python.md)
-to add an operation, or the [arithmetic walkthrough](portable-metrics.md) to
-reproduce a score by hand.
+Use the [diagnostic API guide](../reference/api.md#verified-diagnostic-calls)
+to run a comparison. The [Python and Lean guide](../reference/lean-python.md)
+shows how to add an operation. The [component index](../reference/component-index.md)
+lists the responsibilities of the Python and Lean files.
 
 ## 7. Batched GPU execution (proposed)
 
-The [GPU design](../../contracts/portable-gpu.md) starts with one formula and
-many calls. Suppose a GPU processes calls 9 and 4 together. Both return
-one third. If the driver sorts the answers by call number, the scores look
-right even though it has swapped the calls. VIPER must return 9 first and 4
-second because the caller requested that order.
+The [GPU design](../../contracts/portable-gpu.md) groups calls that use
+the same formula. Suppose the caller requests calls 9 and 4 in that order
+and both give one third. The GPU may finish call 4 first. Sorting by call
+number would also put 4 first. The scores alone would hide the swap.
 
 ```mermaid
 flowchart TB

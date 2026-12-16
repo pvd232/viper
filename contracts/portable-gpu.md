@@ -6,33 +6,42 @@
 
 ## Guarantee
 
-A user asks for two calculations in the order 9, 4. Both give one third.
-A GPU may finish call 4 first. VIPER must still return call 9 first, with
-its own input rows and all its requested fields. If call 4 fails, VIPER
-must reject the group. Returning just the answer for call 9 would hide the
-failure.
+Suppose a user selects two comparisons from a longer list and asks for
+comparison 9 first, then comparison 4. Each comparison is one **call**
+to the [restart formula](../docs/explanation/portable-metrics.md). Both
+calls give one third. The numbers alone would hide a swap.
 
-Every supported device must return the same ordered fields and the same
-64 bits for each answer as Lean's exact calculation. This requirement
-applies even when the device changes how it groups or adds the numbers.
+A GPU may finish call 4 first. VIPER must return call 9 first, with the
+answer calculated from its own rows. If either call fails, reject the
+whole group. A correct answer for call 9 alone would be incomplete.
 
-Users choose the formula. VIPER chooses where to run it and how to divide
-the work. Start with operations on fractions on one GPU. Keep the current
-cosine checker and its rule for zero vectors separate. Qualify each device
-only for the operations and input ranges tested on it.
+The proposal covers one GPU and formulas built from operations on exact
+fractions. Users choose the formula. VIPER chooses where to run it and
+how to divide the work. For each requested result, every supported device
+must match the name, position and 64-bit floating-point representation
+from Lean's exact calculation, even if the GPU adds the numbers in a
+different order.
+
+Qualify each device only for the operations and input ranges tested on
+it. Keep the existing [cosine checker](../lean/Portable/Cosine.lean)
+and its rule for zero vectors separate.
 
 ## GPU-01 Define the batch result
 
 **Owner** · VIPER's proposed `Portable.Batch` module. **Requires** · PM-01 through PM-06.
 
-A **batch** is a nonempty list of calls to the same formula. Each call has
-its own inputs and an original call number, called the **ordinal**. Numbers
-may have gaps. Reject duplicate numbers. Use the order of the list, even
-when the numbers are out of order.
+A **batch** is a nonempty list of calls to the same formula. Each
+call's **ordinal** records its position in the original list. Preserve
+the order of the user's selection. For the example, the two replies
+must carry ordinals `[9, 4]`. Gaps are allowed. Duplicate ordinals fail.
 
-All calls in the batch must agree on the column order, formula, constants
-and requested fields. For a mean they must also request the same row numbers
-within their respective collections. Group different requests separately.
+All calls in a batch must agree on the formula, constants, ordered
+column names and requested fields. For example, a call asking for
+`separation` alone belongs in a different batch from a call asking for
+the four products too. If a formula averages rows 4, 9 and 12, every
+call must request those same positions in its own input table. These
+positions identify rows **within a call**. The ordinal identifies the
+call itself.
 
 For each call, run [`Portable.Output.canonical`](../lean/Portable/Output.lean)
 on its own inputs. Pair the call number with the full result. If any input
@@ -45,10 +54,10 @@ which run and input file each call belongs to.
 
 **Owner** · VIPER's batch and [plan proofs](../lean/Portable/Optimization.lean). **Requires** · GPU-01.
 
-A **tile** is the portion of the batch assigned to one unit of GPU work.
-For 65 calls and a tile size of 32, the last tile has one real call.
-If a kernel fills its unused spaces with zeros, discard those spaces when
-reconstructing the result.
+Divide 65 calls into groups of up to 32. Each group, called a **tile**,
+goes to one unit of GPU work. The first two tiles have 32 calls each.
+The last has one. If the GPU routine fills the other 31 spaces with
+zeros, discard those spaces when assembling the results.
 
 Prove that the tiles cover each call exactly once. Return each answer to
 the caller's original position and prove the result equals GPU-01. Reject
@@ -95,27 +104,29 @@ corresponding entries and sum them within each row. Compare running those
 steps separately with a single GPU routine, called a **kernel**, that combines
 them. Test a mean over each group of rows, including groups of unequal size.
 
-For 19 vectors there are 171 distinct unordered pairs. When the user asks
+With 19 vectors there are $19 \times 18 / 2 = 171$ pairs after skipping
+self-comparisons and counting each pair once. When the user asks
 for all of them, try computing the full table of dot products. When the user
 asks for a few, try computing just those pairs. Measure both and return only
 the requested pairs, in order.
 
 Initially check each GPU answer with the existing [exact verifier](../lean/Portable/Output.lean).
-If the number rounds incorrectly, record the error, discard it and calculate
-the answer exactly. Reject malformed messages, replies for the wrong calls
+If a GPU result rounds incorrectly, record the error, discard that answer
+and recalculate it exactly. Reject malformed messages, replies for the wrong calls
 and device failures. Keep those failures distinct from a rounding error.
 
 ## GPU-05 Certify accelerated arithmetic
 
 **Owner** · VIPER's [numerical library](../lean/Portable/) and device tests. **Requires** · GPU-04 for device tests. Arithmetic experiments can start after GPU-01.
 
-The current verifier repeats the exact calculation. Compare two ways to
-reduce this cost. Each technique must select the same answer as GPU-01.
+The current verifier repeats the exact calculation. That can erase the
+time saved on the GPU. Compare two ways to check an answer with less work.
+Each must give the same answer as running every call separately in GPU-01.
 
 | Technique | What to prove | When to use exact evaluation |
 | --- | --- | --- |
 | Add integer products | Count each input in [steps of 2⁻¹⁴⁹](../lean/Portable/Binary32.lean). Prove there is room for every product, carry and partial sum in every permitted order. Keep the denominators from means and scale factors. | Switch before starting if an intermediate result might exceed the available bits. |
-| Bound the rounding error | Independently check an interval that contains the exact answer for the operations the GPU actually executed. Every point in the interval must [round to the same bits](../lean/Portable/Rounding.lean), including ties and signed zero. | Recompute if the interval permits two rounded answers. Reject false evidence. |
+| Bound the rounding error | Independently check an interval that contains the exact answer for the operations the GPU actually executed. Every point in the interval, including both ends, must [round to the same bits](../lean/Portable/Rounding.lean), including ties and signed zero. | Recompute if the interval permits two rounded answers. Reject false evidence. |
 
 An implementation needs a checked calculation for each answer or a proof
 that the running code implements the arithmetic model. Keep exact checking

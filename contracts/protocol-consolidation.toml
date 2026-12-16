@@ -8,6 +8,84 @@ claim = "Retire the duplicate private execution/_process.py implementation; work
 depends_on = []
 verifier_ids = ["PC-VR-01"]
 
+[[requirements]]
+id = "PC-REQ-02"
+claim = "Construct resolved snapshot member references through the shared resolver. Preserve provider addressing, exact byte verification and verified repeated access; private observer calls and cache implementation details are not public guarantees."
+depends_on = ["PC-REQ-01"]
+verifier_ids = ["PC-VR-02"]
+
+[[requirements]]
+id = "PC-REQ-03"
+claim = "Remove the unused ArtifactSpec and ArtifactDraft families, artifact factory and obsolete path validator; retain OutputSpec, OutputDraft, output, resolved artifacts, loader contracts and pointer behavior. Treat the old declaration removal as intentional prelaunch API retirement, not a historical record rewrite."
+depends_on = ["PC-REQ-02"]
+verifier_ids = ["PC-VR-03"]
+
+[[requirements]]
+id = "PC-REQ-04"
+claim = "Establish one FileIdentity byte-construction operation and one shared CallableRef field contract. Use RelPath, PythonPath and Symbol without changing their validators. Retire ArtifactLoaderRef, MetricImplementationRef and HttpImplementationRef and require explicit symbols. Preserve explicitly populated callable wire fields, order, dependency capture and byte-count constraints; StageImplementationRef retains dependencies."
+depends_on = ["PC-REQ-03"]
+verifier_ids = ["PC-VR-04"]
+
+[[requirements]]
+id = "PC-REQ-05"
+claim = "Share integrity checking and reuse verified evidence within an appropriate immutable identity, trust-policy and freshness boundary. Preserve domain-specific rejection behavior, Git membership, corruption detection, file custody and independent metric/benchmark execution. Measure hashing, retrieval, traversal, worker launches and elapsed time against the fixed baseline; eliminate demonstrated redundant work without adding unverifiable trust shortcuts."
+depends_on = ["PC-REQ-04"]
+verifier_ids = ["PC-VR-05"]
+
+[[requirements]]
+id = "PC-REQ-06"
+claim = "Introduce an explicitly versioned bound atomic computation identity derived from implementation and dependencies, configuration, resolved values and logical input/output structure, effective environment, seed, numerical controls and selected metric definitions. Stage, run and attempt IDs, timestamps, physical storage locations and reuse permission are not computational arguments. Remove direct execution identifiers from the scientific callable context; preserve them internally for provenance, recovery and measurement ownership. Keep v1 reuse verification and catalog semantics readable during the transition only; retire superseded algorithms in PC-PB-10. Enforce source admissibility separately."
+depends_on = ["PC-REQ-05"]
+verifier_ids = ["PC-VR-06"]
+
+[[requirements]]
+id = "PC-REQ-07"
+claim = "Use StageApplication and ComputationApplication for declarations, and StageResult, DownloadResult and ComputationResult for completed results without retired aliases. Replace repeated resolved-stage dispatch with common completion and result relationships. Preserve distinct actual execution, reuse and failure occurrences, attempted graph history, observations, checkpoints, source closure and verification contracts; identical payloads must not collapse distinct producing occurrences."
+depends_on = ["PC-REQ-06"]
+verifier_ids = ["PC-VR-07"]
+
+[[requirements]]
+id = "PC-REQ-08"
+claim = "Make canonical content and scientific record identity independent of physical retrieval addresses, using verified registry bindings and existing publication infrastructure. Preserve source membership, exact inventories, safe custody and retention, recovery, export completeness and independent confirmation evidence. Historical-format readers are transitional, not a final compatibility requirement. Do not rewrite historical immutable records."
+depends_on = ["PC-REQ-07"]
+verifier_ids = ["PC-VR-08"]
+
+[[requirements]]
+id = "PC-REQ-09"
+claim = "Make the application graph authoritative for concrete configuration, named dependencies, selected outputs and execution order. Derive variant views and eliminate redundant declarations. Consolidate realized same-run and prior-run result bindings while retaining planned dependency distinctions and exact producing occurrences. Reuse common callable and binding primitives for metrics where this removes duplication, retaining specialized measurement and benchmark guarantees. Preserve experimental factors, replicates, effective requirements, diagnostic terminality, cross-run selection and execution of required nodes not reachable from the estimator."
+depends_on = ["PC-REQ-08"]
+verifier_ids = ["PC-VR-09"]
+
+[[requirements]]
+id = "PC-REQ-10"
+claim = "Demonstrate a net decrease in maintained VIPER runtime Python lines relative to the audited baseline, with tests counted separately; never remove meaningful guarantees, tests or semantic documentation for size credit. Compare the same controlled workloads for verification operation counts and elapsed time; retain exact commands, revisions, raw observations and review decisions. Verify representative JEP integration and available RICO integration; disclose any unavailable validation. Retire superseded protocol readers, old identity algorithms and compatibility-only paths at the final new release; retire automatic unregistered local inventory adoption, the shadow reuse typing protocols, and redundant per-kind computation draft classes. Keep the existing stage() authoring constructor and distinct frozen scientific application validators; older records remain tied to their producing releases. Do not invent missing scientific evidence. Optional generalized symbolic types are excluded. Any exception to the reduction requirement requires explicit owner approval."
+depends_on = ["PC-REQ-09", "PC-REQ-13", "PC-REQ-14"]
+verifier_ids = ["PC-VR-10"]
+
+[[requirements]]
+id = "PC-REQ-11"
+claim = "Expose FileObject and immutable bundle-member mappings through the existing resolver. A file's scientific identity is its byte count and SHA-256, distinct from exact occurrence provenance and storage location. Binding a saved artifact checks exact producer, role where applicable, inventory and benchmark requirements without fetching its selected payload solely to create a handle. Opening resolves and verifies bytes with existing reader protection and returns a seekable read-only stream without a filesystem pathname. Closing the stream must not release protections held by another reader or enclosing workflow. Retention and successful verified publication still govern eviction. No separate store or URI registry."
+depends_on = ["PC-REQ-09"]
+verifier_ids = ["PC-VR-11"]
+
+[[requirements]]
+id = "PC-REQ-12"
+claim = "Replace paths exposed as scientific input values with FileObject and immutable exact-member bundle mappings, including stage and metric input access. Keep writable output sinks and internal filesystem access separate. No public path() or PathLike conversion for scientific input objects. Treat path, host, descriptor and incidental execution metadata dependence as outside the cooperative scientific callable contract; do not claim a sandbox. Resolve the complete named input binding before execution and preserve producing occurrences separately. Only after all affected scientific read boundaries obey that contract, version StageReuseKey to remove arbitrary consumer directories, single-file names and physical locations from input identity. Include input names, roles, exact content identities and bundle-relative membership and structure. Retire prior identity algorithms without rewriting evidence. Preserve loader trust, metric semantics, exact producer selection, and explicit output specifications. Independent metric receipts must bind the exact original logical dependency references, with physical copies resolved transparently by the existing verified storage reader. No unrelated same-byte occurrence or new public API requirement is admissible. Adapt path-dependent libraries only inside their trusted loader or access boundary; no general public escape hatch."
+depends_on = ["PC-REQ-11"]
+verifier_ids = ["PC-VR-12"]
+
+[[requirements]]
+id = "PC-REQ-13"
+claim = "Bind immutable input identities and exact source selections before execution or reuse. For produced inputs, defer payload materialization to actual access wherever required provenance, integrity, loader and verification obligations permit. Do not create a second stage-specific copy of a resident file, assemble an unused bundle, or require unused payload transfers merely to build a callable context. External inputs must still be captured and sealed when required; independently verifying a complete run may read payloads not consumed by the callable. Use the existing shared cache and reader/retention lifecycle, including error cleanup, cross-process protection, and durable cloud proof before eviction. Do not silently change default offload settings. Record operation counts for a controlled cache-miss, shared-reader and unused-input workflow."
+depends_on = ["PC-REQ-12"]
+verifier_ids = ["PC-VR-13"]
+
+[[requirements]]
+id = "PC-REQ-14"
+claim = "Retain independent full replay of every computational stage of the benchmarked run and selected model, prediction and metric parity. Fixed verified inputs bound the claim; their historical producers need not rerun. Reused computation cannot count as independent confirmation. Share verification evidence only where immutable identity, proof scope, trust policy and freshness permit. Preserve structural, payload, occurrence, measurement, journal, external capture and required Download-closure checks, including across sessions. Performance remains a measured design objective without pinning private call counts or cache layout."
+depends_on = ["PC-REQ-09"]
+verifier_ids = ["PC-VR-14"]
+
 [[verifiers]]
 id = "PC-VR-01"
 requirement_ids = ["PC-REQ-01"]
@@ -17,40 +95,12 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_worker.py", symbol = "test_trusted_local_worker_enforces_timeout" },
 ]
 
-[[pair_blocks]]
-id = "PC-PB-01"
-requirement_ids = ["PC-REQ-01"]
-depends_on = []
-repository_id = "viper"
-requirement_contribution = "Remove only the duplicate private module."
-completion_evidence = ["implementation_review"]
-
-[[requirements]]
-id = "PC-REQ-02"
-claim = "Construct resolved snapshot member references through the shared resolver. Preserve provider addressing, exact byte verification and verified repeated access; private observer calls and cache implementation details are not public guarantees."
-depends_on = ["PC-REQ-01"]
-verifier_ids = ["PC-VR-02"]
-
 [[verifiers]]
 id = "PC-VR-02"
 requirement_ids = ["PC-REQ-02"]
 acceptance_conditions = ["Every supported stage snapshot maps to the same provider-qualified file reference as before.", "Verified repeated reads preserve byte identity; corrupted cached bytes are not accepted."]
 success_case = { repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_run_fetcher_uses_shared_store_across_executions" }
 rejection_cases = [{ repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_corrupt_shared_cache_is_repaired_on_the_next_execution" }]
-
-[[pair_blocks]]
-id = "PC-PB-02"
-requirement_ids = ["PC-REQ-02"]
-depends_on = ["PC-PB-01"]
-repository_id = "viper"
-requirement_contribution = "Delegate read_snapshot_file address construction to the existing constructor."
-completion_evidence = ["implementation_review"]
-
-[[requirements]]
-id = "PC-REQ-03"
-claim = "Remove the unused ArtifactSpec and ArtifactDraft families, artifact factory and obsolete path validator; retain OutputSpec, OutputDraft, output, resolved artifacts, loader contracts and pointer behavior. Treat the old declaration removal as intentional prelaunch API retirement, not a historical record rewrite."
-depends_on = ["PC-REQ-02"]
-verifier_ids = ["PC-VR-03"]
 
 [[verifiers]]
 id = "PC-VR-03"
@@ -61,20 +111,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_output_paths.py", symbol = "test_output_paths_reject_escape_from_generated_root" },
 ]
 
-[[pair_blocks]]
-id = "PC-PB-03"
-requirement_ids = ["PC-REQ-03"]
-depends_on = ["PC-PB-02"]
-repository_id = "viper"
-requirement_contribution = "Retire only unused declaration surface and update its obsolete tests."
-completion_evidence = ["implementation_review"]
-
-[[requirements]]
-id = "PC-REQ-04"
-claim = "Establish one FileIdentity byte-construction operation and one shared CallableRef field contract. Use RelPath, PythonPath and Symbol without changing their validators. Retire ArtifactLoaderRef, MetricImplementationRef and HttpImplementationRef and require explicit symbols. Preserve explicitly populated callable wire fields, order, dependency capture and byte-count constraints; StageImplementationRef retains dependencies."
-depends_on = ["PC-REQ-03"]
-verifier_ids = ["PC-VR-04"]
-
 [[verifiers]]
 id = "PC-VR-04"
 requirement_ids = ["PC-REQ-04"]
@@ -84,20 +120,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_protocol.py", symbol = "test_callable_identity_rejects_invalid_source_identity" },
   { repository_id = "viper", path = "tests/test_artifact_validation.py", symbol = "test_artifact_loader_reference_rejects_same_length_tampering" },
 ]
-
-[[pair_blocks]]
-id = "PC-PB-04"
-requirement_ids = ["PC-REQ-04"]
-depends_on = ["PC-PB-03"]
-repository_id = "viper"
-requirement_contribution = "Consolidate common identity construction and declarations without changing wire records."
-completion_evidence = ["implementation_review"]
-
-[[requirements]]
-id = "PC-REQ-05"
-claim = "Share integrity checking and reuse verified evidence within an appropriate immutable identity, trust-policy and freshness boundary. Preserve domain-specific rejection behavior, Git membership, corruption detection, file custody and independent metric/benchmark execution. Measure hashing, retrieval, traversal, worker launches and elapsed time against the fixed baseline; eliminate demonstrated redundant work without adding unverifiable trust shortcuts."
-depends_on = ["PC-REQ-04"]
-verifier_ids = ["PC-VR-05"]
 
 [[verifiers]]
 id = "PC-VR-05"
@@ -112,20 +134,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_artifact_validation.py", symbol = "test_artifact_loader_reference_rejects_same_length_tampering" },
 ]
 
-[[pair_blocks]]
-id = "PC-PB-05"
-requirement_ids = ["PC-REQ-05"]
-depends_on = ["PC-PB-04"]
-repository_id = "viper"
-requirement_contribution = "Consolidate integrity checks and remove measured redundant verification operations."
-completion_evidence = ["implementation_review"]
-
-[[requirements]]
-id = "PC-REQ-06"
-claim = "Introduce an explicitly versioned bound atomic computation identity derived from implementation and dependencies, configuration, resolved values and logical input/output structure, effective environment, seed, numerical controls and selected metric definitions. Stage, run and attempt IDs, timestamps, physical storage locations and reuse permission are not computational arguments. Remove direct execution identifiers from the scientific callable context; preserve them internally for provenance, recovery and measurement ownership. Keep v1 reuse verification and catalog semantics readable during the transition only; retire superseded algorithms in PC-PB-10. Enforce source admissibility separately."
-depends_on = ["PC-REQ-05"]
-verifier_ids = ["PC-VR-06"]
-
 [[verifiers]]
 id = "PC-VR-06"
 requirement_ids = ["PC-REQ-06"]
@@ -135,20 +143,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_protocol.py", symbol = "test_bound_computation_identity_rejects_changed_argument" },
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_stage_reuse_rejects_each_severed_relationship" },
 ]
-
-[[pair_blocks]]
-id = "PC-PB-06"
-requirement_ids = ["PC-REQ-06"]
-depends_on = ["PC-PB-05"]
-repository_id = "viper"
-requirement_contribution = "Establish one versioned computation identity used by execution, verification and reuse."
-completion_evidence = ["implementation_review"]
-
-[[requirements]]
-id = "PC-REQ-07"
-claim = "Use StageApplication and ComputationApplication for declarations, and StageResult, DownloadResult and ComputationResult for completed results without retired aliases. Replace repeated resolved-stage dispatch with common completion and result relationships. Preserve distinct actual execution, reuse and failure occurrences, attempted graph history, observations, checkpoints, source closure and verification contracts; identical payloads must not collapse distinct producing occurrences."
-depends_on = ["PC-REQ-06"]
-verifier_ids = ["PC-VR-07"]
 
 [[verifiers]]
 id = "PC-VR-07"
@@ -160,20 +154,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_terminal_verification_rejects_forged_download_source_closure" },
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_computation_result_rejects_mismatched_kind" },
 ]
-
-[[pair_blocks]]
-id = "PC-PB-07"
-requirement_ids = ["PC-REQ-07"]
-depends_on = ["PC-PB-06"]
-repository_id = "viper"
-requirement_contribution = "Unify completion construction and typed result relationships while preserving evidence."
-completion_evidence = ["implementation_review"]
-
-[[requirements]]
-id = "PC-REQ-08"
-claim = "Make canonical content and scientific record identity independent of physical retrieval addresses, using verified registry bindings and existing publication infrastructure. Preserve source membership, exact inventories, safe custody and retention, recovery, export completeness and independent confirmation evidence. Historical-format readers are transitional, not a final compatibility requirement. Do not rewrite historical immutable records."
-depends_on = ["PC-REQ-07"]
-verifier_ids = ["PC-VR-08"]
 
 [[verifiers]]
 id = "PC-VR-08"
@@ -188,20 +168,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_corrupt_registered_original_is_reported" },
 ]
 
-[[pair_blocks]]
-id = "PC-PB-08"
-requirement_ids = ["PC-REQ-08"]
-depends_on = ["PC-PB-07"]
-repository_id = "viper"
-requirement_contribution = "Separate scientific object references from verified location bindings."
-completion_evidence = ["implementation_review"]
-
-[[requirements]]
-id = "PC-REQ-09"
-claim = "Make the application graph authoritative for concrete configuration, named dependencies, selected outputs and execution order. Derive variant views and eliminate redundant declarations. Consolidate realized same-run and prior-run result bindings while retaining planned dependency distinctions and exact producing occurrences. Reuse common callable and binding primitives for metrics where this removes duplication, retaining specialized measurement and benchmark guarantees. Preserve experimental factors, replicates, effective requirements, diagnostic terminality, cross-run selection and execution of required nodes not reachable from the estimator."
-depends_on = ["PC-REQ-08"]
-verifier_ids = ["PC-VR-09"]
-
 [[verifiers]]
 id = "PC-VR-09"
 requirement_ids = ["PC-REQ-09"]
@@ -214,20 +180,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_verification.py", symbol = "test_plan_rejects_diagnostic_estimator" },
 ]
 
-[[pair_blocks]]
-id = "PC-PB-09"
-requirement_ids = ["PC-REQ-09"]
-depends_on = ["PC-PB-08"]
-repository_id = "viper"
-requirement_contribution = "Consolidate graph and variant compilation without introducing a recursive scheduler."
-completion_evidence = ["implementation_review"]
-
-[[requirements]]
-id = "PC-REQ-10"
-claim = "Demonstrate a net decrease in maintained VIPER runtime Python lines relative to the audited baseline, with tests counted separately; never remove meaningful guarantees, tests or semantic documentation for size credit. Compare the same controlled workloads for verification operation counts and elapsed time; retain exact commands, revisions, raw observations and review decisions. Verify representative JEP integration and available RICO integration; disclose any unavailable validation. Retire superseded protocol readers, old identity algorithms and compatibility-only paths at the final new release; retire automatic unregistered local inventory adoption, the shadow reuse typing protocols, and redundant per-kind computation draft classes. Keep the existing stage() authoring constructor and distinct frozen scientific application validators; older records remain tied to their producing releases. Do not invent missing scientific evidence. Optional generalized symbolic types are excluded. Any exception to the reduction requirement requires explicit owner approval."
-depends_on = ["PC-REQ-09", "PC-REQ-13", "PC-REQ-14"]
-verifier_ids = ["PC-VR-10"]
-
 [[verifiers]]
 id = "PC-VR-10"
 requirement_ids = ["PC-REQ-10"]
@@ -239,21 +191,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_run_execution.py", symbol = "test_promotion_rejects_legacy_address_without_reading" },
 ]
 
-[[pair_blocks]]
-id = "PC-PB-10"
-requirement_ids = ["PC-REQ-10"]
-depends_on = ["PC-PB-09", "PC-PB-13", "PC-PB-14"]
-repository_id = "viper"
-requirement_contribution = "Review the integrated result, validation evidence and measured reduction."
-completion_evidence = ["implementation_review"]
-
-
-[[requirements]]
-id = "PC-REQ-11"
-claim = "Expose FileObject and immutable bundle-member mappings through the existing resolver. A file's scientific identity is its byte count and SHA-256, distinct from exact occurrence provenance and storage location. Binding a saved artifact checks exact producer, role where applicable, inventory and benchmark requirements without fetching its selected payload solely to create a handle. Opening resolves and verifies bytes with existing reader protection and returns a seekable read-only stream without a filesystem pathname. Closing the stream must not release protections held by another reader or enclosing workflow. Retention and successful verified publication still govern eviction. No separate store or URI registry."
-depends_on = ["PC-REQ-09"]
-verifier_ids = ["PC-VR-11"]
-
 [[verifiers]]
 id = "PC-VR-11"
 requirement_ids = ["PC-REQ-11"]
@@ -264,21 +201,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_offload_workflow.py", symbol = "test_reference_selection_keeps_the_benchmark_estimator_guard" },
   { repository_id = "viper", path = "tests/test_shared_storage.py", symbol = "test_corrupt_registered_original_is_reported" },
 ]
-
-[[pair_blocks]]
-id = "PC-PB-11"
-requirement_ids = ["PC-REQ-11"]
-depends_on = ["PC-PB-09"]
-repository_id = "viper"
-requirement_contribution = "Expose verified read-only objects without adding storage or eviction machinery."
-completion_evidence = ["implementation_review"]
-
-
-[[requirements]]
-id = "PC-REQ-12"
-claim = "Replace paths exposed as scientific input values with FileObject and immutable exact-member bundle mappings, including stage and metric input access. Keep writable output sinks and internal filesystem access separate. No public path() or PathLike conversion for scientific input objects. Treat path, host, descriptor and incidental execution metadata dependence as outside the cooperative scientific callable contract; do not claim a sandbox. Resolve the complete named input binding before execution and preserve producing occurrences separately. Only after all affected scientific read boundaries obey that contract, version StageReuseKey to remove arbitrary consumer directories, single-file names and physical locations from input identity. Include input names, roles, exact content identities and bundle-relative membership and structure. Retire prior identity algorithms without rewriting evidence. Preserve loader trust, metric semantics, exact producer selection, and explicit output specifications. Independent metric receipts must bind the exact original logical dependency references, with physical copies resolved transparently by the existing verified storage reader. No unrelated same-byte occurrence or new public API requirement is admissible. Adapt path-dependent libraries only inside their trusted loader or access boundary; no general public escape hatch."
-depends_on = ["PC-REQ-11"]
-verifier_ids = ["PC-VR-12"]
 
 [[verifiers]]
 id = "PC-VR-12"
@@ -292,21 +214,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "test_stage_reuse_rejects_each_severed_relationship" },
 ]
 
-[[pair_blocks]]
-id = "PC-PB-12"
-requirement_ids = ["PC-REQ-12"]
-depends_on = ["PC-PB-11"]
-repository_id = "viper"
-requirement_contribution = "Migrate scientific consumers and change identity together; preserve provenance."
-completion_evidence = ["implementation_review"]
-
-
-[[requirements]]
-id = "PC-REQ-13"
-claim = "Bind immutable input identities and exact source selections before execution or reuse. For produced inputs, defer payload materialization to actual access wherever required provenance, integrity, loader and verification obligations permit. Do not create a second stage-specific copy of a resident file, assemble an unused bundle, or require unused payload transfers merely to build a callable context. External inputs must still be captured and sealed when required; independently verifying a complete run may read payloads not consumed by the callable. Use the existing shared cache and reader/retention lifecycle, including error cleanup, cross-process protection, and durable cloud proof before eviction. Do not silently change default offload settings. Record operation counts for a controlled cache-miss, shared-reader and unused-input workflow."
-depends_on = ["PC-REQ-12"]
-verifier_ids = ["PC-VR-13"]
-
 [[verifiers]]
 id = "PC-VR-13"
 requirement_ids = ["PC-REQ-13"]
@@ -318,21 +225,6 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_offload_cleanup.py", symbol = "test_every_target_needs_final_and_data_proof" },
 ]
 
-[[pair_blocks]]
-id = "PC-PB-13"
-requirement_ids = ["PC-REQ-13"]
-depends_on = ["PC-PB-12"]
-repository_id = "viper"
-requirement_contribution = "Move input payload access to the existing scoped resolver while preserving full verification obligations."
-completion_evidence = ["implementation_review"]
-
-
-[[requirements]]
-id = "PC-REQ-14"
-claim = "Retain independent full replay of every computational stage of the benchmarked run and selected model, prediction and metric parity. Fixed verified inputs bound the claim; their historical producers need not rerun. Reused computation cannot count as independent confirmation. Share verification evidence only where immutable identity, proof scope, trust policy and freshness permit. Preserve structural, payload, occurrence, measurement, journal, external capture and required Download-closure checks, including across sessions. Performance remains a measured design objective without pinning private call counts or cache layout."
-depends_on = ["PC-REQ-09"]
-verifier_ids = ["PC-VR-14"]
-
 [[verifiers]]
 id = "PC-VR-14"
 requirement_ids = ["PC-REQ-14"]
@@ -343,6 +235,110 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "CompleteProvenanceAcceptanceTests.test_strict_benchmark_rejects_corrupt_confirmation_journal" },
   { repository_id = "viper", path = "tests/test_verification_acceptance.py", symbol = "CompleteProvenanceAcceptanceTests.test_strict_benchmark_rejects_a_metric_receipt_mismatch" },
 ]
+
+[[pair_blocks]]
+id = "PC-PB-01"
+requirement_ids = ["PC-REQ-01"]
+depends_on = []
+repository_id = "viper"
+requirement_contribution = "Remove only the duplicate private module."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-02"
+requirement_ids = ["PC-REQ-02"]
+depends_on = ["PC-PB-01"]
+repository_id = "viper"
+requirement_contribution = "Delegate read_snapshot_file address construction to the existing constructor."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-03"
+requirement_ids = ["PC-REQ-03"]
+depends_on = ["PC-PB-02"]
+repository_id = "viper"
+requirement_contribution = "Retire only unused declaration surface and update its obsolete tests."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-04"
+requirement_ids = ["PC-REQ-04"]
+depends_on = ["PC-PB-03"]
+repository_id = "viper"
+requirement_contribution = "Consolidate common identity construction and declarations without changing wire records."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-05"
+requirement_ids = ["PC-REQ-05"]
+depends_on = ["PC-PB-04"]
+repository_id = "viper"
+requirement_contribution = "Consolidate integrity checks and remove measured redundant verification operations."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-06"
+requirement_ids = ["PC-REQ-06"]
+depends_on = ["PC-PB-05"]
+repository_id = "viper"
+requirement_contribution = "Establish one versioned computation identity used by execution, verification and reuse."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-07"
+requirement_ids = ["PC-REQ-07"]
+depends_on = ["PC-PB-06"]
+repository_id = "viper"
+requirement_contribution = "Unify completion construction and typed result relationships while preserving evidence."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-08"
+requirement_ids = ["PC-REQ-08"]
+depends_on = ["PC-PB-07"]
+repository_id = "viper"
+requirement_contribution = "Separate scientific object references from verified location bindings."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-09"
+requirement_ids = ["PC-REQ-09"]
+depends_on = ["PC-PB-08"]
+repository_id = "viper"
+requirement_contribution = "Consolidate graph and variant compilation without introducing a recursive scheduler."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-10"
+requirement_ids = ["PC-REQ-10"]
+depends_on = ["PC-PB-09", "PC-PB-13", "PC-PB-14"]
+repository_id = "viper"
+requirement_contribution = "Review the integrated result, validation evidence and measured reduction."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-11"
+requirement_ids = ["PC-REQ-11"]
+depends_on = ["PC-PB-09"]
+repository_id = "viper"
+requirement_contribution = "Expose verified read-only objects without adding storage or eviction machinery."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-12"
+requirement_ids = ["PC-REQ-12"]
+depends_on = ["PC-PB-11"]
+repository_id = "viper"
+requirement_contribution = "Migrate scientific consumers and change identity together; preserve provenance."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "PC-PB-13"
+requirement_ids = ["PC-REQ-13"]
+depends_on = ["PC-PB-12"]
+repository_id = "viper"
+requirement_contribution = "Move input payload access to the existing scoped resolver while preserving full verification obligations."
+completion_evidence = ["implementation_review"]
 
 [[pair_blocks]]
 id = "PC-PB-14"
