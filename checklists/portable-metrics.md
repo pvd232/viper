@@ -1,31 +1,34 @@
 # Portable metrics checklist
 
-[Contract](../contracts/portable-metrics.md) · [Testing guide](../docs/development/testing.md) · [File placement](#where-files-go)
+[Contract](../contracts/portable-metrics.md) · [Testing guide](../docs/development/testing.md) · [Where files go](#where-files-go)
 
-Work in order. Retain the existing checker until the replacement has proofs, runtime correspondence tests and review. Each box covers a proposed capability.
+The Lean library can calculate the [restart score of one third](../docs/explanation/portable-metrics.md#reproduce-the-restart-example-by-hand)
+and verify its 64-bit encoding. The next step is to send a user’s Python
+formula to Lean. Keep the existing checker until the replacement passes
+the proof checks, tests with real messages and review.
 
 ## Lean language and proofs
 
-- [x] **PM-01 · Typed expressions.** Start in the [Portable module directory](../lean/Portable/) with a new `Expression.lean`. Represent the expanded four-vector expression and squared distance using shared constructors. Reject a scalar as a dot operand and two equal-length vectors with different axes.
-- [x] **PM-02 · Exact semantics.** Evaluate rational constants, signs and cancellation. For distinct basis vectors $a,b$, setting $(c,d)$ to $(a,b)$, $(b,a)$ and $(a,a)$ must yield 1, −1 and 0 respectively. Reject missing roles.
-- [x] **PM-03 · Compositional correctness.** Prove evaluator agreement for all constructors. Replay both examples and inspect the proof axioms. Reversing subtraction must fail a signed example.
-- [x] **PM-04 · Optimization.** Prove the four-dot rewrite for all aligned inputs. Compare scalar-only and multi-output requests. Reject the loss of a requested component.
-- [x] **PM-05 · Collection means.** Extend the proof. Check singleton and unequal collection sizes, equal values with distinct identities and a mean with nonunit norm. Reject empty collections, duplicate source positions and reordered axes.
-- [x] **PM-06 · Portable encoding.** Prove the acceptance rule, existence, uniqueness and parity. Exercise halfway ties, zero signs, subnormals, overflow and undefined reasons. Reject matching proposals one representable step away from the correct word. Compare accepted words on both target hosts.
+- [x] **PM-01 · Expressions.** Build restart separation and squared distance from the same [operations](../lean/Portable/Expression.lean). Reject a number used as a vector and vectors whose column names appear in different orders.
+- [x] **PM-02 · Exact calculation.** Check fractions, signs and cancellation. Use $a=(1,0)$ and $b=(0,1)$. The pairs $(c,d)=(a,b),(b,a),(a,a)$ must give 1, −1 and 0 respectively. Reject missing arguments.
+- [x] **PM-03 · Correctness.** Prove the evaluator agrees with the formula for every operation. Replay both examples and audit the proof assumptions. A reversed subtraction must fail a test that checks the sign.
+- [x] **PM-04 · Faster plans.** Prove that one dot product gives the same restart score as four. When all four products are requested, reject a report that omits any of them.
+- [x] **PM-05 · Means.** Extend the proof to the average of a collection. Check a single row, groups of different sizes, identical values at distinct rows and a mean whose length differs from one. Reject empty groups, repeated rows and reordered columns.
+- [x] **PM-06 · Rounding.** Prove that every representable result has exactly one accepted encoding and that different valid plans agree. Test ties, both signs of zero, subnormals, overflow and undefined results. Reject two matching answers one step away from the correct number. Compare the bits on both target machines.
 
 ## Authoring and verification
 
-The [generated expression classes](../src/viper/_portable_expression.py)
-cover the seven current constructors. Follow the [interoperability reference](../docs/reference/lean-python.md)
-for schema changes and keep the [worked diagrams](../docs/explanation/portable-metrics.md)
-current when a boundary changes. Python model round trips alone do not close PM-07.
+The [Python classes](../src/viper/_portable_expression.py) describe all
+seven operations. The [mapping](../docs/reference/lean-python.md) shows how
+to regenerate them. Update the [worked diagrams](../docs/explanation/portable-metrics.md)
+when the calculation changes.
 
-- [ ] **PM-07 · Python authoring.** Compare extracted trees with the two Lean examples. Round-trip the versioned expression. Detect a changed role or constant. Reject unsupported operations. Use a single verifier for both examples.
-- [ ] **PM-08 · Provenance.** Publish and reload in a fresh process. Reject swapped roles even at equal values, a changed expression, stale owner and substituted checker. Run the [cosine regression tests](../tests/test_portable_cosine.py) and verify compatibility with records from their writing version.
+- [ ] **PM-07 · Python authoring.** Save a formula with its version, then have Lean read it. Compare the reconstructed operations with both Lean examples. Detect a changed argument or constant and reject unsupported operations. Verify both formulas with the same checker.
+- [ ] **PM-08 · Trace results to inputs.** Save and reload in a fresh process. Swap two arguments with equal values, change the formula, reuse a previous execution ID and substitute a different checker. Reject each change. Run the [cosine tests](../tests/test_portable_cosine.py) and check that existing records work with the version that wrote them.
 
-The [GPU execution checklist](portable-gpu.md) uses these same numerical
-semantics. Batching can start with Lean requests. PM-07 supplies decoded
-requests for the planner and PM-08 supplies authorization for publication.
+The [GPU checklist](portable-gpu.md) starts with calls defined directly in
+Lean. PM-07 will supply formulas from Python. PM-08 will link each answer
+to the file and execution that produced it.
 
 ## PM-01 through PM-05 verification
 
@@ -68,8 +71,8 @@ passed all five tests.
 derives the private models for all seven constructors. On Linux x86-64 with
 Lean 4.37.0, `make check-lean` replayed 33 modules, passed the axiom audit and
 matched all three generated files byte for byte. In an isolated copy, an edit
-to the generated Python file failed the comparison. Reversing only the right
-operand's axis in the Lean dot constructor failed reflection.
+to the generated Python file failed the comparison. Changing the Lean definition so that the right vector used a
+different list of column names caused generation to fail.
 
 On macOS arm64, `python -m pytest -q tests/test_documentation.py tests/test_workflow_documentation.py tests/test_portable_expression.py --tb=short --maxfail=2`
 passed 48 tests, including 17 expression tests. All six Mermaid diagrams
@@ -84,9 +87,9 @@ authoring interface and the Lean request decoder remain open.
 
 [Revision 15ccb26](https://github.com/pvd232/viper/commit/15ccb26b6c7815895e4b8c0a97449af614a52f18)
 separates [binary32 decoding](../lean/Portable/Binary32.lean) from cosine,
-shares admission and rounding rules, and explains the proof steps.
-The [architecture paper](../docs/explanation/architecture.md) traces the
-claims across Python and Lean. The [component index](../docs/reference/component-index.md)
+reuses the input checks and rounding rules, and explains the proof steps.
+The [architecture paper](../docs/explanation/architecture.md) shows how
+Python sends rows and scores to Lean. The [component index](../docs/reference/component-index.md)
 covers 236 Python files and 38 Lean files, each exactly once.
 
 On Linux x86-64 and macOS arm64 with Lean 4.37.0, `make check-lean`

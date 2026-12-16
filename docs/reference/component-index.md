@@ -1,82 +1,83 @@
 # VIPER component index
 
-This appendix to the [architecture specification](../explanation/architecture.md)
-assigns each tracked Python and Lean file one primary responsibility.
-Follow a filename to its implementation. A test exercises the behavior in
-its row. A proof concerns the definitions and hypotheses in its source.
+Use the [worked example](../explanation/architecture.md) to follow one
+cosine calculation. Use this index to find the file that performs a
+particular step. Each Python and Lean file appears once.
 
 | To follow | Start with |
 | --- | --- |
-| A diagnostic call | [Workers and records](#typed-diagnostics-and-portable-metrics), [admission](#inputs-and-function-entry) and [checker modes](#messages-and-runtime-decisions) |
+| A diagnostic call | [Workers and records](#typed-diagnostics-and-portable-metrics), [how the worker selects the inputs](#inputs-and-function-entry) and [checker modes](#messages-and-runtime-decisions) |
 | A mathematical expression | [Numerical semantics](#numerical-semantics-and-verification) and [generation](#build-generation-and-test-selection) |
 | A saved experiment | [Authoring](#interfaces-and-declarations), [execution](#execution-and-workers) and [verification](#measurement-and-verification) |
 | A concrete example | [Programs](#worked-examples) and [diagnostic tests](#tests-for-measurements-diagnostics-and-analysis) |
 
 ## Lean
 
-Paths in these tables are relative to the [Lean project](../../lean/). The top-level Batch checks executions. Artifact/Batch checks bindings within a request.
+The [Lean project](../../lean/) has two files named Batch. For the call
+`left=13, right=15`, Artifact/Batch checks the two arguments. For eight
+repetitions of that call, the top-level Batch checks all eight executions.
 
 ### Inputs and function entry
 
 | File | Responsibility |
 | --- | --- |
-| [Resolution.lean](../../lean/Resolution.lean) | Relate a partial lookup to soundness, completeness and uniqueness. Prove the index and projection obligations. |
-| [Artifact.lean](../../lean/Artifact.lean) | Re-export the generic checker, batches, coverage and two example interpretations. |
-| [Artifact/Core.lean](../../lean/Artifact/Core.lean) | Define a certificate checker, including positive evidence and justified absence. |
-| [Artifact/Keyed.lean](../../lean/Artifact/Keyed.lean) | Use a proposed row position to verify a key, shared axis and payload. |
-| [Artifact/Window.lean](../../lean/Artifact/Window.lean) | Verify a stream slice against a pointwise specification, including a present but empty slice. |
-| [Artifact/Batch.lean](../../lean/Artifact/Batch.lean) | Bind an ordered list of roles and witnesses to one request and scope. |
-| [Artifact/Coverage.lean](../../lean/Artifact/Coverage.lean) | Prove when a lookup built from checked observations covers the complete source domain. |
-| [Profiles/ControlFit.lean](../../lean/Profiles/ControlFit.lean) | Admit a finite binary32 row for each distinct cluster key and preserve the gene order. |
-| [Delivery.lean](../../lean/Delivery.lean) | Define which checked observations, joint conditions and argument projections permit a call. |
-| [CertifiedEntry.lean](../../lean/CertifiedEntry.lean) | Prove that selecting prepared slots from a fixed certified bank preserves entry and rejection. |
-| [Bridge.lean](../../lean/Bridge.lean) | List the correspondence assumptions needed to turn a wire decision into a typed entry decision. |
-| [MetricSignature.lean](../../lean/MetricSignature.lean) | Decide whether an ordered argument assignment meets the declared signature and key rule. |
+| [Resolution.lean](../../lean/Resolution.lean) | Prove that a lookup returns the right value, finds every existing key and gives at most one answer per key. |
+| [Artifact.lean](../../lean/Artifact.lean) | Collect the reusable checks for tables, stream windows and groups of lookups in one import. |
+| [Artifact/Core.lean](../../lean/Artifact/Core.lean) | Define how a checker accepts a value for a key or confirms that the key is missing. |
+| [Artifact/Keyed.lean](../../lean/Artifact/Keyed.lean) | Check the ID and weights at the row Python supplies. Compare the column names with the file header. For a missing ID, search all keys. |
+| [Artifact/Window.lean](../../lean/Artifact/Window.lean) | Check the items in a requested slice of a stream. Distinguish an empty slice from a missing one. |
+| [Artifact/Batch.lean](../../lean/Artifact/Batch.lean) | Match each argument to its requested key and check that every row comes from the same source. |
+| [Artifact/Coverage.lean](../../lean/Artifact/Coverage.lean) | Prove when the checked rows cover all keys in the original file. |
+| [Profiles/ControlFit.lean](../../lean/Profiles/ControlFit.lean) | Reject duplicate cluster IDs and invalid 32-bit weights. Keep each vector in the file’s gene order. |
+| [Delivery.lean](../../lean/Delivery.lean) | Define when a worker may pass the selected values to a function, including rules that involve several arguments. |
+| [CertifiedEntry.lean](../../lean/CertifiedEntry.lean) | Prove that reusing checked arguments from an unchanged table gives the same decision as checking each call again. |
+| [Bridge.lean](../../lean/Bridge.lean) | State what the bytes sent to Lean must preserve about the requested arguments and the values Python passes to the function. |
+| [MetricSignature.lean](../../lean/MetricSignature.lean) | Check argument order and whether the function allows repeated keys or requires distinct or increasing keys. |
 
 ### Messages and runtime decisions
 
 | File | Responsibility |
 | --- | --- |
-| [Main.lean](../../lean/Main.lean) | Start the production probe in single-request or session mode. |
-| [Probe.lean](../../lean/Probe.lean) | Bound frame sizes, dispatch by mode and associate acceptance with a nonce. |
-| [Wire.lean](../../lean/Wire.lean) | Parse the restricted text grammar and dispatch typed source, request and observation channels. |
-| [WireProof.lean](../../lean/WireProof.lean) | Derive the typed obligations that follow from a successful text verdict. |
-| [PackedFit.lean](../../lean/PackedFit.lean) | Decode packed evidence, check rows and establish the connection to the original table. |
-| [FrameCodec.lean](../../lean/FrameCodec.lean) | Prove a left inverse for the packed body encoder and preservation of the checker decision. |
-| [Diagnostic.lean](../../lean/Diagnostic.lean) | Relate prepared calls to the source, define comparison policies and bind paired receipts. |
-| [Occurrence.lean](../../lean/Occurrence.lean) | Define the generated observation record and justify selecting a measured field by ordinal. |
-| [Batch.lean](../../lean/Batch.lean) | Authorize groups of diagnostic executions and show which repeated checks may be reused. |
-| [MetricAddress.lean](../../lean/MetricAddress.lean) | Preserve each original owner and ordinal through selection, reordering and projection. |
-| [StageProvenance.lean](../../lean/StageProvenance.lean) | Check same-attempt dependency order and the invocation receipts required by a completed prefix. |
+| [Main.lean](../../lean/Main.lean) | Start the Lean checker for one message or a session of successive messages. |
+| [Probe.lean](../../lean/Probe.lean) | Read the message length and operation number. Return the request ID only when the selected check passes. |
+| [Wire.lean](../../lean/Wire.lean) | Read the source, arguments and reported values from text messages. |
+| [WireProof.lean](../../lean/WireProof.lean) | Prove what a successful text message establishes about each decoded argument. |
+| [PackedFit.lean](../../lean/PackedFit.lean) | Read the binary table and compare the reported rows with the original keys and weights. |
+| [FrameCodec.lean](../../lean/FrameCodec.lean) | Prove that decoding a message written by the Lean encoder recovers its contents and preserves both acceptance and rejection. |
+| [Diagnostic.lean](../../lean/Diagnostic.lean) | Define how to compare the workers’ answers after checking that each call used the requested rows. |
+| [Occurrence.lean](../../lean/Occurrence.lean) | Define what one call records. Prove which measurement belongs to a selected output field. |
+| [Batch.lean](../../lean/Batch.lean) | Check that each repetition has its own file and execution IDs. Prove when workers can reuse previous checks. |
+| [MetricAddress.lean](../../lean/MetricAddress.lean) | Keep the original file and call number when results are filtered or sorted. |
+| [StageProvenance.lean](../../lean/StageProvenance.lean) | Check that each stage uses an earlier output from the same attempt and that the recorded calls match the work completed. |
 
 ### Numerical semantics and verification
 
 | File | Responsibility |
 | --- | --- |
-| [Portable/Binary32.lean](../../lean/Portable/Binary32.lean) | Convert a finite word to signed integer units and decode exact rational inputs. |
-| [Portable/Rounding.lean](../../lean/Portable/Rounding.lean) | Define the common squared midpoint comparison and prove existence and uniqueness on a monotone grid. |
-| [Portable/Cosine.lean](../../lean/Portable/Cosine.lean) | Bound cosine, verify signed results or zero norms and prove the loop equivalent to the reference dot product. |
-| [Portable.lean](../../lean/Portable.lean) | Tie cosine certification to an admitted bank and ordered keys. Prove the split range checker agrees with the sequential check. |
-| [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Index the seven expression constructors by shape and define the two example metrics. |
-| [Portable/Collection.lean](../../lean/Portable/Collection.lean) | Check ordered occurrence membership, defer the mean and prove its coordinate formula. |
-| [Portable/Evaluation.lean](../../lean/Portable/Evaluation.lean) | Decode bindings, prepare only well-formed expressions and evaluate them over exact rationals. |
-| [Portable/Correctness.lean](../../lean/Portable/Correctness.lean) | Define the independent mathematical interpretation and prove evaluator agreement by structural induction. |
-| [Portable/Optimization.lean](../../lean/Portable/Optimization.lean) | Define ordered requests and certified plans. Prove the four-dot rewrite and both restart plans. |
-| [Portable/Binary64.lean](../../lean/Portable/Binary64.lean) | Verify a candidate rational result against its nearest-even magnitude, sign and finite range. |
-| [Portable/Encoder.lean](../../lean/Portable/Encoder.lean) | Find a binary64 code by bounded search and prove agreement with acceptance, including overflow. |
-| [Portable/Output.lean](../../lean/Portable/Output.lean) | Check ordered named reports, prove uniqueness and compare two proposals. Supply the fixed restart example. |
+| [Portable/Binary32.lean](../../lean/Portable/Binary32.lean) | Convert a finite 32-bit number to an integer count of steps of size 2⁻¹⁴⁹ and recover its exact fraction. |
+| [Portable/Rounding.lean](../../lean/Portable/Rounding.lean) | Decide which of two neighboring numbers is closer. Prove that the tie rule selects one answer. |
+| [Portable/Cosine.lean](../../lean/Portable/Cosine.lean) | Check a cosine using integer dot products and squared lengths. Handle zero vectors and prove the loop agrees with the formula. |
+| [Portable.lean](../../lean/Portable.lean) | Check each cosine against the two rows selected by ID. Prove that splitting the comparisons preserves the verdict. |
+| [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define the seven operations, the values each can return, squared distance and restart separation. |
+| [Portable/Collection.lean](../../lean/Portable/Collection.lean) | Require exactly the requested rows in order. Prove the mean for each column separately. |
+| [Portable/Evaluation.lean](../../lean/Portable/Evaluation.lean) | Read each input, check its role and column names, then calculate with exact fractions. |
+| [Portable/Correctness.lean](../../lean/Portable/Correctness.lean) | Give each operation a mathematical definition and prove that evaluating any tree of operations gives the defined result. |
+| [Portable/Optimization.lean](../../lean/Portable/Optimization.lean) | Prove when four dot products can become one. Keep all four when the caller requests their values. |
+| [Portable/Binary64.lean](../../lean/Portable/Binary64.lean) | Check that the reported bits give the correctly rounded fraction, including its sign and the overflow limit. |
+| [Portable/Encoder.lean](../../lean/Portable/Encoder.lean) | Find the nearest 64-bit number by binary search. Prove that the checker accepts exactly the encoder’s answer. |
+| [Portable/Output.lean](../../lean/Portable/Output.lean) | Check field names, order and bits. Prove that two accepted reports agree. Define the one-third restart example. |
 
 ### Development and evidence
 
 | File | Responsibility |
 | --- | --- |
-| [GenerateSchema.lean](../../lean/GenerateSchema.lean) | Reflect observation fields and indexed expression constructors into one JSON description. |
-| [VerifyAxioms.lean](../../lean/VerifyAxioms.lean) | Audit the transitive axiom dependencies of named certification theorems. |
-| [VerifyPortableOutput.lean](../../lean/VerifyPortableOutput.lean) | Run the fixed example, verify its report, then output the input bits and results for host comparison. |
+| [GenerateSchema.lean](../../lean/GenerateSchema.lean) | Read the observation fields and the arguments of each expression operation and write their descriptions as JSON. |
+| [VerifyAxioms.lean](../../lean/VerifyAxioms.lean) | Fail the build if a listed theorem depends on an unapproved axiom, even through another theorem. |
+| [VerifyPortableOutput.lean](../../lean/VerifyPortableOutput.lean) | Run the restart example, check the result and print the input and output bits for comparison across machines. |
 
 ## Python package
 
-Package paths are relative to [src/viper](../../src/viper/). A leading underscore marks a private implementation boundary.
+Package paths are relative to [src/viper](../../src/viper/). Names starting with an underscore identify private modules.
 
 ### Interfaces and declarations
 
@@ -85,10 +86,10 @@ Package paths are relative to [src/viper](../../src/viper/). A leading underscor
 | [__init__.py](../../src/viper/__init__.py) | Mark the package root. Public definitions live in their domain modules. |
 | [api.py](../../src/viper/api.py) | Map typed operation requests to handlers and public success or failure records. |
 | [cli.py](../../src/viper/cli.py) | Expose VIPER API operations through the installed command. |
-| [_cli_render.py](../../src/viper/_cli_render.py) | Format execution receipts and artifact observations without performing I/O. |
+| [_cli_render.py](../../src/viper/_cli_render.py) | Format existing run and file records for the terminal. The caller reads the files. |
 | [mcp.py](../../src/viper/mcp.py) | Expose VIPER's typed API through a local MCP server. |
 | [_local_scope.py](../../src/viper/_local_scope.py) | Confine framework local-storage access during an MCP request. |
-| [authoring.py](../../src/viper/authoring.py) | Compile Python declarations to frozen experiment and stage specifications. Metric expression plans live in Lean. |
+| [authoring.py](../../src/viper/authoring.py) | Turn an experiment declaration into a run plan and the specifications for each stage. |
 | [experiments.py](../../src/viper/experiments.py) | Define experiments, variants, factors, and replicate selections. |
 | [stages.py](../../src/viper/stages.py) | Define the workspace-facing stage callable and its live invocation context. |
 | [inputs.py](../../src/viper/inputs.py) | Represent local, stored, downloaded and earlier-stage inputs and their producer references. |
@@ -114,7 +115,7 @@ Package paths are relative to [src/viper](../../src/viper/). A leading underscor
 | [evidence.py](../../src/viper/evidence.py) | Describe checked experiment records and which repositories may supply code. |
 | [repository.py](../../src/viper/repository.py) | Discover and validate the root of a Git-backed VIPER workspace. |
 | [_git_proof.py](../../src/viper/_git_proof.py) | Check whether file contents correspond to a path in a specific Git commit. |
-| [_modules.py](../../src/viper/_modules.py) | Load workspace Python files without leaking their import state. |
+| [_modules.py](../../src/viper/_modules.py) | Load a workspace module and restore the previous Python import state. |
 | [_source.py](../../src/viper/_source.py) | Read the source and saved output files needed to execute a run. |
 | [_source_closure.py](../../src/viper/_source_closure.py) | Freeze the workspace modules reached by one stage callable. |
 | [_file_identity.py](../../src/viper/_file_identity.py) | Share stable file identities within one workflow or publication attempt. |
@@ -143,7 +144,7 @@ Package paths are relative to [src/viper](../../src/viper/). A leading underscor
 | [_workers/stages.py](../../src/viper/_workers/stages.py) | Construct one typed stage context and invoke its frozen callable once. |
 | [_workers/file_access.py](../../src/viper/_workers/file_access.py) | Observe CPython file-open events during one governed stage invocation. |
 | [_workers/objects.py](../../src/viper/_workers/objects.py) | Expose already verified local payloads as read-only scientific values. |
-| [_progress.py](../../src/viper/_progress.py) | Present sparse, elapsed-time updates on stderr without polling storage. |
+| [_progress.py](../../src/viper/_progress.py) | Write occasional elapsed-time updates to standard error using a timer. |
 
 ### Runtime and reproducibility
 
@@ -178,7 +179,7 @@ Package paths are relative to [src/viper](../../src/viper/). A leading underscor
 | [cloud.py](../../src/viper/cloud.py) | Expose provider-neutral ViperCloud publication and retrieval. |
 | [_cloud.py](../../src/viper/_cloud.py) | Define the cloud storage interface and shared upload and download logic. |
 | [_discovery.py](../../src/viper/_discovery.py) | Read and write the cloud discovery index. |
-| [_gcs_progress.py](../../src/viper/_gcs_progress.py) | Describe and report GCS transfer progress without loading its SDK. |
+| [_gcs_progress.py](../../src/viper/_gcs_progress.py) | Report Google Cloud Storage transfer progress independently of the Google client library. |
 | [gcs.py](../../src/viper/gcs.py) | Store sealed VIPER revisions in Google Cloud Storage. |
 | [huggingface.py](../../src/viper/huggingface.py) | Store sealed VIPER revisions in Hugging Face repositories. |
 | [_offload.py](../../src/viper/_offload.py) | Queue immutable snapshots and keep their local files safe until work ends. |
@@ -192,10 +193,10 @@ Package paths are relative to [src/viper](../../src/viper/). A leading underscor
 
 | File | Responsibility |
 | --- | --- |
-| [metrics.py](../../src/viper/metrics.py) | Declare callable metrics, freeze their signatures, invoke them and record or compare measurements. |
-| [execution/_metric.py](../../src/viper/execution/_metric.py) | Launch one recomputed metric in a controlled child process. |
-| [_workers/metrics.py](../../src/viper/_workers/metrics.py) | Invoke a frozen metric in its restricted context and return the recomputed measurement. |
-| [verification.py](../../src/viper/verification.py) | Verify source, stage and artifact references across a connected graph of saved results. |
+| [metrics.py](../../src/viper/metrics.py) | Declare a metric, record its argument types, run it and compare the resulting measurements. |
+| [execution/_metric.py](../../src/viper/execution/_metric.py) | Start a separate process to recompute one metric. |
+| [_workers/metrics.py](../../src/viper/_workers/metrics.py) | Call the saved metric function with its allowed inputs and return the new measurement. |
+| [verification.py](../../src/viper/verification.py) | Follow links between saved results to verify the source files, stages and outputs. |
 | [_verification/__init__.py](../../src/viper/_verification/__init__.py) | Group private verifiers for saved records and the bytes they refer to. |
 | [_verification/paths.py](../../src/viper/_verification/paths.py) | Build the paths where VIPER stores experiment records. |
 | [_verification/plan.py](../../src/viper/_verification/plan.py) | Check a saved run plan and its stage specifications against their source files. |
@@ -210,18 +211,18 @@ Package paths are relative to [src/viper](../../src/viper/). A leading underscor
 
 | File | Responsibility |
 | --- | --- |
-| [diagnostics.py](../../src/viper/diagnostics.py) | Plan and execute authorized diagnostic groups, verify them before publication and reload stored observations. |
-| [_diagnostic.py](../../src/viper/_diagnostic.py) | Bind a plan, authorization, ordered observations, execution IDs and measurement addresses into diagnostic records. |
-| [_metric_signature.py](../../src/viper/_metric_signature.py) | Derive an ordered signature from a Python declaration, compare it with pinned source and submit assignments to Lean. |
-| [_entity_resolution.py](../../src/viper/_entity_resolution.py) | Admit the source, certify the indexed bank and resolve entity keys in the requested role order. |
-| [_entity_probe.py](../../src/viper/_entity_probe.py) | Send text or packed evidence to a pinned probe, check the reply nonce and enforce process boundaries. |
-| [_workers/diagnostic.py](../../src/viper/_workers/diagnostic.py) | Certify the input bank, prepare each distinct call and record every authorized metric invocation. |
-| [_diagnostic_session.py](../../src/viper/_diagnostic_session.py) | Manage the two worker processes, enforce authorization identity and compare predicted replies with actual bytes. |
-| [_verification/diagnostic.py](../../src/viper/_verification/diagnostic.py) | Reconstruct bindings from source keys and check both workers’ outcomes before publication or independent reload. |
-| [_occurrence.py](../../src/viper/_occurrence.py) | Represent Lean’s observation fields as a generated Python model with a parameter for the outcome type. |
-| [_portable_expression.py](../../src/viper/_portable_expression.py) | Expose generated vector and scalar node unions. Validate shared axes on subtraction and dot products. |
-| [_portable_types.py](../../src/viper/_portable_types.py) | Validate reduced rationals and distinct natural positions. Prevent symbolic nodes from acting as booleans. |
-| [visualization.py](../../src/viper/visualization.py) | Render a diagnostic SVG from already recorded measurement occurrences. |
+| [diagnostics.py](../../src/viper/diagnostics.py) | Plan the calls, start the workers, verify the results, save the records and check them again on reload. |
+| [_diagnostic.py](../../src/viper/_diagnostic.py) | Define what VIPER saves for a diagnostic, from the requested arguments to the two workers’ reports. |
+| [_metric_signature.py](../../src/viper/_metric_signature.py) | Read the function’s parameter names and types, check its source file and ask Lean whether the selected keys are allowed. |
+| [_entity_resolution.py](../../src/viper/_entity_resolution.py) | Look up a vector ID in the original file. Check the loader’s column names and weights before preparing each argument. |
+| [_entity_probe.py](../../src/viper/_entity_probe.py) | Run the selected Lean executable. Send the data and check that a successful reply carries the current request ID. |
+| [_workers/diagnostic.py](../../src/viper/_workers/diagnostic.py) | Check the input file, prepare each distinct set of arguments, call the metric for every repetition and record its answer. |
+| [_diagnostic_session.py](../../src/viper/_diagnostic_session.py) | Keep two workers alive between calls. Check that each repetition has fresh IDs and compare incoming replies byte by byte. |
+| [_verification/diagnostic.py](../../src/viper/_verification/diagnostic.py) | Read the file’s ID column again to find the expected rows. Compare both workers’ records before saving and on reload. |
+| [_occurrence.py](../../src/viper/_occurrence.py) | Describe the Python record for one call using the fields generated from Lean. |
+| [_portable_expression.py](../../src/viper/_portable_expression.py) | Build vector and scalar expressions. Require the same column names in the same order for subtraction and dot products. |
+| [_portable_types.py](../../src/viper/_portable_types.py) | Require fractions in lowest terms and distinct row numbers. Reject `if expression` because Python needs a Boolean. |
+| [visualization.py](../../src/viper/visualization.py) | Draw an SVG from the measurements in a verified record. |
 
 ### Catalog and scientific records
 
@@ -230,7 +231,7 @@ Package paths are relative to [src/viper](../../src/viper/). A leading underscor
 | [catalog.py](../../src/viper/catalog.py) | Build and query the local provenance catalog. |
 | [knowledge.py](../../src/viper/knowledge.py) | Define and save experiment findings, measurements and related knowledge records. |
 | [journals.py](../../src/viper/journals.py) | Parse scientific journals and publish exact-source learned search vectors. |
-| [_journal_encoder.py](../../src/viper/_journal_encoder.py) | Run a learned text encoder for journal search in a separate process. This model does no binary64 rounding. |
+| [_journal_encoder.py](../../src/viper/_journal_encoder.py) | Run a text model in a separate process to turn journal passages into vectors for search. |
 
 ## Tools and examples
 
@@ -241,9 +242,9 @@ The examples run separately from the library. Their paths are relative to the [e
 | File | Responsibility |
 | --- | --- |
 | [setup.py](../../setup.py) | Prepare versioned package-description links and installation instructions for distribution. |
-| [tools/generate_lean_models.py](../../tools/generate_lean_models.py) | Render the Lean inventory as private Python models. Compare regenerated files by default and write only on request. |
-| [tools/verify_lean.py](../../tools/verify_lean.py) | Build library and executable targets, replay proofs, audit named axioms and check generated files. |
-| [tools/verify_portable_output.py](../../tools/verify_portable_output.py) | Run the native restart example and record source, input, checker and result hashes. |
+| [tools/generate_lean_models.py](../../tools/generate_lean_models.py) | Turn the Lean description into Python classes and a list of operations. Compare them with existing files unless the user requests a rewrite. |
+| [tools/verify_lean.py](../../tools/verify_lean.py) | Build Lean, replay proofs, check the axioms used by the listed theorems and compare the generated files. |
+| [tools/verify_portable_output.py](../../tools/verify_portable_output.py) | Run the restart calculation and record the hashes of the source, inputs, executable and results. |
 | [test_impact.py](../../src/viper/test_impact.py) | Select tests from repository-neutral declaration relationships. |
 | [tools/build_test_impact_graph.py](../../tools/build_test_impact_graph.py) | Build the declaration graph with VIPER's retained CodeQL/AST analyzer. |
 | [tools/select_impacted_tests.py](../../tools/select_impacted_tests.py) | Select declaration-linked pytest checks from a CodeQL source graph. |
@@ -293,7 +294,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_api.py](../../tests/test_api.py) | Exercise dispatch and validation of typed Python operations. |
 | [test_api_json.py](../../tests/test_api_json.py) | Golden payload tests for the stable API JSON result families. |
 | [test_cli.py](../../tests/test_cli.py) | Check command-line parsing and execution through the public CLI. |
-| [test_cli_render.py](../../tests/test_cli_render.py) | Render complete recorded artifact addresses without accessing their storage. |
+| [test_cli_render.py](../../tests/test_cli_render.py) | Check that the CLI can print the address of a saved file from its record alone. |
 | [test_config_validation.py](../../tests/test_config_validation.py) | Test project-defined configuration classes and their accepted values. |
 | [test_distribution_contents.py](../../tests/test_distribution_contents.py) | Build release archives and verify their public file boundary. |
 | [test_documentation.py](../../tests/test_documentation.py) | Verify public documentation against the executable package. |
@@ -322,7 +323,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_execution_policy_acceptance.py](../../tests/test_execution_policy_acceptance.py) | Exercise execution policies in fresh CPU and optional CUDA processes. |
 | [test_execution_policy_controls.py](../../tests/test_execution_policy_controls.py) | Check observed policy controls and reject altered worker readings. |
 | [test_execution_signals.py](../../tests/test_execution_signals.py) | Test how the runner records cancellation and preemption after signals. |
-| [test_git_proof.py](../../tests/test_git_proof.py) | Test Git file verification without the original repository or file copies. |
+| [test_git_proof.py](../../tests/test_git_proof.py) | Check a saved Git proof when the original files and repository are unavailable. |
 | [test_inspection.py](../../tests/test_inspection.py) | Tests for deterministic inspection of complete frozen run plans. |
 | [test_live_process_startup.py](../../tests/test_live_process_startup.py) | Live hardware acceptance for the process-startup contract. |
 | [test_pb10_runtime_regressions.py](../../tests/test_pb10_runtime_regressions.py) | Check lock cleanup, worker environment propagation, grade checks and invocation addresses. |
@@ -345,13 +346,13 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | File | Responsibility |
 | --- | --- |
 | [test_artifact_retention.py](../../tests/test_artifact_retention.py) | Verify artifact overrides, shared subscribers and explicit keep completion. |
-| [test_artifact_storage.py](../../tests/test_artifact_storage.py) | Observe artifact policies and recorded storage without accessing payloads. |
+| [test_artifact_storage.py](../../tests/test_artifact_storage.py) | Check which files VIPER keeps locally using storage records alone. |
 | [test_artifact_validation.py](../../tests/test_artifact_validation.py) | Tests for artifact-loader identities and typed validation outcomes. |
 | [test_background_publication.py](../../tests/test_background_publication.py) | Test background publication using saved verification records. |
 | [test_cloud_discovery.py](../../tests/test_cloud_discovery.py) | Observe discovery using independent stores and a shared cloud provider. |
 | [test_cloud_service.py](../../tests/test_cloud_service.py) | Acceptance tests for provider-neutral ViperCloud dispatch. |
 | [test_export.py](../../tests/test_export.py) | Test exporting completed runs and verifying their files offline. |
-| [test_gcs_storage.py](../../tests/test_gcs_storage.py) | Verify the production GCS adapter without contacting Google Cloud. |
+| [test_gcs_storage.py](../../tests/test_gcs_storage.py) | Test the Google Cloud Storage adapter against a local substitute for the service. |
 | [test_http_retrieval.py](../../tests/test_http_retrieval.py) | Test saved HTTP requests, download implementations, and download records. |
 | [test_managed_file_access.py](../../tests/test_managed_file_access.py) | Check managed paths, child reader protection and durable control-file writes. |
 | [test_offload.py](../../tests/test_offload.py) | Test that uploading snapshots preserves their original file references. |
@@ -370,24 +371,23 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 
 | File | Responsibility |
 | --- | --- |
-| [test_bound_measurement.py](../../tests/test_bound_measurement.py) | Exercise the actual pinned function, compiled checker and observation identity. |
-| [test_bound_verification.py](../../tests/test_bound_verification.py) | Distinguish matching evidence, numerical parity and undefined outcomes. |
-| [test_diagnostic_imports.py](../../tests/test_diagnostic_imports.py) | Keep parent-only dependencies out of diagnostic worker startup. |
-| [test_diagnostic_stage.py](../../tests/test_diagnostic_stage.py) | Exercise a diagnostic as the terminal stage of a run. |
-| [test_diagnostic_visualization.py](../../tests/test_diagnostic_visualization.py) | Inspect the SVG projection of real observations and synthetic scale limits. |
-| [test_entity_resolution.py](../../tests/test_entity_resolution.py) | Exercise entity lookup, exact key bindings and packed checker decisions with real NPZ source bytes. |
+| [test_bound_measurement.py](../../tests/test_bound_measurement.py) | Run the actual function with the compiled checker and verify which calls produced each record. |
+| [test_bound_verification.py](../../tests/test_bound_verification.py) | Test the rules for accepting two measurements, including different numbers and undefined results. |
+| [test_diagnostic_imports.py](../../tests/test_diagnostic_imports.py) | Check that starting a worker avoids loading modules used only by its parent process. |
+| [test_diagnostic_stage.py](../../tests/test_diagnostic_stage.py) | Run a diagnostic as the last stage of an experiment. |
+| [test_diagnostic_visualization.py](../../tests/test_diagnostic_visualization.py) | Check how the SVG displays saved scores, including values at the edges of the scale. |
+| [test_entity_resolution.py](../../tests/test_entity_resolution.py) | Read an NPZ file and test whether the compiled checker catches a wrong ID, row or value. |
 | [test_journals.py](../../tests/test_journals.py) | Check journal source identity, publication and learned-vector records. |
 | [test_metric_interface.py](../../tests/test_metric_interface.py) | Check metric declaration, invocation and output contracts. |
 | [test_metric_provenance.py](../../tests/test_metric_provenance.py) | Reject changed measurement values or owners, mismatched configuration and invalid dependency evidence. |
-| [test_metric_signature.py](../../tests/test_metric_signature.py) | Compare a frozen signature with source and test ordered assignments against the compiled Lean predicate. |
-| [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Test source-bound portable cosine with real worker and checker processes. |
-| [test_portable_expression.py](../../tests/test_portable_expression.py) | Round-trip both example trees and reject mismatched axes, unsupported tags, bad positions and inexact factors. |
-| [test_probe_session.py](../../tests/test_probe_session.py) | Check the process boundary independently of the Lean decision procedure. |
+| [test_metric_signature.py](../../tests/test_metric_signature.py) | Compare the function’s declared parameters with its saved source and check key order in Lean. |
+| [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Reject two matching wrong cosine answers and catch a correct score attached to the wrong row. |
+| [test_portable_expression.py](../../tests/test_portable_expression.py) | Save and read both example formulas. Reject reversed columns, unknown operations, bad row numbers and inexact multipliers. |
+| [test_probe_session.py](../../tests/test_probe_session.py) | Test how Python starts the Lean checker, sends requests and handles bad replies. |
 
 ### Tests for test selection
 
 | File | Responsibility |
-| --- | --- |
 | [test_impact_graph_build.py](../../tests/test_impact_graph_build.py) | Guard the pinned CodeQL/AST graph-builder boundary. |
 | [test_impacted_test_selection.py](../../tests/test_impacted_test_selection.py) | Verify declaration-linked test selection from CodeQL/AST source graphs. |
 | [test_test_impact.py](../../tests/test_test_impact.py) | Verify test selection from declaration relationships. |
@@ -397,11 +397,11 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 
 ### Historical plan files and maintenance scripts
 
-The files under [plans](../../plans/) belong to individual change proposals. Their presence does not make them installed runtime modules.
+The files under [plans](../../plans/) belong to individual change proposals. They preserve the proposed changes separately from the installed package.
 
 | File | Responsibility |
 | --- | --- |
-| [plans/cloud-offload/CFO-PB-01/add/tests/test_offload.py](../../plans/cloud-offload/CFO-PB-01/add/tests/test_offload.py) | Verify exact original snapshot bindings without changing their identities. |
+| [plans/cloud-offload/CFO-PB-01/add/tests/test_offload.py](../../plans/cloud-offload/CFO-PB-01/add/tests/test_offload.py) | Confirm that uploading a snapshot preserves the identity of the original files. |
 | [plans/cloud-offload/CFO-PB-01/replace/src/viper/_cloud.py](../../plans/cloud-offload/CFO-PB-01/replace/src/viper/_cloud.py) | Define provider-neutral cloud publication contracts and shared behavior. |
 | [plans/cloud-offload/CFO-PB-01/replace/src/viper/_verification/storage.py](../../plans/cloud-offload/CFO-PB-01/replace/src/viper/_verification/storage.py) | Read stored files and check their byte counts and hashes. |
 | [plans/cloud-offload/CFO-PB-01/replace/src/viper/execution/_promotion_compare.py](../../plans/cloud-offload/CFO-PB-01/replace/src/viper/execution/_promotion_compare.py) | Compare the original graph with its additional cloud publication. |

@@ -1,52 +1,72 @@
 # Portable metric expressions
 
-**Proposed contract** · [Implementation checklist](../checklists/portable-metrics.md) · [Existing numerical checker](../lean/Portable/Cosine.lean)
+**Proposed contract** · [Checklist and results](../checklists/portable-metrics.md) · [Cosine checker](../lean/Portable/Cosine.lean)
 
 ## Guarantee
 
-For a fixed expression, output policy and authenticated inputs, every supported execution environment must return identical binary64 bits for each requested scalar or the same declared reason for an undefined result. Two workers agreeing on an incorrect answer must fail verification.
+Run the [restart example](../docs/explanation/portable-metrics.md) on two
+supported computers. Both must encode one third as `0x3fd5555555555555`.
+If both workers return the next larger number, the verifier must reject
+both answers.
 
-Authors compose typed operations. VIPER specifies their meaning and checks the expression. Lean proves that each implementation and enabled rewrite preserves that meaning. Every formula built from supported operations uses the same verifier. Adding an operation extends the proof obligations.
+Apply this rule to every formula built from the supported operations.
+Fix the input bits, column order, requested fields and rounding rules.
+Require the same 64 bits for every field on every supported machine. Where
+a metric allows an undefined result, require the same reason. For example,
+cosine is undefined when either vector has length zero.
 
 ## Acceptance rule
 
-Let $e$ denote the frozen expression with its requested outputs, $x$ the ordered inputs including axes and multiplicities, $p$ the versioned output policy and $o$ a proposed encoded outcome. For each admitted request, prove
+Let $e$ describe the formula and its named outputs. Let $x$ specify the
+ordered input values, including which rows contribute to a mean. Let $p$
+specify the rounding and undefined-result rules. A worker returns a report
+$o$. Prove the following equivalence for valid requests.
 
 $$
 \operatorname{accept}(e,x,p,o) \iff o = \operatorname{encode}_p(\operatorname{eval}(e,x)).
 $$
 
-Here $\operatorname{eval}$ gives the mathematical value and $\operatorname{encode}_p$ maps each requested result to its canonical word or reason. Prove existence and uniqueness separately. Uniqueness makes any two accepted results agree. Each supported backend must also produce an accepted result on valid requests. A timeout, crash or rejected answer counts as execution failure.
+Evaluate the formula exactly, then encode the requested answers. The
+checker must accept precisely that report. Prove that an answer exists when
+the result fits and that only one answer can pass. Each supported backend
+must actually produce the report for valid, representable inputs. A crash,
+timeout or rejected answer counts as execution failure.
 
 ## Expression and arithmetic
 
-- **PM-01** · Identify vector inputs by role. Support vector subtraction, dot product, scalar addition and subtraction, and scaling by a rational constant. Require the same ordered axis for coordinate operations. Equal lengths alone are insufficient.
-- **PM-02** · Interpret finite binary32 coordinates as exact rationals. Evaluate over the entire axis without rounding intermediate expressions. Reject malformed inputs and invalid bindings before evaluation.
-- **PM-03** · Define each operation independently of the executable algorithm. Prove by structural induction that the evaluator agrees with the definition for every well-typed expression.
-- **PM-04** · Prove that each rewrite preserves every requested output. Retain the original expression and requested field identities even when the execution plan changes.
-- **PM-05** · Add the componentwise mean of a nonempty collection of aligned vectors. Preserve each expected source occurrence. Equal vectors at distinct positions each count once. Reject missing, repeated or substituted positions. Extend evaluation and its proof to this constructor.
-- **PM-06** · Round each requested exact scalar once to nearest binary64, ties to even. Exact zero encodes as positive zero. Preserve the sign of a nonzero value that rounds to zero. Support subnormals. Reject nonfinite inputs and binary64 overflow. Only a declared, input-derived condition may yield an undefined reason.
+- **PM-01** · Name each input by its role, such as `left`. Support vector subtraction, dot products, scalar addition and subtraction, and multiplication by a fraction. Require identical column names in the same order for operations on vector pairs.
+- **PM-02** · Decode every finite 32-bit weight as an exact fraction. Check input names and vector lengths before calculating. Keep all intermediate results exact.
+- **PM-03** · State the mathematics of each operation separately from its implementation. Prove that the evaluator gives the specified answer for every formula, starting with inputs and extending the proof one operation at a time.
+- **PM-04** · Keep the original formula. Prove that each faster calculation preserves the value, name and position of every requested field.
+- **PM-05** · Average a nonempty set of rows one column at a time. Count equal rows at distinct positions separately. Reject missing, repeated, reordered or substituted row numbers. Extend the proof to means.
+- **PM-06** · Round each requested answer once to the nearest binary64 value. At a tie choose the even code. Encode exact zero as positive zero. Preserve the sign of a tiny nonzero value that rounds to zero. Support subnormal numbers. Reject nonfinite inputs and overflow. Require a declared condition in the inputs for every undefined result.
 
 ## Authoring and evidence
 
-The [interoperability reference](../docs/reference/lean-python.md) defines
-cross-language names and ownership. The [worked example](../docs/explanation/portable-metrics.md)
-traces execution and separates the implemented and planned paths.
+- **PM-07** · Capture the [operations a user composes in Python](../docs/reference/lean-python.md). Save the language version, argument order, operations, constants, requested outputs and numerical rules. Reject unsupported operations. Functions with the same name or the same value on one example can implement different formulas, so retain the full expression.
+- **PM-08** · Record the formula and how to read its inputs in the trusted plan. Both workers must independently find the requested rows. Verify the execution IDs and owner. Check which argument received each key, which row supplied it and how many times it counted. Verify the results against the original file and formula before saving and again on independent reload. Retain the original address of each measurement. Preserve existing cosine records and their version-specific rules.
 
-- **PM-07** · Capture supported Python expressions. Freeze the language version, ordered roles, operations, constants, requested outputs and numerical policy. Reject unsupported behavior during authoring. A name, signature or sample result alone cannot establish a formula.
-- **PM-08** · Bind the expression and source interpretation to the trusted plan. Both workers independently resolve the authorized inputs. Check roles, keys, positions, multiplicities, owner and execution IDs before comparing values. Verify each proposal against the source and expression before publication and on independent reload. Retain each measurement address. Preserve the existing cosine policy and its version-bound records.
+Once Lean proves that only one result can pass, an exact comparison with
+a verified answer can replace a repeat numerical check for identical inputs
+and the same request. The [cosine proof](../lean/Portable.lean) covers this
+case. Each new call still needs its own checks of the execution and inputs.
 
-The [existing reuse proof](../lean/Portable.lean) covers cosine. For a fixed admitted request, exact comparison to an accepted outcome may replace numerical rechecking once uniqueness is proved. Each new occurrence still requires its own authorization and binding checks.
-
-The proof covers decoded expressions and admitted values. Runtime checks must establish faithful Python extraction, wire encoding, source authentication and execution of the pinned checker. Initial targets are macOS arm64 and Linux x86-64. Validate each additional backend before claiming support.
+The proofs start with the data Lean receives. Python must preserve the
+formula when it writes the message, authenticate the input file and run
+the checker identified by the plan. Start with macOS arm64 and Linux x86-64.
+Validate each new backend before claiming support.
 
 ## Two independent examples
 
-For aligned vectors $a,b,c,d$, the initial optimization is the bilinear identity
+For four vectors with matching columns, the first optimization uses
 
 $$
 \frac{a^\top c + b^\top d - a^\top d - b^\top c}{2}
 = \frac{(a-b)^\top(c-d)}{2}.
 $$
 
-A request for the scalar alone may use one dot product. A request for the four component products must retain those results as well. Round each output from its own exact value. A second formula, squared distance $(a-b)^\top(a-b)$, must use the same language and checker without a formula-specific dispatch branch.
+Calculate one dot product when only the score is requested. If the
+caller wants the four products too, preserve them and round each field
+from its own exact value. Use the same language and checker to evaluate
+squared distance $(a-b)^\top(a-b)$. Dispatch on operations so that both
+formulas follow the same code.

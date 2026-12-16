@@ -1,65 +1,70 @@
-# GPU execution checklist
+# Checking the proposed GPU implementation
 
-[Contract](../contracts/portable-gpu.md) · [Portable metrics](portable-metrics.md) · [Testing guide](../docs/development/testing.md)
+[GPU contract](../contracts/portable-gpu.md) · [Portable metrics](portable-metrics.md) · [Testing guide](../docs/development/testing.md)
 
-**Goal** · Reproduce every authorized CPU report on an identified GPU and
-measure the cost of independent verification. No GPU backend is qualified yet.
-Keep PM-07 authoring device independent. The first two steps can use typed
-Lean requests while PM-07 and PM-08 proceed.
+The first test asks for calls 9 and 4 in that order. Their scores are
+identical. A correct implementation must keep both answers in the requested
+order. The last test compares the time needed to save verified reports on
+the CPU and GPU.
+
+All six steps are open. The commands below describe the tests to add as
+each module lands. The [first Lean example](#first-pair-programming-block)
+can run before the Python formula reader is ready.
 
 ## Implementation order
 
-Each item links to its owner, prerequisites and acceptance rule. The commands
-below are the intended checks for each implementation. Planned modules, tests
-and tools become runnable as the corresponding changes land.
-
-- [ ] **[GPU-01 · Batch semantics](../contracts/portable-gpu.md#gpu-01-define-the-batch-result)**.
-  Define the [ordered reference](#first-pair-programming-block) and prove
-  checker acceptance equivalent to that reference. Accept a singleton and
-  identical values at distinct positions in unsorted order. Reject an empty
-  group, duplicate positions, omitted or extra replies, swapped ordinals,
-  a one-bit error and a failed final call. Include both restart requests
-  and squared distance. Audit the theorem in [VerifyAxioms.lean](../lean/VerifyAxioms.lean).
-  Run `lake build Portable.Batch` from the Lean project, then `make check-lean`
-  from the repository root.
-- [ ] **[GPU-02 · Scheduling and reuse](../contracts/portable-gpu.md#gpu-02-preserve-meaning-under-scheduling-and-reuse)**.
-  Prove equivalence for a split and a validated permutation, then for shared
-  intermediates. Exercise singleton and uneven tiles, a failed middle tile,
-  swapped indices with equal scores, overlapping and omitted work, and a
-  changed collection member. Replay and audit with `make check-lean`.
-- [ ] **[GPU-03 · Planner](../contracts/portable-gpu.md#gpu-03-select-a-plan-independently-of-the-device)**.
+- [ ] **[GPU-01 · Define the expected answers](../contracts/portable-gpu.md#gpu-01-define-the-batch-result)**.
+  Prove that the checker accepts exactly the list produced by running each
+  call separately. Test a single call and two calls with equal answers.
+  Reject an empty group, a duplicate number, missing or extra replies,
+  a swapped pair, one changed bit and a failure on the last call.
+  Test squared distance and both restart requests. Add the theorem to
+  [the axiom audit](../lean/VerifyAxioms.lean). Run `lake build Portable.Batch`
+  in the Lean project and `make check-lean` at the repository root.
+- [ ] **[GPU-02 · Split the work](../contracts/portable-gpu.md#gpu-02-preserve-meaning-under-scheduling-and-reuse)**.
+  Prove that splitting the list and restoring its order gives the same
+  answers. Prove the same for a mean computed once and used twice. Test
+  groups of size one, a short final group, a failed middle group, repeated
+  and missing calls, exchanged IDs with equal scores and a changed row
+  in a mean. Run `make check-lean`.
+- [ ] **[GPU-03 · Choose the calculation](../contracts/portable-gpu.md#gpu-03-select-a-plan-independently-of-the-device)**.
   Run `python -m pytest -q tests/test_portable_planning.py`.
-  Check the one-dot score, five-field report and squared distance against
-  the same decoded requests. Reject reordered axes, missing fields and
-  a changed rational scale. Exercise a valid request unsupported by the device.
-- [ ] **[GPU-04 · Device execution](../contracts/portable-gpu.md#gpu-04-execute-and-reconstruct-gpu-proposals)**.
-  Run `python -m pytest -q tests/test_portable_gpu.py -rs` on a GPU. Compare
-  fused and unfused proposals for one row and for batches just below, at
-  and above a tile boundary. Corrupt a gather index, return a padded row
-  and swap equal-valued replies. Record transfer and kernel timings.
-- [ ] **[GPU-05 · Arithmetic certification](../contracts/portable-gpu.md#gpu-05-certify-accelerated-arithmetic)**.
+  Check the score alone, the five-field report and squared distance.
+  Reject reversed columns, a missing field and a changed multiplier.
+  Try a valid calculation outside the GPU's supported range.
+- [ ] **[GPU-04 · Run on a GPU](../contracts/portable-gpu.md#gpu-04-execute-and-reconstruct-gpu-proposals)**.
+  Run `python -m pytest -q tests/test_portable_gpu.py -rs` on a GPU.
+  Compare separate operations with a kernel that combines them.
+  Test one row and batches one below, exactly at and one above the
+  number of calls a tile holds. Select a wrong row, include a padding
+  row and swap equal answers between calls. Time transfers and kernels.
+- [ ] **[GPU-05 · Check rounding](../contracts/portable-gpu.md#gpu-05-certify-accelerated-arithmetic)**.
   Run `make check-lean` and `python -m pytest -q tests/test_portable_arithmetic.py`.
-  Try cancellation, odd collection sizes, subnormals, both zero signs,
-  halfway ties and overflow. Force exact fallback. Tamper with a carry or
-  bound and test two workers proposing the same wrong adjacent word.
-  Record separately which candidate paths have proofs and device evidence.
-- [ ] **[GPU-06 · Parity and cost](../contracts/portable-gpu.md#gpu-06-establish-parity-and-measure-cost)**.
+  Try cancellation, means with odd row counts, subnormal numbers,
+  positive and negative zero, exact ties and overflow. Force the exact
+  calculation to run. Corrupt an integer carry or a rounding bound.
+  Give both workers the same answer one step too high. Record the proof
+  and device tests for each method separately.
+- [ ] **[GPU-06 · Compare accuracy and time](../contracts/portable-gpu.md#gpu-06-establish-parity-and-measure-cost)**.
   Run `python tools/verify_portable_gpu.py` and `python tools/benchmark_portable_gpu.py`.
-  Require a real device run, exact CPU comparison, owner checks and fresh-process
-  reload. Include sparse comparisons, dense pairs, collection means and both
-  output shapes. Report cold and warm timings with synchronized device work,
-  identical inputs and matching verification obligations. Include misses,
-  fallbacks and rejected attempts. Skips leave the relevant coverage open.
+  Check a real GPU against exact CPU answers. Check which run owns each
+  result and reload in a new process. Compare a few selected pairs with
+  a full set of pairs. Include means and both restart reports. Time the
+  first run and repeated runs separately, waiting for the device to finish.
+  Use identical inputs and checks. Report incorrect answers, CPU retries,
+  rejected attempts and skipped tests. Keep skipped cases open.
 
 ## First pair programming block
 
-**GPU-01A** · The proposed file is `lean/Portable/Batch.lean`. Keep the existing
-[diagnostic authorization module](../lean/Batch.lean) separate. This block defines
-the reference calculation. The acceptance proof and checker follow in GPU-01B.
+**GPU-01A** · Create `lean/Portable/Batch.lean`. This file defines the
+answers a batch must return. The [existing Batch module](../lean/Batch.lean)
+checks which execution owns the results. GPU-01B will add the checker and
+prove that it accepts exactly the expected answers.
 
-The first two calls deliberately share the [one-third example](../lean/Portable/Output.lean).
-Their original ordinals are 9 and 4. A backend that sorts them or discards a
-duplicate value would change the requested result.
+`evaluateCall` runs the [one-third example](../lean/Portable/Output.lean)
+when given the example request. `mapM` visits the calls in order.
+If any call returns `none`, the whole batch returns `none`. That is why
+the last check rejects the complete list even though the first call worked.
 
 ```lean
 import Portable.Output
@@ -131,8 +136,9 @@ tested commit, command, result and link below its item. Keep small manifests
 under `evidence/portable-gpu/<step>/<run-id>/`. A new run gets a new ID.
 Keep large outputs in versioned storage and link their digests.
 
-For each host record the source, compiler, device, driver, numerical options,
-checker and kernel identities, request and binding digests, batch sizes,
-ordered report digest, rejection and fallback counts. For benchmarks include
+For each host, identify the source revision, compiler, device, driver,
+numerical settings, checker and kernel. Record hashes of the request,
+input records and ordered results. Give the batch sizes and count the
+rejections and exact recomputations. For benchmarks include
 the warmup policy, repetitions, timing distribution and peak memory. Identify
 which measurements include independent verification and publication.

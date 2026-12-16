@@ -29,7 +29,7 @@ python -c 'import sys; print(sys.executable)'
 ### Keeping the architecture current
 
 Use the [architecture specification](docs/explanation/architecture.md)
-to locate the boundary affected by a change. Add or move the corresponding
+to find which part of the calculation you are changing. Update the
 row in the [component index](docs/reference/component-index.md) when a
 tracked Python or Lean file changes its path or responsibility. Update
 the relevant diagram when changing a data flow or a proof assumption.
@@ -65,19 +65,16 @@ identity. The test fixture trusts its local build.
 
 ## Make a change
 
-Keep each public type or operation in the module that owns its domain. Prefer
-one clear functional word for an operation; add another only to distinguish
-a role that its owner, arguments, or return value do not already express.
-For example, use `references.mismatch()` instead of repeating "byte identity"
-in the name. Add a docstring to every module, class, function, method, and test.
-Use inline comments to explain a non-obvious invariant, state transition,
-join, or safety boundary.
+Put each public type or operation in the module that defines it. Use a short
+name for an operation when the module and arguments already explain what
+it acts on. For example, `references.mismatch()` compares file identities.
+Give each module, class, function, method and test a docstring. Use comments
+to explain why a check matters, which fields link two records or when a
+value must remain unchanged.
 
-Retain guarantees that prevent a meaningful failure or support a useful
-capability. Remove redundant checks and parallel implementations when a
-single check establishes the same useful result. Record deliberately retired
-guarantees and test the remaining behavior; historical implementation details
-are not permanent requirements.
+Keep checks that prevent a specific failure or preserve a useful feature.
+If two implementations establish the same guarantee, consolidate them.
+Record any guarantee you retire and test the behavior you keep.
 
 VIPER is an independent library. Evaluate interfaces by their distinct library
 capability and maintenance cost. Treat downstream usage as migration evidence;

@@ -25,6 +25,7 @@ from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
 from viper.api import OPERATIONS, REQUEST_REGISTRY, OperationName
 from viper.cli import CLI_OPERATION_REGISTRY, build_parser, main
+from viper.diagnostics import Invocation
 
 API_REFERENCE = ROOT / "docs/reference/api.md"
 
@@ -247,6 +248,27 @@ def test_complete_documented_programs_match_executed_sources(
     documented = ast.parse("\n\n".join(selected))
     source = ast.parse((ROOT / program).read_text())
     assert ast.dump(documented) == ast.dump(source), document
+
+
+@pytest.mark.documentation(("docs/explanation/architecture.md", "python", (0,)))
+def test_documented_vector_lookup() -> None:
+    """Keep the example's two vector IDs in the requested argument order."""
+    document = ROOT / "docs/explanation/architecture.md"
+    program = python_blocks(document.read_text())[0]
+    namespace: dict[str, object] = {}
+    exec(compile(program, str(document), "exec"), namespace)
+    call = namespace["call"]
+    assert isinstance(call, Invocation)
+    assert call.field == "pair_15"
+    assert call.request == (("left", 13), ("right", 15))
+
+
+def test_documented_dot_constructor() -> None:
+    """Match the quoted declaration fragment to the Lean source."""
+    document = ROOT / "docs/reference/lean-python.md"
+    excerpt = code_blocks(document.read_text(), "text")[0]
+    source = ROOT / "lean/Portable/Expression.lean"
+    assert " ".join(excerpt.split()) in " ".join(source.read_text().split())
 
 
 @pytest.mark.documentation(("docs/how-to/test-selection.md", "python", (0,)))

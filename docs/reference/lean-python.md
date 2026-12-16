@@ -1,60 +1,100 @@
-# Lean and Python interoperability
+# How Lean definitions become Python classes
 
-A change to a mathematical operation starts with its Lean declaration.
-VIPER generates the Python representation of the declaration. Python authors
-will compose those representations through a separate public interface.
-The [worked example](../explanation/portable-metrics.md) follows one score from
-binary32 inputs to an accepted binary64 result.
+To find the Python class for a dot product, start with
+[`Expr.dot` in Lean](../../lean/Portable/Expression.lean). It takes two
+vectors and returns one number. Both vectors must have the same column
+names in the same order. Here is the relevant part of the declaration.
 
-See the [architecture specification](../explanation/architecture.md) for
-the runtime path and the [component index](component-index.md) to locate
-the Python and Lean sources behind each check.
+```text
+| dot {axis : List String}
+    (left right : Expr (.vector axis)) : Expr .scalar
+```
 
-## Who owns each decision?
+Read `axis` as the list of column names, for example `["x", "y"]`. Both
+arguments mention the **same variable**. Once `left` sets the order to x
+then y, `right` must use x then y too. The braces tell Lean to infer the
+list from the arguments. The caller supplies just the two vectors.
 
-| Decision | Source of truth | Correspondence check |
-| --- | --- | --- |
-| Constructors, operand order, shapes and shared axes | [Portable.Expr](../../lean/Portable/Expression.lean) | [Lean reflection](../../lean/GenerateSchema.lean) visits every constructor and checks index identity. |
-| Observation field order and domain aliases | [Diagnostic.Observation](../../lean/Occurrence.lean) | The same reflection command reads the structure projections. |
-| Operation spelling in Python, field descriptions and supported type mappings | [Python renderer](../../tools/generate_lean_models.py) | Regenerate the two private modules and compare their bytes. |
-| Admissible host values | [Python field types](../../src/viper/_portable_types.py) | [Contract tests](../../tests/test_portable_expression.py) exercise accepted and rejected trees. The planned Lean request decoder must independently validate incoming expressions. |
-| Mathematical meaning, rewrites and rounding | [Exact semantics](../../lean/Portable/Correctness.lean), [plans](../../lean/Portable/Optimization.lean) and [output verification](../../lean/Portable/Output.lean) | Replay the proofs and audit the declarations. |
-| Source identity, faithful transport and checker selection | VIPER runtime | [PM-07 and PM-08](../../checklists/portable-metrics.md) track the remaining integration work. |
+In Python the [generated class](../../src/viper/_portable_expression.py)
+is called `Dot`. It compares `left.axis` with `right.axis` and raises
+`vector axes differ` if the lists disagree. The
+[test](../../tests/test_portable_expression.py) reverses the two names
+on one side and checks that the operation fails. It also tries to pass
+a third argument called `axis`. The class rejects that argument because
+the two vectors already specify the order.
 
-### From declarations to execution
+## Building a formula in Python
 
-Solid edges show implemented connections. Dotted edges mark the remaining
-portable authoring and decoding work. The generated schema describes operations.
-A metric request will also need roles, requested outputs and a numerical policy.
+The `viper.portable` functions under development let you describe a calculation
+one line at a time. Suppose each vector has columns `("x", "y")`. You want
+the squared distance from vector b to the mean of three rows in collection A.
+
+| Python call | What the generated class records |
+| --- | --- |
+| `a = portable.mean("A", ("x", "y"), (4, 9, 12))` | `Mean` lists the three rows to average in each column. |
+| `b = portable.input("b", ("x", "y"))` | `Input` names the vector to supply when the formula runs. |
+| `delta = portable.vsub(a, b)` | `VectorSub` records which vector to subtract from which. |
+| `distance_squared = portable.dot(delta, delta)` | `Dot` uses the difference twice. |
+
+If the mean is `(4, 6)` and b is `(1, 2)`, the difference is `(3, 4)`.
+The squared distance is $3^2 + 4^2 = 25$. At this point Python holds the
+formula. Calculating 25 requires supplying the rows and running the evaluator.
+
+## What the build generates
+
+Lean can inspect the declarations it has already checked. This feature is
+called **reflection**. [GenerateSchema.lean](../../lean/GenerateSchema.lean)
+reads the arguments and result of each operation. For `dot` it checks that
+the two vector types refer to the same variable. Giving them separate
+variables would let incompatible vectors through. Generation fails in that
+case.
+
+[The Python generator](../../tools/generate_lean_models.py) uses Lean's
+description to write three files.
+
+| File | What to look for |
+| --- | --- |
+| [Expression classes](../../src/viper/_portable_expression.py) | `Dot` builds a description of the operation. Its fields hold the left and right expressions. |
+| [Operation list, version 1](../../tests/golden/portable_expression_v1.json) | Each entry records the Lean name, argument types, result and tag used in saved data. |
+| [Observation class](../../src/viper/_occurrence.py) | The fields come from [`Diagnostic.Observation`](../../lean/Occurrence.lean). The [Python diagnostic code](../../src/viper/_diagnostic.py) supplies the type of the outcome. |
+
+Run `make check-lean` to regenerate all three files in memory and compare
+their bytes with the checked-in versions. A matching build tells us that
+the files agree with the generator. [Tests of the models](../../tests/test_portable_expression.py)
+check the behavior of the Python rules the generator chose.
+
+## Which pieces run today?
+
+Solid arrows show working code. Dotted arrows show what remains to let a
+user send a Python formula to Lean.
 
 ```mermaid
 flowchart TB
-    E["Lean · Portable.Expr"] -->|reflect| G["Schema generator"]
-    G --> P["Python models"]
-    G --> S["Operation schema v1"]
-    A["Python authoring API"] -.->|compose| P
-    P -.->|freeze| R["Versioned request"]
-    S -.->|defines tags| R
-    R -.-> D["Lean request decoder"]
-    D -.-> T["Typed Lean expression"]
-    L["Lean example"] --> T
-    T --> V["Verified evaluation"]
+    E["Lean operation definitions"] --> G["Read argument and result types"]
+    G --> P["Generate Python classes"]
+    G --> S["List the operation tags"]
+    A["Functions in viper.portable"] -.-> P
+    P -.-> R["Save the formula and requested outputs"]
+    S -.-> R
+    R -.-> D["Lean reads and checks the formula"]
+    D -.-> V["Evaluate in Lean"]
+    L["Built-in restart example"] --> V
 ```
 
-The [observation adapter](../../src/viper/_diagnostic.py) supplies the concrete
-outcome type for the [generated record](../../src/viper/_occurrence.py).
-[Metric signatures](../../src/viper/_metric_signature.py) already have an
-independent versioned [Lean reader](../../lean/MetricSignature.lean). Preserve
-existing records and discriminators when extending either interface.
+A Python model can already save a formula and read it back. The
+[planned Lean reader](../../checklists/portable-metrics.md) must reconstruct
+the formula, recheck column names and verify the requested field order.
+The [existing reader for metric signatures](../../lean/MetricSignature.lean)
+checks argument assignments. A list of arguments alone leaves the formula
+unspecified.
 
 ## Naming and types
 
-Use the same domain noun across languages. Keep Python classes in PascalCase.
-Convert Lean lowerCamelCase binders to snake_case. Preserve their meaning,
-including qualifiers such as `expected`. Only the operation tag identifies
-a constructor in serialized data. A class name can change independently.
-Use the [existing suffix conventions](api.md#naming-conventions) for public
-drafts, specifications, plans, receipts and results.
+The tag in the `op` field identifies an operation in saved data. For
+example, the tag `vsub` means vector subtraction even if a future release
+renames the Python class. A **constructor** is a way to build an expression.
+`VectorExpr` describes a calculation that returns a vector. `ScalarExpr`
+describes one that returns a single number.
 
 | Lean constructor | Python class | Tag | Python fields in order | Output |
 | --- | --- | --- | --- | --- |
@@ -66,83 +106,60 @@ drafts, specifications, plans, receipts and results.
 | `Expr.sub` | `Sub` | `sub` | `left`, `right` | `ScalarExpr` |
 | `Expr.scale` | `Scale` | `scale` | `factor`, `operand` | `ScalarExpr` |
 
-For example, Lean's `collectionName` and `expectedPositions` become
-`collection_name` and `expected_positions`. The [operation inventory](../../tests/golden/portable_expression_v1.json)
-records the original Lean names. The [Python classes](../../src/viper/_portable_expression.py)
-expose the converted names. Package users should wait for the public authoring
-API before depending on Python call syntax.
+Lean uses `collectionName` and `expectedPositions`. Python uses
+`collection_name` and `expected_positions`. Keep qualifiers such as
+`expected` because the request specifies which rows must appear. Follow
+the [API naming conventions](api.md#naming-conventions) for public types.
 
-| Term | Meaning in VIPER |
+## How a formula becomes a result
+
+| Term | Example from the [restart calculation](../explanation/portable-metrics.md) |
 | --- | --- |
-| Shape | A scalar or a vector indexed by an ordered coordinate axis. |
-| Expression | A symbolic tree. A vector expression can occur inside a scalar expression. |
-| Binding | One input role, its axis and its binary32 coordinate bits. A collection member also carries its source position. |
-| Value | The exact rational scalar or vector obtained during evaluation. |
-| Request | Ordered, named scalar expressions whose results must be preserved. |
-| Plan | An implementation with a proof that it produces the requested values. |
-| Outcome | One binary64 encoding or an expressly permitted undefined reason. |
-| Report | Ordered pairs of field names and outcomes. |
+| Shape | A mean takes several vectors and returns one vector. A dot product takes two vectors and returns one number. |
+| Expression | `Mean` describes taking the average of rows 4, 9 and 12 from collection A. |
+| Binding | The input record for row 4 supplies the collection name, row number, column names and 32-bit weights. |
+| Value | The average of 1, 1 and 0 is the exact fraction $2/3$. |
+| Request | The caller asks for `separation` followed by `ac`, `bd`, `ad` and `bc`. |
+| Plan | Calculate the four products once and reuse them to compute the score. |
+| Outcome | The score $1/3$ rounds to `0x3fd5555555555555`. |
+| Report | All five names and outcomes appear in the requested order. |
 
-### What reflection can establish
+## Which rules need handwritten code?
 
-Lean exposes the field names and types of a structure. For an indexed family
-the generator opens each constructor's argument list, keeping references to
-the actual bound variables. The result index determines the Python union.
-An explicit `axis` on an input is data. The implicit `{axis}` in a dot product
-binds *one* variable used by both operands. The generator checks that identity
-before emitting a Python equality check. A vector difference inherits the
-validated axis. Neither operation accepts a separate axis from the caller.
+A list of natural numbers in Lean can be empty. The mean of an empty
+collection is undefined. The [Python field rules](../../src/viper/_portable_types.py)
+require a nonempty list of distinct nonnegative row numbers and preserve the order.
+The [Lean calculation](../../lean/Portable/Collection.lean) checks the actual
+rows against the list in the request.
 
-This implementation recognizes scalar and vector indices, named operands,
-one ordered axis, and the field types used by the seven operations. Unknown
-types, unsupported implicit arguments and unreviewed operations fail generation.
-A new dependent family requires a reviewed translation for its indices.
-The generator cannot derive semantic conditions such as nonempty collections
-from a `List Nat` declaration alone.
+The multiplier in `Scale` is an exact fraction. For half, send
+`{"numerator":1,"denominator":2}`. Python requires integer terms, a positive
+denominator and a fraction in lowest terms. It rejects `0.5` and `2/4`.
+This gives each fraction a single spelling.
 
-The Python adapter requires distinct, nonnegative integer positions in their
-original order. For the expression $x/2$, the factor is
-`{"numerator":1,"denominator":2}`. Both terms are integers, the denominator
-is positive and the terms are coprime. Python rejects floating-point spellings,
-including `0.5`, and noncanonical fractions such as `2/4`.
+## How to add an operation
 
-A Python round trip checks the model representation. The future Lean decoder
-must reconstruct the typed tree, recheck shared indices and reject malformed
-requests. The existing proof starts at a typed expression. It does not certify
-an arbitrary Python function or the bytes of a future request.
+1. Define its arguments and result in [Expression.lean](../../lean/Portable/Expression.lean).
+   Add its mathematical definition and [evaluation code](../../lean/Portable/Evaluation.lean).
+   Extend the [correctness proof](../../lean/Portable/Correctness.lean)
+   and review [plans](../../lean/Portable/Optimization.lean) that use the new operation.
+2. Choose the saved tag and Python field names. Check how the generator
+   handles each type. Unknown types and unsupported implicit arguments
+   stop generation. Preserve the meaning of existing tags and follow the
+   [versioning policy](versioning.md) for incompatible changes.
+3. Run `python tools/generate_lean_models.py --write` from the repository
+   root. Review the changes. Keep custom validators and the public API
+   in separate files so regeneration preserves them.
+4. Test one valid formula and one mistake the operation must catch.
+   Run `make check-lean` and `python -m pytest -q tests/test_portable_expression.py`.
+5. Update the table above and the [worked example](../explanation/portable-metrics.md).
+   For changes to numerical behavior, compare the new executable on both
+   target machines and record the results.
 
-## Extending the language
+## Where to look next
 
-1. Name the operands in [Expression.lean](../../lean/Portable/Expression.lean).
-   Extend the evaluator, denotation and induction proofs. Review every plan
-   that handles the new case.
-2. Review the operation tag, field types, result index and Python spelling.
-   Preserve existing tag meanings. For a breaking change, version the schema,
-   retain older fixtures and define the reader compatibility policy before
-   accepting persisted results. Follow the [versioning policy](versioning.md).
-3. Run `python tools/generate_lean_models.py --write` from the repository root.
-   Inspect the generated diff. Keep public operators, runtime behavior and
-   handwritten validators outside generated files.
-4. Add a positive composition and a case where the wrong role, field, axis,
-   constant or shape must fail. Run `make check-lean` and
-   `python -m pytest -q tests/test_portable_expression.py`.
-5. Update this mapping and the affected diagram in the [worked example](../explanation/portable-metrics.md).
-   Distinguish proposed connections from checks exercised by the current build.
-   Add native execution evidence for any change to numerical behavior.
-
-## Lean source layout
-
-Keep the public checker and its proofs free of schema-generation imports.
-Put reusable definitions in the family that owns their meaning. Give each
-executable its own root module and keep `main` out of library imports.
-
-| Source family | Responsibility |
-| --- | --- |
-| [Artifact](../../lean/Artifact.lean), [Resolution](../../lean/Resolution.lean), [Profiles](../../lean/Profiles/ControlFit.lean) | Identify and resolve entities. |
-| [Wire](../../lean/Wire.lean), [PackedFit](../../lean/PackedFit.lean), [FrameCodec](../../lean/FrameCodec.lean) | Decode text and packed inputs. |
-| [Delivery](../../lean/Delivery.lean), [Diagnostic](../../lean/Diagnostic.lean), [Occurrence](../../lean/Occurrence.lean), [Batch](../../lean/Batch.lean) | Check entry, observations and authorized reuse. |
-| [Portable](../../lean/Portable.lean) | Integrate cosine with the existing bank and checker. |
-| [Binary32](../../lean/Portable/Binary32.lean) and [Rounding](../../lean/Portable/Rounding.lean) | Share input units and the midpoint comparison between cosine and rational expressions. |
-| [Portable modules](../../lean/Portable/) | Define expressions, evaluation, collection means, rewrites and numerical certification. |
-| [Main](../../lean/Main.lean), [VerifyPortableOutput](../../lean/VerifyPortableOutput.lean) | Run the production probe and the standalone restart example respectively. |
-| [GenerateSchema](../../lean/GenerateSchema.lean), [VerifyAxioms](../../lean/VerifyAxioms.lean) | Reflect declarations at development time and audit proof dependencies. |
+The [component index](component-index.md#lean) maps every Lean file to its
+job. The [architecture guide](../explanation/architecture.md) follows a
+metric call from the input file to the saved score. Keep the generation
+tools out of the runtime checker's imports. Give each executable its own
+`main` so a library can import both sets of definitions.

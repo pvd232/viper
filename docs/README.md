@@ -32,8 +32,8 @@ actual measurements and retrieves their diagnostic vectors while retaining index
 
 ## Explanation
 
-- [How VIPER connects Python execution to Lean proofs](explanation/architecture.md)
-  traces a call through the checker and explains what each proof covers.
+- [How VIPER checks a metric result](explanation/architecture.md)
+  shows why checking a cosine score also requires checking the input rows.
   The [component index](reference/component-index.md) maps every Python
   and Lean file to its role.
 - [How VIPER works](explanation/how-viper-works.md) follows the CPU
@@ -44,8 +44,8 @@ actual measurements and retrieves their diagnostic vectors while retaining index
 ## Reference
 
 [How VIPER evaluates a portable metric](explanation/portable-metrics.md)
-follows a restart score from binary32 inputs through exact rational arithmetic
-to the same binary64 result on two architectures. The
+works out a score of one third by hand and shows why two computers
+return exactly the same bits. The
 [Lean and Python reference](reference/lean-python.md) maps each constructor
 to its generated Python model.
 

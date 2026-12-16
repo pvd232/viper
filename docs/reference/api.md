@@ -120,7 +120,7 @@ The returned draft stores the selected mode in `execution_policy` and concrete
 settings in `reproducibility`. Expansion resolves defaults once for the batch.
 For independent JAX execution, install `viper-provenance[jax]` and pass
 `JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})` as
-`reproducibility`. This selects JAX without importing PyTorch. The default
+`reproducibility`. VIPER selects JAX and skips the PyTorch import. The default
 settings use highest matmul precision and deterministic GPU compiler options.
 For CUDA, install the matching JAX CUDA dependencies and select one device in
 the environment. Named keys remain available in `ReproducibilitySpec.jax_keys`
@@ -168,11 +168,11 @@ match that cell; omitted cells and duplicate variant IDs are rejected.
 | `Receipt` | A stored record of an operation. | `StageInvocationReceipt` |
 | `Result` | The outcome of an operation. Execution wrappers also expose local paths. | `RunResult`, `RunExecutionResult` |
 
-`plan()` and `expand()` deep-copy their declarations, so later changes to the
-originals do not alter existing drafts. Model fields, including the run ID,
-remain read-only, but nested draft mappings and lists may be edited before
-execution. Compilation validates and saves the protocol graph; those saved
-bytes are immutable and conflicting writes are rejected. In
+`plan()` and `expand()` deep-copy their declarations. A draft retains its
+own values when you edit the original. Model fields, including the run ID,
+remain read-only. You can edit nested mappings and lists before execution.
+Compilation validates and saves the protocol graph. VIPER rejects changes
+to the saved bytes. In
 `viper.stages`, `StageApplicationUnion` selects the concrete stage application and
 `StageResultUnion` selects `DownloadResult` or `ComputationResult`.
 A stage result references its exact frozen specification through `application`
@@ -243,15 +243,18 @@ Existing context functions and stateful classes retain their distinct calling
 conventions. Plans require an explicit signature. VIPER rejects earlier records
 that omit it.
 
-The first diagnostic profile admits a synchronous function such as
-`cosine_similarity(left: GeneProgram, right: GeneProgram) -> float`. Use
-one concrete workspace class, defined beside the function or imported
-directly by name. All roles are required positional parameters. The plan
-retains the names in order, the positional-only prefix, the pinned class
-source and the binary64 result type.
+For a diagnostic that compares two rows in one file, use a synchronous
+function such as `cosine_similarity(left: GeneProgram, right: GeneProgram) -> float`.
+The **roles** are the parameters `left` and `right`. Both are required
+positional arguments of the same concrete class. Define that class beside
+the function or import it directly by name. VIPER records the source of the
+class and the order of the arguments, including which must be positional.
+The result is a 64-bit floating-point number.
 
-The [Lean signature checker](../../lean/MetricSignature.lean) uses keys
-from one source. Distinct keys may have identical values.
+Each row has an ID called a **key**. In the [worked example](../explanation/architecture.md),
+the first row has key 13 and the second has key 15. Two rows may contain
+identical weights. The [signature checker](../../lean/MetricSignature.lean)
+applies the following rule to the keys, independently of the weights.
 
 | Argument to `metric()` | Accepted assignment |
 |---|---|
@@ -261,35 +264,34 @@ from one source. Distinct keys may have identical values.
 
 ### Verified diagnostic calls
 
-Use [viper.diagnostics](../../src/viper/diagnostics.py) for a typed diagnostic.
-The existing context worker continues to reject entity signatures. This
-opt-in path runs on one authenticated file in an immutable local snapshot.
+Use [viper.diagnostics](../../src/viper/diagnostics.py) when a metric
+takes rows from one saved file as arguments. Keep an immutable local copy
+of that file. The ordinary context worker rejects functions with these
+row arguments.
 
-1. Call `diagnostics.source` with the original run, attempt, stage, output,
-   file identity and a typed output declaration. Authenticate the saved
-   inventory and its association with this producer before supplying it.
-2. Call `diagnostics.plan` with that source, the inventory identity, a
-   `measure(...)` draft, the expected checker identity and named calls.
-   An `Invocation(field="similarity", request=(("left", 13), ("right", 15)))`
-   assigns keys in signature order. A repeated assignment gets a new field.
-3. Pass `diagnostics.new_origin(stage)` to `diagnostics.execute`. Two fresh
-   interpreters independently read, verify and score. The parent reserves
-   the occurrence file before dispatch. Retry an interrupted attempt with
-   a fresh origin. Preserve the returned reference in trusted storage.
-4. Use `diagnostics.reload(plan, reference, ...).select("similarity")` to
-   recover the exact original field, producer, policy and both observations.
-   Reload verifies the record and its bindings without running the metric.
-   The plan pins the installed VIPER library version. Run and reload it with
-   that version. Use the checker binary identified by the plan. Wrap
-   execution and reload in `with diagnostics.session():` to reuse the
-   checker digest within this scope. Each child opens the pinned file
-   independently. A change in device, inode or file clocks forces hashing
-   again. Each worker still authenticates its input and certifies its own
-   bank.
+1. Check that the saved inventory lists the file as an output of the
+   expected run, attempt and stage. Call `diagnostics.source` with those
+   identifiers, the output name, the file identity and its typed declaration.
+2. Call `diagnostics.plan` with the source, inventory identity, a `measure(...)`
+   draft, the identity of the checker executable and the calls to make.
+   For example, `Invocation(field="similarity", request=(("left", 13), ("right", 15)))`
+   passes vector 13 first and vector 15 second. Give each call its own field
+   name, even if you ask for the same pair twice.
+3. Use `diagnostics.new_origin(stage)` to identify where this execution will
+   save its results. Pass that origin to `diagnostics.execute`. Two worker
+   processes independently read the file, check the inputs and run the metric.
+   VIPER reserves the output file before starting the workers. Use a fresh
+   origin for each retry. Keep the returned reference in trusted storage.
+4. Run `diagnostics.reload(plan, reference, ...).select("similarity")` to check
+   the saved arguments and read both answers. Only execution calls the
+   metric. Reload checks the recorded scores. Use the VIPER version and
+   checker executable recorded in the plan. A `diagnostics.session()` can
+   reuse a checker's file hash. A change to the device, inode or file
+   timestamps triggers a fresh hash. Each worker opens and checks the file
+   independently.
 5. Pass the reloaded record to
-   [`viper.visualization.diagnostic_svg`](../../src/viper/visualization.py).
-   The SVG displays each original measurement, including undefined outcomes.
-   Regenerate it from the authenticated record whenever needed.
+   [`diagnostic_svg`](../../src/viper/visualization.py) to display the
+   original measurements, including undefined results.
 
 ```python
 from pathlib import Path
@@ -298,21 +300,19 @@ from viper.visualization import diagnostic_svg
 Path("diagnostic.svg").write_text(diagnostic_svg(record), encoding="utf-8")
 ```
 
-For repeated execution of the same plan, create a tuple of distinct owners
-with `diagnostics.new_origin(stage)`. Pass that tuple as `origins` to
-`diagnostics.execute_many(plan, origins=owners, **paths)`. The path arguments
-are `root`, `artifact`, `binary` and `store`. Each isolated worker prepares once
-for this group and preserves call order within each owner. The verification
-worker scores the first owner last to expose order-dependent metric state.
-Both results return in the supplied owner order. Use
-`diagnostics.reload_many(plan, references, **paths)` to authenticate the files
-and compare their outcomes together. Each reference also works individually.
+To repeat a plan, call `diagnostics.new_origin(stage)` once per repetition.
+Pass the tuple of origins to `diagnostics.execute_many(plan, origins=owners, **paths)`.
+Supply `root`, `artifact`, `binary` and `store` in `paths`. Each worker
+prepares the arguments once and runs every call for every origin. The
+second worker runs the first origin last to [expose hidden state](../explanation/lean-provenance.md#why-the-second-worker-changes-the-order).
+VIPER returns both sets of results in the order you requested.
 
-Every owner is reserved before dispatch. A failed verification prevents
-publication of the entire group. A filesystem failure during publication
-can leave a subset of verified files. Treat reserved owners as consumed.
-Keep groups small enough for one worker response in memory and the
-300-second worker timeout. By default both workers exit after the group.
+Call `diagnostics.reload_many(plan, references, **paths)` to check all the
+files together, or reload any single reference. VIPER checks the whole
+group before writing the first result. A disk error during writing may
+leave some verified files on disk. Use new origins for the next attempt.
+Keep the group small enough that each worker can return its results
+in memory within 300 seconds. Both workers exit after the group by default.
 
 ### Keep workers for successive requests
 
@@ -332,83 +332,84 @@ with diagnostics.session(reuse_workers=True):
         print(result.select(plan.calls[0].field).measurement.outcome)
 ```
 
-Keep one caller, plan, input paths and store per session. Start a new session
-if any of these changes or after a worker fails. Every request rechecks the
-runtime, implementation, source identity and ordered bindings. In a bitwise
-session each sweep must also match the first sweep at each ordinal. Its
-trusted reference records that first execution ID and a digest of the ordered
-outcomes. Retain each reference separately from the measurement file.
-Absolute and attribution policies keep their own numerical rules.
+Keep the caller, plan, input paths and store fixed throughout the session.
+Start a new session when one changes or a worker fails. VIPER rechecks the
+runtime, code, source file and arguments on each request. With `bitwise`,
+every repetition must match the first one at each call number. Keep the
+returned reference with its record of the first execution ID and a hash
+of the ordered answers. The other policies use their own comparison rules.
 
-Both session forms remember the last successful Lean comparison. A hit
-requires the same verified executable observation, plan digest, bindings,
-zero flags and actual outcome words. Changed inputs require fresh verification.
-All owners retain their own measurements and verification executions.
-With worker reuse enabled, the parent also retains the latest published
-group and its encoded bytes. Workers continue to return complete replies.
-Identical bodies can share immutable observations after the fresh owner and
-execution checks. Reload authenticates the files even on a cache hit. Keep
-groups small enough for the previous and current groups to coexist in memory.
-The context manager clears the group and reaps the workers on exit.
+A session can reuse the last successful comparison when the plan, checker,
+arguments, zero-vector flags and answer bits match. VIPER still checks which
+worker produced each record and where it belongs. With worker reuse enabled,
+the parent keeps the most recent group and its encoded bytes in memory.
+Allow room for two groups at once. [Session checks](../explanation/lean-provenance.md#when-a-session-can-reuse-a-result)
+explain when VIPER can reuse an earlier message. Closing the session
+releases those records and stops the workers.
 
-`record.fields` derives its scores from the original measurement. The
-`address` on a selected field identifies the run, attempt, stage, file and
-zero-based ordinal. Preserve the original reference to authenticate those
-coordinates. See the [Lean guarantees](../explanation/lean-provenance.md).
+`record.fields` gives the original measurements. Each field's `address`
+identifies its run, attempt, stage, file and zero-based call number. Keep
+the reference returned by `execute` so the reader can verify the file.
 
-The first profile uses a frozen slotted value with immutable byte and string
-tuple fields, a fresh array header, one shared axis, natural keys and a
-stateless synchronous callable. It accepts the default metric configuration.
-A missing source, invalid row or failed execution produces no measurement.
-With `domain="zero_norm"`, a verified zero vector requires the metric to raise
-`diagnostics.ZeroNorm` at entry. Both workers must return that reason alone.
+### What the metric receives
 
-| Policy | Required agreement after all bindings pass |
+For the control-fit file, the loader returns a table of 32-bit weights.
+Every row uses the file's gene names in the same order. If the first two
+columns are x and y, the first two weights in **every** row belong to x
+and y respectively. A nonnegative integer key selects the row.
+
+The function receives a frozen object with slots. The object stores the
+gene names as a tuple of strings and the weights as immutable bytes. Each
+access to the weight array creates a fresh NumPy array header. Use a
+stateless function and the default metric configuration. A missing source,
+invalid row or failed execution prevents VIPER from saving a measurement.
+With `domain="zero_norm"`, both workers must report `diagnostics.ZeroNorm`
+when a checked input vector has length zero.
+
+| Policy | What VIPER requires after checking the arguments |
 |---|---|
-| `bitwise` (default) | The two finite binary64 words match, including signed zero. |
-| `portable_cosine` | Lean accepts both words against the exact cosine of the bound binary32 inputs, or verifies a zero norm. |
-| `absolute` | Their exact absolute distance is at most 10⁻¹². |
-| `attribution` | Both outcomes are eligible. This carries no numerical equivalence claim. |
+| `bitwise` (default) | The two finite 64-bit answers match bit for bit, including the sign of zero. |
+| `portable_cosine` | Lean checks both scores against the cosine of the original vectors or confirms that a vector has length zero. |
+| `absolute` | The absolute value of the exact difference between the two answers is at most 10⁻¹². |
+| `attribution` | VIPER checks that both outcomes belong to the requested call and permits different values. |
 
 ### Portable cosine
 
 Choose `policy="portable_cosine"` and `domain="zero_norm"` for a two-argument
-metric over the control-fit profile. Both workers must propose the nearest
-binary64 cosine, with ties to even and exact zero represented by +0.0.
-A zero norm requires `diagnostics.ZeroNorm`. Ordinary BLAS reductions can
-miss the required word. A disagreement fails the entire group before
-publication, even if both workers proposed the same wrong word.
+control-fit metric. Both workers must report the nearest binary64 value to
+the exact cosine. At a tie, choose the value whose last bit is zero. Report
+exact zero as +0.0. For an input of length zero, raise `diagnostics.ZeroNorm`.
 
-Independent reload checks the original source and the recorded words again.
-Within a session VIPER can reuse a numerical decision for identical inputs
-and outcomes. Every occurrence still passes ownership and binding checks.
-The guarantee concerns scores. Runtime identities, record bytes and plots
-can vary across machines.
+Even if both workers use the same numerical library, they can agree on the
+wrong answer. The [cosine test](../../tests/test_portable_cosine.py) makes
+both workers return the number immediately below 1 for two vectors that
+point in the same direction. VIPER rejects the group before publication.
+An independent reload repeats the check against the original file. The
+portability guarantee covers the answer. File bytes, run IDs and charts
+may differ between machines.
 
 ### Diagnostic proof boundaries
 
-[Delivery](../../lean/Delivery.lean) and the [wire bridge](../../lean/Bridge.lean)
-define entry. [CertifiedEntry](../../lean/CertifiedEntry.lean) and
-[Diagnostic](../../lean/Diagnostic.lean) establish the following limits.
+* Each worker runs a private [Lean checker](../../lean/Probe.lean). Before
+  calling the metric, it checks the whole table once and every distinct
+  argument assignment. It closes the checker and passes the objects it
+  checked to the function. A message body larger than 8 MiB fails.
+* [Delivery](../../lean/Delivery.lean), [Bridge](../../lean/Bridge.lean)
+  and [CertifiedEntry](../../lean/CertifiedEntry.lean) describe which
+  arguments may reach the function. The host must preserve the data when
+  encoding it, keep worker memory separate and pass the checked objects.
+* [Diagnostic](../../lean/Diagnostic.lean) distinguishes repeating the
+  same calculation (`repeat_eq`) from replacing it with another algorithm
+  (`replacement_iff`). The replacement needs its own justification that
+  it preserves the result. Recording the environment only identifies where
+  the program ran.
+* `first_iff` explains when an earlier score comparison applies again.
+  VIPER still checks the execution IDs and rows for every call. Different
+  inputs or result bits need a fresh comparison. Lean can compare finite
+  binary64 values exactly by counting steps of size 2⁻¹⁰⁷⁴.
 
-* Each worker starts one private Lean process. It checks every distinct
-  ordered assignment as a batch and certifies the complete immutable bank
-  once via the [packed codec](../../lean/FrameCodec.lean). The worker
-  closes the checker before metric entry, keeps the exact objects and
-  calls the metric for every occurrence. Changing the plan or worker starts
-  over. The maximum checker message body is 8 MiB. Oversized frames fail
-  before entry.
-* `repeat_eq` assumes the same operations on immutable inputs.
-  `replacement_iff` states the additional requirement for another kernel.
-  Logging the environment alone gives no floating-point equivalence theorem.
-* `first_iff` permits one comparison for identical outcomes. The verifier
-  checks the ownership and witnesses of every occurrence first. Distinct
-  bindings or outcome words require separate decisions. The exact integer
-  comparison uses units of 2⁻¹⁰⁷⁴ after decoding the binary64 words.
-* The model assumes faithful decoding, trusted worker isolation, stable
-  arguments and correspondence between actual execution and its receipts.
-  The tests exercise those Python obligations. Trust the approved plan,
-  checker digest and owner reference independently of the returned record.
+Keep the approved plan, checker hash and original file reference separate
+from the returned record.
 
 See [Define metrics and benchmarks](../how-to/metrics-and-benchmarks.md).
 
@@ -566,8 +567,8 @@ Cloud interface consolidation uses these existing owners:
 
 `ViperCloud.verify_copy()` checks a complete copy's destination, exact inventory,
 and payload bytes. Publication and later copy rechecks share this owner.
-`verify_file()` checks one exact file without requiring a materialized output path.
-`storage.import_publication_copies()` additionally restores files and registers
+`verify_file()` checks one file directly in storage.
+`storage.import_publication_copies()` restores files and registers
 backing proofs for future access.
 
 Native cloud runs durably queue original snapshots and return locally verified,
@@ -597,7 +598,7 @@ New native cloud-managed runs use direct queued publication.
 For standalone files, `ArtifactStore().write(files)` publishes the mapping's
 exact logical keys and returns immutable references. Use `read(reference)`,
 `read("inputs/file.ref.json")`, or `read("datasets/file.bin")` to retrieve bytes.
-`reference()` accepts the same selectors without retrieving the payload.
+`reference()` returns only the file reference for the same selectors.
 Logical keys are exact workspace-scoped matches; multiple distinct original
 references require explicit selection. `resolve()` returns a verified local path.
 
@@ -705,9 +706,8 @@ Expected failures share one classification across operations. Missing files use
 `not_found`; input/output errors use `io_failed`; malformed documents
 use `invalid_document`; verification and publication failures retain their own
 codes. This replaces earlier endpoint-specific classifications that sometimes
-reported file access errors as verification or publication failures. Public messages
-are safe descriptions, not a stable sentence-level interface: callers should use
-`operation`, `code`, and structured details. Execution failures still retain durable
+reported file access errors as verification or publication failures. Public message text
+can change. Callers should use `operation`, `code`, and structured details. Execution failures still retain durable
 run, attempt, journal, and publication identities. Unexpected exceptions propagate
 to direct Python callers; `dispatch()` returns a redacted `internal_error` result.
 
