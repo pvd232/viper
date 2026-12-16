@@ -59,6 +59,7 @@ repetitions of that call, the top-level Batch checks all eight executions.
 | [Portable/Cosine.lean](../../lean/Portable/Cosine.lean) | Check a cosine using integer dot products and squared lengths. Handle zero vectors and prove the loop agrees with the formula. |
 | [Portable.lean](../../lean/Portable.lean) | Check each cosine against the two rows selected by ID. Prove that splitting the comparisons preserves the verdict. |
 | [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define the seven operations, the values each can return, squared distance and restart separation. |
+| [Portable/Decoder.lean](../../lean/Portable/Decoder.lean) | Prove that each formula keeps its operations and argument order as Lean reads it. Check the reported answers against the exact results. |
 | [Portable/Collection.lean](../../lean/Portable/Collection.lean) | Require exactly the requested rows in order. Prove the mean for each column separately. |
 | [Portable/Evaluation.lean](../../lean/Portable/Evaluation.lean) | Read each input, check its role and column names, then calculate with exact fractions. |
 | [Portable/Correctness.lean](../../lean/Portable/Correctness.lean) | Give each operation a mathematical definition and prove that evaluating any tree of operations gives the defined result. |
@@ -73,7 +74,7 @@ repetitions of that call, the top-level Batch checks all eight executions.
 | --- | --- |
 | [GenerateSchema.lean](../../lean/GenerateSchema.lean) | Read the observation fields and the arguments of each expression operation and write their descriptions as JSON. |
 | [VerifyAxioms.lean](../../lean/VerifyAxioms.lean) | Fail the build if a listed theorem depends on an unapproved axiom, even through another theorem. |
-| [VerifyPortableOutput.lean](../../lean/VerifyPortableOutput.lean) | Run the restart example, check the result and print the input and output bits for comparison across machines. |
+| [VerifyPortableOutput.lean](../../lean/VerifyPortableOutput.lean) | Run the fixed restart example or check a report against a request from Python. |
 
 ## Python package
 
@@ -384,6 +385,8 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_metric_signature.py](../../tests/test_metric_signature.py) | Compare the function’s declared parameters with its saved source and check key order in Lean. |
 | [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Reject two matching wrong cosine answers and catch a correct score attached to the wrong row. |
 | [test_portable_expression.py](../../tests/test_portable_expression.py) | Save and read both example formulas. Reject reversed columns, unknown operations, bad row numbers and inexact multipliers. |
+| [PortableExamples.lean](../../tests/PortableExamples.lean) | Compare the six formulas from Python with the original Lean definitions. Detect swapped arguments even when the scores agree. |
+| [test_portable_verification.py](../../tests/test_portable_verification.py) | Send restart separation and squared distance to Lean. Change one output bit at a time and check that Lean rejects each altered report. |
 | [test_probe_session.py](../../tests/test_probe_session.py) | Test how Python starts the Lean checker, sends requests and handles bad replies. |
 
 ### Tests for test selection

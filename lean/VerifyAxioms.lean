@@ -3,7 +3,7 @@ import Batch
 import StageProvenance
 import MetricAddress
 import Probe
-import Portable.Output
+import Portable.Decoder
 
 /-! Audit the transitive axiom dependencies of VIPER's certification theorems.
 Run `lake -q lean VerifyAxioms.lean` from the Lean project directory. -/
@@ -12,6 +12,10 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    -- Reconstruct formulas before checking the reported bits.
+    ``Portable.Decoder.decode_correct,
+    ``Portable.Decoder.readJob_correct,
+    ``Portable.Decoder.verify_iff,
     -- Resolution, function entry and the origin of delivered values.
     ``ViperResolution.contract_iff,
     ``ViperResolution.rows_unique,

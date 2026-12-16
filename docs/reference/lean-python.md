@@ -70,30 +70,63 @@ their bytes with the checked-in versions. A matching build tells us that
 the files agree with the generator. [Tests of the models](../../tests/test_portable_expression.py)
 check the behavior of the Python rules the generator chose.
 
-## Which pieces run today?
+## How Lean checks a Python formula
 
-Solid arrows show working code. Dotted arrows show what remains to let a
-user send a Python formula to Lean.
+The [integration tests](../../tests/test_portable_verification.py) send the
+restart formula and squared distance through the same executable. For
+squared distance, Python asks for the squared length of `(4, 6) − (1, 2)`.
+Lean calculates $3^2 + 4^2 = 25$ and accepts the 64 bits for 25. Changing
+the last bit makes the check fail.
 
 ```mermaid
 flowchart TB
-    E["Lean operation definitions"] --> G["Read argument and result types"]
-    G --> P["Generate Python classes"]
-    G --> S["List the operation tags"]
-    A["Functions in viper.portable"] --> P
-    P -.-> R["Save the formula and requested outputs"]
-    S -.-> R
-    R -.-> D["Lean reads and checks the formula"]
-    D -.-> V["Evaluate in Lean"]
-    L["Built-in restart example"] --> V
+    A["Python builds formulas"] --> B["Save named formulas and input rows"]
+    B --> C["Lean checks the names, types and column order"]
+    C --> D["Calculate the exact results"]
+    D --> E{"Do all names and rounded values match in order?"}
+    F["Separate report file"] --> E
+    E -->|Yes| G["Accept"]
+    E -->|No| H["Reject"]
 ```
 
-A Python model can already save a formula and read it back. The
-[planned Lean reader](../../checklists/portable-metrics.md) must reconstruct
-the formula, recheck column names and verify the requested field order.
-The [existing reader for metric signatures](../../lean/MetricSignature.lean)
-checks argument assignments. A list of arguments alone leaves the formula
-unspecified.
+Build with `lake -d lean build verifyPortableOutput`. Run
+`lean/.lake/build/bin/verifyPortableOutput --verify request.json report.json`.
+With zero arguments the [program](../../lean/VerifyPortableOutput.lean)
+still runs the [fixed restart example](../explanation/portable-metrics.md).
+
+| File | Contents |
+| --- | --- |
+| Request | Set `version` to 1. Each entry in `fields` has a unique `name` and the `expression` from `model_dump(mode="json")`. Supply the input rows in `inputs`. |
+| Input row | Set `role` to the vector or collection name. Use `position: null` for one vector or a row number for a collection member. Supply column names in `axis` and their binary32 bits as integers in `words`. |
+| Report | A list of pairs in the requested order. For a single result of one third the file contains `[["separation",4599676419421066581]]`. The integer holds the binary64 bits. |
+
+The command prints `true` and exits with 0 on success. A wrong answer or
+an invalid set of input rows gives `false` and exit code 1. A decoding error
+gives a diagnostic and exit code 2. The command allows 64 nested operations
+along a path through the formula.
+
+### How we check the formula itself
+
+Changing a dot product from $a^T c$ to $c^T a$ leaves the result unchanged.
+The [test](../../tests/test_portable_verification.py) sends both formulas
+through the same checker. Both pass the numerical check. A separate
+[comparison in Lean](../../tests/PortableExamples.lean) checks the operations
+and their arguments against the original definitions of restart separation
+and squared distance. It detects the swap.
+
+The [decoder](../../lean/Portable/Decoder.lean) builds a proof as it reads
+each operation. For a dot product, the proof for the first vector must
+refer to the JSON field named `left`. The second must refer to `right`.
+
+| Theorem | What it guarantees |
+| --- | --- |
+| `decode_correct` | A successfully decoded formula preserves the operations, operand order, input names, columns, row numbers and exact fractions in the parsed JSON. |
+| `readJob_correct` | This holds for every requested formula. The output names and their order also match the file. |
+| `verify_iff` | Given the decoded request, input rows and report, the checker accepts exactly the correctly rounded answers in order. |
+
+These proofs start with Lean's JSON parser and field readers. Python tests
+exercise the writer. The caller must supply the intended request file.
+[PM-08](../../checklists/portable-metrics.md) will connect it to the saved run.
 
 ## Naming and types
 

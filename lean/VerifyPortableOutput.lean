@@ -1,13 +1,11 @@
 import Lean.Data.Json
-import Portable.Output
+import Portable.Decoder
 
 /-!
-# Native regression example
+# Check numerical reports
 
-The request, plan and bindings come from Portable.Output.Example. This
-executable has no request parser. It produces the five fields, checks them
-against the original request, then emits the inputs and results so the
-Python runner can compare independent builds.
+The default run reproduces the built-in restart example. With --verify,
+the caller supplies a request and a separate list of proposed answers.
 -/
 
 open Portable.Exact
@@ -30,7 +28,7 @@ private def describeField (field : String × Outcome) : IO Lean.Json := do
   | Outcome.zeroNorm => throw (IO.userError s!"Unexpected zeroNorm for {name}")
 
 /-- Execute the certified plan and check it against the original request. -/
-def main : IO Unit := do
+private def exampleReport : IO Unit := do
   let some report := produce plan inputs
     | throw (IO.userError "Restart report production failed")
   unless verify request inputs report do
@@ -41,3 +39,27 @@ def main : IO Unit := do
     ("results", Lean.toJson results)
   ]
   IO.println evidence.compress
+
+/-- Keep the original zero-argument example and add a two-file verification mode. -/
+def main (args : List String) : IO UInt32 := do
+  match args with
+  | [] =>
+    exampleReport
+    return 0
+  | ["--verify", requestPath, reportPath] =>
+    let request ← IO.FS.readFile requestPath
+    let report ← IO.FS.readFile reportPath
+    -- Limit nesting to 64 operations along any path through a formula.
+    match Portable.Decoder.verify request report 64 with
+    | .ok true =>
+      IO.println "true"
+      return 0
+    | .ok false =>
+      IO.println "false"
+      return 1
+    | .error reason =>
+      IO.eprintln reason
+      return 2
+  | _ =>
+    IO.eprintln "usage: verifyPortableOutput [--verify REQUEST.json REPORT.json]"
+    return 2

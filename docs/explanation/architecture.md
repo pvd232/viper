@@ -179,9 +179,9 @@ shows how the pieces fit together. Its answer is exactly one third.
 The word **compiler** here refers to turning a formula into a calculation
 that preserves the requested results. Today the restart plans are written
 explicitly in Lean. The [Python classes](../reference/lean-python.md) can
-describe both formulas. The [standalone executable](../../lean/VerifyPortableOutput.lean)
-runs the fixed restart example. Sending a user-written expression to Lean
-and tying it to a saved run remain [PM-07 and PM-08](../../checklists/portable-metrics.md).
+describe both formulas. The [standalone checker](../../lean/VerifyPortableOutput.lean)
+can verify a separate report against a request from Python. [PM-08](../../checklists/portable-metrics.md)
+will tie that request to its original run.
 
 ### Why cosine and restart separation use different arithmetic
 

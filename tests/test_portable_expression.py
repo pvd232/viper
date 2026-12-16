@@ -91,6 +91,24 @@ def test_squared_distance() -> None:
         bool(distance)
 
 
+def restart_separation(
+    a: VectorExpr,
+    b: VectorExpr,
+    c: VectorExpr,
+    d: VectorExpr,
+) -> ScalarExpr:
+    """Compare the average score of matching pairs with that of crossed pairs."""
+    # Pair a with c and b with d.
+    matching = portable.add(portable.dot(a, c), portable.dot(b, d))
+
+    # Swap c and d to score the alternative pairing.
+    crossed = portable.add(portable.dot(a, d), portable.dot(b, c))
+
+    # Each sum contains two scores, so halve their difference.
+    half = portable.Rational(numerator=1, denominator=2)
+    return portable.scale(half, portable.sub(matching, crossed))
+
+
 def test_restart_separation() -> None:
     """Round-trip the expanded Lean expression with an exact half and ordered rows."""
     a = Mean(collection_name="A", axis=AXIS, expected_positions=(4, 9, 12))
@@ -103,7 +121,15 @@ def test_restart_separation() -> None:
         factor=Rational(numerator=1, denominator=2),
         operand=Sub(left=corresponding, right=crossed),
     )
-    encoded = SCALAR.dump_json(score)
+    # Construct the same formula through the public Python API.
+    actual = restart_separation(a, b, c, d)
+
+    # Compare every operation, argument and constant.
+    assert actual == score
+
+    # Verify that serialization preserves the authored expression.
+    encoded = SCALAR.dump_json(actual)
+
     assert SCALAR.validate_json(encoded) == score
     tree = json.loads(encoded)
     assert tree["factor"] == {"numerator": 1, "denominator": 2}

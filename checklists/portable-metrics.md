@@ -3,8 +3,8 @@
 [Contract](../contracts/portable-metrics.md) · [Testing guide](../docs/development/testing.md) · [Where files go](#where-files-go)
 
 The Lean library can calculate the [restart score of one third](../docs/explanation/portable-metrics.md#reproduce-the-restart-example-by-hand)
-and verify its 64-bit encoding. The next step is to send a user’s Python
-formula to Lean. Keep the existing checker until the replacement passes
+and verify its 64-bit encoding. The [Python tests](../tests/test_portable_verification.py) now send
+both formulas to Lean and check a separate report. Keep the existing checker until the replacement passes
 the proof checks, tests with real messages and review.
 
 ## Lean language and proofs
@@ -23,11 +23,11 @@ seven operations. The [mapping](../docs/reference/lean-python.md) shows how
 to regenerate them. Update the [worked diagrams](../docs/explanation/portable-metrics.md)
 when the calculation changes.
 
-- [ ] **PM-07 · Python authoring.** Save a formula with its version, then have Lean read it. Compare the reconstructed operations with both Lean examples. Detect a changed argument or constant and reject unsupported operations. Verify both formulas with the same checker.
+- [x] **PM-07 · Python authoring.** Save a formula with its version, then have Lean read it. Compare the reconstructed operations with both Lean examples. Detect a changed argument or constant and reject unsupported operations. Verify both formulas with the same checker.
 - [ ] **PM-08 · Trace results to inputs.** Save and reload in a fresh process. Swap two arguments with equal values, change the formula, reuse a previous execution ID and substitute a different checker. Reject each change. Run the [cosine tests](../tests/test_portable_cosine.py) and check that existing records work with the version that wrote them.
 
 The [GPU checklist](portable-gpu.md) starts with calls defined directly in
-Lean. PM-07 will supply formulas from Python. PM-08 will link each answer
+Lean. PM-07 supplies formulas from Python. PM-08 will link each answer
 to the file and execution that produced it.
 
 ## PM-01 through PM-05 verification
@@ -65,6 +65,19 @@ passed for 64 declarations. From the repository root,
 `python -m pytest -q tests/test_portable_cosine.py --disable-warnings --maxfail=1`
 passed all five tests.
 
+## PM-07 formula verification
+
+The [decoder proofs](../lean/Portable/Decoder.lean) cover the operation tree
+for each result, including exact fractions and the order of the arguments.
+The [structural test](../tests/PortableExamples.lean) compares the five restart
+formulas and squared distance with their Lean definitions. It catches an
+exchange of two arguments that leaves the score unchanged.
+
+On Lean 4.37.0, `python tools/verify_lean.py` replayed the proofs, checked
+their axioms and verified the generated Python models. The 37 tests in
+`python -m pytest -q tests/test_portable_expression.py tests/test_portable_verification.py`
+passed on Linux and macOS. PM-08 will tie the request to its original run.
+
 ## PM-07 schema verification
 
 [Implementation 9d44ccc](https://github.com/pvd232/viper/commit/9d44ccce5b12a22a911ecc0053902e11277f9032)
@@ -80,8 +93,8 @@ rendered in light and dark themes.
 
 Running `python tools/verify_portable_output.py` on both hosts preserved the
 [ordered five-field report](../evidence/portable-metrics/PM-07/20261216T045132Z-8cd6925f/comparison.json) and its PM-06 input and result
-digests. This verifies the Lean example after naming its operands. The Python
-authoring interface and the Lean request decoder remain open.
+digests. This verifies the Lean example after naming its operands. At the time of that run, the Python
+interface and Lean decoder were still under development.
 
 ### Architecture and proof maintenance
 

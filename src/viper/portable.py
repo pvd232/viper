@@ -1,56 +1,51 @@
-"""Construct symbolic expressions for portable metric evaluation.
-
-Each operation constructs an immutable expression node whose structure
-is derived from the corresponding Lean constructor.
-
-Numerical evaluation occurs separately, after VIPER binds the expression
-to its authenticated inputs.
-"""
+"""Build formulas for Lean to evaluate once the input rows are available."""
 
 from __future__ import annotations
 
 from . import _portable_expression as _expr
-from ._portable_types import Axis, Positions
+from ._portable_types import Axis, Positions, Rational
 
 
 def input(
     role: str,
     axis: Axis,
 ) -> _expr.VectorExpr:
-    """Reference a named vector on an ordered coordinate axis.
-
-    The role identifies the input that VIPER must supply at execution.
-    The axis establishes the identity and ordering of its coordinates.
-    """
+    """Name the input vector and list its columns in order."""
     return _expr.Input(role=role, axis=axis)
 
 
-def mean(
-    collection_name: str,
-    axis: Axis,
-    expected_positions: Positions,
-) -> _expr.VectorExpr:
-    """Construct the componentwise arithmetic mean of a collection.
+def add(
+    left: _expr.ScalarExpr,
+    right: _expr.ScalarExpr,
+) -> _expr.ScalarExpr:
+    """Build left + right. Both expressions must produce one number."""
+    return _expr.Add(left=left, right=right)
 
-    Source positions identify individual occurrences. Two vectors with
-    identical numerical values can contribute independently to the mean
-    when they occupy distinct positions.
+
+def sub(
+    left: _expr.ScalarExpr,
+    right: _expr.ScalarExpr,
+) -> _expr.ScalarExpr:
+    """Build left - right. Swapping the arguments reverses the sign."""
+    return _expr.Sub(left=left, right=right)
+
+
+def scale(
+    factor: Rational,
+    operand: _expr.ScalarExpr,
+) -> _expr.ScalarExpr:
+    """Multiply a scalar expression by an exact fraction.
+
+    For the restart score, use Rational(numerator=1, denominator=2).
     """
-    return _expr.Mean(
-        collection_name=collection_name,
-        axis=axis,
-        expected_positions=expected_positions,
-    )
+    return _expr.Scale(factor=factor, operand=operand)
 
 
 def vsub(
     left: _expr.VectorExpr,
     right: _expr.VectorExpr,
 ) -> _expr.VectorExpr:
-    """Subtract two vectors with identical ordered coordinate axes.
-
-    The resulting vector inherits their shared axis.
-    """
+    """Subtract right from left in each column, preserving column order."""
     return _expr.VectorSub(left=left, right=right)
 
 
@@ -58,9 +53,22 @@ def dot(
     left: _expr.VectorExpr,
     right: _expr.VectorExpr,
 ) -> _expr.ScalarExpr:
-    """Construct the dot product of two aligned vectors.
-
-    The expression produces a scalar regardless of the number of
-    coordinates in the shared axis.
-    """
+    """Multiply weights in matching columns and sum the products."""
     return _expr.Dot(left=left, right=right)
+
+
+def mean(
+    collection_name: str,
+    axis: Axis,
+    expected_positions: Positions,
+) -> _expr.VectorExpr:
+    """Average the selected rows one column at a time.
+
+    Equal weights from two distinct rows count twice. Each row number
+    may appear only once.
+    """
+    return _expr.Mean(
+        collection_name=collection_name,
+        axis=axis,
+        expected_positions=expected_positions,
+    )
