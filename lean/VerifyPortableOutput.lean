@@ -4,8 +4,9 @@ import Portable.Decoder
 /-!
 # Check numerical reports
 
-The default run reproduces the built-in restart example. With --verify,
-the caller supplies a request and a separate list of proposed answers.
+The default run reproduces the built-in restart example. Each worker uses
+--evaluate to compute answers from its own inputs. The parent uses --verify
+to check those answers against a request it builds independently.
 -/
 
 open Portable.Exact
@@ -20,7 +21,7 @@ private def describeInput (input : Binding) : Lean.Json :=
     | InputRole.member _ index => some index
   Lean.toJson (input.role.name, position, input.axis, input.words)
 
-/-- Reject undefined outcomes because every field of this example is finite. -/
+/-- Reject undefined outcomes because this language returns finite numbers. -/
 private def describeField (field : String × Outcome) : IO Lean.Json := do
   let (name, outcome) := field
   match outcome with
@@ -40,12 +41,25 @@ private def exampleReport : IO Unit := do
   ]
   IO.println evidence.compress
 
-/-- Keep the original zero-argument example and add a two-file verification mode. -/
+/-- Read the caller’s request in both modes, with the same depth limit. -/
 def main (args : List String) : IO UInt32 := do
   match args with
   | [] =>
     exampleReport
     return 0
+  | ["--evaluate", requestPath] =>
+    let request ← IO.FS.readFile requestPath
+    match Portable.Decoder.readJob request 64 with
+    | .error reason =>
+      IO.eprintln reason
+      return 2
+    | .ok job =>
+      -- Use exact fractions until the final rounding of each requested field.
+      let some report := canonical job.request job.inputs
+        | throw (IO.userError "Cannot evaluate the complete portable request")
+      let results ← report.mapM describeField
+      IO.println (Lean.toJson results).compress
+      return 0
   | ["--verify", requestPath, reportPath] =>
     let request ← IO.FS.readFile requestPath
     let report ← IO.FS.readFile reportPath
@@ -61,5 +75,5 @@ def main (args : List String) : IO UInt32 := do
       IO.eprintln reason
       return 2
   | _ =>
-    IO.eprintln "usage: verifyPortableOutput [--verify REQUEST.json REPORT.json]"
+    IO.eprintln "usage: verifyPortableOutput [--evaluate REQUEST.json | --verify REQUEST.json REPORT.json]"
     return 2

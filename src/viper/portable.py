@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from . import _portable_expression as _expr
+from ._portable_execution import Record, execute, reload
 from ._portable_plan import InputUse, Plan, plan, verify
 from ._portable_types import Axis, Positions, Rational
 
@@ -10,11 +11,14 @@ __all__ = [
     "InputUse",
     "Plan",
     "Rational",
+    "Record",
     "add",
     "dot",
+    "execute",
     "input",
     "mean",
     "plan",
+    "reload",
     "scale",
     "sub",
     "verify",

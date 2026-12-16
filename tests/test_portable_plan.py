@@ -12,8 +12,8 @@ import pytest
 
 from tests.test_entity_resolution import ROOT, _fit, _source
 from tests.test_portable_expression import restart_separation
+from viper import _portable_execution, diagnostics, portable
 from viper import _subprocess as subprocess
-from viper import portable
 from viper._file_identity import identify_path
 from viper.evidence import VerificationError
 from viper.references import FileIdentity
@@ -204,4 +204,171 @@ def test_formula_must_match_source_columns(tmp_path: Path, checker: Path) -> Non
     with pytest.raises(VerificationError, match="columns"):
         portable.verify(
             plan, b'[["length_squared",0]]', artifact=artifact, checker=checker
+        )
+
+
+def test_execute_and_reload_in_fresh_process(tmp_path: Path, checker: Path) -> None:
+    """Reopen both original executions from a new interpreter and a trusted plan."""
+    artifact = tmp_path / "bank.npz"
+    plan = _example(checker, artifact)
+    owner = diagnostics.new_origin("portable")
+    ref = portable.execute(
+        plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
+    )
+    with ProcessPoolExecutor(
+        max_workers=1, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
+        record = pool.submit(
+            portable.reload,
+            plan,
+            ref,
+            artifact=artifact,
+            checker=checker,
+            store=tmp_path,
+        ).result(timeout=60)
+    left, right = record.measurement, record.verification
+    assert left.execution == ref.authorization.measurement
+    assert right.execution == ref.authorization.verification
+    assert left.execution != right.execution
+    assert left.origin == right.origin == owner
+    assert (
+        left.report
+        == right.report
+        == (
+            ("separation", THIRD),
+            ("distance", 0x3FF0000000000000),
+        )
+    )
+    assert left.uses == right.uses
+    assert [(u.role, u.key, u.row) for u in left.uses[-4:]] == [
+        ("B", 40, 3),
+        ("C", 50, 4),
+        ("B", 40, 3),
+        ("C", 50, 4),
+    ]
+    assert record.address("distance") == (
+        owner.run,
+        owner.attempt,
+        owner.stage,
+        owner.file,
+        1,
+    )
+    with pytest.raises(KeyError):
+        record.address("unknown")
+
+    with pytest.raises(VerificationError, match="duplicate invocation"):
+        portable.execute(
+            plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
+        )
+    # Reversing the difference preserves the numeric answer.
+    other = _example(checker, artifact, reverse=True)
+    with pytest.raises(VerificationError, match="different portable plan"):
+        portable.reload(other, ref, artifact=artifact, checker=checker, store=tmp_path)
+    with pytest.raises(ValueError, match="byte-count mismatch"):
+        portable.reload(plan, ref, artifact=artifact, checker=artifact, store=tmp_path)
+    raw = artifact.read_bytes()
+    artifact.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        portable.reload(plan, ref, artifact=artifact, checker=checker, store=tmp_path)
+    artifact.write_bytes(raw)
+
+    path = tmp_path / owner.file
+    data = path.read_bytes()
+    path.write_bytes(data + b" ")
+    with pytest.raises(VerificationError, match="file changed"):
+        portable.reload(plan, ref, artifact=artifact, checker=checker, store=tmp_path)
+    path.write_bytes(data)
+    path.with_name("authorization.json").write_bytes(b"{}")
+    with pytest.raises(VerificationError, match="authorization"):
+        portable.reload(plan, ref, artifact=artifact, checker=checker, store=tmp_path)
+
+
+def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> None:
+    """Even a replacement file with a matching digest must pass the exact check."""
+    artifact = tmp_path / "bank.npz"
+    plan = _example(checker, artifact)
+    owner = diagnostics.new_origin("portable")
+    ref = portable.execute(
+        plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
+    )
+    path = tmp_path / owner.file
+    original = path.read_bytes()
+    for change in ("answers", "rows", "reused_id", "wrong_owner", "purpose"):
+        obj = json.loads(original)
+        for purpose in ("measurement", "verification"):
+            child = obj[purpose]
+            if change == "answers":
+                child["report"][0][1] ^= 1
+            elif change == "rows":
+                first, second = child["uses"][:2]
+                assert first["key"] == 13 and second["key"] == 15
+                first["key"], second["key"] = second["key"], first["key"]
+            elif change == "reused_id":
+                child["execution"] = ref.authorization.measurement
+            elif change == "wrong_owner":
+                child["origin"] = diagnostics.new_origin("other").model_dump()
+            else:
+                child["purpose"] = "measurement"
+        data = json.dumps(obj).encode()
+        path.write_bytes(data)
+        forged = ref.model_copy(update={"identity": FileIdentity.from_bytes(data)})
+        with pytest.raises(
+            VerificationError, match="verification failed|uses|execution"
+        ):
+            portable.reload(
+                plan, forged, artifact=artifact, checker=checker, store=tmp_path
+            )
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        ("both_wrong", "report verification failed"),
+        ("one_wrong", "workers disagree"),
+        ("omitted_use", "input uses"),
+        ("prior_execution", "wrong portable execution"),
+        ("failed_worker", "worker failed"),
+    ],
+)
+def test_bad_worker_never_publishes(
+    tmp_path: Path,
+    checker: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    message: str,
+) -> None:
+    """Corrupt responses before publication and require a fresh attempt on retry."""
+    artifact = tmp_path / "bank.npz"
+    plan = _example(checker, artifact)
+    origin = diagnostics.new_origin("portable")
+    prior = diagnostics.new_origin("previous")
+    prior_auth = diagnostics._authorize(
+        prior, FileIdentity.from_bytes(plan.to_bytes()).sha256
+    )
+
+    def response(job: _portable_execution._Job, *options: str) -> bytes:
+        """Keep worker inputs valid and change only what the parent receives."""
+        assert options == ("--portable",)
+        if change == "failed_worker" and job.purpose == "verification":
+            raise VerificationError("worker failed")
+        obj = json.loads(_portable_execution.run_worker(job.model_dump_json().encode()))
+        if change == "both_wrong" or (
+            change == "one_wrong" and job.purpose == "measurement"
+        ):
+            obj["report"][0][1] ^= 1
+        elif change == "omitted_use":
+            obj["uses"].pop()
+        elif change == "prior_execution":
+            obj["execution"] = getattr(prior_auth, job.purpose)
+        return json.dumps(obj).encode()
+
+    monkeypatch.setattr(diagnostics, "_worker_bytes", response)
+    with pytest.raises(VerificationError, match=message):
+        portable.execute(
+            plan, artifact=artifact, checker=checker, origin=origin, store=tmp_path
+        )
+    assert not (tmp_path / origin.file).exists()
+    with pytest.raises(VerificationError, match="duplicate invocation"):
+        portable.execute(
+            plan, artifact=artifact, checker=checker, origin=origin, store=tmp_path
         )

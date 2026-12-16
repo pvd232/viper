@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import secrets
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from . import _subprocess as subprocess
 from ._cloud import canonical_json_bytes
@@ -38,6 +38,7 @@ from ._entity_probe import Probe
 from ._entity_resolution import EntitySource
 from ._file_identity import identify_path, verification_scope
 from ._metric_signature import MetricSignature
+from ._schema import ProtocolModel
 from .metrics import MetricDraft
 from .outputs import OutputDraft
 from .references import FileIdentity
@@ -147,12 +148,29 @@ def plan(
     )
 
 
-def _dispatch(job: Job) -> tuple[Execution, ...]:
-    """Run one isolated purpose for the entire ordered set of owners."""
+_Job = TypeVar("_Job", bound=ProtocolModel)
+_Result = TypeVar("_Result")
+
+
+def _run_pair(
+    job: _Job, dispatch: Callable[[_Job], _Result]
+) -> tuple[_Result, _Result]:
+    """Launch independent measurement and verification processes concurrently."""
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    verification = job.model_copy(update={"purpose": "verification"})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        left = pool.submit(dispatch, job)
+        right = pool.submit(dispatch, verification)
+        return left.result(), right.result()
+
+
+def _worker_bytes(job: ProtocolModel, *options: str) -> bytes:
+    """Give each worker its own copy of the request and collect its response."""
     from .evidence import VerificationError  # noqa: PLC0415
 
     result = subprocess.run(
-        [sys.executable, "-m", "viper._workers.diagnostic"],
+        [sys.executable, "-m", "viper._workers.diagnostic", *options],
         input=canonical_json_bytes(job),
         capture_output=True,
         timeout=300,
@@ -163,8 +181,15 @@ def _dispatch(job: Job) -> tuple[Execution, ...]:
         raise VerificationError(
             "diagnostic worker failed: " + (detail[-1] if detail else "no result")
         )
+    return result.stdout
+
+
+def _dispatch(job: Job) -> tuple[Execution, ...]:
+    """Decode one isolated worker's ordered set of executions."""
+    from .evidence import VerificationError  # noqa: PLC0415
+
     try:
-        return executions_json.validate_json(result.stdout)
+        return executions_json.validate_json(_worker_bytes(job))
     except ValueError as exc:
         raise VerificationError("invalid invocation evidence or outcome") from exc
 
@@ -207,6 +232,68 @@ def _check_inputs(root: Path, plan: DiagnosticPlan, binary: Path) -> Probe:
     return Probe(binary, plan.checker)
 
 
+def _authorize(origin: Origin, fingerprint: str) -> Authorization:
+    """Allocate distinct execution IDs before either worker sees the plan."""
+    return Authorization(
+        origin=origin,
+        plan=fingerprint,
+        measurement=secrets.token_hex(16),
+        verification=secrets.token_hex(16),
+    )
+
+
+def _reserve(store: Path, auth: Authorization) -> None:
+    """Consume this attempt even if a worker fails or publication stops."""
+    from .evidence import VerificationError  # noqa: PLC0415
+
+    path = store / auth.origin.file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.with_name("authorization.json").open("xb") as stream:
+            stream.write(canonical_json_bytes(auth))
+    except FileExistsError as exc:
+        raise VerificationError(
+            "duplicate invocation or indeterminate attempt"
+        ) from exc
+    if path.exists():
+        raise VerificationError("duplicate invocation file")
+
+
+def _publish(
+    store: Path,
+    auth: Authorization,
+    data: bytes,
+    anchor: tuple[str, str] | None = None,
+) -> DiagnosticRef:
+    """Keep the identity of the exact bytes written after verification."""
+    from .evidence import VerificationError  # noqa: PLC0415
+
+    path = store / auth.origin.file
+    if path.with_name("authorization.json").read_bytes() != canonical_json_bytes(auth):
+        raise VerificationError("diagnostic binding lost its invocation authorization")
+    with path.open("xb") as stream:
+        stream.write(data)
+    return DiagnosticRef(
+        authorization=auth,
+        identity=FileIdentity.from_bytes(data),
+        bitwise_anchor=anchor,
+    )
+
+
+def _read_bytes(store: Path, reference: DiagnosticRef) -> bytes:
+    """Check the owner and the recorded bytes against the caller's reference."""
+    from .evidence import VerificationError  # noqa: PLC0415
+
+    auth = reference.authorization
+    path = store / auth.origin.file
+    if path.with_name("authorization.json").read_bytes() != canonical_json_bytes(auth):
+        raise VerificationError("diagnostic binding lost its invocation authorization")
+    data = path.read_bytes()
+    if FileIdentity.from_bytes(data) != reference.identity:
+        raise VerificationError("diagnostic binding file changed")
+    return data
+
+
 def execute(
     plan: DiagnosticPlan,
     *,
@@ -242,8 +329,6 @@ def execute_many(
     Each worker retains its inputs for this group or an explicit session.
     Run every call for every origin and validate the group before publishing.
     """
-    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
-
     from ._diagnostic_session import current  # noqa: PLC0415
     from ._verification.diagnostic import verify_records  # noqa: PLC0415
     from .evidence import VerificationError  # noqa: PLC0415
@@ -257,15 +342,7 @@ def execute_many(
     except (OSError, ValueError) as exc:
         raise VerificationError("diagnostic binding or runtime changed") from exc
     fingerprint = digest(plan)
-    group = tuple(
-        Authorization(
-            origin=origin,
-            plan=fingerprint,
-            measurement=secrets.token_hex(16),
-            verification=secrets.token_hex(16),
-        )
-        for origin in origins
-    )
+    group = tuple(_authorize(origin, fingerprint) for origin in origins)
     job = Job(
         root=root.resolve(),
         path=artifact,
@@ -281,30 +358,13 @@ def execute_many(
     workers = state.workers if state else None
     if workers is not None:
         workers.reserve(job, store)
-    # Reserve all owners before either worker starts. A failed reservation or
-    # interrupted publication leaves a consumed attempt. Retry with new origins.
     for auth in group:
-        path = store / auth.origin.file
-        path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with path.with_name("authorization.json").open("xb") as stream:
-                stream.write(canonical_json_bytes(auth))
-        except FileExistsError as exc:
-            raise VerificationError(
-                "duplicate invocation or indeterminate attempt"
-            ) from exc
-        if path.exists():
-            raise VerificationError("duplicate invocation file")
+        _reserve(store, auth)
     try:
         if workers is not None:
             left, right = workers.run(job)
         else:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                a = pool.submit(_dispatch, job)
-                b = pool.submit(
-                    _dispatch, job.model_copy(update={"purpose": "verification"})
-                )
-                left, right = a.result(), b.result()
+            left, right = _run_pair(job, _dispatch)
         if len(left) != len(group) or len(right) != len(group):
             raise VerificationError("missing or extra diagnostic execution")
         records = tuple(
@@ -323,17 +383,10 @@ def execute_many(
     for auth, record in zip(group, records, strict=True):
         # Hash and publish the same bytes without an intermediate Python tree.
         data = record.model_dump_json().encode()
-        with (store / auth.origin.file).open("xb") as stream:
-            stream.write(data)
         if workers is not None:
             published[data] = record
-        references.append(
-            DiagnosticRef(
-                authorization=auth,
-                identity=FileIdentity.from_bytes(data),
-                bitwise_anchor=workers.anchor if workers else None,
-            )
-        )
+        anchor = workers.anchor if workers else None
+        references.append(_publish(store, auth, data, anchor))
     if workers is not None:
         workers.checker = job.checked_file
         workers.published = published
@@ -390,13 +443,7 @@ def _read_record(store: Path, reference: DiagnosticRef) -> DiagnosticRecord:
     from ._diagnostic_session import current  # noqa: PLC0415
     from .evidence import VerificationError  # noqa: PLC0415
 
-    auth = reference.authorization
-    path = store / auth.origin.file
-    if path.with_name("authorization.json").read_bytes() != canonical_json_bytes(auth):
-        raise VerificationError("diagnostic binding lost its invocation authorization")
-    data = path.read_bytes()
-    if FileIdentity.from_bytes(data) != reference.identity:
-        raise VerificationError("diagnostic binding file changed")
+    data = _read_bytes(store, reference)
     # Batch.decode_reuse. This lookup follows both file checks and uses
     # complete bytes. Independent readers always take the normal decoder.
     state = current.get()

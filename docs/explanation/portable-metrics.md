@@ -130,8 +130,8 @@ flowchart TB
 The **encoder** writes each requested result in **binary64**, the 64-bit
 floating-point format. It rounds the score from the exact fraction, even
 when the report also includes rounded copies of the four products.
-Authenticating the file that supplied the numbers is a separate
-[PM-08 task](../../contracts/portable-metrics.md).
+[Both workers](../reference/lean-python.md#how-two-workers-produce-one-checked-record)
+check the original file and look up the requested rows independently.
 
 ## How the encoder chooses one binary64 value
 

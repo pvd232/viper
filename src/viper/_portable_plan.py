@@ -212,17 +212,30 @@ def verify(
 ) -> tuple[InputUse, ...]:
     """Verify against a trusted plan or one recovered with Plan.restore."""
     request, uses = _request(original, artifact)
+    _run_checker(original, checker, request, report)
+    return uses
+
+
+def _run_checker(
+    original: Plan, checker: Path, request: bytes, report: bytes | None = None
+) -> bytes:
+    """Evaluate a request or check supplied answers with the same pinned binary."""
     binary = checker.absolute()
     _, before = identify_path(binary, expected=original.checker)
     with TemporaryDirectory() as folder:
         source = Path(folder) / "request.json"
-        answers = Path(folder) / "report.json"
         source.write_bytes(request)
-        answers.write_bytes(report)
-        result = subprocess.run(
-            [binary, "--verify", source, answers], capture_output=True, timeout=30
-        )
-    after = file_observation(binary.lstat())
-    if after != before or result.returncode != 0 or result.stdout != b"true\n":
+        command: list[str | Path] = [binary, "--evaluate", source]
+        if report is not None:
+            answers = Path(folder) / "report.json"
+            answers.write_bytes(report)
+            command = [binary, "--verify", source, answers]
+        result = subprocess.run(command, capture_output=True, timeout=30)
+    if file_observation(binary.lstat()) != before:
+        raise VerificationError("portable checker changed while running")
+    if report is None:
+        if result.returncode:
+            raise VerificationError("portable evaluation failed")
+    elif result.returncode or result.stdout != b"true\n":
         raise VerificationError("portable report verification failed")
-    return uses
+    return result.stdout

@@ -126,7 +126,7 @@ refer to the JSON field named `left`. The second must refer to `right`.
 
 These proofs start with Lean's JSON parser and field readers. Python tests
 exercise the writer. The caller must supply the intended request file.
-[PM-08](../../checklists/portable-metrics.md) will connect it to the saved run.
+[PM-08](../../checklists/portable-metrics.md) connects it to the saved run.
 
 ## How a plan identifies the original rows
 
@@ -155,8 +155,37 @@ unchanged. The first row still contains 13. Requesting 15 there fails.
 The caller establishes which inventory belongs to the producer and keeps
 the plan identity safe. Verification uses a single NPZ file with one set
 of column names. A successful check establishes the answers for the selected
-rows. [PM-08](../../checklists/portable-metrics.md) also requires separate
-worker executions and evidence of which execution produced each report.
+rows.
+
+## How two workers produce one checked record
+
+Create an owner with `diagnostics.new_origin("restart")`. Call
+`portable.execute(plan, artifact=path, checker=binary, origin=owner, store=store)`.
+Keep the returned reference with the owner, separate from the observations.
+It identifies the plan, both executions and the exact bytes of the record.
+
+1. VIPER reserves the run, attempt and stage. It starts two fresh processes
+   with different execution IDs. Each receives the plan and file locations.
+2. Each worker opens the original file, looks up the keys and constructs
+   its own Lean request. [The executable](../../lean/VerifyPortableOutput.lean)
+   runs `--evaluate` to compute each field as an exact fraction and round once.
+3. [The parent](../../src/viper/_portable_execution.py) checks the owner,
+   execution IDs, roles and plan. It compares every recorded use and every
+   output bit. Then it reads the source itself and runs `--verify` on the
+   common answer. If both workers round one third one bit too high, this
+   last check catches it. A failed attempt consumes its ID and publishes
+   no checked result.
+
+Use `portable.reload(plan, reference, artifact=path, checker=binary, store=store)`
+to check the saved bytes and repeat the parent's checks. A new process can
+restore the plan first using its separately retained identity. Use the same
+checker build that the plan identifies.
+
+In the [test](../../tests/test_portable_plan.py), `record.measurement.report`
+contains separation followed by squared distance. `record.address("distance")`
+points to result 1 in the original file because counting starts at zero.
+The input rows for that field are 3, 4, 3, 4. The output position tells you
+where to find the answer. The input rows tell you how to recompute it.
 
 ## Naming and types
 

@@ -24,15 +24,21 @@ to regenerate them. Update the [worked diagrams](../docs/explanation/portable-me
 when the calculation changes.
 
 - [x] **PM-07 · Python authoring.** Save a formula with its version, then have Lean read it. Compare the reconstructed operations with both Lean examples. Detect a changed argument or constant and reject unsupported operations. Verify both formulas with the same checker.
-- [ ] **PM-08 · Trace results to inputs.** Save and reload in a fresh process. Swap two arguments with equal values, change the formula, reuse a previous execution ID and substitute a different checker. Reject each change. Run the [cosine tests](../tests/test_portable_cosine.py) and check that existing records work with the version that wrote them.
+- [x] **PM-08 · Trace results to inputs.** Save and reload in a fresh process. Swap two arguments with equal values, change the formula, reuse a previous execution ID and substitute a different checker. Reject each change. Run the [cosine tests](../tests/test_portable_cosine.py) and check that existing records work with the version that wrote them.
 
 [PM-08A](../docs/reference/lean-python.md#how-a-plan-identifies-the-original-rows)
 saves the formulas, producer, inventory, key assignments and checker identity.
 A fresh process can rebuild the request from a single original file.
-Independent worker execution and recording the owner of each result remain open.
+
+[PM-08B](../docs/reference/lean-python.md#how-two-workers-produce-one-checked-record)
+records two independent executions. The [tests](../tests/test_portable_plan.py)
+recheck the answers in a fresh process and reject matching wrong answers,
+swapped keys with equal values, lost input uses and substituted execution IDs.
+Run `python -m pytest -q tests/test_portable_plan.py tests/test_portable_cosine.py`
+and `python tools/verify_lean.py`.
 
 The [GPU checklist](portable-gpu.md) starts with calls defined directly in
-Lean. PM-07 supplies formulas from Python. PM-08 will link each answer
+Lean. PM-07 supplies formulas from Python. PM-08 links each answer
 to the file and execution that produced it.
 
 ## PM-01 through PM-05 verification

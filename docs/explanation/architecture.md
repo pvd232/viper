@@ -155,6 +155,10 @@ can match the reply to the pending request.
 
 ## 4. How VIPER evaluates a new formula
 
+For a portable formula, [two independent workers](../reference/lean-python.md#how-two-workers-produce-one-checked-record)
+read the original rows and calculate the answer. The parent checks both
+executions against the formula and input file before saving the result.
+
 Users can already run ordinary [Python metrics](../../src/viper/metrics.py).
 For those metrics, VIPER can [rerun the function](../../src/viper/_verification/metrics.py)
 and compare measurements. The Python code defines the arithmetic.
@@ -180,8 +184,8 @@ The word **compiler** here refers to turning a formula into a calculation
 that preserves the requested results. Today the restart plans are written
 explicitly in Lean. The [Python classes](../reference/lean-python.md) can
 describe both formulas. The [standalone checker](../../lean/VerifyPortableOutput.lean)
-can verify a separate report against a request from Python. [PM-08](../../checklists/portable-metrics.md)
-will tie that request to its original run.
+evaluates each worker's request and checks their answers. [PM-08](../../checklists/portable-metrics.md)
+ties that request to its original run.
 
 ### Why cosine and restart separation use different arithmetic
 
