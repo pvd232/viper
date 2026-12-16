@@ -222,6 +222,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [_verification/diagnostic.py](../../src/viper/_verification/diagnostic.py) | Read the file’s ID column again to find the expected rows. Compare both workers’ records before saving and on reload. |
 | [_occurrence.py](../../src/viper/_occurrence.py) | Describe the Python record for one call using the fields generated from Lean. |
 | [portable.py](../../src/viper/portable.py) | Build a formula in Python. Name a vector, average rows, subtract two vectors or take their dot product. |
+| [_portable_plan.py](../../src/viper/_portable_plan.py) | Tie formulas to a producer and vector IDs. Rebuild the Lean request from that file and record each use of each row. |
 | [_portable_expression.py](../../src/viper/_portable_expression.py) | Build vector and scalar expressions. Require the same column names in the same order for subtraction and dot products. |
 | [_portable_types.py](../../src/viper/_portable_types.py) | Require fractions in lowest terms and distinct row numbers. Reject `if expression` because Python needs a Boolean. |
 | [visualization.py](../../src/viper/visualization.py) | Draw an SVG from the measurements in a verified record. |
@@ -386,6 +387,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Reject two matching wrong cosine answers and catch a correct score attached to the wrong row. |
 | [test_portable_expression.py](../../tests/test_portable_expression.py) | Save and read both example formulas. Reject reversed columns, unknown operations, bad row numbers and inexact multipliers. |
 | [PortableExamples.lean](../../tests/PortableExamples.lean) | Compare the six formulas from Python with the original Lean definitions. Detect swapped arguments even when the scores agree. |
+| [test_portable_plan.py](../../tests/test_portable_plan.py) | Load the saved plan in a fresh process and reject exchanged IDs, changed inputs and incorrect answers. |
 | [test_portable_verification.py](../../tests/test_portable_verification.py) | Send restart separation and squared distance to Lean. Change one output bit at a time and check that Lean rejects each altered report. |
 | [test_probe_session.py](../../tests/test_probe_session.py) | Test how Python starts the Lean checker, sends requests and handles bad replies. |
 

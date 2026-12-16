@@ -128,6 +128,36 @@ These proofs start with Lean's JSON parser and field readers. Python tests
 exercise the writer. The caller must supply the intended request file.
 [PM-08](../../checklists/portable-metrics.md) will connect it to the saved run.
 
+## How a plan identifies the original rows
+
+A formula can use one vector twice. For example, `dot(delta, delta)` uses
+the same difference twice. If `delta` is B minus C, the [plan](../../src/viper/_portable_plan.py)
+looks up B and C once each. A successful check returns four uses in order,
+B, C, B, C. Each use records the field, argument name, vector ID and file row.
+
+The [integration test](../../tests/test_portable_plan.py) averages rows
+0, 1 and 2 from collection A. It asks for vector IDs 13, 15 and 21 in that
+order. IDs 13 and 15 have equal weights. Swapping the IDs leaves the mean
+unchanged. The first row still contains 13. Requesting 15 there fails.
+
+1. Pass the approved producer from `diagnostics.source`, its inventory
+   identity and the identity of the Lean executable to `portable.plan`.
+   Supply named scalar formulas in `fields`. The `keys` mapping gives one
+   ID for a vector and a tuple of IDs for a mean, in the requested row order.
+2. Save `plan.to_bytes()`. Retain `FileIdentity.from_bytes(data)` with the
+   owner of the run, separately from the report and the saved plan.
+3. Use `portable.Plan.restore(data, expected=identity)` to check the saved
+   bytes against the identity the owner retained.
+4. Call `portable.verify(plan, report, artifact=path, checker=binary)` with
+   the JSON report as bytes. VIPER checks the file and executable, reads
+   the IDs and weights from the file, and asks Lean to verify the answers.
+
+The caller establishes which inventory belongs to the producer and keeps
+the plan identity safe. Verification uses a single NPZ file with one set
+of column names. A successful check establishes the answers for the selected
+rows. [PM-08](../../checklists/portable-metrics.md) also requires separate
+worker executions and evidence of which execution produced each report.
+
 ## Naming and types
 
 The tag in the `op` field identifies an operation in saved data. For

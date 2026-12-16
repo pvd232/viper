@@ -157,6 +157,24 @@ def _reference(raw: bytes, spec: EntitySpec) -> _Table:
         )
 
 
+def selected_rows(
+    source: EntitySource, raw: bytes, keys: tuple[int, ...]
+) -> tuple[tuple[str, ...], tuple[tuple[int, list[int]], ...]]:
+    """Resolve IDs from the original NPZ columns and preserve every binary32 bit."""
+    entity = source.declaration.entity
+    if entity is None:
+        raise ResolutionError("missing interpretation")
+    table = _reference(raw, entity)
+    positions = _positions(table.keys)
+    try:
+        rows = tuple(positions[key] for key in keys)
+    except KeyError as exc:
+        raise ResolutionError("unknown portable input key") from exc
+    return table.genes, tuple(
+        (row, np.frombuffer(table.rows[row], dtype="<u4").tolist()) for row in rows
+    )
+
+
 def packed_source(source: EntitySource, raw: bytes) -> bytes:
     """Use the same independent NPZ interpretation for numeric certification."""
     entity = source.declaration.entity

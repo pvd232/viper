@@ -3,7 +3,23 @@
 from __future__ import annotations
 
 from . import _portable_expression as _expr
+from ._portable_plan import InputUse, Plan, plan, verify
 from ._portable_types import Axis, Positions, Rational
+
+__all__ = [
+    "InputUse",
+    "Plan",
+    "Rational",
+    "add",
+    "dot",
+    "input",
+    "mean",
+    "plan",
+    "scale",
+    "sub",
+    "verify",
+    "vsub",
+]
 
 
 def input(

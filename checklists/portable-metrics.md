@@ -26,6 +26,11 @@ when the calculation changes.
 - [x] **PM-07 · Python authoring.** Save a formula with its version, then have Lean read it. Compare the reconstructed operations with both Lean examples. Detect a changed argument or constant and reject unsupported operations. Verify both formulas with the same checker.
 - [ ] **PM-08 · Trace results to inputs.** Save and reload in a fresh process. Swap two arguments with equal values, change the formula, reuse a previous execution ID and substitute a different checker. Reject each change. Run the [cosine tests](../tests/test_portable_cosine.py) and check that existing records work with the version that wrote them.
 
+[PM-08A](../docs/reference/lean-python.md#how-a-plan-identifies-the-original-rows)
+saves the formulas, producer, inventory, key assignments and checker identity.
+A fresh process can rebuild the request from a single original file.
+Independent worker execution and recording the owner of each result remain open.
+
 The [GPU checklist](portable-gpu.md) starts with calls defined directly in
 Lean. PM-07 supplies formulas from Python. PM-08 will link each answer
 to the file and execution that produced it.
