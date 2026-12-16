@@ -37,6 +37,12 @@ swapped keys with equal values, lost input uses and substituted execution IDs.
 Run `python -m pytest -q tests/test_portable_plan.py tests/test_portable_cosine.py`
 and `python tools/verify_lean.py`.
 
+[Revision c3121cd](https://github.com/pvd232/viper/commit/c3121cd1f9a17918a5b15499a65c3389ac4a118a) passed
+165 focused tests on each host and 59 more diagnostic tests on Linux.
+Lean 4.37.0 replayed the proofs on both hosts. The [comparison](../evidence/portable-metrics/PM-08/20261216T071124Z-c3121cd1/comparison.json)
+records the commands and hashes. The same six-row example produced identical
+bits for separation and squared distance on macOS arm64 and Linux x86-64.
+
 The [GPU checklist](portable-gpu.md) starts with calls defined directly in
 Lean. PM-07 supplies formulas from Python. PM-08 links each answer
 to the file and execution that produced it.
