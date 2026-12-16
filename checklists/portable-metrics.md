@@ -58,6 +58,24 @@ passed for 64 declarations. From the repository root,
 `python -m pytest -q tests/test_portable_cosine.py --disable-warnings --maxfail=1`
 passed all five tests.
 
+## PM-07 schema verification
+
+[Implementation 9d44ccc](https://github.com/pvd232/viper/commit/9d44ccce5b12a22a911ecc0053902e11277f9032)
+derives the private models for all seven constructors. On Linux x86-64 with
+Lean 4.37.0, `make check-lean` replayed 33 modules, passed the axiom audit and
+matched all three generated files byte for byte. In an isolated copy, an edit
+to the generated Python file failed the comparison. Reversing only the right
+operand's axis in the Lean dot constructor failed reflection.
+
+On macOS arm64, `python -m pytest -q tests/test_documentation.py tests/test_workflow_documentation.py tests/test_portable_expression.py --tb=short --maxfail=2`
+passed 48 tests, including 17 expression tests. All six Mermaid diagrams
+rendered in light and dark themes.
+
+Running `python tools/verify_portable_output.py` on both hosts preserved the
+[ordered five-field report](../evidence/portable-metrics/PM-07/20261216T045132Z-8cd6925f/comparison.json) and its PM-06 input and result
+digests. This verifies the Lean example after naming its operands. The Python
+authoring interface and the Lean request decoder remain open.
+
 ## Where files go
 
 These conventions apply to portable metrics. Keep shared library guarantees here. Applications own their input selection, private data and acceptance results.
