@@ -220,6 +220,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [_diagnostic_session.py](../../src/viper/_diagnostic_session.py) | Keep two workers alive between calls. Check that each repetition has fresh IDs and compare incoming replies byte by byte. |
 | [_verification/diagnostic.py](../../src/viper/_verification/diagnostic.py) | Read the file’s ID column again to find the expected rows. Compare both workers’ records before saving and on reload. |
 | [_occurrence.py](../../src/viper/_occurrence.py) | Describe the Python record for one call using the fields generated from Lean. |
+| [portable.py](../../src/viper/portable.py) | Build a formula in Python. Name a vector, average rows, subtract two vectors or take their dot product. |
 | [_portable_expression.py](../../src/viper/_portable_expression.py) | Build vector and scalar expressions. Require the same column names in the same order for subtraction and dot products. |
 | [_portable_types.py](../../src/viper/_portable_types.py) | Require fractions in lowest terms and distinct row numbers. Reject `if expression` because Python needs a Boolean. |
 | [visualization.py](../../src/viper/visualization.py) | Draw an SVG from the measurements in a verified record. |

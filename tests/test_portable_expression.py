@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from tests._documentation import ROOT, python_blocks
+from viper import portable
 from viper._portable_expression import (
     EXPRESSION_VERSION,
     Add,
@@ -40,6 +42,35 @@ def test_constructor_partition_and_schema() -> None:
             assert model["additionalProperties"] is False
             for field in model["properties"].values():
                 assert field["description"]
+
+
+@pytest.mark.documentation(("docs/reference/lean-python.md", "python", (0,)))
+def test_portable_vector_builders() -> None:
+    """Build the documented formula and check each argument against the Lean model."""
+    document = ROOT / "docs/reference/lean-python.md"
+    program = python_blocks(document.read_text())[0]
+    namespace: dict[str, object] = {}
+    exec(compile(program, str(document), "exec"), namespace)
+
+    mean = Mean(collection_name="A", axis=AXIS, expected_positions=(4, 9, 12))
+    delta = VectorSub(left=mean, right=Input(role="b", axis=AXIS))
+    expected = Dot(left=delta, right=delta)
+    actual = namespace["distance_squared"]
+    assert isinstance(actual, Dot)
+    assert actual == expected
+    assert SCALAR.validate_json(SCALAR.dump_json(actual)) == expected
+
+
+def test_portable_vector_arguments() -> None:
+    """Reject reversed columns and repeated rows before the metric can run."""
+    a = portable.input("a", AXIS)
+    b = portable.input("b", AXIS[::-1])
+    with pytest.raises(ValidationError, match="vector axes differ"):
+        portable.vsub(a, b)
+    with pytest.raises(ValidationError, match="vector axes differ"):
+        portable.dot(a, b)
+    with pytest.raises(ValidationError, match="duplicate source position"):
+        portable.mean("A", AXIS, (4, 4, 12))
 
 
 def test_squared_distance() -> None:

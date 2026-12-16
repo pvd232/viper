@@ -25,16 +25,23 @@ the two vectors already specify the order.
 
 ## Building a formula in Python
 
-The `viper.portable` functions under development let you describe a calculation
-one line at a time. Suppose each vector has columns `("x", "y")`. You want
-the squared distance from vector b to the mean of three rows in collection A.
+Use [viper.portable](../../src/viper/portable.py) to build a formula one
+operation at a time. This example describes the squared distance from
+vector b to the mean of three rows in collection A.
 
-| Python call | What the generated class records |
-| --- | --- |
-| `a = portable.mean("A", ("x", "y"), (4, 9, 12))` | `Mean` lists the three rows to average in each column. |
-| `b = portable.input("b", ("x", "y"))` | `Input` names the vector to supply when the formula runs. |
-| `delta = portable.vsub(a, b)` | `VectorSub` records which vector to subtract from which. |
-| `distance_squared = portable.dot(delta, delta)` | `Dot` uses the difference twice. |
+```python
+from viper import portable
+
+columns = ("x", "y")
+a = portable.mean("A", columns, (4, 9, 12))
+b = portable.input("b", columns)
+delta = portable.vsub(a, b)
+distance_squared = portable.dot(delta, delta)
+```
+
+`mean` records which rows to average in each column. `input` records
+the name of the vector the caller must supply. `vsub` subtracts b from
+the mean. `dot` uses that difference twice.
 
 If the mean is `(4, 6)` and b is `(1, 2)`, the difference is `(3, 4)`.
 The squared distance is $3^2 + 4^2 = 25$. At this point Python holds the
@@ -73,7 +80,7 @@ flowchart TB
     E["Lean operation definitions"] --> G["Read argument and result types"]
     G --> P["Generate Python classes"]
     G --> S["List the operation tags"]
-    A["Functions in viper.portable"] -.-> P
+    A["Functions in viper.portable"] --> P
     P -.-> R["Save the formula and requested outputs"]
     S -.-> R
     R -.-> D["Lean reads and checks the formula"]
