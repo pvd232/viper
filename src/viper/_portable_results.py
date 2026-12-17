@@ -3,24 +3,18 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
 from . import _portable_run as run
+from . import _portable_summary as summary
 from . import diagnostics
 from . import ontology as o
 from ._portable_run import MetricEvidence
-from ._portable_summary import (
-    Classification,
-    Diagnostic,
-    Observation,
-    SummaryField,
-    SummaryPlan,
-    summarize,
-)
+from ._portable_summary import Observation, SummaryField, summarize
 from ._storage_registry import StorageRegistryError
 from .evidence import VerificationError
 from .references import FileIdentity, ResolvedFileRef
@@ -29,7 +23,15 @@ from .storage import ArtifactStore
 View = Literal["table", "figure"]
 Projection = tuple[tuple[o.ArtifactRef, ...], ...]
 Bindings = tuple[tuple[str, o.ArtifactRef], ...]
-Summaries = dict[o.ArtifactRef, tuple[MetricEvidence, o.ArtifactRef]]
+Summaries = dict[
+    o.ArtifactRef,
+    tuple[
+        MetricEvidence,
+        o.ArtifactRef,
+        tuple[str, dict[str, str], tuple[Observation, ...]],
+    ],
+]
+Selections = tuple[str, dict[str, str], tuple[tuple[Observation, ...], ...]]
 Subject = o.MetricResult | o.ReferenceResult | o.Application
 
 
@@ -47,33 +49,31 @@ def _catalog(*, write: bool = False) -> Iterator[o.Records]:
 
 def _groups(
     records: o.Records, summaries: tuple[o.ArtifactRef, ...], cache: Summaries
-) -> tuple[tuple[SummaryPlan, ...], Bindings]:
-    """Bind each original computation and exact payload separately from its output."""
-    selections: list[SummaryPlan] = []
-    groups: set[str] = set()
+) -> tuple[Selections, Bindings]:
+    """Bind exact evidence and require one interpretation across distinct groups."""
+    common = None
+    groups: dict[str, tuple[Observation, ...]] = {}
     arguments: list[tuple[str, o.ArtifactRef]] = []
     for i, ref in enumerate(summaries):
         if ref not in cache:
             cache[ref] = run.summary_evidence(records, ref)
-        saved, evidence = cache[ref]
-        plan = saved.source
-        if not isinstance(plan, SummaryPlan):
-            raise VerificationError("expected a summary")
-        if (
-            selections and plan.diagnostic != selections[0].diagnostic
-        ) or plan.group in groups:
+        _, evidence, (field, metadata, members) = cache[ref]
+        group = members[0].group
+        if group in groups or (common is not None and common != (field, metadata)):
             raise VerificationError("mixed or repeated diagnostic groups")
-        groups.add(plan.group)
-        selections.append(plan)
+        common = field, metadata
+        groups[group] = members
         arguments.append((f"producer_{i}", records.read(ref, o.MetricResult).producer))
         arguments.append((f"evidence_{i}", evidence))
-    return tuple(selections), tuple(arguments)
+    if common is None:
+        raise VerificationError("empty diagnostic result")
+    return (*common, tuple(groups.values())), tuple(arguments)
 
 
 def _definition(arguments: Bindings, count: int) -> o.Definition:
     return o.Definition(
         purpose="diagnostic",
-        implementation=FileIdentity.from_bytes(b"viper/portable-diagnostic/2").sha256,
+        implementation=FileIdentity.from_bytes(b"viper/portable-diagnostic/3").sha256,
         inputs=tuple(k for k, _ in arguments),
         outputs=tuple(f"group_{i}" for i in range(count)),
     )
@@ -97,7 +97,7 @@ def _publish(
 
 def _diagnostic(
     records: o.Records, ref: o.ArtifactRef, cache: Summaries
-) -> tuple[o.ReferenceResult, tuple[SummaryPlan, ...]]:
+) -> tuple[o.ReferenceResult, Selections]:
     """Require the precise producing call and evidence at every group position."""
     result = records.resolve(ref)
     if ref.selector or not isinstance(result, o.ReferenceResult) or not result.fields:
@@ -106,7 +106,7 @@ def _diagnostic(
     if records.read(app.definition, o.Definition).purpose != "diagnostic":
         raise VerificationError("expected a diagnostic result")
     plans, arguments = _groups(records, tuple(v for _, v in result.fields), cache)
-    definition = _definition(arguments, len(plans))
+    definition = _definition(arguments, len(result.fields))
     if (
         app.definition != o.reference(definition)
         or app.arguments != arguments
@@ -219,7 +219,7 @@ class _Session:
         """Check each original measurement once per operation."""
         if ref not in self.results:
             saved = run.evidence(ref)
-            if isinstance(saved.source, SummaryPlan):
+            if isinstance(saved.source, o.Application):
                 raise VerificationError("expected original measurement")
             if self.verify:
                 self.check(saved)
@@ -228,64 +228,45 @@ class _Session:
 
     def check(self, result: MetricEvidence) -> None:
         """Rebuild each claim from its sources, including exclusions."""
-        if isinstance(result.source, SummaryPlan):
-            plan = result.source
-            bound, rows = self.bind(
-                plan.diagnostic,
-                plan.group,
-                tuple(row for row, _ in plan.members),
-                result.checker,
-            )
-            if (
-                bound != plan
-                or summarize(rows, self.binary(result.checker)) != result.calculation
-            ):
+        if isinstance(result.source, o.Application):
+            with _catalog() as records:
+                field, _, members = summary.unbind(records, result.source)
+            rows = self.operands(field, members, result.checker)
+            if summarize(rows, self.binary(result.checker)) != result.calculation:
                 raise VerificationError("different summary or measurement address")
         else:
             source = ArtifactStore().resolve(result.source)
             run.replay(result, source, self.binary(result.checker))
 
-    def bind(
+    def operands(
         self,
-        policy: Diagnostic,
-        group: str,
+        field: str,
         observations: tuple[Observation, ...],
         checker: ResolvedFileRef,
-    ) -> tuple[SummaryPlan, list[tuple[bool, Fraction]]]:
-        """Recover evidence for each occurrence, even an explicitly excluded one."""
-        members = []
+    ) -> list[tuple[bool, Fraction]]:
+        """Authenticate every measurement, including the excluded ones."""
         rows = []
         for row in observations:
-            decision: Classification = "excluded"
             if row.metric_id is not None:
                 saved = self.read(row.metric_id)
                 if not run._matches(saved.checker, checker):
                     raise VerificationError("different measurement checker")
-                q = saved.scalar(policy.field)
-                rows.append((row.exclusion is None, q))
-                if row.exclusion is None:
-                    decision = "reversal" if q < 0 else "tie" if q == 0 else "positive"
-            members.append((row, decision))
-        try:
-            return SummaryPlan(
-                diagnostic=policy, group=group, members=tuple(members)
-            ), rows
-        except ValueError as exc:
-            raise VerificationError(f"invalid group selection: {exc}") from exc
+                rows.append((row.exclusion is None, saved.scalar(field)))
+        return rows
 
 
 def diagnose(
-    policy: Diagnostic, observations: tuple[Observation, ...]
-) -> o.ArtifactRef:
-    """Publish verified summaries and their ordered references."""
-    groups: dict[str, list[Observation]] = {}
-    for row in observations:
-        groups.setdefault(row.group, []).append(row)
+    observations: tuple[Observation, ...],
+    *,
+    field: str,
+    metadata: Mapping[str, str] | None = None,
+) -> o.ArtifactRef[o.ReferenceResult]:
+    """Apply the exact mean and reversal fraction to each observed partition."""
+    groups = summary.partition(observations)
+    description = dict(metadata) if metadata is not None else {}
     first = next(
         (row.metric_id for row in observations if row.metric_id is not None), None
     )
-    if not groups:
-        raise VerificationError("specify at least one comparison group")
     with ExitStack() as stack:
         session = _Session(stack, verify=False)
         if first is None:
@@ -298,29 +279,33 @@ def diagnose(
         else:
             checker = session.read(first).checker
         binary = session.binary(checker)
+        operands = [session.operands(field, members, checker) for members in groups]
+        authorized = []
+        with _catalog(write=True) as records:
+            for members in groups:
+                app = summary.bind(field, description, members, publish=records)
+                owner = diagnostics.new_origin("summary")
+                auth = diagnostics._authorize(owner, run.fingerprint(app, checker))
+                run.issue(records, app, auth)
+                authorized.append((app, auth))
         verified: list[MetricEvidence] = []
-        store = ArtifactStore()
-        for group, members in groups.items():
-            selection, rows = session.bind(policy, group, tuple(members), checker)
-            owner = diagnostics.new_origin("summary")
-            auth = diagnostics._authorize(owner, selection.fingerprint(checker))
-            run._issue(store, selection, auth)
+        for (app, auth), rows in zip(authorized, operands, strict=True):
             stats = summarize(rows, binary)
-            path = run.result_path(owner)
+            path = run.result_path(auth.origin)
             metric = MetricEvidence(
                 schema_version=3,
                 path=path,
                 authorization=auth,
                 calculation=stats,
-                source=selection,
+                source=app,
                 checker=checker,
             )
             verified.append(metric)
         # All summary outcomes and the diagnostic commit or roll back together.
-        with o.Catalog(store.registry).transaction(write=True) as records:
+        with _catalog(write=True) as records:
             refs = tuple(run.publish_summary(records, saved) for saved in verified)
             plans, arguments = _groups(records, refs, {})
-            if plans != tuple(saved.source for saved in verified):
+            if plans != (field, description, groups):
                 raise VerificationError("different diagnostic selection")
             return _publish(records, arguments, refs)
 
@@ -329,12 +314,12 @@ def _replay(cache: Summaries) -> None:
     """Release the registry snapshot before running numerical verification."""
     with ExitStack() as stack:
         session = _Session(stack, verify=True)
-        for saved, _ in cache.values():
+        for saved, _, _ in cache.values():
             session.check(saved)
 
 
-def selections(ref: o.ArtifactRef, *, verify: bool = False) -> tuple[SummaryPlan, ...]:
-    """Recover the authorized grouping, optionally replaying its measurements."""
+def selections(ref: o.ArtifactRef, *, verify: bool = False) -> Selections:
+    """Read the field, descriptive metadata and ordered groups of observations."""
     cache: Summaries = {}
     with _catalog() as records:
         _, plans = _diagnostic(records, ref, cache)

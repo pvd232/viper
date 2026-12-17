@@ -102,7 +102,7 @@ _portable_radix.py,Batch,implementation,,open,"Test deletion against callers of 
 _portable_resident.py,Dot,implementation,Dot,open,"Test deletion against callers of name, left, right"
 _portable_resident.py,Shared,implementation,Shared,open,"Test deletion against callers of numerators, denominator"
 _portable_resident.py,Program,definition,Program,open,"Test deletion against callers of values, evaluate, shared, project"
-_portable_results.py,_Session,implementation,,open,"Test deletion against callers of __init__, binary, read, check, bind"
+_portable_results.py,_Session,implementation,,open,"Test deletion against callers of __init__, binary, read, check, operands"
 _portable_run.py,MetricEvidence,evidence,,open,"Test deletion against callers of check_evidence, fields, exact, scalar, __getitem__"
 _portable_scalar_inputs.py,SourceBinding,application,SourceBinding,open,"Test deletion against callers of name, selection"
 _portable_scalar_inputs.py,Binding,application,Binding,open,"Test deletion against callers of name, selection, coordinate"
@@ -125,8 +125,6 @@ _portable_sharing.py,Use,provenance,Use,open,"Test deletion against callers of a
 _portable_sharing.py,Node,implementation,Node,open,"Test deletion against callers of op, children"
 _portable_sharing.py,Graph,implementation,Graph,open,"Test deletion against callers of uses, links, nodes, roots, sharing"
 _portable_summary.py,Observation,observation,,open,Test deletion against callers of require_evidence
-_portable_summary.py,Diagnostic,definition,,open,Test deletion against callers of save
-_portable_summary.py,SummaryPlan,definition,,open,"Test deletion against callers of check_members, fingerprint"
 _portable_summary.py,Statistics,evidence,,open,"Test deletion against callers of check_defined, exact"
 _portable_trace.py,Operation,implementation,,open,"Test deletion against callers of tag, children, axis, rows, factor"
 _portable_trace.py,Trace,evidence,,open,"Test deletion against callers of route, authorization, purpose, execution, nodes, uses, roots, visits"

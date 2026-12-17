@@ -34,6 +34,13 @@ run_cmd do
     ``Ontology.Erasure.report_echo,
     ``Ontology.Erasure.report_erasure,
     ``Ontology.Erasure.field_required,
+    ``Ontology.Erasure.question_erasure,
+    ``Ontology.Erasure.summary_plan_erasure,
+    ``Ontology.Erasure.membership_injective,
+    ``Ontology.Erasure.operand_selector_faithful,
+    ``Ontology.Erasure.classification_erasure,
+    ``Ontology.Erasure.exclusion_required,
+    ``Ontology.Erasure.missing_field_required,
     ``Ontology.Erasure.anonymous_product,
     ``Ontology.Erasure.adapter_coverage,
   ]

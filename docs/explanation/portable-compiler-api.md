@@ -151,7 +151,7 @@ One call to a metric produces one `MetricResult`. A metric can return a single s
 |---|---|---|
 | `Metric` | Define the mathematical quantity and requested fields. | Four products, two averages and their difference. |
 | `MetricResult` | Bind one application to its inputs, ordered values and evidence. | One comparison of programs 13 and 9 across restarts r and s. |
-| `Diagnostic` | Specify a question, subjects, comparisons, grouping, validity policy and interpretation. | How often do the programs exchange identities across restarts? |
+| `diagnose` | Partition observations by their group and reduce the eligible exact values. | How often do the programs exchange identities across restarts? |
 | `ReferenceResult` | Keep ordered summary references. Each summary resolves its selection and exact statistics. | Which comparisons reversed, with references to the mean separation and reversal fraction. |
 | `Application` | Bind presentation parameters and diagnostic inputs once. | A heatmap and a table can use the same diagnostic result. |
 
@@ -168,15 +168,18 @@ The [two-question regression](../../tests/test_portable_metric_reuse.py) exercis
 Use `plan.measure(artifact=path, checker=checker)` to obtain a fresh standalone measurement ID. The example below uses an existing `separation` field. Each subject names one comparison within a group. Supplying `exclusion` preserves the reason while removing that observation from both denominators.
 
 ```python
-question = portable.Diagnostic(
-    question="How often does the ordering reverse?",
-    field="separation",
-    group_by="program pair",
-    inclusion="Use every eligible comparison once.",
-    interpretation="A negative gap indicates a reversal.",
-)
 row = portable.Observation(subject="2/3", group="13/15", metric_id=result_id)
-diagnostic_id = question.save((row,))
+diagnostic_id = portable.diagnose(
+    (row,),
+    field="separation",
+    metadata={
+        "question": "How often does the ordering reverse?",
+        "group_by": "program pair",
+        "inclusion": "Use every eligible comparison once.",
+        "interpretation": "A negative gap indicates a reversal.",
+    },
+)
+field, metadata, groups = portable.selections(diagnostic_id)
 table_id = portable.report(
     title="Reversals", kind="table", field="reversal_fraction",
     diagnostics=(diagnostic_id,),
@@ -185,6 +188,8 @@ table = portable.load(table_id)
 rate = portable.exact(portable.project(table_id)[0][0])
 replayed = portable.audit(table_id)
 ```
+
+The caller constructs the observations and exclusion reasons. The metadata describes those choices. Each group becomes a metric application binding the ordered subjects, selected fields and reasons. A group with only failed measurements retains the requested field explicitly. The original measurement owns its exact values, so repeated groups can recover classifications offline. Audit compares the registered exact values with the original evidence and replays both workers.
 
 `load` authenticates one artifact. A saved report is an `Application` with title, kind, field and ordered diagnostic references. Repeating the request returns the same reference. Only a renderer producing new artifacts needs an execution and result. Use `portable.selections(diagnostic_id, verify=True)` for a checked inventory of the original observations and exclusions. The first index in `project()` selects a diagnostic occurrence and the second selects a group. Repeated uses retain their original positions. `portable.exact` reads a rational value or `None` for an undefined statistic from the local catalog. Rendering belongs to the application. Use `audit` to follow every saved dependency, including excluded measurements, and replay the numerical checks. Each invocation checks shared inputs once. The caller supplies the authorized subject-to-ID map and the scientific grouping rule. The BAMI adapter independently compares that inventory against each saved selection.
 

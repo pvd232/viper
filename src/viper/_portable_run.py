@@ -16,6 +16,7 @@ from typing import Literal, Self
 from pydantic import Field, TypeAdapter, model_validator
 
 from . import _portable_execution as execution
+from . import _portable_summary as summary
 from . import _portable_trace as tracing
 from . import diagnostics
 from . import ontology as o
@@ -23,7 +24,7 @@ from ._cloud import canonical_json_bytes
 from ._diagnostic import Authorization, Origin
 from ._file_identity import identify_path, open_file
 from ._portable_plan import Plan
-from ._portable_summary import Statistics, SummaryPlan
+from ._portable_summary import Statistics
 from ._schema import ProtocolModel, RelPath
 from ._storage_registry import StorageRegistryError
 from ._verification.paths import run_root
@@ -63,7 +64,7 @@ class MetricEvidence(ProtocolModel):
     calculation: execution.Record | Statistics = Field(
         description="Worker evidence or independently checked grouped statistics."
     )
-    source: ResolvedFileRef | SummaryPlan = Field(
+    source: ResolvedFileRef | o.Application = Field(
         description="Original file or ordered field selection for an audit."
     )
     checker: ResolvedFileRef = Field(description="Pinned Lean checker for an audit.")
@@ -79,21 +80,15 @@ class MetricEvidence(ProtocolModel):
             raise VerificationError("result path differs from its producing run")
         record = self.calculation
         if isinstance(record, Statistics):
-            if not isinstance(
-                self.source, SummaryPlan
-            ) or self.authorization.plan != self.source.fingerprint(self.checker):
-                raise VerificationError("different summary selection or checker")
-            decisions = [decision for _, decision in self.source.members]
-            if (
-                record.denominator != len(decisions) - decisions.count("excluded")
-                or record.ties != decisions.count("tie")
-                or (
-                    record.denominator
-                    and record.reversal_fraction
-                    != Fraction(decisions.count("reversal"), record.denominator)
-                )
+            if not isinstance(self.source, o.Application) or (
+                self.authorization.plan != fingerprint(self.source, self.checker)
             ):
-                raise VerificationError("summary differs from retained decisions")
+                raise VerificationError("different summary selection or checker")
+            names = [key for key, _ in self.source.arguments]
+            count = sum(k.startswith("subject_") for k in names)
+            excluded = sum(k.startswith("exclusion_") for k in names)
+            if record.denominator != count - excluded:
+                raise VerificationError("summary differs from retained membership")
             return self
         if not isinstance(self.source, ResolvedFileRef):
             raise VerificationError("expected original metric input")
@@ -210,7 +205,8 @@ def _execute(
         auth = diagnostics._authorize(owner, execution.fingerprint(plan))
         # Persist assignment before either worker starts. A failed launch leaves
         # a recoverable authorization, with no completed outcome.
-        _issue(store, plan, auth)
+        with o.Catalog(store.registry).transaction(write=True) as records:
+            issue(records, plan, auth)
         record = execution.compute_verified(plan, auth, artifact, checker)
 
         # Archive verified dependencies before making a result discoverable.
@@ -387,73 +383,67 @@ def replay(saved: MetricEvidence, source: Path, binary: Path) -> None:
     )
 
 
-_locator = TypeAdapter(ResolvedFileRef | ArtifactPointer)
+_locator = TypeAdapter(
+    tuple[ResolvedFileRef | ArtifactPointer, tuple[tuple[str, Fraction], ...]]
+)
+
+
+def fingerprint(app: o.Application, checker: ResolvedFileRef) -> str:
+    """Authorize the complete argument order and the exact checker."""
+    return FileIdentity.from_bytes(
+        canonical_json_bytes(app) + canonical_json_bytes(checker)
+    ).sha256
 
 
 def _request(
-    plan: Plan | SummaryPlan, auth: Authorization
-) -> tuple[o.Definition, o.Data, o.Assignment]:
-    """Separate frozen behavior from concrete operands and issuance."""
-    if isinstance(plan, SummaryPlan):
-        formula = b"viper/summary/1"
-        outputs = ("mean", "reversal_fraction")
-        data = o.Data(
-            format="viper/portable-summary/1", content=canonical_json_bytes(plan)
-        )
+    plan: Plan | o.Application, auth: Authorization, records: o.Records | None = None
+) -> o.Assignment:
+    """Compile a vector formula or use the already bound aggregate application."""
+    if isinstance(plan, o.Application):
+        app = plan
     else:
         spec = plan.model_dump(mode="json", include={"fields", "version", "rounding"})
         formula = json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()
-        outputs = tuple(f.name for f in plan.fields)
         data = o.Data(format="viper/portable-plan/1", content=plan.to_bytes())
-    definition = o.Definition(
-        purpose="metric",
-        implementation=FileIdentity.from_bytes(formula).sha256,
-        inputs=("request",),
-        outputs=outputs,
-        nullable=outputs if isinstance(plan, SummaryPlan) else (),
-    )
-    app = o.Application(
-        definition=o.reference(definition), arguments=(("request", o.reference(data)),)
-    )
-    return (
-        definition,
-        data,
-        o.Assignment(scope="portable/" + auth.origin.file, calls=(app,)),
-    )
-
-
-def _issue(
-    store: ArtifactStore, plan: Plan | SummaryPlan, auth: Authorization
-) -> o.ArtifactRef:
-    """Bind a single request before computing and keep issuance idempotent."""
-    definition, data, request = _request(plan, auth)
-    catalog = o.Catalog(store.registry)
-    with catalog.transaction(write=True) as records:
-        records.publish(definition)
-        records.publish(data)
-        assignment = records.issue(request)
-        records.attach(
-            "authorization",
-            assignment,
-            o.Data(
-                format="viper/portable-authorization/1",
-                content=canonical_json_bytes(auth),
-            ),
+        definition = o.Definition(
+            purpose="metric",
+            implementation=FileIdentity.from_bytes(formula).sha256,
+            inputs=("request",),
+            outputs=tuple(f.name for f in plan.fields),
         )
-    return assignment
+        if records is not None:
+            records.publish(definition)
+            records.publish(data)
+        app = o.Application(
+            definition=o.reference(definition),
+            arguments=(("request", o.reference(data)),),
+        )
+    return o.Assignment(scope="portable/" + auth.origin.file, calls=(app,))
 
 
-def _plan(saved: MetricEvidence) -> Plan | SummaryPlan:
+def issue(records: o.Records, plan: Plan | o.Application, auth: Authorization) -> None:
+    """Bind the approved inputs in the caller's transaction before computation."""
+    assignment = records.issue(_request(plan, auth, records))
+    records.attach(
+        "authorization",
+        assignment,
+        o.Data(
+            format="viper/portable-authorization/1", content=canonical_json_bytes(auth)
+        ),
+    )
+
+
+def _plan(saved: MetricEvidence) -> Plan | o.Application:
     if isinstance(saved.calculation, execution.Record):
         return saved.calculation.plan
-    if isinstance(saved.source, SummaryPlan):
+    if isinstance(saved.source, o.Application):
         return saved.source
     raise VerificationError("invalid summary source")
 
 
 def _result(saved: MetricEvidence) -> tuple[o.Execution, o.MetricResult]:
     auth = saved.authorization
-    _, _, request = _request(_plan(saved), auth)
+    request = _request(_plan(saved), auth)
     producer = o.Execution(
         assignment=o.reference(request), starts=(auth.measurement, auth.verification)
     )
@@ -478,6 +468,26 @@ def _result(saved: MetricEvidence) -> tuple[o.Execution, o.MetricResult]:
 _summary_payload = TypeAdapter(tuple[ResolvedFileRef, Statistics])
 
 
+def _operands(
+    records: o.Records, ref: o.ArtifactRef
+) -> tuple[ResolvedFileRef | ArtifactPointer, tuple[tuple[str, Fraction], ...]]:
+    """Read exact fields once from their original owner's local evidence."""
+    target = records.lookup("portable", ref.digest)
+    if target is None:
+        raise VerificationError("missing metric evidence")
+    data = records.read(target, o.Data)
+    if data.format != "viper/portable-evidence/2":
+        raise VerificationError("expected original measurement")
+    locator, exact = _locator.validate_json(data.content)
+    result = records.read(ref, o.MetricResult)
+    rounded = tuple(
+        (k, int.from_bytes(struct.pack(">d", float(q)), "big")) for k, q in exact
+    )
+    if rounded != result.fields or _locator.dump_json((locator, exact)) != data.content:
+        raise VerificationError("different exact fields or locator")
+    return locator, exact
+
+
 def publish_summary(records: o.Records, saved: MetricEvidence) -> o.ArtifactRef:
     """Retain exact fields locally. The issued call holds the selection."""
     if not isinstance(saved.calculation, Statistics):
@@ -498,16 +508,27 @@ def publish_summary(records: o.Records, saved: MetricEvidence) -> o.ArtifactRef:
 
 def summary_evidence(
     records: o.Records, ref: o.ArtifactRef
-) -> tuple[MetricEvidence, o.ArtifactRef]:
-    """Join a summary to its plan and evidence in the local catalog."""
+) -> tuple[
+    MetricEvidence,
+    o.ArtifactRef,
+    tuple[str, dict[str, str], tuple[summary.Observation, ...]],
+]:
+    """Recover a group and check exact statistics against its selected sources."""
     if ref.selector:
         raise VerificationError("expected a whole summary")
     logical = records.read(ref, o.MetricResult)
     producer = records.read(o.ArtifactRef(digest=logical.producer.digest), o.Execution)
     app = records.read(logical.producer, o.Application)
-    if len(app.arguments) != 1 or app.arguments[0][0] != "request":
-        raise VerificationError("invalid summary arguments")
-    request = records.read(app.arguments[0][1], o.Data)
+    field, metadata, members = summary.unbind(records, app)
+    rows = []
+    for row in members:
+        if row.metric_id is None:
+            continue
+        _, fields = _operands(records, row.metric_id)
+        values = dict(fields)
+        if field not in values:
+            raise VerificationError("unknown metric field")
+        rows.append((row.exclusion is None, values[field]))
     approval = records.lookup("authorization", producer.assignment.digest)
     target = records.lookup("portable", ref.digest)
     if approval is None or target is None:
@@ -515,8 +536,7 @@ def summary_evidence(
     auth = records.read(approval, o.Data)
     data = records.read(target, o.Data)
     if (
-        request.format != "viper/portable-summary/1"
-        or auth.format != "viper/portable-authorization/1"
+        auth.format != "viper/portable-authorization/1"
         or data.format != "viper/summary-evidence/1"
     ):
         raise VerificationError("expected summary evidence")
@@ -527,11 +547,12 @@ def summary_evidence(
         path=result_path(authorization.origin),
         authorization=authorization,
         calculation=stats,
-        source=SummaryPlan.model_validate_json(request.content),
+        source=app,
         checker=checker,
     )
     if (
-        _result(saved) != (producer, logical)
+        summary.statistics(rows) != stats
+        or _result(saved) != (producer, logical)
         or records.lookup("result", producer.assignment.digest) != ref
         or records.lookup("execution", producer.assignment.digest)
         != o.reference(producer)
@@ -539,7 +560,7 @@ def summary_evidence(
         or _summary_payload.dump_json((checker, stats)) != data.content
     ):
         raise VerificationError("substituted summary or producer")
-    return saved, target
+    return saved, target, (field, metadata, members)
 
 
 def _publish(
@@ -547,6 +568,8 @@ def _publish(
     saved: MetricEvidence,
     locator: ResolvedFileRef | ArtifactPointer,
 ) -> o.ArtifactRef:
+    if not isinstance(saved.calculation, execution.Record):
+        raise VerificationError("expected original measurement")
     producer, logical = _result(saved)
     with o.Catalog(store.registry).transaction(write=True) as records:
         records.start(producer)
@@ -555,7 +578,10 @@ def _publish(
             "portable",
             ref,
             o.Data(
-                format="viper/portable-evidence/1", content=_locator.dump_json(locator)
+                format="viper/portable-evidence/2",
+                content=_locator.dump_json(
+                    (locator, saved.calculation.measurement.exact)
+                ),
             ),
         )
         return ref
@@ -565,7 +591,8 @@ def cite(locator: ResolvedFileRef | ArtifactPointer) -> o.ArtifactRef:
     """Bind a verified native result once, preserving both worker identities."""
     saved = load(locator)
     store = ArtifactStore()
-    _issue(store, _plan(saved), saved.authorization)
+    with o.Catalog(store.registry).transaction(write=True) as records:
+        issue(records, _plan(saved), saved.authorization)
     return _publish(store, saved, locator)
 
 
@@ -590,11 +617,12 @@ def evidence(ref: o.ArtifactRef) -> MetricEvidence:
         location = records.read(target, o.Data)
         if location.format == "viper/summary-evidence/1":
             return summary_evidence(records, ref)[0]
-        if location.format != "viper/portable-evidence/1":
-            raise VerificationError("unexpected metric evidence")
-    saved = load(_locator.validate_json(location.content))
+        locator, exact_fields = _operands(records, ref)
+    saved = load(locator)
     if _result(saved)[1] != result:
         raise VerificationError("substituted measurement or producer")
+    if tuple(saved.exact.items()) != exact_fields:
+        raise VerificationError("different exact fields")
     return saved
 
 
@@ -602,7 +630,15 @@ def exact(ref: o.ArtifactRef) -> Fraction | None:
     """Select an exact field, preserving an undefined statistic for an empty group."""
     if len(ref.selector) != 1 or not isinstance(ref.selector[0], str):
         raise VerificationError("expected one named field")
-    fields = evidence(o.ArtifactRef(digest=ref.digest)).exact
+    owner = o.ArtifactRef(digest=ref.digest)
+    with o.Catalog(ArtifactStore().registry).transaction() as records:
+        target = records.lookup("portable", ref.digest)
+        if target is None:
+            raise VerificationError("missing metric evidence")
+        if records.read(target, o.Data).format == "viper/summary-evidence/1":
+            fields = summary_evidence(records, owner)[0].exact
+        else:
+            fields = dict(_operands(records, owner)[1])
     if ref.selector[0] not in fields:
         raise VerificationError("unknown metric field")
     return fields[ref.selector[0]]

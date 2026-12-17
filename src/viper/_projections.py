@@ -136,8 +136,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_sharing.Node': ('implementation', (('behavior', 'op'), ('behavior', 'children'))),  # noqa: E501
     'viper._portable_sharing.Graph': ('implementation', (('behavior', 'uses'), ('behavior', 'links'), ('behavior', 'nodes'), ('behavior', 'roots'), ('behavior', 'sharing'))),  # noqa: E501
     'viper._portable_summary.Observation': ('observation', (('fields', 'subject'), ('fields', 'group'), ('definition', 'metric_id'), ('fields', 'exclusion'))),  # noqa: E501
-    'viper._portable_summary.Diagnostic': ('definition', (('definition', 'question'), ('definition', 'field'), ('definition', 'group_by'), ('definition', 'inclusion'), ('definition', 'interpretation'), ('definition', 'comparison'))),  # noqa: E501
-    'viper._portable_summary.SummaryPlan': ('definition', (('definition', 'diagnostic'), ('definition', 'group'), ('definition', 'members'))),  # noqa: E501
     'viper._portable_summary.Statistics': ('evidence', (('evidence', 'denominator'), ('evidence', 'ties'), ('evidence', 'mean'), ('evidence', 'reversal_fraction'))),  # noqa: E501
     'viper._portable_trace.Operation': ('implementation', (('behavior', 'tag'), ('behavior', 'children'), ('behavior', 'axis'), ('behavior', 'rows'), ('behavior', 'factor'))),  # noqa: E501
     'viper._portable_trace.Trace': ('evidence', (('evidence', 'route'), ('evidence', 'authorization'), ('evidence', 'purpose'), ('producer', 'execution'), ('evidence', 'nodes'), ('evidence', 'uses'), ('evidence', 'roots'), ('evidence', 'visits'))),  # noqa: E501

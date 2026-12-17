@@ -21,21 +21,24 @@ from viper import (
     ontology,
     portable,
 )
-from viper._portable_summary import Statistics, SummaryPlan
+from viper._portable_summary import Statistics, unbind
 from viper.evidence import VerificationError
 from viper.storage import ArtifactStore
 
 checker = examples.checker
 
 
-def policy(field: str = "gap") -> portable.Diagnostic:
-    """Define the classification independently of any particular grouping."""
-    return portable.Diagnostic(
-        question="How often does the order reverse?",
-        field=field,
-        group_by="pair",
-        inclusion="Include all measured pairs except explicit holdouts.",
-        interpretation="A negative gap indicates a swap.",
+def diagnose(rows, *, group_by="pair"):
+    """Apply one fixed field to the explicit observed membership."""
+    return portable.diagnose(
+        rows,
+        field="gap",
+        metadata={
+            "question": "How often does the order reverse?",
+            "group_by": group_by,
+            "inclusion": "Include all measured pairs except explicit holdouts.",
+            "interpretation": "A negative gap indicates a swap.",
+        },
     )
 
 
@@ -113,7 +116,7 @@ def test_order_and_decisions(data):
     with pytest.raises(VerificationError, match="named"):
         result.scalar()
     with pytest.raises(VerificationError, match="unknown"):
-        policy().save((row(multi, "x"),))
+        diagnose((row(multi, "x"),))
     negative = portable.evidence(tiny)
     assert isinstance(negative, portable.MetricEvidence)
     assert negative["gap"] == 0 and math.copysign(1, negative["gap"]) == -1
@@ -127,15 +130,37 @@ def test_order_and_decisions(data):
         and zero != other
         and zero.select("gap") != other.select("gap")
     )
-    saved = policy().save((row(tiny, "a"), row(zero, "b"), row(other, "c")))
+    saved = diagnose((row(tiny, "a"), row(zero, "b"), row(other, "c")))
     finding = portable.audit(saved)
     assert isinstance(finding, ontology.ReferenceResult)
     group = portable.evidence(finding.fields[0][1])
-    assert isinstance(group.source, SummaryPlan)
+    assert isinstance(group.source, ontology.Application)
     assert isinstance(group.calculation, Statistics)
     assert group.calculation.ties == 2
     assert group.calculation.reversal_fraction == Fraction(1, 3)
-    assert [decision for _, decision in group.source.members] == [
+    assert dict(group.source.arguments)["value_0"] == tiny.select("gap")
+    assert set(dict(group.source.arguments)) == {
+        "metadata",
+        "group",
+        "subject_0",
+        "subject_1",
+        "subject_2",
+        "value_0",
+        "value_1",
+        "value_2",
+    }
+    with patch.object(ArtifactStore, "read", side_effect=AssertionError):
+        field, metadata, (members,) = portable.selections(saved)
+        assert field == "gap" and metadata["group_by"] == "pair"
+        labels = [
+            portable.classify(
+                portable.exact(r.metric_id.select(field)),
+                excluded=r.exclusion is not None,
+            )
+            for r in members
+            if r.metric_id is not None
+        ]
+    assert labels == [
         "reversal",
         "tie",
         "tie",
@@ -145,7 +170,7 @@ def test_order_and_decisions(data):
 def test_summary_evidence(data):
     """Round the exact mean once and retain exclusions from an undefined group."""
     _, _, (tiny, _, left, right, _) = data
-    ref = policy().save(
+    ref = diagnose(
         (
             row(left, "first"),
             row(right, "second"),
@@ -156,19 +181,21 @@ def test_summary_evidence(data):
     saved = portable.load(ref)
     assert isinstance(saved, ontology.ReferenceResult)
     group, excluded = (ref for _, ref in saved.fields)
-    selected, held_out = portable.selections(ref)
+    field, metadata, (selected, held_out) = portable.selections(ref)
     logical = portable.audit(group)
     assert isinstance(logical, portable.MetricResult)
     assert isinstance(group, ontology.ArtifactRef)
     metric = portable.evidence(group)
     assert isinstance(metric, portable.MetricEvidence)
-    assert isinstance(metric.source, SummaryPlan) and metric.source == selected
+    assert isinstance(metric.source, ontology.Application)
+    with ontology.Catalog(ArtifactStore().registry).transaction() as records:
+        assert unbind(records, metric.source) == (field, metadata, selected)
     assert metric.exact["mean"] == 1 + Fraction(3, 2**54)
     assert metric["mean"] == 1.0000000000000002
     assert portable.value(group.select("reversal_fraction")) == 0
     assert isinstance(metric.calculation, Statistics)
     assert metric.calculation.denominator == 2
-    assert [row.metric_id for row, _ in metric.source.members] == [left, right]
+    assert [row.metric_id for row in selected] == [left, right]
     empty_result = portable.audit(excluded)
     assert isinstance(empty_result, portable.MetricResult)
     assert empty_result.fields == (("mean", None), ("reversal_fraction", None))
@@ -178,7 +205,7 @@ def test_summary_evidence(data):
     assert isinstance(empty.calculation, Statistics)
     assert empty.calculation.denominator == 0
     assert empty.fields == {"mean": None, "reversal_fraction": None}
-    assert [row.exclusion for row, _ in held_out.members] == [
+    assert [row.exclusion for row in held_out] == [
         "held out",
         "missing fit",
     ]
@@ -190,11 +217,15 @@ def test_failed_group(tmp_path: Path, checker: Path, monkeypatch):
     """Retain an explicit failure group even when no producer returned a number."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "viper.toml").touch()
-    ref = policy().save((row(None, "x", "all", "missing fit"),))
+    ref = diagnose((row(None, "x", "all", "missing fit"),))
     result = portable.audit(ref)
     assert isinstance(result, ontology.ReferenceResult)
     assert portable.exact(result.fields[0][1].select("mean")) is None
     assert portable.exact(result.fields[0][1].select("reversal_fraction")) is None
+    field, _, (failed,) = portable.selections(ref)
+    assert field == "gap" and failed[0].exclusion == "missing fit"
+    assert portable.classify(None, excluded=True) == "excluded"
+    assert portable.selections(portable.diagnose(failed, field="other"))[0] == "other"
     with pytest.raises(ValueError, match="requires a measurement"):
         row(None, "x")
 
@@ -235,13 +266,10 @@ def test_recursive_report(data, monkeypatch):
     """Recheck shared leaves once per audit, including on the next call."""
     _, _, (tiny, zero, *_) = data
     obs = (row(tiny, "x"), row(zero, "y"))
-    first = policy().save(obs)
-    second = (
-        policy()
-        .model_copy(update={"group_by": "restart"})
-        .save(
-            (row(tiny, "x", "held out", "omitted restart"), row(zero, "y", "held out"))
-        )
+    first = diagnose(obs)
+    second = diagnose(
+        (row(tiny, "x", "held out", "omitted restart"), row(zero, "y", "held out")),
+        group_by="restart",
     )
     with ProcessPoolExecutor(
         max_workers=1, mp_context=multiprocessing.get_context("spawn")
@@ -282,8 +310,8 @@ def test_recursive_report(data, monkeypatch):
 def test_reject_substitution(data):
     """A second authorized zero and a new report statistic cannot replace a source."""
     _, _, (_, zero, _, _, other) = data
-    first = policy().save((row(zero, "a"),))
-    second = policy().save((row(other, "a"),))
+    first = diagnose((row(zero, "a"),))
+    second = diagnose((row(other, "a"),))
     a, b = portable.load(first), portable.load(second)
     assert isinstance(a, ontology.ReferenceResult) and isinstance(
         b, ontology.ReferenceResult
@@ -339,10 +367,10 @@ def test_reject_substitution(data):
         )
     with patch.object(ArtifactStore, "write") as write:
         with pytest.raises(VerificationError, match="duplicate"):
-            policy().save((row(other, "first", "ok"), row(zero, "a"), row(zero, "b")))
+            diagnose((row(other, "first", "ok"), row(zero, "a"), row(zero, "b")))
         write.assert_not_called()
     with pytest.raises(VerificationError, match="original measurement"):
-        policy().save((row(one, "a"),))
+        diagnose((row(one, "a"),))
     with pytest.raises(VerificationError, match="unregistered"):
         portable.load(first.model_copy(update={"digest": "f" * 64}))
 
@@ -390,7 +418,7 @@ def test_saved_workflow_in_guide(tmp_path: Path, checker: Path, monkeypatch):
 def test_bad_denominator(data):
     """A summary cannot silently count excluded or missing comparisons."""
     _, _, (tiny, zero, *_) = data
-    ref = policy().save((row(tiny, "x"), row(zero, "y", "pair", "held out")))
+    ref = diagnose((row(tiny, "x"), row(zero, "y", "pair", "held out")))
     result = portable.load(ref)
     assert isinstance(result, ontology.ReferenceResult)
     group = result.fields[0][1]
@@ -399,14 +427,14 @@ def test_bad_denominator(data):
     assert isinstance(saved, portable.MetricEvidence)
     document = saved.model_dump(mode="json")
     document["calculation"]["denominator"] = 2
-    with pytest.raises(ValueError, match="retained decisions"):
+    with pytest.raises(ValueError, match="retained membership"):
         portable.MetricEvidence.model_validate(document)
 
 
 def test_missing_dependency(data, monkeypatch):
     """A saved projection can be read offline while replay requires the actual input."""
     _, _, (tiny, *_) = data
-    finding = policy().save((row(tiny, "x"),))
+    finding = diagnose((row(tiny, "x"),))
     ref = portable.report(
         title="View", kind="figure", field="mean", diagnostics=(finding,)
     )
@@ -445,7 +473,7 @@ def test_repeated_audit(data):
 def test_exact_projection_and_repeated_diagnostic(data):
     """Two uses of one result have separate slots even when their targets agree."""
     _, _, (_, _, left, right, _) = data
-    ref = policy().save(
+    ref = diagnose(
         (
             row(left, "l"),
             row(right, "r"),
@@ -516,12 +544,8 @@ def test_exact_projection_and_repeated_diagnostic(data):
 def test_group_obligations(data):
     """A diagnostic has one question and at most one summary per group."""
     _, _, (_, zero, _, _, other) = data
-    a = portable.load(policy().save((row(zero, "z"),)))
-    b = portable.load(
-        policy()
-        .model_copy(update={"group_by": "restart"})
-        .save((row(other, "x", "other"),))
-    )
+    a = portable.load(diagnose((row(zero, "z"),)))
+    b = portable.load(diagnose((row(other, "x", "other"),), group_by="restart"))
     assert isinstance(a, ontology.ReferenceResult) and isinstance(
         b, ontology.ReferenceResult
     )
@@ -537,3 +561,39 @@ def test_group_obligations(data):
             )
         with pytest.raises(VerificationError, match="mixed or repeated"):
             portable.selections(bad)
+
+
+def test_canonical_group_application(data):
+    """A forged selector or reordered binding fails even on a valid source."""
+    _, _, (tiny, zero, *_) = data
+    rows = (
+        row(tiny, "a"),
+        row(zero, "b", reason="holdout"),
+        row(None, "c", reason="missing"),
+    )
+    original = portable.diagnose(rows, field="gap", metadata={"b": "one", "a": "two"})
+    field, metadata, groups = portable.selections(original, verify=True)
+    assert (field, metadata, groups) == ("gap", {"a": "two", "b": "one"}, (rows,))
+    with ontology.Catalog(ArtifactStore().registry).transaction() as records:
+        ref = records.resolve(original.select("group_0"))
+        app = records.read(
+            records.read(ref, ontology.MetricResult).producer, ontology.Application
+        )
+        args = dict(app.arguments)
+        assert args["value_1"] == zero.select("gap") and "value_2" not in args
+        assert "field" not in args
+        for forged in (
+            tuple(reversed(app.arguments)),
+            tuple({**args, "value_1": zero.select("other")}.items()),
+            tuple({**args, "value_1": tiny.select("gap")}.items()),
+            (*app.arguments, ("value_1", args["value_1"])),
+        ):
+            with pytest.raises(VerificationError):
+                unbind(
+                    records,
+                    ontology.Application(definition=app.definition, arguments=forged),
+                )
+    with pytest.raises(VerificationError, match="duplicate"):
+        portable.diagnose((rows[0], row(tiny, "different")), field="gap")
+    with pytest.raises(VerificationError, match="whole"):
+        portable.diagnose((row(zero.select("gap"), "nested"),), field="gap")

@@ -735,7 +735,7 @@ private def m__portable_resident : Module :=
 
 private def m__portable_results : Module :=
   ⟨"_portable_results.py", [
-    ⟨"_Session", .implementation, [], [], ["__init__", "binary", "read", "check", "bind"]⟩
+    ⟨"_Session", .implementation, [], [], ["__init__", "binary", "read", "check", "operands"]⟩
   ], ["_catalog", "_groups", "_definition", "_publish", "_diagnostic", "_presentation", "_project", "report", "project", "diagnose", "_replay", "selections", "_read", "load", "audit"]⟩
 
 private def m__portable_reuse : Module :=
@@ -750,10 +750,10 @@ private def m__portable_run : Module :=
       ⟨"path", .storage, (.name "RelPath"), (some "Field(description=\"Owning attempt's registered verification file.\")")⟩,
       ⟨"authorization", .evidence, (.name "Authorization"), (some "Field(description='Producing run, approved formula and two execution IDs.')")⟩,
       ⟨"calculation", .evidence, (.either (.name "execution.Record") (.name "Statistics")), (some "Field(description='Worker evidence or independently checked grouped statistics.')")⟩,
-      ⟨"source", .source, (.either (.name "ResolvedFileRef") (.name "SummaryPlan")), (some "Field(description='Original file or ordered field selection for an audit.')")⟩,
+      ⟨"source", .source, (.either (.name "ResolvedFileRef") (.name "o.Application")), (some "Field(description='Original file or ordered field selection for an audit.')")⟩,
       ⟨"checker", .evidence, (.name "ResolvedFileRef"), (some "Field(description='Pinned Lean checker for an audit.')")⟩
     ], ["check_evidence", "fields", "exact", "scalar", "__getitem__"]⟩
-  ], ["result_path", "_matches", "decode_result", "_read_dependency", "execute", "measure", "_execute", "for_origin", "for_attempt", "_match_output", "_from_pointer", "load", "installed_checker", "_trusted_checker", "trusted_binary", "replay", "_request", "_issue", "_plan", "_result", "publish_summary", "summary_evidence", "_publish", "cite", "read_result", "evidence", "exact", "value", "retain_check"]⟩
+  ], ["result_path", "_matches", "decode_result", "_read_dependency", "execute", "measure", "_execute", "for_origin", "for_attempt", "_match_output", "_from_pointer", "load", "installed_checker", "_trusted_checker", "trusted_binary", "replay", "fingerprint", "_request", "issue", "_plan", "_result", "_operands", "publish_summary", "summary_evidence", "_publish", "cite", "read_result", "evidence", "exact", "value", "retain_check"]⟩
 
 private def m__portable_scalar_inputs : Module :=
   ⟨"_portable_scalar_inputs.py", [
@@ -889,26 +889,13 @@ private def m__portable_summary : Module :=
       ⟨"metric_id", .definition, (.either (.name "ArtifactRef") (.name "None")), none⟩,
       ⟨"exclusion", .fields, (.either (.name "NonEmptyStr") (.name "None")), (some "None")⟩
     ], ["require_evidence"]⟩,
-    ⟨"Diagnostic", .definition, ["ProtocolModel"], [
-      ⟨"question", .definition, (.name "NonEmptyStr"), none⟩,
-      ⟨"field", .definition, (.name "NonEmptyStr"), none⟩,
-      ⟨"group_by", .definition, (.name "NonEmptyStr"), none⟩,
-      ⟨"inclusion", .definition, (.name "NonEmptyStr"), none⟩,
-      ⟨"interpretation", .definition, (.name "NonEmptyStr"), none⟩,
-      ⟨"comparison", .definition, (.specialize "Literal" [(.name "'negative-is-reversal'")]), (some "'negative-is-reversal'")⟩
-    ], ["save"]⟩,
-    ⟨"SummaryPlan", .definition, ["ProtocolModel"], [
-      ⟨"diagnostic", .definition, (.name "Diagnostic"), none⟩,
-      ⟨"group", .definition, (.name "NonEmptyStr"), none⟩,
-      ⟨"members", .definition, (.specialize "tuple" [(.specialize "tuple" [(.name "Observation"), (.name "Classification")]), (.name "...")]), (some "Field(min_length=1)")⟩
-    ], ["check_members", "fingerprint"]⟩,
     ⟨"Statistics", .evidence, ["ProtocolModel"], [
       ⟨"denominator", .evidence, (.name "int"), (some "Field(ge=0, strict=True)")⟩,
       ⟨"ties", .evidence, (.name "int"), (some "Field(ge=0, strict=True)")⟩,
       ⟨"mean", .evidence, (.either (.name "Fraction") (.name "None")), none⟩,
       ⟨"reversal_fraction", .evidence, (.either (.name "Fraction") (.name "None")), none⟩
     ], ["check_defined", "exact"]⟩
-  ], ["summarize"]⟩
+  ], ["classify", "partition", "_definition", "bind", "unbind", "statistics", "summarize"]⟩
 
 private def m__portable_trace : Module :=
   ⟨"_portable_trace.py", [

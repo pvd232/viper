@@ -10,6 +10,7 @@ open Mapping
 inductive Rule where
   | derived | shared_input | role_required | citation_minimal
   | registered_context | group_address_derived | diagnostic_erasure | report_erasure
+  | summary_plan_erasure | classification_erasure | question_erasure
   deriving Lean.ToJson
 
 abbrev Reduction := Qualified × Qualified × Rule × String
@@ -47,7 +48,9 @@ def changes : List Reduction := [
   (("_portable_scalar.py", "Div"), ("_portable_tree.py", "Binary"), .role_required, "op=div"),
   (("_portable_scalar_inputs.py", "_Plan"), ("_portable_scalar_inputs.py", "ExpressionPlan"), .derived, "One tree with scalar result checked by Lean"),
   (("_portable_scalar_inputs.py", "ScalarPlan"), ("_portable_scalar_inputs.py", "ExpressionPlan"), .derived, "One tree with scalar result checked by Lean"),
-  (("_portable_summary.py", "Member"), ("_portable_summary.py", "SummaryPlan"), .group_address_derived, "Ordered observation and classification"),
+  (("_portable_summary.py", "Diagnostic"), ("_ontology.py", "Definition"), .question_erasure, "Exact aggregate behavior with metadata and selected fields bound by the application"),
+  (("_portable_summary.py", "Member"), ("_portable_summary.py", "Observation"), .classification_erasure, "Derive the decision from exclusion and the exact selected operand"),
+  (("_portable_summary.py", "SummaryPlan"), ("_ontology.py", "Application"), .summary_plan_erasure, "Bind metadata, partition key and ordered occurrences to the metric definition"),
   (("api.py", "ValidateStageRequest"), ("api.py", "PathRequest"), .shared_input, "PathRequest"),
   (("api.py", "ValidateStageSuccess"), ("api.py", "StageValidation"), .role_required, "StageValidation[Literal['validate_stage']]"),
   (("api.py", "ValidateResolvedStageRequest"), ("api.py", "PathRequest"), .shared_input, "PathRequest"),
@@ -139,6 +142,8 @@ result. Other declarations each contribute one primary layout. -/
 def layouts (source : Qualified) : List Qualified :=
   if source == ("metrics.py", "Measurement") then
     [destination source, ("_ontology.py", "Recording")]
+  else if source == ("_portable_summary.py", "Diagnostic") then
+    [destination source, ("_ontology.py", "Application"), ("_ontology.py", "Data")]
   else [destination source]
 
 /-- Compare both directions so an unaccounted wrapper fails the build. -/

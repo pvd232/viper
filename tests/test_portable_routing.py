@@ -245,6 +245,9 @@ def test_the_lean_product_inventory_has_no_nominal_index() -> None:
         assert retired[name] == ["_ontology.py", target]
         for module in ("viper.portable", "viper._portable_results"):
             assert not hasattr(importlib.import_module(module), name)
+    for name in ("Diagnostic", "SummaryPlan"):
+        for module in ("viper.portable", "viper._portable_summary"):
+            assert not hasattr(importlib.import_module(module), name)
     for key in sorted(PRODUCTS):
         module, _, name = key.rpartition(".")
         adapter = getattr(importlib.import_module(module), name)

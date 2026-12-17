@@ -185,4 +185,78 @@ theorem field_required (t k f g d : Wire.ArtifactRef) (diff : f ≠ g) :
     ¬ Sufficient (fun p : Presentation => p.2.2.1) (fun p => p.2.2.2) :=
   fun h => diff (h (t,k,f,[d]) (t,k,g,[d]) rfl)
 
+/-- A diagnostic's behavior is the implementation of its metric. Descriptions
+and the operands (including exclusions) remain observable application inputs. -/
+def aggregate (x : Wire.ArtifactRef × Wire.ArtifactRef × Wire.ArtifactRef × Wire.Bindings) :
+    Wire.Application :=
+  ⟨x.1, ("metadata", x.2.1) :: ("group", x.2.2.1) :: x.2.2.2⟩
+
+theorem question_erasure :
+    Minimal (id : Wire.ArtifactRef × Wire.ArtifactRef × Wire.ArtifactRef × Wire.Bindings → _)
+      aggregate := by
+  constructor
+  · rintro ⟨a,b,c,ds⟩ ⟨w,x,y,zs⟩ h
+    simpa [aggregate] using h
+  · intro a b h
+    exact congrArg aggregate h
+
+/-- One partition key suffices exactly for homogeneous, nonempty rows. -/
+theorem summary_plan_erasure {A : Type} (key : A → String)
+    (x : A) (xs : List A) (group : String) (valid : ∀ a ∈ x :: xs, key a = group) :
+    ((x :: xs).map fun a => (key x, a)) = ((x :: xs).map fun a => (key a, a)) ∧
+    key x = group := by
+  have first := valid x (by simp)
+  refine ⟨List.map_congr_left ?_, first⟩
+  intro a ha
+  rw [first, valid a ha]
+
+/-- Only three membership cases are admissible. A failed observation
+carries a reason, an excluded measurement keeps both its reason and source. -/
+inductive Member where
+  | included (value : Wire.ArtifactRef)
+  | excluded (value reason : Wire.ArtifactRef)
+  | failed (reason : Wire.ArtifactRef)
+
+def memberBindings (i : Nat) (subject : Wire.ArtifactRef) (m : Member) : Wire.Bindings :=
+  ("subject_" ++ toString i, subject) :: match m with
+  | .included v => [("value_" ++ toString i, v)]
+  | .excluded v r => [("value_" ++ toString i, v), ("exclusion_" ++ toString i, r)]
+  | .failed r => [("exclusion_" ++ toString i, r)]
+
+theorem membership_injective (i : Nat) (s t : Wire.ArtifactRef) (a b : Member)
+    (h : memberBindings i s a = memberBindings i t b) : s = t ∧ a = b := by
+  cases a <;> cases b <;> simp [memberBindings] at h ⊢ <;> exact h
+
+/-- A selected operand recovers both the whole measurement and its field,
+even for measurements with identical numeric values. -/
+theorem operand_selector_faithful (a b : Ontology.Digest) (f g : String) :
+    Ontology.Minimal.select ⟨a, []⟩ f = Ontology.Minimal.select ⟨b, []⟩ g ↔
+      a = b ∧ f = g := by
+  simp [Ontology.Minimal.select]
+
+def classification (read : Wire.ArtifactRef → Rat) : Member → String
+  | .included v => if read v < 0 then "reversal" else if read v = 0 then "tie" else "positive"
+  | .excluded .. | .failed .. => "excluded"
+
+/-- Classification adds no information for a fixed authenticated exact reader. -/
+theorem classification_erasure (read : Wire.ArtifactRef → Rat) :
+    Minimal (fun ms : List Member => (ms, ms.map (classification read))) id :=
+  derived (fun ms : List Member => ms.map (classification read))
+
+theorem exclusion_required (v r : Wire.ArtifactRef) :
+    ¬ Sufficient (classification (fun _ => 0))
+       (fun m => match m with
+         | .included x | .excluded x _ => some x
+         | .failed _ => none) := by
+  intro enough
+  have eq := enough (.included v) (.excluded v r) rfl
+  simp [classification] at eq
+
+/-- When every measurement failed the requested field still distinguishes
+two applications. Its name cannot be reconstructed from an empty value list. -/
+theorem missing_field_required (a b : String) (diff : a ≠ b) :
+    ¬ Sufficient (id : String → String)
+      (fun f => ([] : List Wire.ArtifactRef).map (fun r => Ontology.Minimal.select r f)) :=
+  fun h => diff (h a b rfl)
+
 end Ontology.Erasure
