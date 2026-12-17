@@ -14,6 +14,7 @@ import collections
 import csv
 import io
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -47,6 +48,7 @@ def library() -> tuple[list[Module], Schema, list[Rename]]:
             "Ontology.Inventory",
             "Ontology.Relations",
             "Ontology.Migration",
+            "Ontology.Correspondence",
         ],
         cwd=cwd,
         check=True,
@@ -252,6 +254,140 @@ def model_counts(classes: list[ast.ClassDef]) -> dict[str, int]:
     }
 
 
+def _definitions(
+    revision: str,
+) -> tuple[dict[tuple[str, str], str], dict[str, tuple[str, str]]]:
+    """Read immutable source, including private structures and both SQLite stores."""
+    raw = subprocess.check_output(
+        [
+            "git",
+            "archive",
+            revision,
+            "lean",
+            "src/viper/_storage_registry.py",
+            "src/viper/catalog.py",
+        ],
+        cwd=ROOT,
+    )
+    declarations: dict[tuple[str, str], str] = {}
+    tables: dict[str, tuple[str, str]] = {}
+    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+        for entry in archive:
+            if not entry.isfile() or not entry.name.endswith((".lean", ".py")):
+                continue
+            stream = archive.extractfile(entry)
+            if stream is None:
+                raise ValueError(entry.name)
+            source = stream.read()
+            if entry.name.endswith(".lean"):
+                names = re.findall(
+                    r"^((?:private )?(?:structure|inductive)) (\w+)",
+                    source.decode(),
+                    re.MULTILINE,
+                )
+                if names and source != (ROOT / entry.name).read_bytes():
+                    raise ValueError(
+                        f"review changed formal definitions in {entry.name}"
+                    )
+                for kind, key in names:
+                    identifier = (entry.name.removeprefix("lean/"), key)
+                    if identifier in declarations:
+                        raise ValueError(f"ambiguous formal declaration {identifier}")
+                    declarations[identifier] = kind
+            else:
+                for node in ast.walk(ast.parse(source)):
+                    if not isinstance(node, ast.Constant) or not isinstance(
+                        node.value, str
+                    ):
+                        continue
+                    for part in node.value.split(";"):
+                        sql = " ".join(part.split())
+                        match = re.match(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+)", sql)
+                        if match:
+                            key = match[1]
+                            if key in tables:
+                                raise ValueError(f"ambiguous table {key}")
+                            tables[key] = (entry.name, sql)
+    return declarations, tables
+
+
+def correspondence(path: Path) -> None:
+    """Match each original formal type and SQL definition to its Lean role."""
+    definitions, sql = json.loads(
+        subprocess.check_output(
+            [
+                "lake",
+                "env",
+                "lean",
+                "--run",
+                "GenerateLibrary.lean",
+                "--correspondence",
+            ],
+            cwd=ROOT / "lean",
+        )
+    )
+    prior, before = _definitions("e3ac9674addf6a70675d52e8ed03535e7d7dad20")
+    current, after = _definitions("1b7d8c064ba88cdeff22fee61791e48c4dc4737b")
+    if not prior.items() <= current.items() or before != after:
+        raise ValueError("the two migration baselines disagree")
+    if {tuple(k) for k, _ in definitions} != current.keys():
+        raise ValueError("different Lean declaration set")
+    if {k for k, _ in sql} != set(before) | {"records", "bindings"}:
+        raise ValueError("different SQL table set")
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(
+            (
+                "kind",
+                "declaration",
+                "concept",
+                "definition",
+                "introduced",
+                "disposition",
+            )
+        )
+        for (module, name), role in definitions:
+            key = (module, name)
+            writer.writerow(
+                (
+                    current[key],
+                    name,
+                    role,
+                    "lean/" + module,
+                    "legacy" if key in prior else "compiler",
+                    "preserved",
+                )
+            )
+        for name, (role, ddl) in sql:
+            legacy = name in before
+            if legacy and before[name][1] != ddl:
+                raise ValueError(f"SQL definition changed: {name}")
+            writer.writerow(
+                (
+                    "SQL table",
+                    name,
+                    role,
+                    "lean/Ontology/Relations.lean",
+                    "legacy" if legacy else "ontology",
+                    f"preserves DDL in {before[name][0]}"
+                    if legacy
+                    else "new binding store",
+                )
+            )
+    print(
+        json.dumps(
+            {
+                "formal": len(current),
+                "legacy": collections.Counter(
+                    x.removeprefix("private ") for x in prior.values()
+                ),
+                "original_tables": len(before),
+                "generated_tables": len(sql),
+            }
+        )
+    )
+
+
 def emit(output: Path, generated: dict[str, str]) -> None:
     """Install a fresh import tree including every native kernel source."""
     destination = output / "viper"
@@ -321,6 +457,14 @@ def generate(
     if baseline:
         crosswalk(baseline, modules, renames, table)
     if verify_history:
+        with TemporaryDirectory() as temp:
+            formal = Path(temp) / "ontology-schema.csv"
+            correspondence(formal)
+            if (
+                formal.read_bytes()
+                != (ROOT / "docs/reference" / formal.name).read_bytes()
+            ):
+                raise ValueError("stale formal and SQL correspondence")
         for ref, filename in (
             ("e3ac9674addf6a70675d52e8ed03535e7d7dad20", "ontology-legacy.csv"),
             ("1b7d8c064ba88cdeff22fee61791e48c4dc4737b", "ontology-map.csv"),
@@ -393,11 +537,17 @@ def main() -> None:
         action="store_true",
         help="Check both committed crosswalks against their Git trees.",
     )
+    parser.add_argument(
+        "--schema", type=Path, help="Export Lean and SQL correspondence."
+    )
     args = parser.parse_args()
     if args.table and not args.baseline:
         parser.error("--table requires --baseline")
+    declarations = library()
+    if args.schema:
+        correspondence(args.schema)
     generate(
-        *library(),
+        *declarations,
         args.emit,
         args.write,
         args.baseline,

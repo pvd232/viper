@@ -1,0 +1,116 @@
+kind,declaration,concept,definition,introduced,disposition
+structure,Observation,observation,lean/Artifact/Batch.lean,legacy,preserved
+structure,Checker,verification,lean/Artifact/Core.lean,legacy,preserved
+structure,Domain,signature,lean/Artifact/Coverage.lean,legacy,preserved
+structure,Table,representation,lean/Artifact/Keyed.lean,legacy,preserved
+structure,Authorization,authorization,lean/Batch.lean,legacy,preserved
+structure,Assignment,authorization,lean/Batch.lean,legacy,preserved
+structure,Prepared,evidence,lean/CertifiedEntry.lean,legacy,preserved
+structure,FrozenInputs,application,lean/CertifiedEntry.lean,legacy,preserved
+structure,Slot,selector,lean/Delivery.lean,legacy,preserved
+structure,Signature,signature,lean/Delivery.lean,legacy,preserved
+structure,Call,application,lean/Delivery.lean,legacy,preserved
+inductive,Policy,policy,lean/Diagnostic.lean,legacy,preserved
+structure,Expected,signature,lean/Diagnostic.lean,legacy,preserved
+structure,Receipt,evidence,lean/Diagnostic.lean,legacy,preserved
+structure,ScopeOK,authorization,lean/FrameCodec.lean,legacy,preserved
+structure,Encodable,representation,lean/FrameCodec.lean,legacy,preserved
+structure,Owner,provenance,lean/MetricAddress.lean,legacy,preserved
+inductive,Rule,policy,lean/MetricSignature.lean,legacy,preserved
+structure,Shape,signature,lean/MetricSignature.lean,legacy,preserved
+structure,Observation,observation,lean/Occurrence.lean,legacy,preserved
+structure,Frame,representation,lean/PackedFit.lean,legacy,preserved
+structure,Claim,verification,lean/Portable.lean,legacy,preserved
+structure,Frame,representation,lean/Portable.lean,legacy,preserved
+inductive,Message,representation,lean/Portable/Certification/Bank.lean,compiler,preserved
+inductive,Tree,representation,lean/Portable/Certification/Bank.lean,compiler,preserved
+inductive,Opening,evidence,lean/Portable/Certification/Bank.lean,compiler,preserved
+inductive,Mask,selector,lean/Portable/Certification/Bank.lean,compiler,preserved
+inductive,Cut,selector,lean/Portable/Certification/Bank.lean,compiler,preserved
+structure,Call,application,lean/Portable/Certification/Batch.lean,legacy,preserved
+inductive,Code,representation,lean/Portable/Certification/Compact.lean,compiler,preserved
+structure,Source,representation,lean/Portable/Certification/Projection.lean,legacy,preserved
+structure,Selection,selector,lean/Portable/Certification/Projection.lean,legacy,preserved
+structure,Member,observation,lean/Portable/Certification/Projection.lean,legacy,preserved
+structure,Reply,result,lean/Portable/Certification/Projection.lean,legacy,preserved
+inductive,Tree,definition,lean/Portable/Certification/Radix.lean,compiler,preserved
+structure,Term,definition,lean/Portable/Certification/Radix.lean,compiler,preserved
+structure,Digit,representation,lean/Portable/Certification/Radix.lean,compiler,preserved
+structure,Row,value,lean/Portable/Certification/Radix.lean,compiler,preserved
+structure,PublishedMetric,evidence,lean/Portable/Certification/Replay.lean,legacy,preserved
+structure,ReplayGrant,authorization,lean/Portable/Certification/Replay.lean,legacy,preserved
+structure,WorkerGraph,execution,lean/Portable/Certification/Replay.lean,legacy,preserved
+inductive,Vec,representation,lean/Portable/Certification/Resident.lean,compiler,preserved
+inductive,Field,selector,lean/Portable/Certification/Resident.lean,compiler,preserved
+structure,Input,application,lean/Portable/Certification/Reuse.lean,compiler,preserved
+structure,Held,evidence,lean/Portable/Certification/Reuse.lean,compiler,preserved
+structure,Snapshot,representation,lean/Portable/Certification/Reuse.lean,compiler,preserved
+structure,Bank,representation,lean/Portable/Certification/Reuse.lean,compiler,preserved
+inductive,RowOp,definition,lean/Portable/Certification/ScalarInputs.lean,legacy,preserved
+structure,Ticket,authorization,lean/Portable/Certification/Scheduling.lean,legacy,preserved
+structure,Inputs,application,lean/Portable/Certification/Scheduling.lean,legacy,preserved
+inductive,Tree,definition,lean/Portable/Certification/Sharing.lean,legacy,preserved
+structure,Algebra,implementation,lean/Portable/Certification/Sharing.lean,legacy,preserved
+inductive,Instr,implementation,lean/Portable/Certification/Sharing.lean,legacy,preserved
+structure,Origin,provenance,lean/Portable/Certification/Sharing.lean,legacy,preserved
+inductive,Op,definition,lean/Portable/Certification/Sharing.lean,legacy,preserved
+structure,Key,selector,lean/Portable/Certification/Sharing.lean,legacy,preserved
+structure,Address,selector,lean/Portable/Certification/Sharing.lean,legacy,preserved
+inductive,Answer,result,lean/Portable/Certification/Sharing.lean,legacy,preserved
+inductive,HasShape,signature,lean/Portable/Certification/Sharing.lean,legacy,preserved
+structure,CallProjection,selector,lean/Portable/Certification/Sharing.lean,legacy,preserved
+structure,Member,observation,lean/Portable/Collection.lean,legacy,preserved
+structure,Vector,value,lean/Portable/Cosine.lean,legacy,preserved
+private structure,VectorTerm,representation,lean/Portable/Decoder.lean,legacy,preserved
+structure,Job,application,lean/Portable/Decoder.lean,legacy,preserved
+private structure,Window,representation,lean/Portable/Encoder.lean,legacy,preserved
+inductive,InputRole,signature,lean/Portable/Evaluation.lean,legacy,preserved
+structure,Binding,application,lean/Portable/Evaluation.lean,legacy,preserved
+structure,Decoded,representation,lean/Portable/Evaluation.lean,legacy,preserved
+inductive,Shape,signature,lean/Portable/Expression.lean,legacy,preserved
+inductive,Expr,definition,lean/Portable/Expression.lean,legacy,preserved
+inductive,Kind,signature,lean/Portable/ExpressionTree.lean,legacy,preserved
+inductive,Term,definition,lean/Portable/ExpressionTree.lean,legacy,preserved
+inductive,Layer,definition,lean/Portable/ExpressionTree.lean,legacy,preserved
+structure,Operations,implementation,lean/Portable/ExpressionTree.lean,legacy,preserved
+structure,Tabulation,value,lean/Portable/GeometryDecoder.lean,legacy,preserved
+inductive,GeometryOp,definition,lean/Portable/GeometryDecoder.lean,legacy,preserved
+structure,GeometryFormula,definition,lean/Portable/GeometryDecoder.lean,legacy,preserved
+structure,Series,value,lean/Portable/Mapping.lean,legacy,preserved
+structure,Plan,implementation,lean/Portable/Optimization.lean,legacy,preserved
+inductive,Outcome,result,lean/Portable/Output.lean,legacy,preserved
+inductive,Scalar,definition,lean/Portable/Rational.lean,legacy,preserved
+structure,Observation,observation,lean/Portable/Rational.lean,legacy,preserved
+inductive,Reduction,definition,lean/Portable/Reductions.lean,legacy,preserved
+structure,Axis,signature,lean/Portable/Reductions.lean,legacy,preserved
+structure,Row,value,lean/Portable/Reductions.lean,legacy,preserved
+structure,Occurrence,selector,lean/Portable/Selection.lean,legacy,preserved
+inductive,SeriesExpr,definition,lean/Portable/SeriesDecoder.lean,legacy,preserved
+inductive,SeriesOp,definition,lean/Portable/SeriesDecoder.lean,legacy,preserved
+structure,SeriesFormula,definition,lean/Portable/SeriesDecoder.lean,legacy,preserved
+structure,Stage,definition,lean/StageProvenance.lean,legacy,preserved
+inductive,Completion,provenance,lean/StageProvenance.lean,legacy,preserved
+inductive,Json,representation,lean/Wire.lean,legacy,preserved
+structure,Scope,authorization,lean/Wire.lean,legacy,preserved
+structure,Input,application,lean/Wire.lean,legacy,preserved
+SQL table,payloads,representation,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/_storage_registry.py
+SQL table,snapshots,representation,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/_storage_registry.py
+SQL table,snapshot_members,selector,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/_storage_registry.py
+SQL table,local_bindings,locator,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/_storage_registry.py
+SQL table,artifact_versions,policy,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/_storage_registry.py
+SQL table,artifact_members,selector,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/_storage_registry.py
+SQL table,cloud_backings,locator,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/_storage_registry.py
+SQL table,verified_files,evidence,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/_storage_registry.py
+SQL table,publication_sources,evidence,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/_storage_registry.py
+SQL table,frozen_plans,definition,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/_storage_registry.py
+SQL table,sources,evidence,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/catalog.py
+SQL table,runs,view,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/catalog.py
+SQL table,inputs,selector,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/catalog.py
+SQL table,artifacts,view,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/catalog.py
+SQL table,files,selector,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/catalog.py
+SQL table,measurements,view,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/catalog.py
+SQL table,benchmarks,view,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/catalog.py
+SQL table,stage_reuse_keys,reference,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/catalog.py
+SQL table,knowledge_records,view,lean/Ontology/Relations.lean,legacy,preserves DDL in src/viper/catalog.py
+SQL table,records,representation,lean/Ontology/Relations.lean,ontology,new binding store
+SQL table,bindings,reference,lean/Ontology/Relations.lean,ontology,new binding store

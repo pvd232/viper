@@ -489,6 +489,7 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 | [CheckTreeSchema.lean](../../lean/CheckTreeSchema.lean) | Run the tree schema conformance reader. |
 | [GenerateLibrary.lean](../../lean/GenerateLibrary.lean) | Export the library declarations for Python generation. |
 | [Ontology.lean](../../lean/Ontology.lean) | Prove typed selection, publication, replay and observation laws. |
+| [Correspondence.lean](../../lean/Ontology/Correspondence.lean) | Classify each original formal type and relate it to the generated storage schema. |
 | [Inventory.lean](../../lean/Ontology/Inventory.lean) | Check the distinct module, class and field names in the full library. |
 | [Library.lean](../../lean/Ontology/Library.lean) | Specify the modules, class layouts, field roles and operations of the Python package. |
 | [Mapping.lean](../../lean/Ontology/Mapping.lean) | Prove projection recovery and distinguish declarations across modules. |

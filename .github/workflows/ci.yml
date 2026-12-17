@@ -73,7 +73,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
               git diff --quiet HEAD^1 HEAD -- lean Makefile .github/workflows/ci.yml \
                 tools/generate_lean_models.py tools/verify_lean.py tools/generate_library.py \
-                src/viper docs/reference/ontology-map.csv docs/reference/ontology-legacy.csv \
+                src/viper 'docs/reference/ontology-*.csv' \
                 'tests/golden/portable_expression_v*.json'; then
             exit 0
           fi

@@ -1,3 +1,4 @@
+import Ontology.Correspondence
 import Ontology.Migration
 import Ontology.Replay
 import Ontology.Inventory
@@ -65,6 +66,7 @@ run_cmd do
     ``Ontology.Mapping.covers_iff,
     ``Ontology.Mapping.total,
     ``Ontology.Mapping.restore,
+    ``Ontology.Mapping.formal_unique,
     ``Ontology.Mapping.checked,
     ``Ontology.Mapping.module_names,
     ``Ontology.Mapping.class_names,
