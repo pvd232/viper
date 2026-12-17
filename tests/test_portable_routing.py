@@ -13,8 +13,8 @@ from pydantic import ValidationError
 
 from tests.test_portable_metric_api import sink
 from tests.test_portable_plan import THIRD, _example
+from viper import _portable_execution, diagnostics, portable
 from viper import _subprocess as subprocess
-from viper import diagnostics, portable
 from viper._metric_signature import select_call
 from viper.config import MetricConfig
 from viper.evidence import VerificationError
@@ -172,17 +172,17 @@ def test_partial_certification(tmp_path: Path) -> None:
     checker = project / ".lake/build/bin/verifyPortableOutput"
     artifact = tmp_path / "bank.npz"
     plan = _example(checker, artifact)
-    ref = portable.execute(
+    ref = _portable_execution.execute(
         plan,
         artifact=artifact,
         checker=checker,
         origin=diagnostics.new_origin("portable"),
         store=tmp_path,
     )
-    record = portable.reload(
+    record = _portable_execution.audit(
         plan, ref, artifact=artifact, checker=checker, store=tmp_path
     )
-    assert record.measurement.report[0] == ("separation", THIRD)
+    assert record.measurement.result[0] == ("separation", THIRD)
     assert record.measurement.uses == record.verification.uses
     assert record.measurement.execution != record.verification.execution
 

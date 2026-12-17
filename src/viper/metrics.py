@@ -17,7 +17,13 @@ from typing import Any, Generic, Literal, NamedTuple, TypeVar, cast
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from ._entity_probe import Probe
-from ._metric_call import NativeObservation, execute_bound, legacy_observation, prepare
+from ._metric_call import (
+    Observation,
+    PortableObservation,
+    execute_bound,
+    legacy_observation,
+    prepare,
+)
 from ._metric_signature import (
     ArraySignature,
     JointRule,
@@ -144,7 +150,7 @@ class Measurement(ProtocolModel):
     epoch: int | None = Field(default=None, ge=0)
     step: int | None = Field(default=None, ge=0)
 
-    observation: NativeObservation | None = Field(
+    observation: Observation | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
 
@@ -153,6 +159,8 @@ class Measurement(ProtocolModel):
         """Do not project a diagnostic report onto a scalar measurement row."""
         if self.observation is not None and self.observation.fields != ("value",):
             raise ValueError("VR-NATIVE: measurement requires a scalar observation")
+        if isinstance(self.observation, PortableObservation):
+            self.observation.check_scalar(self.value)
         return self
 
     @property
@@ -505,7 +513,7 @@ class MeasurementSink:
         value: float,
         *,
         measured_at: datetime | None = None,
-        observation: NativeObservation | None = None,
+        observation: Observation | None = None,
         epoch: int | None = None,
         step: int | None = None,
     ) -> Measurement:

@@ -428,7 +428,7 @@ run_cmd do
   let required := #[
     ``Portable.Certification.Interface.ordinary_entry_preserved,
     ``Portable.Certification.Interface.standalone_matches_managed,
-    ``Portable.Certification.Routing.native_once
+    ``Portable.Certification.Routing.native_once,
     ``Portable.Certification.Screen.grid_decode,
     ``Portable.Certification.Screen.virtual_successor,
     ``Portable.Certification.Screen.grid_strict,

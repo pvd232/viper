@@ -5,9 +5,11 @@ from __future__ import annotations
 import ast
 import hashlib
 import inspect
+import json
 import marshal
 import math
 import os
+import struct
 import sys
 import textwrap
 import types
@@ -16,14 +18,18 @@ import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 from pydantic import Field, model_validator
 
+from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, ProtocolModel
 from .artifact_values import FileObject
 from .references import FileIdentity
+
+if TYPE_CHECKING:
+    from ._metric_numpy import Admission
 
 Reason = Literal[
     "unsupported_operation",
@@ -68,6 +74,68 @@ class NativeObservation(ProtocolModel):
         return self
 
 
+class Arithmetic(ProtocolModel):
+    """Retain the numerical scope of a checked expression and both executions."""
+
+    route: Literal["portable"]
+    status: Literal["certified"]
+    framework: Literal["NumPy"]
+    backend: Literal["exact-cpu"]
+    guarantee: Literal["exact-expression-v2"]
+    reason: None = None
+    operation: None = None
+    line: None = None
+    owner: str = Field(min_length=1)
+    plan: SHA256
+    sources: tuple[str, ...] = Field(min_length=1)
+    fields: tuple[str, ...] = Field(min_length=1)
+    source_sha256: SHA256
+    numpy_version: str
+    checker: FileIdentity
+    executions: tuple[str, str]
+    exact: ExactFields
+    words: FieldBits
+
+    def checksum(self) -> str:
+        """Bind the observation to all of its serialized numerical evidence."""
+        payload = self.model_dump(mode="json", exclude={"receipt"})
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+
+class PortableObservation(Arithmetic):
+    """Reject a detached field, source, order, worker or verification reference."""
+
+    receipt: SHA256
+
+    @model_validator(mode="after")
+    def validate_output(self) -> PortableObservation:
+        """Check field order, exact values and matching binary64 bits."""
+        if (
+            not all(self.executions)
+            or len(set(self.executions)) != 2
+            or len(set(self.fields)) != len(self.fields)
+            or tuple(k for k, _ in self.exact) != self.fields
+            or tuple(
+                (k, int.from_bytes(struct.pack(">d", float(q)), "big"))
+                for k, q in self.exact
+            )
+            != self.words
+            or self.checksum() != self.receipt
+        ):
+            raise ValueError("VR-STATUS inconsistent portable evidence")
+        return self
+
+    def check_scalar(self, value: float) -> None:
+        """Bind the saved scalar to its checked output including the sign of zero."""
+        if self.fields != ("value",) or value.hex() != float(self.exact[0][1]).hex():
+            raise ValueError("VR-STATUS changed portable scalar")
+
+
+Observation = NativeObservation | PortableObservation
+
+
 @dataclass(frozen=True, slots=True)
 class Group:
     """Bind unique rows in source order to a little-endian binary32 file."""
@@ -79,6 +147,10 @@ class Group:
 
     def check(self) -> str:
         """Reject a false identity, invalid selection or changed framework value."""
+        return self.snapshot()[0]
+
+    def snapshot(self) -> tuple[str, np.ndarray]:
+        """Read selected words from the authenticated source."""
         raw = self.file.read_bytes()
         if type(self.columns) is not tuple or type(self.rows) is not tuple:
             raise _failure("VR-ENTRY: group labels and rows must be frozen")
@@ -102,25 +174,31 @@ class Group:
             raise _failure("VR-ENTRY: nonfinite source coordinate")
         value = _array(self.value)
         if (
+            type(self.value) is np.ndarray
+            and self.value.ndim == 1
+            and len(self.rows) == 1
+        ):
+            selected = selected[0]
+        if (
             value is None
             or value.dtype != selected.dtype
             or value.shape != selected.shape
             or value.tobytes() != selected.tobytes()
         ):
             raise _failure("VR-ENTRY: group value differs from source")
-        return repr((self.file.identity.sha256, self.columns, self.rows))
+        return repr((self.file.identity.sha256, self.columns, self.rows)), selected
 
 
 @dataclass(frozen=True, slots=True, eq=False)
 class BoundPlan:
     """Process-local inspection result, including the original argument identities."""
 
-    route: Literal["native"]
+    route: Literal["native", "portable"]
     frontend: str
-    reason: Reason
+    reason: Reason | None
     operation: str | None
     line: int | None
-    expression: None
+    expression: Admission | None
     sources: tuple[str, ...]
     digest: str
     _fn: Callable[..., Any] = field(repr=False)
@@ -137,7 +215,7 @@ class Result:
     """Keep scalar order and native invocation evidence together."""
 
     fields: tuple[tuple[str, float], ...]
-    evidence: NativeObservation
+    evidence: Observation
 
     @property
     def value(self) -> float:
@@ -637,7 +715,8 @@ def prepare(
     bound = signature.bind(*args, **kwargs)
     bindings = tuple(bound.arguments.items())
     groups = [(name, x) for name, x in bindings if type(x) is Group]
-    sources = tuple(f"{name}={x.check()}" for name, x in groups)
+    snapshots = {name: x.snapshot() for name, x in groups}
+    sources = tuple(f"{name}={data[0]}" for name, data in snapshots.items())
     if groups and any(x.columns != groups[0][1].columns for _, x in groups):
         raise _failure("VR-ENTRY: group feature order differs")
     values = tuple(_unwrap(v) for _, v in bindings)
@@ -659,7 +738,21 @@ def prepare(
                 limit = ("unsupported_dtype", str(x.dtype), None)
             elif len(x.shape) > 2:
                 limit = ("unsupported_shape", str(tuple(x.shape)), None)
-    if limit is None:
+    expression = None
+    if (
+        limit is None
+        and frontend == "NumPy"
+        and groups
+        and len(groups) == len(bindings)
+    ):
+        from . import _metric_numpy  # noqa: PLC0415
+        from ._portable_numpy import Unsupported  # noqa: PLC0415
+
+        try:
+            expression = _metric_numpy.admit(fn, dict(groups), snapshots, sources)
+        except Unsupported as exc:
+            limit = (cast(Reason, str(exc)), fn.__name__, line)
+    if limit is None and expression is None:
         limit = (
             "unavailable_adapter"
             if sources and len(sources) == len(bindings)
@@ -678,6 +771,7 @@ def prepare(
         file_digest,
         frontend,
         limit,
+        expression.fingerprint if expression else None,
         sources,
         len(args),
         tuple(kwargs),
@@ -687,10 +781,10 @@ def prepare(
     )
     digest = hashlib.sha256(repr(key).encode()).hexdigest()
     return BoundPlan(
-        "native",
+        "portable" if expression is not None else "native",
         frontend,
-        *limit,
-        None,
+        *(limit if limit else (None, None, None)),
+        expression,
         sources,
         digest,
         fn,
@@ -727,10 +821,18 @@ def execute_bound(
         or current.operation != plan.operation
         or current.line != plan.line
         or current.sources != plan.sources
-        or plan.expression is not None
+        or current.expression != plan.expression
     ):
         raise _failure("VR-TOOLS: stale compilation or changed binding")
     owner = uuid.uuid4().hex
+    if current.expression is not None:
+        from ._metric_numpy import execute  # noqa: PLC0415
+
+        if scalar and current.expression.trace.named:
+            raise ValueError("VR-ENTRY: expected a scalar metric")
+        return execute(current.expression, current.digest, current.sources, owner)
+    if plan.reason is None:
+        raise _failure("VR-NATIVE missing capability decision")
     raw = plan._fn(
         *map(_unwrap, plan._args), **{k: _unwrap(v) for k, v in plan._kwargs}
     )

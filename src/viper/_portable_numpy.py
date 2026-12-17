@@ -58,6 +58,7 @@ class Capture:
     """Hold the checked source interpretation for one specialization in memory."""
 
     source_sha256: str
+    named: bool
     numpy_version: str
     inputs: tuple[tuple[str, tuple[int, ...]], ...]
     axis: Axis
@@ -107,7 +108,7 @@ def _same(a: object, b: object) -> bool:
 
 def _source(
     fn: Callable[..., Any], names: tuple[str, ...]
-) -> tuple[str, FunctionType, list[_Call], tuple[tuple[str, _Ref], ...]]:
+) -> tuple[str, FunctionType, list[_Call], tuple[tuple[str, _Ref], ...], bool]:
     """Read a closed subset of the original function without running Python helpers."""
     if (
         type(fn) is not FunctionType
@@ -284,6 +285,7 @@ def _source(
         FunctionType(codes[0], {"__builtins__": {}, **libraries}),
         calls,
         outputs,
+        isinstance(result, ast.Dict),
     )
 
 
@@ -469,7 +471,7 @@ def capture(
         or len(set(axis)) != len(axis)
     ):
         raise VerificationError("VR-NUMPY invalid coordinate axis")
-    source, body, expected, outputs = _source(fn, names)
+    source, body, expected, outputs, named = _source(fn, names)
     values: list[tuple[int, _Value]] = []
     shapes = []
     selections = dict(positions or {})
@@ -519,6 +521,7 @@ def capture(
         raise VerificationError("VR-NUMPY dispatch differs from source")
     return Capture(
         hashlib.sha256(source.encode()).hexdigest(),
+        named,
         np.__version__,
         tuple(shapes),
         axis,

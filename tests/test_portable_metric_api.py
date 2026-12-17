@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import inspect
+import json
 import types
 from dataclasses import replace
+from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -12,10 +14,14 @@ from typing import Any
 import numpy as np
 import pytest
 import torch
+from pydantic import ValidationError
 
+from tests import test_portable_plan
 from tests.test_documentation_workflows import run_documented_script
-from viper import portable
-from viper._metric_call import Group
+from tests.test_portable_numpy_frontend import _distance, _gap, _ratio, _restart
+from viper import _metric_numpy, portable
+from viper._file_identity import identify_path
+from viper._metric_call import Group, PortableObservation
 from viper._metric_signature import ArraySignature
 from viper._verification.plan import verify_metric_signature
 from viper.artifact_values import FileObject
@@ -36,6 +42,8 @@ from viper.metrics import (
 )
 from viper.references import FileIdentity
 from viper.stages import StageContext
+
+checker = test_portable_plan.checker
 
 
 @metric(metric_id="restart_separation", mode="stateless")
@@ -891,3 +899,126 @@ def test_quantization_binding_before_entry(channel: bool) -> None:
     assert calls == []
     assert portable.evaluate(score, x=x).value == 2.0
     assert calls == [1]
+
+
+def _numpy_groups():
+    """Keep exact source rows with a unit that an FP32 dot product loses."""
+    data = np.array(
+        [[2**24, 1], [2**24, 0], [2**24, 0], [1, 1], [0, 0], [0, 0], [0, 0]],
+        dtype="<f4",
+    )
+    raw = data.tobytes()
+    file = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    return [
+        portable.Group(file, ("p", "q"), rows, data[list(rows)])
+        for rows in ((0,), (1, 2), (3,), (4, 5, 6))
+    ]
+
+
+def test_numpy_bound_execution(tmp_path: Path, checker: Path) -> None:
+    """Compare a native tie, exact standalone fields and the reloaded stage value."""
+    groups = _numpy_groups()
+    assert _restart(*(g.value for g in groups))["same_minus_swapped"] == 0
+    preview = portable.compile(_restart, **dict(zip("abcd", groups, strict=True)))
+    assert preview.route == "portable" and preview.expression is not None
+    result = portable.evaluate(preview)
+    assert isinstance(result.evidence, PortableObservation)
+    assert result.evidence.exact[-1] == ("same_minus_swapped", Fraction(1, 2))
+    assert result.fields[-1] == ("same_minus_swapped", 0.5)
+    assert result.evidence.checker == identify_path(checker)[0]
+    assert result.evidence.executions[0] != result.evidence.executions[1]
+    path = tmp_path / "numpy"
+    handle = MetricHandle(_gap, sink(path), MetricContext(MetricConfig()))
+    row = handle.record(*groups, epoch=2, step=7)
+    assert row.status == "certified" and row.value == 0.5
+    assert Measurement.model_validate_json(path.read_bytes()) == row
+    for key, value in (("value", 0.0), ("status", "native"), ("receipt", "0" * 64)):
+        raw = json.loads(path.read_bytes())
+        if key == "value":
+            raw[key] = value
+        else:
+            raw["observation"][key] = value
+        with pytest.raises(ValidationError):
+            Measurement.model_validate_json(json.dumps(raw))
+
+
+def test_numpy_execution_run(tmp_path: Path, checker: Path) -> None:
+    """Reach the common entry through a real declared stage and reopen the sink."""
+    declarations = (
+        _stage_source()
+        .replace(
+            SOURCE,
+            """
+import numpy as np
+from viper.metrics import metric
+
+@metric(metric_id="restart_separation",mode="stateless")
+def restart_separation(a_r,b_r,a_s,b_s):
+    a,b=a_r.mean(axis=0),b_r.mean(axis=0)
+    c,d=a_s.mean(axis=0),b_s.mean(axis=0)
+    return (a@c+b@d-(a@d+b@c))/2
+""",
+        )
+        .replace(
+            "torch.frombuffer(bytearray(file.read_bytes()),dtype=torch.float32)",
+            'np.frombuffer(file.read_bytes(),dtype="<f4")',
+        )
+    )
+    run_documented_script(
+        tmp_path,
+        "numpy_stage",
+        declarations,
+        """
+result=execution.run(plan(stage=selected))
+assert result.status=="succeeded"
+ref,=result.latest_attempt.measurement_files
+raw=Path(ref.stored_at.path).read_bytes()
+assert __import__("hashlib").sha256(raw).hexdigest()==ref.sha256
+row=Measurement.model_validate_json(raw)
+assert (row.value,row.epoch,row.step,row.status)==(2.,3,8,"certified")
+assert row.observation.backend=="exact-cpu" and len(row.observation.sources)==4
+""",
+        files={"groups.bin": "\x00\x00\x00@\x00\x00\x00\x00" * 2},
+    )
+
+
+def test_numpy_native_and_stale(checker: Path) -> None:
+    """Allow unbound and mixed calls while refusing a changed authenticated source."""
+    x = _numpy_groups()[0]
+
+    def mixed(x):
+        """A single unsupported output moves the whole call to native evaluation."""
+        y = x.mean(axis=0)
+        return {"sum": np.sum(y), "root": np.sqrt(np.sum(y))}
+
+    result = portable.evaluate(mixed, x=x)
+    assert result.status == "native" and result.evidence.operation == "np.sqrt"
+    assert (
+        portable.evaluate(_distance, x=x.value[0], y=x.value[0]).evidence.reason
+        == "unbound_inputs"
+    )
+    vector = replace(x, rows=(x.rows[0],), value=x.value[0])
+    plan = portable.compile(_distance, x=vector, y=vector)
+    assert plan.route == "portable"
+    x.value[0, 0] = 12
+    with pytest.raises(VerificationError, match="differs from source"):
+        portable.evaluate(plan)
+
+
+def test_numpy_execution_errors(monkeypatch, checker: Path) -> None:
+    """Check zero denominators, internal faults and checker failure without retry."""
+    x = _numpy_groups()[-1]
+    vector = replace(x, rows=(x.rows[0],), value=x.value[0])
+    with pytest.raises(VerificationError):
+        portable.evaluate(_ratio, x=vector)
+
+    def fail(*args, **kwargs):
+        """Fail after the numerical plan is committed."""
+        raise VerificationError("rejected")
+
+    monkeypatch.setattr(_metric_numpy.checker, "evaluate_exact", fail)
+    with pytest.raises(VerificationError, match="rejected"):
+        portable.evaluate(_distance, x=vector, y=vector)
+    monkeypatch.setattr(_metric_numpy, "_dispatch", fail)
+    with pytest.raises(VerificationError, match="rejected"):
+        portable.evaluate(_distance, x=vector, y=vector)

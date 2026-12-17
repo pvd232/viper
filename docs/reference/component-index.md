@@ -246,11 +246,12 @@ as [stage recording](../../src/viper/metrics.py). A preview is process-local.
 Evaluation rechecks the callable, supplied arguments and selected rows.
 The original Python body runs once for a native observation. The scalar
 sink rejects dictionaries. Standalone reports preserve dictionary order.
-This implementation has no checked frontend for ordinary functions.
-A supported-looking call with file-backed groups therefore reports
-`unavailable_adapter`. A live array without a source reports `unbound_inputs`
-when no earlier limitation applies. These observations carry no numerical
-certificate. Explicit typed plans retain the [verified execution path](../../src/viper/_portable_execution.py).
+For authenticated NumPy groups, the [CPU evaluator](../../src/viper/_metric_numpy.py)
+compares two isolated calculations with Lean. See the
+[NumPy guide](../engineering/numpy-capture.md) for the scope of the guarantee.
+A live array without a source reports `unbound_inputs` when no earlier limitation
+applies. Other frameworks retain their native call and report the capability
+limit. Explicit typed plans retain the [verified execution path](../../src/viper/_portable_execution.py).
 
 The [entry model](../../lean/Portable/Certification/Interface.lean) takes
 the observed signature, binding outcomes and callable behavior as inputs.

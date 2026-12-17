@@ -15,7 +15,7 @@ from typing import Generic, Literal, TypeVar
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from ._discovery import terminal_records
-from ._metric_call import NativeObservation
+from ._metric_call import Observation, PortableObservation
 from ._schema import (
     SHA256,
     ArtifactName,
@@ -136,9 +136,14 @@ class CatalogMeasurement(BaseModel):
     step: int | None = Field(default=None, ge=0)
     origin: MeasurementOrigin
     measured_at: AwareDatetime
-    observation: NativeObservation | None = Field(
+    observation: Observation | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+
+    def model_post_init(self, context: object) -> None:
+        """Reject a numeric reading detached from a portable result."""
+        if isinstance(self.observation, PortableObservation):
+            self.observation.check_scalar(self.value)
 
     @property
     def address(self) -> MeasurementAddress:

@@ -188,7 +188,8 @@ def _bindings(
     return constants, groups
 
 
-def _children(node: tree.Node) -> tuple[tree.Node, ...]:
+def expression_children(node: tree.Node) -> tuple[tree.Node, ...]:
+    """Return child expressions in the decoder’s source traversal order."""
     match node:
         case tree.Binary():
             return node.left, node.right
@@ -231,6 +232,17 @@ def compute(
     """Keep paths separate from program slots and slots separate from visits."""
     constants, groups = _bindings(plan, projection)
     axis = projection.axis if projection else ()
+    return compute_bound(plan.expression, axis, groups, constants, mode)
+
+
+def compute_bound(
+    expression: tree.Node,
+    axis: Axis,
+    groups: dict[str, _Group],
+    constants: dict[str, Fraction],
+    mode: Mode,
+) -> tuple[Fraction, Graph]:
+    """Compile a tree over resolved groups and scalar bindings."""
     occurrences: list[tuple[Path, int]] = []
     nodes: list[tuple[str, tuple[int, ...]]] = []
     expressions: list[tree.Node] = []
@@ -240,7 +252,8 @@ def compute(
     def compile_node(node: tree.Node, path: Path) -> int:
         # Visit children even on a hit. Every original operand has an address.
         children = tuple(
-            compile_node(child, (*path, i)) for i, child in enumerate(_children(node))
+            compile_node(child, (*path, i))
+            for i, child in enumerate(expression_children(node))
         )
         slot = seen.get(node) if mode == "shared" else None
         if slot is None:
@@ -315,7 +328,7 @@ def compute(
 
         return get(root)
 
-    root = compile_node(plan.expression, ())
+    root = compile_node(expression, ())
     answer = _scalar(run(root, {}, ()))
     return answer, Graph(
         mode=mode,

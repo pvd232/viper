@@ -1,9 +1,70 @@
-# NumPy capture preview
+# NumPy metrics on the exact CPU path
 
-This private [translator](../../src/viper/_portable_numpy.py) exercises FE-03 in
-the [portable compiler contract](../../contracts/portable-compiler.toml). It runs
-only when called explicitly. The standard metric API and persisted schema stay
-unchanged.
+VIPER recognizes the supported subset of ordinary NumPy functions in
+[portable.compile and portable.evaluate](../../src/viper/portable.py)
+and [managed metric recording](../../src/viper/metrics.py). A normal Python
+call continues to use NumPy. A managed call requires each operand to come from
+a checked `portable.Group`. Live arrays without file references remain native.
+
+## Example
+
+The file below contains two rows of little-endian binary32 values. Each group
+binds an ordered feature axis, the original row numbers and the NumPy value.
+Use a vector for one row or a matrix for a set of rows. The file must match
+its declared identity. Save the example in a Python source file and build the
+checker in the [Lean project](../../lean/lakefile.toml) with
+`lake build verifyPortableOutput` before evaluation.
+
+```python
+from io import BytesIO
+
+import numpy as np
+from viper import portable
+from viper.artifact_values import FileObject
+from viper.references import FileIdentity
+
+
+def distance(x, y):
+    return np.sum((x - y) ** 2)
+
+
+rows = np.array([[2, 5], [5, 2]], dtype="<f4")
+raw = rows.tobytes()
+source = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+x = portable.Group(source, ("p", "q"), (0,), rows[0])
+y = portable.Group(source, ("p", "q"), (1,), rows[1])
+plan = portable.compile(distance, x=x, y=y)
+assert plan.route == "portable"
+result = portable.evaluate(plan)
+assert result.value == 18 and result.status == "certified"
+```
+
+The [invocation code](../../src/viper/_metric_call.py) binds parameters in
+declaration order and rechecks the callable, arguments, file bytes, selected
+rows and checker before use. The [translator](../../src/viper/_portable_numpy.py)
+compares the source with symbolic NumPy dispatch, including explicit options,
+argument identities and field order.
+
+## Scope of certification
+
+The [CPU evaluator](../../src/viper/_metric_numpy.py) runs the checked tree
+twice in separate processes with independent execution IDs. One shares equal
+subexpressions. The other retains each occurrence. The parent compares both
+sets of rational values. Lean independently checks each original field, its
+exact fraction, sign and binary64 encoding. The guarantee
+`exact-expression-v2` covers this arithmetic on the selected source bits.
+Source translation is checked at runtime. The general FE-03 Lean theorem
+remains open.
+
+A [declared stage](../../src/viper/_workers/stages.py) starts a fixed evaluator
+before the file observer activates. It accepts typed requests over a pipe.
+Stage code remains subject to the usual file and child-process restrictions.
+Only scalar results can enter a measurement sink. The standalone call also
+accepts an ordered dictionary. Each saved observation identifies the plan,
+sources, worker executions, checker, NumPy version, exact values and bits.
+The receipt checksum detects inconsistent records. Trust in a stored
+measurement comes from the enclosing run and its file identity. A full replay
+of the original Python translation from a saved metric ID remains open.
 
 ## What is exact
 
@@ -14,71 +75,21 @@ The exact evaluator keeps intermediates rational. A native NumPy calculation
 can round after each operation. The [restart test](../../tests/test_portable_numpy_frontend.py)
 shows a native tie where the exact difference is 1/2.
 
-Define the metric in a source file so the translator can inspect it.
 
-```python
-import numpy as np
-from viper import _portable_numpy as frontend
+## Other operations
 
-
-def distance(x, y):
-    return np.sum((x - y) ** 2)
-
-
-trace = frontend.capture(
-    distance,
-    {"x": np.array([2, 5], dtype="<f4"), "y": np.array([5, 2], dtype="<f4")},
-    axis=("p", "q"),
-)
-```
-
-`trace.fields` holds a named squared-distance expression. Evaluation in the
-[column compiler](../../src/viper/_portable_columns.py) gives 18. The trace also
-retains the source digest, NumPy version, input shapes, axis, ordered calls,
-explicit options and output references in memory.
-
-## How the check works
-
-1. Inspect a straight-line function with positional inputs. Bind names in
-   declaration order. Record operand references and explicit options. Check
-   that the admitted body compiles to the callable's instructions and constants.
-2. Check ranks, the common axis, row positions, dtype and finite values. Lower
-   the admitted operations to the existing [tree](../../src/viper/_portable_tree.py).
-3. Run the admitted body on symbolic arrays. Compare NumPy ufunc, array-function,
-   method and index dispatch against the source, including operand order and
-   keyword types. Check the ordered output labels and their references.
-4. For row means, dots, squared distances and supported linear combinations,
-   `frontend.plan` reads the identified producer file, resolves keys and returns
-   the capture and a [portable plan](../../src/viper/_portable_plan.py).
-   Pass that plan to [execute and audit](../../src/viper/_portable_execution.py).
-   Scalar quotients, population variance and other general tree expressions
-   remain available through the column evaluator.
-
-## Limits and failures
-
-- This cooperative check assumes trusted Python and NumPy installations. It
-  observes dispatch on symbolic arrays. It does not trace machine instructions,
-  library internals or arbitrary Python code.
-- Masks, output buffers, casts, broadcasting, subclasses, data-dependent
-  branches and unsupported operations such as square root decline the whole
-  call with `Unsupported`. The caller may choose the native route for that
-  capability miss. Automatic routing remains separate work.
-- A different callable, contradictory dispatch or invalid evidence fails
-  verification. A zero divisor remains a domain failure, even under a zero
-  multiplier. Propagate these errors to the caller.
-- The checker verifies the resulting plan and values. Persisting and replaying
-  the translation evidence and proving the general correspondence in Lean
-  remain open. This preview confers no FE-03 acceptance.
+A valid unsupported operation, such as a square root, selects native execution
+for the entire function. VIPER records the reason. A bad binding, undefined
+quotient, changed plan, missing checker or failed verification stops evaluation.
+These failures never retry the native function. The
+[contract](../../contracts/portable-compiler.toml) tracks general frontend
+correspondence and downstream status propagation separately.
 
 ## Reproduce
 
-From the activated repository environment with Lean 4.37.0 installed, run
+Run the [entry tests](../../tests/test_portable_metric_api.py) and dispatch
+tests in the activated checkout with Lean 4.37.0.
 
 ```sh
-python -m pytest -q tests/test_portable_numpy_frontend.py
+python -m pytest -q tests/test_portable_metric_api.py tests/test_portable_numpy_frontend.py tests/test_portable_routing.py
 ```
-
-The tests compare all seven original roots to a separately built plan, compare
-exact values to a rational reference and audit the two worker records. They also
-check the four-dot full result, the one-dot difference, an unrelated distance,
-altered dispatch, a substituted checker and a false tie.
