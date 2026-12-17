@@ -402,15 +402,68 @@ def emit(output: Path, generated: dict[str, str]) -> None:
         shutil.copyfile(p, destination / p.name)
 
 
-def build(wheel: Path, generated: dict[str, str]) -> None:
+def _stage_sources(root: Path) -> None:
+    """Copy tracked distribution inputs, excluding every checked-in package file."""
+    files = subprocess.check_output(
+        [
+            "git",
+            "ls-files",
+            "-z",
+            "--",
+            ".github/workflows",
+            "docs",
+            "tests",
+            "examples",
+            "lean",
+            "tools",
+            "MANIFEST.in",
+            "llms.txt",
+            "AGENTS.md",
+            "CHANGELOG.md",
+            "CONTRIBUTING.md",
+            "Makefile",
+            "uv.lock",
+        ],
+        cwd=ROOT,
+    )
+    for name in files.decode().split("\0"):
+        if name:
+            source = ROOT / name
+            if source.is_symlink() or not source.is_file():
+                raise ValueError(f"unexpected distribution input: {name}")
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, root / name)
+
+
+def _validate_archive(archive: Path, expected: dict[str, bytes]) -> None:
+    """Require a complete emitted package and the Lean sources in the sdist."""
+    with tarfile.open(archive) as bundle:
+        files = {
+            member.name.split("/", 1)[1]: member for member in bundle if member.isfile()
+        }
+        names = {p.removeprefix("src/") for p in files if p.startswith("src/viper/")}
+        if names != expected.keys() or "lean/Ontology/Library.lean" not in files:
+            raise ValueError("incomplete generated source archive")
+        for name, data in expected.items():
+            stream = bundle.extractfile(files["src/" + name])
+            if stream is None or stream.read() != data:
+                raise ValueError(f"source archive differs at {name}")
+
+
+def build(wheel: Path, generated: dict[str, str], *, sdist: bool = False) -> None:
     """Build in isolation from the emitted package and compare all shipped bytes."""
     with TemporaryDirectory() as staging:
         root = Path(staging)
         emit(root / "src", generated)
         for file in ("setup.py", "pyproject.toml", "LICENSE", "README.md"):
             shutil.copyfile(ROOT / file, root / file)
+        if sdist:
+            _stage_sources(root)
+        # Without a target flag, build creates a source distribution and then
+        # builds its wheel from the unpacked archive, like the release job.
+        flags = [] if sdist else ["--wheel"]
         subprocess.run(
-            [sys.executable, "-m", "build", "--wheel", "--no-isolation"],
+            [sys.executable, "-m", "build", *flags, "--no-isolation"],
             cwd=root,
             check=True,
             stdout=subprocess.DEVNULL,
@@ -427,13 +480,19 @@ def build(wheel: Path, generated: dict[str, str]) -> None:
             }
         if installed != expected:
             raise ValueError("wheel contents differ from the emitted tree")
+        products = [distribution]
+        if sdist:
+            (archive,) = (root / "dist").glob("*.tar.gz")
+            _validate_archive(archive, expected)
+            products.append(archive)
         wheel.mkdir(parents=True, exist_ok=True)
-        with (
-            distribution.open("rb") as source,
-            (wheel / distribution.name).open("xb") as target,
-        ):
-            shutil.copyfileobj(source, target)
-        print(wheel / distribution.name)
+        for file in products:
+            if (wheel / file.name).exists():
+                raise FileExistsError(wheel / file.name)
+        for file in products:
+            with file.open("rb") as source, (wheel / file.name).open("xb") as target:
+                shutil.copyfileobj(source, target)
+            print(wheel / file.name)
 
 
 def generate(
@@ -445,6 +504,7 @@ def generate(
     baseline: str | None,
     table: Path | None,
     wheel: Path | None,
+    dist: Path | None,
     verify_history: bool,
 ) -> None:
     """Check every Python module, including modules without classes."""
@@ -504,6 +564,8 @@ def generate(
         raise ValueError(f"stale Python declarations: {stale}")
     if wheel:
         build(wheel, generated)
+    if dist:
+        build(dist, generated, sdist=True)
     counts = collections.Counter(c[1] for m in modules for c in m[2])
     print(
         json.dumps(
@@ -528,7 +590,13 @@ def main() -> None:
     parser.add_argument(
         "--baseline", help="Compare every class and field against a Git revision."
     )
-    parser.add_argument(
+    distribution = parser.add_mutually_exclusive_group()
+    distribution.add_argument(
+        "--dist",
+        type=Path,
+        help="Check source and wheel distributions from the emitted package.",
+    )
+    distribution.add_argument(
         "--wheel", type=Path, help="Build and verify a wheel in this directory."
     )
     parser.add_argument("--table", type=Path, help="Export the class crosswalk as CSV.")
@@ -553,6 +621,7 @@ def main() -> None:
         args.baseline,
         args.table,
         args.wheel,
+        args.dist,
         args.verify_history,
     )
 

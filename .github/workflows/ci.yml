@@ -159,8 +159,13 @@ jobs:
           cache: pip
       - name: Install project and release dependencies
         run: python -m pip install --upgrade pip && python -m pip install -e ".[test,release,mcp,gcs]"
-      - name: Build and inspect distributions
-        run: python -m build && python -m twine check dist/*
+      - name: Build and inspect distributions from the Lean mapping
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends elan
+          python -m pip install "setuptools>=75"
+          python tools/generate_library.py --dist dist
+          python -m twine check dist/*
       - name: Run generated-project acceptance
         run: python -m pytest tests -q -m release
       - name: Smoke-test the built wheel

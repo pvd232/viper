@@ -18,3 +18,8 @@ recursive-include docs/releases *.md *.json
 recursive-include docs/tutorials *.md
 recursive-include examples *.md *.py *.csv
 recursive-include tests *.md *.py *.yaml *.json
+include docs/reference/ontology-*.csv
+include lean/lean-toolchain lean/lakefile.toml lean/lake-manifest.json
+recursive-include lean *.lean
+prune lean/.lake
+include tools/generate_library.py tools/generate_lean_models.py tools/verify_lean.py

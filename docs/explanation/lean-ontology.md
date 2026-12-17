@@ -98,12 +98,15 @@ allowlist, and generation checks. Run
 to compare both original trees with the published tables.
 Use `python tools/generate_library.py --emit build/import --wheel build/linked`
 with fresh destinations to produce an importable tree and verified wheel.
+The [release candidate job](../../.github/workflows/ci.yml) uses
+`python tools/generate_library.py --dist dist`. It stages only the emitted
+package plus tracked distribution inputs, builds the wheel from the source
+archive and verifies all package files in both distributions.
 
 The [linker](../../tools/generate_library.py) takes class bases, ordered
 annotations, defaults and SQL from Lean, checks operation names, links
 Python implementations and packages the native sources. It compares the
-entire wheel package with the emitted tree. The ordinary Python build still
-uses the checked-in source. The [proofs](../../lean/Ontology.lean) cover
+entire wheel package with the emitted tree. Editable installations use the checked-in source. The [proofs](../../lean/Ontology.lean) cover
 registration, typed selection, replay, dependent results and verification
 under stated premises. The [portable replay theorem](../../lean/Ontology/Replay.lean)
 binds the exact ordered words to the original issued call and two checked
