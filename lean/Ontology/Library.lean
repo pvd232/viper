@@ -146,17 +146,19 @@ private def m__diagnostic : Module :=
       ⟨"verifier", .fields, (.name "Token"), none⟩,
       ⟨"source", .source, (.name "EntitySource"), none⟩,
       ⟨"metric", .definition, (.name "MetricSpec"), none⟩,
-      ⟨"policy", .constraints, (.name "Policy"), none⟩
+      ⟨"policy", .constraints, (.name "Policy"), none⟩,
+      ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "None")⟩
     ], ["address"]⟩,
     ⟨"DiagnosticRecord", .result, ["ProtocolModel"], [
       ⟨"plan", .definition, (.name "DiagnosticPlan"), none⟩,
       ⟨"measurement", .evidence, (.name "Execution"), none⟩,
-      ⟨"verification", .evidence, (.name "Execution"), none⟩
+      ⟨"verification", .evidence, (.name "Execution"), none⟩,
+      ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "Field(default=None, exclude=True)")⟩
     ], ["_field", "fields", "select"]⟩,
-    ⟨"DiagnosticRef", .reference, ["ProtocolModel"], [
+    ⟨"DiagnosticReceipt", .evidence, ["ProtocolModel"], [
       ⟨"authorization", .evidence, (.name "Authorization"), none⟩,
       ⟨"identity", .source, (.name "FileIdentity"), none⟩,
-      ⟨"bitwise_anchor", .source, (.either (.specialize "tuple" [(.name "Token"), (.name "SHA256")]) (.name "None")), none⟩
+      ⟨"bitwise_anchor", .evidence, (.either (.specialize "tuple" [(.name "Token"), (.name "SHA256")]) (.name "None")), none⟩
     ], []⟩,
     ⟨"Job", .application, ["ProtocolModel"], [
       ⟨"root", .storage, (.name "Path"), none⟩,
@@ -170,6 +172,11 @@ private def m__diagnostic : Module :=
     ], ["check"]⟩,
     ⟨"ZeroNorm", .failure, ["ValueError"], [], []⟩
   ], ["digest", "_metadata_version", "installed_version", "check_authorizations"]⟩
+
+private def m__diagnostic_history : Module :=
+  ⟨"_diagnostic_history.py", [
+
+  ], ["_request", "issue", "_history", "seal", "receipt", "check"]⟩
 
 private def m__diagnostic_session : Module :=
   ⟨"_diagnostic_session.py", [
@@ -1863,12 +1870,12 @@ private def m_catalog : Module :=
       ⟨"kind", .context, (.specialize "Literal" [(.name "'file'"), (.name "'bundle'")]), none⟩,
       ⟨"data_role", .fields, (.name "DataRole"), none⟩,
       ⟨"files", .storage, (.specialize "tuple" [(.name "CatalogFile"), (.name "...")]), (some "Field(min_length=1)")⟩,
-      ⟨"citation", .fields, (.either (.name "o.ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩
+      ⟨"citation", .source, (.either (.name "o.ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩
     ], []⟩,
     ⟨"CatalogMeasurement", .observation, ["BaseModel"], [
       ⟨"run", .producer, (.name "RunResultRef"), none⟩,
       ⟨"measurement", .evidence, (.name "ResolvedFileRef"), none⟩,
-      ⟨"citation", .fields, (.either (.name "o.ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
+      ⟨"citation", .source, (.either (.name "o.ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"attempt_id", .producer, (.name "int"), (some "Field(strict=True, ge=1)")⟩,
       ⟨"ordinal", .selector, (.name "int"), (some "Field(strict=True, ge=0)")⟩,
@@ -2002,7 +2009,7 @@ private def m_config : Module :=
 private def m_diagnostics : Module :=
   ⟨"diagnostics.py", [
 
-  ], ["session", "new_origin", "source", "plan", "_run_pair", "_worker_bytes", "_dispatch", "_check_inputs", "_authorize", "_reserve", "_publish", "_read_bytes", "execute", "execute_many", "reload", "reload_many", "_read_record"]⟩
+  ], ["session", "new_origin", "source", "plan", "_run_pair", "_worker_bytes", "_dispatch", "_check_inputs", "_authorize", "_reserve", "_publish", "_read_bytes", "receipt", "execute", "execute_many", "reload", "reload_many", "_read_record"]⟩
 
 private def m_evidence : Module :=
   ⟨"evidence.py", [
@@ -3776,6 +3783,7 @@ def library : List Module := [
   m__config____init__,
   m__config__validation,
   m__diagnostic,
+  m__diagnostic_history,
   m__diagnostic_session,
   m__discovery,
   m__entity_probe,

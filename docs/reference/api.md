@@ -293,11 +293,15 @@ its [setup](../../tests/test_bound_measurement.py) show the complete call.
    `ref = diagnostics.execute(plan, origin=origin, **paths)` using the
    paths below. VIPER reserves the destination before the workers start.
    Each worker reads the file, checks the arguments and runs the metric.
-   Keep `ref` separately from the result file. Use a fresh origin for a retry.
+   Store the returned `ArtifactRef` with the run. Preserve the store's
+   `.viper/store/registry.sqlite3` together with the observation files.
+   Use a fresh origin for a retry.
 4. **Read the result.** Run `record = diagnostics.reload(plan, ref, **paths)`
    using the VIPER version and checker recorded in the plan. Reload checks
    the saved records and scores. Only execution calls the metric.
    `record.select("pair_9")` gives you both workers' observations of that pair.
+   Its `citation` selects the original ordinal and the named field. Read the
+   verification receipt with `diagnostics.receipt(ref, store=paths["store"])`.
 5. **Plot the measurements.** Pass the full `record` to
    [`diagnostic_svg`](../../src/viper/visualization.py) to display every
    measurement, including undefined results.

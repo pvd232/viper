@@ -75,9 +75,12 @@ def diagnostic_svg(record: DiagnosticRecord) -> str:
     count = len(rows)
     unit = "observation" if count == 1 else "observations"
     midpoint = (start + end) // 2
+    history = (
+        f'data-owner="{escape(record.citation.digest)}" ' if record.citation else ""
+    )
     svg = [
         f'<svg xmlns="http://www.w3.org/2000/svg" data-execution="{execution}" '
-        f'width="{width}" height="{height}" '
+        f'{history}width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}" role="group" aria-labelledby="title desc">',
         f'<title id="title">{metric} · {count} {unit}</title>',
         f'<desc id="desc">Measured by {execution} for {origin}. '

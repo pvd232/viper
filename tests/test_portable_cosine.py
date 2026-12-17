@@ -82,7 +82,10 @@ def test_portable_reuse_and_drift(tmp_path: Path) -> None:
     ):
         a = d.execute(plan, origin=first, **paths)
         b = d.execute(plan, origin=second, **paths)
-        assert a.authorization.measurement != b.authorization.measurement
+        assert (
+            d.receipt(a, store=tmp_path).authorization.measurement
+            != d.receipt(b, store=tmp_path).authorization.measurement
+        )
         for record in d.reload_many(plan, (a, b), **paths):
             values = [item.outcome.value for item in record.fields]
             assert values == [1.0, -1.0, 0.0, None, 0.6]
@@ -142,7 +145,7 @@ def test_portable_frame(tmp_path: Path) -> None:
 
 
 def _reload(
-    plan: d.DiagnosticPlan, ref: d.DiagnosticRef, paths: dict[str, Path]
+    plan: d.DiagnosticPlan, ref: d.DiagnosticReceipt, paths: dict[str, Path]
 ) -> subprocess.CompletedProcess[bytes]:
     """Start with an empty process and numerical cache."""
     return subprocess.run(
@@ -160,7 +163,8 @@ def test_forged_reload_in_new_process(tmp_path: Path) -> None:
     plan, paths = _plan(tmp_path)
     owner = d.new_origin("cosine")
     ref = d.execute(plan, origin=owner, **paths)
-    accepted = _reload(plan, ref, paths)
+    proof = d.receipt(ref, store=tmp_path)
+    accepted = _reload(plan, proof, paths)
     assert accepted.returncode == 0, accepted.stderr
     path = tmp_path / owner.file
     payload = json.loads(path.read_bytes())
@@ -170,7 +174,7 @@ def test_forged_reload_in_new_process(tmp_path: Path) -> None:
         row["outcome"]["value"] = 0.6000000000000001
     raw = json.dumps(payload).encode()
     path.write_bytes(raw)
-    forged = ref.model_copy(update={"identity": ref.identity.from_bytes(raw)})
+    forged = proof.model_copy(update={"identity": proof.identity.from_bytes(raw)})
     process = _reload(plan, forged, paths)
     assert (
         process.returncode
@@ -182,6 +186,6 @@ if __name__ == "__main__":
     saved, reference, names = json.load(sys.stdin)
     d.reload(
         d.DiagnosticPlan.model_validate_json(saved),
-        d.DiagnosticRef.model_validate_json(reference),
+        d.DiagnosticReceipt.model_validate_json(reference),
         **{key: Path(value) for key, value in names.items()},
     )

@@ -9,7 +9,7 @@ from pydantic import Field
 from . import _portable_trace as tracing
 from . import diagnostics
 from ._cloud import canonical_json_bytes
-from ._diagnostic import Authorization, DiagnosticRef, Origin, Purpose, Token
+from ._diagnostic import Authorization, DiagnosticReceipt, Origin, Purpose, Token
 from ._portable_plan import InputUse, Plan, _run_checker, resolve
 from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, ProtocolModel
@@ -166,7 +166,7 @@ def check_original(
 
 def execute(
     plan: Plan, *, artifact: Path, checker: Path, origin: Origin, store: Path
-) -> DiagnosticRef:
+) -> DiagnosticReceipt:
     """Publish only after both computations agree and Lean verifies their result.
 
     Retain receipt_identity(returned_reference) with the trusted run at publication.
@@ -195,7 +195,7 @@ def compute_verified(
     return record
 
 
-def receipt_identity(reference: DiagnosticRef) -> FileIdentity:
+def receipt_identity(reference: DiagnosticReceipt) -> FileIdentity:
     """Pin the reference returned by execute before it leaves the owning run.
 
     The authorization identifies the owner, both executions and the exact plan.
@@ -207,7 +207,7 @@ def receipt_identity(reference: DiagnosticRef) -> FileIdentity:
     )
 
 
-def _read_record(plan: Plan, reference: DiagnosticRef, store: Path) -> Record:
+def _read_record(plan: Plan, reference: DiagnosticReceipt, store: Path) -> Record:
     """Decode exactly the bytes that passed the authorization and identity checks."""
     if reference.bitwise_anchor is not None:
         raise VerificationError("unexpected session anchor for portable record")
@@ -225,7 +225,7 @@ def _read_record(plan: Plan, reference: DiagnosticRef, store: Path) -> Record:
 
 def load(
     plan: Plan,
-    reference: DiagnosticRef,
+    reference: DiagnosticReceipt,
     *,
     expected: FileIdentity,
     store: Path,
@@ -243,7 +243,7 @@ def load(
 
 def audit(
     plan: Plan,
-    reference: DiagnosticRef,
+    reference: DiagnosticReceipt,
     *,
     artifact: Path,
     checker: Path,

@@ -21,8 +21,8 @@ from ._diagnostic import (
     Authorization,
     BoundMeasurement,
     DiagnosticPlan,
+    DiagnosticReceipt,
     DiagnosticRecord,
-    DiagnosticRef,
     Execution,
     Invocation,
     Job,
@@ -41,14 +41,15 @@ from ._metric_signature import MetricSignature
 from ._schema import ProtocolModel
 from .metrics import MetricDraft
 from .outputs import OutputDraft
-from .references import FileIdentity
+from .references import ArtifactRef, FileIdentity
 from .repository import resolve_path
 
 __all__ = [
     "BoundMeasurement",
     "DiagnosticPlan",
     "DiagnosticRecord",
-    "DiagnosticRef",
+    "ArtifactRef",
+    "receipt",
     "EntitySource",
     "Invocation",
     "Origin",
@@ -264,7 +265,7 @@ def _publish(
     auth: Authorization,
     data: bytes,
     anchor: tuple[str, str] | None = None,
-) -> DiagnosticRef:
+) -> DiagnosticReceipt:
     """Keep the identity of the exact bytes written after verification."""
     from .evidence import VerificationError  # noqa: PLC0415
 
@@ -273,14 +274,14 @@ def _publish(
         raise VerificationError("diagnostic binding lost its invocation authorization")
     with path.open("xb") as stream:
         stream.write(data)
-    return DiagnosticRef(
+    return DiagnosticReceipt(
         authorization=auth,
         identity=FileIdentity.from_bytes(data),
         bitwise_anchor=anchor,
     )
 
 
-def _read_bytes(store: Path, reference: DiagnosticRef) -> bytes:
+def _read_bytes(store: Path, reference: DiagnosticReceipt) -> bytes:
     """Check the owner and the recorded bytes against the caller's reference."""
     from .evidence import VerificationError  # noqa: PLC0415
 
@@ -294,6 +295,13 @@ def _read_bytes(store: Path, reference: DiagnosticRef) -> bytes:
     return data
 
 
+def receipt(reference: ArtifactRef, *, store: Path) -> DiagnosticReceipt:
+    """Read worker identities and the archived binding of a diagnostic history."""
+    from . import _diagnostic_history as history  # noqa: PLC0415
+
+    return history.receipt(store, reference)
+
+
 def execute(
     plan: DiagnosticPlan,
     *,
@@ -302,7 +310,7 @@ def execute(
     binary: Path,
     origin: Origin,
     store: Path,
-) -> DiagnosticRef:
+) -> ArtifactRef:
     """Execute one independent measurement and verification."""
     (reference,) = execute_many(
         plan,
@@ -323,7 +331,7 @@ def execute_many(
     binary: Path,
     origins: tuple[Origin, ...],
     store: Path,
-) -> tuple[DiagnosticRef, ...]:
+) -> tuple[ArtifactRef, ...]:
     """Run one frozen plan for distinct owners in two isolated workers.
 
     Each worker retains its inputs for this group or an explicit session.
@@ -358,8 +366,11 @@ def execute_many(
     workers = state.workers if state else None
     if workers is not None:
         workers.reserve(job, store)
+    from . import _diagnostic_history as history  # noqa: PLC0415
+
     for auth in group:
         _reserve(store, auth)
+    history.issue(store, plan, group)
     try:
         if workers is not None:
             left, right = workers.run(job)
@@ -390,12 +401,12 @@ def execute_many(
     if workers is not None:
         workers.checker = job.checked_file
         workers.published = published
-    return tuple(references)
+    return history.seal(store, records, tuple(references))
 
 
 def reload(
     plan: DiagnosticPlan,
-    reference: DiagnosticRef,
+    reference: ArtifactRef | DiagnosticReceipt,
     *,
     root: Path,
     artifact: Path,
@@ -411,7 +422,7 @@ def reload(
 
 def reload_many(
     plan: DiagnosticPlan,
-    references: tuple[DiagnosticRef, ...],
+    references: tuple[ArtifactRef | DiagnosticReceipt, ...],
     *,
     root: Path,
     artifact: Path,
@@ -424,10 +435,16 @@ def reload_many(
     from .evidence import VerificationError  # noqa: PLC0415
 
     probe = _check_inputs(root, plan, binary)
-    records = tuple((ref.authorization, _read_record(store, ref)) for ref in references)
+    from . import _diagnostic_history as history  # noqa: PLC0415
+
+    proofs = tuple(
+        history.receipt(store, ref) if isinstance(ref, ArtifactRef) else ref
+        for ref in references
+    )
+    records = tuple((ref.authorization, _read_record(store, ref)) for ref in proofs)
     verify_records(plan, artifact.resolve(), records, probe)
     anchors: dict[str, str] = {}
-    for ref, (_, record) in zip(references, records, strict=True):
+    for ref, (_, record) in zip(proofs, records, strict=True):
         if ref.bitwise_anchor is not None:
             first, expected = ref.bitwise_anchor
             if (
@@ -436,10 +453,16 @@ def reload_many(
                 or anchors.setdefault(first, expected) != expected
             ):
                 raise VerificationError("bitwise diagnostic drift on reload")
-    return tuple(record for _, record in records)
+    admitted = []
+    for ref, (_, record) in zip(references, records, strict=True):
+        if isinstance(ref, ArtifactRef):
+            history.check(record, ref)
+            record = record.model_copy(update={"citation": ref})
+        admitted.append(record)
+    return tuple(admitted)
 
 
-def _read_record(store: Path, reference: DiagnosticRef) -> DiagnosticRecord:
+def _read_record(store: Path, reference: DiagnosticReceipt) -> DiagnosticRecord:
     from ._diagnostic_session import current  # noqa: PLC0415
     from .evidence import VerificationError  # noqa: PLC0415
 

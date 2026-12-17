@@ -1,4 +1,4 @@
-import Ontology.Mapping
+import Ontology.Inventory
 import Ontology.Relations
 import Ontology.Wire
 import Ontology
@@ -52,6 +52,10 @@ run_cmd do
   let claims := #[
     ``Ontology.Relations.unique_names,
     ``Ontology.Relations.emitted,
+    ``Ontology.Mapping.checked,
+    ``Ontology.Mapping.module_names,
+    ``Ontology.Mapping.class_names,
+    ``Ontology.Mapping.field_names,
     ``Ontology.Mapping.check_iff,
     ``Ontology.Mapping.recover_projection,
     ``Ontology.Mapping.projection_injective,

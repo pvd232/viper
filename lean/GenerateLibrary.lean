@@ -1,4 +1,4 @@
-import Ontology.Library
+import Ontology.Inventory
 import Ontology.Relations
 open Ontology.Mapping Ontology.Mapping.Library
 

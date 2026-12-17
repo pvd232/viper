@@ -20,6 +20,7 @@ from ._entity_resolution import EntitySource
 from ._file_identity import FileObservation
 from ._metric_signature import MetricSignature
 from ._occurrence import Natural, ObservationModel
+from ._ontology import ArtifactRef
 from ._schema import SHA256, ProtocolModel, RelPath, Symbol
 from .ids import HumanId, RunId, StageId
 from .metrics import MeasurementAddress, MetricSpec
@@ -250,6 +251,8 @@ class BoundMeasurement(ProtocolModel):
     metric: MetricSpec
     policy: Policy
 
+    citation: ArtifactRef | None = None
+
     @property
     def address(self) -> MeasurementAddress:
         """Locate this occurrence in its authenticated measurement file."""
@@ -268,6 +271,8 @@ class DiagnosticRecord(ProtocolModel):
     plan: DiagnosticPlan
     measurement: Execution
     verification: Execution
+
+    citation: ArtifactRef | None = Field(default=None, exclude=True)
 
     def _field(self, obs: Observation) -> FieldValue:
         return FieldValue(
@@ -288,6 +293,9 @@ class DiagnosticRecord(ProtocolModel):
             if obs.field == name:
                 return BoundMeasurement(
                     origin=self.measurement.origin,
+                    citation=self.citation.select(index).select(name)
+                    if self.citation
+                    else None,
                     field=self._field(obs),
                     measurement=obs,
                     verification=self.verification.observations[index],
@@ -299,7 +307,7 @@ class DiagnosticRecord(ProtocolModel):
         raise KeyError(name)
 
 
-class DiagnosticRef(ProtocolModel):
+class DiagnosticReceipt(ProtocolModel):
     """Retain separately with the owning run, including across reuse."""
 
     authorization: Authorization

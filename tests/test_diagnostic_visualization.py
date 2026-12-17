@@ -11,7 +11,7 @@ import pytest
 from tests._documentation import ROOT, python_blocks
 from tests.test_bound_measurement import make_job
 from viper._diagnostic import Outcome, digest
-from viper.diagnostics import DiagnosticRecord, execute, reload
+from viper.diagnostics import DiagnosticRecord, execute, receipt, reload
 from viper.evidence import VerificationError
 from viper.visualization import diagnostic_svg
 
@@ -43,6 +43,7 @@ def test_original_occurrences(
     ):
         assert text in svg
     rows = root.findall("{*}g")
+    assert record.citation and root.attrib["data-owner"] == record.citation.digest
     assert root.attrib["data-execution"] == record.measurement.execution
     assert [row.attrib["data-ordinal"] for row in rows] == ["0", "1", "2"]
     assert [row.attrib["data-field"] for row in rows] == ["first", "other", "again"]
@@ -151,5 +152,9 @@ def test_successive_requests(tmp_path: Path) -> None:
     values: dict[str, Any] = {"plan": job.plan, "paths": paths}
     exec(compile(program, "docs/reference/api.md", "exec"), values)
     ref = values["ref"]
-    assert ref.bitwise_anchor[0] != ref.authorization.measurement
+    proof = receipt(ref, store=tmp_path)
+    assert (
+        proof.bitwise_anchor
+        and proof.bitwise_anchor[0] != proof.authorization.measurement
+    )
     assert reload(job.plan, ref, **paths).measurement.origin.stage == "second"

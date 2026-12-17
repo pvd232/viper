@@ -226,7 +226,8 @@ class Records:
     def attach(self, relation: str, subject: ArtifactRef, data: Data) -> ArtifactRef:
         """Register evidence without letting storage locations enter the subject."""
         _check(
-            relation in ("authorization", "portable", "migration"), "unexpected binding"
+            relation in ("authorization", "portable", "diagnostic"),
+            "unexpected binding",
         )
         _check(not subject.selector, "expected a whole subject")
         self.resolve(subject)

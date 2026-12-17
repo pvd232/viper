@@ -168,7 +168,7 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
         origin=job.authorization.origin,
         store=tmp_path,
     )
-    saved = d.DiagnosticRef.model_validate_json(ref.model_dump_json())
+    saved = d.ArtifactRef.model_validate_json(ref.model_dump_json())
     assert job.plan.runtime.viper == version("viper-provenance")
     other = job.plan.runtime.model_copy(update={"viper": "another.version"})
     with pytest.raises(VerificationError, match="VIPER version"):
@@ -192,14 +192,16 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
     assert record.measurement.execution != record.verification.execution
     assert record.measurement.origin == job.authorization.origin
     selected = record.select("again")
-    assert selected.origin == saved.authorization.origin
+    assert selected.citation == saved.select(2).select("again")
+    proof = d.receipt(saved, store=tmp_path)
+    assert selected.origin == proof.authorization.origin
     assert selected.measurement.ordinal == selected.verification.ordinal == 2
-    assert selected.verifier == saved.authorization.verification
+    assert selected.verifier == proof.authorization.verification
     assert selected.source == job.plan.source
     with pytest.raises(KeyError):
         record.select("unknown")
     assert [f.ordinal for f in record.fields] == [0, 1, 2]
-    assert all(f.execution == saved.authorization.measurement for f in record.fields)
+    assert all(f.execution == proof.authorization.measurement for f in record.fields)
     with (
         patch.object(d, "_dispatch") as launch,
         pytest.raises(VerificationError, match="duplicate invocation"),
@@ -213,7 +215,7 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
             store=tmp_path,
         )
     launch.assert_not_called()
-    victim = tmp_path / ref.authorization.origin.file
+    victim = tmp_path / d.receipt(ref, store=tmp_path).authorization.origin.file
     victim.write_bytes(victim.read_bytes() + b" ")
     with pytest.raises(VerificationError, match="binding"):
         d.reload(
@@ -429,7 +431,7 @@ def test_independent_batch_publication(tmp_path: Path) -> None:
     assert dispatch.call_count == 2
     ids = {
         token
-        for ref in refs
+        for ref in (d.receipt(item, store=tmp_path) for item in refs)
         for token in (ref.authorization.measurement, ref.authorization.verification)
     }
     assert len(ids) == 4
@@ -609,10 +611,12 @@ def test_session_reload_authenticates_latest_record(tmp_path: Path, fault: str) 
             raw = job.path.read_bytes()
             job.path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
         else:
-            path = tmp_path / ref.authorization.origin.file
+            path = tmp_path / d.receipt(ref, store=tmp_path).authorization.origin.file
             payload = json.loads(path.read_bytes())
             if fault == "execution":
-                payload["measurement"]["execution"] = old.authorization.measurement
+                payload["measurement"]["execution"] = d.receipt(
+                    old, store=tmp_path
+                ).authorization.measurement
             else:
                 for purpose in ("measurement", "verification"):
                     rows = payload[purpose]["observations"]
@@ -621,7 +625,8 @@ def test_session_reload_authenticates_latest_record(tmp_path: Path, fault: str) 
             path.write_bytes(raw)
             with pytest.raises(VerificationError, match="file changed"):
                 d.reload(job.plan, ref, **paths)
-            ref = ref.model_copy(update={"identity": ref.identity.from_bytes(raw)})
+            proof = d.receipt(ref, store=tmp_path)
+            ref = proof.model_copy(update={"identity": proof.identity.from_bytes(raw)})
         with pytest.raises(VerificationError, match="binding"):
             d.reload(job.plan, ref, **paths)
 
@@ -680,7 +685,9 @@ def test_session_attribution_preserves_changed_words(tmp_path: Path) -> None:
         for expected in (0.0, -0.0, 0.0):
             ref = d.execute(plan, origin=d.new_origin("signed"), **paths)
             record = d.reload(plan, ref, **paths)
-            raw = (tmp_path / ref.authorization.origin.file).read_bytes()
+            raw = (
+                tmp_path / d.receipt(ref, store=tmp_path).authorization.origin.file
+            ).read_bytes()
             assert record.model_dump_json().encode() == raw
             for side in (record.measurement, record.verification):
                 value = side.observations[-1].outcome.value
@@ -742,8 +749,9 @@ def test_bitwise_session_anchor_on_reload(tmp_path: Path) -> None:
         first, second = (
             d.execute(job.plan, origin=d.new_origin("saved"), **paths) for _ in range(2)
         )
-    assert first.bitwise_anchor and first.bitwise_anchor == second.bitwise_anchor
-    saved = d.DiagnosticRef.model_validate_json(second.model_dump_json())
+    anchor = d.receipt(first, store=tmp_path).bitwise_anchor
+    assert anchor and anchor == d.receipt(second, store=tmp_path).bitwise_anchor
+    saved = d.ArtifactRef.model_validate_json(second.model_dump_json())
     record = d.reload(job.plan, saved, **paths)
     edits = {}
     for name, side in (
@@ -757,8 +765,9 @@ def test_bitwise_session_anchor_on_reload(tmp_path: Path) -> None:
             update={"observations": (changed, *side.observations[1:])}
         )
     raw = record.model_copy(update=edits).model_dump_json().encode()
-    (tmp_path / saved.authorization.origin.file).write_bytes(raw)
-    forged = saved.model_copy(update={"identity": saved.identity.from_bytes(raw)})
+    proof = d.receipt(saved, store=tmp_path)
+    (tmp_path / proof.authorization.origin.file).write_bytes(raw)
+    forged = proof.model_copy(update={"identity": proof.identity.from_bytes(raw)})
     with pytest.raises(VerificationError, match="drift"):
         d.reload(job.plan, forged, **paths)
 

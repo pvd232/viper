@@ -32,7 +32,7 @@ def library() -> tuple[list[Module], Schema]:
     """Evaluate the checked Lean inventory and reject drift before linking."""
     cwd = ROOT / "lean"
     subprocess.run(
-        ["lake", "-q", "build", "Ontology.Library", "Ontology.Relations"],
+        ["lake", "-q", "build", "Ontology.Inventory", "Ontology.Relations"],
         cwd=cwd,
         check=True,
     )
