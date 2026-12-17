@@ -9,7 +9,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from . import _portable_sharing as cs
-from ._portable_planning import Candidate, Decision, Guard, Prices, Program, choose
+from ._portable_planning import Decision, Prices, Program, choose
 from ._portable_wide import LIMIT, Dot, plan_dot
 from .evidence import VerificationError
 
@@ -21,7 +21,7 @@ _Value = _Row | NDArray[np.int64] | Fraction
 class Prepared:
     """Keep one decision and its closed evaluator local to the admitted request."""
 
-    decision: Decision[Candidate]
+    decision: Decision[Program]
     denominator: int
     int64: bool
     evaluate: Callable[[], Fraction]
@@ -33,7 +33,7 @@ def source_rows(program: Program | cs.Graph) -> tuple[dict[int, _Row], int]:
     sources = {
         i: step.op.source.members
         for i, step in enumerate(program.nodes)
-        if isinstance(step, cs.Node) and step.op.source is not None
+        if step.op.source is not None
     }
     count = lcm(*(len(rows) for rows in sources.values()))
     if not count:
@@ -59,7 +59,7 @@ def _plans(program: Program, rows: dict[int, _Row]) -> dict[int, Dot] | None:
     if any(b > LIMIT for b in bounds.values()):
         return None
     for i, step in enumerate(program.nodes):
-        if isinstance(step, Guard) or step.op.tag not in ("vsub", "dot"):
+        if step.op.tag not in ("vsub", "dot"):
             continue
         a, b = (bounds[k] for k in step.children)
         if step.op.tag == "vsub":
@@ -88,9 +88,9 @@ def prepare(request: cs.Request) -> Prepared:
     if len(graph.roots) != 1:
         raise VerificationError("VR-PLAN expected a single scalar")
     decision = choose(graph, Prices())
-    program = decision.selected.program
+    program = decision.selected
     for step in program.nodes:
-        if isinstance(step, Guard):
+        if step.op.tag == "guard":
             continue
         op = step.op
         if op.tag not in ("input", "mean", "dot", "vsub", "scale", "add", "sub"):
@@ -112,7 +112,7 @@ def prepare(request: cs.Request) -> Prepared:
         """Use private scratch space. Share no intermediate or output across runs."""
         values = list(frozen)
         for i, step in steps:
-            if isinstance(step, Guard):
+            if step.op.tag == "guard":
                 values[i] = values[step.children[-1]]
                 continue
             tag = step.op.tag

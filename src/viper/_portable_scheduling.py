@@ -7,26 +7,16 @@ from fractions import Fraction
 
 from . import _portable_sharing as cs
 from ._portable_planning import (
-    Candidate,
     Decision,
-    Factor,
-    Guard,
     Prices,
+    Program,
     choose,
     lower,
 )
 from .evidence import VerificationError
 
-
-@dataclass(frozen=True, slots=True)
-class Slot:
-    """Bind physical placement to both caller position and original ID."""
-
-    call: int
-    ordinal: int
-
-
-Tile = tuple[Slot | None, ...]
+# A live slot indexes the authenticated call. Its ordinal stays on the graph.
+Tile = tuple[int | None, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +26,7 @@ class Schedule:
     graph: cs.Graph
     tiles: tuple[Tile, ...]
     # None selects automatically. An empty tuple forces the reference.
-    factors: tuple[Factor, ...] | None = None
+    factors: tuple[int, ...] | None = None
     prices: Prices = Prices()
 
 
@@ -58,7 +48,7 @@ class Result:
     failed: tuple[str, ...]
     attempts: tuple[Attempt, ...]
     evictions: tuple[tuple[int, tuple[int, ...]], ...]
-    decision: Decision[Candidate] | None = None
+    decision: Decision[Program] | None = None
 
 
 def _compatible(request: cs.Request) -> None:
@@ -96,11 +86,9 @@ def schedule(
         or sorted(order) != list(range(n))
     ):
         raise VerificationError("VR-TILE invalid gather order")
-    groups: dict[str, list[Slot]] = {}
+    groups: dict[str, list[int]] = {}
     for i in order:
-        groups.setdefault(request.batches[i], []).append(
-            Slot(i, request.calls[i].ordinal)
-        )
+        groups.setdefault(request.batches[i], []).append(i)
     tiles: list[Tile] = []
     for group in groups.values():
         size = width or len(group)
@@ -127,19 +115,16 @@ def _check(request: cs.Request, plan: Schedule, sharing: bool) -> None:
                 continue
             if (
                 padding
-                or type(slot) is not Slot
-                or type(slot.call) is not int
-                or not 0 <= slot.call < len(request.calls)
-                or slot.call in covered
-                or type(slot.ordinal) is not int
-                or slot.ordinal != request.calls[slot.call].ordinal
+                or type(slot) is not int
+                or not 0 <= slot < len(request.calls)
+                or slot in covered
             ):
                 raise VerificationError("VR-TILE invalid, repeated or misplaced call")
-            label = request.batches[slot.call]
+            label = request.batches[slot]
             if batch is not None and label != batch:
                 raise VerificationError("VR-TILE mixed failure boundaries")
             batch = label
-            covered.add(slot.call)
+            covered.add(slot)
     if len(covered) != len(request.calls):
         raise VerificationError("VR-TILE missing call")
 
@@ -163,7 +148,7 @@ def execute(
 def execute_single(graph: cs.Graph) -> Result:
     """Give a reconstructed single-call graph the same scheduler and fresh cache."""
     # The existing worker trace still uses original node IDs.
-    return _execute_checked(Schedule(graph, ((Slot(0, 0),),), ()), ("single",), ())
+    return _execute_checked(Schedule(graph, ((0,),), ()), ("single",), ())
 
 
 def _execute_checked(
@@ -186,11 +171,11 @@ def _execute_checked(
             for t, tile in enumerate(plan.tiles):
                 for slot in tile:
                     if slot is not None:
-                        epochs[slot.call] = epoch
+                        epochs[slot] = epoch
                 if t in flush_after:
                     epoch += 1
         decision = choose(plan.graph, plan.prices, tuple(epochs))
-        graph = decision.selected.program
+        graph = decision.selected
     else:
         graph = lower(plan.graph, plan.factors)
     consumers: list[set[str]] = [set() for _ in graph.nodes]
@@ -221,7 +206,7 @@ def _execute_checked(
             if operand is None:
                 return None
             inputs.append(operand)
-        if isinstance(operation, Guard):
+        if operation.op.tag == "guard":
             # Checks have run. Only arithmetic and source reads count as attempts.
             return inputs[-1]
         try:
@@ -239,7 +224,7 @@ def _execute_checked(
         for s, slot in enumerate(tile):
             if slot is None:
                 continue
-            for address, k in roots[slot.call]:
+            for address, k in roots[slot]:
                 value = resolve(k, t, s)
                 if value is None:
                     failed.add(address.batch)

@@ -14,6 +14,7 @@ from . import _portable_radix as radix
 from . import _portable_sharing as cs
 from ._portable_bank import Demand
 from ._portable_planning import Decision, discover_factors
+from ._portable_planning import operands as factor_operands
 from ._portable_prepared import source_rows
 from ._portable_wide import LIMIT
 
@@ -749,7 +750,7 @@ def prepare_ordered(
         return None
 
     # Only use complete root derivations that the existing discovery pass found.
-    rules = {f.node: f for f in discover_factors(graph)}
+    rules = discover_factors(graph)
 
     def side(i: int) -> tuple[int, ...]:
         node = graph.nodes[i]
@@ -769,9 +770,8 @@ def prepare_ordered(
             a, b = node.children
             operands = (side(a), side(b))
         elif root in rules:
-            rule = rules[root]
-            operands = (rule.left, rule.right)
-            weight *= rule.multiplier
+            operands = factor_operands(rules[root])
+            weight *= rules[root][0][2]
         else:
             return None
         if any(

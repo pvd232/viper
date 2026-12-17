@@ -5,22 +5,11 @@ from fractions import Fraction
 from itertools import chain, combinations, islice
 from typing import Generic, Self, TypeVar
 
-from ._portable_sharing import Address, Graph, Node, Op, same
+from ._portable_sharing import Address, Graph, Node, Op
 from .evidence import VerificationError
 
 # Each term retains the original ordered pair of vector node IDs and its weight.
 Terms = tuple[tuple[int, int, Fraction], ...]
-
-
-@dataclass(frozen=True, slots=True)
-class Factor:
-    """Propose a scaled dot at one node. A two-ID operand denotes a difference."""
-
-    node: int  # Original scalar node, including internal nodes.
-    left: tuple[int, ...]
-    right: tuple[int, ...]
-    multiplier: Fraction
-    checks: tuple[int, ...]  # Original vector visits, including repeated uses.
 
 
 def _terms(node: Node, known: list[Terms]) -> Terms:
@@ -42,95 +31,78 @@ def _terms(node: Node, known: list[Terms]) -> Terms:
     return a + (b if tag == "add" else tuple((x, y, -k) for x, y, k in b))
 
 
-def _factor(node: int, terms: Terms) -> Factor | None:
-    """Require every coefficient of the proposed product to match exactly."""
+def operands(terms: Terms) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Use stable first occurrence order on both sides of a factorization."""
+    return tuple(dict.fromkeys(x for x, _, _ in terms)), tuple(
+        dict.fromkeys(y for _, y, _ in terms)
+    )
+
+
+def _factorable(terms: Terms) -> bool:
+    """Check each signed coefficient before admitting a one-dot replacement."""
     if len(terms) < 2:
-        return None
-    left = tuple(dict.fromkeys(x for x, _, _ in terms))
-    right = tuple(dict.fromkeys(y for _, y, _ in terms))
+        return False
+    left, right = operands(terms)
     if len(left) > 2 or len(right) > 2:
-        return None
+        return False
     weights = {(x, y): k for x, y, k in terms}
     # Decline repeated cells and incomplete products. Never cancel a use.
     if len(weights) != len(terms) or len(weights) != len(left) * len(right):
-        return None
+        return False
     k = terms[0][2]
     for i, x in enumerate(left):
         for j, y in enumerate(right):
             if weights[x, y] != (k if i == j else -k):
-                return None
-    checks = tuple(v for x, y, _ in terms for v in (x, y))
-    return Factor(node, left, right, k, checks)
+                return False
+    return True
 
 
-def discover_factors(graph: Graph) -> tuple[Factor, ...]:
-    """Scan every checked node once. Keep the original graph for every output."""
+def discover_factors(graph: Graph) -> dict[int, Terms]:
+    """Index the original products by their authorized graph node."""
     known: list[Terms] = []
-    found = []
+    found = {}
     for index, node in enumerate(graph.nodes):
         terms = _terms(node, known)
         known.append(terms)
-        if candidate := _factor(index, terms):
-            found.append(candidate)
-    return tuple(found)
-
-
-@dataclass(frozen=True, slots=True)
-class Guard:
-    """Visit the original vector operands in order, then return the last child."""
-
-    children: tuple[int, ...]
+        if _factorable(terms):
+            found[index] = terms
+    return found
 
 
 @dataclass(frozen=True, slots=True)
 class Program:
-    """Index physical attempts separately from the immutable source graph."""
+    """Keep lowered instructions, ordered outputs and the source nodes rewritten."""
 
-    nodes: tuple[Node | Guard, ...]
+    nodes: tuple[Node, ...]
     roots: tuple[tuple[Address, int], ...]
+    factors: tuple[int, ...] = ()
 
 
-@dataclass(frozen=True, slots=True)
-class Candidate:
-    """Pair a reachable derivation with the program it actually constructs."""
-
-    factors: tuple[Factor, ...]
-    program: Program
-
-
-def lower(graph: Graph, factors: tuple[Factor, ...] = ()) -> Program:
-    """Rebuild only demanded work from a checked graph and verified proposals."""
+def lower(graph: Graph, factors: tuple[int, ...] = ()) -> Program:
+    """Only admit unique, reachable rewrites reconstructed from the source graph."""
     if type(factors) is not tuple or (factors and not graph.sharing):
         raise VerificationError("VR-PLAN expected a tuple of shared rewrites")
     if not factors:
-        # Preserve reference node IDs, including intentionally unshared copies.
         return Program(graph.nodes, graph.roots)
-
-    legal = {f.node: f for f in discover_factors(graph)}
-    chosen: dict[int, Factor] = {}
-    for f in factors:
-        if (
-            type(f) is not Factor
-            or type(f.node) is not int
-            or f.node in chosen
-            or not same(legal.get(f.node), f)
-        ):
+    legal = discover_factors(graph)
+    chosen: dict[int, Terms] = {}
+    for index in factors:
+        if type(index) is not int or index in chosen or index not in legal:
             raise VerificationError("VR-PLAN invalid or repeated derivation")
-        chosen[f.node] = legal[f.node]
-
-    option = _build(graph, chosen)
-    if len(option.factors) != len(chosen):
+        chosen[index] = legal[index]
+    program = _build(graph, chosen)
+    if len(program.factors) != len(chosen):
         raise VerificationError("VR-PLAN unreachable rewrite")
-    return option.program
+    return program
 
 
-def _build(graph: Graph, chosen: dict[int, Factor]) -> Candidate:
+def _build(graph: Graph, chosen: dict[int, Terms]) -> Program:
     """Lower discovered rules and report only those reached from a root."""
-    nodes: list[Node | Guard] = []
-    ids: dict[Node | Guard, int] = {}
+    nodes: list[Node] = []
+    ids: dict[Node, int] = {}
     mapped: dict[int, int] = {}
 
-    def emit(step: Node | Guard) -> int:
+    def emit(step: Node) -> int:
         # Equal arithmetic can share a result even under different visit orders.
         index = ids.setdefault(step, len(nodes))
         if index == len(nodes):
@@ -141,20 +113,22 @@ def _build(graph: Graph, chosen: dict[int, Factor]) -> Candidate:
         if i in mapped:
             return mapped[i]
         if i in chosen:
-            rule = chosen[i]
-            checks = tuple(visit(k) for k in rule.checks)
-            axis = graph.nodes[rule.left[0]].op.axis
+            terms = chosen[i]
+            left, right = operands(terms)
+            multiplier = terms[0][2]
+            checks = tuple(visit(k) for a, b, _ in terms for k in (a, b))
+            axis = graph.nodes[left[0]].op.axis
 
             def operand(side: tuple[int, ...]) -> int:
                 args = tuple(mapped[k] for k in side)
                 return args[0] if len(args) == 1 else emit(Node(Op("vsub", axis), args))
 
-            args = (operand(rule.left), operand(rule.right))
+            args = (operand(left), operand(right))
             result = emit(Node(Op("dot", axis), args))
-            if rule.multiplier != 1:
-                scale = Op("scale", None, factor=rule.multiplier)
+            if multiplier != 1:
+                scale = Op("scale", None, factor=multiplier)
                 result = emit(Node(scale, (result,)))
-            mapped[i] = emit(Guard((*checks, result)))
+            mapped[i] = emit(Node(Op("guard", None), (*checks, result)))
         else:
             old = graph.nodes[i]
             mapped[i] = emit(Node(old.op, tuple(visit(k) for k in old.children)))
@@ -162,27 +136,27 @@ def _build(graph: Graph, chosen: dict[int, Factor]) -> Candidate:
 
     # A replaced parent can hide a child unless another field still needs it.
     roots = tuple((address, visit(i)) for address, i in graph.roots)
-    used = tuple(rule for i, rule in chosen.items() if i in mapped)
-    return Candidate(used, Program(tuple(nodes), roots))
+    used = tuple(i for i in chosen if i in mapped)
+    return Program(tuple(nodes), roots, used)
 
 
 # Bound the number of graphs built independently of coefficients and prices.
 MAX_TRIALS = 32
 
 
-def candidates(graph: Graph) -> tuple[Candidate, ...]:
+def candidates(graph: Graph) -> tuple[Program, ...]:
     """Try the reference, all reachable rewrites, then subsets by size."""
-    reference = Candidate((), Program(graph.nodes, graph.roots))
-    rules = discover_factors(graph) if graph.sharing else ()
+    reference = Program(graph.nodes, graph.roots)
+    rules = discover_factors(graph) if graph.sharing else {}
     if not rules:
         return (reference,)
 
     # The combined trial also covers large groups of independent matches.
     subsets = (s for n in range(1, len(rules)) for s in combinations(rules, n))
-    trials = chain((rules,), islice(subsets, MAX_TRIALS - 2))
-    unique: dict[tuple[Factor, ...], Candidate] = {(): reference}
+    trials = chain((tuple(rules),), islice(subsets, MAX_TRIALS - 2))
+    unique: dict[tuple[int, ...], Program] = {(): reference}
     for trial in trials:
-        option = _build(graph, {f.node: f for f in trial})
+        option = _build(graph, {i: rules[i] for i in trial})
         unique.setdefault(option.factors, option)
     return tuple(unique.values())
 
@@ -200,9 +174,9 @@ class Prices:
         if any(type(x) is not int or x < 0 for x in (self.dot, self.vsub, self.scalar)):
             raise VerificationError("VR-PLAN invalid prices")
 
-    def work(self, step: Node | Guard) -> int:
+    def work(self, step: Node) -> int:
         """Charge the lowered arithmetic and one read per source element."""
-        if isinstance(step, Guard):
+        if step.op.tag == "guard":
             return 0
         op = step.op
         width = len(op.axis or ())
@@ -267,10 +241,10 @@ class Decision(Generic[_Option]):
 
 def choose(
     graph: Graph, prices: Prices, epochs: tuple[int, ...] = ()
-) -> Decision[Candidate]:
+) -> Decision[Program]:
     """Freeze eligibility first. The earliest minimum wins, reference first."""
     options = candidates(graph)
     if type(prices) is not Prices:
         raise VerificationError("VR-PLAN invalid cost profile")
-    costs = tuple(_cost(option.program, prices, epochs) for option in options)
+    costs = tuple(_cost(option, prices, epochs) for option in options)
     return Decision.choose(options, costs)

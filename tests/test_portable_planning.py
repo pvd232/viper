@@ -10,7 +10,7 @@ from tests._sharing_cases import AX, SCOPE, call
 from viper import _portable_scheduling as sc
 from viper import _portable_sharing as sharing
 from viper import portable as p
-from viper._portable_planning import Guard, Prices, choose, discover_factors, lower
+from viper._portable_planning import Prices, choose, discover_factors, lower, operands
 from viper.evidence import VerificationError
 
 _setup = _sharing_cases.sharing_environment
@@ -31,16 +31,17 @@ def test_nested_difference(shared_left: bool):
     other = p.dot(a, b) if shared_left else p.dot(b, c)
     inner = p.sub(first, other)
     g = _graph("acb", [("total", p.add(inner, first)), ("part", first)], [4, 9, 7])
-    (factor,) = discover_factors(g)
+    ((factor, terms),) = discover_factors(g).items()
+    left, right = operands(terms)
     total, part = (root for _, root in g.roots)
-    assert g.nodes[total].children == (factor.node, part)
+    assert g.nodes[total].children == (factor, part)
     x, y = g.nodes[part].children
-    u, v = g.nodes[g.nodes[factor.node].children[1]].children
-    assert factor.checks == (x, y, u, v)
+    u, v = g.nodes[g.nodes[factor].children[1]].children
+    assert tuple(k for a, b, _ in terms for k in (a, b)) == (x, y, u, v)
     if shared_left:
-        assert factor.left == (x,) and factor.right == (y, v)
+        assert left == (x,) and right == (y, v)
     else:
-        assert factor.left == (x, u) and factor.right == (y,)
+        assert left == (x, u) and right == (y,)
 
 
 @pytest.mark.parametrize("names", ["acbd", "wxyz"])
@@ -52,14 +53,13 @@ def test_scaled_contrast(names: str):
     direct = p.sub(p.scale(k, p.add(ac, bd)), p.scale(k, p.add(ad, bc)))
     grouped = p.scale(k, p.add(p.sub(ac, ad), p.sub(bd, bc)))
     g = _graph(names, [(names, direct), (names[::-1], grouped)], [4, 9, 7, 16])
-    proposals = {f.node: f for f in discover_factors(g)}
+    proposals = discover_factors(g)
     first, second = (proposals[root] for _, root in g.roots)
-    assert first.multiplier == second.multiplier == Fraction(-3, 7)
-    assert first.left == second.left and first.right == second.right
-    x, y = first.left
-    z, w = first.right
-    assert first.checks == (x, z, y, w, x, w, y, z)
-    assert second.checks == (x, z, x, w, y, w, y, z)
+    assert first[0][2] == second[0][2] == Fraction(-3, 7)
+    assert operands(first) == operands(second)
+    (x, y), (z, w) = operands(first)
+    assert tuple(k for a, b, _ in first for k in (a, b)) == (x, z, y, w, x, w, y, z)
+    assert tuple(k for a, b, _ in second for k in (a, b)) == (x, z, x, w, y, w, y, z)
 
     # Compare both original roots with one dot on the proposed differences.
     values: list[sharing.Value] = []
@@ -70,8 +70,8 @@ def test_scaled_contrast(names: str):
     right = sharing.compute(sub, (values[z], values[w]))
     dot = sharing.compute(sharing.Op("dot", AX), (left, right))
     assert isinstance(dot, Fraction)
-    assert values[first.node] == values[second.node] == first.multiplier * dot
-    assert values[first.node] == Fraction(-96, 7)
+    assert values[g.roots[0][1]] == values[g.roots[1][1]] == first[0][2] * dot
+    assert values[g.roots[0][1]] == Fraction(-96, 7)
 
 
 def test_keep_reference():
@@ -114,7 +114,7 @@ def test_executed_products(width, monkeypatch):
     """Count real dot calls. Forcing the scalar rewrite can add a fifth dot."""
     request = _contrast(width)
     original = replace(sc.schedule(request), factors=())
-    alternative = replace(original, factors=discover_factors(original.graph))
+    alternative = replace(original, factors=tuple(discover_factors(original.graph)))
     expected = sharing.evaluate(request, original.graph)
     assert tuple(v for _, v in expected) == (16, 40, 0, 4, 4, 20, 4)[:width]
 
@@ -155,11 +155,11 @@ def test_shared_replacements():
     bindings = [("a", (4,)), ("c", (9,)), ("b", (7,)), ("d", (16,))]
     request = sharing.Request(SCOPE, (call(5, fields, bindings),), ("A",))
     plan = sc.schedule(request)
-    rules = discover_factors(plan.graph)
+    rules = tuple(discover_factors(plan.graph))
     roots = {i for _, i in plan.graph.roots}
-    factors = tuple(f for f in rules if f.node in roots)
+    factors = tuple(f for f in rules if f in roots)
     program = lower(plan.graph, factors)
-    guards = [s for s in program.nodes if isinstance(s, Guard)]
+    guards = [s for s in program.nodes if s.op.tag == "guard"]
     assert len(guards) == 2 and guards[0].children[-1] == guards[1].children[-1]
     result = sc.execute(request, replace(plan, factors=factors))
     assert result.fields == sharing.evaluate(request, plan.graph)
@@ -170,17 +170,11 @@ def test_shared_replacements():
 
 
 def test_invalid_factors():
-    """Reject changed coefficients, source edges, guard order and duplicates."""
+    """Reject foreign, repeated and malformed proposals before evaluating."""
     request = _contrast()
     plan = sc.schedule(request)
     (f,) = discover_factors(plan.graph)
-    for bad in (
-        (replace(f, multiplier=-f.multiplier),),
-        (replace(f, left=f.left[::-1]),),
-        (replace(f, checks=f.checks[::-1]),),
-        (replace(f, checks=f.checks[:-1]),),
-        (f, f),
-    ):
+    for bad in ((-1,), (True,), (0,), (len(plan.graph.nodes),), (f, f)):
         with pytest.raises(VerificationError, match="VR-PLAN"):
             sc.execute(request, replace(plan, factors=bad))
 
@@ -200,7 +194,7 @@ def test_guard_order(monkeypatch):
         return compute(op, args)
 
     monkeypatch.setattr(sharing, "compute", fail)
-    for factors in ((), discover_factors(plan.graph)):
+    for factors in ((), tuple(discover_factors(plan.graph))):
         reads.clear()
         result = sc.execute(request, replace(plan, factors=factors))
         assert reads == [4, 9]
@@ -229,7 +223,7 @@ def test_shared_rewrite_failure(monkeypatch):
         return compute(op, args)
 
     monkeypatch.setattr(sharing, "compute", fail)
-    plan = replace(plan, factors=discover_factors(plan.graph))
+    plan = replace(plan, factors=tuple(discover_factors(plan.graph)))
     result = sc.execute(request, plan, flush_after=(0,))
     assert visits == 3 and result.failed == ("A", "B")
     assert result.fields == (expected[2],)
@@ -276,9 +270,24 @@ def test_cost_changes_legality():
 
     original, alternative = normal.options
     (rule,) = alternative.factors
-    forged = replace(alternative, factors=(replace(rule, multiplier=Fraction(9)),))
+    forged = replace(alternative, factors=(rule + 1,))
+    guard = alternative.nodes[-1]
+    assert guard.op.tag == "guard"
+
+    def substitute(node):
+        return replace(
+            normal,
+            options=(
+                original,
+                replace(alternative, nodes=(*alternative.nodes[:-1], node)),
+            ),
+        )
+
     for bad in (
         replace(normal, options=(original, forged)),
+        substitute(replace(guard, children=guard.children[::-1])),
+        substitute(replace(guard, children=guard.children[1:])),
+        substitute(replace(guard, op=replace(guard.op, factor=Fraction(9)))),
         replace(normal, options=(alternative,), costs=(17,), winner=0),
         replace(normal, costs=(0, 17)),
         replace(normal, winner=0),
@@ -339,5 +348,5 @@ def test_fallback_and_nested_search():
     decision = choose(g, Prices())
     assert decision.winner == 1
     # The difference already exists for distance. Reuse it in the new dot.
-    steps = decision.options[1].program.nodes
+    steps = decision.options[1].nodes
     assert sum(isinstance(s, sharing.Node) and s.op.tag == "vsub" for s in steps) == 1

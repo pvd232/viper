@@ -64,7 +64,7 @@ def test_batch_local_only():
         "VR-TILE",
         sc.execute,
         r,
-        replace(sc.schedule(r), tiles=((sc.Slot(0, 9), sc.Slot(1, 4)),)),
+        replace(sc.schedule(r), tiles=((0, 1),)),
     )
 
 
@@ -187,11 +187,11 @@ def test_duplicate_call():
     for tile in (
         (a, a),
         (a,),
-        (a, replace(b, ordinal=a.ordinal)),
+        (a, (b, r.calls[a].ordinal)),
         (a, None, b),
-        (a, replace(b, call=True)),
-        (a, replace(b, call=cast(Any, 1.0))),
-        (a, sc.Slot(2, 998)),
+        (a, True),
+        (a, 1.0),
+        (a, 2),
         (None,),
         (),
         [a, b],
