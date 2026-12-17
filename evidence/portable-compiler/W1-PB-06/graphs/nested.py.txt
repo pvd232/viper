@@ -1,0 +1,32 @@
+"""Run nested one-sided factors and jointly demanded parent and child rewrites."""
+
+from dataclasses import replace
+from itertools import combinations
+
+from tests._sharing_cases import AX, SCOPE, call
+from viper import _portable_scheduling as sc
+from viper import _portable_sharing as sharing
+from viper import portable as p
+from viper._portable_planning import discover_factors
+
+a, c, b = (p.input(name, AX) for name in "acb")
+first = p.dot(a, c)
+bindings = [("a", (4,)), ("c", (9,)), ("b", (7,))]
+checks = 0
+for other, exact in [(p.dot(b, c), 36), (p.dot(a, b), 38)]:
+    inner = p.sub(first, other)
+    for n in (-2, 0, 3):
+        scaled = p.scale(p.Rational(numerator=n, denominator=1), inner)
+        fields = [("total", p.add(scaled, first)), ("direct", inner)]
+        request = sharing.Request(SCOPE, (call(1, fields, bindings),), ("A",))
+        plan = sc.schedule(request)
+        reference = sharing.evaluate(request, plan.graph)
+        assert [v for _, v in reference] == [40 + n * exact, exact]
+        rules = discover_factors(plan.graph)
+        assert len(rules) == 2
+        for width in range(3):
+            for choices in combinations(rules, width):
+                result = sc.execute(request, replace(plan, factors=choices))
+                assert result.fields == reference and not result.failed
+                checks += 1
+print(f"{checks} nested plans passed across both sides and three scales")

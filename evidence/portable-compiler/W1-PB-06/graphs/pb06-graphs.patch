@@ -1,0 +1,325 @@
+diff --git a/src/viper/_portable_planning.py b/src/viper/_portable_planning.py
+index 58720386a50ea6f6f7205ce2399839104f7fef7f..eb41c95dbe90a3fe2e5c88a948756ea4047d97b7 100644
+--- a/src/viper/_portable_planning.py
++++ b/src/viper/_portable_planning.py
+@@ -1,9 +1,10 @@
+-"""Discover one-dot alternatives inside an authenticated, shared v1 graph."""
++"""Build one-dot alternatives inside an authenticated, shared v1 graph."""
+ 
+ from dataclasses import dataclass
+ from fractions import Fraction
+ 
+-from ._portable_sharing import Graph, Node
++from ._portable_sharing import Address, Graph, Node, Op, same
++from .evidence import VerificationError
+ 
+ # Each term retains the original ordered pair of vector node IDs and its weight.
+ Terms = tuple[tuple[int, int, Fraction], ...]
+@@ -70,3 +71,79 @@ def discover_factors(graph: Graph) -> tuple[Factor, ...]:
+         if candidate := _factor(index, terms):
+             found.append(candidate)
+     return tuple(found)
++
++
++@dataclass(frozen=True, slots=True)
++class Guard:
++    """Visit the original vector operands in order, then return the last child."""
++
++    children: tuple[int, ...]
++
++
++@dataclass(frozen=True, slots=True)
++class Program:
++    """Index physical attempts separately from the immutable source graph."""
++
++    nodes: tuple[Node | Guard, ...]
++    roots: tuple[tuple[Address, int], ...]
++
++
++def lower(graph: Graph, factors: tuple[Factor, ...] = ()) -> Program:
++    """Rebuild only demanded work from a checked graph and verified proposals."""
++    if type(factors) is not tuple or (factors and not graph.sharing):
++        raise VerificationError("VR-PLAN expected a tuple of shared rewrites")
++    if not factors:
++        # Preserve reference node IDs, including intentionally unshared copies.
++        return Program(graph.nodes, graph.roots)
++
++    legal = {f.node: f for f in discover_factors(graph)}
++    chosen: dict[int, Factor] = {}
++    for f in factors:
++        if (
++            type(f) is not Factor
++            or type(f.node) is not int
++            or f.node in chosen
++            or not same(legal.get(f.node), f)
++        ):
++            raise VerificationError("VR-PLAN invalid or repeated derivation")
++        chosen[f.node] = legal[f.node]
++
++    nodes: list[Node | Guard] = []
++    ids: dict[Node | Guard, int] = {}
++    mapped: dict[int, int] = {}
++
++    def emit(step: Node | Guard) -> int:
++        # Equal arithmetic can share a result even under different visit orders.
++        index = ids.setdefault(step, len(nodes))
++        if index == len(nodes):
++            nodes.append(step)
++        return index
++
++    def visit(i: int) -> int:
++        if i in mapped:
++            return mapped[i]
++        if i in chosen:
++            rule = chosen[i]
++            checks = tuple(visit(k) for k in rule.checks)
++            axis = graph.nodes[rule.left[0]].op.axis
++
++            def operand(side: tuple[int, ...]) -> int:
++                args = tuple(mapped[k] for k in side)
++                return args[0] if len(args) == 1 else emit(Node(Op("vsub", axis), args))
++
++            args = (operand(rule.left), operand(rule.right))
++            result = emit(Node(Op("dot", axis), args))
++            if rule.multiplier != 1:
++                scale = Op("scale", None, factor=rule.multiplier)
++                result = emit(Node(scale, (result,)))
++            mapped[i] = emit(Guard((*checks, result)))
++        else:
++            old = graph.nodes[i]
++            mapped[i] = emit(Node(old.op, tuple(visit(k) for k in old.children)))
++        return mapped[i]
++
++    # A replaced parent can hide a child unless another field still needs it.
++    roots = tuple((address, visit(i)) for address, i in graph.roots)
++    if chosen.keys() - mapped.keys():
++        raise VerificationError("VR-PLAN unreachable rewrite")
++    return Program(tuple(nodes), roots)
+diff --git a/src/viper/_portable_scheduling.py b/src/viper/_portable_scheduling.py
+index 300ca9cd10aad12ed211e0e7cdd06adc9f9b3338..189bc958981a37c5d9afc0d884d9868c5cc5f8d8 100644
+--- a/src/viper/_portable_scheduling.py
++++ b/src/viper/_portable_scheduling.py
+@@ -6,6 +6,7 @@ from dataclasses import dataclass
+ from fractions import Fraction
+ 
+ from . import _portable_sharing as cs
++from ._portable_planning import Factor, Guard, lower
+ from .evidence import VerificationError
+ 
+ 
+@@ -26,11 +27,12 @@ class Schedule:
+ 
+     graph: cs.Graph
+     tiles: tuple[Tile, ...]
++    factors: tuple[Factor, ...] = ()  # Empty selects the reference graph.
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+ class Attempt:
+-    """Record a physical node evaluation, including failed attempts."""
++    """Record a physical evaluation by lowered program index, including failure."""
+ 
+     tile: int
+     slot: int
+@@ -162,13 +164,16 @@ def _execute_checked(
+         or len(set(flush_after)) != len(flush_after)
+     ):
+         raise VerificationError("VR-TILE invalid eviction boundary")
+-    graph = plan.graph
++    graph = lower(plan.graph, plan.factors)
+     consumers: list[set[str]] = [set() for _ in graph.nodes]
+-    for use, node in zip(graph.uses, graph.links, strict=True):
+-        consumers[node].add(use.address.batch)
+     roots: list[list[tuple[cs.Address, int]]] = [[] for _ in batches]
+     for address, node in graph.roots:
+         roots[address.call].append((address, node))
++        consumers[node].add(address.batch)
++    # Propagate batch ownership through both new arithmetic and validation edges.
++    for i in reversed(range(len(graph.nodes))):
++        for child in graph.nodes[i].children:
++            consumers[child].update(consumers[i])
+     failed: set[str] = set()
+     dead: set[int] = set()
+     cache: dict[int, cs.Value] = {}
+@@ -188,6 +193,9 @@ def _execute_checked(
+             if operand is None:
+                 return None
+             inputs.append(operand)
++        if isinstance(operation, Guard):
++            # Checks have run. Only arithmetic and source reads count as attempts.
++            return inputs[-1]
+         try:
+             value = cs.compute(operation.op, tuple(inputs))
+         except (ArithmeticError, VerificationError) as exc:
+diff --git a/tests/test_portable_planning.py b/tests/test_portable_planning.py
+index 766f52be2d5691c8b3c4a6e4113c5d93bce517ad..51b91fb6c7840a05fb31ec8da6402bf5250ec7c0 100644
+--- a/tests/test_portable_planning.py
++++ b/tests/test_portable_planning.py
+@@ -1,14 +1,17 @@
+ """Check exact factor discovery on resolved graph nodes before cost selection."""
+ 
++from dataclasses import replace
+ from fractions import Fraction
+ 
+ import pytest
+ 
+ from tests import _sharing_cases
+ from tests._sharing_cases import AX, SCOPE, call
++from viper import _portable_scheduling as sc
+ from viper import _portable_sharing as sharing
+ from viper import portable as p
+-from viper._portable_planning import discover_factors
++from viper._portable_planning import Guard, discover_factors, lower
++from viper.evidence import VerificationError
+ 
+ _setup = _sharing_cases.sharing_environment
+ 
+@@ -84,3 +87,148 @@ def test_keep_reference():
+     ]
+     # Rows 9 and 12 have equal bits but distinct authenticated identities.
+     assert not discover_factors(_graph("acbd", fields, [4, 9, 7, 12]))
++
++
++def _contrast(width=1):
++    """Expose the gap alone, with its products, or with both component scores."""
++    a, c, b, d = (p.input(name, AX) for name in "acbd")
++    ac, bd, ad, bc = p.dot(a, c), p.dot(b, d), p.dot(a, d), p.dot(b, c)
++    half = p.Rational(numerator=1, denominator=2)
++    match = p.scale(half, p.add(ac, bd))
++    cross = p.scale(half, p.add(ad, bc))
++    fields = [
++        ("gap", p.sub(match, cross)),
++        ("ac", ac),
++        ("bd", bd),
++        ("ad", ad),
++        ("bc", bc),
++        ("match", match),
++        ("cross", cross),
++    ]
++    bindings = [("a", (4,)), ("c", (9,)), ("b", (7,)), ("d", (16,))]
++    return sharing.Request(SCOPE, (call(9, fields[:width], bindings),), ("A",))
++
++
++@pytest.mark.parametrize("width", [1, 5, 7])
++def test_executed_products(width, monkeypatch):
++    """Count real dot calls. Forcing the scalar rewrite can add a fifth dot."""
++    request = _contrast(width)
++    original = sc.schedule(request)
++    alternative = replace(original, factors=discover_factors(original.graph))
++    expected = sharing.evaluate(request, original.graph)
++    assert tuple(v for _, v in expected) == (16, 40, 0, 4, 4, 20, 4)[:width]
++
++    calls = []
++    compute = sharing.compute
++
++    def observe(op, args):
++        calls.append(op.tag)
++        return compute(op, args)
++
++    monkeypatch.setattr(sharing, "compute", observe)
++    for plan, dots in ((original, 4), (alternative, 1 if width == 1 else 5)):
++        calls.clear()
++        result = sc.execute(request, plan)
++        assert not result.failed and result.fields == expected
++        assert calls.count("dot") == dots
++        program = lower(plan.graph, plan.factors)
++        steps = [program.nodes[a.node] for a in result.attempts]
++        assert [s.op.tag for s in steps if isinstance(s, sharing.Node)] == calls
++        assert len(steps) == len(calls)
++        sc.check_replies(request, plan, result)
++    with pytest.raises(VerificationError, match="VR-TILE"):
++        sc.check_replies(
++            request,
++            alternative,
++            replace(result, fields=result.fields[::-1] if width > 1 else ()),
++        )
++
++
++def test_shared_replacements():
++    """Two differently grouped outputs share one dot under distinct guards."""
++    a, c, b, d = (p.input(name, AX) for name in "acbd")
++    ac, bd, ad, bc = p.dot(a, c), p.dot(b, d), p.dot(a, d), p.dot(b, c)
++    direct = p.sub(p.add(ac, bd), p.add(ad, bc))
++    grouped = p.add(p.sub(ac, ad), p.sub(bd, bc))
++    fields = [("first", direct), ("second", grouped)]
++    bindings = [("a", (4,)), ("c", (9,)), ("b", (7,)), ("d", (16,))]
++    request = sharing.Request(SCOPE, (call(5, fields, bindings),), ("A",))
++    plan = sc.schedule(request)
++    rules = discover_factors(plan.graph)
++    roots = {i for _, i in plan.graph.roots}
++    factors = tuple(f for f in rules if f.node in roots)
++    program = lower(plan.graph, factors)
++    guards = [s for s in program.nodes if isinstance(s, Guard)]
++    assert len(guards) == 2 and guards[0].children[-1] == guards[1].children[-1]
++    result = sc.execute(request, replace(plan, factors=factors))
++    assert result.fields == sharing.evaluate(request, plan.graph)
++    assert sum(a.node == guards[0].children[-1] for a in result.attempts) == 1
++    # Inner rewrites hidden by the grouped root cannot be claimed as executed.
++    with pytest.raises(VerificationError, match="unreachable"):
++        sc.execute(request, replace(plan, factors=rules))
++
++
++def test_invalid_factors():
++    """Reject changed coefficients, source edges, guard order and duplicates."""
++    request = _contrast()
++    plan = sc.schedule(request)
++    (f,) = discover_factors(plan.graph)
++    for bad in (
++        (replace(f, multiplier=-f.multiplier),),
++        (replace(f, left=f.left[::-1]),),
++        (replace(f, checks=f.checks[::-1]),),
++        (replace(f, checks=f.checks[:-1]),),
++        (f, f),
++    ):
++        with pytest.raises(VerificationError, match="VR-PLAN"):
++            sc.execute(request, replace(plan, factors=bad))
++
++
++def test_guard_order(monkeypatch):
++    """A failing second read must precede the new left difference."""
++    request = _contrast()
++    plan = sc.schedule(request)
++    reads = []
++    compute = sharing.compute
++
++    def fail(op, args):
++        if op.source:
++            reads.append(op.source.members[0].label)
++            if reads[-1] == 9:
++                raise ArithmeticError("invalid second operand")
++        return compute(op, args)
++
++    monkeypatch.setattr(sharing, "compute", fail)
++    for factors in ((), discover_factors(plan.graph)):
++        reads.clear()
++        result = sc.execute(request, replace(plan, factors=factors))
++        assert reads == [4, 9]
++        assert result.failed == ("A",) and not result.fields
++
++
++def test_shared_rewrite_failure(monkeypatch):
++    """A late failure in new arithmetic invalidates all and only its consumers."""
++    request = _contrast()
++    (first,) = request.calls
++    z = p.input("z", AX)
++    extra = call(11, [("other", p.dot(z, z))], [("z", (17,))])
++    calls = (first, replace(first, ordinal=4), extra)
++    request = replace(request, calls=calls, batches=("A", "B", "C"))
++    plan = sc.schedule(request)
++    expected = sharing.evaluate(request, plan.graph)
++    compute = sharing.compute
++    visits = 0
++
++    def fail(op, args):
++        nonlocal visits
++        if op.tag == "dot":
++            visits += 1
++            if visits == 2:
++                raise ArithmeticError("recomputed dot failed")
++        return compute(op, args)
++
++    monkeypatch.setattr(sharing, "compute", fail)
++    plan = replace(plan, factors=discover_factors(plan.graph))
++    result = sc.execute(request, plan, flush_after=(0,))
++    assert visits == 3 and result.failed == ("A", "B")
++    assert result.fields == (expected[2],)
