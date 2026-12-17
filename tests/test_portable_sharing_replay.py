@@ -38,7 +38,7 @@ def test_both_workers_wrong(
         reply = json.loads(run_worker(job, *options))
         assert reply["result"][0] == ["separation", examples.THIRD]
         reply["result"][0][1] += 1
-        observed.append(reply["purpose"])
+        observed.append(reply["trace"]["purpose"])
         return json.dumps(reply).encode()
 
     # Both replies must fail verification before a record is published.
@@ -169,8 +169,8 @@ def test_rebuild_in_fresh_process(saved, tmp_path: Path, checker: Path) -> None:
         ("separation", examples.THIRD),
         ("distance", 0x3FF0000000000000),
     )
-    assert audited.measurement.uses == audited.verification.uses
-    assert len(audited.measurement.uses) == 16
+    assert audited.measurement.input_uses() == audited.verification.input_uses()
+    assert len(audited.measurement.input_uses()) == 16
 
 
 def test_load_without_recomputation(saved, tmp_path: Path) -> None:
@@ -247,10 +247,10 @@ def test_stale_scope(saved, tmp_path: Path, checker: Path) -> None:
     for change in (
         {"execution": "0" * 32},
         {"purpose": "measurement"},
-        {"origin": diagnostics.new_origin("other").model_dump(mode="json")},
+        {"authorization": "0" * 64},
     ):
         record = json.loads(original)
-        record["verification"].update(change)
+        record["verification"]["trace"].update(change)
         forged = _replace_record(tmp_path, reference, record)
         with pytest.raises(VerificationError, match="owning run"):
             _portable_execution.load(plan, forged, expected=expected, store=tmp_path)
@@ -274,9 +274,14 @@ def test_swapped_occurrences(saved, tmp_path: Path, checker: Path) -> None:
     plan, reference, expected = saved
     record = json.loads((tmp_path / reference.authorization.origin.file).read_bytes())
     for purpose in ("measurement", "verification"):
-        uses = record[purpose]["uses"]
-        assert [u["key"] for u in uses[:2]] == [13, 15]
-        uses[0], uses[1] = uses[1], uses[0]
+        worker = record[purpose]
+        rows = next(n["rows"] for n in worker["trace"]["nodes"] if n["tag"] == "mean")
+        assert [key for key, _ in rows[:2]] == [13, 15]
+        rows[0], rows[1] = rows[1], rows[0]
+        parsed = _portable_execution._Execution.model_validate_json(json.dumps(worker))
+        worker["trace_sha256"] = _portable_execution.tracing.digest(
+            parsed.trace, parsed.result
+        )
     forged = _replace_record(tmp_path, reference, record)
     with pytest.raises(VerificationError, match="owning run"):
         _portable_execution.load(plan, forged, expected=expected, store=tmp_path)

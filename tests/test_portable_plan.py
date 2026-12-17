@@ -131,7 +131,7 @@ def test_replaced_plan_field(tmp_path: Path, checker: Path, change: str) -> None
             "stage": "other",
         }[change]
     elif change == "key":
-        obj["arguments"][0]["key"] = 15
+        obj["keys"][0] = 15
     else:
         obj[change]["sha256"] = "0" * 64
     changed = portable.Plan.model_validate_json(json.dumps(obj)).to_bytes()
@@ -227,10 +227,11 @@ def test_execute_and_reload_in_fresh_process(tmp_path: Path, checker: Path) -> N
             store=tmp_path,
         ).result(timeout=60)
     left, right = record.measurement, record.verification
-    assert left.execution == ref.authorization.measurement
-    assert right.execution == ref.authorization.verification
-    assert left.execution != right.execution
-    assert left.origin == right.origin == owner
+    assert left.trace.execution == ref.authorization.measurement
+    assert right.trace.execution == ref.authorization.verification
+    assert left.trace.execution != right.trace.execution
+    assert left.trace.authorization == right.trace.authorization
+    assert ref.authorization.origin == owner
     assert (
         left.result
         == right.result
@@ -239,14 +240,14 @@ def test_execute_and_reload_in_fresh_process(tmp_path: Path, checker: Path) -> N
             ("distance", 0x3FF0000000000000),
         )
     )
-    assert left.uses == right.uses
-    assert [(u.role, u.key, u.row) for u in left.uses[-4:]] == [
+    assert left.input_uses() == right.input_uses()
+    assert [(u.role, u.key, u.row) for u in left.input_uses()[-4:]] == [
         ("B", 40, 3),
         ("C", 50, 4),
         ("B", 40, 3),
         ("C", 50, 4),
     ]
-    assert record.measurement.origin == owner
+    assert left.trace.purpose == "measurement" and right.trace.purpose == "verification"
     assert record.measurement.result[1][0] == "distance"
 
     with pytest.raises(VerificationError, match="duplicate invocation"):
@@ -303,15 +304,17 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
             if change == "answers":
                 child["result"][0][1] ^= 1
             elif change == "rows":
-                first, second = child["uses"][:2]
-                assert first["key"] == 13 and second["key"] == 15
-                first["key"], second["key"] = second["key"], first["key"]
+                rows = next(
+                    n["rows"] for n in child["trace"]["nodes"] if n["tag"] == "mean"
+                )
+                assert rows[0][0] == 13 and rows[1][0] == 15
+                rows[0][0], rows[1][0] = rows[1][0], rows[0][0]
             elif change == "reused_id":
-                child["execution"] = ref.authorization.measurement
+                child["trace"]["execution"] = ref.authorization.measurement
             elif change == "wrong_owner":
-                child["origin"] = diagnostics.new_origin("other").model_dump()
+                child["trace"]["authorization"] = "0" * 64
             else:
-                child["purpose"] = "measurement"
+                child["trace"]["purpose"] = "measurement"
         data = json.dumps(obj).encode()
         path.write_bytes(data)
         forged = ref.model_copy(update={"identity": FileIdentity.from_bytes(data)})
@@ -360,9 +363,9 @@ def test_bad_worker_never_publishes(
         ):
             obj["result"][0][1] ^= 1
         elif change == "omitted_use":
-            obj["uses"].pop()
+            obj["trace"]["uses"].pop()
         elif change == "prior_execution":
-            obj["execution"] = getattr(prior_auth, job.purpose)
+            obj["trace"]["execution"] = getattr(prior_auth, job.purpose)
         return json.dumps(obj).encode()
 
     monkeypatch.setattr(diagnostics, "_worker_bytes", response)
@@ -375,3 +378,19 @@ def test_bad_worker_never_publishes(
         _portable_execution.execute(
             plan, artifact=artifact, checker=checker, origin=origin, store=tmp_path
         )
+
+
+@pytest.mark.parametrize("delta", [-1, 1])
+def test_key_arity(tmp_path: Path, checker: Path, delta: int) -> None:
+    """A flattened selection must still cover every required role exactly."""
+    plan = _example(checker, tmp_path / "bank.npz")
+    obj = json.loads(plan.to_bytes())
+    assert "arguments" not in obj
+    assert [list(x) for x in plan.selections()][:3] == [
+        ["A", 0, 13],
+        ["A", 1, 15],
+        ["A", 2, 21],
+    ]
+    obj["keys"] = obj["keys"][:-1] if delta < 0 else obj["keys"] + [13]
+    with pytest.raises(ValueError):
+        portable.Plan.model_validate_json(json.dumps(obj))

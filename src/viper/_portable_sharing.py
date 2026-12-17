@@ -407,9 +407,9 @@ def _field_uses(
 def keyed_graph(scope: Scope, plan: Plan, rows: Rows) -> Graph:
     """Build and reconstruct a single plan using original NPZ row positions."""
     members: dict[str, list[Member]] = {}
-    for arg, (row, words) in zip(plan.arguments, rows, strict=True):
-        item = Member(restart=0, column=row, label=arg.key, words=tuple(words))
-        members.setdefault(arg.role, []).append(item)
+    for (role, _, key), (row, words) in zip(plan.selections(), rows, strict=True):
+        item = Member(restart=0, column=row, label=key, words=tuple(words))
+        members.setdefault(role, []).append(item)
 
     sources = {
         role: Source(scope.workload, tuple(group)) for role, group in members.items()

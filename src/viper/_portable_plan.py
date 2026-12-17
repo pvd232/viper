@@ -29,16 +29,6 @@ class Formula(ProtocolModel):
     expression: expr.ScalarExpr = Field(description="Full formula before optimization.")
 
 
-class Argument(ProtocolModel):
-    """Choose one source key for an input or a member of a mean."""
-
-    role: NonEmptyStr = Field(description="Input or collection name in the formula.")
-    position: Natural | None = Field(
-        description="Required row for a mean, otherwise null."
-    )
-    key: Natural = Field(description="ID to look up in the producer's key column.")
-
-
 class InputUse(ProtocolModel):
     """One use of a source vector in a named formula, in evaluation order."""
 
@@ -101,23 +91,28 @@ class Plan(ProtocolModel):
     fields: tuple[Formula, ...] = Field(
         min_length=1, description="Ordered named results."
     )
-    arguments: tuple[Argument, ...] = Field(
-        min_length=1, description="Source keys in order of first use."
+    keys: tuple[Natural, ...] = Field(
+        min_length=1,
+        description="Source keys in first-use order, one per required position.",
     )
 
-    @model_validator(mode="after")
-    def check_arguments(self) -> Self:
-        """Reject stray, missing or reordered inputs before reading any weights."""
-        self.source.scope()
-        if len({field.name for field in self.fields}) != len(self.fields):
-            raise ValueError("duplicate output name")
-        expected = [
+    def selections(self) -> Iterator[tuple[str, int | None, int]]:
+        """Recover role and original position from the formula for each supplied key."""
+        required = (
             (role, position)
             for role, rows in _requirements(self.fields).items()
             for position in (rows if rows is not None else (None,))
-        ]
-        if [(arg.role, arg.position) for arg in self.arguments] != expected:
-            raise ValueError("arguments differ from the requested formula")
+        )
+        for (role, position), key in zip(required, self.keys, strict=True):
+            yield role, position, key
+
+    @model_validator(mode="after")
+    def check_arguments(self) -> Self:
+        """Require distinct output names and exact key coverage before reading data."""
+        self.source.scope()
+        if len({field.name for field in self.fields}) != len(self.fields):
+            raise ValueError("duplicate output name")
+        tuple(self.selections())
         return self
 
     def measure(self, *, artifact: Path, checker: Path) -> ArtifactRef:
@@ -154,24 +149,23 @@ def plan(
     required = _requirements(formulas)
     if keys.keys() != required.keys():
         raise ValueError("input names differ from the formula")
-    arguments = []
+    ordered: list[int] = []
     for role, positions in required.items():
         selected = keys[role]
         if positions is None:
             if not isinstance(selected, int):
                 raise ValueError(f"expected one key for {role}")
-            arguments.append(Argument(role=role, key=selected, position=None))
+            ordered.append(selected)
         else:
             if not isinstance(selected, tuple) or len(selected) != len(positions):
                 raise ValueError(f"expected one key per row for {role}")
-            for row, key in zip(positions, selected, strict=True):
-                arguments.append(Argument(role=role, key=key, position=row))
+            ordered.extend(selected)
     return Plan(
         source=source,
         inventory=inventory,
         checker=checker,
         fields=formulas,
-        arguments=tuple(arguments),
+        keys=tuple(ordered),
     )
 
 
@@ -188,19 +182,19 @@ def resolve(original: Plan, artifact: Path) -> tuple[bytes, tuple[InputUse, ...]
     """Produce the Lean request and graph inputs from the same authenticated bytes."""
     with open_file(artifact, expected=original.source.identity) as stream:
         raw = stream.read()
-    columns, rows = selected_rows(
-        original.source, raw, tuple(arg.key for arg in original.arguments)
-    )
+    columns, rows = selected_rows(original.source, raw, original.keys)
     inputs = []
     bindings: dict[str, list[tuple[int, int]]] = {}
-    for argument, (row, words) in zip(original.arguments, rows, strict=True):
-        if argument.position is not None and argument.position != row:
-            raise VerificationError(f"wrong row for {argument.role} key {argument.key}")
-        bindings.setdefault(argument.role, []).append((argument.key, row))
+    for (role, position, key), (row, words) in zip(
+        original.selections(), rows, strict=True
+    ):
+        if position is not None and position != row:
+            raise VerificationError(f"wrong row for {role} key {key}")
+        bindings.setdefault(role, []).append((key, row))
         inputs.append(
             dict(
-                role=argument.role,
-                position=argument.position,
+                role=role,
+                position=position,
                 axis=columns,
                 words=words,
             )

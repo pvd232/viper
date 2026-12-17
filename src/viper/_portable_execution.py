@@ -9,7 +9,7 @@ from pydantic import Field
 from . import _portable_trace as tracing
 from . import diagnostics
 from ._cloud import canonical_json_bytes
-from ._diagnostic import Authorization, DiagnosticReceipt, Origin, Purpose, Token
+from ._diagnostic import Authorization, DiagnosticReceipt, Origin, Purpose
 from ._portable_plan import InputUse, Plan, _run_checker, resolve
 from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, ProtocolModel
@@ -32,19 +32,8 @@ class _Job(ProtocolModel):
 
 
 class _Execution(ProtocolModel):
-    """Record every input use and every result in the order the user requested."""
+    """Bind an exact and rounded result to the worker trace that produced it."""
 
-    execution: Token = Field(description="Invocation ID reserved for this worker.")
-    purpose: Purpose = Field(description="Calculation assigned to this worker.")
-    origin: Origin = Field(
-        description="Run, attempt, stage and output file that own this calculation."
-    )
-    plan: SHA256 = Field(
-        description="Identity of the authorized formula, inputs and checker."
-    )
-    uses: tuple[InputUse, ...] = Field(
-        min_length=1, description="Each input occurrence in formula order."
-    )
     result: FieldBits = Field(
         min_length=1, description="Binary64 bits for each requested field in order."
     )
@@ -58,6 +47,19 @@ class _Execution(ProtocolModel):
     trace_sha256: SHA256 = Field(
         description="Identity of the trace and its ordered result."
     )
+
+    def input_uses(self) -> tuple[InputUse, ...]:
+        """Expand every original leaf visit, including uses of a shared node."""
+        trace = self.trace
+        try:
+            return tuple(
+                InputUse(field=trace.roots[field][0], role=role, key=key, row=row)
+                for field, _, role, node in trace.uses
+                if role is not None
+                for key, row in trace.nodes[node].rows
+            )
+        except IndexError as exc:
+            raise VerificationError("VR-REPLAY invalid source address") from exc
 
 
 class Record(ProtocolModel):
@@ -83,16 +85,11 @@ def run_worker(data: bytes) -> bytes:
     auth = job.authorization
     if auth.plan != fingerprint(job.plan):
         raise VerificationError("worker received a different portable plan")
-    request, uses, rows = resolve(job.plan, job.artifact)
+    request, _, rows = resolve(job.plan, job.artifact)
     result, exact, trace = tracing.calculate(job.plan, rows, auth, job.purpose)
     # Lean checks the graph's actual bits against the original unshared expression.
     _run_checker(job.plan, job.checker, request, tracing.encode_result(result))
     execution = _Execution(
-        execution=getattr(auth, job.purpose),
-        purpose=job.purpose,
-        origin=auth.origin,
-        plan=auth.plan,
-        uses=uses,
         result=result,
         exact=exact,
         trace=trace,
@@ -118,21 +115,21 @@ def check_bindings(plan: Plan, auth: Authorization, record: Record) -> None:
         ("measurement", record.measurement),
         ("verification", record.verification),
     ):
+        trace = child.trace
         if (
-            child.purpose != purpose
-            or child.execution != getattr(auth, purpose)
-            or child.origin != auth.origin
-            or child.plan != auth.plan
+            trace.purpose != purpose
+            or trace.execution != getattr(auth, purpose)
+            or trace.authorization != tracing.scope(auth, trace.purpose).authorization
         ):
-            raise VerificationError("wrong portable execution or owner")
+            raise VerificationError("VR-REPLAY wrong portable execution or owner")
 
     left, right = record.measurement, record.verification
     if (
         left.result != right.result
-        or left.uses != right.uses
+        or left.input_uses() != right.input_uses()
         or left.exact != right.exact
     ):
-        raise VerificationError("portable workers disagree")
+        raise VerificationError("VR-REPLAY portable workers disagree")
 
 
 def check_original(
@@ -144,13 +141,14 @@ def check_original(
     _run_checker(
         plan, checker, request, tracing.encode_result(left.result), exact=left.exact
     )
-    if left.uses != expected:
-        raise VerificationError("portable input uses differ from the original rows")
-
     for worker in (record.measurement, record.verification):
+        if worker.input_uses() != expected:
+            raise VerificationError(
+                "VR-REPLAY portable input uses differ from the original rows"
+            )
         if worker.trace_sha256 != tracing.digest(worker.trace, worker.result):
             raise VerificationError("VR-REPLAY detached trace or result")
-        tracing.check(plan, rows, auth, worker.purpose, worker.trace)
+        tracing.check(plan, rows, auth, worker.trace.purpose, worker.trace)
 
 
 def execute(

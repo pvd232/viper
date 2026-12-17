@@ -122,13 +122,7 @@ class MetricEvidence(ProtocolModel):
         ):
             raise VerificationError("different exact result fields")
         for worker in (record.measurement, record.verification):
-            scope = tracing.scope(self.authorization, worker.purpose)
-            if (
-                worker.trace.authorization != scope.authorization
-                or worker.trace.execution != worker.execution
-                or worker.trace.purpose != worker.purpose
-                or worker.trace_sha256 != tracing.digest(worker.trace, worker.result)
-            ):
+            if worker.trace_sha256 != tracing.digest(worker.trace, worker.result):
                 raise VerificationError("detached portable worker evidence")
         return self
 
