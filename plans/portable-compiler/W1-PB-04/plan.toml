@@ -1,0 +1,76 @@
+schema_version = 1
+contract_id = "portable-compiler"
+package_sha256 = "e5bc445782b172f90362192e3292e5c337d8ed20ae52c82fa616b94fa88048bd"
+pair_block_id = "W1-PB-04"
+baseline_commit = "46ad7775fe54d37c980ac5b9192c91e32bf689d6"
+change_summary = ["[W1-PB-04] Check both CPU graphs and retain verified metric results as native artifacts"]
+deviation_summary = "Retrospective plan for a4252f8566c70682c2839feb6822430af5114933. The owner accepted the recorded checks and waived additional gates and independent review."
+
+[[actions]]
+operation = "patch"
+patch_path = "patches/change.patch"
+target_paths = ["lean/Portable/Certification/Batch.lean", "lean/Portable/Certification/Replay.lean", "lean/Portable/Decoder.lean", "lean/Portable/Output.lean", "lean/VerifyAxioms.lean", "lean/VerifyPortableOutput.lean", "src/viper/_graph.py", "src/viper/_portable_batch.py", "src/viper/_portable_execution.py", "src/viper/_portable_plan.py", "src/viper/_portable_run.py", "src/viper/_portable_scheduling.py", "src/viper/_portable_sharing.py", "src/viper/_portable_trace.py", "src/viper/_portable_types.py", "src/viper/_verification/metrics.py", "src/viper/portable.py", "tests/conftest.py", "tests/test_portable_graph_trace.py", "tests/test_portable_metric_reuse.py", "tests/test_portable_plan.py", "tests/test_portable_result_artifact.py", "tests/test_portable_retention.py", "tests/test_portable_sharing_replay.py"]
+
+[[actions]]
+operation = "add"
+source_path = "add/api.md"
+target_path = "docs/explanation/portable-compiler-api.md"
+
+[[handoff_targets]]
+label = "API document with original Markdown line breaks"
+source = "plan"
+path = "add/api.md"
+
+[[handoff_targets]]
+label = "Code changes from the previous PairBlock"
+source = "plan"
+path = "patches/change.patch"
+
+[gate]
+source_roots = ["src", "lean", "pyproject.toml", "uv.lock", "README.md", "setup.py", "tools", "Makefile", "docs", "examples"]
+test_roots = ["tests"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["lean", "--version"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["env", "LEAN_NUM_THREADS=4", "make", "check-lean"]
+
+[[gate.steps]]
+role = "typecheck"
+working_directory = "."
+argv = ["pyrefly", "check", "--python-interpreter-path", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "src/viper/_graph.py", "src/viper/_portable_batch.py", "src/viper/_portable_execution.py", "src/viper/_portable_plan.py", "src/viper/_portable_run.py", "src/viper/_portable_scheduling.py", "src/viper/_portable_sharing.py", "src/viper/_portable_trace.py", "src/viper/_portable_types.py", "src/viper/_verification/metrics.py", "src/viper/portable.py", "tests/conftest.py", "tests/test_portable_graph_trace.py", "tests/test_portable_metric_reuse.py", "tests/test_portable_plan.py", "tests/test_portable_result_artifact.py", "tests/test_portable_retention.py", "tests/test_portable_sharing_replay.py"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_portable_sharing_replay.py::test_rebuild_in_fresh_process", "tests/test_portable_sharing_replay.py::test_stale_scope", "tests/test_portable_sharing_replay.py::test_shared_worker_buffer", "tests/test_portable_sharing_replay.py::test_both_workers_wrong", "tests/test_portable_sharing_replay.py::test_swapped_occurrences", "tests/test_portable_sharing_replay.py::test_load_without_recomputation", "tests/test_portable_sharing_replay.py::test_untrusted_receipt", "tests/test_portable_sharing_replay.py::test_changed_inputs_require_audit"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_portable_graph_trace.py", "tests/test_portable_metric_reuse.py", "tests/test_portable_plan.py", "tests/test_portable_result_artifact.py", "tests/test_portable_retention.py", "tests/test_portable_sharing_replay.py"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_process_startup.py::test_repository_launch_sites_use_spawn_safe_subprocess"]
+
+[[gate.steps]]
+role = "documentation"
+working_directory = "."
+argv = ["ruff", "check", "--select", "D", "--ignore", "D203,D213,D105,D107", "src/viper/_graph.py", "src/viper/_portable_batch.py", "src/viper/_portable_execution.py", "src/viper/_portable_plan.py", "src/viper/_portable_run.py", "src/viper/_portable_scheduling.py", "src/viper/_portable_sharing.py", "src/viper/_portable_trace.py", "src/viper/_portable_types.py", "src/viper/_verification/metrics.py", "src/viper/portable.py", "tests/conftest.py", "tests/test_portable_graph_trace.py", "tests/test_portable_metric_reuse.py", "tests/test_portable_plan.py", "tests/test_portable_result_artifact.py", "tests/test_portable_retention.py", "tests/test_portable_sharing_replay.py"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "check", "src/viper/_graph.py", "src/viper/_portable_batch.py", "src/viper/_portable_execution.py", "src/viper/_portable_plan.py", "src/viper/_portable_run.py", "src/viper/_portable_scheduling.py", "src/viper/_portable_sharing.py", "src/viper/_portable_trace.py", "src/viper/_portable_types.py", "src/viper/_verification/metrics.py", "src/viper/portable.py", "tests/conftest.py", "tests/test_portable_graph_trace.py", "tests/test_portable_metric_reuse.py", "tests/test_portable_plan.py", "tests/test_portable_result_artifact.py", "tests/test_portable_retention.py", "tests/test_portable_sharing_replay.py"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "format", "--check", "src/viper/_graph.py", "src/viper/_portable_batch.py", "src/viper/_portable_execution.py", "src/viper/_portable_plan.py", "src/viper/_portable_run.py", "src/viper/_portable_scheduling.py", "src/viper/_portable_sharing.py", "src/viper/_portable_trace.py", "src/viper/_portable_types.py", "src/viper/_verification/metrics.py", "src/viper/portable.py", "tests/conftest.py", "tests/test_portable_graph_trace.py", "tests/test_portable_metric_reuse.py", "tests/test_portable_plan.py", "tests/test_portable_result_artifact.py", "tests/test_portable_retention.py", "tests/test_portable_sharing_replay.py"]

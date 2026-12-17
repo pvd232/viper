@@ -1,0 +1,16 @@
+{
+  "block": "W1-PB-04",
+  "commit": "a4252f8566c70682c2839feb6822430af5114933",
+  "parent": "46ad7775fe54d37c980ac5b9192c91e32bf689d6",
+  "tree": "fd9ee1117da8a8c385c0093e89ead017661cf55e",
+  "tests": 53,
+  "summary": "53 passed in 65.26s (0:01:05)",
+  "evidence": "/home/machina/evidence/viper/reconcile.9BTz71/results/a4252f8",
+  "sha256": {
+    "results.log": "56df772ae579e32f4f31e01d98c68da7b2e223b789993d3c7990cbc4768ed66a",
+    "tests.xml": "e990f17535e178980182afd9e951a6cce544995c32bb453a3307c0b79310409c",
+    "replay.sha256": "7dcbe619a1ff5d2066f451c9131ed757d340b14aa9fb0e6225d56010042ae4f1"
+  },
+  "lean": "4.37.0 kernel replay and axiom audit passed",
+  "acceptance": "Owner accepted prior work by override, additional gates and independent review waived"
+}

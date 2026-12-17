@@ -1,0 +1,1041 @@
+diff --git a/docs/explanation/portable-scheduling.md b/docs/explanation/portable-scheduling.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..3c678b99463a069a73e2379264f64ea73dae8093
+--- /dev/null
++++ b/docs/explanation/portable-scheduling.md
+@@ -0,0 +1,64 @@
++# Scheduling shared calculations
++
++A logical batch determines which results can appear together. A physical
++tile gives the worker a portion of that batch to compute. An error in one
++tile can invalidate earlier results.
++
++## Keep the request, graph and schedule separate
++
++The [request](../../src/viper/_portable_sharing.py) supplies the original
++calls in caller order and assigns a batch ID to each. The compiler
++authenticates the complete workload for one worker before discovering
++shared calculations. See [how two requests share a mean](portable-sharing.md).
++
++The [CPU scheduler](../../src/viper/_portable_scheduling.py) uses the
++resulting graph. Each logical batch requires matching typed formulas,
++field order and checker identity. The worker retains each call's original
++role assignments and source reads. Equal shapes and even equal values
++can come from different sources.
++
++1. Call `schedule(request, width=32, pad=True)` to split a 65-call batch into
++   three tiles with 32, 32 and 1 live calls. The final 31 slots hold padding.
++   An optional `order` lists caller positions in gather order. Grouping
++   preserves the order within each batch and visits batches by first appearance.
++2. Pass the original request and schedule to `execute`. The worker checks
++   the graph against the request, verifies every live slot exactly once
++   and checks each ordinal. Padding belongs at the end of a tile.
++3. For each live slot, the worker follows the original roots. A cache local
++   to this execution holds computed values. Each evaluation records its
++   physical location and logical node. The optional `flush_after` control
++   releases resident values after the specified zero-based tiles.
++4. Read the returned `fields` in caller order. The `failed` tuple names
++   every rejected batch in order of first appearance in the request.
++   `check_replies` replays the CPU calculation and requires an identical
++   result and trace. A transient failure can lead to a replay mismatch.
++
++## A late failure
++
++Suppose batches A and B share a mean. C uses different inputs. A finishes
++first, and the worker releases the mean to free memory. Recomputing that
++mean for B raises an arithmetic error. Both A and B lose every field,
++including any independent fields in those same batches. C retains its
++full result.
++
++The worker indexes every consumer before arithmetic and keeps results
++private until the final pass. An invalid graph, unknown call or malformed
++schedule rejects the request before arithmetic. During execution, failure
++of a shared node reaches all its consumers. Failure to represent a final
++scalar in binary64 affects the requesting batch. Unexpected runtime
++exceptions abort the invocation.
++
++## Verification boundary
++
++The [tests](../../tests/test_portable_scheduling.py) check discovery,
++reordered tiles, failures and altered replies. The
++[Lean model](../../lean/Portable/Certification/Scheduling.lean) proves
++the scoped class relation for permutations of uses and verifies coverage,
++scatter order and atomic failure for supplied uses, exact reports and
++failure observations. The [audit](../../lean/VerifyAxioms.lean) checks the
++declaration types and allowed axioms.
++
++The model takes runtime observations as inputs. Mapping actual worker and
++device traces into those inputs, proving correspondence and checking a fresh
++reload are separate obligations. This module exposes a private CPU reference
++path. It leaves the public execution API and GPU dispatch unchanged.
+diff --git a/docs/reference/component-index.md b/docs/reference/component-index.md
+index 3ca57fa20005c8b87fd09054d743cdc8437698c7..9963080790c336424dc99035729d0571bbd3d605 100644
+--- a/docs/reference/component-index.md
++++ b/docs/reference/component-index.md
+@@ -17,6 +17,7 @@ named `right`.
+ | Where can I see a complete call? | [Example programs](#worked-examples) and [diagnostic tests](#tests-for-measurements-diagnostics-and-analysis) |
+ 
+ See [portable sharing](../../docs/explanation/portable-sharing.md) for a worked example.
++See [portable scheduling](../explanation/portable-scheduling.md) for shared failures.
+ 
+ ## Lean
+ 
+@@ -72,6 +73,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
+ | [Portable.lean](../../lean/Portable.lean) | Check each cosine against the two rows selected by ID. Prove that splitting the comparisons preserves the verdict. |
+ | [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define which operations return a vector and which return a number. Combine them to express squared distance and restart separation. |
+ | [Portable/Certification/Batch.lean](../../lean/Portable/Certification/Batch.lean) | Prove whole-batch acceptance and rejection against the ordered single-call reports. |
++| [Portable/Certification/Scheduling.lean](../../lean/Portable/Certification/Scheduling.lean) | Prove global discovery, exact schedule coverage and atomic failure. |
+ | [Portable/Certification/Sharing.lean](../../lean/Portable/Certification/Sharing.lean) | Prove ordered use preservation, scoped interning and expansion of shared computations. |
+ | [Portable/Certification/Projection.lean](../../lean/Portable/Certification/Projection.lean) | Prove that selected groups retain each original source position and word. |
+ | [Portable/Decoder.lean](../../lean/Portable/Decoder.lean) | Prove that Lean preserves the operations and argument order in each formula. Check the report against the exact results. |
+@@ -244,6 +246,7 @@ using operations that Lean can evaluate.
+ | [_portable_execution.py](../../src/viper/_portable_execution.py) | Run two independent calculations. Verify who ran them, which rows they used and every answer before saving and again on reload. |
+ | [_portable_batch.py](../../src/viper/_portable_batch.py) | Authenticate each call and replay the complete ordered response before returning a batch. |
+ | [_portable_sharing.py](../../src/viper/_portable_sharing.py) | Build and check a shared graph while retaining the original authenticated uses. |
++| [_portable_scheduling.py](../../src/viper/_portable_scheduling.py) | Schedule original calls and suppress every field of each failed batch. |
+ | [_portable_checker.py](../../src/viper/_portable_checker.py) | Bind a Lean executable to its expected file identity and check its response. |
+ | [_portable_projection.py](../../src/viper/_portable_projection.py) | Read keyed matrices and assigned tensors and verify the selected rows in Lean. |
+ | [_portable_plan.py](../../src/viper/_portable_plan.py) | Tie formulas to a producer and vector IDs. Rebuild the Lean request from that file and record each use of each row. |
+@@ -415,6 +418,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
+ | [test_portable_uses.py](../../tests/test_portable_uses.py) | Rebuild use paths and exercise rejection of missing or moved occurrences. |
+ | [test_portable_sharing_reference.py](../../tests/test_portable_sharing_reference.py) | Compare shared execution with independently derived values and projections. |
+ | [test_portable_sharing.py](../../tests/test_portable_sharing.py) | Check collisions, scope boundaries and reconstruction of ordered field outputs. |
++| [test_portable_scheduling.py](../../tests/test_portable_scheduling.py) | Check physical node counts, tiling, caller order and late failures. |
+ | [_sharing_cases.py](../../tests/_sharing_cases.py) | Provide small authenticated inputs for the sharing tests. |
+ | [test_portable_projection.py](../../tests/test_portable_projection.py) | Check source membership, equal-valued substitutions and projected batch inputs. |
+ | [test_portable_plan.py](../../tests/test_portable_plan.py) | Reload the plan and both executions in a fresh process. Reject swapped IDs, changed inputs and two matching wrong answers. |
+diff --git a/lean/Portable/Certification/Scheduling.lean b/lean/Portable/Certification/Scheduling.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..f765ca6f0755c5064ace4a2e3deb5b50b30e2026
+--- /dev/null
++++ b/lean/Portable/Certification/Scheduling.lean
+@@ -0,0 +1,349 @@
++import Portable.Certification.Sharing
++import Portable.Certification.Batch
++
++/-! Whole-workload classes and call-level scheduling over authenticated operands. -/
++
++namespace Portable.Certification.Sharing
++open P
++
++/-- One resident evaluation for each distinct scoped key. -/
++def resident {α : Type} [DecidableEq α] : List α → List α
++  | [] => []
++  | x :: xs => if x ∈ xs then resident xs else x :: resident xs
++
++theorem resident_mem {α : Type} [DecidableEq α] (x : α) (xs : List α) :
++    x ∈ resident xs ↔ x ∈ xs := by
++  induction xs with
++  | nil => simp [resident]
++  | cons a xs ih =>
++    rw [resident]
++    split
++    · rename_i h
++      simp only [ih, List.mem_cons]
++      exact ⟨Or.inr, fun e => e.elim (fun he => he ▸ h) id⟩
++    · simp [ih]
++
++theorem resident_unique {α : Type} [DecidableEq α] (xs : List α) :
++    (resident xs).Nodup := by
++  induction xs with
++  | nil => simp [resident]
++  | cons a xs ih =>
++    rw [resident]
++    split
++    · exact ih
++    · rename_i h
++      exact List.nodup_cons.mpr ⟨fun hc => h ((resident_mem _ _).mp hc),ih⟩
++
++/-- Arbitrary physical visits keep the original discovery table. Each real
++occurrence keeps its scoped structural class even with colliding hashes. -/
++theorem discovery_precedes_partition (hash : Tree Key → Nat) (env : Envs)
++    (fs : Fields) (visits : List Occ) (ok : ready env fs = true)
++    (p : visits.Perm (occurrences fs)) :
++    (∃ out, discover hash env fs = some out ∧
++      (visits.map fun x => (x, assign hash fs x)).Perm out) ∧
++    (∀ x ∈ visits, ∀ y ∈ visits,
++      assign hash fs x = assign hash fs y ↔
++        scope x.1 = scope y.1 ∧ erase x.2.2 = erase y.2.2) ∧
++    (∀ x ∈ visits, (resident (visits.map (assign hash fs))).count
++      (assign hash fs x) = 1) ∧
++    (visits.map (assign hash fs)).length = (occurrences fs).length := by
++  refine ⟨⟨_, by simp [discover,ok], p.map _⟩, ?_, ?_, by simpa using p.length_eq⟩
++  · intro x hx y hy
++    exact bucket_iff _ _ _ _ _ _ ((table_exact _ _).mpr ⟨x,p.mem_iff.mp hx,rfl⟩)
++      ((table_exact _ _).mpr ⟨y,p.mem_iff.mp hy,rfl⟩)
++  · intro x hx
++    exact (resident_unique _).count_of_mem
++      ((resident_mem _ _).mpr (List.mem_map.mpr ⟨x,hx,rfl⟩))
++
++/-- A schedule may reorder the authenticated uses, including repeated uses.
++
++Each use keeps its original node, and each distinct node has one resident entry.
++Eviction and recomputation can still cause multiple physical evaluations. -/
++theorem projected_partition
++    (hash : Tree Key → Nat)
++    (projections : List CallProjection)
++    (fields : Fields)
++    (discovered)
++    (accepted : discoverProjected hash projections fields = .ok discovered)
++    (visits : List Occ)
++    (covers : visits.Perm (discovered.map Prod.fst)) :
++
++    let nodeFor := assign hash fields
++    let scheduled := visits.map fun visit => (visit, nodeFor visit)
++    let residentNodes := resident (visits.map nodeFor)
++
++    scheduled.Perm discovered ∧
++      ∀ visit ∈ visits, residentNodes.count (nodeFor visit) = 1 := by
++
++  intro nodeFor scheduled residentNodes
++  let environment := projectedEnv projections
++
++  -- Recover the discovery result under the authenticated role bindings.
++  have discovery :
++      discover hash environment fields = some discovered := by
++
++    obtain ⟨_, result⟩ :=
++      (projected_success_iff hash projections fields discovered).mp accepted
++
++    exact result
++
++  -- Discovery returns no graph when the workload fails validation.
++  have workloadReady : ready environment fields = true := by
++
++    cases status : ready environment fields with
++    | true => rfl
++    | false => simp [discover, status] at discovery
++
++  -- Removing node IDs recovers the original uses in caller order.
++  have originalUses :
++      discovered.map Prod.fst = occurrences fields := by
++
++    have complete := discovery_complete hash environment fields
++
++    rw [discovery, ite_eq_left workloadReady] at complete
++
++    exact Option.some.inj complete
++
++  -- The scheduling theorem expects coverage of the original workload.
++  have coversWorkload :
++      visits.Perm (occurrences fields) := by
++
++    rw [← originalUses]
++    exact covers
++
++  obtain ⟨preservesAssignments, _, oneEntryPerNode, _⟩ :=
++    discovery_precedes_partition hash environment fields visits
++      workloadReady coversWorkload
++
++  -- Identify the graph from the scheduling theorem with the one we accepted.
++  obtain ⟨graph, graphDiscovered, sameAssignments⟩ :=
++    preservesAssignments
++
++  have sameGraph : graph = discovered := by
++
++    rw [discovery] at graphDiscovered
++    exact (Option.some.inj graphDiscovered).symm
++
++  constructor
++  · show scheduled.Perm discovered
++    rw [← sameGraph]
++    exact sameAssignments
++
++  · exact oneEntryPerNode
++
++end Portable.Certification.Sharing
++
++namespace Portable.Certification.Batch
++
++/-- A physical slot retains the original caller position, ID and failure boundary. -/
++structure Ticket where
++  pos : Nat
++  ordinal : Nat
++  batch : String
++  deriving DecidableEq
++
++abbrev Tiles := List (List (Option Ticket))
++
++def live (ts : Tiles) := ts.flatMap fun t => t.filterMap id
++
++def tailOK (b : String) : List (Option Ticket) → Bool
++  | [] => true
++  | none :: rest => rest.all Option.isNone
++  | some x :: rest => x.batch == b && tailOK b rest
++
++def tileOK : List (Option Ticket) → Bool
++  | some x :: rest => tailOK x.batch rest
++  | _ => false
++
++def Covers (xs : List Ticket) (ts : Tiles) : Prop :=
++  xs ≠ [] ∧ (xs.map Ticket.pos).Nodup ∧ (xs.map Ticket.ordinal).Nodup ∧
++    (∀ t ∈ ts, tileOK t = true) ∧ (live ts).Perm xs
++
++instance (xs : List Ticket) (ts : Tiles) : Decidable (Covers xs ts) := by
++  unfold Covers
++  infer_instance
++
++/-- Keep all uses even for failed calls. Values are exact field vectors. -/
++structure Inputs where
++  uses : Ticket → List Nat
++  value : Ticket → Option (List Rat)
++  failed : Nat → Bool
++
++def errorAt (r : Inputs) (x : Ticket) : Bool :=
++  (r.value x).isNone || (r.uses x).any r.failed
++
++def blocked (r : Inputs) (xs : List Ticket) (x : Ticket) : Bool :=
++  xs.any fun y => y.batch == x.batch && errorAt r y
++
++def outcome (r : Inputs) (xs : List Ticket) (x : Ticket) :=
++  (r.uses x, if blocked r xs x then none else r.value x)
++
++theorem failure_iff (r : Inputs) (xs : List Ticket) (x : Ticket) (hx : x ∈ xs) :
++    (outcome r xs x).2 = none ↔
++    ∃ y ∈ xs, y.batch = x.batch ∧
++      (r.value y = none ∨ ∃ k ∈ r.uses y, r.failed k = true) := by
++  have h : blocked r xs x = true ↔
++      ∃ y ∈ xs, y.batch = x.batch ∧
++        (r.value y = none ∨ ∃ k ∈ r.uses y, r.failed k = true) := by
++    simp [blocked, errorAt, List.any_eq_true]
++  rw [← h]
++  simp only [outcome]
++  split
++  · simp_all
++  · rename_i no
++    exact iff_of_false (fun e => no (h.mpr ⟨x,hx,rfl,Or.inl e⟩)) no
++
++theorem shared_failure (r : Inputs) (xs : List Ticket) (x y : Ticket)
++    (hx : x ∈ xs) (hy : y ∈ xs) (hb : y.batch = x.batch)
++    (k : Nat) (hu : k ∈ r.uses y) (hf : r.failed k = true) :
++    (outcome r xs x).2 = none :=
++  (failure_iff _ _ _ hx).mpr ⟨y,hy,hb,Or.inr ⟨k,hu,hf⟩⟩
++
++theorem lookup_order {α : Type} (f : Ticket → α) (xs : List Ticket)
++    (x : Ticket) (hx : x ∈ xs) :
++    (xs.map fun y => (y, f y)).lookup x = some (f x) := by
++  induction xs with
++  | nil => simp at hx
++  | cons a xs ih =>
++    by_cases h : a = x
++    · subst a; simp
++    · have hm : x ∈ xs := (List.mem_cons.mp hx).resolve_left (Ne.symm h)
++      have ne : (x == a) = false := by simpa using Ne.symm h
++      simp [List.lookup_cons, ne, ih hm]
++
++def scatter (r : Inputs) (xs : List Ticket) (ts : Tiles) :=
++  if Covers xs ts then
++    let physical := (live ts).map fun y => (y,outcome r (live ts) y)
++    some (xs.map fun x => (x,physical.lookup x))
++  else none
++
++/-- Accept exactly a valid partition with every live reply restored in order,
++including original uses and atomic failure over every batch. -/
++theorem schedule_preserves_batch (r : Inputs) (xs : List Ticket) (ts : Tiles)
++    (out : List (Ticket × Option (List Nat × Option (List Rat)))) :
++    scatter r xs ts = some out ↔
++      Covers xs ts ∧ out = xs.map (fun x => (x,some (outcome r xs x))) := by
++  unfold scatter
++  split
++  · rename_i valid
++    have hp := valid.2.2.2.2
++    have agree (x : Ticket) : blocked r (live ts) x = blocked r xs x := by
++      apply Bool.eq_iff_iff.mpr
++      simp only [blocked,List.any_eq_true]
++      exact ⟨fun ⟨y,hy,h⟩ => ⟨y,hp.mem_iff.mp hy,h⟩,
++        fun ⟨y,hy,h⟩ => ⟨y,hp.mem_iff.mpr hy,h⟩⟩
++    simp only [Option.some.injEq,valid,true_and]
++    rw [eq_comm]
++    have restored :
++        (xs.map fun x => (x, ((live ts).map fun y => (y,outcome r (live ts) y)).lookup x)) =
++          xs.map (fun x => (x,some (outcome r xs x))) := by
++      apply List.map_congr_left
++      intro x hx
++      rw [lookup_order (outcome r (live ts)) _ _ (hp.mem_iff.mpr hx)]
++      simp [outcome, agree]
++    rw [restored]
++  · rename_i h
++    simp [h]
++
++theorem invalid_schedule (r : Inputs) (xs : List Ticket) (ts : Tiles)
++    (bad : ¬ Covers xs ts) : scatter r xs ts = none := by
++  simp [scatter,bad]
++
++
++/-- Each call occupies one live slot across the full schedule. -/
++theorem live_once (xs : List Ticket) (ts : Tiles) (h : Covers xs ts)
++    (x : Ticket) (hx : x ∈ xs) :
++    ((live ts).map Ticket.pos).count x.pos = 1 := by
++  rw [(h.2.2.2.2.map Ticket.pos).count_eq]
++  exact h.2.1.count_of_mem (List.mem_map.mpr ⟨x,hx,rfl⟩)
++
++/-- Flattening the execution slots permutes the original occurrences.
++The global interning result can therefore be used before or after gathering. -/
++theorem visit_coverage (xs : List Ticket) (ts : Tiles) (h : Covers xs ts)
++    (visit : Ticket → List Portable.Certification.Sharing.Occ) :
++    ((live ts).flatMap visit).Perm (xs.flatMap visit) :=
++  h.2.2.2.2.flatMap_right visit
++
++/-- An unaffected batch returns every original exact field. -/
++theorem independent_success (r : Inputs) (xs : List Ticket) (x : Ticket)
++    (ok : ∀ y ∈ xs, y.batch = x.batch → errorAt r y = false) :
++    outcome r xs x = (r.uses x, r.value x) := by
++  have clean : blocked r xs x = false := by
++    apply Bool.eq_false_iff.mpr
++    intro bad
++    simp only [blocked,List.any_eq_true,Bool.and_eq_true,beq_iff_eq] at bad
++    obtain ⟨y,hy,eq,fail⟩ := bad
++    exact Bool.noConfusion ((ok y hy eq).symm.trans fail)
++  simp [outcome,clean]
++
++private def ta : Ticket := ⟨0,9,"A"⟩
++private def tb : Ticket := ⟨1,4,"B"⟩
++private def tc : Ticket := ⟨2,17,"C"⟩
++private def demo : Inputs :=
++  ⟨fun x => if x.pos < 2 then [1] else [2],fun _ => some [3],fun k => k == 1⟩
++
++/-- When a shared node is marked failed, every call in a consuming batch
++loses its values. The reply still records that call's original uses.
++A batch with no errors keeps all its exact values. -/
++theorem scatter_batch_failure
++    (inputs : Inputs)
++    (calls : List Ticket)
++    (tiles : Tiles)
++    (replies)
++    (accepted : scatter inputs calls tiles = some replies)
++    (call : Ticket)
++    (requested : call ∈ calls) :
++
++    let reply := (replies.lookup call).join
++
++    (∀ consumer ∈ calls, consumer.batch = call.batch →
++      ∀ node ∈ inputs.uses consumer, inputs.failed node = true →
++        reply = some (inputs.uses call, none)) ∧
++
++    ((∀ other ∈ calls, other.batch = call.batch → errorAt inputs other = false) →
++      reply = some (inputs.uses call, inputs.value call)) := by
++
++  intro reply
++
++  -- Scatter restores caller order after removing padding.
++  obtain ⟨_, restored⟩ :=
++    (schedule_preserves_batch inputs calls tiles replies).mp accepted
++
++  have originalReply :
++      reply = some (outcome inputs calls call) := by
++    unfold reply
++    rw [restored]
++    rw [lookup_order (fun ticket => some (outcome inputs calls ticket))
++      calls call requested]
++    rfl
++
++  rw [originalReply]
++  constructor
++
++  · -- The failed node may belong to another call in this batch.
++    intro consumer present sameBatch node used failed
++
++    have noValues :=
++      shared_failure inputs calls call consumer requested present
++        sameBatch node used failed
++
++    have rejected :
++        outcome inputs calls call = (inputs.uses call, none) :=
++      Prod.ext rfl noValues
++
++    rw [rejected]
++
++  · -- A failure outside this batch leaves its exact values intact.
++    intro batchHealthy
++    rw [independent_success inputs calls call batchHealthy]
++
++theorem schedule_witnesses :
++    Covers [ta,tb,tc] [[some tc,none],[some tb],[some ta]] ∧
++    ¬ Covers [ta,tb] [[some ta],[some ta]] ∧
++    ¬ Covers [ta] [[none,some ta]] ∧
++    ¬ Covers [ta,tb] [[some ta,some tb]] ∧
++    (outcome demo [ta,tb,tc] ta).2 = none ∧
++    (outcome demo [ta,tb,tc] tb).2 = none ∧
++    (outcome demo [ta,tb,tc] tc).2 = some [3] := by decide
++
++end Portable.Certification.Batch
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index 137576f19597de904e3ca8063657faf7939be148..2dbd7d014525e34c53d2ff24bb0e9672f15bafd9 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Scheduling
+ import Portable.Certification.Sharing
+ import Portable.Certification.Projection
+ import Portable.Certification.Batch
+@@ -15,6 +16,19 @@ open Lean in
+ run_cmd do
+   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+   let claims := #[
++    ``Portable.Certification.Sharing.resident_mem,
++    ``Portable.Certification.Sharing.resident_unique,
++    ``Portable.Certification.Sharing.discovery_precedes_partition,
++    ``Portable.Certification.Batch.failure_iff,
++    ``Portable.Certification.Batch.shared_failure,
++    ``Portable.Certification.Batch.lookup_order,
++    ``Portable.Certification.Batch.schedule_preserves_batch,
++    ``Portable.Certification.Batch.invalid_schedule,
++    ``Portable.Certification.Batch.live_once,
++    ``Portable.Certification.Batch.visit_coverage,
++    ``Portable.Certification.Batch.independent_success,
++    ``Portable.Certification.Batch.scatter_batch_failure,
++    ``Portable.Certification.Batch.schedule_witnesses,
+     ``Portable.Certification.Sharing.path_order,
+     ``Portable.Certification.Sharing.unique_paths,
+     ``Portable.Certification.Sharing.trace_iff,
+@@ -41,11 +55,12 @@ run_cmd do
+     ``Portable.Certification.Sharing.typed_iff,
+     ``Portable.Certification.Sharing.lower_typed,
+     ``Portable.Certification.Sharing.ordinal_conflict,
++    ``Portable.Certification.Sharing.ordinal_after_projection,
+     ``Portable.Certification.Sharing.projection_first,
+     ``Portable.Certification.Sharing.projected_success_iff,
+     ``Portable.Certification.Sharing.projected_key_iff,
+     ``Portable.Certification.Sharing.projected_expansion,
+-    ``Portable.Certification.Sharing.ordinal_after_projection,
++    ``Portable.Certification.Sharing.projected_partition,
+     ``Portable.Certification.Sharing.projected_witnesses,
+     ``Portable.Certification.Sharing.classes_iff,
+     ``Portable.Certification.Sharing.expansion_preserves_request,
+@@ -154,6 +169,8 @@ run_cmd do
+     ``Portable.total
+   ]
+   let required := #[
++    ``Portable.Certification.Sharing.discovery_precedes_partition,
++    ``Portable.Certification.Batch.schedule_preserves_batch,
+     ``Portable.Certification.Sharing.uses_preserved,
+     ``Portable.Certification.Sharing.interning_iff,
+     ``Portable.Certification.Sharing.expansion_preserves_request,
+@@ -372,3 +389,58 @@ run_cmd do
+     unless !ty.hasMVar && actual.levelParams.isEmpty &&
+         (batchStatement actual.type).equal (batchStatement ty) do
+       throwError "{target} type changed: {actual.type}"
++
++open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
++run_cmd do
++  let target := ``Portable.Certification.Sharing.discovery_precedes_partition
++  let expected ← `(∀ (hash : Tree Key → Nat) (env : Envs)
++    (fs : Fields) (visits : List Occ) (ok : ready env fs = true)
++    (p : visits.Perm (occurrences fs)),
++    (∃ out, discover hash env fs = some out ∧
++      (visits.map fun x => (x, assign hash fs x)).Perm out) ∧
++    (∀ x ∈ visits, ∀ y ∈ visits,
++      assign hash fs x = assign hash fs y ↔
++        scope x.1 = scope y.1 ∧ erase x.2.2 = erase y.2.2) ∧
++    (∀ x ∈ visits, (resident (visits.map (assign hash fs))).count
++      (assign hash fs x) = 1) ∧
++    (visits.map (assign hash fs)).length = (occurrences fs).length)
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
++
++open Lean Elab Command Portable.Certification.Batch in
++run_cmd do
++  let target := ``Portable.Certification.Batch.schedule_preserves_batch
++  let expected ← `(∀ (r : Inputs) (xs : List Ticket) (ts : Tiles)
++    (out : List (Ticket × Option (List Nat × Option (List Rat)))),
++    scatter r xs ts = some out ↔
++      Covers xs ts ∧ out = xs.map (fun x => (x,some (outcome r xs x))))
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
++
++open Lean Elab Command Portable.Certification.Batch in
++run_cmd do
++  let target := ``Portable.Certification.Batch.failure_iff
++  let expected ← `(∀ (r : Inputs) (xs : List Ticket) (x : Ticket) (hx : x ∈ xs),
++    (outcome r xs x).2 = none ↔
++    ∃ y ∈ xs, y.batch = x.batch ∧
++      (r.value y = none ∨ ∃ k ∈ r.uses y, r.failed k = true))
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
+diff --git a/src/viper/_portable_scheduling.py b/src/viper/_portable_scheduling.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..26c94b2a812bea09e59d2fcab82ac2f8892aaba4
+--- /dev/null
++++ b/src/viper/_portable_scheduling.py
+@@ -0,0 +1,226 @@
++"""Schedule checked v1 graphs and publish only complete logical batches."""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from fractions import Fraction
++
++from . import _portable_sharing as cs
++from .evidence import VerificationError
++
++
++@dataclass(frozen=True, slots=True)
++class Slot:
++    """Bind physical placement to both caller position and original ID."""
++
++    call: int
++    ordinal: int
++
++
++Tile = tuple[Slot | None, ...]
++
++
++@dataclass(frozen=True, slots=True)
++class Schedule:
++    """Keep the whole authenticated graph independent of physical layout."""
++
++    graph: cs.Graph
++    tiles: tuple[Tile, ...]
++
++
++@dataclass(frozen=True, slots=True)
++class Attempt:
++    """Record a physical node evaluation, including failed attempts."""
++
++    tile: int
++    slot: int
++    node: int
++    error: str | None
++
++
++@dataclass(frozen=True, slots=True)
++class Result:
++    """Return ordered fields and failed batches in first-use order."""
++
++    fields: tuple[tuple[cs.Address, Fraction], ...]
++    failed: tuple[str, ...]
++    attempts: tuple[Attempt, ...]
++    evictions: tuple[tuple[int, tuple[int, ...]], ...]
++
++
++def _compatible(request: cs.Request) -> None:
++    representatives: dict[str, int] = {}
++    for i, batch in enumerate(request.batches):
++        c = request.calls[i]
++        first = request.calls[representatives.setdefault(batch, i)]
++        if not cs.same(c.fields, first.fields) or not cs.same(
++            c.pin.pin.checker, first.pin.pin.checker
++        ):
++            raise VerificationError("VR-BATCH incompatible calls in one batch")
++
++
++def schedule(
++    request: cs.Request,
++    *,
++    sharing: bool = True,
++    width: int | None = None,
++    pad: bool = False,
++    order: tuple[int, ...] | None = None,
++) -> Schedule:
++    """Discover globally before splitting each batch into physical tiles."""
++    graph = cs.discover(request, sharing=sharing)
++    _compatible(request)
++    n = len(request.calls)
++    if type(pad) is not bool or (
++        width is not None and (type(width) is not int or width < 1)
++    ):
++        raise VerificationError("VR-TILE invalid tile controls")
++    if order is None:
++        order = tuple(range(n))
++    if (
++        type(order) is not tuple
++        or any(type(i) is not int for i in order)
++        or sorted(order) != list(range(n))
++    ):
++        raise VerificationError("VR-TILE invalid gather order")
++    groups: dict[str, list[Slot]] = {}
++    for i in order:
++        groups.setdefault(request.batches[i], []).append(
++            Slot(i, request.calls[i].ordinal)
++        )
++    tiles: list[Tile] = []
++    for group in groups.values():
++        size = width or len(group)
++        for j in range(0, len(group), size):
++            live = tuple(group[j : j + size])
++            tiles.append(live + (None,) * (size - len(live)) if pad else live)
++    return Schedule(graph, tuple(tiles))
++
++
++def _check(request: cs.Request, plan: Schedule, sharing: bool) -> None:
++    if type(plan) is not Schedule or type(plan.tiles) is not tuple:
++        raise VerificationError("VR-TILE malformed plan")
++    cs.expand(request, plan.graph, sharing=sharing)
++    _compatible(request)
++    covered: set[int] = set()
++    for tile in plan.tiles:
++        if type(tile) is not tuple or not tile or tile[0] is None:
++            raise VerificationError("VR-TILE empty tile")
++        padding = False
++        batch = None
++        for slot in tile:
++            if slot is None:
++                padding = True
++                continue
++            if (
++                padding
++                or type(slot) is not Slot
++                or type(slot.call) is not int
++                or not 0 <= slot.call < len(request.calls)
++                or slot.call in covered
++                or type(slot.ordinal) is not int
++                or slot.ordinal != request.calls[slot.call].ordinal
++            ):
++                raise VerificationError("VR-TILE invalid, repeated or misplaced call")
++            label = request.batches[slot.call]
++            if batch is not None and label != batch:
++                raise VerificationError("VR-TILE mixed failure boundaries")
++            batch = label
++            covered.add(slot.call)
++    if len(covered) != len(request.calls):
++        raise VerificationError("VR-TILE missing call")
++
++
++def execute(
++    request: cs.Request,
++    plan: Schedule,
++    *,
++    sharing: bool = True,
++    flush_after: tuple[int, ...] = (),
++) -> Result:
++    """Run a checked CPU schedule with a fresh cache and deferred publication.
++
++    A flush releases every resident value after the given zero-based tile.
++    Failure of a node invalidates every consuming batch, even a prior tile.
++    """
++    _check(request, plan, sharing)
++    if (
++        type(flush_after) is not tuple
++        or any(type(t) is not int or not 0 <= t < len(plan.tiles) for t in flush_after)
++        or len(set(flush_after)) != len(flush_after)
++    ):
++        raise VerificationError("VR-TILE invalid eviction boundary")
++    graph = plan.graph
++    consumers: list[set[str]] = [set() for _ in graph.nodes]
++    for use, node in zip(graph.uses, graph.links, strict=True):
++        consumers[node].add(use.address.batch)
++    roots: list[list[tuple[cs.Address, int]]] = [[] for _ in request.calls]
++    for address, node in graph.roots:
++        roots[address.call].append((address, node))
++    failed: set[str] = set()
++    dead: set[int] = set()
++    cache: dict[int, cs.Value] = {}
++    attempts: list[Attempt] = []
++    evictions: list[tuple[int, tuple[int, ...]]] = []
++    staged: dict[cs.Address, Fraction] = {}
++
++    def resolve(k: int, t: int, s: int) -> cs.Value | None:
++        if k in dead:
++            return None
++        if k in cache:
++            return cache[k]
++        operation = graph.nodes[k]
++        inputs: list[cs.Value] = []
++        for child in operation.children:
++            operand = resolve(child, t, s)
++            if operand is None:
++                return None
++            inputs.append(operand)
++        try:
++            value = cs.compute(operation.op, tuple(inputs))
++        except (ArithmeticError, VerificationError) as exc:
++            dead.add(k)
++            failed.update(consumers[k])
++            attempts.append(Attempt(t, s, k, type(exc).__name__))
++            return None
++        attempts.append(Attempt(t, s, k, None))
++        cache[k] = value
++        return value
++
++    for t, tile in enumerate(plan.tiles):
++        for s, slot in enumerate(tile):
++            if slot is None:
++                continue
++            for address, k in roots[slot.call]:
++                value = resolve(k, t, s)
++                if value is None:
++                    failed.add(address.batch)
++                    continue
++                if type(value) is not Fraction:
++                    raise VerificationError("VR-TILE expected an exact scalar")
++                try:
++                    float(value)
++                except OverflowError:
++                    failed.add(address.batch)
++                    continue
++                staged[address] = value
++        if t in flush_after:
++            evictions.append((t, tuple(sorted(cache))))
++            cache.clear()
++    fields = tuple((a, staged[a]) for a, _ in graph.roots if a.batch not in failed)
++    rejected = tuple(b for b in dict.fromkeys(request.batches) if b in failed)
++    return Result(fields, rejected, tuple(attempts), tuple(evictions))
++
++
++def check_replies(
++    request: cs.Request,
++    plan: Schedule,
++    result: Result,
++    *,
++    sharing: bool = True,
++    flush_after: tuple[int, ...] = (),
++) -> None:
++    """Replay an exact CPU result and reject altered fields, traces or failures."""
++    expected = execute(request, plan, sharing=sharing, flush_after=flush_after)
++    if not cs.same(result, expected):
++        raise VerificationError("VR-TILE result differs from checked execution")
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 9cb00cf0fe729a8cf67e21e91bbb9922798c08f1..153cca9bd022eace37a5e35b318f491f5e24e8a7 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -39,6 +39,7 @@ TIER_BY_MODULE = {
+     "test_bound_verification": "integration",
+     "test_portable_batch": "integration",
+     "test_portable_sharing": "integration",
++    "test_portable_scheduling": "integration",
+     "test_portable_sharing_reference": "integration",
+     "test_portable_uses": "integration",
+     "test_portable_projection": "integration",
+@@ -132,6 +133,7 @@ DOMAIN_BY_MODULE = {
+     "test_bound_verification": "domain_artifacts",
+     "test_portable_batch": "domain_artifacts",
+     "test_portable_sharing": "domain_artifacts",
++    "test_portable_scheduling": "domain_artifacts",
+     "test_portable_sharing_reference": "domain_artifacts",
+     "test_portable_uses": "domain_artifacts",
+     "test_portable_projection": "domain_artifacts",
+diff --git a/tests/test_portable_scheduling.py b/tests/test_portable_scheduling.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..de0fa2cf0a5b0717f79c237693d36cc8bb7c8b5a
+--- /dev/null
++++ b/tests/test_portable_scheduling.py
+@@ -0,0 +1,211 @@
++"""Observe global discovery, physical evaluations and atomic publication."""
++
++from dataclasses import replace
++from typing import Any, cast
++
++import pytest
++
++from tests import _sharing_cases
++from tests._sharing_cases import AX, call, pair, reject
++from viper import _portable_scheduling as sc
++from viper import _portable_sharing as cs
++from viper import portable as p
++
++_setup = _sharing_cases.sharing_environment
++
++
++def _copies(n):
++    source = pair()
++    calls = tuple(replace(source.calls[0], ordinal=1000 - i) for i in range(n))
++    return replace(source, calls=calls, batches=("A",) * n)
++
++
++def _means(plan, result):
++    return [a for a in result.attempts if plan.graph.nodes[a.node].op.tag == "mean"]
++
++
++def _independent(ordinal):
++    return call(
++        ordinal, [("other", p.dot(p.input("x", AX), p.input("x", AX)))], [("x", (17,))]
++    )
++
++
++def test_cross_batch_sharing(monkeypatch):
++    """Count real mean calls across incompatible batches with both sharing modes."""
++    r = pair()
++    compute = cs.compute
++    seen = []
++
++    def count(op, args):
++        if op.tag == "mean":
++            seen.append(op.source)
++        return compute(op, args)
++
++    monkeypatch.setattr(cs, "compute", count)
++    for sharing, n in ((True, 1), (False, 2)):
++        plan = sc.schedule(r, sharing=sharing, order=(1, 0))
++        assert len(plan.tiles) == 2
++        seen.clear()
++        result = sc.execute(r, plan, sharing=sharing)
++        assert len(seen) == len(_means(plan, result)) == n
++        assert [a.ordinal for a, _ in result.fields] == [9, 4]
++        assert result.fields == cs.evaluate(r, plan.graph, sharing=sharing)
++        assert not result.failed
++
++
++def test_batch_local_only():
++    """Reject locally interned copies under a global sharing request."""
++    r = pair()
++    split = sc.schedule(r, sharing=False)
++    forged = replace(split, graph=replace(split.graph, sharing=True))
++    reject("VR-KEY", sc.execute, r, forged)
++    reject("VR-BATCH", sc.schedule, replace(r, batches=("A", "A")))
++    reject(
++        "VR-TILE",
++        sc.execute,
++        r,
++        replace(sc.schedule(r), tiles=((sc.Slot(0, 9), sc.Slot(1, 4)),)),
++    )
++
++
++@pytest.mark.parametrize(("last", "equal"), [(12, True), (16, False)])
++def test_equal_shape_alias(last, equal):
++    """A shared layout alone cannot merge different authenticated means."""
++    r = pair()
++    b = call(
++        1,
++        [("first", p.dot(p.input("u", AX), p.mean("right", AX, (0, 1))))],
++        [("u", (7,)), ("right", (4, last))],
++    )
++    r = replace(r, calls=(r.calls[0], b), batches=("A", "A"))
++    plan = sc.schedule(r)
++    result = sc.execute(r, plan)
++    assert len(plan.tiles) == 1 and len(_means(plan, result)) == 2
++    # Labels 9 and 12 carry identical bits. Label 16 changes the answer.
++    assert (result.fields[0][1] == result.fields[1][1]) is equal
++    assert result.fields == cs.evaluate(r, plan.graph)
++    other = sc.schedule(replace(r, batches=("A", "B")))
++    assert (
++        other.graph.nodes == plan.graph.nodes and other.graph.links == plan.graph.links
++    )
++
++
++@pytest.mark.parametrize("n", [1, 31, 32, 33, 65])
++def test_split_65_calls(n):
++    """Gather in reverse, ignore tail padding and scatter in caller order."""
++    r = _copies(n)
++    full = sc.schedule(r)
++    split = sc.schedule(r, width=32, order=tuple(reversed(range(n))))
++    padded = sc.schedule(r, width=32, pad=True, order=tuple(reversed(range(n))))
++    assert [len(t) for t in split.tiles] == [min(32, n - i) for i in range(0, n, 32)]
++    assert all(len(t) == 32 for t in padded.tiles)
++    assert full.graph == split.graph == padded.graph
++    ref = cs.evaluate(r, full.graph)
++    assert sc.execute(r, full).fields == sc.execute(r, split).fields == ref
++    assert sc.execute(r, padded).fields == ref
++    assert [a.ordinal for a, _ in ref] == [c.ordinal for c in r.calls]
++
++
++@pytest.mark.parametrize("reverse", [False, True])
++def test_failed_tile(monkeypatch, reverse):
++    """Fail the recomputed mean after one consumer finished and preserve C."""
++    r = pair()
++    extra = call(
++        20,
++        [("first", p.dot(p.input("u", AX), p.mean("right", AX, (0, 1))))],
++        [("u", (7,)), ("right", (4, 12))],
++    )
++    r = replace(
++        r, calls=(*r.calls, _independent(12), extra), batches=("A", "B", "C", "A")
++    )
++    order = (1, 0, 3, 2) if reverse else (0, 3, 1, 2)
++    plan = sc.schedule(r, width=1, order=order)
++    normal = cs.evaluate(r, plan.graph)
++    count = 0
++    compute = cs.compute
++
++    def fail(op, args):
++        nonlocal count
++        if op.tag == "mean" and tuple(m.label for m in op.source.members) == (4, 9):
++            count += 1
++            if count == 2:
++                raise ArithmeticError("evicted mean failed")
++        return compute(op, args)
++
++    monkeypatch.setattr(cs, "compute", fail)
++    result = sc.execute(r, plan, flush_after=(0,))
++    assert count == 2 and result.failed == ("A", "B")
++    assert result.fields == (normal[2],)
++    errors = [a for a in result.attempts if a.error]
++    assert len(errors) == 1 and errors[0].node in result.evictions[0][1]
++    assert errors[0].tile == (1 if reverse else 2)
++    assert len([a for a in result.attempts if a.node == errors[0].node]) == 2
++
++
++def test_last_tile_failure(monkeypatch):
++    """A failed padded tail suppresses all 64 earlier successes in its batch."""
++    r = _copies(65)
++    plan = sc.schedule(r, width=32, pad=True, sharing=False)
++    count = 0
++    compute = cs.compute
++
++    def fail(op, args):
++        nonlocal count
++        if op.tag == "dot":
++            count += 1
++            if count == 65:
++                raise ArithmeticError("tail")
++        return compute(op, args)
++
++    monkeypatch.setattr(cs, "compute", fail)
++    result = sc.execute(r, plan, sharing=False)
++    assert count == 65 and result.failed == ("A",) and result.fields == ()
++    assert result.attempts[-1].tile == 2 and result.attempts[-1].slot == 0
++
++
++def test_padding_as_result():
++    """Reject padded replies, even if the value matches the real one."""
++    r = _copies(1)
++    plan = sc.schedule(r, width=2, pad=True)
++    result = sc.execute(r, plan)
++    sc.check_replies(r, plan, result)
++    a, v = result.fields[0]
++    fake = replace(
++        result, fields=(*result.fields, (replace(a, call=1, ordinal=999), v))
++    )
++    reject("VR-TILE", sc.check_replies, r, plan, fake)
++    reject("VR-TILE", sc.check_replies, r, plan, replace(result, attempts=()))
++    reject("VR-TILE", sc.check_replies, r, plan, replace(result, failed=("A",)))
++
++
++def test_duplicate_call():
++    """Reject missing, repeated, malformed and readdressed live slots."""
++    r = _copies(2)
++    plan = sc.schedule(r)
++    a, b = plan.tiles[0]
++    assert a is not None and b is not None
++    for tile in (
++        (a, a),
++        (a,),
++        (a, replace(b, ordinal=a.ordinal)),
++        (a, None, b),
++        (a, replace(b, call=True)),
++        (a, replace(b, call=cast(Any, 1.0))),
++        (a, sc.Slot(2, 998)),
++        (None,),
++        (),
++        [a, b],
++    ):
++        reject("VR-TILE", sc.execute, r, replace(plan, tiles=(cast(Any, tile),)))
++    for order in ((1, 1), (0,), (1, False), (0, 2)):
++        reject("VR-TILE", sc.schedule, r, order=order)
++    for width in (0, -1, True, 1.0):
++        reject("VR-TILE", sc.schedule, r, width=width)
++    for flush in ((0, 0), (True,), (1,)):
++        reject("VR-TILE", sc.execute, r, plan, flush_after=flush)
++    reject(
++        "VR-USE",
++        sc.execute,
++        replace(r, scope=replace(r.scope, execution="other")),
++        plan,
++    )

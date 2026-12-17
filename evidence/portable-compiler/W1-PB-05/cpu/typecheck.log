@@ -1,0 +1,4 @@
+pyrefly check --python-interpreter-path /home/machina/projects/viper/.venv/bin/python src/viper/_portable_checker.py src/viper/_portable_scalar.py src/viper/_portable_scalar_inputs.py src/viper/_portable_tree.py src/viper/_portable_types.py tests/conftest.py tests/test_portable_coordinates.py tests/test_portable_rational.py tests/test_portable_reductions.py tests/test_portable_scalar_inputs.py tests/test_portable_selection.py tests/test_portable_tree.py tools/generate_lean_models.py
+ WARN PYTHONPATH environment variable is set to `/home/machina/evidence/viper/checks/W1-PB-05-closure.ROp4GY/work/src:/home/machina/evidence/viper/checks/W1-PB-05-closure.ROp4GY/work`. Checks in other environments may not include these paths.
+ INFO 0 errors (2 warnings not shown, use `--min-severity=warn` to see them)
+OK

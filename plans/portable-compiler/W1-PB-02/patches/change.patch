@@ -1,0 +1,2955 @@
+diff --git a/docs/explanation/portable-sharing.md b/docs/explanation/portable-sharing.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b038af75426d0561827d3207e9fc2e9ef73b3c26
+--- /dev/null
++++ b/docs/explanation/portable-sharing.md
+@@ -0,0 +1,116 @@
++# How two requests share a mean
++
++Suppose one field asks for the dot product of a vector and a mean. Another
++field uses the same mean as its left operand. The two fields can refer to one
++mean node if both roles select exactly the same authenticated members in the
++same order. Each field keeps its own role, address and operand path.
++
++## Resolve every use
++
++The caller supplies one authorized workload for one worker invocation. Keep
++the [projected calls](../../src/viper/_portable_batch.py), original file bytes,
++bound pins, role assignments, field order and logical batch IDs independently
++of the proposed graph. The scope identifies the owner, workload, authorization,
++purpose and execution. The caller establishes permission to combine the calls.
++
++[Authentication](../../src/viper/_portable_sharing.py) replays every
++[source projection](portable-batch-projection.md) before discovery. A mean
++consumes every local position in source order. Each position retains its
++restart, original column, label and binary32 words. A vector consumes one
++member. A missing role or a different selection prevents reuse even if the
++resulting numbers happen to agree.
++
++After checking scope and request structure, authenticate every projection
++and binding before validating call ordinals. A bad projection together with a
++duplicate ordinal yields `VR-MAP`. With valid sources the duplicate yields
++`VR-USE`. Both failures occur before the first graph lookup.
++
++Within a worker scope, a call position and its ordinal identify each other.
++All fields of one call keep its ordinal. Separate calls require distinct
++ordinals even across batches. Lean checks this relation during discovery
++and replay. Python checks the original calls before constructing field addresses.
++
++Lean's `discoverProjected` checks each decoded projection against its source
++and ordered selections. It derives the binding environment from those same
++selections. A failed projection returns `VR-MAP` even when two calls share an
++ordinal. Once the projection and binding checks pass, that collision returns
++`VR-USE`. This model assumes trusted pins and decoded fields. Python checks
++the original bytes and rejects negative ordinals before constructing addresses.
++
++Field names are unique within a call. Separate calls may use the same field
++name. Lean discovery checks the names and scalar expression shapes before
++assigning graph nodes. The audit repeats these checks during replay.
++
++Within a call, list each role once in first-use order across all fields.
++The [batch adapter](../../src/viper/_portable_batch.py) distinguishes a
++vector from a collection with position 0. For example, using `a` as both
++the input and the singleton mean in a dot product fails with `VR-MAP`.
++Missing, extra, duplicate or reordered bindings and incorrect projected
++member positions also fail with `VR-MAP` before the first hash lookup.
++These checks cover every call before field names, axes or use records are
++checked. A missing role therefore takes precedence over duplicate field names.
++With no fields, any retained binding is extra and fails with `VR-MAP`.
++An authenticated empty binding table with no fields fails with `VR-USE`.
++Different calls can declare the same name independently.
++
++The checker validates nested Python records directly and compares their
++types and values with the originals. This keeps exact integer coefficients
++independent of decimal text limits. Each source keeps the caller’s pin and
++selection after replay confirms the supplied projection. A missing reply
++fails with `VR-MAP`.
++
++Once the request passes these checks, a missing, moved or substituted
++occurrence in the graph fails with `VR-USE`. For example, substituting
++an equal-valued row in the recorded reads fails with `VR-USE`. Substituting
++it in the supplied projection fails earlier with `VR-MAP`.
++
++Traversal visits each field in caller order and each parent before its
++children. The root path is empty. The first child appends 0 and the second
++appends 1. For a dot product of a difference with itself, the two difference
++paths are 0 and 1. Both have two leaves, giving seven uses in all.
++The [occurrence tests](../../tests/test_portable_uses.py) check the original
++positions along both paths.
++
++## Check the graph
++
++Within one discovery call, a hash selects a bucket. Full equality compares
++the operator, ordered axis, schema, numeric policy, exact coefficient,
++source pin, selection, ordered members, positions and ordered child IDs as
++applicable. The v1 tag determines the result type. Child IDs refer to earlier
++nodes in the same table. Reversing a dot product produces a different key.
++
++Expansion replays the original request, checks each use against its node and
++restores the role from that use. It rejects omitted, extra or moved roots,
++unused nodes, forward edges, cycles and inconsistent sharing. With sharing
++disabled every occurrence has its own node. Evaluation returns all addressed
++scalar fractions together, before rounding. The [graph tests](../../tests/test_portable_sharing.py)
++exercise both modes under a constant hash.
++
++## Proof and replay boundaries
++
++[Sharing.lean](../../lean/Portable/Certification/Sharing.lean) checks source
++membership against decoded tables. It proves ordered traversal, scoped key
++equality and reconstruction from a topological table plus the original roles.
++The discovery proof constructs its own table from the subtrees at every
++ordered path. It checks all declarations and bindings before assigning
++IDs. Under a constant hash, the Lean model numbers classes by first use
++and Python numbers children before parents. The replay compares the two
++after renumbering Python IDs by first use.
++
++The audit checks every field against a scalar result shape. Its typing rules
++require a role on each input or mean and forbid roles on arithmetic operations.
++Only scaling takes one operand. A dot product or vector difference requires
++both vectors to match the operator’s ordered axis. Addition, subtraction and
++scaling take scalar operands. The proof checks these rules independently of
++evaluation, so matching a malformed field to equally malformed code fails.
++
++The exact interpretation covers input, mean, vector subtraction, dot product,
++addition, subtraction and rational scaling. An undefined field prevents a
++complete result. The graph audit models sharing enabled.
++
++The [reference tests](../../tests/test_portable_sharing_reference.py) replay
++a concrete graph and corruptions in Lean. They also compare seven ordered
++fields with the compiled batch evaluator. These examples check the Python
++mapping on those inputs. The audit starts at decoded data and untyped trees. The lowering proof
++starts at typed expressions. File identity, authorization and the mapping from Python records
++to Lean values require separate checks.
+diff --git a/docs/reference/component-index.md b/docs/reference/component-index.md
+index fe226808e99949220c468deb5d1997447bb05c29..3ca57fa20005c8b87fd09054d743cdc8437698c7 100644
+--- a/docs/reference/component-index.md
++++ b/docs/reference/component-index.md
+@@ -16,6 +16,8 @@ named `right`.
+ | Which files record a run? | [Plan declarations](#interfaces-and-declarations), [execution](#execution-and-workers) and [verification](#measurement-and-verification) |
+ | Where can I see a complete call? | [Example programs](#worked-examples) and [diagnostic tests](#tests-for-measurements-diagnostics-and-analysis) |
+ 
++See [portable sharing](../../docs/explanation/portable-sharing.md) for a worked example.
++
+ ## Lean
+ 
+ Two modules in the [Lean project](../../lean/) share the name `Batch`.
+@@ -70,6 +72,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
+ | [Portable.lean](../../lean/Portable.lean) | Check each cosine against the two rows selected by ID. Prove that splitting the comparisons preserves the verdict. |
+ | [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define which operations return a vector and which return a number. Combine them to express squared distance and restart separation. |
+ | [Portable/Certification/Batch.lean](../../lean/Portable/Certification/Batch.lean) | Prove whole-batch acceptance and rejection against the ordered single-call reports. |
++| [Portable/Certification/Sharing.lean](../../lean/Portable/Certification/Sharing.lean) | Prove ordered use preservation, scoped interning and expansion of shared computations. |
+ | [Portable/Certification/Projection.lean](../../lean/Portable/Certification/Projection.lean) | Prove that selected groups retain each original source position and word. |
+ | [Portable/Decoder.lean](../../lean/Portable/Decoder.lean) | Prove that Lean preserves the operations and argument order in each formula. Check the report against the exact results. |
+ | [Portable/Collection.lean](../../lean/Portable/Collection.lean) | Require exactly the requested rows in order. Prove the mean for each column separately. |
+@@ -240,6 +243,7 @@ using operations that Lean can evaluate.
+ | [portable.py](../../src/viper/portable.py) | Build formulas from named inputs, means, vector differences, dot products and arithmetic on single numbers. |
+ | [_portable_execution.py](../../src/viper/_portable_execution.py) | Run two independent calculations. Verify who ran them, which rows they used and every answer before saving and again on reload. |
+ | [_portable_batch.py](../../src/viper/_portable_batch.py) | Authenticate each call and replay the complete ordered response before returning a batch. |
++| [_portable_sharing.py](../../src/viper/_portable_sharing.py) | Build and check a shared graph while retaining the original authenticated uses. |
+ | [_portable_checker.py](../../src/viper/_portable_checker.py) | Bind a Lean executable to its expected file identity and check its response. |
+ | [_portable_projection.py](../../src/viper/_portable_projection.py) | Read keyed matrices and assigned tensors and verify the selected rows in Lean. |
+ | [_portable_plan.py](../../src/viper/_portable_plan.py) | Tie formulas to a producer and vector IDs. Rebuild the Lean request from that file and record each use of each row. |
+@@ -408,6 +412,10 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
+ | [test_portable_expression.py](../../tests/test_portable_expression.py) | Check the formulas that Python builds, saves and reads. Reject reversed columns, unknown operations, repeated positions and invalid fractions. |
+ | [PortableExamples.lean](../../tests/PortableExamples.lean) | Compare the six formulas from Python with the original Lean definitions. Detect swapped arguments even when the scores agree. |
+ | [test_portable_batch.py](../../tests/test_portable_batch.py) | Check ordered batch replies, incompatible calls and atomic rejection. |
++| [test_portable_uses.py](../../tests/test_portable_uses.py) | Rebuild use paths and exercise rejection of missing or moved occurrences. |
++| [test_portable_sharing_reference.py](../../tests/test_portable_sharing_reference.py) | Compare shared execution with independently derived values and projections. |
++| [test_portable_sharing.py](../../tests/test_portable_sharing.py) | Check collisions, scope boundaries and reconstruction of ordered field outputs. |
++| [_sharing_cases.py](../../tests/_sharing_cases.py) | Provide small authenticated inputs for the sharing tests. |
+ | [test_portable_projection.py](../../tests/test_portable_projection.py) | Check source membership, equal-valued substitutions and projected batch inputs. |
+ | [test_portable_plan.py](../../tests/test_portable_plan.py) | Reload the plan and both executions in a fresh process. Reject swapped IDs, changed inputs and two matching wrong answers. |
+ | [test_portable_verification.py](../../tests/test_portable_verification.py) | Send restart separation and squared distance to Lean. Change one output bit at a time and check that Lean rejects each altered report. |
+diff --git a/lean/Portable/Certification/Sharing.lean b/lean/Portable/Certification/Sharing.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..9526e36332296aadf394dfaad17fd33563e86384
+--- /dev/null
++++ b/lean/Portable/Certification/Sharing.lean
+@@ -0,0 +1,960 @@
++import Portable.Certification.Projection
++import Portable.Correctness
++
++/-! Ordered uses, full-key interning and partial DAG evaluation.
++    The caller supplies authorized source tables and role selections. -/
++namespace Portable.Certification.Sharing
++
++inductive Tree (K : Type) where
++  | leaf (k : K)
++  | unary (k : K) (x : Tree K)
++  | binary (k : K) (x y : Tree K)
++  deriving DecidableEq, Repr
++
++variable {K V : Type}
++
++abbrev Path := List Bool
++abbrev Use (K : Type) := Path × K
++
++def under (b : Bool) (u : Use K) : Use K := (b :: u.1,u.2)
++
++def trace : Tree K → List (Use K)
++  | .leaf k => [([],k)]
++  | .unary k x => ([],k) :: (trace x).map (under false)
++  | .binary k x y => ([],k) :: ((trace x).map (under false) ++ (trace y).map (under true))
++
++def paths : Tree K → List Path
++  | .leaf _ => [[]]
++  | .unary _ x => [] :: (paths x).map (false :: ·)
++  | .binary _ x y => [] :: ((paths x).map (false :: ·) ++ (paths y).map (true :: ·))
++
++theorem path_order (x : Tree K) : (trace x).map Prod.fst = paths x := by
++  induction x with
++  | leaf => rfl
++  | unary k x ih => simp [trace,paths,← ih,Function.comp_def,under]
++  | binary k x y ih jh => simp [trace,paths,← ih,← jh,Function.comp_def,under]
++
++theorem unique_paths (x : Tree K) : (paths x).Nodup := by
++  have step (b : Bool) (ps : List Path) (h : ps.Nodup) :
++      (ps.map (b :: ·)).Nodup := h.map (b :: ·) (by intro a c ne eq; exact ne (List.cons.inj eq).2)
++  induction x with
++  | leaf => simp [paths]
++  | unary k x ih => simp [paths,step false _ ih]
++  | binary k x y ih jh =>
++    simp [paths,List.nodup_append,step false _ ih,step true _ jh]
++
++def authenticate (check : Use K → Bool) (x : Tree K) :=
++  if (trace x).all check then some (trace x) else none
++
++theorem trace_iff (check : Use K → Bool) (x : Tree K) (us : List (Use K)) :
++    authenticate check x = some us ↔ us = trace x ∧ us.map Prod.fst = paths x ∧
++      (us.map Prod.fst).Nodup ∧ ∀ u ∈ us, check u = true := by
++  unfold authenticate
++  split
++  · rename_i h
++    constructor
++    · intro e
++      cases e
++      exact ⟨rfl,path_order x,by rw [path_order]; exact unique_paths x,List.all_eq_true.mp h⟩
++    · rintro ⟨rfl,_⟩
++      rfl
++  · rename_i h
++    simp only [reduceCtorEq,false_iff]
++    rintro ⟨rfl,_,_,good⟩
++    exact h (List.all_eq_true.mpr good)
++
++theorem bad_use (check : Use K → Bool) (x : Tree K) (u : Use K)
++    (hu : u ∈ trace x) (bad : check u = false) : authenticate check x = none := by
++  unfold authenticate
++  split
++  · rename_i h
++    have := List.all_eq_true.mp h u hu
++    simp_all
++  · rfl
++
++section Intern
++variable [DecidableEq K]
++
++/-- Each bucket is searched using full resolved equality even for a constant hash. -/
++def bucket (hash : K → Nat) (xs : List K) (x : K) :=
++  xs.filter fun y => decide (hash y = hash x)
++
++def intern {S : Type} (hash : K → Nat) (xs : List K) (scope : S) (x : K) :=
++  (scope, hash x, (bucket hash xs x).idxOf x)
++
++theorem bucket_iff {S : Type} (hash : K → Nat) (xs : List K) (s t : S) (x y : K)
++    (hx : x ∈ xs) (hy : y ∈ xs) :
++    intern hash xs s x = intern hash xs t y ↔ s = t ∧ x = y := by
++  constructor
++  · intro e
++    simp only [intern,Prod.mk.injEq] at e
++    rcases e with ⟨hst,hhash,hidx⟩
++    have ex : x ∈ bucket hash xs y := by simp [bucket,hx,hhash]
++    have ey : y ∈ bucket hash xs y := by simp [bucket,hy]
++    have hb : bucket hash xs x = bucket hash xs y := by simp [bucket,hhash]
++    rw [hb] at hidx
++    have a := List.getElem_idxOf (List.idxOf_lt_length_iff.mpr ex)
++    have b := List.getElem_idxOf (List.idxOf_lt_length_iff.mpr ey)
++    have e := congrArg (fun i => (bucket hash xs y)[i]?) hidx
++    simp only [List.getElem?_eq_getElem (List.idxOf_lt_length_iff.mpr ex),
++      List.getElem?_eq_getElem (List.idxOf_lt_length_iff.mpr ey),a,b,Option.some.injEq] at e
++    exact ⟨hst,e⟩
++  · rintro ⟨rfl,rfl⟩
++    rfl
++
++end Intern
++
++/-- Undefined operands propagate, even under a zero multiplier. -/
++structure Algebra (K V : Type) where
++  leaf : K → Option V
++  unary : K → V → Option V
++  binary : K → V → V → Option V
++
++def eval (a : Algebra K V) : Tree K → Option V
++  | .leaf k => a.leaf k
++  | .unary k x => (eval a x).bind (a.unary k)
++  | .binary k x y => (eval a x).bind fun l => (eval a y).bind (a.binary k l)
++
++inductive Instr (K : Type) where
++  | leaf (k : K)
++  | unary (k : K) (i : Nat)
++  | binary (k : K) (i j : Nat)
++
++/-- Only the current prefix is visible. Missing or forward edges reject. -/
++def build (ts : List (Tree K)) : Instr K → Option (Tree K)
++  | .leaf k => some (.leaf k)
++  | .unary k i => ts[i]?.map (.unary k)
++  | .binary k i j => ts[i]?.bind fun x => ts[j]?.map (.binary k x)
++
++def step (a : Algebra K V) (vs : List (Option V)) : Instr K → Option (Option V)
++  | .leaf k => some (a.leaf k)
++  | .unary k i => vs[i]?.map fun x => x.bind (a.unary k)
++  | .binary k i j => vs[i]?.bind fun x => vs[j]?.map fun y =>
++      x.bind fun l => y.bind (a.binary k l)
++
++theorem step_ok (a : Algebra K V) (ts : List (Tree K)) (n : Instr K) :
++    step a (ts.map (eval a)) n = (build ts n).map (eval a) := by
++  cases n with
++  | leaf => rfl
++  | unary k i => cases h : ts[i]? <;> simp [step,build,h,eval]
++  | binary k i j => cases hi : ts[i]? <;> cases hj : ts[j]? <;> simp [step,build,hi,hj,eval]
++
++def run {A : Type} (f : List A → Instr K → Option A) (acc : List A) :
++    List (Instr K) → Option (List A)
++  | [] => some acc
++  | n :: ns => (f acc n).bind fun x => run f (acc ++ [x]) ns
++
++theorem run_ok (a : Algebra K V) (code : List (Instr K)) (ts : List (Tree K)) :
++    run (step a) (ts.map (eval a)) code = (run build ts code).map (List.map (eval a)) := by
++  induction code generalizing ts with
++  | nil => rfl
++  | cons n ns ih =>
++    rw [run,run,step_ok]
++    cases h : build ts n with
++    | none => rfl
++    | some x => simpa using ih (ts ++ [x])
++
++def gather {A : Type} (xs : List A) : List Nat → Option (List A)
++  | [] => some []
++  | i :: is => xs[i]?.bind fun x => (gather xs is).map (x :: ·)
++
++theorem gather_ok {A B : Type} (f : A → B) (xs : List A) (ids : List Nat) :
++    gather (xs.map f) ids = (gather xs ids).map (List.map f) := by
++  induction ids with
++  | nil => rfl
++  | cons i is ih =>
++    simp only [gather,List.getElem?_map,ih]
++    cases xs[i]? <;> cases gather xs is <;> rfl
++
++def decode (code : List (Instr K)) (ids : List Nat) :=
++  (run build [] code).bind fun ts => gather ts ids
++
++def execute (a : Algebra K V) (code : List (Instr K)) (ids : List Nat) :=
++  (run (step a) [] code).bind fun vs => gather vs ids
++
++theorem execution_eq (a : Algebra K V) (code : List (Instr K)) (ids : List Nat) :
++    execute a code ids = (decode code ids).map (List.map (eval a)) := by
++  unfold execute decode
++  have h := run_ok a code []
++  simp only [List.map_nil] at h
++  rw [h]
++  cases run build [] code with
++  | none => rfl
++  | some ts => exact gather_ok (eval a) ts ids
++
++def check [DecidableEq K] (code : List (Instr K)) (ids : List Nat) (req : List (Tree K)) :=
++  decide (decode code ids = some req)
++
++theorem decode_iff [DecidableEq K] (a : Algebra K V)
++    (code : List (Instr K)) (ids : List Nat) (req : List (Tree K)) :
++    check code ids req = true ↔ decode code ids = some req ∧
++      execute a code ids = some (req.map (eval a)) := by
++  simp only [check,decide_eq_true_eq,execution_eq]
++  exact ⟨fun h => ⟨h,by rw [h]; rfl⟩,And.left⟩
++
++
++private def arithmetic : Algebra Nat Rat where
++  leaf k := if k = 0 then none else some (k : Rat)
++  unary k x := if k = 0 then none else some (x / (k : Rat))
++  binary _ x y := some (x * y)
++
++private def repeated : Tree Nat := .binary 3 (.leaf 2) (.leaf 2)
++
++theorem graph_witnesses :
++    authenticate (fun _ => true) repeated = some [([],3),([false],2),([true],2)] ∧
++    authenticate (fun u => decide (u.1 ≠ [true])) repeated = none ∧
++    intern (fun _ => 0) [2,3,2] 1 2 ≠ intern (fun _ => 0) [2,3,2] 1 3 ∧
++    check [.leaf 2,.binary 3 0 0] [1] [repeated] = true ∧
++    execute arithmetic [.leaf 2,.binary 3 0 0,.unary 3 1] [2,1,2] =
++      some [some (4/3),some 4,some (4/3)] ∧
++    execute arithmetic [.leaf 0,.binary 3 0 0] [1] = some [none] ∧
++    execute arithmetic [.binary 3 0 0] [0] = none ∧
++    execute arithmetic [.leaf 1] [1] = none := by
++  decide +kernel
++
++namespace P
++open Portable.Certification.Projection
++
++/-- The pin is the full canonical producer record, separate from the digest.
++Each leaf retains its own role, selection and original member sequence. -/
++structure Origin where
++  pin : String
++  selection : Selection
++  group : List Member
++  deriving DecidableEq
++
++inductive Op where
++  | input (axis : List String) (origin : Origin)
++  | mean (axis : List String) (positions : List Nat) (origin : Origin)
++  | vsub (axis : List String)
++  | dot (axis : List String)
++  | add | sub | scale (factor : Rat)
++  deriving DecidableEq
++
++structure Key where
++  schema : Nat
++  policy : String
++  op : Op
++  deriving DecidableEq
++
++structure Address where
++  owner : String
++  workload : String
++  authorization : String
++  purpose : String
++  execution : String
++  call : Nat
++  ordinal : Nat
++  batch : String
++  field : Nat
++  name : String
++  deriving DecidableEq
++
++abbrev Label := Option String × Key
++/-- None declares a vector. Some ps declares a collection, even for [0]. -/
++abbrev Env := List (String × Option (List Nat) × String × Source × Selection)
++
++def matchesSource (env : Env) (role : Option String) (axis : List String)
++    (o : Origin) (positions : Option (List Nat)) : Bool :=
++  match role.bind (fun n => env.lookup n) with
++  | none => false
++  | some (declared,pin,s,q) =>
++    decide (declared = positions ∧ ValidSource s ∧ Authorized s q ∧ pin = o.pin ∧ q = o.selection ∧
++      axis = s.axis ∧ o.group = members s q ∧ role ≠ some "") &&
++      match positions with
++      | none => o.group.length == 1
++      | some ps => ps == List.range o.group.length
++
++def bound (env : Env) (u : Use Label) : Bool :=
++  let (role,k) := u.2
++  k.schema == 1 && k.policy == "exact/binary64-nearest-even" &&
++    match k.op with
++    | .input a o => matchesSource env role a o none
++    | .mean a ps o => matchesSource env role a o (some ps)
++    | _ => role.isNone
++
++theorem member_origin (env : Env) (role : Option String) (axis : List String)
++    (o : Origin) (ps : Option (List Nat)) (h : matchesSource env role axis o ps = true) :
++    ∃ pin s q, role.bind (fun n => env.lookup n) = some (ps,pin,s,q) ∧ ValidSource s ∧ Authorized s q ∧
++      pin = o.pin ∧ q = o.selection ∧ axis = s.axis ∧ o.group = members s q ∧
++      ∀ m ∈ o.group, m.restart = q.restart ∧ m.label ∈ q.keys ∧
++        (s.labels[m.restart]?.getD [])[m.column]? = some m.label ∧
++        (s.words[m.restart]?.getD [])[m.column]? = some m.words := by
++  unfold matchesSource at h
++  split at h
++  · contradiction
++  · rename_i declared pin s q he
++    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
++    obtain ⟨⟨rfl,valid,auth,hp,hq,ha,hg,_⟩,_⟩ := h
++    exact ⟨pin,s,q,he,valid,auth,hp,hq,ha,hg,fun m hm =>
++      original_index s q m (hg ▸ hm)⟩
++
++end P
++open P
++
++def erase : Tree Label → Tree Key
++  | .leaf k => .leaf k.2
++  | .unary k x => .unary k.2 (erase x)
++  | .binary k x y => .binary k.2 (erase x) (erase y)
++
++/-- A missing role has no environment entry, even if another role has equal bits. -/
++theorem uses_preserved (env : Env) (x : Tree Label) (us : List (Use Label)) :
++    authenticate (bound env) x = some us ↔ us = trace x ∧
++      us.map Prod.fst = paths x ∧ (us.map Prod.fst).Nodup ∧
++      ∀ u ∈ us, bound env u = true :=
++  trace_iff _ _ _
++
++def scope (a : Address) := (a.owner,a.workload,a.authorization,a.purpose,a.execution)
++
++abbrev Fields := List (Address × Tree Label)
++abbrev Roots := List (Address × Nat)
++abbrev Record := Address × Use Label
++abbrev Envs := Nat → Env
++
++def records (fs : Fields) : List Record :=
++  fs.flatMap fun f => (trace f.2).map (f.1, ·)
++
++/-- All fields in the same call share one ordered declaration list. -/
++def ordered (env : Envs) (fs : Fields) (i : Nat) : Bool :=
++  let names := (env i).map Prod.fst
++  let required := (records fs).filterMap fun r =>
++    if r.1.call = i then r.2.2.1 else none
++  decide (names.Nodup ∧ names = required.eraseDups)
++
++def typed : Tree Label → Shape → Bool
++  | .leaf (some _,⟨_,_,.input a _⟩), .vector b
++  | .leaf (some _,⟨_,_,.mean a _ _⟩), .vector b => decide (a = b)
++  | .unary (none,⟨_,_,.scale _⟩) x, .scalar => typed x .scalar
++  | .binary (none,⟨_,_,.add⟩) x y, .scalar
++  | .binary (none,⟨_,_,.sub⟩) x y, .scalar => typed x .scalar && typed y .scalar
++  | .binary (none,⟨_,_,.dot a⟩) x y, .scalar => typed x (.vector a) && typed y (.vector a)
++  | .binary (none,⟨_,_,.vsub a⟩) x y, .vector b =>
++      decide (a = b) && typed x (.vector a) && typed y (.vector a)
++  | _, _ => false
++
++/-- Positions distinguish uses. Names must still be unique within each call. -/
++def distinctNames (fs : Fields) : Prop :=
++  (fs.map fun f => (f.1.call, f.1.name)).Nodup
++
++instance (fs : Fields) : Decidable (distinctNames fs) := by
++  unfold distinctNames
++  infer_instance
++
++/-- Within a worker scope, each call has one ordinal and each ordinal identifies one call. -/
++def ordinalsAgree (fs : Fields) : Prop :=
++  ∀ a ∈ fs, ∀ b ∈ fs, scope a.1 = scope b.1 →
++    (a.1.call = b.1.call ↔ a.1.ordinal = b.1.ordinal)
++
++instance (fs : Fields) : Decidable (ordinalsAgree fs) := by
++  unfold ordinalsAgree
++  infer_instance
++
++def ready (env : Envs) (fs : Fields) : Bool :=
++  fs.all (fun f => ordered env fs f.1.call) &&
++    (records fs).all (fun r => bound (env r.1.call) r.2) &&
++    decide (ordinalsAgree fs ∧ distinctNames fs) && fs.all (fun f => typed f.2 .scalar)
++
++/-- The label at each path is replaced by the full subtree rooted there. -/
++def annotate (x : Tree Label) : Tree (Tree Label) :=
++  match x with
++  | .leaf _ => .leaf x
++  | .unary _ a => .unary x (annotate a)
++  | .binary _ a b => .binary x (annotate a) (annotate b)
++
++def headLabel : Tree Label → Label
++  | .leaf k | .unary k _ | .binary k _ _ => k
++
++theorem annotated_trace (x : Tree Label) :
++    (trace (annotate x)).map (fun u => (u.1, headLabel u.2)) = trace x := by
++  induction x with
++  | leaf => rfl
++  | unary k x ih =>
++    simp [annotate,trace,headLabel,← ih,Function.comp_def,under]
++  | binary k x y ih jh =>
++    simp [annotate,trace,headLabel,← ih,← jh,Function.comp_def,under]
++
++abbrev Occ := Address × Use (Tree Label)
++
++def occurrences (fs : Fields) : List Occ :=
++  fs.flatMap fun f => (trace (annotate f.2)).map (f.1, ·)
++
++theorem occurrence_order (fs : Fields) :
++    (occurrences fs).map (fun r => (r.1,r.2.1,headLabel r.2.2)) = records fs := by
++  induction fs with
++  | nil => rfl
++  | cons f fs ih =>
++    simp only [occurrences,records,List.flatMap_cons,List.map_append] at *
++    rw [ih,← annotated_trace f.2]
++    simp [Function.comp_def]
++
++def table (fs : Fields) :=
++  ((occurrences fs).map fun r => erase r.2.2).eraseDups
++
++def assign (hash : Tree Key → Nat) (fs : Fields) (r : Occ) :=
++  intern hash (table fs) (scope r.1) (erase r.2.2)
++
++def discover (hash : Tree Key → Nat) (env : Envs) (fs : Fields) :=
++  if ready env fs then
++    some ((occurrences fs).map fun r => (r,assign hash fs r))
++  else none
++
++theorem discovery_complete (hash : Tree Key → Nat) (env : Envs) (fs : Fields) :
++    (discover hash env fs).map (List.map Prod.fst) =
++      if ready env fs then some (occurrences fs) else none := by
++  unfold discover
++  split <;> simp [Function.comp_def]
++
++theorem table_exact (fs : Fields) (t : Tree Key) :
++    t ∈ table fs ↔ ∃ r ∈ occurrences fs, erase r.2.2 = t := by
++  simp [table]
++
++/-- No caller-supplied key inventory. Both occurrences must actually be emitted. -/
++theorem interning_iff (hash : Tree Key → Nat) (env : Envs) (fs : Fields) (x y : Occ) :
++    (∃ out i, discover hash env fs = some out ∧ (x,i) ∈ out ∧ (y,i) ∈ out) ↔
++      (∀ f ∈ fs, ordered env fs f.1.call = true) ∧
++      (∀ r ∈ records fs, bound (env r.1.call) r.2 = true) ∧
++      ordinalsAgree fs ∧ distinctNames fs ∧ (∀ f ∈ fs, typed f.2 .scalar = true) ∧
++        x ∈ occurrences fs ∧ y ∈ occurrences fs ∧
++      scope x.1 = scope y.1 ∧ erase x.2.2 = erase y.2.2 := by
++  have ok : ready env fs = true ↔
++      (∀ f ∈ fs, ordered env fs f.1.call = true) ∧
++      (∀ r ∈ records fs, bound (env r.1.call) r.2 = true) ∧
++      ordinalsAgree fs ∧ distinctNames fs ∧ (∀ f ∈ fs, typed f.2 .scalar = true) := by
++    simp only [ready, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, and_assoc]
++  have eq (hx : x ∈ occurrences fs) (hy : y ∈ occurrences fs) :
++      assign hash fs x = assign hash fs y ↔
++      scope x.1 = scope y.1 ∧ erase x.2.2 = erase y.2.2 :=
++    bucket_iff _ _ _ _ _ _ ((table_exact _ _).mpr ⟨x,hx,rfl⟩)
++      ((table_exact _ _).mpr ⟨y,hy,rfl⟩)
++  unfold discover
++  split
++  · rename_i good
++    obtain ⟨ord,auth,ids,nd,ty⟩ := ok.mp good
++    constructor
++    · rintro ⟨out,i,e,hx,hy⟩
++      cases e
++      obtain ⟨a,ha,ea⟩ := List.mem_map.mp hx
++      obtain ⟨b,hb,eb⟩ := List.mem_map.mp hy
++      cases ea
++      obtain ⟨rfl,he⟩ := Prod.mk.inj eb
++      exact ⟨ord,auth,ids,nd,ty,ha,hb,(eq ha hb).mp he.symm⟩
++    · rintro ⟨_,_,_,_,_,hx,hy,h⟩
++      exact ⟨_,_,rfl,List.mem_map.mpr ⟨x,hx,rfl⟩,
++        List.mem_map.mpr ⟨y,hy,Prod.ext rfl ((eq hx hy).mpr h).symm⟩⟩
++  · rename_i bad
++    exact ⟨by simp,fun h => False.elim (bad (ok.mpr ⟨h.1,h.2.1,h.2.2.1,h.2.2.2.1,h.2.2.2.2.1⟩))⟩
++
++/-- Two uses in one call cannot assign different kinds to one name.
++This includes conflicts between different fields and either traversal order. -/
++theorem conflicting_declarations (hash : Tree Key → Nat) (env : Envs) (fs : Fields)
++    (a b : Address) (p q : Path) (n : String) (ax ay : List String)
++    (o v : Origin) (ps : List Nat) (sameCall : a.call = b.call)
++    (hx : (a,p,some n,⟨1,"exact/binary64-nearest-even",.input ax o⟩) ∈ records fs)
++    (hy : (b,q,some n,⟨1,"exact/binary64-nearest-even",.mean ay ps v⟩) ∈ records fs) :
++    discover hash env fs = none := by
++  unfold discover
++  split
++  · rename_i h
++    simp only [ready, Bool.and_eq_true, List.all_eq_true] at h
++    have all := h.1.1.2
++    have x := all _ hx
++    have y := all _ hy
++    change bound (env a.call) _ = true at x
++    rw [sameCall] at x
++    simp only [bound, Bool.and_eq_true] at x y
++    obtain ⟨_,_,_,h₁,_⟩ := member_origin _ _ _ _ _ x.2
++    obtain ⟨_,_,_,h₂,_⟩ := member_origin _ _ _ _ _ y.2
++    rw [h₁] at h₂
++    cases h₂
++  · rfl
++
++/-- Follow a recorded path through the actual serialized child indices. -/
++def follow (code : List (Instr K)) (i : Nat) : Path → Option Nat
++  | [] => if i < code.length then some i else none
++  | b :: rest => do
++    let n ← code[i]?
++    match n with
++    | .leaf _ => none
++    | .unary _ j => if b then none else follow code j rest
++    | .binary _ j k => follow code (if b then k else j) rest
++
++def references (code : List (Instr Key)) (roots : Roots) (fs : Fields) :=
++  (roots.zip fs).flatMap fun (r,f) => (paths f.2).map (follow code r.2)
++
++/-- Each instruction must be reached, and each expanded ordered key has one slot. -/
++def classes (code : List (Instr Key)) (links : List Nat) : Bool :=
++  (List.range code.length).all (links.contains ·) &&
++    match run build [] code with
++    | none => false
++    | some ts => decide ts.Nodup
++
++
++/-- Consume roles from the original preorder. No role comes from the shared node. -/
++def restore : Tree Key → List (Option String) → Option (Tree Label × List (Option String))
++  | _, [] => none
++  | .leaf k, r :: rs => some (.leaf (r,k),rs)
++  | .unary k x, r :: rs => do
++    let (a,rest) ← restore x rs
++    return (.unary (r,k) a,rest)
++  | .binary k x y, r :: rs => do
++    let (a,rest) ← restore x rs
++    let (b,last) ← restore y rest
++    return (.binary (r,k) a b,last)
++
++def roles (x : Tree Label) := (trace x).map fun u => u.2.1
++
++theorem restore_roles (x : Tree Label) (tail : List (Option String)) :
++    restore (erase x) (roles x ++ tail) = some (x,tail) := by
++  induction x generalizing tail with
++  | leaf k => rfl
++  | unary k x ih => simp [roles,trace,erase,restore,under,Function.comp_def] at ih ⊢; rw [ih]; rfl
++  | binary k x y ih jh =>
++    simp [roles,trace,erase,restore,under,Function.comp_def] at ih jh ⊢
++    rw [ih]
++    simp [jh]
++
++def restoreAll : List (Tree Key) → List (Option String) → Option (List (Tree Label))
++  | [], rs => if rs.isEmpty then some [] else none
++  | t :: ts, rs => do
++    let (x,rest) ← restore t rs
++    return x :: (← restoreAll ts rest)
++
++theorem restore_fields (fs : Fields) :
++    restoreAll (fs.map fun f => erase f.2) ((records fs).map fun r => r.2.2.1) =
++      some (fs.map Prod.snd) := by
++  induction fs with
++  | nil => rfl
++  | cons f fs ih =>
++    have h : (records (f :: fs)).map (fun r => r.2.2.1) =
++        roles f.2 ++ (records fs).map (fun r => r.2.2.1) := by
++      simp [records,roles,Function.comp_def]
++    rw [h,List.map_cons,restoreAll,restore_roles]
++    simp [ih]
++
++def reconstruct (code : List (Instr Key)) (roots : Roots) (us : List Record) :=
++  (decode code (roots.map Prod.snd)).bind fun ts =>
++    restoreAll ts (us.map fun r => r.2.2.1)
++
++
++def key (op : Op) : Key := ⟨1,"exact/binary64-nearest-even",op⟩
++
++/-- Lower all seven typed constructors without simplifying any operation. -/
++def lower (origin : String → Origin) : {s : Shape} → Expr s → Tree Label
++  | _, .input n a => .leaf (some n,key (.input a (origin n)))
++  | _, .mean n a ps => .leaf (some n,key (.mean a ps (origin n)))
++  | _, .vsub (axis := a) x y => .binary (none,key (.vsub a)) (lower origin x) (lower origin y)
++  | _, .dot (axis := a) x y => .binary (none,key (.dot a)) (lower origin x) (lower origin y)
++  | _, .add x y => .binary (none,key .add) (lower origin x) (lower origin y)
++  | _, .sub x y => .binary (none,key .sub) (lower origin x) (lower origin y)
++  | _, .scale k x => .unary (none,key (.scale k)) (lower origin x)
++
++
++open Portable.Exact
++
++/-- Decode every original word before taking a mean, including repeated rows. -/
++def vectorAt (axis : List String) (m : Projection.Member) : Option (Coords axis.length) := do
++  let xs ← m.words.mapM decodeWord
++  if h : xs.size = axis.length then some ⟨xs,h⟩ else none
++
++def single (axis : List String) (o : Origin) : Option (Coords axis.length) :=
++  match o.group with
++  | [m] => vectorAt axis m
++  | _ => none
++
++def average (axis : List String) (ps : List Nat) (o : Origin) :
++    Option (Coords axis.length) := do
++  let ms ← o.group.zipIdx.mapM fun (m,i) => do
++    return (⟨i, ← vectorAt axis m⟩ : Collection.Member axis)
++  meanSpec ps ms
++
++inductive Answer where
++  | vector (axis : List String) (v : Coords axis.length)
++  | scalar (v : Rat)
++
++def pack : (s : Shape) → Value s → Answer
++  | .scalar => .scalar
++  | .vector a => .vector a
++
++def asVector (a : List String) : Answer → Option (Coords a.length)
++  | .vector b v => if h : b = a then some (h ▸ v) else none
++  | _ => none
++
++def exactOps : Algebra Key Answer where
++  leaf k := match k.op with
++    | .input a o => (single a o).map (.vector a)
++    | .mean a ps o => (average a ps o).map (.vector a)
++    | _ => none
++  unary k v := match k.op,v with
++    | .scale q,.scalar x => some (.scalar (q*x))
++    | _,_ => none
++  binary k u v := match k.op,u,v with
++    | .add,.scalar x,.scalar y => some (.scalar (x+y))
++    | .sub,.scalar x,.scalar y => some (.scalar (x-y))
++    | .dot a,x,y => do return .scalar (dotSpec (← asVector a x) (← asVector a y))
++    | .vsub a,x,y => do return .vector a (subSpec (← asVector a x) (← asVector a y))
++    | _,_,_ => none
++
++/-- Direct interpretation of projected expressions, without graph IDs. -/
++def meaning (o : String → Origin) : {s : Shape} → Expr s → Option (Value s)
++  | _, .input n a => single a (o n)
++  | _, .mean n a ps => average a ps (o n)
++  | _, .vsub x y => both subSpec (meaning o x) (meaning o y)
++  | _, .dot x y => both dotSpec (meaning o x) (meaning o y)
++  | _, .add x y => both (· + ·) (meaning o x) (meaning o y)
++  | _, .sub x y => both (· - ·) (meaning o x) (meaning o y)
++  | _, .scale q x => (meaning o x).map (q * ·)
++
++theorem lower_exact (o : String → Origin) {s : Shape} (x : Expr s) :
++    eval exactOps (erase (lower o x)) = (meaning o x).map (pack s) := by
++  induction x with
++  | input | mean => rfl
++  | scale q x ih =>
++    rw [lower,erase,eval,ih,meaning]
++    cases meaning o x <;> rfl
++  | vsub x y ih jh | dot x y ih jh | add x y ih jh | sub x y ih jh =>
++    rw [lower,erase,eval,ih,jh,meaning]
++    cases meaning o x <;> cases meaning o y <;> simp [both,exactOps,key,pack,asVector]
++
++/-- No prefix survives an undefined field. -/
++def results (a : Algebra Key V) (code : List (Instr Key)) (ids : List Nat) :=
++  (execute a code ids).bind (List.mapM id)
++
++theorem complete_results (a : Algebra Key V) (code : List (Instr Key)) (ids : List Nat)
++    (ts : List (Tree Key)) (h : check code ids ts = true) :
++    results a code ids = ts.mapM (eval a) := by
++  obtain ⟨_,e⟩ := (decode_iff a _ _ _).mp h
++  rw [results,e]
++  simp
++
++/-- Structural typing is independent of the graph, environment and evaluator.
++The source check separately authenticates schema, policy, positions and origins. -/
++inductive HasShape : Tree Label → Shape → Prop where
++  | input : HasShape (.leaf (some n,⟨v,p,.input a o⟩)) (.vector a)
++  | mean : HasShape (.leaf (some n,⟨v,p,.mean a ps o⟩)) (.vector a)
++  | scale : HasShape x .scalar → HasShape (.unary (none,⟨v,p,.scale q⟩) x) .scalar
++  | add : HasShape x .scalar → HasShape y .scalar →
++      HasShape (.binary (none,⟨v,p,.add⟩) x y) .scalar
++  | sub : HasShape x .scalar → HasShape y .scalar →
++      HasShape (.binary (none,⟨v,p,.sub⟩) x y) .scalar
++  | dot : HasShape x (.vector a) → HasShape y (.vector a) →
++      HasShape (.binary (none,⟨v,p,.dot a⟩) x y) .scalar
++  | vsub : HasShape x (.vector a) → HasShape y (.vector a) →
++      HasShape (.binary (none,⟨v,p,.vsub a⟩) x y) (.vector a)
++
++theorem typed_iff (x : Tree Label) (s : Shape) : typed x s = true ↔ HasShape x s := by
++  constructor
++  · induction x generalizing s with
++    | leaf k =>
++      obtain ⟨r,v,p,op⟩ := k
++      cases r <;> cases op <;> cases s <;> simp [typed] <;>
++        rintro rfl <;> constructor
++    | unary k x ih =>
++      obtain ⟨r,v,p,op⟩ := k
++      cases r <;> cases op <;> cases s <;> simp [typed] <;>
++        exact fun h => .scale (ih _ h)
++    | binary k x y ih jh =>
++      obtain ⟨r,v,p,op⟩ := k
++      cases r <;> cases op <;> cases s <;> simp [typed]
++      · rintro rfl h g
++        exact .vsub (ih _ h) (jh _ g)
++      · exact fun h g => .dot (ih _ h) (jh _ g)
++      · exact fun h g => .add (ih _ h) (jh _ g)
++      · exact fun h g => .sub (ih _ h) (jh _ g)
++  · intro h
++    induction h <;> simp_all [typed]
++
++theorem lower_typed (o : String → Origin) {s : Shape} (x : Expr s) :
++    HasShape (lower o x) s := by
++  induction x <;> simp only [lower,key] <;> constructor <;> assumption
++
++def audit (env : Envs) (fs : Fields) (code : List (Instr Key))
++    (roots : Roots) (us : List Record) (links : List Nat) : Bool :=
++  !fs.isEmpty && decide (fs.map Prod.fst).Nodup &&
++  decide ((fs.map fun f => scope f.1).Pairwise Eq) &&
++  ready env fs &&
++  decide (us = records fs) && decide (roots.map Prod.fst = fs.map Prod.fst) &&
++  decide (references code roots fs = links.map some) &&
++  classes code links && check code (roots.map Prod.snd) (fs.map fun f => erase f.2)
++
++/-- Conflicting call IDs prevent both initial interning and replay of any supplied graph. -/
++theorem ordinal_conflict (hash : Tree Key → Nat) (env : Envs) (fs : Fields)
++    (code : List (Instr Key)) (roots : Roots) (us : List Record) (links : List Nat)
++    (bad : ¬ ordinalsAgree fs) :
++    discover hash env fs = none ∧ audit env fs code roots us links = false := by
++  have reject : ready env fs = false := by simp [ready, bad]
++  simp [discover, audit, reject]
++
++theorem classes_iff (code : List (Instr Key)) (links : List Nat) :
++    classes code links = true ↔ (∀ i < code.length, i ∈ links) ∧
++      ∃ ts, run build [] code = some ts ∧ ts.Nodup := by
++  unfold classes
++  cases run build [] code <;> simp [List.all_eq_true]
++
++theorem expansion_preserves_request {V : Type} (a : Algebra Key V)
++    (env : Envs) (fs : Fields) (code : List (Instr Key))
++    (roots : Roots) (us : List Record) (links : List Nat) :
++    audit env fs code roots us links = true ↔
++      fs ≠ [] ∧ (fs.map Prod.fst).Nodup ∧
++      (fs.map fun f => scope f.1).Pairwise Eq ∧
++      (∀ f ∈ fs, ordered env fs f.1.call = true) ∧
++      (∀ r ∈ records fs, bound (env r.1.call) r.2 = true) ∧
++      ordinalsAgree fs ∧ distinctNames fs ∧ (∀ f ∈ fs, HasShape f.2 .scalar) ∧
++      us = records fs ∧ roots.map Prod.fst = fs.map Prod.fst ∧
++      references code roots fs = links.map some ∧
++      (∀ i < code.length, i ∈ links) ∧
++      (∃ ts, run build [] code = some ts ∧ ts.Nodup) ∧
++      decode code (roots.map Prod.snd) = some (fs.map fun f => erase f.2) ∧
++      reconstruct code roots us = some (fs.map Prod.snd) ∧
++      execute a code (roots.map Prod.snd) =
++        some (fs.map fun f => eval a (erase f.2)) := by
++  simp only [audit, ready, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, classes_iff, typed_iff,
++    decode_iff a, and_assoc, List.map_map, Function.comp_def, Bool.not_eq_true',
++    List.isEmpty_eq_false_iff]
++  constructor
++  · rintro ⟨ne,nd,sc,ord,ok,ids,names,ty,rfl,ra,ref,cov,uniq,dec,ev⟩
++    refine ⟨ne,nd,sc,ord,ok,ids,names,ty,rfl,ra,ref,cov,uniq,dec,?_,ev⟩
++    rw [reconstruct,dec]
++    exact restore_fields fs
++  · rintro ⟨ne,nd,sc,ord,ok,ids,names,ty,u,ra,ref,cov,uniq,dec,_,ev⟩
++    exact ⟨ne,nd,sc,ord,ok,ids,names,ty,u,ra,ref,cov,uniq,dec,ev⟩
++
++
++/-- The serialized IDs need not be the bucket offsets. The same equivalence
++holds for any accepted numbering of the expanded table. -/
++theorem index_iff (code : List (Instr Key)) (links : List Nat)
++    (h : classes code links = true) (ts : List (Tree Key))
++    (ht : run build [] code = some ts) (i j : Nat) (x y : Tree Key)
++    (hi : ts[i]? = some x) (hj : ts[j]? = some y) :
++    i = j ↔ x = y := by
++  obtain ⟨_,_,he,nd⟩ := (classes_iff _ _).mp h
++  rw [ht] at he
++  cases he
++  obtain ⟨a,rfl⟩ := List.getElem?_eq_some_iff.mp hi
++  obtain ⟨b,rfl⟩ := List.getElem?_eq_some_iff.mp hj
++  have diff := List.pairwise_iff_getElem.mp nd
++  constructor
++  · rintro rfl; rfl
++  · intro eq
++    rcases Nat.lt_trichotomy i j with lt | eq' | gt
++    · exact False.elim (diff i j a b lt eq)
++    · exact eq'
++    · exact False.elim (diff j i b a gt eq.symm)
++
++private def sampleSource : Projection.Source :=
++  ⟨"id",false,["x"],2,[[4,9]],[[#[0],#[0]]]⟩
++private def sampleEnv : Env := [("a",some [0],"pin",sampleSource,⟨0,[4]⟩),
++    ("b",some [0],"pin",sampleSource,⟨0,[4]⟩)]
++private def sampleOrigin : Origin := ⟨"pin",⟨0,[4]⟩,[⟨0,0,4,#[0]⟩]⟩
++private def sampleLeaf := key (.mean ["x"] [0] sampleOrigin)
++private def sampleDot := key (.dot ["x"])
++private def addr : Address := ⟨"o","w","grant","p","id",0,9,"b",0,"d"⟩
++private def sampleTree := lower (fun _ => sampleOrigin)
++  (.dot (.mean "a" ["x"] [0]) (.mean "b" ["x"] [0]))
++private def sampleCode : List (Instr Key) := [.leaf sampleLeaf,.binary sampleDot 0 0]
++private def sampleFields : Fields := [(addr,sampleTree)]
++private def sampleCheck := audit (fun _ => sampleEnv) sampleFields
++
++set_option maxRecDepth 8192 in
++set_option maxHeartbeats 4000000 in
++theorem field_witnesses :
++    let env := fun _ : Nat => sampleEnv
++    let hash := fun _ : Tree Key => 0
++    let fields := fun a : Address => [(addr,sampleTree),(a,sampleTree)]
++    let accepted := fun a : Address =>
++      audit env (fields a) sampleCode [(addr,1),(a,1)] (records (fields a)) [1,0,0,1,0,0]
++    let dup := { addr with field := 1 }
++    let other := { addr with call := 1, ordinal := 10 }
++    let collision := { addr with call := 1, batch := "B" }
++    let split := { dup with name := "second", ordinal := 10 }
++    discover hash env (fields collision) = none ∧ accepted collision = false ∧
++    discover hash env (fields split) = none ∧ accepted split = false ∧
++    discover hash env (fields dup) = none ∧ accepted dup = false ∧
++    (discover hash env (fields other)).isSome = true ∧ accepted other = true ∧
++    accepted { dup with name := "second" } = true ∧
++    discover hash (fun _ => []) [(addr,.leaf (none,key .add))] = none := by
++  decide +kernel
++
++set_option maxRecDepth 8192 in
++set_option maxHeartbeats 4000000 in
++theorem audit_witnesses :
++    let us := records sampleFields
++    let roots := [(addr,1)]
++    sampleCheck sampleCode roots us [1,0,0] = true ∧
++    sampleCheck sampleCode roots us [1,0] = false ∧
++    sampleCheck sampleCode roots us [1,0,1] = false ∧
++    sampleCheck sampleCode roots us.reverse [1,0,0] = false ∧
++    sampleCheck sampleCode (roots ++ roots) us [1,0,0] = false ∧
++    sampleCheck (sampleCode ++ [.leaf sampleLeaf]) roots us [1,0,0] = false ∧
++    sampleCheck [.leaf sampleLeaf,.binary sampleDot 0 1] roots us [1,0,0] = false ∧
++    audit (fun _ => sampleEnv.take 1)
++      sampleFields sampleCode roots us [1,0,0] = false ∧
++    matchesSource sampleEnv (some "a") ["x"]
++      { sampleOrigin with group := [⟨0,1,9,#[0]⟩] } (some [0]) = false ∧
++    (results exactOps sampleCode [1]).bind (List.mapM fun v => match v with
++      | .scalar q => some q | _ => none) = some [0] := by
++  decide +kernel
++
++private def mixed : Fields := [(addr,lower (fun _ => sampleOrigin)
++  (.dot (.input "a" ["x"]) (.mean "a" ["x"] [0])))]
++
++set_option maxRecDepth 8192 in
++set_option maxHeartbeats 4000000 in
++theorem discovery_witnesses :
++    let hash := fun _ : Tree Key => 0
++    let meanEnv := fun _ : Nat => sampleEnv.take 1
++    let inputEnv : Envs := fun _ => [("a",none,"pin",sampleSource,⟨0,[4]⟩)]
++    let code := [Instr.leaf (key (.input ["x"] sampleOrigin)),.leaf sampleLeaf,
++      .binary sampleDot 0 1]
++    let roots := [(addr,2)]
++    discover hash meanEnv mixed = none ∧ discover hash inputEnv mixed = none ∧
++    audit meanEnv mixed code roots (records mixed) [2,0,1] = false ∧
++    audit inputEnv mixed code roots (records mixed) [2,0,1] = false ∧
++    discover hash (fun _ => sampleEnv.reverse) sampleFields = none ∧
++    discover hash (fun _ => sampleEnv ++ sampleEnv) sampleFields = none ∧
++    (discover hash (fun _ => sampleEnv) sampleFields).map
++      (List.map fun item => item.2.2.2) = some [0,1,1] := by
++  decide +kernel
++
++/- Even matching code, uses and links cannot legitimize an ill-typed field. -/
++set_option maxRecDepth 8192 in
++set_option maxHeartbeats 4000000 in
++theorem malformed_witnesses :
++    let bad : Fields := [(addr,.leaf (none,key .add))]
++    let leaf := Tree.leaf (some "a",sampleLeaf)
++    let wrong := key (.dot ["y"])
++    let checkRoot := fun (t : Tree Label) (k : Key) =>
++      audit (fun _ => sampleEnv.take 1) [(addr,t)] [.leaf sampleLeaf,.binary k 0 0]
++        [(addr,1)] (records [(addr,t)]) [1,0,0]
++    audit (fun _ => []) bad [.leaf (key .add)] [(addr,0)] (records bad) [0] = false ∧
++    results exactOps [.leaf (key .add)] [0] = none ∧
++    audit (fun _ => sampleEnv.take 1) [(addr,leaf)] [.leaf sampleLeaf] [(addr,0)]
++      (records [(addr,leaf)]) [0] = false ∧
++    checkRoot (.binary (none,sampleDot) leaf leaf) sampleDot = true ∧
++    checkRoot (.binary (none,wrong) leaf leaf) wrong = false ∧
++    checkRoot (.binary (none,key .add) leaf leaf) (key .add) = false ∧
++    checkRoot (.binary (none,key (.scale 2)) leaf leaf) (key (.scale 2)) = false ∧
++    checkRoot (.binary (some "a",sampleDot) leaf leaf) sampleDot = false ∧
++    matchesSource [("",some [0],"pin",sampleSource,⟨0,[4]⟩)] (some "") ["x"]
++      sampleOrigin (some [0]) = false ∧
++    typed (.leaf (none,sampleLeaf)) (.vector ["x"]) = false ∧
++    typed (.unary (none,key (.scale 2)) leaf) .scalar = false ∧
++    typed (.unary (none,key .sub) sampleTree) .scalar = false ∧
++    typed (.binary (none,sampleDot) sampleTree sampleTree) .scalar = false := by
++  decide +kernel
++
++/-- One authenticated source and its decoded reply in original call order.
++The caller supplies the pin and the ordered roles independently of the reply. -/
++structure CallProjection where
++  source : Projection.Source
++  pin : String
++  roles : List (String × Option (List Nat) × Projection.Selection)
++  reply : Projection.Reply
++
++/-- Use the same role selections for source replay and field binding. -/
++def CallProjection.accept (p : CallProjection) :=
++  Projection.accept p.source (p.roles.map fun r => r.2.2) p.reply
++
++def projectedEnv (ps : List CallProjection) : Envs := fun i =>
++  match ps[i]? with
++  | none => []
++  | some p => p.roles.map fun r => (r.1,r.2.1,p.pin,p.source,r.2.2)
++
++/-- Operate on a nonempty, single-scope workload with one projection per call. -/
++def sourcesReady (ps : List CallProjection) (fs : Fields) : Bool :=
++  !ps.isEmpty && ps.all CallProjection.accept &&
++  decide ((fs.map fun f => f.1.call).eraseDups = List.range ps.length) &&
++  decide ((fs.map fun f => scope f.1).Pairwise Eq) &&
++  fs.all (fun f => ordered (projectedEnv ps) fs f.1.call) &&
++  (records fs).all (fun r => bound (projectedEnv ps r.1.call) r.2)
++
++/-- Authenticate each original projection and binding before any ordinal or key lookup. -/
++def discoverProjected (hash : Tree Key → Nat) (ps : List CallProjection) (fs : Fields) :=
++  if sourcesReady ps fs then
++    match discover hash (projectedEnv ps) fs with
++    | some graph => Except.ok graph
++    | none => Except.error "VR-USE"
++  else Except.error "VR-MAP"
++
++/-- A corrupt projection wins over a simultaneous use error for every hash function. -/
++theorem projection_first (hash : Tree Key → Nat) (ps : List CallProjection) (fs : Fields)
++    (p : CallProjection) (hp : p ∈ ps) (bad : p.accept = false) :
++    discoverProjected hash ps fs = .error "VR-MAP" := by
++  have failed : ps.all CallProjection.accept = false := by
++    apply Bool.eq_false_iff.mpr
++    intro h
++    exact Bool.noConfusion (bad.symm.trans (List.all_eq_true.mp h p hp))
++  simp [discoverProjected, sourcesReady, failed]
++
++/-- Source success exposes the original discovery result and its rejection boundary. -/
++theorem projected_success_iff (hash : Tree Key → Nat) (ps : List CallProjection)
++    (fs : Fields) (out) :
++    discoverProjected hash ps fs = .ok out ↔
++      sourcesReady ps fs = true ∧ discover hash (projectedEnv ps) fs = some out := by
++  unfold discoverProjected
++  cases h : sourcesReady ps fs <;> cases g : discover hash (projectedEnv ps) fs <;> simp
++
++/-- Once projections pass, conflicting ordinals reject before a graph can be returned. -/
++theorem ordinal_after_projection (hash : Tree Key → Nat) (ps : List CallProjection)
++    (fs : Fields) (good : sourcesReady ps fs = true) (bad : ¬ ordinalsAgree fs) :
++    discoverProjected hash ps fs = .error "VR-USE" := by
++  have h := (ordinal_conflict hash (projectedEnv ps) fs [] [] [] [] bad).1
++  simp [discoverProjected, good, h]
++
++set_option maxRecDepth 8192 in
++set_option maxHeartbeats 4000000 in
++theorem projected_witnesses :
++    let q : Projection.Selection := ⟨0,[4]⟩
++    let group := Projection.members sampleSource q
++    let p : CallProjection := ⟨sampleSource,"pin",[("a",some [0],q),("b",some [0],q)],
++      ⟨"id",["x"],[q,q],[group,group]⟩⟩
++    let bad := { p with reply := { p.reply with groups := [group,[]] } }
++    let run := fun r n => discoverProjected (fun _ => 0) [p,r]
++      [(addr,sampleTree),({ addr with call := 1, batch := "B", ordinal := n },sampleTree)]
++    let verdict := fun r n => match run r n with
++      | .ok _ => "ok"
++      | .error msg => msg
++    verdict bad 9 = "VR-MAP" ∧ verdict bad 4 = "VR-MAP" ∧
++    verdict p 9 = "VR-USE" ∧ verdict p 4 = "ok" := by
++  decide +kernel
++/-- Two emitted uses share a node exactly when scope and resolved trees agree. -/
++theorem projected_key_iff (hash : Tree Key → Nat) (ps : List CallProjection)
++    (fs : Fields) (out) (ok : discoverProjected hash ps fs = .ok out)
++    (x y : Occ) (i j) (hx : (x,i) ∈ out) (hy : (y,j) ∈ out) :
++    i = j ↔ scope x.1 = scope y.1 ∧ erase x.2.2 = erase y.2.2 := by
++  have h := ((projected_success_iff hash ps fs out).mp ok).2
++  unfold discover at h
++  split at h
++  · cases h
++    obtain ⟨a,ha,ea⟩ := List.mem_map.mp hx
++    obtain ⟨b,hb,eb⟩ := List.mem_map.mp hy
++    cases ea
++    cases eb
++    exact bucket_iff _ _ _ _ _ _ ((table_exact _ _).mpr ⟨_,ha,rfl⟩)
++      ((table_exact _ _).mpr ⟨_,hb,rfl⟩)
++  · contradiction
++
++/-- The ordered uses from authenticated discovery reconstruct every audited field
++and preserve its value or failure before any algebraic rewrite. -/
++theorem projected_expansion (a : Algebra Key V) (hash : Tree Key → Nat)
++    (ps : List CallProjection) (fs : Fields) (out)
++    (ok : discoverProjected hash ps fs = .ok out)
++    (code : List (Instr Key)) (roots : Roots) (us : List Record) (links : List Nat)
++    (checked : audit (projectedEnv ps) fs code roots us links = true) :
++    let emitted := out.map fun x => (x.1.1, x.1.2.1, headLabel x.1.2.2)
++    emitted = us ∧
++    reconstruct code roots emitted = some (fs.map Prod.snd) ∧
++    execute a code (roots.map Prod.snd) =
++      some (fs.map fun f => eval a (erase f.2)) := by
++  intro emitted
++  obtain ⟨_, _, _, _, _, _, _, _, uses, _, _, _, _, _, recover, values⟩ :=
++    (expansion_preserves_request a (projectedEnv ps) fs code roots us links).mp checked
++  have same : emitted = us := by
++    rw [uses]
++    have h := ((projected_success_iff hash ps fs out).mp ok).2
++    unfold discover at h
++    split at h
++    · cases h
++      simpa [emitted, Function.comp_def] using occurrence_order fs
++    · contradiction
++  exact ⟨same, same.symm ▸ recover, values⟩
++end Portable.Certification.Sharing
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index 1d4c4b43d73db47e2a2eff722b5fd794502549b8..137576f19597de904e3ca8063657faf7939be148 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Sharing
+ import Portable.Certification.Projection
+ import Portable.Certification.Batch
+ import Lean
+@@ -14,6 +15,45 @@ open Lean in
+ run_cmd do
+   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+   let claims := #[
++    ``Portable.Certification.Sharing.path_order,
++    ``Portable.Certification.Sharing.unique_paths,
++    ``Portable.Certification.Sharing.trace_iff,
++    ``Portable.Certification.Sharing.bad_use,
++    ``Portable.Certification.Sharing.bucket_iff,
++    ``Portable.Certification.Sharing.step_ok,
++    ``Portable.Certification.Sharing.run_ok,
++    ``Portable.Certification.Sharing.gather_ok,
++    ``Portable.Certification.Sharing.execution_eq,
++    ``Portable.Certification.Sharing.decode_iff,
++    ``Portable.Certification.Sharing.graph_witnesses,
++    ``Portable.Certification.Sharing.P.member_origin,
++    ``Portable.Certification.Sharing.uses_preserved,
++    ``Portable.Certification.Sharing.annotated_trace,
++    ``Portable.Certification.Sharing.occurrence_order,
++    ``Portable.Certification.Sharing.discovery_complete,
++    ``Portable.Certification.Sharing.table_exact,
++    ``Portable.Certification.Sharing.interning_iff,
++    ``Portable.Certification.Sharing.conflicting_declarations,
++    ``Portable.Certification.Sharing.restore_roles,
++    ``Portable.Certification.Sharing.restore_fields,
++    ``Portable.Certification.Sharing.lower_exact,
++    ``Portable.Certification.Sharing.complete_results,
++    ``Portable.Certification.Sharing.typed_iff,
++    ``Portable.Certification.Sharing.lower_typed,
++    ``Portable.Certification.Sharing.ordinal_conflict,
++    ``Portable.Certification.Sharing.projection_first,
++    ``Portable.Certification.Sharing.projected_success_iff,
++    ``Portable.Certification.Sharing.projected_key_iff,
++    ``Portable.Certification.Sharing.projected_expansion,
++    ``Portable.Certification.Sharing.ordinal_after_projection,
++    ``Portable.Certification.Sharing.projected_witnesses,
++    ``Portable.Certification.Sharing.classes_iff,
++    ``Portable.Certification.Sharing.expansion_preserves_request,
++    ``Portable.Certification.Sharing.index_iff,
++    ``Portable.Certification.Sharing.field_witnesses,
++    ``Portable.Certification.Sharing.audit_witnesses,
++    ``Portable.Certification.Sharing.discovery_witnesses,
++    ``Portable.Certification.Sharing.malformed_witnesses,
+     ``Portable.Certification.Projection.projection_preserves_occurrences,
+     ``Portable.Certification.Projection.invalid_rejected,
+     ``Portable.Certification.Projection.source_order,
+@@ -114,6 +154,9 @@ run_cmd do
+     ``Portable.total
+   ]
+   let required := #[
++    ``Portable.Certification.Sharing.uses_preserved,
++    ``Portable.Certification.Sharing.interning_iff,
++    ``Portable.Certification.Sharing.expansion_preserves_request,
+     ``Portable.Certification.Batch.batch_acceptance_iff,
+     ``Portable.Certification.Projection.projection_preserves_occurrences
+   ]
+@@ -171,3 +214,161 @@ run_cmd do
+     unless !ty.hasMVar && actual.levelParams.isEmpty &&
+         (batchStatement actual.type).equal (batchStatement ty) do
+       throwError "{target} type changed: {actual.type}"
++
++open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
++run_cmd do
++  let target := ``Portable.Certification.Sharing.uses_preserved
++  let expected ← `(∀ (env : Env) (x : Tree Label) (us : List (Use Label)),
++      authenticate (bound env) x = some us ↔ us = trace x ∧
++        us.map Prod.fst = paths x ∧ (us.map Prod.fst).Nodup ∧
++        ∀ u ∈ us, bound env u = true)
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
++
++
++open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
++run_cmd do
++  let target := ``Portable.Certification.Sharing.interning_iff
++  let expected ← `(∀ (hash : Tree Key → Nat) (env : Envs) (fs : Fields) (x y : Occ),
++      (∃ out i, discover hash env fs = some out ∧ (x,i) ∈ out ∧ (y,i) ∈ out) ↔
++        (∀ f ∈ fs, ordered env fs f.1.call = true) ∧
++        (∀ r ∈ records fs, bound (env r.1.call) r.2 = true) ∧
++        ordinalsAgree fs ∧ distinctNames fs ∧ (∀ f ∈ fs, typed f.2 .scalar = true) ∧
++        x ∈ occurrences fs ∧ y ∈ occurrences fs ∧
++        scope x.1 = scope y.1 ∧ erase x.2.2 = erase y.2.2)
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
++
++
++open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
++run_cmd do
++  let target := ``Portable.Certification.Sharing.discovery_complete
++  let expected ← `(∀ (hash : Tree Key → Nat) (env : Envs) (fs : Fields),
++      (discover hash env fs).map (List.map Prod.fst) =
++        if ready env fs then some (occurrences fs) else none)
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
++
++
++open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
++run_cmd do
++  let target := ``Portable.Certification.Sharing.conflicting_declarations
++  let expected ← `(∀ (hash : Tree Key → Nat) (env : Envs) (fs : Fields)
++        (a b : Address) (p q : Path) (n : String) (ax ay : List String)
++        (o v : Origin) (ps : List Nat) (sameCall : a.call = b.call)
++        (hx : (a,p,some n,⟨1,"exact/binary64-nearest-even",.input ax o⟩) ∈ records fs)
++        (hy : (b,q,some n,⟨1,"exact/binary64-nearest-even",.mean ay ps v⟩) ∈ records fs),
++      discover hash env fs = none)
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
++
++
++open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
++run_cmd do
++  let target := ``Portable.Certification.Sharing.expansion_preserves_request
++  let expected ← `(∀ {V : Type} (a : Algebra Key V) (env : Envs) (fs : Fields)
++        (code : List (Instr Key)) (roots : Roots) (us : List Record) (links : List Nat),
++      audit env fs code roots us links = true ↔
++        fs ≠ [] ∧ (fs.map Prod.fst).Nodup ∧
++        (fs.map fun f => scope f.1).Pairwise Eq ∧
++        (∀ f ∈ fs, ordered env fs f.1.call = true) ∧
++        (∀ r ∈ records fs, bound (env r.1.call) r.2 = true) ∧
++        ordinalsAgree fs ∧ distinctNames fs ∧ (∀ f ∈ fs, HasShape f.2 .scalar) ∧
++        us = records fs ∧ roots.map Prod.fst = fs.map Prod.fst ∧
++        references code roots fs = links.map some ∧
++        (∀ i < code.length, i ∈ links) ∧
++        (∃ ts, run build [] code = some ts ∧ ts.Nodup) ∧
++        decode code (roots.map Prod.snd) = some (fs.map fun f => erase f.2) ∧
++        reconstruct code roots us = some (fs.map Prod.snd) ∧
++        execute a code (roots.map Prod.snd) = some (fs.map fun f => eval a (erase f.2)))
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
++
++
++open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
++run_cmd do
++  let target := ``Portable.Certification.Sharing.typed_iff
++  let expected ← `(∀ (x : Tree Label) (s : Portable.Shape), typed x s = true ↔ HasShape x s)
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
++
++
++open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
++run_cmd do
++  let target := ``Portable.Certification.Sharing.lower_typed
++  let expected ← `(∀ (o : String → Origin) {s : Portable.Shape} (x : Portable.Expr s), HasShape (lower o x) s)
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
++
++
++open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
++run_cmd do
++  let target := ``Portable.Certification.Sharing.lower_exact
++  let expected ← `(∀ (o : String → Origin) {s : Portable.Shape} (x : Portable.Expr s),
++      eval exactOps (erase (lower o x)) = (meaning o x).map (pack s))
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
++
++
++open Lean Elab Command Portable.Certification.Sharing Portable.Certification.Sharing.P in
++run_cmd do
++  let target := ``Portable.Certification.Sharing.complete_results
++  let expected ← `(∀ {V : Type} (a : Algebra Key V) (code : List (Instr Key)) (ids : List Nat)
++        (ts : List (Tree Key)) (_ : check code ids ts = true),
++      results a code ids = ts.mapM (eval a))
++  liftTermElabM do
++    let ty ← Term.elabType expected
++    Term.synthesizeSyntheticMVarsNoPostponing
++    let ty ← instantiateMVars ty
++    let actual ← getConstInfo target
++    unless !ty.hasMVar && actual.levelParams.isEmpty &&
++        (batchStatement actual.type).equal (batchStatement ty) do
++      throwError "{target} type changed: {actual.type}"
+diff --git a/src/viper/_portable_sharing.py b/src/viper/_portable_sharing.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b1c92313c62d40c79c1245c5e2cd64a1b187b56b
+--- /dev/null
++++ b/src/viper/_portable_sharing.py
+@@ -0,0 +1,521 @@
++"""Resolve typed v1 requests before interning any pure operation."""
++
++from __future__ import annotations
++
++from collections.abc import Callable
++from dataclasses import dataclass, fields, is_dataclass
++from fractions import Fraction
++from pathlib import Path
++from typing import TypeAlias
++
++from pydantic import BaseModel, TypeAdapter
++
++from . import _portable_expression as ex
++from ._portable_batch import ProjectedCall
++from ._portable_plan import Formula
++from ._portable_projection import (
++    BoundPin,
++    Member,
++    Pin,
++    Projection,
++    Selection,
++    verify_projection,
++)
++from .evidence import VerificationError
++
++Expr: TypeAlias = ex.VectorExpr | ex.ScalarExpr
++_expr = TypeAdapter(Expr)
++Value: TypeAlias = Fraction | tuple[Fraction, ...]
++
++
++@dataclass(frozen=True)
++class Scope:
++    """One externally authorized workload in one worker invocation."""
++
++    owner: str
++    workload: str
++    authorization: str
++    purpose: str
++    execution: str
++
++
++@dataclass(frozen=True)
++class Request:
++    """Keep logical failure boundaries independent of physical tiles."""
++
++    scope: Scope
++    calls: tuple[ProjectedCall, ...]
++    batches: tuple[str, ...]
++
++
++@dataclass(frozen=True)
++class Source:
++    """Full producer, assignment and member identity, independent of role."""
++
++    pin: Pin
++    selection: Selection
++    members: tuple[Member, ...]
++
++
++@dataclass(frozen=True)
++class Op:
++    """A frontend-independent resolved operator with ordered vector labels."""
++
++    tag: str
++    axis: tuple[str, ...] | None
++    source: Source | None = None
++    factor: Fraction | None = None
++    positions: tuple[int, ...] = ()
++    schema: int = 1
++    policy: str = "exact/binary64-nearest-even"
++
++
++@dataclass(frozen=True)
++class Address:
++    """A field address in caller order, even for nonmonotone ordinals."""
++
++    scope: Scope
++    call: int
++    ordinal: int
++    batch: str
++    field: int
++    name: str
++
++
++@dataclass(frozen=True)
++class Use:
++    """One original operand path with all its ordered local source reads."""
++
++    address: Address
++    path: tuple[int, ...]
++    role: str | None
++    op: Op
++    reads: tuple[tuple[int, Member], ...]
++
++
++@dataclass(frozen=True)
++class Node:
++    """Local child IDs refer only to earlier nodes."""
++
++    op: Op
++    children: tuple[int, ...]
++
++
++@dataclass(frozen=True)
++class Graph:
++    """Preorder use trace, topological nodes and explicitly addressed roots."""
++
++    uses: tuple[Use, ...]
++    links: tuple[int, ...]
++    nodes: tuple[Node, ...]
++    roots: tuple[tuple[Address, int], ...]
++    sharing: bool
++
++
++def same(a: object, b: object) -> bool:
++    """Compare records without accepting Python's True == 1 or 1.0 == 1."""
++    if type(a) is not type(b):
++        return False
++    if isinstance(a, tuple) and isinstance(b, tuple):
++        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
++    if is_dataclass(a) and not isinstance(a, type):
++        return all(same(getattr(a, f.name), getattr(b, f.name)) for f in fields(a))
++    if isinstance(a, BaseModel):
++        return all(same(getattr(a, k), getattr(b, k)) for k in type(a).model_fields)
++    return a == b
++
++
++def _children(x: Expr) -> tuple[Expr, ...]:
++    if type(x) in (ex.Input, ex.Mean):
++        return ()
++    if isinstance(x, ex.Scale):
++        return (x.operand,)
++    if isinstance(x, (ex.VectorSub, ex.Dot, ex.Add, ex.Sub)):
++        return x.left, x.right
++    raise VerificationError("VR-USE unknown or unsafe expression")
++
++
++def _check_bindings(c: ProjectedCall, p: Projection) -> None:
++    """Resolve declarations before field validation, even across calls."""
++    names = tuple(n for n, _ in c.bindings)
++    if len(set(names)) != len(names):
++        raise VerificationError("VR-MAP ambiguous roles")
++    if not isinstance(c.fields, (tuple, list)):
++        return  # Unknown field container. Reject at the use boundary.
++    pending = [
++        getattr(f, "expression", None)
++        for f in reversed(c.fields)
++        if isinstance(f, Formula)
++    ]
++    complete = len(pending) == len(c.fields)
++    seen: dict[str, tuple[int, ...] | None] = {}
++    visited: set[int] = set()
++    while pending:
++        x = pending.pop()
++        # Only first declarations matter here. The use pass visits every path.
++        if id(x) in visited:
++            continue
++        visited.add(id(x))
++        if isinstance(x, (ex.Input, ex.Mean)):
++            role = getattr(
++                x, "role" if isinstance(x, ex.Input) else "collection_name", None
++            )
++            if type(role) is not str or role not in names:
++                raise VerificationError("VR-MAP missing projected role")
++            declared = (
++                None
++                if isinstance(x, ex.Input)
++                else getattr(x, "expected_positions", None)
++            )
++            expected = tuple(range(len(p.groups[names.index(role)])))
++            if isinstance(x, ex.Input):
++                if expected != (0,):
++                    raise VerificationError("VR-MAP expected one vector")
++            elif not same(declared, expected):
++                raise VerificationError("VR-MAP wrong member positions")
++            if seen.setdefault(role, declared) != declared:
++                raise VerificationError("VR-MAP conflicting role declarations")
++        elif isinstance(x, ex.Scale):
++            pending.append(getattr(x, "operand", None))
++        elif isinstance(x, (ex.VectorSub, ex.Dot, ex.Add, ex.Sub)):
++            pending.extend((getattr(x, "right", None), getattr(x, "left", None)))
++        else:
++            complete = False
++    if complete and tuple(seen) != names:
++        raise VerificationError("VR-MAP missing, extra or reordered binding")
++
++
++def _data(model: BaseModel, depth: int = 0) -> dict[str, object]:
++    """Expose nested records to strict validation without serializing integers."""
++    # Formula at level zero, then at most 64 levels including the leaves.
++    # Bound descent before invoking a recursive serializer or validator.
++    if depth > 64 or vars(model).keys() != type(model).model_fields.keys():
++        raise ValueError("invalid record layout or excessive nesting")
++    return {
++        name: _data(value, depth + 1) if isinstance(value, BaseModel) else value
++        for name, value in vars(model).items()
++    }
++
++
++def authenticate(request: Request) -> tuple[Use, ...]:
++    """Check all projections and all paths before creating the first hash bucket."""
++    if (
++        type(request) is not Request
++        or type(request.scope) is not Scope
++        or type(request.calls) is not tuple
++        or type(request.batches) is not tuple
++        or any(type(c) is not ProjectedCall for c in request.calls)
++        or not request.calls
++        or len(request.calls) != len(request.batches)
++        or any(
++            type(s) is not str or not s
++            for s in (*vars(request.scope).values(), *request.batches)
++        )
++    ):
++        raise VerificationError("VR-USE invalid authorization")
++    projections = []
++    for c in request.calls:
++        if (
++            type(c.bindings) is not tuple
++            or type(c.artifact) is not bytes
++            or type(c.projection) is not bytes
++            or type(c.pin) is not BoundPin
++            or type(c.pin.pin) is not Pin
++            or not isinstance(c.pin.checker, Path)
++            or any(
++                type(b) is not tuple
++                or len(b) != 2
++                or type(b[0]) is not str
++                or not b[0]
++                or type(b[1]) is not Selection
++                for b in c.bindings
++            )
++        ):
++            raise VerificationError("VR-MAP malformed source binding")
++        try:
++            pin = Pin.model_validate(_data(c.pin.pin), strict=True)
++            if not same(pin, c.pin.pin) or any(
++                not same(q, Selection.model_validate(_data(q), strict=True))
++                for _, q in c.bindings
++            ):
++                raise ValueError("noncanonical source")
++        except (ValueError, TypeError, AttributeError) as exc:
++            raise VerificationError("VR-MAP invalid source binding") from exc
++        selections = tuple(q for _, q in c.bindings)
++        p = verify_projection(c.pin, c.artifact, selections, c.projection)
++        if not same(p.selection, selections):
++            raise VerificationError("VR-MAP changed projected selection")
++        _check_bindings(c, p)
++        projections.append(p)
++
++    if any(type(c.ordinal) is not int or c.ordinal < 0 for c in request.calls) or len(
++        {c.ordinal for c in request.calls}
++    ) != len(request.calls):
++        raise VerificationError("VR-USE invalid ordinal")
++
++    uses: list[Use] = []
++    for i, (c, p) in enumerate(zip(request.calls, projections, strict=True)):
++        names = tuple(n for n, _ in c.bindings)
++        if (
++            type(c.fields) is not tuple
++            or not c.fields
++            or any(type(f) is not Formula for f in c.fields)
++            or any(type(getattr(f, "name", None)) is not str for f in c.fields)
++            or len({f.name for f in c.fields}) != len(c.fields)
++        ):
++            raise VerificationError("VR-USE missing or duplicate field")
++
++        def visit(x: Expr, path: tuple[int, ...], address: Address) -> None:
++            if len(path) >= 64 or type(x) not in (
++                ex.Input,
++                ex.Mean,
++                ex.VectorSub,
++                ex.Dot,
++                ex.Add,
++                ex.Sub,
++                ex.Scale,
++            ):
++                raise VerificationError("VR-USE unsupported expression")
++            role = None
++            reads: tuple[tuple[int, Member], ...] = ()
++            source = None
++            positions: tuple[int, ...] = ()
++            if isinstance(x, (ex.Input, ex.Mean)):
++                role = x.role if isinstance(x, ex.Input) else x.collection_name
++                declared = None if isinstance(x, ex.Input) else x.expected_positions
++                if x.axis != p.axis:
++                    raise VerificationError("VR-USE unresolved axis")
++                j = names.index(role)
++                positions = declared if declared is not None else (0,)
++                reads = tuple((k, p.read(j, k)) for k in positions)
++                source = Source(c.pin.pin, c.bindings[j][1], tuple(m for _, m in reads))
++            axis = (
++                x.left.axis
++                if isinstance(x, ex.Dot)
++                else x.axis
++                if isinstance(x, (ex.Input, ex.Mean, ex.VectorSub))
++                else None
++            )
++            weight = (
++                Fraction(x.factor.numerator, x.factor.denominator)
++                if isinstance(x, ex.Scale)
++                else None
++            )
++            uses.append(
++                Use(
++                    address,
++                    path,
++                    role,
++                    Op(x.op, axis, source, weight, positions),
++                    reads,
++                )
++            )
++            for k, y in enumerate(_children(x)):
++                visit(y, (*path, k), address)
++
++        for j, f in enumerate(c.fields):
++            try:
++                checked = Formula.model_validate(_data(f), strict=True)
++            except (ValueError, TypeError) as exc:
++                raise VerificationError("VR-USE invalid typed field") from exc
++            if not same(checked, f):
++                raise VerificationError("VR-USE noncanonical field")
++            visit(
++                f.expression,
++                (),
++                Address(request.scope, i, c.ordinal, request.batches[i], j, f.name),
++            )
++    return tuple(uses)
++
++
++def discover(
++    request: Request, *, sharing: bool = True, digest: Callable[[Node], int] = hash
++) -> Graph:
++    """Intern only after all reads succeed. A digest selects a candidate list."""
++    uses = authenticate(request)
++    if type(sharing) is not bool:
++        raise VerificationError("VR-KEY unknown sharing mode")
++    nodes: list[Node] = []
++    buckets: dict[int, list[int]] = {}
++    links = [-1] * len(uses)
++    cursor = 0
++
++    def intern() -> int:
++        nonlocal cursor
++        pos = cursor
++        cursor += 1
++        op = uses[pos].op
++        n = 0 if op.source else 1 if op.tag == "scale" else 2
++        key = Node(op, tuple(intern() for _ in range(n)))
++        if not sharing:
++            links[pos] = len(nodes)
++            nodes.append(key)
++            return links[pos]
++        bucket = buckets.setdefault(digest(key), [])
++        for idx in bucket:
++            if same(nodes[idx], key):
++                links[pos] = idx
++                return idx
++        idx = len(nodes)
++        nodes.append(key)
++        bucket.append(idx)
++        links[pos] = idx
++        return idx
++
++    roots = []
++    while cursor < len(uses):
++        roots.append((uses[cursor].address, intern()))
++    return Graph(uses, tuple(links), tuple(nodes), tuple(roots), sharing)
++
++
++def expand(
++    request: Request, g: Graph, *, sharing: bool = True
++) -> tuple[tuple[Formula, ...], ...]:
++    """Rebuild original expressions along checked paths, allowing renumbering."""
++    uses = authenticate(request)
++    if type(g) is not Graph:
++        raise VerificationError("VR-GRAPH malformed graph")
++    if (
++        not same(uses, g.uses)
++        or type(g.links) is not tuple
++        or len(g.links) != len(uses)
++    ):
++        raise VerificationError("VR-USE missing, moved or substituted occurrence")
++    if type(sharing) is not bool or g.sharing is not sharing:
++        raise VerificationError("VR-KEY sharing control changed")
++    if type(g.nodes) is not tuple or type(g.roots) is not tuple:
++        raise VerificationError("VR-GRAPH malformed tables")
++    for i, node in enumerate(g.nodes):
++        if (
++            type(node) is not Node
++            or type(node.children) is not tuple
++            or any(type(k) is not int or not 0 <= k < i for k in node.children)
++        ):
++            raise VerificationError("VR-GRAPH cycle or forward edge")
++    touched: set[int] = set()
++    classes: dict[Node, int] = {}
++    cursor = 0
++
++    def walk(address: Address, path: tuple[int, ...], idx: int) -> Expr:
++        nonlocal cursor
++        if cursor >= len(uses) or type(idx) is not int or not 0 <= idx < len(g.nodes):
++            raise VerificationError("VR-GRAPH invalid reference")
++        u = uses[cursor]
++        if u.address != address or u.path != path or not same(g.links[cursor], idx):
++            raise VerificationError("VR-GRAPH inconsistent use edge")
++        cursor += 1
++        node = g.nodes[idx]
++        if not same(u.op, node.op):
++            raise VerificationError("VR-KEY forged structural merge")
++        if (sharing and classes.setdefault(node, idx) != idx) or (
++            not sharing and idx in touched
++        ):
++            raise VerificationError("VR-KEY invalid equivalence class")
++        touched.add(idx)
++        op = node.op
++        arity = 0 if op.source else 1 if op.tag == "scale" else 2
++        if len(node.children) != arity:
++            raise VerificationError("VR-GRAPH incorrect multiplicity")
++        children = tuple(
++            walk(address, (*path, k), v) for k, v in enumerate(node.children)
++        )
++        data: dict[str, object] = {"op": op.tag}
++        if op.tag == "input":
++            data.update(role=u.role, axis=op.axis)
++        elif op.tag == "mean":
++            data.update(
++                collection_name=u.role, axis=op.axis, expected_positions=op.positions
++            )
++        elif op.tag == "scale" and op.factor is not None:
++            data.update(
++                factor=dict(
++                    numerator=op.factor.numerator, denominator=op.factor.denominator
++                ),
++                operand=children[0],
++            )
++        else:
++            data.update(left=children[0], right=children[1])
++        return _expr.validate_python(data, strict=True)
++
++    output = []
++    root = 0
++    for i, c in enumerate(request.calls):
++        rebuilt = []
++        for j, f in enumerate(c.fields):
++            a = Address(request.scope, i, c.ordinal, request.batches[i], j, f.name)
++            if (
++                root >= len(g.roots)
++                or type(g.roots[root]) is not tuple
++                or len(g.roots[root]) != 2
++                or not same(g.roots[root][0], a)
++            ):
++                raise VerificationError("VR-GRAPH wrong root address")
++            x = walk(a, (), g.roots[root][1])
++            if not isinstance(x, (ex.Add, ex.Sub, ex.Dot, ex.Scale)):
++                raise VerificationError("VR-GRAPH wrong result type")
++            rebuilt.append(Formula(name=a.name, expression=x))
++            root += 1
++        if not same(tuple(rebuilt), c.fields):
++            raise VerificationError("VR-GRAPH reconstruction mismatch")
++        output.append(tuple(rebuilt))
++    if root != len(g.roots) or cursor != len(uses) or len(touched) != len(g.nodes):
++        raise VerificationError("VR-GRAPH surplus nodes or roots")
++    return tuple(output)
++
++
++def _word(w: int) -> Fraction:
++    if type(w) is not int or not 0 <= w < 2**32 or (w >> 23) & 255 == 255:
++        raise VerificationError("VR-MAP invalid binary32")
++    e = (w >> 23) & 255
++    m = (w & 0x7FFFFF) + (1 << 23 if e else 0)
++    return Fraction((-m if w >> 31 else m) << max(e - 1, 0), 1 << 149)
++
++
++def compute(op: Op, args: tuple[Value, ...]) -> Value:
++    """Evaluate strict partial operations without rounding or cancellation."""
++    if op.schema != 1 or op.policy != "exact/binary64-nearest-even":
++        raise VerificationError("VR-GRAPH unsupported semantics")
++    if op.source and op.tag in ("input", "mean") and not args:
++        rows = op.source.members
++        if rows and (op.tag == "mean" or len(rows) == 1):
++            return tuple(
++                sum((_word(w) for w in col), Fraction()) / len(rows)
++                for col in zip(*(r.words for r in rows), strict=True)
++            )
++    if (
++        op.tag == "scale"
++        and len(args) == 1
++        and isinstance(args[0], Fraction)
++        and op.factor is not None
++    ):
++        return op.factor * args[0]
++    if len(args) == 2:
++        a, b = args
++        if isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b):
++            if op.tag == "vsub":
++                return tuple(x - y for x, y in zip(a, b))
++            if op.tag == "dot":
++                return sum((x * y for x, y in zip(a, b)), Fraction())
++        if isinstance(a, Fraction) and isinstance(b, Fraction):
++            if op.tag == "add":
++                return a + b
++            if op.tag == "sub":
++                return a - b
++    raise VerificationError("VR-GRAPH unknown or ill-typed operation")
++
++
++def evaluate(
++    request: Request, g: Graph, *, sharing: bool = True
++) -> tuple[tuple[Address, Fraction], ...]:
++    """Evaluate each checked node exactly once in topological order."""
++    expand(request, g, sharing=sharing)
++    values: list[Value] = []
++    for n in g.nodes:
++        values.append(compute(n.op, tuple(values[k] for k in n.children)))
++    out = []
++    for a, k in g.roots:
++        value = values[k]
++        if not isinstance(value, Fraction):
++            raise VerificationError("VR-GRAPH expected scalar")
++        out.append((a, value))
++    return tuple(out)
+diff --git a/tests/_sharing_cases.py b/tests/_sharing_cases.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd3434e157b1dc9308a4132dd935f7e076f36d83
+--- /dev/null
++++ b/tests/_sharing_cases.py
+@@ -0,0 +1,126 @@
++"""Synthetic archive built without the graph or batch implementation."""
++
++import hashlib
++import os
++from dataclasses import replace
++from functools import cache
++from io import BytesIO
++from pathlib import Path
++
++import numpy as np
++import pytest
++
++from viper import _subprocess as subprocess
++from viper import portable as p
++from viper._portable_batch import ProjectedCall
++from viper._portable_plan import Formula
++from viper._portable_projection import BoundPin, Pin, Selection, project
++from viper._portable_sharing import Request, Scope
++from viper.evidence import VerificationError
++from viper.references import FileIdentity
++
++AX = ("x", "y")
++SCOPE = Scope("author", "study", "grant", "worker-a", "run-1")
++CHECKER = (
++    Path(__file__).absolute().parents[1] / "lean/.lake/build/bin/verifyPortableOutput"
++)
++LABELS = (4, 7, 9, 12, 16, 17)
++ROWS = ((2, 4), (1, 0), (4, 8), (4, 8), (0, 1), (-1, 3))
++
++
++@pytest.fixture(autouse=True)
++def sharing_environment(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Give the macOS subprocess bridge the same package path as pytest."""
++    root = Path(__file__).absolute().parents[1]
++    monkeypatch.setenv("PYTHONPATH", str(root / "src"), prepend=os.pathsep)
++    if not CHECKER.is_file():
++        subprocess.run(
++            ["lake", "build", "verifyPortableOutput"], cwd=root / "lean", check=True
++        )
++
++
++@cache
++def _checker_identity() -> FileIdentity:
++    """Pin once and let projection replay detect later changes."""
++    return FileIdentity.from_bytes(CHECKER.read_bytes())
++
++
++def call(ordinal, fields, bindings, *, axis=AX, rows=ROWS):
++    """Build an independently pinned source and check the projected reply."""
++    labels = np.array(LABELS, dtype="<i4")
++    values = np.array(rows, dtype="<f4")
++    stream = BytesIO()
++    np.savez(stream, axis=np.array(axis), labels=labels, values=values)
++    raw = stream.getvalue()
++    pin = BoundPin(
++        Pin(
++            run="01J00000000000000000000000",
++            attempt=1,
++            stage="fit",
++            output="vectors",
++            declaration_sha256="b" * 64,
++            artifact=FileIdentity.from_bytes(raw),
++            inventory=FileIdentity.from_bytes(b"synthetic publication"),
++            checker=_checker_identity(),
++            interpretation="matrix-v1",
++            axis_field="axis",
++            label_field="labels",
++            value_field="values",
++            axis=axis,
++            shape=values.shape,
++            label_dtype="<i4",
++            labels_sha256=hashlib.sha256(labels.tobytes()).hexdigest(),
++            values_sha256=hashlib.sha256(values.tobytes()).hexdigest(),
++        ),
++        CHECKER,
++    )
++    args = tuple((name, Selection(restart=0, keys=keys)) for name, keys in bindings)
++    wire = project(pin, raw, tuple(q for _, q in args)).to_bytes()
++    return ProjectedCall(
++        ordinal,
++        pin,
++        raw,
++        tuple(Formula(name=n, expression=x) for n, x in fields),
++        args,
++        wire,
++    )
++
++
++def pair(keys=(4, 9)):
++    """Use opposite argument roles and a nonmonotone caller order."""
++    a = call(
++        9,
++        [("first", p.dot(p.input("u", AX), p.mean("right", AX, (0, 1))))],
++        [("u", (7,)), ("right", (4, 9))],
++    )
++    b = call(
++        4,
++        [("second", p.dot(p.mean("left", AX, (0, 1)), p.input("v", AX)))],
++        [("left", keys), ("v", (16,))],
++    )
++    return Request(SCOPE, (a, b), ("A", "B"))
++
++
++def repeated():
++    """Both copies of the difference must retain every member."""
++    d = p.vsub(p.mean("g", AX, (0, 1)), p.input("u", AX))
++    c = call(17, [("distance", p.dot(d, d))], [("g", (4, 9)), ("u", (7,))])
++    return Request(SCOPE, (c,), ("A",))
++
++
++def reject(rule, fn, *args, **kwargs):
++    """No successful value may cross a rejecting boundary."""
++    published = []
++    with pytest.raises(VerificationError, match=rule):
++        published.append(fn(*args, **kwargs))
++    assert published == []
++
++
++def change(xs, i, x):
++    """Replace exactly one element."""
++    return (*xs[:i], x, *xs[i + 1 :])
++
++
++def corrupt_node(g, i, **kw):
++    """Mutate one topological record."""
++    return replace(g, nodes=change(g.nodes, i, replace(g.nodes[i], **kw)))
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 43ec009e975df505f3ebe523fdf8c2764bca43b0..9cb00cf0fe729a8cf67e21e91bbb9922798c08f1 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -38,6 +38,9 @@ TIER_BY_MODULE = {
+     "test_probe_session": "integration",
+     "test_bound_verification": "integration",
+     "test_portable_batch": "integration",
++    "test_portable_sharing": "integration",
++    "test_portable_sharing_reference": "integration",
++    "test_portable_uses": "integration",
+     "test_portable_projection": "integration",
+     "test_portable_cosine": "integration",
+     "test_portable_verification": "integration",
+@@ -128,6 +131,9 @@ DOMAIN_BY_MODULE = {
+     "test_probe_session": "domain_verification",
+     "test_bound_verification": "domain_artifacts",
+     "test_portable_batch": "domain_artifacts",
++    "test_portable_sharing": "domain_artifacts",
++    "test_portable_sharing_reference": "domain_artifacts",
++    "test_portable_uses": "domain_artifacts",
+     "test_portable_projection": "domain_artifacts",
+     "test_portable_cosine": "domain_artifacts",
+     "test_portable_verification": "domain_artifacts",
+diff --git a/tests/test_portable_sharing.py b/tests/test_portable_sharing.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c53e722599e8b09c206df46394f51f71229713a8
+--- /dev/null
++++ b/tests/test_portable_sharing.py
+@@ -0,0 +1,168 @@
++"""Check equivalence classes and graph reconstruction independently."""
++
++from dataclasses import replace
++from fractions import Fraction
++
++from tests import _sharing_cases
++from tests._sharing_cases import (
++    AX,
++    SCOPE,
++    call,
++    change,
++    corrupt_node,
++    pair,
++    reject,
++    repeated,
++)
++from viper import portable as p
++from viper._portable_projection import project
++from viper._portable_sharing import Request, discover, evaluate, expand
++from viper._portable_types import Rational
++
++_setup = _sharing_cases.sharing_environment
++
++
++def test_one_mean_two_roles():
++    """Retain right and left names while evaluating one authenticated mean."""
++    r = pair()
++    g = discover(r)
++    assert [(a.ordinal, x) for a, x in evaluate(r, g)] == [(9, 3), (4, 6)]
++    assert [(u.role, k) for u, k in zip(g.uses, g.links) if u.op.tag == "mean"] == [
++        ("right", 1),
++        ("left", 1),
++    ]
++    assert expand(r, g) == tuple(c.fields for c in r.calls)
++
++
++def test_collision():
++    """Collapse all hash buckets and compare full classes and constants."""
++    r = pair()
++    seen = []
++
++    def collide(n):
++        seen.append(n)
++        return 0
++
++    g = discover(r, digest=collide)
++    assert len(seen) == 6 and g.links == (2, 0, 1, 4, 1, 3)
++    n = g.nodes[1]
++    for op in (
++        replace(n.op, schema=2),
++        replace(n.op, policy="fast"),
++        replace(n.op, axis=AX[::-1]),
++    ):
++        reject("VR-KEY", expand, r, corrupt_node(g, 1, op=op))
++
++
++def test_unequal_source():
++    """Rows 9 and 12 have identical values and distinct verified keys."""
++    r = pair((4, 12))
++    g = discover(r, digest=lambda _: 0)
++    assert g.links[2] != g.links[4]
++    bad = corrupt_node(g, 5, children=(1, 4))
++    reject("VR-KEY", expand, r, replace(bad, links=change(g.links, 4, 1)))
++
++
++def test_ordered_children():
++    """Equal symmetric answers do not authorize swapping the dot operands."""
++    a, b = p.input("a", AX), p.input("b", AX)
++    c = call(3, [("ab", p.dot(a, b)), ("ba", p.dot(b, a))], [("a", (4,)), ("b", (9,))])
++    r = Request(SCOPE, (c,), ("X",))
++    g = discover(r, digest=lambda _: 0)
++    assert g.nodes[2].children == (0, 1) and g.nodes[3].children == (1, 0)
++    assert [x for _, x in evaluate(r, g)] == [40, 40]
++
++
++def test_expand_every_root():
++    """Check all seven operators and a non-dyadic weight before rounding."""
++    m = p.mean("m", AX, (0, 1))
++    d = p.vsub(m, p.input("u", AX))
++    x = p.dot(d, d)
++    y = p.dot(m, d)
++    z = p.sub(p.add(x, y), x)
++    fields = [("x", x), ("y", y)] + [
++        (str(k), p.scale(Rational(numerator=k, denominator=11), z)) for k in (-2, 3)
++    ]
++    c = call(8, fields, [("m", (4, 9)), ("u", (7,))])
++    r = Request(SCOPE, (c,), ("X",))
++    for sharing in (False, True):
++        g = discover(r, sharing=sharing, digest=lambda _: 0)
++        assert expand(r, g, sharing=sharing) == (c.fields,)
++        assert [v for _, v in evaluate(r, g, sharing=sharing)] == [
++            40,
++            42,
++            Fraction(-84, 11),
++            Fraction(126, 11),
++        ]
++
++
++def test_cycle():
++    """Reject self-edges, negative indices and forward references."""
++    r = repeated()
++    g = discover(r)
++    for k in (2, -1, 3, True):
++        reject("VR-GRAPH", expand, r, corrupt_node(g, 2, children=(k, 1)))
++
++
++def test_wrong_edge():
++    """Detect both a reversed difference and missing duplicate edge."""
++    r = repeated()
++    g = discover(r)
++    reject("VR-GRAPH", expand, r, corrupt_node(g, 2, children=(1, 0)))
++    reject("VR-GRAPH", expand, r, corrupt_node(g, 3, children=(2,)))
++
++
++def test_forged_output_map():
++    """A root cannot be dropped, added, renamed or redirected."""
++    r = pair()
++    g = discover(r)
++    for roots in (
++        g.roots[:-1],
++        g.roots * 2,
++        g.roots[::-1],
++        ((g.roots[0][0], 0), g.roots[1]),
++    ):
++        reject("VR-GRAPH", expand, r, replace(g, roots=roots))
++
++
++def test_duplicate_class_and_surplus_node():
++    """A split equivalence class fails even with a consistent use and root map."""
++    r = repeated()
++    g = discover(r)
++    reject("VR-GRAPH", evaluate, r, replace(g, nodes=g.nodes + g.nodes[:1]))
++    split = discover(r, sharing=False)
++    reject("VR-KEY", evaluate, r, replace(split, sharing=True))
++    reject("VR-KEY", evaluate, r, replace(g, sharing=False), sharing=False)
++    reject("VR-GRAPH", evaluate, r, replace(g, links=change(g.links, 2, False)))
++    reject("VR-GRAPH", evaluate, r, replace(g, links=change(g.links, 2, -1)))
++    reject("VR-USE", evaluate, r, replace(g, links=g.links[:-1]))
++    reject(
++        "VR-KEY",
++        evaluate,
++        r,
++        corrupt_node(g, 0, op=replace(g.nodes[0].op, schema=True)),
++    )
++
++
++def test_source_pin_and_coefficient_classes():
++    """A different publication or exact coefficient cannot hit a prior class."""
++    x = p.input("x", AX)
++    d = p.dot(x, x)
++    fields = [
++        (str(i), p.scale(Rational(numerator=i, denominator=3), d)) for i in (1, 2)
++    ]
++    c = call(1, fields, [("x", (4,))])
++    bound = replace(c.pin, pin=c.pin.pin.model_copy(update={"attempt": 2}))
++    other = replace(
++        c,
++        ordinal=2,
++        pin=bound,
++        projection=project(
++            bound, c.artifact, tuple(q for _, q in c.bindings)
++        ).to_bytes(),
++    )
++    r = Request(SCOPE, (c, other), ("A", "A"))
++    g = discover(r, digest=lambda _: 0)
++    assert len(g.nodes) == 8
++    assert len({i for _, i in g.roots}) == 4
++    assert [v for _, v in evaluate(r, g)] == [Fraction(20, 3), Fraction(40, 3)] * 2
+diff --git a/tests/test_portable_sharing_reference.py b/tests/test_portable_sharing_reference.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c31500b8fd0c6d8e38ed50300bb8ad04af21224b
+--- /dev/null
++++ b/tests/test_portable_sharing_reference.py
+@@ -0,0 +1,424 @@
++"""Independent small reference for the documented seven-field diagnostic."""
++
++import hashlib
++import json
++import os
++from dataclasses import replace
++from fractions import Fraction
++from io import BytesIO
++from pathlib import Path
++from struct import pack, unpack
++from typing import cast
++
++import numpy as np
++
++from tests import _sharing_cases
++from tests._sharing_cases import CHECKER, LABELS, SCOPE, call, pair, reject, repeated
++from viper import _portable_sharing as sharing
++from viper import _subprocess as subprocess
++from viper import portable as p
++from viper._portable_batch import evaluate_batch, verify_batch
++from viper._portable_projection import BoundPin, Selection, project
++from viper._portable_sharing import Op, Request, compute, discover, evaluate, expand
++from viper._portable_types import Rational
++from viper.references import FileIdentity
++
++_setup = _sharing_cases.sharing_environment
++
++
++def test_seven_field_occurrences():
++    """Compare a hand-authored preorder oracle and compiled binary64 replay."""
++    axis = ("x",)
++    selections = {"a_r": (4, 7, 9), "a_s": (12,), "b_r": (16,), "b_s": (17,)}
++    rows = ((1,), (1,), (0,), (1,), (0,), (0,))
++    a, c, b, d = (p.mean(k, axis, tuple(range(len(v)))) for k, v in selections.items())
++    ac, bd, ad, bc = p.dot(a, c), p.dot(b, d), p.dot(a, d), p.dot(b, c)
++    half = Rational(numerator=1, denominator=2)
++    same = p.scale(half, p.add(ac, bd))
++    swapped = p.scale(half, p.add(ad, bc))
++    names = (
++        "a_r_a_s",
++        "b_r_b_s",
++        "a_r_b_s",
++        "b_r_a_s",
++        "same",
++        "swapped",
++        "same_minus_swapped",
++    )
++    expressions = (ac, bd, ad, bc, same, swapped, p.sub(same, swapped))
++    c0 = call(41, zip(names, expressions), selections.items(), axis=axis, rows=rows)
++    r = Request(SCOPE, (c0,), ("study",))
++    g = discover(r, digest=lambda _: 0)
++    expected = []
++    pairs = (("a_r", "a_s"), ("b_r", "b_s"), ("a_r", "b_s"), ("b_r", "a_s"))
++
++    def record(j, path, op, role=None):
++        cols = tuple(LABELS.index(k) for k in selections[role]) if role else ()
++        expected.append((j, names[j], path, op, role, cols))
++
++    def dot(j, path, i):
++        record(j, path, "dot")
++        for side, role in enumerate(pairs[i]):
++            record(j, path + (side,), "mean", role)
++
++    def average(j, path, i):
++        record(j, path, "scale")
++        record(j, path + (0,), "add")
++        dot(j, path + (0, 0), i)
++        dot(j, path + (0, 1), i + 1)
++
++    for i in range(4):
++        dot(i, (), i)
++    average(4, (), 0)
++    average(5, (), 2)
++    record(6, (), "sub")
++    average(6, (0,), 0)
++    average(6, (1,), 2)
++    assert [
++        (
++            u.address.field,
++            u.address.name,
++            u.path,
++            u.op.tag,
++            u.role,
++            tuple(m.column for _, m in u.reads),
++        )
++        for u in g.uses
++    ] == expected
++    assert len(expected) == 45 and sum(len(u.reads) for u in g.uses) == 36
++    assert sum(n.op.tag == "dot" for n in g.nodes) == 4
++    assert expand(r, g) == (c0.fields,)
++    values = (Fraction(2, 3), 0, 0, 0, Fraction(1, 3), 0, Fraction(1, 3))
++    assert tuple(x for _, x in evaluate(r, g)) == values
++    wire = evaluate_batch((c0,), checker=CHECKER)
++    decoded = verify_batch((c0,), wire, checker=CHECKER)
++    assert decoded == (
++        (
++            41,
++            tuple(
++                (name, unpack(">Q", pack(">d", value))[0])
++                for name, value in zip(names, values)
++            ),
++        ),
++    )
++
++
++def test_unknown_and_unsafe():
++    """Reject unsupported arithmetic and malformed ordinals without fallback."""
++    r = repeated()
++    for ordinal in (-1, True, 1.0):
++        reject(
++            "VR-USE",
++            discover,
++            replace(r, calls=(replace(r.calls[0], ordinal=cast(int, ordinal)),)),
++        )
++    for op in (
++        Op("unknown", None),
++        Op("add", None, schema=2),
++        Op("add", None, policy="fast"),
++    ):
++        reject("VR-GRAPH", compute, op, (Fraction(1), Fraction(2)))
++    reject("VR-KEY", discover, r, sharing="unknown")
++    reject(
++        "VR-MAP",
++        call,
++        1,
++        [("x", p.dot(p.input("x", ("x",)), p.input("x", ("x",))))],
++        [("x", (4,))],
++        axis=("x",),
++        rows=((float("inf"),),) * 6,
++    )
++
++
++def test_tensor_assignments_and_subnormals():
++    """Two restarts select identical signed-zero and subnormal words."""
++    template = repeated().calls[0]
++    labels = np.array([[3, 8, 3], [3, 8, 3]], dtype="<i4")
++    bits = np.array([[[1, 0x80000000], [0, 0], [3, 0]]] * 2, dtype="<u4")
++    stream = BytesIO()
++    np.savez(stream, axis=np.array(["x", "y"]), labels=labels, values=bits.view("<f4"))
++    raw = stream.getvalue()
++    pin = BoundPin(
++        template.pin.pin.model_copy(
++            update=dict(
++                interpretation="tensor-v1",
++                shape=bits.shape,
++                artifact=FileIdentity.from_bytes(raw),
++                labels_sha256=hashlib.sha256(labels.tobytes()).hexdigest(),
++                values_sha256=hashlib.sha256(bits.tobytes()).hexdigest(),
++            )
++        ),
++        CHECKER,
++    )
++    selections = (Selection.tensor(1, 3), Selection.tensor(2, 3))
++    x, y = (p.mean(role, ("x", "y"), (0, 1)) for role in ("x", "y"))
++    field = template.fields[0].model_copy(update={"expression": p.dot(x, y)})
++    c = replace(
++        template,
++        pin=pin,
++        artifact=raw,
++        fields=(field,),
++        bindings=tuple(zip(("x", "y"), selections)),
++        projection=project(pin, raw, selections).to_bytes(),
++    )
++    r = Request(SCOPE, (c,), ("A",))
++    g = discover(r, digest=lambda _: 0)
++    assert g.links[1] != g.links[2]
++    assert [(m.restart, m.column, m.words) for u in g.uses for _, m in u.reads] == [
++        (i, j, tuple(bits[i, j].tolist())) for i in (0, 1) for j in (0, 2)
++    ]
++    assert evaluate(r, g)[0][1] == Fraction(1, 2**296)
++
++
++def test_axes_and_renumbering():
++    """Independent topological numbering is valid. Reversed labels remain distinct."""
++    calls = []
++    for i, axis in enumerate((("x", "y"), ("y", "x"))):
++        x = p.input("x", axis)
++        calls.append(call(i, [("q", p.dot(x, x))], [("x", (4,))], axis=axis))
++    r = Request(SCOPE, tuple(calls), ("a", "b"))
++    g = discover(r, digest=lambda _: 0)
++    assert len(g.nodes) == 4
++    perm = (2, 3, 0, 1)
++    reordered = replace(
++        g,
++        nodes=tuple(
++            replace(g.nodes[i], children=tuple(perm[k] for k in g.nodes[i].children))
++            for i in perm
++        ),
++        links=tuple(perm[k] for k in g.links),
++        roots=tuple((a, perm[k]) for a, k in g.roots),
++    )
++    assert evaluate(r, reordered) == evaluate(r, g)
++
++
++def test_lean_graph_replay():
++    """Replay actual child IDs and a malformed graph against a separate Lean tree."""
++    r = repeated()
++    g = discover(r, digest=lambda _: 0)
++    c = r.calls[0]
++    with np.load(BytesIO(c.artifact), allow_pickle=False) as tables:
++        raw = tables["values"].view("<u4").tolist()
++        labels = tables["labels"].tolist()
++    words = "[" + ",".join(f"#{row}" for row in raw) + "]"
++    pin = json.dumps(c.pin.pin.model_dump_json())
++    keys = {"mean": "km", "input": "ki", "vsub": "kd", "dot": "kp"}
++
++    def encode(node):
++        tag = keys[node.op.tag]
++        if node.op.source:
++            src = node.op.source
++            assert src.pin == c.pin.pin
++            assert src.selection.keys == ((4, 9) if tag == "km" else (7,))
++            assert [m.column for m in src.members] == [
++                labels.index(k) for k in src.selection.keys
++            ]
++            return f".leaf {tag}"
++        i, j = node.children
++        return f".binary {tag} {i} {j}"
++
++    def use(u):
++        path = json.dumps([bool(i) for i in u.path])
++        role = "none" if u.role is None else f"some {json.dumps(u.role)}"
++        return f"(address,{path},{role},{keys[u.op.tag]})"
++
++    code = "[" + ",".join(map(encode, g.nodes)) + "]"
++    uses = "[" + ",".join(map(use, g.uses)) + "]"
++    result = evaluate(r, g)[0][1]
++    assert result.denominator == 1
++    lean = Path(__file__).absolute().parents[1] / "lean"
++    source = (lean / "Portable/Certification/Sharing.lean").read_text()
++    replay = f"""
++open Portable Portable.Certification Portable.Certification.Sharing
++open Portable.Certification.Sharing.P
++def axis := ["x","y"]
++def src : Projection.Source := ⟨"source",false,axis,6,[{labels}],[{words}]⟩
++def sel (n : String) : Projection.Selection :=
++  if n = "g" then ⟨0,[4,9]⟩ else ⟨0,[7]⟩
++def pin := {pin}
++def env : Env := [("g",some [0,1],pin,src,sel "g"),("u",none,pin,src,sel "u")]
++def origin (n : String) : Origin := ⟨pin,sel n,Projection.members src (sel n)⟩
++def km := key (.mean axis [0,1] (origin "g"))
++def ki := key (.input axis (origin "u"))
++def kd := key (.vsub axis)
++def kp := key (.dot axis)
++def address : Address :=
++  ⟨"author","study","grant","worker-a","run-1",0,17,"A",0,"distance"⟩
++def code : List (Instr Key) := {code}
++def roots : Roots := [(address,{g.roots[0][1]})]
++def uses : List Record := {uses}
++def links : List Nat := {list(g.links)}
++def delta := Expr.vsub (.mean "g" axis [0,1]) (.input "u" axis)
++def fields : Fields := [(address,lower origin (.dot delta delta))]
++def verifyGraph := audit (fun _ => env) fields
++set_option maxRecDepth 8192 in
++set_option maxHeartbeats 4000000 in
++theorem observed_graph :
++  (discover (fun _ => 0) (fun _ => env) fields).map
++    (List.map fun item => item.2.2.2) = some (links.map links.eraseDups.idxOf) ∧
++  discover (fun _ => 0) (fun _ => env.reverse) fields = none ∧
++  verifyGraph code roots uses links = true ∧
++  (results exactOps code (roots.map Prod.snd)).bind (List.mapM fun v =>
++    match v with | .scalar q => some q | _ => none) = some [{result.numerator}] ∧
++  verifyGraph (code.set 2 (.binary kd 1 0)) roots uses links = false ∧
++  verifyGraph (code.set 2 (.binary kd 2 0)) roots uses links = false ∧
++  verifyGraph code roots uses links.reverse = false ∧
++  verifyGraph code roots uses.tail links = false := by
++  decide +kernel
++#print axioms observed_graph
++"""
++    proc = subprocess.run(
++        ["lean", "-j1", "--stdin"],
++        input=source + replay,
++        cwd=lean,
++        env={
++            **os.environ,
++            "LEAN_PATH": str(lean / ".lake/build/lib/lean"),
++            "LEAN_NUM_THREADS": "1",
++            "ELAN_TOOLCHAIN": "leanprover/lean4:v4.37.0",
++        },
++        capture_output=True,
++        text=True,
++        timeout=60,
++    )
++    assert proc.returncode == 0, proc.stdout + proc.stderr
++    assert "observed_graph" in proc.stdout and "sorryAx" not in proc.stdout
++
++
++def test_recursive_key_oracle(monkeypatch):
++    """Compare every pair of links with raw NPZ subtrees and observe hash hits."""
++    r = pair()
++    expected = []
++    for c in r.calls:
++        with np.load(BytesIO(c.artifact), allow_pickle=False) as src:
++            labels = src["labels"].tolist()
++            words = src["values"].view("<u4").tolist()
++            axis = tuple(src["axis"].tolist())
++        bindings = dict(c.bindings)
++
++        def key(expr):
++            if expr.op == "dot":
++                return "dot", key(expr.left), key(expr.right)
++            name = expr.role if expr.op == "input" else expr.collection_name
++            q = bindings[name]
++            members = tuple(
++                (i, label, tuple(words[i]))
++                for i, label in enumerate(labels)
++                if label in q.keys
++            )
++            assert tuple(x[1] for x in members) == q.keys
++            return (
++                expr.op,
++                axis,
++                c.pin.pin.model_dump_json(),
++                q.restart,
++                q.keys,
++                members,
++            )
++
++        for field in c.fields:
++            tree = key(field.expression)
++            expected.extend((tree, tree[1], tree[2]))
++    hits = []
++    compare = sharing.same
++
++    def observe(a, b):
++        result = compare(a, b)
++        if isinstance(a, sharing.Node) and isinstance(b, sharing.Node):
++            hits.append(result)
++        return result
++
++    monkeypatch.setattr(sharing, "same", observe)
++    g = discover(r, digest=lambda _: 0)
++    assert hits.count(True) == 1 and hits.count(False) == 11
++    assert len(expected) == len(g.links)
++    for i, first in enumerate(expected):
++        for j, second in enumerate(expected):
++            assert (first == second) == (g.links[i] == g.links[j])
++
++
++def test_zero_weight_keeps_every_check():
++    """A zero coefficient cannot remove a malformed or missing operand."""
++    c = repeated().calls[0]
++    zero = Rational(numerator=0, denominator=1)
++    f = c.fields[0]
++    x = p.scale(zero, f.expression)
++    c = replace(c, fields=(f.model_copy(update={"expression": x}),))
++    r = Request(SCOPE, (c,), ("A",))
++    g = discover(r)
++    assert len(g.uses) == 8 and evaluate(r, g)[0][1] == 0
++    bad = replace(c, bindings=(("absent", c.bindings[0][1]), c.bindings[1]))
++    reject("VR-MAP", evaluate, replace(r, calls=(bad,)), g)
++    reject("VR-USE", discover, replace(r, calls=(replace(c, fields=(f, f)),)))
++    reject("VR-MAP", discover, replace(r, calls=(replace(c, fields=()),)))
++    reject("VR-MAP", discover, replace(r, calls=(replace(c, artifact=b""),)))
++
++
++def test_projected_depth_boundary():
++    """Check the installed v1 depth bound at the final vector occurrence."""
++    c = repeated().calls[0]
++    f = c.fields[0]
++    x = f.expression
++    unit = Rational(numerator=1, denominator=1)
++    for _ in range(61):
++        x = p.scale(unit, x)
++    r = Request(
++        SCOPE, (replace(c, fields=(f.model_copy(update={"expression": x}),)),), ("A",)
++    )
++    g = discover(r)
++    assert max(len(u.path) for u in g.uses) == 63
++    assert evaluate(r, g)[0][1] == 40
++    bad = f.model_copy(update={"expression": p.scale(unit, x)})
++    reject("VR-USE", discover, replace(r, calls=(replace(c, fields=(bad,)),)))
++
++
++def test_exact_large_coefficients():
++    """Separate exact neighbors even when both round to the original word."""
++    r = repeated()
++    c = r.calls[0]
++    f = c.fields[0]
++    d = 10**4300
++    fields = tuple(
++        f.model_copy(
++            update={
++                "name": name,
++                "expression": p.scale(
++                    Rational(numerator=n, denominator=d), f.expression
++                ),
++            }
++        )
++        for name, n in (("above", d + 1), ("below", d - 1), ("negative", -d - 1))
++    )
++    request = replace(r, calls=(replace(c, fields=fields),))
++    g = discover(request, digest=lambda _: 0)
++    assert len({i for _, i in g.roots}) == 3
++    assert expand(request, g) == (fields,)
++    assert [v for _, v in evaluate(request, g)] == [
++        Fraction(40 * n, d) for n in (d + 1, d - 1, -d - 1)
++    ]
++    assert unpack(">Q", pack(">d", Fraction(40 * (d + 1), d)))[0] == 4630826316843712512
++
++
++def test_invalid_nested_constructors():
++    """Reject forged scalars without coercion or unbounded validator recursion."""
++    r = repeated()
++    c = r.calls[0]
++    f = c.fields[0]
++    unit = Rational(numerator=1, denominator=1)
++    scaled = p.scale(unit, f.expression)
++    for update in (
++        {"numerator": True},
++        {"denominator": 1.0},
++        {"numerator": 10**5000, "denominator": 10},
++        {"denominator": 0},
++    ):
++        x = scaled.model_copy(update={"factor": unit.model_copy(update=update)})
++        bad = replace(c, fields=(f.model_copy(update={"expression": x}),))
++        reject("VR-USE", discover, replace(r, calls=(bad,)))
++    deep = scaled
++    for _ in range(1500):
++        deep = scaled.model_copy(update={"operand": deep})
++    bad = replace(c, fields=(f.model_copy(update={"expression": deep}),))
++    reject("VR-USE", discover, replace(r, calls=(bad,)))
++    extra = replace(c, ordinal=33, fields=())
++    reject("VR-MAP", discover, Request(SCOPE, (bad, extra), ("A", "B")))
+diff --git a/tests/test_portable_uses.py b/tests/test_portable_uses.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..dcc9129f4e2ee4cd20cdcaf00b87ffbfeb38f6e5
+--- /dev/null
++++ b/tests/test_portable_uses.py
+@@ -0,0 +1,307 @@
++"""Independently reconstruct every occurrence, including duplicate edges."""
++
++from dataclasses import replace
++from typing import Any, cast
++
++import numpy as np
++
++from tests import _sharing_cases
++from tests._sharing_cases import (
++    AX,
++    CHECKER,
++    LABELS,
++    ROWS,
++    SCOPE,
++    call,
++    change,
++    pair,
++    reject,
++    repeated,
++)
++from viper import portable as p
++from viper._portable_batch import evaluate_batch
++from viper._portable_sharing import Request, discover, evaluate, expand
++
++_setup = _sharing_cases.sharing_environment
++
++
++def test_trace_both_paths():
++    """Derive paths and raw positions from the high-level squared distance."""
++    r = repeated()
++    g = discover(r)
++    expected: list[tuple[tuple[int, ...], str, str | None, tuple[int, ...]]] = [
++        ((), "dot", None, ())
++    ]
++    for i in (0, 1):
++        expected.extend(
++            [
++                ((i,), "vsub", None, ()),
++                ((i, 0), "mean", "g", (4, 9)),
++                ((i, 1), "input", "u", (7,)),
++            ]
++        )
++    assert len(g.uses) == len(expected)
++    for u, (path, tag, role, keys) in zip(g.uses, expected, strict=True):
++        a = u.address
++        assert (a.scope, a.call, a.ordinal, a.batch, a.field, a.name) == (
++            r.scope,
++            0,
++            17,
++            "A",
++            0,
++            "distance",
++        )
++        assert (u.path, u.op.tag, u.role) == (path, tag, role)
++        assert [(j, m.restart, m.column, m.label, m.words) for j, m in u.reads] == [
++            (
++                j,
++                0,
++                LABELS.index(k),
++                k,
++                tuple(np.array(ROWS[LABELS.index(k)], "<f4").view("<u4").tolist()),
++            )
++            for j, k in enumerate(keys)
++        ]
++    assert g.links[1:4] == g.links[4:7]
++    assert g.nodes[g.links[0]].children == (g.links[1], g.links[1])
++    assert evaluate(r, g)[0][1] == 40
++
++
++def test_invalid_second_role():
++    """A bad last projection prevents even the first candidate lookup."""
++    r = pair()
++    bad = replace(r.calls[1], projection=pair((4, 12)).calls[1].projection)
++    seen = []
++    reject(
++        "VR-MAP",
++        discover,
++        replace(r, calls=(r.calls[0], bad)),
++        digest=lambda n: seen.append(n),
++    )
++    assert not seen
++    # Authenticate every source before checking call IDs or looking up a node.
++    for ordinal in (r.calls[0].ordinal, -1):
++        duplicate = replace(bad, ordinal=ordinal)
++        reject(
++            "VR-MAP",
++            discover,
++            replace(r, calls=(r.calls[0], duplicate)),
++            digest=lambda node: seen.append(node),
++        )
++        assert not seen
++    # Restore the projection alone. The duplicate ID must still stop discovery.
++    duplicate = replace(r.calls[1], ordinal=r.calls[0].ordinal)
++    reject(
++        "VR-USE",
++        discover,
++        replace(r, calls=(r.calls[0], duplicate)),
++        digest=lambda node: seen.append(node),
++    )
++    assert not seen
++    g = discover(r, digest=lambda node: seen.append(node) or 0)
++    assert seen and [address.ordinal for address, _ in g.roots] == [9, 4]
++    forged = discover(pair((4, 12)))
++    reject("VR-USE", expand, r, replace(g, uses=forged.uses))
++
++
++def test_late_projection_before_first_ordinal():
++    """Authenticate the final source even when the first call ID is negative."""
++    r = pair()
++    first = replace(r.calls[0], ordinal=-1)
++    bad = replace(r.calls[1], projection=pair((4, 12)).calls[1].projection)
++    for second, rule in ((bad, "VR-MAP"), (r.calls[1], "VR-USE")):
++        seen = []
++        reject(
++            rule,
++            discover,
++            replace(r, calls=(first, second)),
++            digest=lambda node: seen.append(node),
++        )
++        assert not seen
++
++
++def test_dropped_repeated_use():
++    """Reject dropped, invented, moved and readdressed records."""
++    r = repeated()
++    g = discover(r)
++    u = g.uses[0]
++    for uses in (
++        g.uses[:-1],
++        g.uses + (u,),
++        g.uses[::-1],
++        change(g.uses, 0, replace(u, address=replace(u.address, ordinal=0))),
++    ):
++        reject("VR-USE", expand, r, replace(g, uses=uses))
++    for attr in vars(r.scope):
++        reject(
++            "VR-USE",
++            expand,
++            replace(r, scope=replace(r.scope, **{attr: "elsewhere"})),
++            g,
++        )
++
++
++def test_binding_and_use_integrity():
++    """Check source errors first, then binding order, paths and local positions."""
++    r = repeated()
++    c = r.calls[0]
++    g = discover(r)
++    hits = []
++    malformed = replace(c, bindings=cast(Any, list(c.bindings)))
++    reject(
++        "VR-MAP",
++        discover,
++        replace(r, calls=(malformed,)),
++        digest=lambda node: hits.append(node),
++    )
++    assert hits == []
++    for bindings in (c.bindings[::-1], c.bindings[:1], c.bindings * 2):
++        from_call = replace(c, bindings=bindings)
++        reject("VR-MAP", discover, replace(r, calls=(from_call,)))
++    for names in (("u", "g"), ("g", "g"), ("g", "other")):
++        changed = tuple((n, b[1]) for n, b in zip(names, c.bindings, strict=True))
++        reject("VR-MAP", discover, replace(r, calls=(replace(c, bindings=changed),)))
++    leaf = g.uses[2]
++    for bad in (
++        replace(leaf, role="u"),
++        replace(leaf, reads=leaf.reads[::-1]),
++        replace(leaf, reads=((1, leaf.reads[0][1]), *leaf.reads[1:])),
++        replace(leaf, path=(1, 0)),
++        replace(leaf, address=replace(leaf.address, batch="other")),
++        replace(leaf, address=replace(leaf.address, field=False)),
++    ):
++        reject("VR-USE", evaluate, r, replace(g, uses=change(g.uses, 2, bad)))
++    bad_call = replace(c, projection=b"{}")
++    reject("VR-MAP", evaluate, replace(r, calls=(bad_call,)), replace(g, uses=()))
++
++
++def test_ordered_role_declarations():
++    """Check the batch boundary and sharing with genuine singleton projections."""
++    a, b = p.input("a", AX), p.mean("b", AX, (0,))
++    m = p.mean("a", AX, (0,))
++    valid = call(
++        1, [("ab", p.dot(a, b)), ("ba", p.dot(b, a))], [("a", (4,)), ("b", (4,))]
++    )
++    r = Request(SCOPE, (valid,), ("A",))
++    g = discover(r, digest=lambda _: 0)
++    assert expand(r, g) == (valid.fields,)
++    assert g.links[1] == g.links[5] != g.links[2] == g.links[4]
++    assert evaluate_batch((valid,), checker=CHECKER)
++    for fields, names in (
++        ([("mixed", p.dot(a, m))], ["a"]),
++        ([("mixed", p.dot(m, a))], ["a"]),
++        ([("input", p.dot(a, a)), ("mean", p.dot(m, m))], ["a"]),
++        ([("order", p.dot(a, b))], ["b", "a"]),
++        ([("duplicate", p.dot(a, b))], ["a", "a"]),
++        ([("extra", p.dot(a, a))], ["a", "b"]),
++        ([("missing", p.dot(a, b))], ["a"]),
++        ([("positions", p.dot(m, p.mean("a", AX, (0, 1))))], ["a"]),
++    ):
++        bad = call(2, fields, [(name, (4,)) for name in names])
++        reject("VR-MAP", evaluate_batch, (bad,), checker=CHECKER)
++        request = Request(SCOPE, (valid, bad), ("A", "B"))
++        hits = []
++        reject("VR-MAP", discover, request, digest=lambda node: hits.append(node))
++        assert hits == []
++        # Duplicate names in the same or an earlier call cannot mask a bad map.
++        for calls in (
++            (valid, replace(bad, fields=bad.fields * 2)),
++            (replace(valid, fields=valid.fields * 2), bad),
++        ):
++            reject(
++                "VR-MAP",
++                discover,
++                replace(request, calls=calls),
++                digest=lambda node: hits.append(node),
++            )
++            assert not hits
++        reject("VR-MAP", expand, request, replace(g, uses=()))
++    # Role names are local to a call. A singleton mean still differs from input.
++    other = call(2, [("mean", p.dot(m, m))], [("a", (4,))])
++    both = Request(SCOPE, (valid, other), ("A", "B"))
++    graph = discover(both, digest=lambda _: 0)
++    assert graph.links[7] == graph.links[8] == graph.links[2] != graph.links[1]
++    assert expand(both, graph) == (valid.fields, other.fields)
++
++
++def test_missing_role_before_duplicate_field():
++    """A self-consistent projection can still omit a required role."""
++    a, b = p.input("a", AX), p.input("b", AX)
++    c = call(1, [("d", p.dot(a, b))] * 2, [("a", (4,))])
++    hits = []
++    reject(
++        "VR-MAP",
++        discover,
++        Request(SCOPE, (c,), ("A",)),
++        digest=lambda n: hits.append(n),
++    )
++    assert not hits
++
++
++def test_binding_errors_before_field_checks():
++    """Check malformed containers, cardinality and positions before use errors."""
++    c = repeated().calls[0]
++    f = c.fields[0]
++    x = p.input("g", AX)
++    y = p.input("u", AX)
++    wrong = f.model_copy(update={"expression": p.dot(x, y)})
++    hits = []
++    for bad in (
++        replace(c, fields=(wrong, wrong)),
++        replace(c, fields=(f, f), bindings=cast(Any, list(c.bindings))),
++        replace(
++            c, fields=(f, f), bindings=cast(Any, (list(c.bindings[0]), c.bindings[1]))
++        ),
++        replace(c, fields=(f, f), projection=b"{}"),
++        replace(c, fields=cast(Any, list(c.fields)), bindings=()),
++        replace(c, fields=(f, f), bindings=(("", c.bindings[0][1]), c.bindings[1])),
++    ):
++        reject(
++            "VR-MAP",
++            discover,
++            Request(SCOPE, (bad,), ("A",)),
++            digest=lambda node: hits.append(node),
++        )
++    assert not hits
++
++
++def test_empty_declarations():
++    """An empty declaration requires zero bindings before use checks run."""
++    r = repeated()
++    c = r.calls[0]
++    extra = replace(c, fields=())
++    blank = call(21, [], [])
++    reject("VR-MAP", evaluate_batch, (extra,), checker=CHECKER)
++    reject("VR-USE", discover, replace(r, calls=(blank,)))
++    hits = []
++    g = discover(r)
++    for earlier in (blank, replace(c, ordinal=22, fields=c.fields * 2)):
++        bad = Request(SCOPE, (earlier, extra), ("A", "B"))
++        reject("VR-MAP", discover, bad, digest=lambda n: hits.append(n))
++        reject("VR-MAP", evaluate, bad, replace(g, nodes=()))
++    assert not hits
++
++
++def test_preserve_original_bindings():
++    """Require authentic reply bytes and exact types even for equal values."""
++    r = repeated()
++    c = r.calls[0]
++    name, q = c.bindings[0]
++    g = discover(r)
++    for u in g.uses:
++        if u.op.source is not None:
++            assert u.role is not None
++            assert u.op.source.pin is c.pin.pin
++            assert u.op.source.selection is dict(c.bindings)[u.role]
++    for update in ({"restart": False}, {"keys": [4, 9]}, {"keys": (4.0, 9)}):
++        forged = (name, q.model_copy(update=update))
++        bad = replace(c, bindings=(forged, c.bindings[1]))
++        reject("VR-MAP", discover, replace(r, calls=(bad,)))
++    for bad in (
++        replace(c, projection=cast(Any, None)),
++        replace(c, artifact=cast(Any, bytearray(c.artifact))),
++        replace(
++            c, pin=replace(c.pin, pin=c.pin.pin.model_copy(update={"attempt": True}))
++        ),
++    ):
++        reject("VR-MAP", discover, replace(r, calls=(bad,)))

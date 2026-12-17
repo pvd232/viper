@@ -1,0 +1,14 @@
+✔ [89/101] Built Portable.Output (905ms)
+✔ [91/101] Built Portable.Decoder (1.1s)
+✔ [93/101] Built Portable.Output:c.o (1.6s)
+✔ [94/101] Built Portable.Decoder:c.o (1.4s)
+✔ [95/101] Built Portable.Certification.Batch (1.5s)
+✔ [97/101] Built VerifyPortableOutput (887ms)
+✔ [99/101] Built Portable.Certification.Batch:c.o (1.2s)
+✔ [100/101] Built VerifyPortableOutput:c.o (659ms)
+✔ [101/101] Built verifyPortableOutput:exe (5.5s)
+Build completed successfully (101 jobs).
+replaying Portable.Certification.Projection
+replaying Portable.Certification.Batch
+...............                                                          [100%]
+15 passed in 20.77s
