@@ -34,8 +34,6 @@ from viper._verification.plan import (
 )
 from viper._verification.storage import verify_resolved_file_bytes
 from viper.api import (
-    CatalogRefreshRequest,
-    ExecutionRequest,
     ViperError,
     catalog_refresh,
 )
@@ -239,10 +237,8 @@ def test_api_returns_the_verified_benchmark_result(
     )
 
     response = execute_benchmark_application(
-        ExecutionRequest(
-            path=tmp_path / "resolved.yaml",
-            root=tmp_path,
-        )
+        path=tmp_path / "resolved.yaml",
+        root=tmp_path,
     )
 
     assert response.result == result
@@ -259,7 +255,7 @@ def test_benchmark_alias_reaches_document_validation(tmp_path: Path) -> None:
     alias = tmp_path / "alias"
     alias.symlink_to(root, target_is_directory=True)
     with pytest.raises(ViperError) as rejected:
-        execute_benchmark_application(ExecutionRequest(path=alias / "resolved.yaml"))
+        execute_benchmark_application(path=alias / "resolved.yaml")
     assert isinstance(rejected.value.__cause__, ValidationError)
 
 
@@ -619,7 +615,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     reference = BenchmarkFile.at(
         stored_at=location.stored_at, sha256=location.sha256, bytes=location.bytes
     )
-    request = CatalogRefreshRequest(
+    request = dict(
         root=root,
         run_paths=(terminal,),
         benchmark_paths=(benchmark,),
@@ -671,7 +667,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     )
     monkeypatch.setattr(reader, "path", materialize)
     monkeypatch.setattr(reader, "list_snapshot_files", store.list_snapshot_files)
-    refresh = catalog_refresh(request, fetcher=reader)
+    refresh = catalog_refresh(**request, fetcher=reader)
     assert (refresh.result.accepted, refresh.result.rejected) == (2, 0)
     index = Catalog(root)
     assert index.runs().items[0].run == original
@@ -772,11 +768,9 @@ def test_catalog_refresh_requires_registered_terminal_original(
     monkeypatch.setattr(ArtifactStore, "resolved_files", publish)
     with pytest.raises(ViperError):
         catalog_refresh(
-            CatalogRefreshRequest(
-                root=root,
-                run_paths=(terminal,),
-                trusted_source_repositories=POLICY.trusted_source_repositories,
-            ),
+            root=root,
+            run_paths=(terminal,),
+            trusted_source_repositories=POLICY.trusted_source_repositories,
             fetcher=store.fetch,
         )
     publish.assert_not_called()

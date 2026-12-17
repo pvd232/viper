@@ -389,16 +389,19 @@ def test_human_receipt_contains_stage_and_observed_time(tmp_path: Path) -> None:
     """Identify the recorded transition without claiming current liveness."""
     status = StatusSuccess.model_validate(
         dict(
-            path=tmp_path / "journal",
-            entry_count=3,
-            state="running_stage",
-            event="stage execution started",
-            recorded_at="2026-12-14T11:36:41Z",
-            details={"stage_id": "load"},
+            operation="status",
+            result=dict(
+                path=tmp_path / "journal",
+                entry_count=3,
+                state="running_stage",
+                event="stage execution started",
+                recorded_at="2026-12-14T11:36:41Z",
+                details={"stage_id": "load"},
+            ),
         )
     )
-    assert status.next_states == ("publishing_stage", "terminal")
-    assert not status.terminal
+    assert status.result.next_states == ("publishing_stage", "terminal")
+    assert not status.result.terminal
     shown = render_execution(status)
     assert (
         "11:36:41 UTC" in shown

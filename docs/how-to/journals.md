@@ -153,11 +153,9 @@ if not rows:
     raise RuntimeError("Run an experiment first or index its saved result.")
 run = rows[0]
 result = api.publish_run_journal(
-    api.PublishRunJournalRequest(
-        root=root,
-        resolved_run=root / run.run.stored_at.path,
-        trusted_source_repositories=frozenset({str(read_source(root).repository)}),
-    )
+    root=root,
+    resolved_run=root / run.run.stored_at.path,
+    trusted_source_repositories=frozenset({str(read_source(root).repository)}),
 )
 print("retained source:", result.result.source)
 print("passages:", len(result.result.assertions))

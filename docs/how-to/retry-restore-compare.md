@@ -90,9 +90,9 @@ journal_path = Path("<JOURNAL_PATH>")
 trusted = frozenset({str(read_source(root).repository)})
 print(attempt_status(journal_path).state)
 graph = api.lineage(
-    api.VerificationRequest(root=root, path=run_path, trusted_source_repositories=trusted)
+    root=root, path=run_path, trusted_source_repositories=trusted
 )
-for edge in graph.edges:
+for edge in graph.result.edges:
     print(edge)
 ```
 
@@ -116,15 +116,13 @@ candidate_path = (
 )
 trusted = frozenset({str(read_source(root).repository)})
 comparison = api.compare_runs(
-    api.CompareRunsRequest(
-        left_root=root,
-        right_root=root,
-        left_path=baseline_path,
-        right_path=candidate_path,
-        trusted_source_repositories=trusted,
-    )
+    left_root=root,
+    right_root=root,
+    left_path=baseline_path,
+    right_path=candidate_path,
+    trusted_source_repositories=trusted,
 )
-for change in comparison.changes:
+for change in comparison.result.changes:
     print(change)
 ```
 

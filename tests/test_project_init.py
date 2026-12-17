@@ -10,7 +10,6 @@ from pathlib import Path
 
 from viper import _subprocess as subprocess
 from viper.api import (
-    InitWorkspaceRequest,
     ViperFailure,
     dispatch,
     init_workspace,
@@ -56,7 +55,7 @@ def test_init_in_existing_project_preserves_metadata(tmp_path: Path) -> None:
         path = target / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(raw)
-    result = init_workspace(InitWorkspaceRequest(path=target))
+    result = init_workspace(path=target)
     assert result.repository_root == target.resolve()
     assert (target / "src/my_project/stages/train.py").is_file()
     assert (target / "viper.toml").is_file()
@@ -104,7 +103,7 @@ def test_init_rejects_invalid_package_before_writing(
 def test_init_infers_package_from_target_name(tmp_path: Path) -> None:
     """Use the same inferred name across direct and typed initialization."""
     target = tmp_path / "nested" / "My-Project"
-    result = init_workspace(InitWorkspaceRequest(path=target))
+    result = init_workspace(path=target)
     assert target / "src/my_project/stages/train.py" in result.files
     assert "from my_project.stages.train import" in (target / "run.py").read_text()
 
@@ -159,9 +158,7 @@ def test_init_generates_importable_python_project(
     target = tmp_path / "starter"
     environment = environ.copy()
     environment["PYTHONPATH"] = str(Path.cwd())
-    result = init_workspace(
-        InitWorkspaceRequest(path=target, package="sample_workspace")
-    )
+    result = init_workspace(path=target, package="sample_workspace")
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "-q"],
         cwd=target,

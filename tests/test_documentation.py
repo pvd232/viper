@@ -139,8 +139,8 @@ def test_documented_mcp_knowledge_queries_match_live_requests(
     document = ROOT / "docs/how-to/catalog-knowledge-mcp.md"
     programs = re.findall(r"```json\n(.*?)\n```", document.read_text(), re.DOTALL)
     arguments = json.loads(programs[block])
-    request = REQUEST_REGISTRY[operation].model_validate({"root": ROOT, **arguments})
-    assert request.model_dump(mode="json")["query"]["limit"] == 20
+    request = REQUEST_REGISTRY[operation].validate_python({"root": ROOT, **arguments})
+    assert request["query"].limit == 20
 
 
 def test_component_index_covers_tracked_sources() -> None:

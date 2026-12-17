@@ -52,16 +52,12 @@ if __name__ == "__main__":
         result = execution.run(draft)
         trusted = frozenset({str(draft.source.repository)})
         checked = api.verify_run(
-            api.VerificationRequest(
-                root=root, path=result.path, trusted_source_repositories=trusted
-            )
+            root=root, path=result.path, trusted_source_repositories=trusted
         )
         graph = api.lineage(
-            api.VerificationRequest(
-                root=root, path=result.path, trusted_source_repositories=trusted
-            )
+            root=root, path=result.path, trusted_source_repositories=trusted
         )
-        reused = sum(node.reuse_key_sha256 is not None for node in graph.nodes)
+        reused = sum(node.reuse_key_sha256 is not None for node in graph.result.nodes)
         restored = execution.restore(
             result.reference,
             root=root,

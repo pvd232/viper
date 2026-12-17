@@ -20,9 +20,7 @@ from viper import _subprocess as subprocess
 from viper.api import (
     REQUEST_REGISTRY,
     ArtifactQuery,
-    FreezeStagePlanRequest,
     Response,
-    Search,
     ViperFailure,
     dispatch,
     result_json_bytes,
@@ -221,7 +219,9 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(process.stderr, b"")
         result = json.loads(process.stdout)
         self.assertEqual(result["status"], "ok")
-        self.assertIn("failure", [check["status"] for check in result["checks"]])
+        self.assertIn(
+            "failure", [check["status"] for check in result["result"]["checks"]]
+        )
 
     def test_execute_benchmark_command_routes_to_application(self) -> None:
         """Return one typed document failure for missing benchmark inputs."""
@@ -260,8 +260,8 @@ class CommandLineTests(unittest.TestCase):
 
         self.assertEqual(process.returncode, 0)
         result = json.loads(process.stdout)
-        self.assertEqual(result["state"], "allocated")
-        self.assertNotIn("next_states", result)
+        self.assertEqual(result["result"]["state"], "allocated")
+        self.assertNotIn("next_states", result["result"])
 
     def test_init_command_generates_project(self) -> None:
         """Infer the package from the directory and accept an explicit override."""
@@ -353,17 +353,16 @@ def test_source_approval_options_preserve_required_and_optional_fields(
         )
     )
     model = REQUEST_REGISTRY[operation]
-    assert getattr(
-        model.model_validate(payload), "trusted_source_repositories"
-    ) == frozenset(approvals)
+    assert model.validate_python(payload)["trusted_source_repositories"] == frozenset(
+        approvals
+    )
     if required:
         assert main(["--json", *argv]) != 0
     else:
         operation, payload = _operation_and_payload(parser.parse_args(argv))
         assert "trusted_source_repositories" not in payload
         assert (
-            getattr(model.model_validate(payload), "trusted_source_repositories")
-            == frozenset()
+            model.validate_python(payload)["trusted_source_repositories"] == frozenset()
         )
 
 
@@ -388,13 +387,13 @@ def test_stage_authoring_cli_preserves_named_input_selections() -> None:
             ]
         )
     )
-    request = FreezeStagePlanRequest.model_validate(payload)
+    request = REQUEST_REGISTRY[operation].validate_python(payload)
     assert operation == "freeze_stage_plan"
-    assert request.stage_spec == Path("stage.yaml")
-    assert request.output == "predictions"
+    assert request["stage_spec"] == Path("stage.yaml")
+    assert request["output"] == "predictions"
     assert [
         (item.name, item.run_path, item.stage_id, item.artifact_name)
-        for item in request.inputs
+        for item in request["inputs"]
     ] == [
         ("model", Path("resolved.yaml"), None, None),
         ("prior", Path("resolved.yaml"), "train", "model"),
@@ -427,9 +426,9 @@ def test_artifact_filter_flags_share_the_typed_query() -> None:
         ]
     )
     operation, payload = _operation_and_payload(parsed)
-    request = REQUEST_REGISTRY[operation].model_validate(payload)
-    assert isinstance(request, Search) and isinstance(request.query, ArtifactQuery)
-    assert request.query.model_dump(exclude_defaults=True) == {
+    request = REQUEST_REGISTRY[operation].validate_python(payload)
+    assert isinstance(request["query"], ArtifactQuery)
+    assert request["query"].model_dump(exclude_defaults=True) == {
         "artifact_names": ("atlas", "cell_qc"),
         "stage_ids": ("prepare",),
         "run_ids": ("01ARZ3NDEKTSV4RRFFQ69G5FAV",),

@@ -19,28 +19,20 @@ if __name__ == "__main__":
     left, right = runs
     trusted = frozenset({str(drafts[0].source.repository)})
     checked = api.verify_run(
-        api.VerificationRequest(
-            root=root, path=left.path, trusted_source_repositories=trusted
-        )
+        root=root, path=left.path, trusted_source_repositories=trusted
     )
     print(f"verified measurements: {checked.measurement_count}")
     print(f"attempt state: {attempt_status(left.journal_path).state}")
     comparison = api.compare_runs(
-        api.CompareRunsRequest(
-            left_root=root,
-            right_root=root,
-            left_path=left.path,
-            right_path=right.path,
-            trusted_source_repositories=trusted,
-        )
+        left_root=root,
+        right_root=root,
+        left_path=left.path,
+        right_path=right.path,
+        trusted_source_repositories=trusted,
     )
-    print(f"record differences: {len(comparison.changes)}")
-    graph = api.lineage(
-        api.VerificationRequest(
-            root=root, path=left.path, trusted_source_repositories=trusted
-        )
-    )
-    print(f"lineage edges: {len(graph.edges)}")
+    print(f"record differences: {len(comparison.result.changes)}")
+    graph = api.lineage(root=root, path=left.path, trusted_source_repositories=trusted)
+    print(f"lineage edges: {len(graph.result.edges)}")
 
     restored = execution.restore(
         left.reference,
@@ -52,11 +44,9 @@ if __name__ == "__main__":
     print(f"restored weight: {weight:.6f}")
 
     refresh = api.catalog_refresh(
-        api.CatalogRefreshRequest(
-            root=root,
-            run_paths=tuple(result.path for result in runs),
-            trusted_source_repositories=trusted,
-        )
+        root=root,
+        run_paths=tuple(result.path for result in runs),
+        trusted_source_repositories=trusted,
     )
     index = catalog(root=root)
     print(f"indexed runs: {refresh.result.accepted}")

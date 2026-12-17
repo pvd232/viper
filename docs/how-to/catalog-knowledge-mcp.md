@@ -36,11 +36,9 @@ from viper import api
 from viper.catalog import catalog
 
 refresh = api.catalog_refresh(
-    api.CatalogRefreshRequest(
-        root=root,
-        run_paths=tuple(result.path for result in runs),
-        trusted_source_repositories=trusted,
-    )
+    root=root,
+    run_paths=tuple(result.path for result in runs),
+    trusted_source_repositories=trusted,
 )
 index = catalog(root=root)
 print(refresh.result.accepted)
@@ -129,24 +127,24 @@ Repeat filters to include several values, and use `--limit` and `--cursor` for p
 The same observation is available through the typed API:
 
 ```python
-from viper.api import ArtifactStatusRequest, artifact_status
+from viper.api import artifact_status
 from viper.artifacts import ArtifactStorageStatus
 
 status = artifact_status(
-    ArtifactStatusRequest(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV", artifact="atlas")
+    run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV", artifact="atlas"
 )
 assert isinstance(status.result, ArtifactStorageStatus)
 print(status.result.preference)
 ```
 
-The corresponding write operation is `viper.api.artifact_policy()`. Its `ArtifactPolicyRequest`
+The write operation `viper.api.artifact_policy()`
 accepts the same `run_id` and `artifact`, plus a `preference` of `keep`, `offload`,
 or `inherit`. See [the matching CLI commands](cloud-storage.md#local-availability-and-retention).
 
 `viper.artifacts.artifact_storage()` accepts a `CatalogArtifact` directly and
 returns the same `ArtifactStorageStatus` value. For batches,
 `artifact_storage_many()` shares copy observations across the supplied catalog
-rows. `ArtifactStatusRequest(query=ArtifactQuery(...))` returns a
+rows. `artifact_status(query=ArtifactQuery(...))` returns a
 `CatalogPage[ArtifactStorageStatus]` in `result`; the query is exclusive with
 `run_id` and `artifact`. Inspection reads the local
 catalog, storage registry, and recorded backing proofs, then observes filesystem

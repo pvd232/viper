@@ -13,7 +13,7 @@ from viper import ontology as o
 from viper._portable_planning import Decision
 from viper._projections import PRODUCTS, PROJECTIONS, WIRE_SHAPES
 from viper._storage_registry import StorageRegistry
-from viper.api import REQUEST_REGISTRY, ExecutionRequest
+from viper.api import REQUEST_REGISTRY
 
 
 def _issue(c: o.Catalog, *, scope: str = "call", stamp: str = "c") -> o.ArtifactRef:
@@ -271,13 +271,15 @@ def test_projection_keeps_the_interpretation() -> None:
 def test_operation_owns_the_path_interpretation() -> None:
     """The transport can forget which operation requested the path."""
     payload = {"path": "plan.yaml", "timeout_seconds": 1.25}
-    expected = ExecutionRequest.model_validate(payload)
+    expected = REQUEST_REGISTRY["run"].validate_python(payload)
     for op in ("run", "retry", "execute_stage", "execute_benchmark"):
-        assert REQUEST_REGISTRY[op] is ExecutionRequest
-        request = REQUEST_REGISTRY[op].model_validate(payload)
-        assert o.recover(ExecutionRequest, o.project(request)) == expected
+        assert (
+            REQUEST_REGISTRY[op].json_schema() == REQUEST_REGISTRY["run"].json_schema()
+        )
+        request = REQUEST_REGISTRY[op].validate_python(payload)
+        assert request == expected and request["path"] == Path("plan.yaml")
         with pytest.raises(ValidationError):
-            REQUEST_REGISTRY[op].model_validate({**payload, "timeout_seconds": 0})
+            REQUEST_REGISTRY[op].validate_python({**payload, "timeout_seconds": 0})
 
 
 def test_planner_tie_preserves_the_reported_position() -> None:
