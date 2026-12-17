@@ -1,5 +1,5 @@
 import Portable.Certification.Source
-import Portable.Certification.Routing
+import Portable.Certification.Fallback
 import Portable.Certification.ColumnAudit
 import Portable.Certification.Screen
 import Portable.Certification.ColumnPlans
@@ -74,6 +74,14 @@ run_cmd do
     ``Portable.Certification.Interface.ordinary_entry_preserved,
     ``Portable.Certification.Interface.standalone_matches_managed,
     ``Portable.Certification.Interface.boundaries,
+    ``Portable.Certification.Routing.retry_authorized,
+    ``Portable.Certification.Routing.safe_step,
+    ``Portable.Certification.Routing.no_downgrade,
+    ``Portable.Certification.Routing.fail_closed,
+    ``Portable.Certification.Routing.fallback_only_before_launch,
+    ``Portable.Certification.Routing.ambiguous_requires_exact,
+    ``Portable.Certification.Routing.only_checked,
+    ``Portable.Certification.Routing.zero_native_events,
     ``Portable.Certification.Routing.classify_iff,
     ``Portable.Certification.Routing.native_once,
     ``Portable.Certification.Routing.event_count,

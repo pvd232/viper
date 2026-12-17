@@ -18,7 +18,7 @@ import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import numpy as np
 from pydantic import Field, model_validator
@@ -745,14 +745,14 @@ def prepare(
         and len(groups) == len(bindings)
     ):
         from . import _metric_numpy  # noqa: PLC0415
-        from ._portable_numpy import Unsupported  # noqa: PLC0415
 
-        try:
-            expression = _metric_numpy.admit(
-                fn, dict(groups), snapshots, sources, frontend
-            )
-        except Unsupported as exc:
-            limit = (cast(Reason, str(exc)), fn.__name__, line)
+        decision = _metric_numpy.admit(fn, dict(groups), snapshots, sources, frontend)
+        if isinstance(decision, _metric_numpy.Admission):
+            expression = decision
+        elif type(decision) is str and decision in get_args(Reason):
+            limit = (decision, fn.__name__, line)
+        else:
+            raise _failure("VR-STOP invalid compiler admission")
     if limit is None and expression is None:
         limit = (
             "unavailable_adapter"

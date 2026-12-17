@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Any, Literal
+from typing import Any, Literal, cast, get_args
 
 import numpy as np
 from pydantic import StrictBool, StrictInt, TypeAdapter
@@ -27,7 +27,7 @@ from . import _subprocess as subprocess
 from . import diagnostics
 from ._cloud import canonical_json_bytes
 from ._file_identity import identify_path
-from ._metric_call import Arithmetic, Group, PortableObservation, Result
+from ._metric_call import Arithmetic, Group, PortableObservation, Reason, Result
 from ._portable_projection import Member, Projection, Selection
 from ._portable_run import installed_checker
 from ._portable_sharing import units
@@ -65,7 +65,7 @@ def admit(
     snapshots: dict[str, tuple[str, np.ndarray]],
     sources: tuple[str, ...],
     frontend: Literal["NumPy", "PyTorch", "JAX"],
-) -> Admission:
+) -> Admission | Reason:
     """Reconstruct the request from authenticated bytes."""
     arrays = {name: item[1] for name, item in snapshots.items()}
     axis = next(iter(groups.values())).columns
@@ -73,10 +73,18 @@ def admit(
     if frontend == "JAX" and any(
         getattr(g.value, "weak_type", True) for g in groups.values()
     ):
-        raise numpy.Unsupported("unsupported_dtype")
-    trace = numpy.capture(
-        fn, arrays, axis=axis, positions=positions, framework=frontend
-    )
+        return "unsupported_dtype"
+    # Only static admission may decline the complete invocation. Anything
+    # raised while building the verified request propagates as a hard failure.
+    try:
+        trace = numpy.capture(
+            fn, arrays, axis=axis, positions=positions, framework=frontend
+        )
+    except numpy.Unsupported as exc:
+        reason = str(exc)
+        if reason not in get_args(Reason):
+            raise VerificationError("VR-STOP unknown admission outcome") from exc
+        return cast(Reason, reason)
     # A raw matrix has one table. Row numbers identify members within that table.
     projection = Projection(
         identity=hashlib.sha256(repr(sources).encode()).hexdigest(),

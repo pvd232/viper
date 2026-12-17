@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+from contextlib import contextmanager
+from fractions import Fraction
 from pathlib import Path
 
 import jax.numpy as jnp
@@ -13,8 +15,12 @@ from pydantic import ValidationError
 
 from tests.test_portable_metric_api import sink
 from tests.test_portable_plan import THIRD, _example
+from tests.test_portable_source_validation import _vector
+from viper import _metric_numpy as runtime
 from viper import _portable_execution, diagnostics, portable
+from viper import _portable_radix as radix
 from viper import _subprocess as subprocess
+from viper._metric_call import PortableObservation
 from viper._metric_signature import select_call
 from viper.config import MetricConfig
 from viper.evidence import VerificationError
@@ -274,6 +280,171 @@ def test_lean_entry_and_dispatch_correspondence() -> None:
         ["lake", "env", "lean", "--stdin"],
         cwd=project,
         input="\n".join(program) + "\n",
+        capture_output=True,
+        text=True,
+    )
+    assert replay.returncode == 0, replay.stdout + replay.stderr
+
+
+def _ratio(x):
+    return x[1] / x[0]
+
+
+@contextmanager
+def _entered(fn):
+    """Count entries into the actual callable, independently of the recorded route."""
+    entries = []
+    prior = sys.getprofile()
+
+    def observe(frame, event, arg):
+        if event == "call" and frame.f_code is fn.__code__:
+            entries.append(frame.f_code)
+
+    sys.setprofile(observe)
+    try:
+        yield entries
+    finally:
+        sys.setprofile(prior)
+
+
+def test_gpu_miss_uses_verified_cpu():
+    """Exercise the available CPU implementation on a host without CUDA."""
+    if torch.cuda.is_available():
+        pytest.skip("Requires a CPU-only runtime")
+    with _entered(_ratio) as visits:
+        reply = portable.evaluate(_ratio, x=_vector(torch.as_tensor))
+    assert not visits and isinstance(reply.evidence, PortableObservation)
+    assert reply.evidence.backend == "exact-cpu" and reply.value == 2**-24
+    assert len(set(reply.evidence.executions)) == 2
+
+
+def test_zero_divisor_downgrade():
+    """Even multiplying by zero cannot mask an undefined quotient."""
+
+    def invalid(x):
+        return 0 * (x[1] / (x[0] - x[0]))
+
+    with (
+        _entered(invalid) as visits,
+        pytest.raises(VerificationError, match="VR-SOURCE"),
+    ):
+        portable.evaluate(invalid, x=_vector())
+    assert not visits
+
+
+def test_altered_binding_downgrade():
+    """Stale bytes must reject before the original function runs."""
+    x = _vector()
+    plan = portable.compile(_ratio, x=x)
+    assert plan.route == "portable"
+    x.value[0] = 2
+    with _entered(_ratio) as visits, pytest.raises(VerificationError, match="VR-ENTRY"):
+        portable.evaluate(plan)
+    assert not visits
+
+
+@pytest.mark.parametrize("reply", [b"false", b"[]", b"{}"])
+def test_failed_checker_downgrade(monkeypatch, reply):
+    """A malformed checker response cannot become a capability miss."""
+    monkeypatch.setattr(runtime.checker, "evaluate_exact", lambda *a, **kw: reply)
+    with (
+        _entered(_ratio) as visits,
+        pytest.raises(VerificationError, match="VR-SOURCE"),
+    ):
+        portable.evaluate(_ratio, x=_vector())
+    assert not visits
+
+
+@pytest.mark.parametrize(
+    "fault", ["trace", "worker", "overflow", "admission", "mismatch"]
+)
+def test_internal_error_downgrade(monkeypatch, fault):
+    """A fault during capture or after dispatch cannot schedule Python."""
+    plan = portable.compile(_ratio, x=_vector())
+    assert plan.route == "portable"
+    errors = {"worker": RuntimeError, "overflow": OverflowError}
+
+    def fail(*args, **kw):
+        if fault == "trace":
+            raise runtime.numpy.Unsupported("unsupported_operation")
+        if fault == "admission":
+            return None
+        if fault == "mismatch":
+            return (("value", Fraction(100)),)
+        raise errors[fault]("execution fault")
+
+    if fault == "trace":
+        monkeypatch.setattr(runtime.numpy, "_check_numpy", fail)
+    else:
+        monkeypatch.setattr(
+            runtime, "admit" if fault == "admission" else "_dispatch", fail
+        )
+    with (
+        _entered(_ratio) as visits,
+        pytest.raises(errors.get(fault, VerificationError)),
+    ):
+        portable.evaluate(plan)
+    assert not visits
+
+
+def test_missing_or_broken_binary(tmp_path, monkeypatch):
+    """A missing build is optional. A corrupt selected library is a fault."""
+    binary = tmp_path / "broken.so"
+    monkeypatch.setattr(radix, "_target", lambda: (binary, []))
+    assert radix._load() is None
+    binary.write_bytes(b"invalid library")
+    with pytest.raises(RuntimeError, match="VR-STOP"):
+        radix._load()
+
+
+def test_fallback_transitions():
+    """Replay all authority combinations against an independent decision table."""
+    project = Path(__file__).resolve().parents[1] / "lean"
+    subprocess.run(
+        ["lake", "build", "Portable.Certification.Fallback"], cwd=project, check=True
+    )
+    lines = [
+        "import Portable.Certification.Fallback",
+        "open Portable.Certification.Routing",
+    ]
+    for host in (False, True):
+        for gpu in (False, True):
+            for screen in (False, True):
+                policy = f"(⟨{host},{gpu},{screen}⟩ : Authority)".replace(
+                    "True", "true"
+                ).replace("False", "false")
+                fallback = ".running .cpuExact" if host else ".stopped"
+                refine = ".running .deviceExact" if gpu else fallback
+                start = ".running .deviceScreen" if screen else refine
+                cases = [
+                    (".ready", ".capable", start),
+                    (".ready", ".unavailable", fallback),
+                ]
+                for case in ("rounding", "sign"):
+                    cases.append(
+                        ("(.running .deviceScreen)", f"(.inconclusive .{case})", refine)
+                    )
+                for phase in (
+                    "(.running .deviceScreen)",
+                    "(.running .deviceExact)",
+                    "(.running .cpuExact)",
+                ):
+                    for signal in (
+                        ".unavailable",
+                        ".requestNative",
+                        "(.failed .execution)",
+                        "(.failed .malformed)",
+                        "(.failed .verification)",
+                    ):
+                        cases.append((phase, signal, ".stopped"))
+                for phase, signal, expected in cases:
+                    lines.append(
+                        f"#guard transition {policy} {phase} {signal} == {expected}"
+                    )
+    replay = subprocess.run(
+        ["lake", "env", "lean", "--stdin"],
+        cwd=project,
+        input="\n".join(lines) + "\n",
         capture_output=True,
         text=True,
     )

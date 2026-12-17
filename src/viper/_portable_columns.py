@@ -601,6 +601,14 @@ def _rounded(v: Exact, kind: type) -> _Array:
     return np.fromiter((int(x) / y for x, y in pairs), kind)
 
 
+def _retry_rows(flags: _Array) -> _Array:
+    """Only a complete Boolean mask can request exact refinement."""
+    at = np.flatnonzero(flags)
+    if at.size and flags.max() != 1:
+        raise ArithmeticError("invalid refinement mask")
+    return at
+
+
 def _short_product(
     node: tree.Node, cols: dict[str, Column], output: str
 ) -> Program | None:
@@ -675,7 +683,8 @@ def _short_product(
 
     def rounded() -> _Array:
         out = np.empty(rows, kind)
-        if lib.adaptive_products(ptr, sp, out.ctypes.data, rows, width, single) < 0:
+        count = lib.adaptive_products(ptr, sp, out.ctypes.data, rows, width, single)
+        if type(count) is not int or not 0 <= count <= rows:
             raise ArithmeticError("unsupported floating-point mode")
         if unsafe.size:
             for i, row in zip(unsafe, exceptional, strict=True):
@@ -740,14 +749,21 @@ def _quotient(node: tree.Node, cols: dict[str, Column], output: str) -> Program 
 
     def run() -> _Array:
         out = np.empty(rows, kind)
-        retry = np.empty(rows, dtype=np.uint32)
+        retry = np.full(rows, rows, dtype=np.uint32)
         count = lib.adaptive_quotient(
             pointers, out.ctypes.data, rows, single, retry.ctypes.data
         )
-        if not 0 <= count <= rows:
+        if type(count) is not int or not 0 <= count <= rows:
             raise ArithmeticError("invalid quotient screen or floating-point mode")
+        # SIMD emits strictly ascending indices. The odd tail always needs
+        # exact evaluation, since the pair kernel leaves that row unwritten.
+        indices = retry[:count]
+        if (rows % 2 and (not count or indices[-1] != rows - 1)) or (
+            count and (indices[-1] >= rows or np.any(indices[1:] <= indices[:-1]))
+        ):
+            raise ArithmeticError("invalid quotient refinement indices")
         if count:
-            for i in retry[:count]:
+            for i in indices:
                 x, y, z, d, e = (Fraction(float(v[i])) for v in arrays)
                 q = (x * y + z) / (d + e)
                 out[i] = _round32(q.numerator, q.denominator) if single else float(q)
@@ -829,7 +845,7 @@ def _literal_shift(
 
     def run() -> _Array:
         out = np.empty(rows, kind)
-        retry = np.empty(rows, np.uint8)
+        retry = np.full(rows, 2, np.uint8)
         lib.round_columns(
             rows,
             1,
@@ -844,7 +860,7 @@ def _literal_shift(
             out.ctypes.data,
             retry.ctypes.data,
         )
-        at = np.flatnonzero(retry)
+        at = _retry_rows(retry)
         if at.size:
             n, d = _integers(Column(a[at]))
             nums = np.frompyfunc(int, 1, 1)(n) * q + p * d
@@ -991,7 +1007,7 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
 
     def evaluate() -> _Array:
         out = np.empty(rows, kind)
-        retry = np.empty(rows, np.uint8)
+        retry = np.full(rows, 2, np.uint8)
         lib.round_columns(
             rows,
             width,
@@ -1004,7 +1020,7 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
             out.ctypes.data,
             retry.ctypes.data,
         )
-        at = np.flatnonzero(retry)
+        at = _retry_rows(retry)
         if at.size:
             out[at] = refine(at)
         return out
@@ -1194,7 +1210,7 @@ def _circuit(b: _Builder, q: _Ratio, rows: int, output: str) -> Program | None:
     # Retain the immutable operand buffers alongside their prepared pointers.
     def run() -> _Array:
         result = np.empty(rows, kind)
-        retry = np.empty(rows, np.uint8)
+        retry = np.full(rows, 2, np.uint8)
         lib.run_columns(
             meta.ctypes.data,
             program.ctypes.data,
@@ -1206,7 +1222,7 @@ def _circuit(b: _Builder, q: _Ratio, rows: int, output: str) -> Program | None:
             result.ctypes.data,
             retry.ctypes.data,
         )
-        at = np.flatnonzero(retry)
+        at = _retry_rows(retry)
         if at.size:
             data = {v: b.data[v][at] for v in order if v.op == "read"}
             n, d = _kernel(data, roots, object, len(at))()

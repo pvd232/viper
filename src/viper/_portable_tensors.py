@@ -104,6 +104,20 @@ def normalize(framework: str, call: Call) -> Call:
     return Call(op, call.args, tuple(options.items()))
 
 
+def check_configuration(framework: str) -> None:
+    """Decline unsupported specialization settings before tracing."""
+    if framework != "JAX":
+        return
+    import jax  # noqa: PLC0415
+
+    if jax.config.jax_disable_jit or jax.config.jax_default_matmul_precision not in (
+        None,
+        "highest",
+        "float32",
+    ):
+        raise Unsupported("unsupported_option")
+
+
 def check(
     framework: str,
     body: FunctionType,
@@ -206,12 +220,6 @@ def _jax(
 ) -> Observed:
     import jax  # noqa: PLC0415
 
-    if jax.config.jax_disable_jit or jax.config.jax_default_matmul_precision not in (
-        None,
-        "highest",
-        "float32",
-    ):
-        raise Unsupported("unsupported_option")
     args = tuple(
         jax.ShapeDtypeStruct(shape, np.float32, weak_type=False) for _, shape in shapes
     )

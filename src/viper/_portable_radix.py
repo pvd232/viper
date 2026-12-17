@@ -145,8 +145,10 @@ def _load() -> ct.CDLL | None:
             ):
                 fn.restype = flag
         return lib
-    except (AttributeError, OSError):
-        return None
+    except (AttributeError, OSError) as exc:
+        # A missing optional build is a capability miss. A selected binary
+        # that fails to load or lacks required symbols is a broken installation.
+        raise RuntimeError("VR-STOP invalid installed radix library") from exc
 
 
 _LIB = _load() if __name__ != "__main__" else None

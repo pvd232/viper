@@ -1,9 +1,11 @@
 """Compare optimized plans against exact arithmetic at every dispatch boundary."""
 
+import ctypes as ct
 import gc
 import math
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -153,3 +155,74 @@ def test_without_library(monkeypatch):
     assert isinstance(out, np.ndarray)
     assert out.tolist() == [-0.75, 0.0]
     assert not _shift(a[:, 0], "binary64", 1, 3).route.startswith("separated-")
+
+
+@pytest.mark.parametrize(
+    "indices", [(0, 0, 4), (2, 1, 4), (0, 5, 4), (1, 2), (), (0, 1, 2, 3, 4, 4)]
+)
+def test_reject_invalid_retry_indices(indices, monkeypatch):
+    """A duplicated, missing, out-of-range or unsorted retry invalidates the batch."""
+    raw = np.ones((5, 5), np.float64)
+    x, y, z, d, e = [t.ScalarInput(binding=name) for name in "uvwrs"]
+    node = _binary("div", _binary("add", _binary("mul", x, y), z), _binary("add", d, e))
+    inputs = {k: c.Column(a) for k, a in zip("uvwrs", raw, strict=True)}
+
+    def corrupt(pointers, out, n, single, buffer):
+        # Stay within the allocated buffer even when the count is invalid.
+        data = (ct.c_uint32 * n).from_address(buffer)
+        for i, position in enumerate(indices[:n]):
+            data[i] = position
+        return len(indices)
+
+    monkeypatch.setattr(
+        c.radix,
+        "_LIB",
+        SimpleNamespace(adaptive_ready=lambda: 1, adaptive_quotient=corrupt),
+    )
+    plan = c.prepare(node, inputs, "binary64")
+    assert plan.route == "adaptive-circuit-binary64"
+    with pytest.raises(ArithmeticError, match="invalid quotient"):
+        plan.run()
+
+
+@pytest.mark.parametrize("bad", [2, 127, 255])
+def test_reject_invalid_refinement_flag(bad):
+    """An unwritten or malformed flag cannot authorize the exact retry path."""
+    flags = np.array([0, 1, bad], dtype=np.uint8)
+    with pytest.raises(ArithmeticError, match="invalid refinement"):
+        c._retry_rows(flags)
+    assert c._retry_rows(flags[:2]).tolist() == [1]
+
+
+def test_ambiguous_quotient_exact_retry(monkeypatch):
+    """A valid ambiguous row must discard its estimate and recompute the exact ratio."""
+    raw = np.array(
+        [
+            [1.0, 2.0, 3.0],
+            [1.0, 2.0, 3.0],
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [2.0, 2.0, 2.0],
+        ]
+    )
+    x, y, z, d, e = [t.ScalarInput(binding=name) for name in "uvwrs"]
+    node = _binary("div", _binary("add", _binary("mul", x, y), z), _binary("add", d, e))
+    inputs = {k: c.Column(a) for k, a in zip("uvwrs", raw, strict=True)}
+
+    def ambiguous(pointers, out, n, single, buffer):
+        data = (ct.c_uint32 * n).from_address(buffer)
+        data[:] = range(n)
+        output = (ct.c_double * n).from_address(out)
+        output[:] = [float("nan")] * n
+        return n
+
+    monkeypatch.setattr(
+        c.radix,
+        "_LIB",
+        SimpleNamespace(adaptive_ready=lambda: 1, adaptive_quotient=ambiguous),
+    )
+    plan = c.prepare(node, inputs, "binary64")
+    assert plan.route == "adaptive-circuit-binary64"
+    result = plan.run()
+    assert isinstance(result, np.ndarray)
+    assert result.tolist() == [float(Fraction(i * i, 3)) for i in (1, 2, 3)]

@@ -560,12 +560,16 @@ def capture(
             raise Unsupported("unsupported_shape")
         fields.append((label, node))
 
-    if framework != "NumPy":
-        observed = tensors.check(
-            framework, body, tuple(shapes), expected, outputs, named, functions
-        )
-    else:
-        observed = _check_numpy(body, tuple(shapes), expected, outputs, named)
+    tensors.check_configuration(framework)
+    try:
+        if framework != "NumPy":
+            observed = tensors.check(
+                framework, body, tuple(shapes), expected, outputs, named, functions
+            )
+        else:
+            observed = _check_numpy(body, tuple(shapes), expected, outputs, named)
+    except Unsupported as exc:
+        raise VerificationError("VR-STOP capability change during trace") from exc
     return Capture(
         hashlib.sha256(source.encode()).hexdigest(),
         named,
