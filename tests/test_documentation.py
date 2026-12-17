@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import itertools
 import json
 import re
 import shlex
+import sys
 import tomllib
 from pathlib import Path
 
@@ -395,3 +397,60 @@ def test_gpu_checklist_preserves_contract_headings() -> None:
         (title, "../contracts/portable-gpu.md#" + title.lower().replace(" ", "-"))
         for title in headings
     ]
+
+
+@pytest.mark.documentation(
+    ("docs/engineering/packed-diagnostics.md", "sh", (0, 1)),
+    ("docs/engineering/packed-diagnostics.md", "python", (0,)),
+    ("docs/engineering/radix.md", "bash", (0,)),
+    ("docs/engineering/radix.md", "python", (0, 1)),
+    ("docs/engineering/radix.md", "math", (0,)),
+)
+def test_portable_build_examples() -> None:
+    """Run the documented native builds, arithmetic examples and proof checks."""
+    packed = (ROOT / "docs/engineering/packed-diagnostics.md").read_text()
+    radix = (ROOT / "docs/engineering/radix.md").read_text()
+    build, checks = code_blocks(packed, "sh")
+    for script in (build, *code_blocks(radix, "bash"), checks):
+        subprocess.run(["bash", "-ec", script], cwd=ROOT, check=True)
+    examples = python_blocks(radix)
+    # Prepare a real authorized call and two opposite signed projections in a
+    # fresh interpreter so the newly built native library is visible.
+    setup = """
+from tests.test_packed_diagnostics import bank
+from tests.test_portable_gram import _bank
+import numpy as np
+request = _bank(np.array([[1, 2], [2, 3]], dtype="<f4"), [(0, 1), (1, 0)])
+inclusion_mask = np.array([[True, False]], dtype=bool)
+admitted_batch = bank([-4, 3], 1)
+indices = np.array([[0], [1]], dtype=np.int64)
+coefficients, divisor, field = [[1]], 1, 0
+"""
+    verify = """
+assert signs.tolist() == [-1, 1]
+assert counts.tolist() == [[2, 1, 0], [1, 1, 0]]
+assert ordered is not None
+assert tuple(value for _, value in results) == (8, 8)
+"""
+    source = "\n".join([setup, *python_blocks(packed), *examples, verify])
+    subprocess.run([sys.executable, "-c", source], cwd=ROOT, check=True)
+    (formula,) = code_blocks(radix, "math")
+    assert formula.strip() == "(x_i+x_j)(y_i+y_j)-x_i y_i-x_j y_j."
+    for a, b, c, d in itertools.product((-2, 0, 1), repeat=4):
+        assert (a + b) * (c + d) - a * c - b * d == a * d + b * c
+
+
+@pytest.mark.documentation(
+    ("docs/explanation/portable-compiler-decisions.md", "python", (0,)),
+)
+def test_documented_restart_separation() -> None:
+    """Check the published expression against the bilinear difference identity."""
+    guide = ROOT / "docs/explanation/portable-compiler-decisions.md"
+    (example,) = python_blocks(guide.read_text())
+    namespace = {}
+    exec(compile(example, str(guide), "exec"), namespace)
+    torch = namespace["torch"]
+    a, b, c, d = torch.tensor([[1.0, 2], [2, 1], [3, 1], [1, -1]])
+    gap = namespace["restart_separation"]
+    assert gap(a, b, c, d) == torch.dot(a - b, c - d) / 2
+    assert gap(a, b, c, a) == -gap(b, a, c, a) != 0

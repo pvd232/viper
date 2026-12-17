@@ -462,3 +462,107 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 | [plans/cloud-offload/CFO-PB-01/replace/tests/conftest.py](../../plans/cloud-offload/CFO-PB-01/replace/tests/conftest.py) | Classify every test module by validation cost and owned domain. |
 | [plans/protocol-consolidation/PC-PB-05/measure_preflight.py](../../plans/protocol-consolidation/PC-PB-05/measure_preflight.py) | Measure a fixed local preflight workload before and after consolidation. |
 | [test_script.py](../../test_script.py) | One-off source rewrite. Running this file edits the output model in place. It is outside the test suite. |
+
+## Compiler, registry and ontology additions
+
+| Source | Responsibility |
+| --- | --- |
+| [delayed_start.py](../../evidence/portable-compiler/W1-PB-05/reader-timeout/delayed_start.py) | Exercise a launch delay longer than the old deadline, using real Lean. |
+| [TimedCoordinates.lean](../../evidence/portable-compiler/W1-PB-05/timing/TimedCoordinates.lean) | Define timed coordinates operations for portable evaluation. |
+| [probe.py](../../evidence/portable-compiler/W1-PB-05/timing/probe.py) | Implement probe operations. |
+| [AuditBilinear.lean](../../evidence/portable-compiler/W1-PB-06/bilinear/mac/AuditBilinear.lean) | Define audit bilinear operations for portable evaluation. |
+| [differential.py](../../evidence/portable-compiler/W1-PB-06/compact/differential.py) | Differential checks for the signed product path in an isolated checkout. |
+| [measure.py](../../evidence/portable-compiler/W1-PB-06/compact/measure.py) | Compare changing v1 expressions on the same authorized binary32 source. |
+| [verify.py](../../evidence/portable-compiler/W1-PB-06/compact/verify.py) | Implement verify operations. |
+| [matched.py](../../evidence/portable-compiler/W1-PB-06/packed/matched.py) | Exercise the compact compiler's live worker API with a real tensor and replay. |
+| [paired.py](../../evidence/portable-compiler/W1-PB-06/packed/paired.py) | Pair independent compiler runs and verify equality before retaining measurements. |
+| [profile_native.py](../../evidence/portable-compiler/W1-PB-06/packed/profile_native.py) | Implement profile native operations. |
+| [tile.py](../../evidence/portable-compiler/W1-PB-06/packed/tile.py) | Measure the fixed-work choices, preserving every requested product. |
+| [CheckCoordinates.lean](../../lean/CheckCoordinates.lean) | Run the coordinates conformance reader. |
+| [CheckExpansions.lean](../../lean/CheckExpansions.lean) | Run the expansions conformance reader. |
+| [CheckGeometry.lean](../../lean/CheckGeometry.lean) | Run the geometry conformance reader. |
+| [CheckMapping.lean](../../lean/CheckMapping.lean) | Run the mapping conformance reader. |
+| [CheckRational.lean](../../lean/CheckRational.lean) | Run the rational conformance reader. |
+| [CheckReductions.lean](../../lean/CheckReductions.lean) | Run the reductions conformance reader. |
+| [CheckSelection.lean](../../lean/CheckSelection.lean) | Run the selection conformance reader. |
+| [CheckSeries.lean](../../lean/CheckSeries.lean) | Run the series conformance reader. |
+| [CheckTreeSchema.lean](../../lean/CheckTreeSchema.lean) | Run the tree schema conformance reader. |
+| [GenerateLibrary.lean](../../lean/GenerateLibrary.lean) | Export the library declarations for Python generation. |
+| [Ontology.lean](../../lean/Ontology.lean) | Prove typed selection, publication, replay and observation laws. |
+| [Library.lean](../../lean/Ontology/Library.lean) | Specify the modules, class layouts, field roles and operations of the Python package. |
+| [Mapping.lean](../../lean/Ontology/Mapping.lean) | Prove projection recovery and distinguish declarations across modules. |
+| [Wire.lean](../../lean/Ontology/Wire.lean) | Define the record vocabulary and check publication and field order. |
+| [Accumulation.lean](../../lean/Portable/Certification/Accumulation.lean) | Prove the accumulation laws used in portable evaluation. |
+| [Adaptive.lean](../../lean/Portable/Certification/Adaptive.lean) | Prove the adaptive laws used in portable evaluation. |
+| [Bank.lean](../../lean/Portable/Certification/Bank.lean) | Prove the bank laws used in portable evaluation. |
+| [Bilinear.lean](../../lean/Portable/Certification/Bilinear.lean) | Prove the bilinear laws used in portable evaluation. |
+| [Compact.lean](../../lean/Portable/Certification/Compact.lean) | Prove the compact laws used in portable evaluation. |
+| [Coordinates.lean](../../lean/Portable/Certification/Coordinates.lean) | Prove the coordinates laws used in portable evaluation. |
+| [Cost.lean](../../lean/Portable/Certification/Cost.lean) | Prove the cost laws used in portable evaluation. |
+| [Direct.lean](../../lean/Portable/Certification/Direct.lean) | Prove the direct laws used in portable evaluation. |
+| [Energy.lean](../../lean/Portable/Certification/Energy.lean) | Prove the energy laws used in portable evaluation. |
+| [Expansions.lean](../../lean/Portable/Certification/Expansions.lean) | Prove the expansions laws used in portable evaluation. |
+| [Geometry.lean](../../lean/Portable/Certification/Geometry.lean) | Prove the geometry laws used in portable evaluation. |
+| [GeometryDecoder.lean](../../lean/Portable/Certification/GeometryDecoder.lean) | Prove the geometry decoder laws used in portable evaluation. |
+| [Gram.lean](../../lean/Portable/Certification/Gram.lean) | Prove the gram laws used in portable evaluation. |
+| [Mapping.lean](../../lean/Portable/Certification/Mapping.lean) | Prove the mapping laws used in portable evaluation. |
+| [Moments.lean](../../lean/Portable/Certification/Moments.lean) | Prove the moments laws used in portable evaluation. |
+| [PackedDiagnostic.lean](../../lean/Portable/Certification/PackedDiagnostic.lean) | Prove the packed diagnostic laws used in portable evaluation. |
+| [Prepared.lean](../../lean/Portable/Certification/Prepared.lean) | Prove the prepared laws used in portable evaluation. |
+| [Radix.lean](../../lean/Portable/Certification/Radix.lean) | Prove the radix laws used in portable evaluation. |
+| [Rational.lean](../../lean/Portable/Certification/Rational.lean) | Prove the rational laws used in portable evaluation. |
+| [Reductions.lean](../../lean/Portable/Certification/Reductions.lean) | Prove the reductions laws used in portable evaluation. |
+| [Resident.lean](../../lean/Portable/Certification/Resident.lean) | Prove the resident laws used in portable evaluation. |
+| [Reuse.lean](../../lean/Portable/Certification/Reuse.lean) | Prove the reuse laws used in portable evaluation. |
+| [ScalarInputs.lean](../../lean/Portable/Certification/ScalarInputs.lean) | Prove the scalar inputs laws used in portable evaluation. |
+| [Selection.lean](../../lean/Portable/Certification/Selection.lean) | Prove the selection laws used in portable evaluation. |
+| [SeriesDecoder.lean](../../lean/Portable/Certification/SeriesDecoder.lean) | Prove the series decoder laws used in portable evaluation. |
+| [SparseResidual.lean](../../lean/Portable/Certification/SparseResidual.lean) | Prove the sparse residual laws used in portable evaluation. |
+| [Statistics.lean](../../lean/Portable/Certification/Statistics.lean) | Prove the statistics laws used in portable evaluation. |
+| [Versioned.lean](../../lean/Portable/Certification/Versioned.lean) | Prove the versioned laws used in portable evaluation. |
+| [Wide.lean](../../lean/Portable/Certification/Wide.lean) | Prove the wide laws used in portable evaluation. |
+| [Coordinates.lean](../../lean/Portable/Coordinates.lean) | Define coordinates operations for portable evaluation. |
+| [ExpressionTree.lean](../../lean/Portable/ExpressionTree.lean) | Define expression tree operations for portable evaluation. |
+| [Geometry.lean](../../lean/Portable/Geometry.lean) | Define geometry operations for portable evaluation. |
+| [GeometryDecoder.lean](../../lean/Portable/GeometryDecoder.lean) | Define geometry decoder operations for portable evaluation. |
+| [Mapping.lean](../../lean/Portable/Mapping.lean) | Prove projection recovery and distinguish declarations across modules. |
+| [Rational.lean](../../lean/Portable/Rational.lean) | Define rational operations for portable evaluation. |
+| [RationalDecoder.lean](../../lean/Portable/RationalDecoder.lean) | Define rational decoder operations for portable evaluation. |
+| [Reductions.lean](../../lean/Portable/Reductions.lean) | Define reductions operations for portable evaluation. |
+| [Selection.lean](../../lean/Portable/Selection.lean) | Define selection operations for portable evaluation. |
+| [SeriesDecoder.lean](../../lean/Portable/SeriesDecoder.lean) | Define series decoder operations for portable evaluation. |
+| [Statistics.lean](../../lean/Portable/Statistics.lean) | Define statistics operations for portable evaluation. |
+| [CheckRational.lean](../../plans/portable-compiler/W1-PB-05/add/CheckRational.lean) | Run the rational conformance reader. |
+| [_ontology.py](../../src/viper/_ontology.py) | Generated by tools/generate_lean_models.py from Ontology.Wire. |
+| [_packed_diagnostics.py](../../src/viper/_packed_diagnostics.py) | Packed exact diagnostic arithmetic and scoped reuse for admitted inputs. |
+| [_portable_bank.py](../../src/viper/_portable_bank.py) | Authenticate complete groups from a checked source using a detached Merkle root. |
+| [_portable_energy.py](../../src/viper/_portable_energy.py) | Prepare exact sums of squares for integer operands of any shape. |
+| [_portable_gram.py](../../src/viper/_portable_gram.py) | Prepare exact CPU Gram evaluations for authenticated direct dot requests. |
+| [_portable_planning.py](../../src/viper/_portable_planning.py) | Build one-dot alternatives inside an authenticated, shared v1 graph. |
+| [_portable_prepared.py](../../src/viper/_portable_prepared.py) | Prepare one authenticated v1 scalar for repeated exact CPU arithmetic. |
+| [_portable_radix.py](../../src/viper/_portable_radix.py) | Choose an exact ordered dot kernel after admission. |
+| [_portable_resident.py](../../src/viper/_portable_resident.py) | Bind changing v1 fields to private exact rows for one worker authorization. |
+| [_portable_reuse.py](../../src/viper/_portable_reuse.py) | Bind exact CPU work to the lifetime of one authenticated worker request. |
+| [_portable_scalar.py](../../src/viper/_portable_scalar.py) | Generated by tools/generate_lean_models.py from Portable.Rational.Scalar. |
+| [_portable_scalar_inputs.py](../../src/viper/_portable_scalar_inputs.py) | Resolve scalar inputs from the approved plan before any arithmetic. |
+| [_portable_tree.py](../../src/viper/_portable_tree.py) | Generated by tools/generate_lean_models.py from Portable.Rational.Tree.Layer. |
+| [_portable_wide.py](../../src/viper/_portable_wide.py) | Plan exact CPU dot products from integer operand bounds. |
+| [_projections.py](../../src/viper/_projections.py) | Generated by tools/generate_library.py from Ontology.Library. |
+| [ontology.py](../../src/viper/ontology.py) | Register immutable owners and resolve their ordered selections. |
+| [test_packed_diagnostics.py](../../tests/test_packed_diagnostics.py) | Differential and lifetime tests for generic packed operations. |
+| [test_portable_bank.py](../../tests/test_portable_bank.py) | Exercise detached complete-group proofs against the production source scan. |
+| [test_portable_compact.py](../../tests/test_portable_compact.py) | Check compilation against exact Python operands and the authorized evaluator. |
+| [test_portable_coordinates.py](../../tests/test_portable_coordinates.py) | Check strict named tabulation and exact coordinate reads. |
+| [test_portable_gram.py](../../tests/test_portable_gram.py) | Check exact Gram lowering, strict admission, ordering and integer overflow. |
+| [test_portable_planning.py](../../tests/test_portable_planning.py) | Check exact factor discovery on resolved graph nodes before cost selection. |
+| [test_portable_prepared.py](../../tests/test_portable_prepared.py) | Compare prepared arithmetic with the original exact v1 evaluator. |
+| [test_portable_radix.py](../../tests/test_portable_radix.py) | Independent oracle, eligibility, fallback, graph and native correspondence. |
+| [test_portable_rational.py](../../tests/test_portable_rational.py) | Compare the generated scalar model with Lean and an independent Fraction oracle. |
+| [test_portable_reductions.py](../../tests/test_portable_reductions.py) | Check exact reductions, mapping and statistics against Python fractions. |
+| [test_portable_resident.py](../../tests/test_portable_resident.py) | Check exact field changes, isolation and source reuse inside a resident worker. |
+| [test_portable_reuse.py](../../tests/test_portable_reuse.py) | Check scoped reuse, authenticating the complete request before any dispatch. |
+| [test_portable_routing.py](../../tests/test_portable_routing.py) | Test bindings at issuance, start, publication and authenticated reload. |
+| [test_portable_scalar_inputs.py](../../tests/test_portable_scalar_inputs.py) | Check the complete source-to-scalar path with real NPZ data and Lean. |
+| [test_portable_selection.py](../../tests/test_portable_selection.py) | Compare ordered selection and local reads with exact Python observations. |
+| [test_portable_tree.py](../../tests/test_portable_tree.py) | Exercise recursive v2 formulas against the compiled artifact checker. |
+| [generate_library.py](../../tools/generate_library.py) | Link Lean declarations with Python operations and check the checked-in package. |

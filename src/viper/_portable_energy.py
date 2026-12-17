@@ -3,7 +3,6 @@
 import ctypes as ct
 import hashlib
 import platform
-import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,6 +14,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from numpy.typing import NDArray
 
+from . import _subprocess as subprocess
 from .evidence import VerificationError
 
 _SOURCE = Path(__file__).with_suffix(".c")

@@ -3,7 +3,6 @@
 import ctypes
 import os
 import random
-import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -21,6 +20,7 @@ from tests.test_portable_gram import _bank
 from viper import _packed_diagnostics as pd
 from viper import _portable_radix as rd
 from viper import _portable_resident as resident
+from viper import _subprocess as subprocess
 from viper.evidence import VerificationError
 
 _setup = _sharing_cases.sharing_environment

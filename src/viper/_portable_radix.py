@@ -11,7 +11,6 @@ import ctypes as ct
 import hashlib
 import math
 import platform
-import subprocess
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -22,6 +21,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from numpy.typing import NDArray
 
+from . import _subprocess as subprocess
 from ._portable_sharing import units
 from .evidence import VerificationError
 
