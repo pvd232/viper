@@ -74,10 +74,14 @@ class Record(ProtocolModel):
     verification: _Reply
 
 
-def _output(result: Result) -> list[object]:
+def _reply_tape(result: Result, mode: graph.Mode) -> tuple[object, object]:
     """Bind both the rational and the sign, including underflow to signed zero."""
     q = result.value
-    return [["value", [result.bits, [q.numerator, [q.denominator, result.negative]]]]]
+    trace = result.trace
+    if trace.mode != mode:
+        raise VerificationError("VR-V2 unexpected sharing policy")
+    answer = "value", (result.bits, (q.numerator, (q.denominator, result.negative)))
+    return answer, (trace.occurrences, (trace.nodes, trace.visits))
 
 
 def _calculate(request: Request, files: Files, record: Record | None = None) -> Result:
@@ -105,13 +109,19 @@ def _calculate(request: Request, files: Files, record: Record | None = None) -> 
             left, right = record.measurement.result, record.verification.result
             try:
                 checker.confirm(
-                    "VR-OUTPUT",
+                    "VR-V2-REPLAY",
                     files.binary,
                     plan.checker,
-                    [
-                        [["value", [64, [True, original]]]],
-                        [_output(left), _output(right)],
-                    ],
+                    (
+                        original,
+                        (
+                            request.mode == "shared",
+                            (
+                                _reply_tape(left, request.mode),
+                                _reply_tape(right, request.mode),
+                            ),
+                        ),
+                    ),
                 )
             except VerificationError as exc:
                 raise VerificationError("VR-V2 reconstructed answer rejected") from exc

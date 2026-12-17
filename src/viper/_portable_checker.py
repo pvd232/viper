@@ -19,6 +19,8 @@ def _run(
         "VR-SCALAR",
         "VR-V2",
         "VR-SOURCE",
+        "VR-PLAN-INVENTORY",
+        "VR-V2-REPLAY",
         "VR-PLAN",
         "VR-OUTPUT",
         "VR-ORIGINAL",
@@ -30,7 +32,11 @@ def _run(
     reply: bytes | None,
 ) -> bytes:
     """Send separate request and wire text without accepting partial stdout."""
-    if rule == "VR-ORIGINAL":
+    if rule == "VR-PLAN-INVENTORY":
+        mode = "--verify-plan-inventory"
+    elif rule == "VR-V2-REPLAY":
+        mode = "--verify-v2-replay"
+    elif rule == "VR-ORIGINAL":
         mode = "--verify-original"
     elif rule == "VR-WORDS":
         mode = "--verify-words"
@@ -53,7 +59,7 @@ def _run(
         _, before = identify_path(binary, expected=expected)
     except (ValueError, OSError) as exc:
         # The v1 audit exposes source and executable identity errors directly.
-        if rule == "VR-ORIGINAL":
+        if rule in ("VR-ORIGINAL", "VR-PLAN-INVENTORY"):
             raise
         raise VerificationError(f"{rule} cannot replay request") from exc
     try:
@@ -119,7 +125,14 @@ def evaluate_exact(
 
 
 def confirm(
-    rule: Literal["VR-PLAN", "VR-OUTPUT", "VR-ORIGINAL", "VR-WORDS"],
+    rule: Literal[
+        "VR-PLAN-INVENTORY",
+        "VR-V2-REPLAY",
+        "VR-PLAN",
+        "VR-OUTPUT",
+        "VR-ORIGINAL",
+        "VR-WORDS",
+    ],
     binary: Path,
     expected: FileIdentity,
     packet: object,

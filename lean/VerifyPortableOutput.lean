@@ -1,3 +1,5 @@
+import Portable.Certification.PlanReplay
+import Portable.Certification.WorkerReplay
 import Portable.Certification.Arithmetic
 import Portable.Certification.Source
 import Portable.Certification.Scientific
@@ -84,9 +86,14 @@ private def summarize (text : String) : Except String Lean.Json := do
 /-- Read the caller’s request in both modes, with the same depth limit. -/
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["--verify-plan-inventory"] | ["--verify-v2-replay"]
   | ["--verify-outputs"] | ["--verify-selection"] | ["--verify-original"] | ["--verify-words"] =>
     let .ok packet := Lean.Json.parse (← (← IO.getStdin).readToEnd) | return 2
-    let verdict := if args == ["--verify-selection"] then
+    let verdict := if args == ["--verify-plan-inventory"] then
+        Portable.Certification.PlanReplay.packet packet
+      else if args == ["--verify-v2-replay"] then
+        Portable.Certification.WorkerReplay.packet packet
+      else if args == ["--verify-selection"] then
         Portable.Certification.Arithmetic.checkPacket packet
       else if args == ["--verify-original"] then
         Portable.Certification.Arithmetic.checkOriginal packet

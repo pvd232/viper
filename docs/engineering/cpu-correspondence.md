@@ -33,8 +33,9 @@ and the first minimum of a reconstructed cost vector. The theorem
 evaluation of the decoded job. The [parent](../../src/viper/_portable_trace.py)
 expands each proposed bilinear product and compares every coefficient and
 ordered operand visit with the original node. It rebuilds the candidate
-programs and their prices without invoking the selector. Candidate discovery
-and graph construction still share host code with the worker.
+programs and their prices without invoking the selector. Lean independently rebuilds the graph and alternatives from the original
+formula and ordered row keys. The Python reconstruction is a proposal that
+must match the independent result.
 
 ## Independent bounds and replay
 
@@ -59,8 +60,61 @@ evidence require their original checker and reader for historical replay.
 
 The proofs start at decoded expressions, selected inputs and submitted
 evidence. The host still supplies file identity checks, capture, authorization,
-physical traces and persistent storage. These checks do not establish a
+physical observations and persistent storage. These checks do not establish a
 machine-code refinement theorem or universal device certification. The
 [adversarial suite](../../tests/test_portable_independent_verification.py)
 exercises resealed forgeries, repeated operands, stale sources, negative
 underflow, denominator failures, incorrect minima and altered native words.
+
+## GPU-03 and RAT-03 release checks
+
+Both checks run during publication and fresh audit. They use the same pinned
+executable as the numerical checks. A clean authenticated load checks the
+identity of a previous publication and skips recomputation.
+
+### How a missing plan is detected
+
+The [plan checker](../../lean/Portable/Certification/PlanReplay.lean) reads
+the original typed job and the row keys in argument order. Equal values
+at different keys remain separate. It derives signed products in source
+order. Every candidate must match the complete multiset of terms, including
+zero coefficients. The guard checks the original operand sequence before
+using a factored product. The proofs cover arbitrary rational weights and
+dimensions, injective role renaming and changes to output names.
+
+The resident search starts with the reference and then tries all matches
+together. It takes up to 30 further subsets in increasing cardinality and
+lexicographic order. A parent rewrite can hide a child. Only reachable rules
+remain, and duplicate programs collapse before pricing. Lean compares
+every operation, guard, rule index, ordered root, cost and the first minimum
+with the Python proposal. This proves the minimum over the declared search.
+A larger search could discover a cheaper implementation.
+
+For example, if both Python workers and the Python audit lose the cheaper
+alternative, the reference can still return the exact result. The independent
+inventory rejects the omission. The [regression suite](../../tests/test_portable_independent_verification.py)
+also covers a 64-subset workload truncated to 32 trials.
+
+### How a missing occurrence is detected
+
+The [v2 checker](../../lean/Portable/Certification/WorkerReplay.lean) reads
+the original v2 document, projection and requested sharing mode. It derives
+the syntax paths in postorder, interns full subexpressions under sharing
+and reconstructs every ordered edge and scoped visit. A map or zip body gets
+a fresh execution scope per application. An empty map still has a body in
+its syntax. That body has zero visits.
+
+For seven divided by seven the exact answer is one, the source has three
+occurrences, and shared execution visits two slots. The two occurrences of
+seven must both survive. Even if both workers and the Python auditor omit
+the same occurrence, the Lean checker rejects the record. See the
+[v2 controls](../../tests/test_portable_rational_replay.py).
+
+### Scope of the proofs
+
+The two acceptance equivalences apply to the decoded packets and the
+specified resident CPU policy. The original numerical check still runs.
+The host binds input files and row keys, starts the processes, observes
+their operations and protects stored identities. The tests exercise these
+boundaries with real workers and deliberate faults. Physical instruction
+execution and storage remain external to the Lean semantics.

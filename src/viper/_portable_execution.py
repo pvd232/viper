@@ -166,7 +166,7 @@ def check_original(
     if not publishing and record.numerical != audit:
         raise VerificationError("VR-INDEPENDENT changed numerical evidence")
     signs = tuple((q > 0) - (q < 0) for _, q in left.exact)
-    decision = tracing.reconstruct(source)
+    decision = tracing.reconstruct(source, checker, request, plan)
     for worker in (record.measurement, record.verification):
         if worker.trace_sha256 != tracing.digest(worker.trace, worker.result):
             raise VerificationError("VR-REPLAY detached trace or result")

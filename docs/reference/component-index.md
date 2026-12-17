@@ -573,6 +573,8 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 | [Coordinates.lean](../../lean/Portable/Certification/Coordinates.lean) | Prove the coordinates laws used in portable evaluation. |
 | [Arithmetic.lean](../../lean/Portable/Certification/Arithmetic.lean) | Bind signed enclosures, retry decisions and worker reports to the original v1 request. |
 | [OutputCheck.lean](../../lean/Portable/Certification/OutputCheck.lean) | Check ordered v2 outputs against the expanded rational expression at either binary width. |
+| [PlanReplay.lean](../../lean/Portable/Certification/PlanReplay.lean) | Rebuild the resident alternatives, operations, prices and first minimum from source nodes. |
+| [WorkerReplay.lean](../../lean/Portable/Certification/WorkerReplay.lean) | Derive every v2 path, edge and scoped visit from the original expression before accepting a worker pair. |
 | [Planning.lean](../../lean/Portable/Certification/Planning.lean) | Prove legal plan composition and deterministic minimum selection. |
 | [RationalReplay.lean](../../lean/Portable/Certification/RationalReplay.lean) | Prove exact v2 replay and preservation of individual uses. |
 | [Cost.lean](../../lean/Portable/Certification/Cost.lean) | Prove the cost laws used in portable evaluation. |

@@ -293,3 +293,72 @@ def test_no_infinite_output(checker, width, exponent):
     largest = 0x7F7FFFFF if width == 32 else 0x7FEFFFFFFFFFFFFF
     for word in (largest, largest + 1):
         _verify(checker, _q(q), width, q, 1, False, word, accepted=False)
+
+
+def test_common_missing_plan(saved, tmp_path, checker, monkeypatch):
+    """Reproduce an omitted discovery with a valid but more expensive reference."""
+    plan, ref, _ = saved
+    path = tmp_path / "bank.npz"
+    request, _, rows = plans.resolve(plan, path)
+    g = sharing.keyed_graph(trace.scope(ref.authorization, "measurement"), plan, rows)
+    correct = trace.reconstruct(g, checker, request, plan)
+    assert len(correct.options) > 1
+    monkeypatch.setattr(planning, "discover_factors", lambda _: ())
+    assert len(planning.choose(g, planning.Prices()).options) == 1
+    with pytest.raises(VerificationError, match="VR-PLAN-INVENTORY rejected by Lean"):
+        trace.reconstruct(g, checker, request, plan)
+    with pytest.raises(VerificationError, match="VR-PLAN-INVENTORY rejected by Lean"):
+        execution.audit(plan, ref, artifact=path, checker=checker, store=tmp_path)
+
+
+@pytest.mark.parametrize("case", ["price", "source", "root", "guard", "duplicate"])
+def test_inventory_replay(saved, tmp_path, checker, case):
+    """Mutate the checker packet after host verification of all proof edges."""
+    plan, ref, _ = saved
+    request, _, rows = plans.resolve(plan, tmp_path / "bank.npz")
+    g = sharing.keyed_graph(trace.scope(ref.authorization, "measurement"), plan, rows)
+    decision = planning.choose(g, planning.Prices())
+    packet = json.loads(json.dumps(trace.inventory_packet(g, decision, request, plan)))
+    verifier.confirm("VR-PLAN-INVENTORY", checker, plan.checker, packet)
+    keys, (programs, (prices, _)) = packet[1]
+    if case == "price":
+        prices[0] += 1
+    elif case == "source":
+        keys[-1] = keys[-2]
+    elif case == "root":
+        programs[0]["roots"].reverse()
+    elif case == "guard":
+        next(n for n in programs[1]["nodes"] if n["tag"] == "guard")["args"].pop(0)
+    else:
+        programs.append(programs[0])
+        prices.append(prices[0])
+    with pytest.raises(VerificationError, match="VR-PLAN-INVENTORY rejected by Lean"):
+        verifier.confirm("VR-PLAN-INVENTORY", checker, plan.checker, packet)
+
+
+def test_capped_unfamiliar_inventory(tmp_path, checker):
+    """Compare every program after the bounded search truncates 64 choices."""
+    p = fixtures.examples.portable
+    path = tmp_path / "bank.npz"
+    base = fixtures.examples._example(checker, path)
+    roles = ("wind", "tide", "rain", "air", "ice", "sun")
+    vectors = tuple(p.input(role, fixtures.examples.COLUMNS) for role in roles)
+    fields = {}
+    for i, current in enumerate(vectors):
+        other = vectors[(i + 1) % len(roles)]
+        ref = vectors[(i + 2) % len(roles)]
+        fields[f"delta_{i}"] = p.sub(p.dot(current, ref), p.dot(other, ref))
+    plan = p.plan(
+        source=base.source,
+        inventory=base.inventory,
+        checker=base.checker,
+        fields=fields,
+        keys=dict(zip(roles, (13, 15, 21, 40, 50, 60), strict=True)),
+    )
+    request, _, rows = plans.resolve(plan, path)
+    from_scope = sharing.Scope("source", "wind", "inventory", "review", "control")
+    g = sharing.keyed_graph(from_scope, plan, rows)
+    dec = trace.reconstruct(g, checker, request, plan)
+    assert len(dec.options) == planning.MAX_TRIALS == 32
+    assert len(dec.options[1].factors) == len(roles)
+    assert dec.costs[dec.winner] == min(dec.costs)

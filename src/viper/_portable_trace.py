@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import struct
 from fractions import Fraction
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, TypeAdapter
 
+from . import _portable_checker as verifier
 from . import _portable_planning as planning
 from . import _portable_scheduling as scheduling
 from . import _portable_sharing as sharing
@@ -279,7 +281,53 @@ def _check_factor(g: sharing.Graph, factor: planning.Factor) -> None:
         raise VerificationError("VR-PLAN proof changes coefficients or visits")
 
 
-def reconstruct(g: sharing.Graph) -> planning.Decision:
+def inventory_packet(
+    g: sharing.Graph, decision: planning.Decision, request: bytes, plan: Plan
+) -> object:
+    """Encode arithmetic with stable source indices independent of worker labels."""
+    leaves = {n.op: i for i, n in enumerate(g.nodes) if n.op.source is not None}
+
+    def describe(step: sharing.Node | planning.Guard) -> dict[str, object]:
+        tag, width, source, members, num, den = "guard", 0, 0, 0, 0, 1
+        if isinstance(step, sharing.Node):
+            op = step.op
+            tag, width = op.tag, len(op.axis or ())
+            if op.source is not None:
+                if op not in leaves:
+                    raise VerificationError("VR-PLAN unbound source")
+                source, members = leaves[op], len(op.source.members)
+            if op.factor is not None:
+                num, den = op.factor.as_integer_ratio()
+        return {
+            "tag": tag,
+            "args": step.children,
+            "width": width,
+            "source": source,
+            "members": members,
+            "num": num,
+            "den": den,
+        }
+
+    programs = [
+        {
+            "rules": [f.node for f in c.factors],
+            "nodes": [describe(n) for n in c.program.nodes],
+            "roots": [i for _, i in c.program.roots],
+        }
+        for c in decision.options
+    ]
+    return (
+        request.decode(),
+        (
+            [arg.key for arg in plan.arguments],
+            (programs, (decision.costs, decision.winner)),
+        ),
+    )
+
+
+def reconstruct(
+    g: sharing.Graph, binary: Path, request: bytes, plan: Plan
+) -> planning.Decision:
     """Rebuild every candidate and reprice it without calling the selector."""
     options = planning.candidates(g)
     if not options or options[0].factors or len(options) > planning.MAX_TRIALS:
@@ -293,7 +341,16 @@ def reconstruct(g: sharing.Graph) -> planning.Decision:
         if candidate.program != built:
             raise VerificationError("VR-PLAN invalid candidate graph")
         costs.append(sum(map(prices.work, built.nodes)))
-    return planning.Decision(options, tuple(costs), costs.index(min(costs)))
+    decision = planning.Decision(options, tuple(costs), costs.index(min(costs)))
+    # Python's inventory is a proposal. Lean independently enumerates and
+    # lowers the bounded alternatives before accepting even the reference.
+    verifier.confirm(
+        "VR-PLAN-INVENTORY",
+        binary,
+        plan.checker,
+        inventory_packet(g, decision, request, plan),
+    )
+    return decision
 
 
 def check(

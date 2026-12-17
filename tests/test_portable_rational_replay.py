@@ -242,3 +242,60 @@ def test_shared_geometry(op, tmp_path: Path, checker: Path, monkeypatch):
     assert routes and expected.value == result.value and expected.bits == result.bits
     ref = _publish(request, files, tmp_path)
     assert _fresh(request, ref, replay.receipt_identity(ref), files, tmp_path) == result
+
+
+@pytest.mark.parametrize("case", ["occurrences", "nodes", "visits", "scope", "edge"])
+def test_common_trace_omission(tmp_path, checker, monkeypatch, case):
+    """A common Python failure must be visible in the independently derived tape."""
+    expr = tree.Binary(op="div", left=_q(7), right=_q(7))
+    request, files = _literal(checker, expr)
+    real_worker = diagnostics._worker_bytes
+    real_compute = replay.graph.compute
+
+    def mutate(trace):
+        if case == "scope":
+            trace["visits"][0][0].append(1)
+        elif case == "edge":
+            trace["nodes"][-1][1][0] = 1
+        else:
+            trace[case].pop()
+
+    def altered(job, *options):
+        raw = json.loads(real_worker(job, *options))
+        mutate(raw["result"]["trace"])
+        return json.dumps(raw).encode()
+
+    def faulty(*args):
+        value, trace = real_compute(*args)
+        raw = trace.model_dump(mode="json")
+        mutate(raw)
+        return value, replay.graph.Graph.model_validate_json(json.dumps(raw))
+
+    monkeypatch.setattr(diagnostics, "_worker_bytes", altered)
+    monkeypatch.setattr(replay.graph, "compute", faulty)
+    owner = diagnostics.new_origin("common")
+    with pytest.raises(VerificationError, match="VR-V2 reconstructed") as error:
+        replay.execute(request, files=files, origin=owner, store=tmp_path)
+    assert "VR-V2-REPLAY rejected by Lean" in str(error.value.__cause__)
+    assert not (tmp_path / owner.file).exists()
+
+
+def test_empty_body_and_nested_application(tmp_path, checker):
+    """The body is present on the syntax tape, even when it has zero visits."""
+    empty = tree.Coordinates(vector=tree.Tabulate(axis=(), cells=()))
+    invalid = tree.Binary(op="div", left=_q(1), right=_q(0))
+    count = tree.Reduce(op="count", source=tree.Map(source=empty, body=invalid))
+    x = ScalarInput(binding="x")
+    xs = tree.Coordinates(vector=tree.Tabulate(axis=("a", "b"), cells=(_q(3), _q(5))))
+    inner = tree.Reduce(op="sum", source=tree.Map(source=xs, body=x))
+    total = tree.Reduce(op="sum", source=tree.Map(source=xs, body=inner))
+    expr = tree.Binary(op="add", left=count, right=total)
+    request, files = _literal(checker, expr)
+    ref = _publish(request, files, tmp_path)
+    pin = replay.receipt_identity(ref)
+    result = _fresh(request, ref, pin, files, tmp_path)
+    assert result.value.numerator == 16
+    trace = result.trace
+    assert "div" in [op for op, _ in trace.nodes]
+    assert "div" not in [trace.nodes[i][0] for _, i in trace.visits]
+    assert len({scope for scope, _ in trace.visits}) == 7

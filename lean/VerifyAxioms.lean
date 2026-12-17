@@ -1,3 +1,5 @@
+import Portable.Certification.PlanReplay
+import Portable.Certification.WorkerReplay
 import Portable.Certification.Arithmetic
 import Ontology.Correspondence
 import Ontology.Reduction
@@ -67,6 +69,18 @@ run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
     ``Ontology.Reduction.compiler_distinct,
+    ``Portable.Certification.PlanReplay.rename_roles,
+    ``Portable.Certification.PlanReplay.rename_outputs,
+    ``Portable.Certification.PlanReplay.original_iff,
+    ``Portable.Certification.PlanReplay.matches_iff,
+    ``Portable.Certification.PlanReplay.weighted_correct,
+    ``Portable.Certification.PlanReplay.strict_product,
+    ``Portable.Certification.PlanReplay.acceptance_iff,
+    ``Portable.Certification.PlanReplay.reject_omission,
+    ``Portable.Certification.WorkerReplay.covers_iff,
+    ``Portable.Certification.WorkerReplay.faithful_iff,
+    ``Portable.Certification.WorkerReplay.acceptance_iff,
+    ``Portable.Certification.WorkerReplay.reject_omission,
     ``Portable.Certification.OutputCheck.cell_complete,
     ``Portable.Certification.Arithmetic.signed_block,
     ``Portable.Certification.Arithmetic.singleton,
@@ -631,6 +645,18 @@ run_cmd do
   ]
   let required := #[
     ``Ontology.Reduction.compiler_distinct,
+    ``Portable.Certification.PlanReplay.rename_roles,
+    ``Portable.Certification.PlanReplay.rename_outputs,
+    ``Portable.Certification.PlanReplay.original_iff,
+    ``Portable.Certification.PlanReplay.matches_iff,
+    ``Portable.Certification.PlanReplay.weighted_correct,
+    ``Portable.Certification.PlanReplay.strict_product,
+    ``Portable.Certification.PlanReplay.acceptance_iff,
+    ``Portable.Certification.PlanReplay.reject_omission,
+    ``Portable.Certification.WorkerReplay.covers_iff,
+    ``Portable.Certification.WorkerReplay.faithful_iff,
+    ``Portable.Certification.WorkerReplay.acceptance_iff,
+    ``Portable.Certification.WorkerReplay.reject_omission,
     ``Portable.Certification.OutputCheck.cell_complete,
     ``Portable.Certification.Arithmetic.signed_block,
     ``Portable.Certification.Arithmetic.singleton,
@@ -1209,4 +1235,40 @@ run_cmd do
     let actual ← getConstInfo target
     unless !ty.hasMVar && actual.levelParams.isEmpty &&
         (entryStatement actual.type).equal (entryStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+
+-- Reject weakened release predicates, including omission of a whole tape.
+open Lean Elab Command Portable.Certification.PlanReplay in
+run_cmd do
+  let target := ``Portable.Certification.PlanReplay.original_iff
+  let expected ← `(∀ (bs : Bindings) (fs : Portable.Optimization.Request)
+      (ps : List Program) (cs : List Nat) (i : Nat),
+      verify bs fs ps cs i = true ↔
+      (∃ nodes roots, original bs fs = some (nodes,roots) ∧ inventory nodes roots = some ps) ∧
+      cs = costs ps ∧ ∃ c, cs[i]? = some c ∧ (∀ p ∈ cs.take i, c < p) ∧
+        (∀ p ∈ cs.drop (i+1), c ≤ p))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Certification.WorkerReplay in
+run_cmd do
+  let target := ``Portable.Certification.WorkerReplay.acceptance_iff
+  let expected ← `(∀ (doc : Lean.Json) (shared : Bool) (a b : Reply),
+      accept doc shared a b = true ↔
+        (∃ t, reconstruct doc shared = .ok t ∧ faithful a.2 t ∧ faithful b.2 t) ∧
+        a.1 = b.1 ∧ Portable.Certification.OutputCheck.valid ("value",64,true,doc) a.1)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
       throwError "{target} type changed: {actual.type}"
