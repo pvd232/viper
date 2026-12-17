@@ -129,6 +129,21 @@ def _load() -> ct.CDLL | None:
             p,
         ]
         lib.run_columns.restype = None
+        lib.adaptive_ready.argtypes = []
+        lib.adaptive_ready.restype = ct.c_int
+        if hasattr(lib, "adaptive_products"):
+            size, flag = ct.c_size_t, ct.c_int
+            lib.adaptive_products.argtypes = [p, p, p, size, flag, flag]
+            lib.adaptive_words.argtypes = [p, p, size, flag, flag]
+            lib.adaptive_shift.argtypes = [p, p, size, flag, ct.c_double, ct.c_double]
+            lib.adaptive_quotient.argtypes = [p, p, size, flag, p]
+            for fn in (
+                lib.adaptive_products,
+                lib.adaptive_words,
+                lib.adaptive_shift,
+                lib.adaptive_quotient,
+            ):
+                fn.restype = flag
         return lib
     except (AttributeError, OSError):
         return None

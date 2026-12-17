@@ -541,7 +541,10 @@ def test_product_refinement_and_range(width):
 
     plan = build()
     if radix._LIB is not None:
-        assert (plan.route == "product-binary32") == (width <= 64)
+        if width <= 16 and radix._LIB.adaptive_ready():
+            assert plan.route == "adaptive-product-binary32"
+        else:
+            assert (plan.route == "product-binary32") == (width <= 64)
     exact = _ref(cc.prepare(expr, {"x": cc.Column(x, axis=axis)}))
     got = plan.run()
     assert isinstance(got, np.ndarray)

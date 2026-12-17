@@ -184,13 +184,19 @@ def test_fallback_and_thread_ownership():
 
 
 @pytest.mark.parametrize(
-    "operation", ["sum", "mean", "populationVariance", "count", "product", "index"]
+    "operation",
+    ["sum", "mean", "populationVariance", "count", "product", "short_product", "index"],
 )
 def test_shared_graph(operation, monkeypatch):
     """Keep source visits and compare both graph routes at a rational parent."""
-    axis = tuple(f"c{i}" for i in range(257))
-    arr = np.ones(257, np.float32)
-    arr[:4] = [1, 2**-54, -1, 0]
+    short = operation == "short_product"
+    width = 8 if short else 257
+    axis = tuple(f"c{i}" for i in range(width))
+    arr = np.ones(width, np.float32)
+    if short:
+        arr[:3] = [1.25, -1.5, 2**-70]
+    else:
+        arr[:4] = [1, 2**-54, -1, 0]
     words = tuple(arr.view(np.uint32).tolist())
     m = Member(restart=0, column=0, label=5, words=words)
     sel = Selection(restart=0, keys=(5,))
@@ -202,7 +208,7 @@ def test_shared_graph(operation, monkeypatch):
     expr = (
         t.Index(source=source, index=1)
         if operation == "index"
-        else t.Reduce(op=operation, source=source)
+        else t.Reduce(op="product" if short else operation, source=source)
     )
     root = _op("sub", expr, _literal(253))
     plan = graph.inputs.ExpressionPlan(
@@ -225,7 +231,7 @@ def test_shared_graph(operation, monkeypatch):
     assert not routes
     actual, shared_graph = graph.compute(plan, projection, "shared")
     assert routes == (
-        ["exact"] if operation in ("sum", "mean", "populationVariance") else []
+        ["exact"] if short or operation in ("sum", "mean", "populationVariance") else []
     )
     assert actual == expected
     if operation == "sum":

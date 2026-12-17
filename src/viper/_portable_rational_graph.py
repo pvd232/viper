@@ -132,8 +132,10 @@ def _reduce(op: str, series: _Series) -> _Item:
     if (
         row is not None
         and row.member is not None
-        and len(row.axis) >= 64
-        and op in ("sum", "mean", "populationVariance")
+        and (
+            (len(row.axis) >= 64 and op in ("sum", "mean", "populationVariance"))
+            or (1 <= len(row.axis) <= 16 and op == "product")
+        )
     ):
         vector = tree.VectorInput(binding="input", axis=row.axis)
         expr = tree.Reduce(op=op, source=tree.Coordinates(vector=vector))

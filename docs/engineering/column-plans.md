@@ -100,6 +100,39 @@ bilinear contraction, diagonal reconstruction and composition. The machine
 bounds for the literal enclosure and the native implementation remain
 assumptions at the Lean boundary.
 
+## Adaptive precision
+
+Build the optional [native library](../../src/viper/_portable_radix.c) with
+`python -m viper._portable_radix` before starting the interpreter that will
+prepare plans. Its source digest selects the build. The
+[column compiler](../../src/viper/_portable_columns.py) owns immutable inputs,
+validates the typed tree and checks the output contract before choosing a route.
+
+| Eligible expression | Selected arithmetic | Refinement |
+|---|---|---|
+| Product over 1–16 floating coordinates | Separate signs and exponents. Multiply normalized magnitudes in pairs of independent rows. | Multiply all significands in 64-bit limbs when the rounded endpoints differ. Use exact fractions outside the normal scaling range. |
+| Exact product or shared product feeding another expression | Return all product limbs and restore a common binary denominator. | Keep the result rational through the next node. |
+| Scalar plus or minus a rational literal | Skip per-row screening when a common binary grid excludes all nearby target midpoints. | Retain endpoint tests and exact integer retries for ineligible shifts. |
+| A scalar multiply-add divided by a scalar sum | Check all original divisors and use a compensated quotient. The five leaves may be distinct or shared. | Reevaluate uncertain rows from the original input fractions. |
+
+The [shared evaluator](../../src/viper/_portable_rational_graph.py) uses the
+exact route for eligible coordinate products. The early rounding routes apply
+only at a requested binary32 or binary64 output. The compiler retains the
+existing general paths when a shape, bound or native capability is unavailable.
+A changed floating-point environment can invalidate a prepared screen. The
+native call then reports failure before exposing results.
+
+The [Lean model](../../lean/Portable/Certification/AdaptivePrecision.lean)
+proves the composition of local error enclosures, guarded division, the
+fixed-width carry bounds, product selection and a sufficient grid separation
+condition. If the grid is 1/T and the reduced denominator q does not divide
+pT, every relevant midpoint is at least 1/(qT) away from x + p/q. A strict
+error bound below that gap permits the whole batch to skip the screen.
+The [axiom audit](../../lean/VerifyAxioms.lean) includes these claims.
+The numerical proofs assume the specified local rounding bounds. Hardware
+modes, compiler lowering, input decoding and the emitted instructions still
+require implementation tests.
+
 ## Exact moments
 
 Let the input have width n. Use a common power of two S such that Sx has

@@ -6,6 +6,7 @@ one expression. This layer never issues a receipt or reuses a worker identity.
 
 from __future__ import annotations
 
+import ctypes as ct
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -600,6 +601,163 @@ def _rounded(v: Exact, kind: type) -> _Array:
     return np.fromiter((int(x) / y for x, y in pairs), kind)
 
 
+def _short_product(
+    node: tree.Node, cols: dict[str, Column], output: str
+) -> Program | None:
+    """Retain full significands for exact consumers and ambiguous SIMD lanes."""
+    lib = radix._LIB
+    if (
+        lib is None
+        or output not in ("binary32", "binary64", "exact")
+        or not isinstance(node, tree.Reduce)
+        or node.op != "product"
+        or not isinstance(node.source, tree.Coordinates)
+        or not isinstance(node.source.vector, tree.VectorInput)
+    ):
+        return None
+    leaf = node.source.vector
+    col = cols[leaf.binding]
+    if col.axis != leaf.axis:
+        raise ValueError("unaligned vectors")
+    raw = col.values
+    rows, width = raw.shape
+    single = raw.dtype == np.float32
+    fmt = "binary32" if single else "binary64"
+    if (
+        col.denominator != 1
+        or raw.dtype.kind != "f"
+        or output not in (fmt, "exact")
+        or rows >= 1 << 31
+        or not 1 <= width <= 16
+        or not lib.adaptive_ready()
+    ):
+        return None
+    # The scale is exact. No product, rounding decision or result is cached.
+    f, exponents = np.frexp(raw)
+    exp = exponents.sum(axis=1, dtype=np.int32)
+    zero = np.any(f == 0, axis=1)
+    sign = np.logical_xor.reduce(np.signbit(f), axis=1)
+    packed = np.ascontiguousarray(np.abs(f.T), dtype=np.float64)
+    packed.setflags(write=False)
+    # data_as retains its owner when the plan outlives its source bindings.
+    ptr = packed.ctypes.data_as(ct.c_void_p)
+    if output == "exact":
+        bits = width * (24 if single else 53)
+        stride = (bits + 63) // 64
+        bias = max(0, bits - int(exp.min()))
+        scale_bits = (exp + bias - bits).tolist()
+        negative = sign.tolist()
+
+        def exact() -> Exact:
+            words = np.empty((rows, stride), dtype=np.uint64)
+            if lib.adaptive_words(ptr, words.ctypes.data, rows, width, single):
+                raise ArithmeticError("unsupported floating-point mode")
+            nums = np.empty(rows, dtype=object)
+            for i, row in enumerate(words):
+                word = int.from_bytes(row, "little") << scale_bits[i]
+                nums[i] = -word if negative[i] else word
+            return Exact(nums, 1 << bias)
+
+        return Program(output, "limb-product", ("product",), 0, exact)
+
+    # A normalized product lies in [2^-width, 1]. Scale only in the
+    # normal destination range. Extreme exponents use the rational path.
+    low, high = (-126, 127) if single else (-1022, 1023)
+    unsafe = np.flatnonzero(((exp < low + width) | (exp > high)) & ~zero)
+    exceptional = raw[unsafe].copy()
+    exp[unsafe] = 0
+    exp[zero] = 0
+    scale = np.ldexp(np.where(sign, -1.0, 1.0), exp)
+    scale[zero] = 0.0
+    scale.setflags(write=False)
+    sp = scale.ctypes.data_as(ct.c_void_p)
+    kind = raw.dtype.type
+
+    def rounded() -> _Array:
+        out = np.empty(rows, kind)
+        if lib.adaptive_products(ptr, sp, out.ctypes.data, rows, width, single) < 0:
+            raise ArithmeticError("unsupported floating-point mode")
+        if unsafe.size:
+            for i, row in zip(unsafe, exceptional, strict=True):
+                q = math.prod((Fraction(float(v)) for v in row), start=Fraction(1))
+                out[i] = _round32(q.numerator, q.denominator) if single else float(q)
+        return out
+
+    return Program(output, "adaptive-product-" + fmt, ("product",), 0, rounded)
+
+
+def _quotient(node: tree.Node, cols: dict[str, Column], output: str) -> Program | None:
+    """Fuse a multiply-add over a sum. Bindings may be distinct or shared."""
+    lib = radix._LIB
+    if (
+        lib is None
+        or output not in ("binary32", "binary64")
+        or not isinstance(node, tree.Binary)
+        or node.op != "div"
+    ):
+        return None
+    num, den = node.left, node.right
+    if (
+        not isinstance(num, tree.Binary)
+        or num.op != "add"
+        or not isinstance(den, tree.Binary)
+        or den.op != "add"
+    ):
+        return None
+    mul, addend = num.left, num.right
+    if isinstance(addend, tree.Binary) and addend.op == "mul":
+        mul, addend = addend, mul
+    if not isinstance(mul, tree.Binary) or mul.op != "mul":
+        return None
+    single = output == "binary32"
+    kind = np.float32 if single else np.float64
+    arrays: list[_Array] = []
+    if not lib.adaptive_ready():
+        return None
+    for term in (mul.left, mul.right, addend, den.left, den.right):
+        if not isinstance(term, ScalarInput):
+            return None
+        col = cols[term.binding]
+        a = col.values
+        if col.axis is not None or col.denominator != 1 or a.dtype != kind:
+            return None
+        if not any(a is earlier for earlier in arrays):
+            mag = np.abs(a)
+            if float(mag.max()) > 8 or np.any((mag != 0) & (mag < 2.0**-100)):
+                return None
+        arrays.append(a)
+    rows = len(arrays[0])
+    if rows >= 1 << 31:
+        return None
+    # A nonzero difference of the admitted inputs stays normal. Check every
+    # original divisor before a cancellation or an approximate quotient.
+    divisor = arrays[3] + arrays[4]
+    if np.any(divisor == 0):
+        raise ZeroDivisionError("undefined rational expression")
+    if single and float(np.min(np.abs(divisor))) < 2.0**-100:
+        return None
+    pointers = (ct.c_void_p * 5)(*(a.ctypes.data for a in arrays))
+
+    def run() -> _Array:
+        out = np.empty(rows, kind)
+        retry = np.empty(rows, dtype=np.uint32)
+        count = lib.adaptive_quotient(
+            pointers, out.ctypes.data, rows, single, retry.ctypes.data
+        )
+        if not 0 <= count <= rows:
+            raise ArithmeticError("invalid quotient screen or floating-point mode")
+        if count:
+            for i in retry[:count]:
+                x, y, z, d, e = (Fraction(float(v[i])) for v in arrays)
+                q = (x * y + z) / (d + e)
+                out[i] = _round32(q.numerator, q.denominator) if single else float(q)
+        return out
+
+    return Program(
+        output, "adaptive-circuit-" + output, ("mul", "add", "add", "div"), 1, run
+    )
+
+
 def _literal_shift(
     t: tree.Node, cols: dict[str, Column], output: str
 ) -> Program | None:
@@ -638,6 +796,35 @@ def _literal_shift(
         return None
     lo = float(tail)
     rows = len(a)
+    # Every nearby midpoint and input is a multiple of 1/T. For a reduced
+    # non-dyadic p/q, the minimum separation is 1/(q*T). Admit the entire
+    # snapshot only when the approximation error is strictly smaller.
+    bits, precision = (24, 49) if single else (53, 93)
+    d = constant.denominator
+    e = bits - precision + d.bit_length()
+    if (
+        e <= 0
+        and d & (d - 1)
+        and abs(constant) <= 1
+        and lib.adaptive_ready()
+        and float(np.abs(a).max()) <= 8
+    ):
+        cut = math.ldexp(1.0, e)
+        left = np.nextafter(kind(-hi - 2 * cut), kind(-np.inf))
+        right = np.nextafter(kind(-hi + 2 * cut), kind(np.inf))
+        if not (
+            np.any((np.abs(a) < cut) & (a != 0)) or np.any((a >= left) & (a <= right))
+        ):
+            ptr = a.ctypes.data_as(ct.c_void_p)
+
+            def direct() -> _Array:
+                out = np.empty(rows, kind)
+                if lib.adaptive_shift(ptr, out.ctypes.data, rows, single, hi, lo):
+                    raise ArithmeticError("unsupported floating-point mode")
+                return out
+
+            return Program(output, "separated-shift-" + output, (t.op,), 0, direct)
+
     lanes = radix.column_lanes(rows, 1, 16384)
 
     def run() -> _Array:
@@ -1290,6 +1477,8 @@ def prepare(
     node = _canonical(node)
     single = (
         _direct(node, cols, output)
+        or _short_product(node, cols, output)
+        or _quotient(node, cols, output)
         or _literal_shift(node, cols, output)
         or _native(node, cols, output)
         or _specialized(node, cols, output)

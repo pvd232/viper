@@ -79,6 +79,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [Portable/Certification/Screen.lean](../../lean/Portable/Certification/Screen.lean) | Check binary32 moment packets and prove enclosure, global nearest-even rounding and stability. |
 | [Portable/Certification/VectorPlanes.lean](../../lean/Portable/Certification/VectorPlanes.lean) | Prove split bounds, exact SIMD reduction and scaled reconstruction. |
 | [Portable/Certification/ExactColumns.lean](../../lean/Portable/Certification/ExactColumns.lean) | Prove affine folding, exact reconstruction and the bounds on fused products. |
+| [Portable/Certification/AdaptivePrecision.lean](../../lean/Portable/Certification/AdaptivePrecision.lean) | Prove conditional rounding certificates, product capacity, rational separation and quotient correction. |
 | [Portable/Certification/Batch.lean](../../lean/Portable/Certification/Batch.lean) | Prove whole-batch acceptance and rejection against the ordered single-call reports. |
 | [Portable/Certification/Scheduling.lean](../../lean/Portable/Certification/Scheduling.lean) | Prove global discovery, exact schedule coverage and atomic failure. |
 | [Portable/Certification/Replay.lean](../../lean/Portable/Certification/Replay.lean) | Check worker graph reconstruction and the original ordered computations. |
@@ -462,6 +463,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_columns.py](../../tests/test_portable_columns.py) | Compare prepared arithmetic with exact answers and test strict domains, axes and reuse. |
 | [test_portable_vector_planes.py](../../tests/test_portable_vector_planes.py) | Exercise binary64 grid guards, fused reductions and fallback. |
 | [test_portable_exact_columns.py](../../tests/test_portable_exact_columns.py) | Check packed integer intermediate results and shifts against independent rational arithmetic. |
+| [test_portable_adaptive_precision.py](../../tests/test_portable_adaptive_precision.py) | Check adaptive products, shifts, ratios, exact retries and immutable plans. |
 | [test_portable_torch_frontend.py](../../tests/test_portable_torch_frontend.py) | Test symbolic FX capture, eager execution detection, variance and operator order. |
 | [test_portable_jax_frontend.py](../../tests/test_portable_jax_frontend.py) | Check closed JAX graphs, reductions, specialization and returned field order. |
 | [test_portable_frontend_parity.py](../../tests/test_portable_frontend_parity.py) | Compare exact fractions, field order, source references and reloaded observations across all three libraries. |

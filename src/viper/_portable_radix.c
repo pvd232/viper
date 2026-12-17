@@ -1080,3 +1080,196 @@ void run_columns(const size_t *dims,const int32_t *code,const double *const *col
     Circuit c={dims[0],dims[1],dims[2],dims[3],dims[4],dims[5],code,columns,en,ed,relative,single,out,retry};
     each(c.lanes,circuit_rows,&c);
 }
+
+
+/* AdaptivePrecision.lean models normalized products, lattice-separated
+ * shifts and quotient projections. The caller supplies immutable inputs and
+ * exact fallback operands. Never issue a certificate in a non-IEEE mode. */
+#if defined(__clang__) && __has_builtin(__builtin_elementwise_fma)
+typedef double V __attribute__((ext_vector_type(2)));
+typedef float F __attribute__((ext_vector_type(2)));
+#define INLINE static inline __attribute__((always_inline))
+#define MA(a,b,c) __builtin_elementwise_fma((a),(b),(c))
+#define ABS(x) __builtin_elementwise_abs(x)
+#define TOV(f) __builtin_convertvector(f,V)
+#define TOF(v) __builtin_convertvector(v,F)
+#define BOTH(x) ((V){x,x})
+INLINE V get(const double *a) {V t; memcpy(&t,a,sizeof t); return t;}
+INLINE V load(const void *a,size_t j,int single) {
+  if (!single) return get((const double *)a+j);
+  F t; memcpy(&t,(const float *)a+j,sizeof t); return TOV(t);
+}
+INLINE void put(void *z,size_t j,int single,V a) {
+  if(single) { F t=TOF(a); memcpy((float *)z+j,&t,sizeof t); }
+  else memcpy((double *)z+j,&a,sizeof a);
+}
+INLINE void put1(void *z,size_t j,int single,double a) {
+  if(single) ((float*)z)[j]=(float)a; else ((double*)z)[j]=a;
+}
+static inline int badEnv(void) {
+#if defined(__aarch64__)
+  uint64_t fpcr;
+  __asm__ volatile ("mrs %0, fpcr":"=r"(fpcr));
+  if (fpcr & ((1ull<<24)|(1ull<<19)|(1ull<<0))) return 1;
+#elif defined(__x86_64__)
+  uint32_t mxcsr;
+  __asm__ volatile ("stmxcsr %0":"=m"(mxcsr));
+  if(mxcsr & 0xE040) return 1;
+#endif
+  return fegetround()!=FE_TONEAREST;
+}
+
+int adaptive_ready(void) { return !badEnv(); }
+// 16*53 bits require at most 14 words. Every nonzero factor has p bits.
+// No intermediate floating-point rounding, including the guard/sticky test.
+static size_t multiply_words(const double *x, size_t n, int k, int p, W *a) {
+  a[0]=1;
+  size_t len=1;
+  double grow=p==53?0x1p53:0x1p24;
+  for(int j=0;j<k;j++){
+    W m=(W)(x[n*j]*grow), carry=0;
+    for(size_t i=0;i<len;i++){
+      U z=(U)a[i]*m+carry;
+      a[i]=(W)z; carry=(W)(z>>64);
+    }
+    if(carry) a[len++]=carry;
+  }
+  return len;
+}
+
+// A zero exponent scale marks a zero row or one queued for exact refinement.
+// The exact-output entry also serves intermediate nodes of the shared evaluator.
+int adaptive_words(const double *x, W *words, size_t n, int k, int single) {
+  if (k<1 || k>16 || badEnv()) return -1;
+  int p=single?24:53;
+  size_t stride=(k*p+63)/64;
+  for (size_t i=0; i<n; i++) {
+    W *row=words+i*stride;
+    memset(row,0,stride*sizeof(W));
+    multiply_words(x+i,n,k,p,row);
+  }
+  return 0;
+}
+
+static double exact(const double *x,size_t n,int k,int p,double scale) {
+  if(!scale) return 0;
+  W a[14]={1};
+  size_t len=multiply_words(x,n,k,p,a);
+  int bits=(int)(64*len)-__builtin_clzll(a[len-1]);
+  int shift=bits-p, word=shift>>6, off=shift&63;
+  W q=a[word]>>off;
+  if(off && (size_t)(word+1)<len) q|=a[word+1]<<(64-off);
+  if(shift) {
+    int g=(shift-1)>>6;
+    W bit=1ULL<<((shift-1)&63), sticky=a[g]&(bit-1);
+    for(int i=0;i<g;i++) sticky|=a[i];
+    if((a[g]&bit) && (sticky || (q&1))) ++q;
+  }
+  return ldexp((double)q,shift-p*k)*scale;
+}
+
+// Adaptive route. The view is [factor, row], each entry in [1/2,1).
+// Scale is a signed power of two or zero. Only normal final results enter here.
+INLINE size_t product(const double *x,const double *s,void *out,size_t n,int k,int single) {
+  size_t i=0, retries=0;
+  for(;i+1<n;i+=2) {
+    V h=get(x+i), l=BOTH(0.0);
+    for(int j=1;j<k;j++) {
+      V y=get(x+j*n+i), z=h*y;
+      if(!single) l=MA(l,y,MA(h,y,-z));
+      h=z;
+    }
+    V scale=get(s+i), lo, hi;
+    if(single) {
+      // Absolute error <= 16*2^-53. Include endpoint rounding.
+      lo=TOV(TOF(h-0x1p-47)); hi=TOV(TOF(h+0x1p-47));
+    } else {
+      // AdaptivePrecision.productWindow. This radius is 8192*U^2.
+      lo=h+(l-0x1p-93); hi=h+(l+0x1p-93);
+    }
+    put(out,i,single,lo*scale);
+    if(__builtin_expect((lo[0]!=hi[0]) | (lo[1]!=hi[1]),0)) {
+      for(int r=0;r<2;r++) if(lo[r]!=hi[r]) {
+        put1(out,i+r,single,exact(x+i+r,n,k,single?24:53,s[i+r])); retries++;
+      }
+    }
+  }
+  if(i<n) put1(out,i,single,exact(x+i,n,k,single?24:53,s[i]));
+  return retries;
+}
+// All product widths have the same rule. Constant loop bounds allow unrolling.
+#define WIDTH(k) case k:return (int)product(x,s,out,n,k,S);
+#define DISPATCH(one) { const int S=one; switch(k){WIDTH(1) WIDTH(2) WIDTH(3) WIDTH(4) \
+ WIDTH(5) WIDTH(6) WIDTH(7) WIDTH(8) WIDTH(9) WIDTH(10) WIDTH(11) WIDTH(12) WIDTH(13) \
+ WIDTH(14) WIDTH(15) WIDTH(16) default:return -1;}}
+int adaptive_products(const double *x,const double *s,void *out,size_t n,int k,int single) {
+  if(k<1||k>16||badEnv())return -1;
+
+  if(single) DISPATCH(1)
+  DISPATCH(0)
+}
+INLINE V twosum(V a,V b,V *tail) {
+  V s=a+b, z=s-a;
+  *tail=(a-(s-z))+(b-z);
+  return s;
+}
+// Fused projection (a*b+c)/(d+e). Admission checks all five columns and
+// the denominator before this function runs. Return uncertain row indices.
+INLINE int quotient(const void *const *args, void *out, size_t n, int single,
+                    uint32_t *idx) {
+  int count=0;
+  size_t i=0;
+  for(;i+1<n;i+=2) {
+    V x=load(args[0],i,single), y=load(args[1],i,single);
+    V z=load(args[2],i,single), d=load(args[3],i,single), e=load(args[4],i,single);
+    V lo,hi;
+    if(single) {
+      V q=MA(x,y,z)/(d+e), w=ABS(q)*0x1p-48;
+      lo=TOV(TOF(q-w)); hi=TOV(TOF(q+w));
+    } else {
+      V nl,dl,p=x*y, pe=MA(x,y,-p);
+      V nh=twosum(p,z,&nl),dh=twosum(d,e,&dl);
+      V inv=BOTH(1.)/dh, q=nh*inv;
+      V r=MA(-q,dh,nh)+MA(-q,dl,nl+pe);
+      V t=r*inv, w=ABS(inv)*0x1p-90;
+      lo=q+(t-w); hi=q+(t+w);
+    }
+    put(out,i,single,lo);
+    double cut=single?0x1p-125:0x1p-1021;
+    if(__builtin_expect((lo[0]!=hi[0]) | (lo[1]!=hi[1]) |
+                        (fabs(lo[0])<cut) | (fabs(lo[1])<cut),0)) {
+      for(int j=0;j<2;j++) if(lo[j]!=hi[j] || fabs(lo[j])<cut)idx[count++]=(uint32_t)(i+j);
+    }
+  }
+  if(i<n) idx[count++]=(uint32_t)i;
+  return count;
+}
+int adaptive_quotient(const void *const *args, void *out, size_t n, int single,
+                      uint32_t *idx) {
+  if(badEnv() || n>INT_MAX) return -1;
+  if(single) return quotient(args,out,n,1,idx);
+  return quotient(args,out,n,0,idx);
+}
+
+// q does not divide p*T. The estimate is too close to the exact answer for
+// an output midpoint to lie between them. See AdaptivePrecision.skipScreen.
+int adaptive_shift(const void *x,void *out,size_t n,int single,double h,double l) {
+  if(badEnv())return -1;
+  if(single) {
+    const float *restrict a=x;
+    float *restrict z=out;
+    for(size_t i=0;i<n;i++) z[i]=(float)((double)a[i]+h);
+  } else {
+    const double *restrict a=x;
+    double *restrict z=out;
+    for(size_t i=0;i<n;i++){
+      double s=a[i]+h, t=s-a[i], e=(a[i]-(s-t))+(h-t);
+      z[i]=s+(e+l);
+    }
+  }
+  return 0;
+}
+
+#else
+int adaptive_ready(void) { return 0; }
+#endif
