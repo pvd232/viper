@@ -1,0 +1,3 @@
+128 new sets median / p95 us 131.21 202.489
+Interleaved medians us {'shared_group': 132.8, 'shared': 202.49, 'numpy64': 63.78, 'numpy32': 46.42, 'lags64': 80.48, 'lags32': 50.13, 'scalar64': 199.54, 'numpy_eight': 495.93}
+Median ms {'cold': 30.013398, 'compile': 0.79581, 'typed': 1.662459, 'changed': 1.070755, 'new_values': 0.907563, 'addressed': 0.443964, 'ordered': 0.312127, 'grouped': 0.21377, 'grouped_addr': 0.322969, 'shared': 0.195201, 'shared_group': 0.126403, 'numpy64': 0.060579, 'numpy32': 0.04371, 'numpy_eight': 0.50069, 'scalar64': 0.196231, 'lags64': 0.080386, 'lags32': 0.045038}
