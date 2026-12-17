@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast, overload
+from typing import Annotated, Any, Generic, Literal, TypeVar, cast, overload
 
 import numpy as np
 from pydantic import Field, model_validator
@@ -43,28 +43,13 @@ from .resume import DataLoaderConfiguration
 from .worker import worker_python_path
 
 
-class GCEBootImageRef(ProtocolModel):
-    """Select one immutable Google Compute Engine boot image."""
+class GCEProvisioningRef(ProtocolModel):
+    """Identify an immutable image including its provider resource kind."""
 
-    kind: Literal["boot_image"] = "boot_image"
+    kind: Literal["boot_image", "machine_image"]
     project: NonEmptyStr
     name: NonEmptyStr
     id: NonEmptyStr
-
-
-class GCEMachineImageRef(ProtocolModel):
-    """Select one immutable Google Compute Engine machine image."""
-
-    kind: Literal["machine_image"] = "machine_image"
-    project: NonEmptyStr
-    name: NonEmptyStr
-    id: NonEmptyStr
-
-
-GCEProvisioningRef = Annotated[
-    GCEBootImageRef | GCEMachineImageRef,
-    Field(discriminator="kind"),
-]
 
 
 class PythonDistributionSpec(ProtocolModel):
@@ -465,44 +450,35 @@ class PythonEnvSpec(ProtocolModel):
         return self
 
 
-class GCEEnvSpec(ProtocolModel):
+_Lock = TypeVar("_Lock", GitFileRef, ResolvedGitFileRef)
+
+
+class GCEEnvironment(ProtocolModel, Generic[_Lock]):
     """Declare the requested Google Compute Engine env."""
 
     kind: Literal["gce"] = "gce"
     provisioning: GCEProvisioningRef
     machine_type: NonEmptyStr
     compute: ComputeSpec
-    lockfile: GitFileRef
+    lockfile: _Lock
     python_env: PythonEnvSpec
 
 
-class ResolvedGCEEnv(ProtocolModel):
-    """Record the env realized for one stage execution."""
-
-    kind: Literal["gce"] = "gce"
-    provisioning: GCEProvisioningRef
-    machine_type: NonEmptyStr
-    compute: ComputeSpec
-    lockfile: ResolvedGitFileRef
-    python_env: PythonEnvSpec
+GCEEnvSpec = GCEEnvironment[GitFileRef]
+ResolvedGCEEnv = GCEEnvironment[ResolvedGitFileRef]
 
 
-class LocalEnvSpec(ProtocolModel):
+class LocalEnvironment(ProtocolModel, Generic[_Lock]):
     """Declare a local development env fixed by one lockfile."""
 
     kind: Literal["local"] = "local"
     compute: ComputeSpec = Field(default_factory=CPUComputeSpec)
-    lockfile: GitFileRef
+    lockfile: _Lock
     python_env: PythonEnvSpec
 
 
-class ResolvedLocalEnv(ProtocolModel):
-    """Record the local development env used by one stage."""
-
-    kind: Literal["local"] = "local"
-    compute: ComputeSpec = Field(default_factory=CPUComputeSpec)
-    lockfile: ResolvedGitFileRef
-    python_env: PythonEnvSpec
+LocalEnvSpec = LocalEnvironment[GitFileRef]
+ResolvedLocalEnv = LocalEnvironment[ResolvedGitFileRef]
 
 
 EnvSpec = Annotated[
@@ -919,7 +895,8 @@ def observe_gce_provisioning(
         ):
             raise RuntimeError(f"invalid GCE image metadata path: {value}")
         project, name = parts[1], parts[4]
-        return GCEBootImageRef(
+        return GCEProvisioningRef(
+            kind="boot_image",
             project=project,
             name=name,
             id=provisioning_id_get("boot_image", project, name),
@@ -934,7 +911,9 @@ def observe_gce_provisioning(
     observed_id = provisioning_id_get(kind, project, name)
     if declared_id != observed_id:
         raise RuntimeError("GCE machine-image metadata ID differs from the API")
-    return GCEMachineImageRef(project=project, name=name, id=observed_id)
+    return GCEProvisioningRef(
+        kind="machine_image", project=project, name=name, id=observed_id
+    )
 
 
 _NATIVE_THREAD_VARIABLES: tuple[StartupVariable, ...] = (

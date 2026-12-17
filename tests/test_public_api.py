@@ -9,10 +9,12 @@ import viper.api as api
 def test_api_exports_and_registries_are_complete() -> None:
     """Resolve every exported name and every declared API operation."""
     for name in api.__all__:
+        assert name.isidentifier()
         assert getattr(api, name) is not None
+    assert all(name.isidentifier() for name in api.SCHEMA_REGISTRY)
     assert tuple(api.REQUEST_REGISTRY) == api.OPERATIONS
     assert tuple(api.HANDLER_REGISTRY) == api.OPERATIONS
-    assert {"EnvDoctorRequest", "EnvDoctorSuccess", "env_doctor"} <= set(api.__all__)
+    assert {"APIModel", "EnvDoctorSuccess", "env_doctor"} <= set(api.__all__)
 
 
 def test_installed_package_declares_inline_type_information() -> None:

@@ -124,9 +124,9 @@ from viper.runtime import (
     CPUContext,
     ExecutionContext,
     ExecutionPolicyRef,
-    GCEBootImageRef,
     GCEEnvSpec,
     GCEHostContext,
+    GCEProvisioningRef,
     NativeLibraryContext,
     NativeThreadPoolContext,
     NumericalRuntimeContext,
@@ -254,7 +254,8 @@ def environment() -> GCEEnvSpec:
     """Build the shared requested GCE environment."""
     return GCEEnvSpec(
         kind="gce",
-        provisioning=GCEBootImageRef(
+        provisioning=GCEProvisioningRef(
+            kind="boot_image",
             project="viper-project",
             name="viper-image",
             id="123456",
@@ -272,7 +273,8 @@ def execution_context(seed: int = 42) -> ExecutionContext:
         host=GCEHostContext(
             provider="gce",
             project_id="viper-project",
-            provisioning=GCEBootImageRef(
+            provisioning=GCEProvisioningRef(
+                kind="boot_image",
                 project="viper-project",
                 name="viper-image",
                 id="123456",
@@ -468,7 +470,8 @@ def resolved_environment(lock_raw: bytes) -> ResolvedGCEEnv:
     """Bind the requested environment to its immutable machine image and lockfile."""
     return ResolvedGCEEnv(
         kind="gce",
-        provisioning=GCEBootImageRef(
+        provisioning=GCEProvisioningRef(
+            kind="boot_image",
             project="viper-project",
             name="viper-image",
             id="123456",

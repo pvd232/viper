@@ -10,13 +10,13 @@ from tests.fixtures import catalog_artifact
 from viper._cli_render import render_artifact_status, render_execution
 from viper._cloud import LocalSource
 from viper._progress import Reporter, active, machine_output, reporting, transfer
+from viper._schema import Page
 from viper.api import StatusSuccess
 from viper.artifacts import (
     ArtifactLocalCopy,
     ArtifactMemberStorage,
     ArtifactStorageStatus,
 )
-from viper.catalog import CatalogPage
 from viper.references import (
     GcsFileRef,
     GitFileRef,
@@ -181,7 +181,7 @@ def test_status_page_preserves_all_run_ids_and_continuation(observed_status) -> 
             )
         }
     )
-    page = CatalogPage[ArtifactStorageStatus](
+    page = Page[ArtifactStorageStatus](
         items=(observed_status, other), next_cursor="next-page"
     )
     rendered = render_artifact_status(page)
@@ -192,7 +192,7 @@ def test_status_page_preserves_all_run_ids_and_continuation(observed_status) -> 
         "More results: repeat these filters with --cursor next-page"
     )
     assert (
-        render_artifact_status(CatalogPage[ArtifactStorageStatus](items=()))
+        render_artifact_status(Page[ArtifactStorageStatus](items=()))
         == "No matching artifacts."
     )
 

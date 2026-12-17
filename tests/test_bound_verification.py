@@ -115,11 +115,13 @@ def test_one_serialized_occurrence(tmp_path: Path) -> None:
     decoded = DiagnosticRecord.model_validate_json(json.dumps(payload))
     verify(job, decoded)
     for i, call in enumerate(job.plan.calls):
-        selection = decoded.select(call.field)
-        assert selection.field == decoded.fields[i]
-        assert selection.field.execution == job.authorization.measurement
-        assert selection.field.ordinal == i
-        assert selection.field.outcome is decoded.measurement.observations[i].outcome
+        row = decoded.observation(call.field)
+        assert row is decoded.fields[i]
+        assert decoded.measurement.execution == job.authorization.measurement
+        assert row.ordinal == i
+        assert row.outcome is decoded.measurement.observations[i].outcome
+        with pytest.raises(VerificationError, match="published history"):
+            decoded.select(call.field)
     payload["fields"] = [field.model_dump() for field in record.fields]
     with pytest.raises(ValueError, match="extra_forbidden"):
         DiagnosticRecord.model_validate_json(json.dumps(payload))

@@ -31,7 +31,7 @@ from .api import (
     dispatch,
     result_json_bytes,
 )
-from .inspection import RunChange
+from .inspection import Change
 from .serialization import document_digest
 
 RootArg = Literal["root", "left_root", "right_root"]
@@ -163,12 +163,12 @@ def _compare_runs_summary(result: CompareRunsSuccess) -> dict[str, Any]:
                     if stage:
                         order.setdefault(stage[1], int(match[1]))
 
-    def stage_id(change: RunChange) -> str:
+    def stage_id(change: Change) -> str:
         """Find the stage named in a comparison path."""
         match = _STAGE.match(change.path)
         return match[1] if match else ""
 
-    def rank(change: RunChange) -> tuple[int, bool, str]:
+    def rank(change: Change) -> tuple[int, bool, str]:
         """Sort stage changes in plan order, then prefer artifact digests."""
         return (
             order.get(stage_id(change), 9000) if stage_id(change) else 10000,

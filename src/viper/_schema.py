@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from itertools import combinations
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Generic, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -85,3 +85,13 @@ class ProtocolModel(BaseModel):
     """Closed, frozen protocol object."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+Item = TypeVar("Item", bound=BaseModel)
+
+
+class Page(ProtocolModel, Generic[Item]):
+    """Return ordered records with an optional cursor for the following page."""
+
+    items: tuple[Item, ...]
+    next_cursor: str | None = None

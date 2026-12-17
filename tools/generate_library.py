@@ -137,17 +137,78 @@ def index(modules: list[Module], schema: Schema) -> str:
     return "\n".join([*lines, "}", "# fmt: on", ""])
 
 
+def _consolidations() -> dict[
+    tuple[str, str], tuple[list[str], tuple[str, str], list[str]]
+]:
+    """Load the exact source and destination names and columns checked in Lean."""
+    payload = subprocess.check_output(
+        ["lake", "env", "lean", "--run", "GenerateLibrary.lean", "--consolidations"],
+        cwd=ROOT / "lean",
+    )
+    routes = {}
+    for (source, columns), (target, fields) in json.loads(payload):
+        key = tuple(source)
+        if key in routes:
+            raise ValueError(f"ambiguous owner: {key}")
+        routes[key] = (columns, tuple(target), fields)
+    return routes
+
+
+def _positions(name: str, names: list[str], destination: list[str]) -> str:
+    """Explain how to reach each original fact from its new owner.
+
+    Paths beginning at digest refer to the producer evidence for the sealed
+    artifact. A digest alone cannot reconstruct the original physical path.
+    """
+    paths = {
+        "BoundMeasurement": {
+            "origin": "measurement.origin",
+            "field": "measurement.observations[i]",
+            "measurement": "measurement.observations[i]",
+            "verification": "verification.observations[i]",
+            "verifier": "verification.execution",
+            "metric": "plan.metric",
+            "source": "plan.source",
+            "policy": "plan.policy",
+            "citation": "citation.select(i).select(field)",
+        },
+        "FieldValue": {
+            "field": "measurement.observations[i].field",
+            "execution": "measurement.execution",
+            "ordinal": "measurement.observations[i].ordinal",
+            "outcome": "measurement.observations[i].outcome",
+        },
+        "MeasurementAddress": {
+            "run_id": "digest->producer.run",
+            "attempt_id": "digest->producer.attempt",
+            "stage_id": "digest->producer.stage",
+            "file": "digest->producer.file",
+            "ordinal": "selector[0]",
+        },
+    }
+    result = []
+    for key in names:
+        path = paths.get(name, {}).get(key, key)
+        root = re.split(r"\.|\[|->", path, maxsplit=1)[0]
+        if root not in destination:
+            raise ValueError(f"missing field path: {name}.{key}")
+        result.append(f"{key}={path}")
+    return " ".join(result)
+
+
 def crosswalk(
     baseline: str, modules: list[Module], renames: list[Rename], table: Path | None
 ) -> None:
-    """Require a unique destination with every original field in its original order."""
+    """Map each source once and permit only declared many-to-one ownership."""
     source = subprocess.check_output(
         ["git", "archive", baseline, "src/viper"], cwd=ROOT
     )
     targets = {
         (path, c[0]): [f[0] for f in c[4]] for path, _, cs in modules for c in cs
     }
-    seen: dict[tuple[str, str], tuple[str, list[str]]] = {}
+    routes = _consolidations()
+    seen: set[tuple[str, str]] = set()
+    owners: dict[tuple[str, str], list[tuple[str, str, list[str]]]] = {}
     original: list[tuple[tuple[str, str], list[str]]] = []
     classes: list[ast.ClassDef] = []
     count = 0
@@ -163,27 +224,36 @@ def crosswalk(
             for node in ast.walk(tree):
                 if not isinstance(node, ast.ClassDef):
                     continue
-                name = (path, node.name)
-                for a, b in renames:
-                    if name == tuple(a):
-                        name = tuple(b)
-                    elif name == tuple(b):
-                        name = tuple(a)
-                if name in seen or name not in targets:
-                    raise ValueError(f"missing or ambiguous destination: {name}")
+                key = (path, node.name)
+                if key in seen:
+                    raise ValueError(f"ambiguous origin: {key}")
+                seen.add(key)
                 fields = [
                     ast.unparse(f.target)
                     for f in node.body
                     if isinstance(f, ast.AnnAssign)
                 ]
-                original.append(((path, node.name), fields))
+                if key in routes:
+                    prior, target, expected = routes[key]
+                    if fields != prior or targets.get(target) != expected:
+                        raise ValueError(f"stale consolidation: {key}")
+                else:
+                    target = key
+                    for a, b in renames:
+                        if target == tuple(a):
+                            target = tuple(b)
+                        elif target == tuple(b):
+                            target = tuple(a)
+                    if target not in targets or fields != [
+                        k for k in targets[target] if k in fields
+                    ]:
+                        raise ValueError(f"missing or reordered fields: {key}")
+                _positions(node.name, fields, targets[target])
+                owners.setdefault(target, []).append((path, node.name, fields))
+                original.append((key, fields))
                 classes.append(node)
-                seen[name] = (node.name, fields)
                 count += len(fields)
-                if fields != [key for key in targets[name] if key in fields]:
-                    raise ValueError(f"missing or reordered fields: {name}")
-    # Independently check the unmodified Git declarations against Lean's actual
-    # library. No Python translation or destination list enters this check.
+    # Lean receives the original declarations directly, before any target selection.
     subprocess.run(
         ["lake", "env", "lean", "--run", "GenerateLibrary.lean", "--check-migration"],
         cwd=ROOT / "lean",
@@ -191,43 +261,59 @@ def crosswalk(
         check=True,
     )
     if table:
-        with table.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle, lineterminator="\n")
-            writer.writerow(
-                [
-                    "module",
-                    "original",
-                    "current",
-                    "concept",
-                    "original fields",
-                    "ordered field roles",
-                    "host methods",
-                ]
-            )
-            for path, _, cs in modules:
-                for name, concept, _, methods, attributes in cs:
-                    previous, names = seen.get((path, name), ("", []))
-                    writer.writerow(
-                        [
-                            path,
-                            previous,
-                            name,
-                            concept,
-                            " ".join(names),
-                            " ".join(f"{key}={role}" for key, role, _, _ in attributes),
-                            " ".join(methods),
-                        ]
-                    )
+        _write_table(table, modules, owners)
     print(
         json.dumps(
             {
                 "baseline": baseline,
                 "mapped_classes": len(seen),
                 "mapped_fields": count,
+                "owners": len(owners),
+                "consolidations": len(seen.intersection(routes)),
                 **model_counts(classes),
             }
         )
     )
+
+
+def _write_table(
+    table: Path,
+    modules: list[Module],
+    owners: dict[tuple[str, str], list[tuple[str, str, list[str]]]],
+) -> None:
+    """Retain a row for every source, including shared destinations."""
+    with table.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(
+            [
+                "module",
+                "original",
+                "current",
+                "concept",
+                "original fields",
+                "ordered field roles",
+                "host methods",
+                "target module",
+                "field paths",
+            ]
+        )
+        for path, _, cs in modules:
+            for name, concept, _, methods, attributes in cs:
+                sources = owners.get((path, name), [(path, "", [])])
+                for old_module, previous, names in sorted(sources):
+                    writer.writerow(
+                        [
+                            old_module,
+                            previous,
+                            name,
+                            concept,
+                            " ".join(names),
+                            " ".join(f"{key}={role}" for key, role, _, _ in attributes),
+                            " ".join(methods),
+                            path,
+                            _positions(previous, names, [f[0] for f in attributes]),
+                        ]
+                    )
 
 
 def model_counts(classes: list[ast.ClassDef]) -> dict[str, int]:

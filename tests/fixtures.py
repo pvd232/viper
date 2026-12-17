@@ -584,7 +584,6 @@ from viper._source import RunFetcher
 from viper.execution import restore
 from viper.references import RunResultRef
 from viper.storage import import_publication_copies
-from viper.restoration import ArtifactRestoreSelector
 
 root = Path.cwd()
 settings = json.loads(Path(sys.argv[1]).read_text())
@@ -608,7 +607,7 @@ if not output.exists():
     restored = restore(
         RunResultRef.model_validate(settings["run"]), root=root,
         artifacts=(
-            ArtifactRestoreSelector(stage_id="embed", artifact_name="embedding"),
+            StageArtifactRef(stage_id="embed", artifact_name="embedding"),
         ),
         output=root / "model.json",
     )

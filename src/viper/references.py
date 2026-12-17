@@ -5,7 +5,7 @@ from __future__ import annotations
 import builtins
 import hashlib
 import re
-from typing import Annotated, Literal, overload
+from typing import Annotated, Generic, Literal, TypeVar, get_args, get_origin, overload
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -345,10 +345,27 @@ class StageResultRef(ProtocolModel):
     resolved_spec: SnapshotFileRef
 
 
-class ResolvedStageInvocationRef(ResolvedFileRef):
-    """Identify one immutable stage-invocation receipt."""
+_Kind = TypeVar("_Kind", bound=str)
 
-    kind: Literal["stage_invocation"] = "stage_invocation"
+
+class DocumentRef(ResolvedFileRef, Generic[_Kind]):
+    """Identify a document whose role is fixed by its enclosing schema."""
+
+    kind: _Kind
+
+    @model_validator(mode="before")
+    @classmethod
+    def bind_kind(cls, value: object) -> object:
+        """Supply an unambiguous tag only when the role fixes a single literal."""
+        if isinstance(value, dict) and "kind" not in value:
+            role = cls.model_fields["kind"].annotation
+            choices = get_args(role)
+            if get_origin(role) is Literal and len(choices) == 1:
+                return {**value, "kind": choices[0]}
+        return value
+
+
+ResolvedStageInvocationRef = DocumentRef[Literal["stage_invocation"]]
 
 
 class ResolvedArtifactPointerRef(ResolvedFileRef):
@@ -363,33 +380,22 @@ class ResolvedArtifactPointerRef(ResolvedFileRef):
         return self
 
 
-class RunPlanRef(ResolvedFileRef):
-    """Identify the exact frozen plan governing one run."""
-
-    kind: Literal["run_spec"] = "run_spec"
+RunPlanRef = DocumentRef[Literal["run_spec"]]
 
 
-class RunResultRef(ResolvedFileRef):
-    """Identify one terminal resolved-run document."""
-
-    kind: Literal["resolved_run"] = "resolved_run"
+RunResultRef = DocumentRef[Literal["resolved_run"]]
 
 
-class ResolvedBenchmarkSpecRef(ResolvedFileRef):
-    """Identify the exact benchmark specification applied to a run."""
-
-    kind: Literal["benchmark_spec"] = "benchmark_spec"
+ResolvedBenchmarkSpecRef = DocumentRef[Literal["benchmark_spec"]]
 
 
-class ResolvedBenchmarkResultRef(ResolvedFileRef):
-    """Identify one completed benchmark result."""
-
-    kind: Literal["benchmark_result"] = "benchmark_result"
+ResolvedBenchmarkResultRef = DocumentRef[Literal["benchmark_result"]]
 
 
 __all__ = [
     "ArtifactPointerRef",
     "CallableRef",
+    "DocumentRef",
     "CloudFileRef",
     "CloudStageResultSnapshotRef",
     "FileIdentity",

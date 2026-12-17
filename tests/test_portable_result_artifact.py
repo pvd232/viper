@@ -60,13 +60,13 @@ def test_attempt_binds_result(tmp_path: Path, checker: Path, monkeypatch):
 
     # A stage file alone cannot establish that its attempt succeeded.
     with pytest.raises(VerificationError, match="producing run pointer"):
-        portable.load(result_id)
+        portable.cite(result_id)
     result = portable.MetricEvidence.model_validate_json(
         ArtifactStore().read(result_id)
     )
-    assert result.address("distance").file == result_id.stored_at.path
-    assert result.address("distance").run_id == run.run_id
-    assert result.address("distance").ordinal == 1
+    assert result.path == result_id.stored_at.path
+    assert result.authorization.origin.run == run.run_id
+    assert tuple(result.fields)[1] == "distance"
 
     original = RecordResolver(documents.fetch).resolve(
         stage_ref, load_stage_result_document, "missing stage"

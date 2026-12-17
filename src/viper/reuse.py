@@ -25,6 +25,7 @@ from .artifact_values import (
 )
 from .ids import InputName, MetricId, StageId
 from .references import (
+    DocumentRef,
     FileIdentity,
     ResolvedFileRef,
     ResolvedGitFileRef,
@@ -124,10 +125,7 @@ class StageReuseReceipt(ProtocolModel):
     completed_at: AwareDatetime
 
 
-class ResolvedStageReuseRef(ResolvedFileRef):
-    """Identify one immutable stage-reuse receipt."""
-
-    kind: Literal["stage_reuse"] = "stage_reuse"
+ResolvedStageReuseRef = DocumentRef[Literal["stage_reuse"]]
 
 
 class ExecutedStageCompletion(ProtocolModel):

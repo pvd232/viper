@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 from ._cloud import gcs_file_key
 from ._progress import size as _size
+from ._schema import Page
 from .api import (
     ExecuteStageSuccess,
     PublicationStatusSuccess,
@@ -15,7 +16,7 @@ from .api import (
     StatusSuccess,
 )
 from .artifacts import ArtifactStorageStatus
-from .catalog import ArtifactPage, CatalogPage
+from .catalog import ArtifactPage
 from .references import GcsFileRef, GitFileRef, HuggingFaceFileRef, ResolvedFileRef
 from .serialization import document_digest
 
@@ -181,13 +182,13 @@ def _status_paths(statuses: Sequence[ArtifactStorageStatus]) -> list[str]:
 
 
 def render_artifact_status(
-    status: ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
+    status: ArtifactStorageStatus | Page[ArtifactStorageStatus],
     *,
     show_paths: bool = False,
 ) -> str:
     """Render compact storage coverage or literal recorded locations."""
-    statuses = status.items if isinstance(status, CatalogPage) else (status,)
-    cursor = status.next_cursor if isinstance(status, CatalogPage) else None
+    statuses = status.items if isinstance(status, Page) else (status,)
+    cursor = status.next_cursor if isinstance(status, Page) else None
     if not statuses:
         return _page("No matching artifacts.", cursor)
     workspace = statuses[0].workspace

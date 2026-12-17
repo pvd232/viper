@@ -16,23 +16,24 @@ from tests.fixtures import catalog_artifact
 from tests.test_verification_acceptance import POLICY, build_complete_fixture
 from viper import _subprocess as subprocess
 from viper import api
+from viper._schema import Page
 from viper.api import (
     HANDLER_REGISTRY,
     REQUEST_REGISTRY,
-    CapabilitiesRequest,
+    APIModel,
     CatalogRefreshRequest,
     CompareRunsSuccess,
     KnowledgeRefreshRequest,
     KnowledgeSearchRequest,
     LocalRunPath,
     OperationName,
+    PathRequest,
     RestoreRequest,
     RunManyRequest,
     SchemaRequest,
     SearchRunsRequest,
     StatusRequest,
     SuccessModel,
-    ValidateStageRequest,
     ViperError,
     ViperFailure,
     catalog_refresh,
@@ -53,7 +54,6 @@ from viper.artifacts import ArtifactStorageStatus, artifact_storage
 from viper.catalog import (
     Catalog,
     CatalogArtifact,
-    CatalogPage,
     CatalogRefreshResult,
     RunQuery,
 )
@@ -69,7 +69,7 @@ from viper.execution.results import (
     ExperimentRunResult,
     RunExecutionResult,
 )
-from viper.inspection import RunChange
+from viper.inspection import Change
 from viper.journal import DurableJournal
 from viper.knowledge import (
     JournalAssertion,
@@ -88,7 +88,6 @@ from viper.references import (
 )
 from viper.repository import InitConflict, RootError
 from viper.restoration import (
-    ArtifactRestoreSelector,
     RestoredArtifact,
     RestoredFile,
     RestoreResult,
@@ -197,7 +196,7 @@ def test_mcp_tool_schemas_match_typed_operations() -> None:
     result = call_tool(Path.cwd(), "read", "get_capabilities")
     assert result.is_error is False
     assert result.structured_content["operation"] == "get_capabilities"
-    expected = get_capabilities(CapabilitiesRequest()).model_copy(
+    expected = get_capabilities(APIModel()).model_copy(
         update={"operations": tuple(tool.name for tool in first)}
     )
     assert isinstance(result.content[0], types.TextContent)
@@ -211,60 +210,60 @@ def test_compare_runs_summary_filters_noise_and_preserves_artifact_changes() -> 
         right_run_id="01BRZ3NDEKTSV4RRFFQ69G5FAV",
         identical=False,
         changes=(
-            RunChange(
+            Change(
                 path="benchmark_spec.benchmark_id",
                 kind="added",
                 right="cluster64_hopfield",
             ),
-            RunChange(
+            Change(
                 path="experiment_spec.experiment_id",
                 kind="changed",
                 left="experiment_v10",
                 right="experiment_v17",
             ),
-            RunChange(
+            Change(
                 path="run_spec.stages[0].spec.path",
                 kind="changed",
                 left="experiments/a/runs/base/stages/build/spec.yaml",
                 right="experiments/b/runs/base/stages/build/spec.yaml",
             ),
-            RunChange(
+            Change(
                 path="run_spec.stages[1].spec.path",
                 kind="changed",
                 left="experiments/a/runs/base/stages/train/spec.yaml",
                 right="experiments/b/runs/base/stages/train/spec.yaml",
             ),
-            RunChange(
+            Change(
                 path="resolved_stages.train.application.sha256",
                 kind="changed",
                 left="e" * 64,
                 right="f" * 64,
             ),
-            RunChange(
+            Change(
                 path="resolved_stages.train.completed_at",
                 kind="changed",
                 left="2026-09-21T01:00:00Z",
                 right="2026-09-21T02:00:00Z",
             ),
-            RunChange(
+            Change(
                 path="stage_specs.build.config.cluster_dimensions",
                 kind="changed",
                 left=None,
                 right=64,
             ),
-            RunChange(
+            Change(
                 path="resolved_stages.train.completion.source.stored_at.commit",
                 kind="changed",
                 left="a" * 40,
                 right="b" * 40,
             ),
-            RunChange(
+            Change(
                 path="resolved_stages.train.artifacts.model.file.sha256",
                 kind="changed",
                 left="c" * 64,
                 right="d" * 64,
             ),
-            RunChange(
+            Change(
                 path="measurements[0].value",
                 kind="changed",
                 left=0.57,
@@ -421,7 +420,7 @@ def test_knowledge_operations_match_python_cli_and_mcp(
 def test_api_schema_and_capability_discovery() -> None:
     """Return registered schemas and the installed operation inventory."""
     schema = get_schema(SchemaRequest(name="RunPlan"))
-    capabilities = get_capabilities(CapabilitiesRequest())
+    capabilities = get_capabilities(APIModel())
 
     assert schema.name == "RunPlan"
     assert schema.json_schema["title"] == "RunPlan"
@@ -434,7 +433,7 @@ def test_validate_stage_returns_typed_success() -> None:
     """Validate a local stage through the public Python operation."""
     path = Path(__file__).parent / "data/download_stage.yaml"
 
-    result = validate_stage(ValidateStageRequest(path=path))
+    result = validate_stage(PathRequest(path=path))
 
     assert result.status == "ok"
     assert result.operation == "validate_stage"
@@ -452,7 +451,7 @@ def test_dispatch_returns_typed_request_failure() -> None:
 
 def test_result_json_is_deterministic_and_newline_terminated() -> None:
     """Encode the same result into identical compact JSON bytes."""
-    result = get_capabilities(CapabilitiesRequest())
+    result = get_capabilities(APIModel())
 
     first = result_json_bytes(result)
     second = result_json_bytes(result)
@@ -512,7 +511,7 @@ def test_restore_result_matches_python_api_and_cli(
         "[workspace]\nschema_version = 2\n",
         encoding="utf-8",
     )
-    selector = ArtifactRestoreSelector(stage_id="train", artifact_name="model")
+    selector = StageArtifactRef(stage_id="train", artifact_name="model")
     expected = RestoreResult(
         run=RunResultRef(
             sha256="a" * 64,
@@ -542,7 +541,7 @@ def test_restore_result_matches_python_api_and_cli(
         run_reference: Path,
         *,
         root: Path,
-        artifacts: tuple[ArtifactRestoreSelector, ...],
+        artifacts: tuple[StageArtifactRef, ...],
         output: Path | None,
     ) -> RestoreResult:
         """Record the normalized public arguments and return one result."""
@@ -1358,7 +1357,7 @@ def test_unknown_operation_failure_retains_cause_for_python_callers(
         raise error
 
     monkeypatch.setattr(api, "load_stage_spec", fail)
-    request = ValidateStageRequest(path="stage.yaml")
+    request = PathRequest(path="stage.yaml")
     with pytest.raises(RuntimeError) as raised:
         validate_stage(request)
     assert raised.value is error
@@ -1685,7 +1684,7 @@ def test_artifact_status_query_pages_match_cli_and_mcp(tmp_path, capsys) -> None
     query: dict[str, Any] = {"artifact_names": ["atlas", "slim_atlas"], "limit": 1}
     result = dispatch("artifact_status", {"root": tmp_path, "query": query})
     assert isinstance(result, api.ArtifactStatusSuccess)
-    assert isinstance(result.result, CatalogPage)
+    assert isinstance(result.result, Page)
     assert [item.artifact for item in result.result.items] == [first]
     assert result.result.next_cursor is not None
     assert (
@@ -1713,7 +1712,7 @@ def test_artifact_status_query_pages_match_cli_and_mcp(tmp_path, capsys) -> None
     query["cursor"] = result.result.next_cursor
     next_result = dispatch("artifact_status", {"root": tmp_path, "query": query})
     assert isinstance(next_result, api.ArtifactStatusSuccess)
-    assert isinstance(next_result.result, CatalogPage)
+    assert isinstance(next_result.result, Page)
     assert [item.artifact for item in next_result.result.items] == [second]
     assert next_result.result.next_cursor is None
     assert call_tool(

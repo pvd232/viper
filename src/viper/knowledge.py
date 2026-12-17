@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from ._offload import current_session
-from ._schema import SHA256, NonEmptyStr, ProtocolModel
+from ._schema import SHA256, NonEmptyStr, Page, ProtocolModel
 from ._storage_locks import file_lock
 from .ids import MetricId, StageId
 from .references import (
@@ -478,13 +478,7 @@ class SimilarityMatch(BaseModel):
     distance: float = Field(ge=0.0, allow_inf_nan=False)
 
 
-class KnowledgePage(BaseModel):
-    """Return one deterministic page of knowledge records."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    items: tuple[CatalogKnowledgeRecord, ...]
-    next_cursor: str | None = None
+KnowledgePage = Page[CatalogKnowledgeRecord]
 
 
 class SimilarityPage(BaseModel):

@@ -60,6 +60,7 @@ def test_one_result_two_questions(
     path = tmp_path / "bank.npz"
     plan = _comparison(checker, path)
     result_id = _portable_run.execute(plan, artifact=path, checker=checker)
+    ref = portable.cite(result_id)
     path.unlink()
 
     def forbidden(*args, **kwargs):
@@ -82,8 +83,8 @@ def test_one_result_two_questions(
 
     # The separation question and the within-program similarity question
     # select different fields of the same observation.
-    separation = portable.load(result_id)
-    similarity = portable.load(result_id)
+    separation = portable.evidence(ref)
+    similarity = portable.evidence(ref)
     assert isinstance(separation, portable.MetricEvidence)
     assert isinstance(similarity, portable.MetricEvidence)
     assert opened == [result_id, result_id]
@@ -107,7 +108,10 @@ def test_one_result_two_questions(
     assert similarity["a_r_a_s"] == 0.80
     assert similarity["b_r_b_s"] == 0.90
     for index, (name, _) in enumerate(expected):
-        address = separation.address(name)
-        assert address == similarity.address(name)
-        assert address.file == result_id.stored_at.path
-        assert address.ordinal == index
+        selected = ref.select(name)
+        assert selected.digest == ref.digest
+        assert selected.selector == (name,)
+        assert (
+            tuple(separation.fields)[index] == tuple(similarity.fields)[index] == name
+        )
+        assert portable.value(selected) == separation[name]

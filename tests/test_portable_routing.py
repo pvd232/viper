@@ -1,14 +1,19 @@
 """Test bindings at issuance, start, publication and authenticated reload."""
 
 import importlib
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from viper import api
 from viper import ontology as o
+from viper._measurement import citations
 from viper._projections import PROJECTIONS
 from viper._storage_registry import StorageRegistry
+from viper.metrics import Measurement
+from viper.references import LocalFileRef, RunPlanRef, RunResultRef
 
 
 def _issue(c: o.Catalog, *, scope: str = "call", stamp: str = "c") -> o.ArtifactRef:
@@ -193,3 +198,40 @@ def test_independent_observation(tmp_path: Path) -> None:
         assert r.read(early, o.MetricResult, producer=e.select(0)) == _row(e, 0)
         assert r.read(sealed.select(1), o.MetricResult, producer=e.select(1)) == late
         assert r.resolve(early.select("x")) == r.resolve(sealed.select(1).select("x"))
+
+
+def test_consolidated_operation_tags() -> None:
+    """A shared payload shape must preserve the operation the caller requested."""
+    checked = api.ValidateStageSuccess(
+        operation="validate_stage", path=Path("stage.yaml"), stage_kind="build"
+    )
+    assert o.recover(type(checked), o.project(checked)) == checked
+    with pytest.raises(ValidationError):
+        api.ValidateResolvedStageSuccess.model_validate(checked.model_dump())
+
+
+def test_document_reference_roles() -> None:
+    """Reading a plan as a result must fail even with identical bytes and location."""
+    location = LocalFileRef(workspace=Path.cwd(), path="plan.yaml", commit="b" * 64)
+    plan = RunPlanRef(stored_at=location, sha256="a" * 64, bytes=1)
+    assert plan.kind == "run_spec"
+    assert o.recover(type(plan), o.project(plan)) == plan
+    with pytest.raises(ValidationError):
+        RunResultRef.model_validate(plan.model_dump())
+
+
+def test_history_addresses_survive_duplicate_values() -> None:
+    """Identical observations keep distinct positions under one sealed owner."""
+    sample = Measurement(
+        run_id="01M9T4BSFRVMK5YZMV0935DDT6",
+        attempt_id=1,
+        stage_id="training",
+        metric_id="loss",
+        value=-0.0,
+        measured_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    one, two = citations((sample, sample), None)
+    assert one.digest == two.digest
+    assert one.selector == (0,) and two.selector == (1,)
+    assert one.select("loss") != two.select("loss")
+    assert sample.result(one).fields == (("loss", 1 << 63),)

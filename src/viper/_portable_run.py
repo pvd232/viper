@@ -29,7 +29,6 @@ from ._storage_registry import StorageRegistryError
 from ._verification.paths import run_root
 from .artifact_values import ArtifactPointer
 from .evidence import VerificationError
-from .metrics import MeasurementAddress
 from .references import FileIdentity, ResolvedFileRef
 from .repository import resolve_path
 from .runs import RunAttempt, RunPlan
@@ -159,19 +158,6 @@ class MetricEvidence(ProtocolModel):
         if value is None:
             raise VerificationError("undefined summary field")
         return value
-
-    def address(self, field: str) -> MeasurementAddress:
-        """Retain the producing run and field ordinal in the verification file."""
-        owner = self.authorization.origin
-        if field not in self.exact:
-            raise KeyError(field)
-        return MeasurementAddress(
-            owner.run,
-            owner.attempt,
-            owner.stage,
-            self.path,
-            tuple(self.exact).index(field),
-        )
 
 
 def decode_result(document: object) -> MetricEvidence:

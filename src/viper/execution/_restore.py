@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from viper.artifact_values import StageArtifactRef
+
 from .._cloud import LocalSource
 from .._schema import RelPath, repo_file_paths_overlap
 from .._source import RunFetcher
@@ -28,7 +30,6 @@ from ..references import (
 )
 from ..repository import PathError, resolve_execution_path, resolve_path
 from ..restoration import (
-    ArtifactRestoreSelector,
     RestoredArtifact,
     RestoredFile,
     RestoreResult,
@@ -50,7 +51,7 @@ class _PlannedFile(BaseModel):
 
     model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
 
-    selector: ArtifactRestoreSelector
+    selector: StageArtifactRef
     reference: ResolvedFileRef
     destination: Path
 
@@ -85,9 +86,9 @@ def _stage_artifacts(
     attempt: RunAttempt,
     run: RunResult,
     fetcher: StorageFetcher,
-) -> dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]]:
+) -> dict[StageArtifactRef, tuple[_IndexedFile, ...]]:
     """List the saved output files of each completed stage by artifact name."""
-    indexed: dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]] = {}
+    indexed: dict[StageArtifactRef, tuple[_IndexedFile, ...]] = {}
     plan = RunPlan.model_validate(
         parse_yaml_bytes(read_verified_bytes(fetcher, run.spec))
     )
@@ -104,7 +105,7 @@ def _stage_artifacts(
         )
         verify_stage_application(resolved, spec, application)
         for name, artifact in resolved.artifacts.items():
-            selector = ArtifactRestoreSelector(
+            selector = StageArtifactRef(
                 stage_id=stage.stage_id,
                 artifact_name=name,
             )
@@ -156,8 +157,8 @@ def _destination(
 def _plan_files(
     *,
     root: Path,
-    indexed: dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]],
-    selectors: tuple[ArtifactRestoreSelector, ...],
+    indexed: dict[StageArtifactRef, tuple[_IndexedFile, ...]],
+    selectors: tuple[StageArtifactRef, ...],
     output: Path | None,
 ) -> tuple[_PlannedFile, ...]:
     """Resolve selections and reject conflicting destinations before retrieval."""
@@ -210,7 +211,7 @@ def _check_destination(fetcher: RunFetcher, item: _PlannedFile) -> FileObservati
 def _restore_files(
     fetcher: RunFetcher,
     planned: tuple[_PlannedFile, ...],
-) -> dict[ArtifactRestoreSelector, list[RestoredFile]]:
+) -> dict[StageArtifactRef, list[RestoredFile]]:
     """Preflight all files, then stream independent copies into visible destinations."""
     for item in planned:
         try:
@@ -225,7 +226,7 @@ def _restore_files(
             _check_destination(fetcher, item)
 
     registry = fetcher.store.registry
-    restored: dict[ArtifactRestoreSelector, list[RestoredFile]] = {}
+    restored: dict[StageArtifactRef, list[RestoredFile]] = {}
     for item in planned:
         status: Literal["restored", "already_present"] = "already_present"
         created: tuple[int, int] | None = None
@@ -274,7 +275,7 @@ def restore(
     run_reference: RestoreRunReference,
     *,
     root: Path | None = None,
-    artifacts: tuple[ArtifactRestoreSelector, ...] = (),
+    artifacts: tuple[StageArtifactRef, ...] = (),
     output: Path | None = None,
 ) -> RestoreResult:
     """Restore selected verified artifacts from one successful immutable run."""

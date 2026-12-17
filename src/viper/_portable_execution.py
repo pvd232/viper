@@ -14,7 +14,6 @@ from ._portable_plan import InputUse, Plan, _run_checker, resolve
 from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, ProtocolModel
 from .evidence import VerificationError
-from .metrics import MeasurementAddress
 from .references import FileIdentity
 
 
@@ -71,16 +70,6 @@ class Record(ProtocolModel):
     verification: _Execution = Field(
         description="Ordered uses and result from the independent calculation."
     )
-
-    def address(self, field: str) -> MeasurementAddress:
-        """Locate the original result by its position in the ordered metric result."""
-        owner = self.measurement.origin
-        for ordinal, (name, _) in enumerate(self.measurement.result):
-            if name == field:
-                return MeasurementAddress(
-                    owner.run, owner.attempt, owner.stage, owner.file, ordinal
-                )
-        raise KeyError(field)
 
 
 def fingerprint(plan: Plan) -> str:

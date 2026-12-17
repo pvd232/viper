@@ -18,6 +18,7 @@ from ._schema import (
 from .artifact_values import StageArtifactRef
 from .ids import ExperimentId, ReplicateId, RunId, StageId, VariantId
 from .references import (
+    DocumentRef,
     GitSource,
     ResolvedFileRef,
     ResolvedStageInvocationRef,
@@ -65,10 +66,7 @@ class AttemptFailure(ProtocolModel):
     occurred_at: AwareDatetime
 
 
-class AttemptJournalRef(ResolvedFileRef):
-    """Identify one immutable attempt journal."""
-
-    kind: Literal["attempt_journal"] = "attempt_journal"
+AttemptJournalRef = DocumentRef[Literal["attempt_journal"]]
 
 
 class RunAttempt(ProtocolModel):
@@ -151,10 +149,7 @@ class RunAttempt(ProtocolModel):
         return self
 
 
-class ResolvedAttemptRef(ResolvedFileRef):
-    """Identify one canonical immutable RunAttempt document."""
-
-    kind: Literal["resolved_attempt"] = "resolved_attempt"
+ResolvedAttemptRef = DocumentRef[Literal["resolved_attempt"]]
 
 
 class RunStageRef(ProtocolModel):

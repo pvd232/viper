@@ -8,8 +8,9 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, Field
 
-from ._schema import ArtifactName, ProtocolModel
-from .ids import StageId
+from viper.artifact_values import StageArtifactRef
+
+from ._schema import ProtocolModel
 from .references import RunResultRef
 
 
@@ -29,19 +30,6 @@ def validate_viper_cloud_run_uri(value: str) -> str:
 ViperCloudRunUri = Annotated[str, AfterValidator(validate_viper_cloud_run_uri)]
 
 
-class ArtifactRestoreSelector(ProtocolModel):
-    """Select one artifact from one completed stage."""
-
-    stage_id: StageId = Field(description="Stage that produced the artifact.")
-    artifact_name: ArtifactName = Field(
-        description="Artifact name declared by the selected stage."
-    )
-
-    def __hash__(self) -> int:
-        """Hash the stage and artifact names used as the selection identity."""
-        return hash((self.stage_id, self.artifact_name))
-
-
 class RestoredFile(ProtocolModel):
     """Record one restored or already-correct destination file."""
 
@@ -54,7 +42,7 @@ class RestoredFile(ProtocolModel):
 class RestoredArtifact(ProtocolModel):
     """Record every file restored for one selected artifact."""
 
-    selector: ArtifactRestoreSelector = Field(
+    selector: StageArtifactRef = Field(
         description="Stage artifact selected by the caller."
     )
     files: tuple[RestoredFile, ...] = Field(
@@ -78,7 +66,6 @@ class RestoreResult(ProtocolModel):
 RestoreRunReference = Path | ViperCloudRunUri | RunResultRef
 
 __all__ = [
-    "ArtifactRestoreSelector",
     "RestoredArtifact",
     "RestoredFile",
     "RestoreResult",

@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self, TypeVar, get_type_hints
+from typing import Annotated, Any, Generic, Literal, Self, TypeVar, get_type_hints
 
 import yaml
 from pydantic import (
@@ -22,7 +22,7 @@ from pydantic import (
 
 from ._artifact_selection import select_artifact
 from ._offload import PublicationError, PublicationRetryError
-from ._schema import ArtifactName
+from ._schema import ArtifactName, Page
 from ._source import RunFetcher, run_git
 from ._storage_registry import StorageRegistryError
 from ._terminal import read_local_benchmark_terminal, read_local_run_terminal
@@ -39,7 +39,6 @@ from .catalog import (
     BenchmarkQuery,
     CatalogArtifact,
     CatalogBenchmarkSource,
-    CatalogPage,
     CatalogRefreshResult,
     CatalogRunSource,
     MeasurementPage,
@@ -75,8 +74,7 @@ from .execution.results import (
 from .ids import InputName, OutputName, RunId, StageId
 from .inspection import (
     InspectionError,
-    PlanDiff,
-    RunComparison,
+    RunDiff,
     RunLineage,
 )
 from .inspection import attempt_status as inspect_attempt_status
@@ -115,7 +113,6 @@ from .repository import (
     init_workspace as create_workspace,
 )
 from .restoration import (
-    ArtifactRestoreSelector,
     RestoreResult,
     ViperCloudRunUri,
 )
@@ -277,38 +274,42 @@ class SuccessModel(APIModel):
     warnings: tuple[str, ...] = ()
 
 
+_Operation = TypeVar("_Operation", bound=OperationName)
+_Payload = TypeVar("_Payload")
+
+
+class OperationResult(SuccessModel, Generic[_Operation, _Payload]):
+    """Pair an exact operation tag with its typed result."""
+
+    operation: _Operation
+    result: _Payload
+
+
+class PageResult(SuccessModel, Generic[_Operation, _Payload]):
+    """Return an ordered page and its operation-specific cursor contract."""
+
+    operation: _Operation
+    page: _Payload
+
+
+class ValidatedStage(SuccessModel, Generic[_Operation]):
+    """Identify which stage document was checked and its stage kind."""
+
+    operation: _Operation
+    path: Path
+    stage_kind: str
+
+
 class PathRequest(APIModel):
     """Select one local protocol document."""
 
     path: Path
 
 
-class ValidateStageRequest(PathRequest):
-    """Select one frozen stage application."""
+ValidateStageSuccess = ValidatedStage[Literal["validate_stage"]]
 
 
-class ValidateStageSuccess(SuccessModel):
-    """Report the kind of a valid stage application."""
-
-    operation: Literal["validate_stage"] = "validate_stage"  # pyright: ignore[reportIncompatibleVariableOverride]
-    path: Path
-    stage_kind: str
-
-
-class ValidateResolvedStageRequest(PathRequest):
-    """Select one stage result record."""
-
-
-class ValidateResolvedStageSuccess(SuccessModel):
-    """Report the kind of a valid stage result."""
-
-    operation: Literal["validate_resolved_stage"] = "validate_resolved_stage"  # pyright: ignore[reportIncompatibleVariableOverride]
-    path: Path
-    stage_kind: str
-
-
-class ValidateRunSpecRequest(PathRequest):
-    """Select one frozen RunPlan document."""
+ValidateResolvedStageSuccess = ValidatedStage[Literal["validate_resolved_stage"]]
 
 
 class ValidateRunSpecSuccess(SuccessModel):
@@ -432,22 +433,17 @@ class _RunCompletion(SuccessModel):
         )
 
 
-class RunSuccess(_RunCompletion):
-    """Report the terminal document written by one verified run."""
+class CompletedRun(_RunCompletion, Generic[_Operation]):
+    """Identify the terminal attempt for a whole run or a single stage."""
 
-    operation: Literal["run"] = "run"
+    operation: _Operation
     resolved_attempt: Path
 
 
-class ExecuteStageSuccess(_RunCompletion):
-    """Report the verified terminal record of a complete single-stage run."""
-
-    operation: Literal["execute_stage"] = "execute_stage"
-    resolved_attempt: Path
+RunSuccess = CompletedRun[Literal["run"]]
 
 
-class RetryRequest(RunRequest):
-    """Select a failed frozen run for one new attempt."""
+ExecuteStageSuccess = CompletedRun[Literal["execute_stage"]]
 
 
 class RetrySuccess(_RunCompletion):
@@ -486,11 +482,7 @@ class ExportRunRequest(APIModel):
     trusted_source_repositories: frozenset[str] = Field(min_length=1)
 
 
-class ExportRunSuccess(SuccessModel):
-    """Report one complete portable run-evidence bundle."""
-
-    operation: Literal["export_run"] = "export_run"  # pyright: ignore[reportIncompatibleVariableOverride]
-    result: RunExportResult
+ExportRunSuccess = OperationResult[Literal["export_run"], RunExportResult]
 
 
 class PlanDiffRequest(APIModel):
@@ -502,7 +494,7 @@ class PlanDiffRequest(APIModel):
     right_root: Path | None = None
 
 
-class PlanDiffSuccess(PlanDiff, SuccessModel):
+class PlanDiffSuccess(RunDiff, SuccessModel):
     """Return every leaf value that differs between two frozen plans."""
 
     operation: Literal["plan_diff"] = "plan_diff"  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -548,18 +540,14 @@ class PublicationRequest(APIModel):
     )
 
 
-class PublicationStatusSuccess(SuccessModel):
-    """Return the stored publication state independently of run completion."""
-
-    operation: Literal["publication_status"] = "publication_status"
-    result: PublicationStatus
+PublicationStatusSuccess = OperationResult[
+    Literal["publication_status"], PublicationStatus
+]
 
 
-class RetryPublicationSuccess(SuccessModel):
-    """Return the state after requesting recovery of a failed publication."""
-
-    operation: Literal["retry_publication"] = "retry_publication"
-    result: PublicationStatus
+RetryPublicationSuccess = OperationResult[
+    Literal["retry_publication"], PublicationStatus
+]
 
 
 class VerificationRequest(PathRequest):
@@ -567,10 +555,6 @@ class VerificationRequest(PathRequest):
 
     root: Path | None = None
     trusted_source_repositories: frozenset[str] = Field(min_length=1)
-
-
-class VerifyRunRequest(VerificationRequest):
-    """Select one terminal run for complete verification."""
 
 
 class VerifyRunSuccess(SuccessModel):
@@ -582,10 +566,6 @@ class VerifyRunSuccess(SuccessModel):
     successful_attempt_id: int | None
     stage_ids: tuple[StageId, ...]
     measurement_count: int
-
-
-class LineageRequest(VerificationRequest):
-    """Select one terminal run whose verified upstream lineage is requested."""
 
 
 class LineageSuccess(RunLineage, SuccessModel):
@@ -604,14 +584,10 @@ class CompareRunsRequest(APIModel):
     trusted_source_repositories: frozenset[str] = Field(min_length=1)
 
 
-class CompareRunsSuccess(RunComparison, SuccessModel):
+class CompareRunsSuccess(RunDiff, SuccessModel):
     """Return every connected-evidence difference between two verified runs."""
 
     operation: Literal["compare_runs"] = "compare_runs"  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
-class VerifyBenchmarkRequest(VerificationRequest):
-    """Select one benchmark result for verification."""
 
 
 class VerifyBenchmarkSuccess(SuccessModel):
@@ -622,10 +598,6 @@ class VerifyBenchmarkSuccess(SuccessModel):
     run_id: RunId
     benchmark_status: str
     confirmation_attempt_id: int
-
-
-class VerifyPointerRequest(VerificationRequest):
-    """Select one promoted artifact pointer for verification."""
 
 
 class VerifyPointerSuccess(SuccessModel):
@@ -649,19 +621,11 @@ class SchemaSuccess(SuccessModel):
     json_schema: dict[str, Any]
 
 
-class EnvDoctorRequest(APIModel):
-    """Request a diagnosis of the active Python interpreter."""
-
-
 class EnvDoctorSuccess(SuccessModel):
     """Return one healthy active Python-environment diagnosis."""
 
     operation: Literal["env_doctor"] = "env_doctor"  # pyright: ignore[reportIncompatibleVariableOverride]
     diagnosis: PythonEnvironmentDiagnosis
-
-
-class CapabilitiesRequest(APIModel):
-    """Request the installed operation and backend inventory."""
 
 
 class CapabilitiesSuccess(SuccessModel):
@@ -729,15 +693,11 @@ class RestoreRequest(APIModel):
 
     run_reference: RestoreRequestReference
     repository_root: Path | None = None
-    artifacts: tuple[ArtifactRestoreSelector, ...] = ()
+    artifacts: tuple[StageArtifactRef, ...] = ()
     output: Path | None = None
 
 
-class RestoreSuccess(SuccessModel):
-    """Return the files restored from one immutable run."""
-
-    operation: Literal["restore"] = "restore"  # pyright: ignore[reportIncompatibleVariableOverride]
-    result: RestoreResult
+RestoreSuccess = OperationResult[Literal["restore"], RestoreResult]
 
 
 class ArtifactPolicyRequest(APIModel):
@@ -796,16 +756,9 @@ class ArtifactStatusRequest(APIModel):
         return self
 
 
-class ArtifactStatusSuccess(SuccessModel):
-    """Return one storage observation or a deterministic page of observations."""
-
-    operation: Literal["artifact_status"] = Field(
-        default="artifact_status",
-        description="Operation that produced these observations.",
-    )
-    result: ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus] = Field(
-        description="One artifact or a page of observations with a continuation cursor."
-    )
+ArtifactStatusSuccess = OperationResult[
+    Literal["artifact_status"], ArtifactStorageStatus | Page[ArtifactStorageStatus]
+]
 
 
 class RunManyRequest(_OptionalSourceTrust):
@@ -818,11 +771,7 @@ class RunManyRequest(_OptionalSourceTrust):
     stop_on_failure: bool = False
 
 
-class RunManySuccess(SuccessModel):
-    """Return every batch outcome in the requested plan order."""
-
-    operation: Literal["run_many"] = "run_many"  # pyright: ignore[reportIncompatibleVariableOverride]
-    result: ExperimentExecutionResult
+RunManySuccess = OperationResult[Literal["run_many"], ExperimentExecutionResult]
 
 
 class CatalogRefreshRequest(APIModel):
@@ -837,11 +786,9 @@ class CatalogRefreshRequest(APIModel):
     trusted_source_repositories: frozenset[str] = Field(min_length=1)
 
 
-class CatalogRefreshSuccess(SuccessModel):
-    """Return the accepted and rejected source counts for one rebuild."""
-
-    operation: Literal["catalog_refresh"] = "catalog_refresh"  # pyright: ignore[reportIncompatibleVariableOverride]
-    result: CatalogRefreshResult
+CatalogRefreshSuccess = OperationResult[
+    Literal["catalog_refresh"], CatalogRefreshResult
+]
 
 
 class CatalogSyncRequest(APIModel):
@@ -851,11 +798,7 @@ class CatalogSyncRequest(APIModel):
     trusted_source_repositories: frozenset[str] = frozenset()
 
 
-class CatalogSyncSuccess(SuccessModel):
-    """Return the number of newly indexed results."""
-
-    operation: Literal["catalog_sync"] = "catalog_sync"
-    result: CatalogRefreshResult
+CatalogSyncSuccess = OperationResult[Literal["catalog_sync"], CatalogRefreshResult]
 
 
 class SearchRunsRequest(APIModel):
@@ -865,11 +808,7 @@ class SearchRunsRequest(APIModel):
     query: RunQuery = RunQuery()
 
 
-class SearchRunsSuccess(SuccessModel):
-    """Return one page of source-linked run results."""
-
-    operation: Literal["search_runs"] = "search_runs"  # pyright: ignore[reportIncompatibleVariableOverride]
-    page: RunPage
+SearchRunsSuccess = PageResult[Literal["search_runs"], RunPage]
 
 
 class SearchArtifactsRequest(APIModel):
@@ -879,11 +818,7 @@ class SearchArtifactsRequest(APIModel):
     query: ArtifactQuery = ArtifactQuery()
 
 
-class SearchArtifactsSuccess(SuccessModel):
-    """Return one page of source-linked artifact results."""
-
-    operation: Literal["search_artifacts"] = "search_artifacts"  # pyright: ignore[reportIncompatibleVariableOverride]
-    page: ArtifactPage
+SearchArtifactsSuccess = PageResult[Literal["search_artifacts"], ArtifactPage]
 
 
 class SearchMeasurementsRequest(APIModel):
@@ -893,11 +828,7 @@ class SearchMeasurementsRequest(APIModel):
     query: MeasurementQuery = MeasurementQuery()
 
 
-class SearchMeasurementsSuccess(SuccessModel):
-    """Return one page of source-linked measurement results."""
-
-    operation: Literal["search_measurements"] = "search_measurements"  # pyright: ignore[reportIncompatibleVariableOverride]
-    page: MeasurementPage
+SearchMeasurementsSuccess = PageResult[Literal["search_measurements"], MeasurementPage]
 
 
 class SearchBenchmarksRequest(APIModel):
@@ -907,11 +838,7 @@ class SearchBenchmarksRequest(APIModel):
     query: BenchmarkQuery = BenchmarkQuery()
 
 
-class SearchBenchmarksSuccess(SuccessModel):
-    """Return one page of source-linked benchmark results."""
-
-    operation: Literal["search_benchmarks"] = "search_benchmarks"  # pyright: ignore[reportIncompatibleVariableOverride]
-    page: BenchmarkPage
+SearchBenchmarksSuccess = PageResult[Literal["search_benchmarks"], BenchmarkPage]
 
 
 class KnowledgeRefreshRequest(APIModel):
@@ -934,20 +861,14 @@ class PublishRunJournalRequest(APIModel):
     )
 
 
-class PublishRunJournalSuccess(SuccessModel):
-    """Return the retained journal and immutable parsed/vector records."""
-
-    operation: Literal["publish_run_journal"] = "publish_run_journal"  # pyright: ignore[reportIncompatibleVariableOverride]
-    result: JournalPublicationResult = Field(
-        description="Retained source and exact-source assertion/vector references."
-    )
+PublishRunJournalSuccess = OperationResult[
+    Literal["publish_run_journal"], JournalPublicationResult
+]
 
 
-class KnowledgeRefreshSuccess(SuccessModel):
-    """Return the rebuilt catalog identity and source counts."""
-
-    operation: Literal["knowledge_refresh"] = "knowledge_refresh"  # pyright: ignore[reportIncompatibleVariableOverride]
-    result: CatalogRefreshResult
+KnowledgeRefreshSuccess = OperationResult[
+    Literal["knowledge_refresh"], CatalogRefreshResult
+]
 
 
 class KnowledgeSearchRequest(APIModel):
@@ -957,11 +878,9 @@ class KnowledgeSearchRequest(APIModel):
     query: KnowledgeQuery
 
 
-class KnowledgeSearchSuccess(SuccessModel):
-    """Return one typed exact or similarity-search result."""
-
-    operation: Literal["search_knowledge"] = "search_knowledge"
-    page: KnowledgePage | SimilarityPage
+KnowledgeSearchSuccess = PageResult[
+    Literal["search_knowledge"], KnowledgePage | SimilarityPage
+]
 
 
 class PublishKnowledgeRequest(APIModel):
@@ -1100,23 +1019,27 @@ def _local_fetcher(
     return RunFetcher(repository_root, ArtifactStore(repository_root), repository)
 
 
-def validate_stage(request: ValidateStageRequest) -> ValidateStageSuccess:
+def validate_stage(request: PathRequest) -> ValidateStageSuccess:
     """Validate one authored stage document."""
     with _errors("validate_stage", path=request.path):
         stage = load_stage_spec(request.path)
-    return ValidateStageSuccess(path=request.path, stage_kind=stage.kind)
+    return ValidateStageSuccess(
+        operation="validate_stage", path=request.path, stage_kind=stage.kind
+    )
 
 
 def validate_resolved_stage(
-    request: ValidateResolvedStageRequest,
+    request: PathRequest,
 ) -> ValidateResolvedStageSuccess:
     """Validate a stage result record at the schema boundary."""
     with _errors("validate_resolved_stage", path=request.path):
         stage = load_resolved_stage(request.path)
-    return ValidateResolvedStageSuccess(path=request.path, stage_kind=stage.kind)
+    return ValidateResolvedStageSuccess(
+        operation="validate_resolved_stage", path=request.path, stage_kind=stage.kind
+    )
 
 
-def validate_run_spec(request: ValidateRunSpecRequest) -> ValidateRunSpecSuccess:
+def validate_run_spec(request: PathRequest) -> ValidateRunSpecSuccess:
     """Validate one RunPlan document and return its ordered stage identities."""
     with _errors("validate_run_spec", path=request.path):
         run = _load_model(request.path, RunPlan)
@@ -1209,6 +1132,7 @@ def execute_stage(request: ExecuteStageRequest) -> ExecuteStageSuccess:
         )
     return ExecuteStageSuccess._from_execution(
         result,
+        operation="execute_stage",
         resolved_attempt=result.path.parent
         / "attempts"
         / str(result.record.successful_attempt_id)
@@ -1360,6 +1284,7 @@ def run_request(request: RunRequest) -> RunSuccess:
     result = _execute_run_request(repository_root, request, "run")
     return RunSuccess._from_execution(
         result,
+        operation="run",
         resolved_attempt=(
             result.path.parent
             / "attempts"
@@ -1369,7 +1294,7 @@ def run_request(request: RunRequest) -> RunSuccess:
     )
 
 
-def retry_request(request: RetryRequest) -> RetrySuccess:
+def retry_request(request: RunRequest) -> RetrySuccess:
     """Append an attempt to a previously failed or interrupted frozen plan.
 
     Inspect its journal and resolve the cause first. Reuse the same run_spec; source
@@ -1535,7 +1460,7 @@ def publication_status(request: PublicationRequest) -> PublicationStatusSuccess:
     # Provider errors may contain endpoint or credential material. The original
     # record remains available to the workspace owner for investigation.
     result = _public_publication_status(result)
-    return PublicationStatusSuccess(result=result)
+    return PublicationStatusSuccess(operation="publication_status", result=result)
 
 
 def retry_publication(request: PublicationRequest) -> RetryPublicationSuccess:
@@ -1548,7 +1473,7 @@ def retry_publication(request: PublicationRequest) -> RetryPublicationSuccess:
     with _errors("retry_publication", operation_path=path):
         result = recover_publication(path)
     result = _public_publication_status(result)
-    return RetryPublicationSuccess(result=result)
+    return RetryPublicationSuccess(operation="retry_publication", result=result)
 
 
 def export_run(request: ExportRunRequest) -> ExportRunSuccess:
@@ -1570,7 +1495,7 @@ def export_run(request: ExportRunRequest) -> ExportRunSuccess:
             root=repository_root,
             trusted_source_repositories=request.trusted_source_repositories,
         )
-    return ExportRunSuccess(result=result)
+    return ExportRunSuccess(operation="export_run", result=result)
 
 
 def _policy(repositories: frozenset[str]) -> VerificationPolicy:
@@ -1606,7 +1531,7 @@ def _verify_document(
 
 
 def verify_run(
-    request: VerifyRunRequest,
+    request: VerificationRequest,
     *,
     fetcher: StorageFetcher | None = None,
 ) -> VerifyRunSuccess:
@@ -1627,7 +1552,7 @@ def verify_run(
 
 
 def lineage(
-    request: LineageRequest,
+    request: VerificationRequest,
     *,
     fetcher: StorageFetcher | None = None,
 ) -> LineageSuccess:
@@ -1673,7 +1598,7 @@ def compare_runs(
 
 
 def verify_benchmark(
-    request: VerifyBenchmarkRequest,
+    request: VerificationRequest,
     *,
     fetcher: StorageFetcher | None = None,
 ) -> VerifyBenchmarkSuccess:
@@ -1695,7 +1620,7 @@ def verify_benchmark(
 
 
 def verify_pointer(
-    request: VerifyPointerRequest,
+    request: VerificationRequest,
     *,
     fetcher: StorageFetcher | None = None,
 ) -> VerifyPointerSuccess:
@@ -1722,7 +1647,7 @@ def get_schema(request: SchemaRequest) -> SchemaSuccess:
     )
 
 
-def env_doctor(request: EnvDoctorRequest) -> EnvDoctorSuccess:
+def env_doctor(request: APIModel) -> EnvDoctorSuccess:
     """Diagnose the active Python environment independently of execution."""
     del request
     diagnosis = diagnose_python_env()
@@ -1736,7 +1661,7 @@ def env_doctor(request: EnvDoctorRequest) -> EnvDoctorSuccess:
     return EnvDoctorSuccess(diagnosis=diagnosis)
 
 
-def get_capabilities(request: CapabilitiesRequest) -> CapabilitiesSuccess:
+def get_capabilities(request: APIModel) -> CapabilitiesSuccess:
     """Return installed operations and available execution backends."""
     del request
     return CapabilitiesSuccess(
@@ -1794,7 +1719,7 @@ def restore_artifacts(request: RestoreRequest) -> RestoreSuccess:
             artifacts=request.artifacts,
             output=request.output,
         )
-    return RestoreSuccess(result=result)
+    return RestoreSuccess(operation="restore", result=result)
 
 
 def _indexed_artifact(
@@ -1878,7 +1803,7 @@ def artifact_policy(request: ArtifactPolicyRequest) -> ArtifactPolicySuccess:
 def artifact_status(request: ArtifactStatusRequest) -> ArtifactStatusSuccess:
     """Observe exact or filtered catalog selections without reading payloads."""
     root = _root(request.root, "artifact_status")
-    result: ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus]
+    result: ArtifactStorageStatus | Page[ArtifactStorageStatus]
     if request.run_id is not None:
         artifact = _indexed_artifact(
             root, request.run_id, request.artifact, "artifact_status"
@@ -1889,10 +1814,10 @@ def artifact_status(request: ArtifactStatusRequest) -> ArtifactStatusSuccess:
         page = catalog(root=root).artifacts(request.query or ArtifactQuery())
         with _errors("artifact_status", path=root):
             observations = artifact_storage_many(page.items, root=root)
-        result = CatalogPage[ArtifactStorageStatus](
+        result = Page[ArtifactStorageStatus](
             items=observations, next_cursor=page.next_cursor
         )
-    return ArtifactStatusSuccess(result=result)
+    return ArtifactStatusSuccess(operation="artifact_status", result=result)
 
 
 def run_many(request: RunManyRequest) -> RunManySuccess:
@@ -1913,7 +1838,7 @@ def run_many(request: RunManyRequest) -> RunManySuccess:
             stop_on_failure=request.stop_on_failure,
             trusted_source_repositories=request.trusted_source_repositories,
         )
-    return RunManySuccess(result=result)
+    return RunManySuccess(operation="run_many", result=result)
 
 
 def _catalog_run_source(
@@ -1976,7 +1901,7 @@ def catalog_refresh(
             benchmarks=tuple(benchmarks),
             knowledge_fetcher=knowledge_fetcher,
         )
-    return CatalogRefreshSuccess(result=result)
+    return CatalogRefreshSuccess(operation="catalog_refresh", result=result)
 
 
 def catalog_sync(request: CatalogSyncRequest) -> CatalogSyncSuccess:
@@ -1986,7 +1911,7 @@ def catalog_sync(request: CatalogSyncRequest) -> CatalogSyncSuccess:
         result = catalog(root=root).sync(
             trusted_source_repositories=request.trusted_source_repositories
         )
-    return CatalogSyncSuccess(result=result)
+    return CatalogSyncSuccess(operation="catalog_sync", result=result)
 
 
 def search_runs(request: SearchRunsRequest) -> SearchRunsSuccess:
@@ -1996,7 +1921,9 @@ def search_runs(request: SearchRunsRequest) -> SearchRunsSuccess:
     the latest matching run.
     """
     repository_root = _root(request.root, "search_runs")
-    return SearchRunsSuccess(page=catalog(root=repository_root).runs(request.query))
+    return SearchRunsSuccess(
+        operation="search_runs", page=catalog(root=repository_root).runs(request.query)
+    )
 
 
 def search_artifacts(request: SearchArtifactsRequest) -> SearchArtifactsSuccess:
@@ -2006,7 +1933,8 @@ def search_artifacts(request: SearchArtifactsRequest) -> SearchArtifactsSuccess:
     """
     repository_root = _root(request.root, "search_artifacts")
     return SearchArtifactsSuccess(
-        page=catalog(root=repository_root).artifacts(request.query)
+        operation="search_artifacts",
+        page=catalog(root=repository_root).artifacts(request.query),
     )
 
 
@@ -2020,7 +1948,8 @@ def search_measurements(
     """
     repository_root = _root(request.root, "search_measurements")
     return SearchMeasurementsSuccess(
-        page=catalog(root=repository_root).measurements(request.query)
+        operation="search_measurements",
+        page=catalog(root=repository_root).measurements(request.query),
     )
 
 
@@ -2033,7 +1962,8 @@ def search_benchmarks(
     """
     repository_root = _root(request.root, "search_benchmarks")
     return SearchBenchmarksSuccess(
-        page=catalog(root=repository_root).benchmarks(request.query)
+        operation="search_benchmarks",
+        page=catalog(root=repository_root).benchmarks(request.query),
     )
 
 
@@ -2041,7 +1971,7 @@ def knowledge_refresh(request: KnowledgeRefreshRequest) -> KnowledgeRefreshSucce
     """Refresh knowledge from manifest heads while retaining execution indexes."""
     repository_root = _root(request.root, "knowledge_refresh")
     result = catalog(root=repository_root).refresh_knowledge(request.heads)
-    return KnowledgeRefreshSuccess(result=result)
+    return KnowledgeRefreshSuccess(operation="knowledge_refresh", result=result)
 
 
 def publish_run_journal(request: PublishRunJournalRequest) -> PublishRunJournalSuccess:
@@ -2054,14 +1984,14 @@ def publish_run_journal(request: PublishRunJournalRequest) -> PublishRunJournalS
         root=root,
         trusted_source_repositories=request.trusted_source_repositories,
     )
-    return PublishRunJournalSuccess(result=result)
+    return PublishRunJournalSuccess(operation="publish_run_journal", result=result)
 
 
 def search_knowledge(request: KnowledgeSearchRequest) -> KnowledgeSearchSuccess:
     """Query the catalog with one typed knowledge filter."""
     root = _root(request.root, "search_knowledge")
     page = getattr(catalog(root=root).knowledge, request.query.kind)(request.query)
-    return KnowledgeSearchSuccess(page=page)
+    return KnowledgeSearchSuccess(operation="search_knowledge", page=page)
 
 
 def publish_knowledge(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
@@ -2145,10 +2075,20 @@ def operation_success_model(operation: OperationName) -> type[SuccessModel]:
     return result
 
 
+_HANDLER_MODELS = {
+    cls
+    for op, request in REQUEST_REGISTRY.items()
+    for cls in (request, operation_success_model(op))
+}
+# Pydantic creates additional runtime attributes for generic specializations.
+# Keep only the public Python names that callers can actually import.
 SCHEMA_REGISTRY: dict[str, Any] = {
-    model.__name__: model
-    for operation, request in REQUEST_REGISTRY.items()
-    for model in (request, operation_success_model(operation))
+    name: model
+    for name, model in tuple(globals().items())
+    if name.isidentifier()
+    and not name.startswith("_")
+    and isinstance(model, type)
+    and model in _HANDLER_MODELS
 }
 SCHEMA_REGISTRY.update(
     {
@@ -2269,8 +2209,7 @@ __all__ = sorted(
         "RestoreRequestReference",
         "dispatch",
         "result_json_bytes",
-        *(model.__name__ for model in REQUEST_REGISTRY.values()),
-        *(operation_success_model(operation).__name__ for operation in OPERATIONS),
+        *(name for name, cls in SCHEMA_REGISTRY.items() if cls in _HANDLER_MODELS),
         *(
             handler.__name__
             for handler in HANDLER_REGISTRY.values()

@@ -16,9 +16,9 @@ from viper.references import (
 from viper.runtime import (
     CPUBackendContext,
     CPUComputeSpec,
-    GCEBootImageRef,
     GCEEnvSpec,
     GCEHostContext,
+    GCEProvisioningRef,
     PythonDistributionSpec,
     PythonEnvSpec,
     ResolvedGCEEnv,
@@ -129,7 +129,8 @@ def test_gce_machine_image_requires_matching_provisioning_attestation() -> None:
 
 def test_gce_environment_rejects_each_changed_identity() -> None:
     """Reject changed provisioning, machine, lockfile, and Python evidence."""
-    provisioning = GCEBootImageRef(
+    provisioning = GCEProvisioningRef(
+        kind="boot_image",
         project="ubuntu-os-cloud",
         name="ubuntu-2404-v1",
         id="987654321",

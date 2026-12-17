@@ -192,16 +192,21 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
     assert record.measurement.execution != record.verification.execution
     assert record.measurement.origin == job.authorization.origin
     selected = record.select("again")
-    assert selected.citation == saved.select(2).select("again")
+    assert selected == saved.select(2).select("again")
     proof = d.receipt(saved, store=tmp_path)
-    assert selected.origin == proof.authorization.origin
-    assert selected.measurement.ordinal == selected.verification.ordinal == 2
-    assert selected.verifier == proof.authorization.verification
-    assert selected.source == job.plan.source
+    assert record.measurement.origin == proof.authorization.origin
+    assert (
+        record.observation("again").ordinal
+        == record.verification.observations[2].ordinal
+        == 2
+    )
+    assert record.verification.execution == proof.authorization.verification
+    assert record.plan.source == job.plan.source
     with pytest.raises(KeyError):
         record.select("unknown")
     assert [f.ordinal for f in record.fields] == [0, 1, 2]
-    assert all(f.execution == proof.authorization.measurement for f in record.fields)
+    assert record.measurement.execution == proof.authorization.measurement
+    assert record.fields is record.measurement.observations
     with (
         patch.object(d, "_dispatch") as launch,
         pytest.raises(VerificationError, match="duplicate invocation"),
@@ -442,8 +447,9 @@ def test_independent_batch_publication(tmp_path: Path) -> None:
     for origin, ref, grouped in zip(origins, refs, records, strict=True):
         record = d.reload(job.plan, ref, **paths)
         assert grouped == record
-        address = grouped.select("again").address
-        assert address == (origin.run, origin.attempt, origin.stage, origin.file, 2)
+        assert grouped.citation is not None
+        assert grouped.select("again") == grouped.citation.select(2).select("again")
+        assert grouped.observation("again").ordinal == 2
         assert record.measurement.origin == record.verification.origin == origin
         assert record.fields[0].outcome.reason == "zero_norm"
         assert "fields" not in record.model_dump()
@@ -521,8 +527,11 @@ def test_lockstep_counter_cannot_pass_as_stateless(tmp_path: Path) -> None:
     records = d.reload_many(plan, refs, **paths)
     assert tuple(r.measurement.origin for r in records) == origins
     assert tuple(r.verification.origin for r in records) == origins
-    assert [r.select("first").measurement.outcome.value for r in records] == [1, 4, 7]
-    assert [r.select("first").verification.outcome.value for r in records] == [7, 1, 4]
+    assert [r.observation("first").outcome.value for r in records] == [1, 4, 7]
+    assert [
+        r.verification.observations[r.observation("first").ordinal].outcome.value
+        for r in records
+    ] == [7, 1, 4]
 
 
 def test_version_tracks_distribution_replacement() -> None:

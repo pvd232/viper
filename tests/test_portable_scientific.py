@@ -160,7 +160,10 @@ def test_summary_evidence(data):
     assert isinstance(metric.source, SummaryPlan) and metric.source == group.selection
     assert metric.exact["mean"] == 1 + Fraction(3, 2**54)
     assert metric["mean"] == 1.0000000000000002
-    assert metric.address("reversal_fraction").ordinal == 1
+    assert logical.fields[1][0] == "reversal_fraction"
+    assert group.summary_id.select("reversal_fraction").selector == (
+        "reversal_fraction",
+    )
     assert group.statistics.denominator == 2
     assert [m.observation.metric_id for m in metric.source.members] == [left, right]
     empty_result = portable.audit(excluded.summary_id)

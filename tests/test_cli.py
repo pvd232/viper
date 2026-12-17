@@ -598,12 +598,13 @@ def test_completion_dates_follow_immutable_records_across_run_pages(
         }
     )
     result = SearchArtifactsSuccess(
+        operation="search_artifacts",
         page=ArtifactPage(
             items=(
                 item,
                 item.model_copy(update={"run": second.run}),
             )
-        )
+        ),
     )
     cursors = []
 
@@ -612,10 +613,11 @@ def test_completion_dates_follow_immutable_records_across_run_pages(
         cursor = payload["query"].get("cursor")
         cursors.append(cursor)
         return SearchRunsSuccess(
+            operation="search_runs",
             page=RunPage(
                 items=(first,) if cursor is None else (second,),
                 next_cursor="next" if cursor is None else None,
-            )
+            ),
         )
 
     monkeypatch.setattr(cli, "dispatch", paged)

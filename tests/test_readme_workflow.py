@@ -116,7 +116,7 @@ def _successful_attempt(root: Path, run: Path) -> RunAttempt:
 def _lineage(root: Path, run: Path) -> api.LineageSuccess:
     """Read the verified reuse graph for one saved run."""
     return api.lineage(
-        api.LineageRequest(
+        api.VerificationRequest(
             root=root,
             path=run,
             trusted_source_repositories=frozenset({str(read_source(root).repository)}),

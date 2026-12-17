@@ -7,7 +7,7 @@ import pytest
 from pydantic import HttpUrl
 
 from viper.api import (
-    CapabilitiesRequest,
+    APIModel,
     FailureOrigin,
     ViperFailure,
     get_capabilities,
@@ -19,7 +19,7 @@ GOLDEN_ROOT = Path(__file__).parent / "golden/api"
 
 def test_success_json_matches_golden_document() -> None:
     """Preserve the public success payload independently of JSON field order."""
-    result = get_capabilities(CapabilitiesRequest())
+    result = get_capabilities(APIModel())
 
     assert json.loads(result_json_bytes(result)) == json.loads(
         (GOLDEN_ROOT / "success.json").read_bytes()

@@ -10,7 +10,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Generic, Literal, TypeVar
+from typing import Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
@@ -23,6 +23,7 @@ from ._schema import (
     ArtifactName,
     BenchmarkId,
     GitCommit,
+    Page,
 )
 from ._source import RunFetcher
 from ._verification.paths import run_root
@@ -54,7 +55,6 @@ from .knowledge import (
     SimilarityPage,
     SimilarityQuery,
 )
-from .metrics import MeasurementAddress
 from .references import (
     LocalFileRef,
     ResolvedBenchmarkResultRef,
@@ -147,17 +147,6 @@ class CatalogMeasurement(BaseModel):
     origin: MeasurementOrigin
     measured_at: AwareDatetime
 
-    @property
-    def address(self) -> MeasurementAddress:
-        """Keep the original record number through filtering and pagination."""
-        return MeasurementAddress(
-            self.run_id,
-            self.attempt_id,
-            self.stage_id,
-            self.measurement.stored_at.path,
-            self.ordinal,
-        )
-
 
 class CatalogBenchmark(BaseModel):
     """Return one independently verified benchmark result."""
@@ -236,29 +225,16 @@ ItemT = TypeVar("ItemT", bound=BaseModel)
 PageT = TypeVar("PageT", bound=BaseModel)
 
 
-class CatalogPage(BaseModel, Generic[ItemT]):
-    """Return one deterministic page from an exact catalog query."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    items: tuple[ItemT, ...]
-    next_cursor: str | None = None
+RunPage = Page[CatalogRun]
 
 
-class RunPage(CatalogPage[CatalogRun]):
-    """Return one page of verified runs."""
+ArtifactPage = Page[CatalogArtifact]
 
 
-class ArtifactPage(CatalogPage[CatalogArtifact]):
-    """Return one page of verified artifacts."""
+MeasurementPage = Page[CatalogMeasurement]
 
 
-class MeasurementPage(CatalogPage[CatalogMeasurement]):
-    """Return one page of verified measurements."""
-
-
-class BenchmarkPage(CatalogPage[CatalogBenchmark]):
-    """Return one page of verified benchmark results."""
+BenchmarkPage = Page[CatalogBenchmark]
 
 
 class CatalogRefreshResult(BaseModel):

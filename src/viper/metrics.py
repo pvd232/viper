@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Generic, Literal, NamedTuple, TypeVar, cast
+from typing import Any, Generic, Literal, TypeVar, cast
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -115,16 +115,6 @@ class ResolvedMetricDependency(ProtocolModel):
 
     dependency: MetricDependency
     files: tuple[ResolvedFileRef, ...] = Field(min_length=1)
-
-
-class MeasurementAddress(NamedTuple):
-    """Locate a zero-based record within its verified producer's file."""
-
-    run_id: RunId
-    attempt_id: int
-    stage_id: StageId
-    file: str
-    ordinal: int
 
 
 class Measurement(ProtocolModel):

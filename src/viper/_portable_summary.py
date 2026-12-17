@@ -13,13 +13,10 @@ from pydantic import Field, model_validator
 from . import _subprocess as subprocess
 from ._cloud import canonical_json_bytes
 from ._schema import NonEmptyStr, ProtocolModel
-from .artifact_values import ArtifactPointer
 from .evidence import VerificationError
-from .metrics import MeasurementAddress
 from .references import ArtifactRef, FileIdentity, ResolvedFileRef
 
 SummaryField = Literal["mean", "reversal_fraction"]
-MetricId = ArtifactRef | ResolvedFileRef | ArtifactPointer
 
 
 class Observation(ProtocolModel):
@@ -27,12 +24,14 @@ class Observation(ProtocolModel):
 
     subject: NonEmptyStr
     group: NonEmptyStr
-    metric_id: MetricId | None
+    metric_id: ArtifactRef | None
     exclusion: NonEmptyStr | None = None
 
     @model_validator(mode="after")
     def require_evidence(self) -> Self:
         """Keep a failed comparison only with a recorded reason."""
+        if self.metric_id is not None and self.metric_id.selector:
+            raise VerificationError("an observation requires a whole metric result")
         if self.metric_id is None and self.exclusion is None:
             raise ValueError("an included observation requires a measurement")
         return self
@@ -59,7 +58,7 @@ class Member(ProtocolModel):
     """Bind membership to a field address and its exact classification."""
 
     observation: Observation
-    address: ArtifactRef | MeasurementAddress | None
+    address: ArtifactRef | None
     decision: Literal["excluded", "reversal", "tie", "positive"]
 
 
@@ -84,6 +83,12 @@ class SummaryPlan(ProtocolModel):
             ) == (member.decision == "excluded"):
                 raise VerificationError("inconsistent exclusion or measurement")
             subjects.add(row.subject)
+            if row.metric_id is not None and member.address != row.metric_id.select(
+                self.diagnostic.field
+            ):
+                raise VerificationError(
+                    "summary member selects a different metric field"
+                )
             if member.address is not None:
                 if member.address in addresses:
                     raise VerificationError("duplicate measurement")

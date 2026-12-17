@@ -140,7 +140,7 @@ def test_finite_range(
     assert dots[1].attrib["cx"] == f"{expected:.2f}"
     assert root.findall("{*}g")[1][4].text == repr(limits[1])
     assert many.fields[1].outcome is entries[1].outcome
-    assert many.select("score_1").field.outcome is entries[1].outcome
+    assert many.observation("score_1").outcome is entries[1].outcome
 
 
 @pytest.mark.documentation(("docs/reference/api.md", "python", (2,)))

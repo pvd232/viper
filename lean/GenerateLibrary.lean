@@ -9,10 +9,13 @@ def main (args : List String) : IO UInt32 := do
   if args == ["--correspondence"] then
     IO.println (Lean.toJson correspondence).compress
     return 0
+  if args == ["--consolidations"] then
+    IO.println (Lean.toJson consolidations).compress
+    return 0
   if args == ["--check-migration"] then
     let input ← (← IO.getStdin).readToEnd
     let original : List Layout ← IO.ofExcept (Lean.Json.parse input >>= Lean.fromJson?)
-    unless covers original (layouts library) do
+    unless migrated original (layouts library) do
       IO.eprintln "incomplete or ambiguous migration"
       return 1
     return 0

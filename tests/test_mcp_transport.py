@@ -792,7 +792,9 @@ def test_stdio_artifact_status_observes_configuration_only_workspace(
 ) -> None:
     """Validate an actual storage response against the advertised MCP output schema."""
     item = catalog_artifact(tmp_path, preference="keep", missing=True)
-    expected = ArtifactStatusSuccess(result=artifact_storage(item, root=tmp_path))
+    expected = ArtifactStatusSuccess(
+        operation="artifact_status", result=artifact_storage(item, root=tmp_path)
+    )
 
     async def exercise() -> None:
         server = StdioServerParameters(

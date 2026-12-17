@@ -175,7 +175,6 @@ from viper.references import (
     snapshot_for,
     snapshot_location,
 )
-from viper.restoration import ArtifactRestoreSelector
 from viper.reuse import ReusedStageCompletion
 from viper.roles import DataRole
 from viper.runs import (
@@ -3386,9 +3385,9 @@ def test_verified_reuse_skips_stage_process(
         (row,) = Catalog(root).measurements().items
         assert row.run == first.reference
         assert row.measurement == second_verified.reuse["train"].metrics[0].measurement
-        assert row.address.run_id == first_verified.plan.run.run_id
-        assert row.address.attempt_id == first_verified.attempts[-1].attempt_id
-        assert row.address.ordinal == 0
+        assert row.run_id == first_verified.plan.run.run_id
+        assert row.attempt_id == first_verified.attempts[-1].attempt_id
+        assert row.ordinal == 0
         catalog = Catalog(root)
         assert row.citation and isinstance(
             catalog.resolve(row.citation), o.MetricResult
@@ -4326,7 +4325,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
         terminal,
         root=cloned,
         artifacts=(
-            ArtifactRestoreSelector(
+            StageArtifactRef(
                 stage_id=frozen.run.estimator.stage_id,
                 artifact_name=frozen.run.estimator.artifact_name,
             ),

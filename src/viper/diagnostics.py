@@ -19,7 +19,6 @@ from . import _subprocess as subprocess
 from ._cloud import canonical_json_bytes
 from ._diagnostic import (
     Authorization,
-    BoundMeasurement,
     DiagnosticPlan,
     DiagnosticReceipt,
     DiagnosticRecord,
@@ -45,7 +44,6 @@ from .references import ArtifactRef, FileIdentity
 from .repository import resolve_path
 
 __all__ = [
-    "BoundMeasurement",
     "DiagnosticPlan",
     "DiagnosticRecord",
     "ArtifactRef",
