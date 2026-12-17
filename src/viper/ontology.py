@@ -185,17 +185,17 @@ class Catalog:
     def transaction(self, *, write: bool = False) -> Iterator[Records]:
         """Commit the whole publication or roll back every staged record."""
         with self._registry._transaction(write=write) as connection:
-            if write:
-                for statement in _SCHEMA:
-                    connection.execute(statement)
-            yield Records(connection)
+            yield Records(connection, initialize=write)
 
 
 class Records:
     """Resolve one consistent catalog snapshot, caching decoded owners locally."""
 
-    def __init__(self, connection: sqlite3.Connection):
+    def __init__(self, connection: sqlite3.Connection, *, initialize: bool = False):
         """Retain only this transaction's authenticated owners."""
+        if initialize:
+            for statement in _SCHEMA:
+                connection.execute(statement)
         self._db = connection
         self._cache: dict[str, ProtocolModel] = {}
 
@@ -372,18 +372,25 @@ class Records:
             *(("worker", token, 0) for token in execution.starts),
         )
 
-    def _validate(self, result: Result) -> tuple[str, int]:
+    def _validate(self, result: Result, *, archived: bool = False) -> tuple[str, int]:
         ref = result.producer
         _check(
             len(ref.selector) == 1 and type(ref.selector[0]) is int,
             "expected an execution position",
         )
-        execution = self.read(ArtifactRef(digest=ref.digest), Execution)
-        _check(
-            self.lookup("execution", execution.assignment.digest)
-            == ArtifactRef(digest=ref.digest),
-            "unregistered execution",
-        )
+        owner = ArtifactRef(digest=ref.digest)
+        if archived:
+            # A verified historical producer names its original application.
+            # Only native executions can claim worker-start evidence.
+            issued = self.read(owner, Assignment)
+            _check(self.lookup("assignment", issued.scope) == owner, "unbound archive")
+            assignment = owner
+        else:
+            assignment = self.read(owner, Execution).assignment
+            _check(
+                self.lookup("execution", assignment.digest) == owner,
+                "unregistered execution",
+            )
         call = self.read(ref, Application)
         definition = self.read(call.definition, Definition)
         if isinstance(result, VerificationResult):
@@ -411,7 +418,7 @@ class Records:
                 tuple(k for k, _ in result.fields) == definition.outputs,
                 "output order or membership",
             )
-        return execution.assignment.digest, int(ref.selector[0])
+        return assignment.digest, int(ref.selector[0])
 
     def complete(self, result: Result) -> ArtifactRef:
         """Publish exactly one immutable outcome per issued position."""
@@ -420,7 +427,19 @@ class Records:
 
     def seal(self, history: History) -> ArtifactRef:
         """Preserve positions without publishing a separate owner for each row."""
-        positions = [self._validate(row) for row in history.observations]
+        return self._seal(history, archived=False)
+
+    def _archive(self, record: History | ReferenceResult) -> ArtifactRef:
+        """Import only terminal records admitted by the native run verifier."""
+        if isinstance(record, History):
+            return self._seal(record, archived=True)
+        owner, i = self._validate(record, archived=True)
+        return self._register(record, ("result", owner, i))
+
+    def _seal(self, history: History, *, archived: bool) -> ArtifactRef:
+        positions = [
+            self._validate(row, archived=archived) for row in history.observations
+        ]
         _check(
             positions == [(history.scope, i) for i in range(len(positions))],
             "history position or scope changed",

@@ -1862,11 +1862,13 @@ private def m_catalog : Module :=
       ⟨"artifact_name", .selector, (.name "ArtifactName"), none⟩,
       ⟨"kind", .context, (.specialize "Literal" [(.name "'file'"), (.name "'bundle'")]), none⟩,
       ⟨"data_role", .fields, (.name "DataRole"), none⟩,
-      ⟨"files", .storage, (.specialize "tuple" [(.name "CatalogFile"), (.name "...")]), (some "Field(min_length=1)")⟩
+      ⟨"files", .storage, (.specialize "tuple" [(.name "CatalogFile"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"citation", .fields, (.either (.name "o.ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩
     ], []⟩,
     ⟨"CatalogMeasurement", .observation, ["BaseModel"], [
       ⟨"run", .producer, (.name "RunResultRef"), none⟩,
       ⟨"measurement", .evidence, (.name "ResolvedFileRef"), none⟩,
+      ⟨"citation", .fields, (.either (.name "o.ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"attempt_id", .producer, (.name "int"), (some "Field(strict=True, ge=1)")⟩,
       ⟨"ordinal", .selector, (.name "int"), (some "Field(strict=True, ge=0)")⟩,
@@ -1952,9 +1954,9 @@ private def m_catalog : Module :=
       ⟨"verified", .fields, (.name "VerifiedBenchmarkResult"), none⟩
     ], []⟩,
     ⟨"_InvalidCatalog", .failure, ["sqlite3.DatabaseError"], [], []⟩,
-    ⟨"Catalog", .implementation, [], [], ["__init__", "refresh", "sync", "register_run", "register_benchmark", "refresh_knowledge", "_refresh", "runs", "artifacts", "measurements", "benchmarks", "lineage", "reuse_candidate", "knowledge"]⟩,
+    ⟨"Catalog", .implementation, [], [], ["__init__", "resolve", "refresh", "sync", "register_run", "register_benchmark", "refresh_knowledge", "_refresh", "runs", "artifacts", "measurements", "benchmarks", "lineage", "reuse_candidate", "knowledge"]⟩,
     ⟨"KnowledgeCatalog", .implementation, [], [], ["__init__", "_records", "diagnostics", "assertions", "similar"]⟩
-  ], ["_source_error", "_digests", "_successful_attempt", "_run_row", "_artifact_rows", "_measurement_rows", "_query_key", "_cursor_offset", "_validate_reuse_candidate", "catalog_database_path", "_check_catalog_files", "connect_catalog_reader", "_catalog_writer", "_record_source", "_has_run", "_write_run_source", "_knowledge_bytes", "_knowledge_chain", "_write_benchmark_source", "_payloads", "_run_digests", "_matching_runs", "_page", "catalog"]⟩
+  ], ["_source_error", "_digests", "_successful_attempt", "_run_row", "_stage_owner", "_artifact_rows", "_measurement_rows", "_query_key", "_cursor_offset", "_validate_reuse_candidate", "catalog_database_path", "_check_catalog_files", "connect_catalog_reader", "_catalog_writer", "_record_source", "_has_run", "_write_run_source", "_knowledge_bytes", "_knowledge_chain", "_write_benchmark_source", "_payloads", "_run_digests", "_matching_runs", "_page", "catalog"]⟩
 
 private def m_cli : Module :=
   ⟨"cli.py", [
@@ -2918,7 +2920,7 @@ private def m_ontology : Module :=
   ⟨"ontology.py", [
     ⟨"PublicationError", .failure, ["RuntimeError"], [], []⟩,
     ⟨"Catalog", .implementation, [], [], ["__init__", "transaction"]⟩,
-    ⟨"Records", .implementation, [], [], ["__init__", "lookup", "_register", "attach", "link_check", "checks", "_owner", "resolve", "read", "publish", "issue", "start", "_validate", "complete", "seal"]⟩
+    ⟨"Records", .implementation, [], [], ["__init__", "lookup", "_register", "attach", "link_check", "checks", "_owner", "resolve", "read", "publish", "issue", "start", "_validate", "complete", "seal", "_archive", "_seal"]⟩
   ], ["_digest", "_encode", "_decode", "reference", "_check", "_unique", "_layout", "project", "recover"]⟩
 
 private def m_outputs : Module :=

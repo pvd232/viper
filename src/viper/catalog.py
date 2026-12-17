@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import sqlite3
+import struct
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -14,6 +16,7 @@ from typing import Generic, Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
+from . import ontology as o
 from ._discovery import terminal_records
 from ._schema import (
     SHA256,
@@ -32,6 +35,7 @@ from .evidence import (
     VerificationPolicy,
     VerifiedBenchmarkResult,
     VerifiedRunResult,
+    _normalized_stage,
     catalog_reuse_candidates,
 )
 from .ids import ExperimentId, MetricId, ReplicateId, RunId, StageId, VariantId
@@ -61,7 +65,12 @@ from .references import (
     mismatch,
 )
 from .repository import RootError, read_source, resolve_path
-from .reuse import StageReuseCandidate, StageReuseKey, stage_reuse_key_sha256
+from .reuse import (
+    StageReuseCandidate,
+    StageReuseKey,
+    reuse_digest,
+    stage_reuse_key_sha256,
+)
 from .roles import DataRole
 from .runs import RunAttempt
 from .serialization import document_digest, parse_yaml_bytes, serialize_document
@@ -116,6 +125,7 @@ class CatalogArtifact(BaseModel):
     kind: Literal["file", "bundle"]
     data_role: DataRole
     files: tuple[CatalogFile, ...] = Field(min_length=1)
+    citation: o.ArtifactRef | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class CatalogMeasurement(BaseModel):
@@ -125,6 +135,7 @@ class CatalogMeasurement(BaseModel):
 
     run: RunResultRef
     measurement: ResolvedFileRef
+    citation: o.ArtifactRef | None = Field(default=None, exclude_if=lambda x: x is None)
     run_id: RunId
     attempt_id: int = Field(strict=True, ge=1)
     ordinal: int = Field(strict=True, ge=0)
@@ -389,7 +400,61 @@ def _run_row(source: CatalogRunSource) -> CatalogRun:
     )
 
 
-def _artifact_rows(source: CatalogRunSource) -> tuple[CatalogArtifact, ...]:
+def _stage_owner(
+    records: o.Records,
+    verified: VerifiedRunResult,
+    attempt: RunAttempt,
+    stage_id: StageId,
+) -> o.ArtifactRef:
+    """Project one verified source occurrence, independent of snapshot packing."""
+    stage = verified.plan.stages[stage_id]
+    reuse = verified.reuse.get(stage_id)
+    run_id = verified.plan.run.run_id
+    attempt_id = attempt.attempt_id
+    if reuse is not None:
+        # Native verification checks this canonical relative path against the
+        # original attempt. Storage provider, workspace and commit are immaterial.
+        path = Path(reuse.source_attempt.stored_at.path)
+        run_id = path.parts[-4]
+        attempt_id = int(path.parts[-2])
+        implementation = reuse.key.stage_sha256
+    elif isinstance(stage, ComputationApplication):
+        implementation = reuse_digest(_normalized_stage(stage))
+    else:
+        implementation = document_digest(stage)
+    outputs = verified.resolved_stages[stage_id].artifacts
+    names = tuple(sorted(outputs))
+    definition = records.publish(
+        o.Definition(
+            purpose="stage", implementation=implementation, inputs=(), outputs=names
+        )
+    )
+    request = records.issue(
+        o.Assignment(
+            scope=f"stage/{run_id}/{attempt_id}/{stage_id}",
+            calls=(o.Application(definition=definition, arguments=()),),
+        )
+    )
+    fields = []
+    for name in names:
+        artifact = outputs[name]
+        members = sorted(
+            (relative, file.bytes, file.sha256)
+            for relative, file in artifact_members(artifact).items()
+        )
+        data = o.Data(
+            format=f"viper/{artifact.kind}/1",
+            content=json.dumps(members, separators=(",", ":")).encode(),
+        )
+        fields.append((name, records.publish(data)))
+    return records._archive(
+        o.ReferenceResult(producer=request.select(0), fields=tuple(fields))
+    )
+
+
+def _artifact_rows(
+    source: CatalogRunSource, records: o.Records
+) -> tuple[CatalogArtifact, ...]:
     """Build artifact rows from the successful verified stage snapshots."""
     attempt = _successful_attempt(source.verified)
     if attempt is None:
@@ -398,6 +463,7 @@ def _artifact_rows(source: CatalogRunSource) -> tuple[CatalogArtifact, ...]:
     rows: list[CatalogArtifact] = []
     for stage_id, resolved in sorted(source.verified.resolved_stages.items()):
         snapshot = snapshots[stage_id]
+        owner = _stage_owner(records, source.verified, attempt, stage_id)
         for name, artifact in sorted(resolved.artifacts.items()):
             declared = source.verified.plan.stages[stage_id].outputs[name]
             files = tuple(
@@ -413,12 +479,15 @@ def _artifact_rows(source: CatalogRunSource) -> tuple[CatalogArtifact, ...]:
                     kind=artifact.kind,
                     data_role=declared.data_role,
                     files=files,
+                    citation=owner.select(name),
                 )
             )
     return tuple(rows)
 
 
-def _measurement_rows(source: CatalogRunSource) -> Iterator[CatalogMeasurement]:
+def _measurement_rows(
+    source: CatalogRunSource, owners: o.Records
+) -> Iterator[CatalogMeasurement]:
     """Number verified JSONL records in file order before querying the catalog."""
     rows = zip(
         source.verified.measurements,
@@ -427,10 +496,71 @@ def _measurement_rows(source: CatalogRunSource) -> Iterator[CatalogMeasurement]:
     )
     # verify_attempt_files emits contiguous records for each unique file.
     for reference, records in groupby(rows, key=lambda row: row[1]):
-        for ordinal, (measurement, _) in enumerate(records):
+        stream = tuple(row for row, _ in records)
+        first = stream[0]
+        scope = (
+            f"history/{first.run_id}/{first.attempt_id}/"
+            f"{first.stage_id}/{first.metric_id}"
+        )
+        spec = next(
+            (
+                m
+                for m in source.verified.plan.experiment.metrics
+                if m.metric_id == first.metric_id
+            ),
+            None,
+        )
+        definition = owners.publish(
+            o.Definition(
+                purpose="metric",
+                implementation=document_digest(spec)
+                if spec
+                else reuse_digest({"metric": first.metric_id}),
+                inputs=("context",),
+                outputs=(first.metric_id,),
+            )
+        )
+        calls = []
+        for row in stream:
+            if (row.run_id, row.attempt_id, row.stage_id, row.metric_id) != (
+                first.run_id,
+                first.attempt_id,
+                first.stage_id,
+                first.metric_id,
+            ):
+                raise o.PublicationError("mixed history scope")
+            context = owners.publish(
+                o.Data(
+                    format="viper/observation-context/1",
+                    content=row.model_dump_json(exclude={"value"}).encode(),
+                )
+            )
+            calls.append(
+                o.Application(definition=definition, arguments=(("context", context),))
+            )
+        request = owners.issue(o.Assignment(scope=scope, calls=tuple(calls)))
+        history = owners._archive(
+            o.History(
+                scope=request.digest,
+                observations=tuple(
+                    o.MetricResult(
+                        producer=request.select(i),
+                        fields=(
+                            (
+                                row.metric_id,
+                                int.from_bytes(struct.pack(">d", row.value), "big"),
+                            ),
+                        ),
+                    )
+                    for i, row in enumerate(stream)
+                ),
+            )
+        )
+        for ordinal, measurement in enumerate(stream):
             yield CatalogMeasurement(
                 run=source.reference,
                 measurement=reference,
+                citation=history.select(ordinal),
                 origin="executed",
                 ordinal=ordinal,
                 **measurement.model_dump(),
@@ -548,6 +678,7 @@ def _catalog_writer(path: Path) -> Iterator[sqlite3.Connection]:
                     connection.execute(statement)
         elif version != _CATALOG_VERSION:
             raise ValueError("catalog schema version is unsupported")
+        o.Records(connection, initialize=True)
         yield connection
 
 
@@ -627,7 +758,8 @@ def _write_run_source(
     )
     for digest in sorted(set(_digests(inputs))):
         connection.execute("INSERT INTO inputs VALUES (?, ?)", (key, digest))
-    for artifact in _artifact_rows(source):
+    records = o.Records(connection, initialize=True)
+    for artifact in _artifact_rows(source, records):
         connection.execute(
             "INSERT INTO artifacts VALUES (?, ?)", (key, artifact.model_dump_json())
         )
@@ -636,7 +768,7 @@ def _write_run_source(
                 "INSERT INTO files VALUES (?, ?, ?)",
                 (key, str(artifact.artifact_name), item.file.sha256),
             )
-    for measurement in _measurement_rows(source):
+    for measurement in _measurement_rows(source, records):
         connection.execute(
             "INSERT INTO measurements VALUES (?, ?)",
             (key, measurement.model_dump_json()),
@@ -817,6 +949,11 @@ class Catalog:
         self.root = storage_root(root)
         self.path = catalog_database_path(self.root)
 
+    def resolve(self, citation: o.ArtifactRef) -> object:
+        """Resolve a stage output or an observation from an admitted run."""
+        with closing(connect_catalog_reader(self.path)) as connection:
+            return o.Records(connection).resolve(citation)
+
     def refresh(
         self,
         *,
@@ -977,6 +1114,8 @@ class Catalog:
             tables = ("knowledge_records",)
             if not preserve_execution:
                 tables += (
+                    "bindings",
+                    "records",
                     "sources",
                     "runs",
                     "inputs",

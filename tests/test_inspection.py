@@ -13,6 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 from tests.fixtures import python_environment, reproducibility
+from viper import ontology as o
 from viper._storage_locks import file_lock
 from viper.catalog import (
     ArtifactQuery,
@@ -502,6 +503,30 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
         RUN_ID, 2, "train", second.stored_at.path, 0
     )
     assert item.measurement == second
+    left, right = (r.citation for r in page.items + next_page.items)
+    assert left and right and item.citation
+    assert left.digest == right.digest != item.citation.digest
+    assert (left.selector, right.selector) == ((1,), (2,))
+    original = index.resolve(left)
+    repeated = index.resolve(right)
+    assert isinstance(original, o.MetricResult)
+    assert isinstance(repeated, o.MetricResult)
+    assert original.fields == repeated.fields == (("loss", 0x4000000000000000),)
+    assert original.producer != repeated.producer
+    assert index.resolve(right.select("loss")) == 0x4000000000000000
+    repacked = first.model_copy(update={"bytes": 77, "sha256": "c" * 64})
+    index.refresh(
+        runs=(
+            _catalog_source(
+                replace(
+                    source.verified,
+                    measurement_references=(repacked, repacked, repacked, second),
+                )
+            ),
+        )
+    )
+    assert index.resolve(left) == original
+    assert index.resolve(right) == repeated
 
 
 def test_catalog_accepts_existing_unfiltered_cursors(tmp_path: Path) -> None:

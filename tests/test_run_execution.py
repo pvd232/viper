@@ -45,6 +45,7 @@ from tests.git_repository import REPOSITORY, run_git
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper import _subprocess as subprocess
 from viper import config
+from viper import ontology as o
 from viper._cloud import (
     GcsRepository,
     HuggingFaceRepository,
@@ -3388,6 +3389,19 @@ def test_verified_reuse_skips_stage_process(
         assert row.address.run_id == first_verified.plan.run.run_id
         assert row.address.attempt_id == first_verified.attempts[-1].attempt_id
         assert row.address.ordinal == 0
+        catalog = Catalog(root)
+        assert row.citation and isinstance(
+            catalog.resolve(row.citation), o.MetricResult
+        )
+        citations = [
+            a.citation for a in catalog.artifacts().items if a.stage_id == "train"
+        ]
+        models = [r for r in citations if r and r.selector == ("model",)]
+        resumes = [r for r in citations if r and r.selector == ("resume_state",)]
+        assert models and resumes and len(set(models)) == len(set(resumes)) == 1
+        assert models[0].digest == resumes[0].digest
+        assert models[0] != resumes[0]
+        assert isinstance(catalog.resolve(models[0]), o.ArtifactRef)
     else:
         assert not isinstance(completion, ReusedStageCompletion)
         assert len(second_verified.attempts[-1].invocations) == 1
