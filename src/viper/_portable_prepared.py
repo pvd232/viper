@@ -9,7 +9,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from . import _portable_sharing as cs
-from ._portable_planning import Decision, Guard, Prices, Program, choose
+from ._portable_planning import Candidate, Decision, Guard, Prices, Program, choose
 from ._portable_wide import LIMIT, Dot, plan_dot
 from .evidence import VerificationError
 
@@ -21,7 +21,7 @@ _Value = _Row | NDArray[np.int64] | Fraction
 class Prepared:
     """Keep one decision and its closed evaluator local to the admitted request."""
 
-    decision: Decision
+    decision: Decision[Candidate]
     denominator: int
     int64: bool
     evaluate: Callable[[], Fraction]
@@ -88,7 +88,7 @@ def prepare(request: cs.Request) -> Prepared:
     if len(graph.roots) != 1:
         raise VerificationError("VR-PLAN expected a single scalar")
     decision = choose(graph, Prices())
-    program = decision.options[decision.winner].program
+    program = decision.selected.program
     for step in program.nodes:
         if isinstance(step, Guard):
             continue

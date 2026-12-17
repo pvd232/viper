@@ -35,7 +35,7 @@ from viper._verification.plan import (
 from viper._verification.storage import verify_resolved_file_bytes
 from viper.api import (
     CatalogRefreshRequest,
-    ExecuteBenchmarkRequest,
+    ExecutionRequest,
     ViperError,
     catalog_refresh,
 )
@@ -239,8 +239,8 @@ def test_api_returns_the_verified_benchmark_result(
     )
 
     response = execute_benchmark_application(
-        ExecuteBenchmarkRequest(
-            resolved_run=tmp_path / "resolved.yaml",
+        ExecutionRequest(
+            path=tmp_path / "resolved.yaml",
             root=tmp_path,
         )
     )
@@ -259,9 +259,7 @@ def test_benchmark_alias_reaches_document_validation(tmp_path: Path) -> None:
     alias = tmp_path / "alias"
     alias.symlink_to(root, target_is_directory=True)
     with pytest.raises(ViperError) as rejected:
-        execute_benchmark_application(
-            ExecuteBenchmarkRequest(resolved_run=alias / "resolved.yaml")
-        )
+        execute_benchmark_application(ExecutionRequest(path=alias / "resolved.yaml"))
     assert isinstance(rejected.value.__cause__, ValidationError)
 
 

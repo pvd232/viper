@@ -273,10 +273,10 @@ def test_adaptive_prices():
             d = run.decision
             assert d is not None
             assert d.winner == d.costs.index(min(d.costs))
-            assert d.layouts[d.winner][0] == name
+            assert d.options[d.winner][0] == name
             if inventory is None:
-                inventory = d.layouts
-            assert d.layouts == inventory
+                inventory = d.options
+            assert d.options == inventory
             assert all(b.bound <= 2**53 for _, bs in inventory for b in bs)
             assert run() == target and run.total() == sum(target)
 
@@ -299,10 +299,10 @@ def test_adaptive_cliff():
     assert bound is not None and bound <= 2**53
     d = run.decision
     assert d is not None
-    name, groups = d.layouts[d.winner]
+    name, groups = d.options[d.winner]
     assert name == "tiles"
     assert [b.width for b in groups] == [1000, 1000]
-    groups = dict(d.layouts)["columns"]
+    groups = dict(d.options)["columns"]
     assert [(b.width, b.removed) for b in groups] == [(1999, 4), (1, 0)]
     result = run()
     assert run.total() == sum(result)
@@ -320,7 +320,7 @@ def test_adaptive_variance():
     data[1, 1::2] *= -1
     bank = _check_moments(_bank(data, [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]))
     d = bank.numerators.decision
-    assert d is not None and d.layouts[d.winner][0] in ("columns", "tiles")
+    assert d is not None and d.options[d.winner][0] in ("columns", "tiles")
 
 
 def test_adaptive_wide_total():
@@ -330,7 +330,7 @@ def test_adaptive_wide_total():
     _, _, run = gram._compile(rows, pairs)
     assert run.total() == len(pairs) * 2**52 == sum(run())
     d = run.decision
-    assert d is not None and d.layouts[d.winner][1][0].wide_total
+    assert d is not None and d.options[d.winner][1][0].wide_total
 
 
 def test_energy_general():

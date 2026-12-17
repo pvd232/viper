@@ -369,10 +369,10 @@ def build_parser() -> ArgumentParser:
     )
 
     for name, operand, help_text in (
-        ("stage", "stage_spec", "execute a frozen stage as a complete run"),
-        ("run", "run_spec", "execute and verify one complete run"),
-        ("retry", "run_spec", "append an attempt to a failed run"),
-        ("execute-benchmark", "resolved_run", "execute benchmark confirmation"),
+        ("stage", "path", "execute a frozen stage as a complete run"),
+        ("run", "path", "execute and verify one complete run"),
+        ("retry", "path", "append an attempt to a failed run"),
+        ("execute-benchmark", "path", "execute benchmark confirmation"),
     ):
         rooted(name, help_text, operand, infer=True, trust="optional").add_argument(
             "--timeout-seconds",

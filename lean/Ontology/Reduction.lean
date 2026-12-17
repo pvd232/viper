@@ -15,6 +15,9 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("api.py", "KnowledgeSearchRequest"), ("api.py", "Search"), .role_required, "Search[KnowledgeQuery]"),
+  (("_portable_gram.py", "Decision"), ("_portable_planning.py", "Decision"), .shared_input, "Ordered alternatives with block layouts"),
+  (("_portable_radix.py", "Decision"), ("_portable_planning.py", "Decision"), .shared_input, "Ordered alternatives with radix layouts"),
   (("inspection.py", "PlanChange"), ("inspection.py", "Change"), .derived, "One changed leaf in a plan or a verified run"),
   (("inspection.py", "PlanDiff"), ("inspection.py", "Comparison"), .derived, "Read identical from emptiness of the ordered changes"),
   (("api.py", "PlanDiffSuccess"), ("api.py", "ComparisonSuccess"), .role_required, "ComparisonSuccess[Literal['plan_diff']]"),
@@ -48,7 +51,10 @@ def changes : List Reduction := [
   (("api.py", "ValidateRunSpecRequest"), ("api.py", "PathRequest"), .shared_input, "PathRequest"),
   (("api.py", "RunSuccess"), ("api.py", "RunCompletion"), .role_required, "RunCompletion[Literal['run']]"),
   (("api.py", "ExecuteStageSuccess"), ("api.py", "RunCompletion"), .role_required, "RunCompletion[Literal['execute_stage']]"),
-  (("api.py", "RetryRequest"), ("api.py", "RunRequest"), .shared_input, "RunRequest"),
+  (("api.py", "ExecuteStageRequest"), ("api.py", "ExecutionRequest"), .shared_input, "ExecutionRequest"),
+  (("api.py", "RunRequest"), ("api.py", "ExecutionRequest"), .shared_input, "ExecutionRequest"),
+  (("api.py", "ExecuteBenchmarkRequest"), ("api.py", "ExecutionRequest"), .shared_input, "ExecutionRequest"),
+  (("api.py", "RetryRequest"), ("api.py", "ExecutionRequest"), .shared_input, "ExecutionRequest"),
   (("api.py", "ExportRunSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['export_run'], RunExportResult]"),
   (("api.py", "PublicationStatusSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['publication_status'], PublicationStatus]"),
   (("api.py", "RetryPublicationSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['retry_publication'], PublicationStatus]"),

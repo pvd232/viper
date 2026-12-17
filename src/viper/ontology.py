@@ -6,6 +6,7 @@ the stored record. Numerical verification requires independent evidence.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import sqlite3
@@ -29,7 +30,7 @@ from ._ontology import (
     Verdict,
     VerificationResult,
 )
-from ._projections import PROJECTIONS, RECORDS
+from ._projections import OUTPUT_KIND, PRODUCTS, PROJECTIONS, RECORDS, WIRE_SHAPES
 from ._schema import ProtocolModel
 from ._storage_registry import StorageRegistry
 
@@ -137,7 +138,26 @@ def _layout(model: type) -> tuple[str, tuple[tuple[str, str], ...]]:
     return concept, tuple((part, key) for key, part in parts.items())
 
 
-Projection = tuple[type, str, tuple[tuple[str, str, Any], ...]]
+# In-memory products are ordered named values. Their consumer supplies
+# the adapter at recovery. Only behavioral host objects keep a class guard.
+Projection = tuple[object, str, tuple[tuple[str, str, Any], ...]]
+
+
+def _shape(model: type, concept: str) -> object:
+    """Retain concrete generic parameters when a validator depends on them."""
+    origin = model.__name__.partition("[")[0]
+    if model.__module__ == ArtifactRef.__module__:
+        if WIRE_SHAPES.get(origin) != concept:
+            raise PublicationError("unregistered wire shape")
+        if model in _KINDS:
+            return _KINDS[model]
+    elif f"{model.__module__}.{origin}" not in PRODUCTS:
+        return model
+
+    # Ordinary products have no nominal index. A shared Search or Result
+    # still needs the type of query or field interpretation it carries.
+    metadata = getattr(model, "__pydantic_generic_metadata__", None)
+    return metadata["args"] if metadata else ()
 
 
 def project(value: object) -> Projection:
@@ -148,7 +168,7 @@ def project(value: object) -> Projection:
     """
     concept, fields = _layout(type(value))
     return (
-        type(value),
+        _shape(type(value), concept),
         concept,
         tuple((role, key, getattr(value, key)) for role, key in fields),
     )
@@ -157,17 +177,18 @@ def project(value: object) -> Projection:
 def recover(model: type[_A], projection: Projection) -> _A:
     """Reconstruct a protocol value through its own validators and declared order."""
     definition, concept, entries = projection
-    _check(model is definition, "different nominal declaration")
+    _check(_shape(model, concept) == definition, "different projection signature")
     _check(
         (concept, tuple((role, key) for role, key, _ in entries)) == _layout(model),
         "incompatible projection",
     )
-    if not issubclass(model, BaseModel):
-        raise PublicationError("expected a protocol model")
-    return cast(
-        _A,
-        model.model_validate({key: value for _, key, value in entries}, by_name=True),
-    )
+    payload = {key: value for _, key, value in entries}
+    if issubclass(model, BaseModel):
+        return cast(_A, model.model_validate(payload, by_name=True))
+    if dataclasses.is_dataclass(model) and not isinstance(definition, type):
+        # Trusted, in-memory planner rows only. This is never a wire decoder.
+        return cast(_A, model(**payload))
+    raise PublicationError("expected a checked product")
 
 
 class Catalog:
@@ -399,31 +420,30 @@ class Records:
             )
         call = self.read(ref, Application)
         definition = self.read(call.definition, Definition)
-        if isinstance(result, VerificationResult):
-            _check(definition.purpose == "verification", "wrong verifier")
-        else:
-            if isinstance(result, MetricResult):
-                _check(definition.purpose == "metric", "wrong metric")
-                for name, bits in result.fields:
-                    _check(
-                        (name in definition.nullable)
-                        if bits is None
-                        else (bits >> 52) & 2047 != 2047,
-                        "invalid binary64",
-                    )
-            elif isinstance(result, ReferenceResult):
+        # The checked purpose determines the only admissible output family.
+        # A stage, diagnostic and report all return ordered references.
+        expected = OUTPUT_KIND[definition.purpose]
+        _check(
+            _KINDS.get(type(result)) == expected,
+            "result does not match the issued definition",
+        )
+        if expected == "verification":
+            return assignment.digest, int(ref.selector[0])
+        _check(
+            tuple(k for k, _ in result.fields) == definition.outputs,
+            "output order or membership",
+        )
+        if expected == "metric":
+            for name, bits in result.fields:
                 _check(
-                    definition.purpose in ("stage", "diagnostic", "report"),
-                    "wrong reference-producing computation",
+                    (name in definition.nullable)
+                    if bits is None
+                    else (bits >> 52) & 2047 != 2047,
+                    "invalid binary64",
                 )
-                for _, target in result.fields:
-                    self.resolve(target)
-            else:
-                raise PublicationError("unknown result specialization")
-            _check(
-                tuple(k for k, _ in result.fields) == definition.outputs,
-                "output order or membership",
-            )
+        else:
+            for _, target in result.fields:
+                self.resolve(target)
         return assignment.digest, int(ref.selector[0])
 
     def complete(self, result: Result) -> ArtifactRef:

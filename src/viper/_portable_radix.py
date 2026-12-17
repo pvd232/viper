@@ -22,6 +22,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from . import _subprocess as subprocess
+from ._portable_planning import Decision
 from ._portable_sharing import units
 from .evidence import VerificationError
 
@@ -112,24 +113,10 @@ class Layout:
 
 
 @dataclass(frozen=True, slots=True)
-class Decision:
-    """Keep legal alternatives and their estimated costs in stable tie order."""
-
-    layouts: tuple[Layout, ...]
-    costs: tuple[int, ...]
-    winner: int
-
-    @property
-    def selected(self) -> Layout:
-        """Return the first minimum."""
-        return self.layouts[self.winner]
-
-
-@dataclass(frozen=True, slots=True)
 class Batch:
     """Private operands, fresh numerators per run, one rational unit per batch."""
 
-    decision: Decision
+    decision: Decision[Layout]
     denominator: int
     run: Callable[[], Results]
 
@@ -289,10 +276,10 @@ def _price(x: Layout, width: int, count: int, jobs: int, uses: int) -> int:
 
 def _choose(
     layouts: tuple[Layout, ...], width: int, count: int, jobs: int, uses: int
-) -> Decision:
+) -> Decision[Layout]:
     """Stable minimum of a nonempty checked list, including the reference."""
     costs = tuple(_price(x, width, count, jobs, uses) for x in layouts)
-    return Decision(layouts, costs, costs.index(min(costs)))
+    return Decision.choose(layouts, costs)
 
 
 def _validate(
@@ -325,7 +312,7 @@ def _reference(
     take: list[int],
     pairs: NDArray[np.int64],
     lcm: int,
-    plan: Decision,
+    plan: Decision[Layout],
 ) -> Batch:
     """Portable arbitrary precision for every finite binary32 exponent."""
     words = raw.view(np.uint32)
@@ -364,7 +351,7 @@ def _native(
     k: int,
     peak: int,
     orders: NDArray[np.int64],
-    decision: Decision,
+    decision: Decision[Layout],
     lanes: int,
     shift: int,
     budget: int,
@@ -392,7 +379,7 @@ def _native(
             take,
             pairs,
             lcm,
-            Decision((Layout("python"),), (decision.costs[0],), 0),
+            Decision.choose((Layout("python"),), (decision.costs[0],)),
         )
     lib.mean_bank(*(v.ctypes.data for v in (raw, cfg, ends, members, bank)))
     entries = low_size = 0
@@ -418,7 +405,7 @@ def _native(
                 nnz=nnz,
                 visits=visits,
             )
-            decision = _choose((*decision.layouts, option), n, r, len(pairs), uses)
+            decision = _choose((*decision.options, option), n, r, len(pairs), uses)
     x = decision.selected
     if x.mode == "python":
         del bank
@@ -535,7 +522,7 @@ def prepared_panel(
     for owner in (data, edges, meta):
         owner.flags.writeable = False
     layout = Layout("direct", bulk=n, bound=bound, workspace=data.nbytes + edges.nbytes)
-    decision = Decision((layout,), (n * len(pairs),), 0)
+    decision = Decision.choose((layout,), (n * len(pairs),))
 
     def run() -> NDArray[np.uint64]:
         # Direct plans have no tail, high plane or borrowed caller metadata.

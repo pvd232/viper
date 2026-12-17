@@ -6,7 +6,15 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from . import _portable_sharing as cs
-from ._portable_planning import Decision, Factor, Guard, Prices, choose, lower
+from ._portable_planning import (
+    Candidate,
+    Decision,
+    Factor,
+    Guard,
+    Prices,
+    choose,
+    lower,
+)
 from .evidence import VerificationError
 
 
@@ -50,7 +58,7 @@ class Result:
     failed: tuple[str, ...]
     attempts: tuple[Attempt, ...]
     evictions: tuple[tuple[int, tuple[int, ...]], ...]
-    decision: Decision | None = None
+    decision: Decision[Candidate] | None = None
 
 
 def _compatible(request: cs.Request) -> None:
@@ -182,7 +190,7 @@ def _execute_checked(
                 if t in flush_after:
                     epoch += 1
         decision = choose(plan.graph, plan.prices, tuple(epochs))
-        graph = decision.options[decision.winner].program
+        graph = decision.selected.program
     else:
         graph = lower(plan.graph, plan.factors)
     consumers: list[set[str]] = [set() for _ in graph.nodes]

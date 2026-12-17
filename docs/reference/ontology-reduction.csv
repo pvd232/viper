@@ -79,7 +79,7 @@ _portable_expression.py,Sub,op left right,_portable_expression.py,Binary,definit
 _portable_expression.py,Scale,op factor operand,_portable_expression.py,Scale,definition,op=definition factor=definition operand=definition,identity,
 _portable_gram.py,Prices,integer native gather plane launch regroup,_portable_gram.py,Prices,implementation,integer=behavior native=behavior gather=behavior plane=behavior launch=behavior regroup=behavior,identity,
 _portable_gram.py,Block,width removed shift planes bound wide_total,_portable_gram.py,Block,implementation,width=behavior removed=behavior shift=behavior planes=behavior bound=behavior wide_total=behavior,identity,
-_portable_gram.py,Decision,layouts costs winner,_portable_gram.py,Decision,implementation,layouts=behavior costs=behavior winner=behavior,identity,
+_portable_gram.py,Decision,layouts costs winner,_portable_planning.py,Decision,implementation,options=behavior costs=behavior winner=behavior,shared_input,Ordered alternatives with block layouts
 _portable_gram.py,Moments,count denominator first second,_portable_gram.py,Moments,implementation,count=behavior denominator=behavior first=behavior second=behavior,identity,
 _portable_gram.py,_Kernel,stream total decision energies reduction_costs,_portable_gram.py,_Kernel,implementation,stream=behavior total=behavior decision=behavior energies=behavior reduction_costs=behavior,identity,
 _portable_gram.py,Gram,addresses denominator shift norm_bound numerators,_portable_gram.py,Gram,implementation,addresses=behavior denominator=behavior shift=behavior norm_bound=behavior numerators=behavior,identity,
@@ -102,7 +102,7 @@ _portable_projection.py,Member,restart column label words,_portable_projection.p
 _portable_projection.py,Projection,identity axis selection groups,_portable_projection.py,Projection,evidence,identity=source axis=evidence selection=evidence groups=evidence,identity,
 _portable_projection.py,_Source,identity tensor axis width labels words,_portable_projection.py,_Source,implementation,identity=source tensor=behavior axis=behavior width=behavior labels=behavior words=behavior,identity,
 _portable_radix.py,Layout,mode shift bulk bits digits planes bound workspace nnz visits,_portable_radix.py,Layout,representation,mode=value shift=value bulk=value bits=value digits=value planes=value bound=value workspace=storage nnz=value visits=value,identity,
-_portable_radix.py,Decision,layouts costs winner,_portable_radix.py,Decision,implementation,layouts=behavior costs=behavior winner=behavior,identity,
+_portable_radix.py,Decision,layouts costs winner,_portable_planning.py,Decision,implementation,options=behavior costs=behavior winner=behavior,shared_input,Ordered alternatives with radix layouts
 _portable_radix.py,Batch,decision denominator run,_portable_radix.py,Batch,implementation,decision=behavior denominator=behavior run=producer,identity,
 _portable_resident.py,Dot,name left right,_portable_resident.py,Dot,implementation,name=behavior left=behavior right=behavior,identity,
 _portable_resident.py,Shared,numerators denominator,_portable_resident.py,Shared,implementation,numerators=behavior denominator=behavior,identity,
@@ -200,14 +200,14 @@ api.py,PreflightSuccess,operation run_id ready checks,api.py,PreflightSuccess,re
 api.py,StageInputSelection,name run_path stage_id artifact_name,api.py,StageInputSelection,selector,name=selector run_path=selector stage_id=producer artifact_name=selector,identity,
 api.py,FreezeStagePlanRequest,stage_spec root inputs output,api.py,FreezeStagePlanRequest,application,stage_spec=arguments root=storage inputs=arguments output=arguments,identity,
 api.py,FreezeStagePlanSuccess,operation run_id stage_spec run_spec reference publication_path,api.py,FreezeStagePlanSuccess,result,operation=definition run_id=producer stage_spec=fields run_spec=fields reference=fields publication_path=fields,identity,
-api.py,ExecuteStageRequest,stage_spec root timeout_seconds,api.py,ExecuteStageRequest,application,stage_spec=arguments root=storage timeout_seconds=arguments,identity,
-api.py,RunRequest,run_spec root timeout_seconds,api.py,RunRequest,application,run_spec=arguments root=storage timeout_seconds=arguments,identity,
+api.py,ExecuteStageRequest,stage_spec root timeout_seconds,api.py,ExecutionRequest,application,path=arguments root=storage timeout_seconds=arguments,shared_input,ExecutionRequest
+api.py,RunRequest,run_spec root timeout_seconds,api.py,ExecutionRequest,application,path=arguments root=storage timeout_seconds=arguments,shared_input,ExecutionRequest
 api.py,_RunCompletion,run_id attempt_id resolved_run journal reference publication_path,api.py,_RunCompletion,value,run_id=producer attempt_id=producer resolved_run=value journal=value reference=value publication_path=value,identity,
 api.py,RunSuccess,operation resolved_attempt,api.py,RunCompletion,result,operation=definition resolved_attempt=fields,role_required,RunCompletion[Literal['run']]
 api.py,ExecuteStageSuccess,operation resolved_attempt,api.py,RunCompletion,result,operation=definition resolved_attempt=fields,role_required,RunCompletion[Literal['execute_stage']]
-api.py,RetryRequest,,api.py,RunRequest,application,run_spec=arguments root=storage timeout_seconds=arguments,shared_input,RunRequest
+api.py,RetryRequest,,api.py,ExecutionRequest,application,path=arguments root=storage timeout_seconds=arguments,shared_input,ExecutionRequest
 api.py,RetrySuccess,operation attempt_id,api.py,RetrySuccess,result,operation=definition attempt_id=producer,identity,
-api.py,ExecuteBenchmarkRequest,resolved_run root timeout_seconds,api.py,ExecuteBenchmarkRequest,application,resolved_run=arguments root=storage timeout_seconds=arguments,identity,
+api.py,ExecuteBenchmarkRequest,resolved_run root timeout_seconds,api.py,ExecutionRequest,application,path=arguments root=storage timeout_seconds=arguments,shared_input,ExecutionRequest
 api.py,ExecuteBenchmarkSuccess,operation result result_path publication_path,api.py,ExecuteBenchmarkSuccess,result,operation=definition result=fields result_path=fields publication_path=fields,identity,
 api.py,ExportRunRequest,resolved_run output root trusted_source_repositories,api.py,ExportRunRequest,application,resolved_run=arguments output=arguments root=storage trusted_source_repositories=arguments,identity,
 api.py,ExportRunSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['export_run'], RunExportResult]"
@@ -263,7 +263,7 @@ api.py,KnowledgeRefreshRequest,root heads,api.py,KnowledgeRefreshRequest,applica
 api.py,PublishRunJournalRequest,root resolved_run trusted_source_repositories,api.py,PublishRunJournalRequest,application,root=storage resolved_run=arguments trusted_source_repositories=arguments,identity,
 api.py,PublishRunJournalSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['publish_run_journal'], JournalPublicationResult]"
 api.py,KnowledgeRefreshSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['knowledge_refresh'], CatalogRefreshResult]"
-api.py,KnowledgeSearchRequest,root query,api.py,KnowledgeSearchRequest,application,root=storage query=arguments,identity,
+api.py,KnowledgeSearchRequest,root query,api.py,Search,application,root=storage query=arguments,role_required,Search[KnowledgeQuery]
 api.py,KnowledgeSearchSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_knowledge'], CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch]]"
 api.py,PublishKnowledgeRequest,root record,api.py,PublishKnowledgeRequest,application,root=storage record=arguments,identity,
 api.py,PublishKnowledgeSuccess,operation publication,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['publish_knowledge'], KnowledgePublicationResult]"

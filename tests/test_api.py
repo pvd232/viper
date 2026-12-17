@@ -852,12 +852,10 @@ def test_stage_api_matches_cli_and_mcp(
 
     monkeypatch.setattr(api, "execute_stage_run", execute)
     monkeypatch.chdir(tmp_path)
-    python_result = api.execute_stage(api.ExecuteStageRequest(stage_spec=stage))
+    python_result = api.execute_stage(api.ExecutionRequest(path=stage))
     assert main(["--json", "stage", str(stage)]) == 0
     cli_result = json.loads(capsys.readouterr().out)
-    mcp_result = call_tool(
-        root, "execute", "execute_stage", {"stage_spec": "stage.yaml"}
-    )
+    mcp_result = call_tool(root, "execute", "execute_stage", {"path": "stage.yaml"})
     assert not mcp_result.is_error
     assert python_result.model_dump(mode="json") == cli_result
     assert mcp_result.structured_content == cli_result
@@ -865,9 +863,9 @@ def test_stage_api_matches_cli_and_mcp(
     assert all(path == stage and kwargs["root"] == root for path, kwargs in calls)
     assert "execute_stage" not in {tool.name for tool in tool_registry("read")}
     for field in ("bindings", "output"):
-        assert field not in api.ExecuteStageRequest.model_fields
+        assert field not in api.ExecutionRequest.model_fields
         rejected = call_tool(
-            root, "execute", "execute_stage", {"stage_spec": "stage.yaml", field: {}}
+            root, "execute", "execute_stage", {"path": "stage.yaml", field: {}}
         )
         assert rejected.is_error
     assert len(calls) == 3
@@ -961,7 +959,7 @@ def test_run_api_uses_verified_execution_identity(
     monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(api, "execute_run", execute)
     request = REQUEST_REGISTRY[operation].model_validate(
-        {"root": tmp_path, "run_spec": plan, "timeout_seconds": 4.0}
+        {"root": tmp_path, "path": plan, "timeout_seconds": 4.0}
     )
     success = HANDLER_REGISTRY[operation](request)
     expected = {
@@ -1018,7 +1016,7 @@ def test_run_api_preserves_failure_envelopes(
 
     monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(api, "execute_run", execute)
-    payload = {"root": tmp_path, "run_spec": path}
+    payload = {"root": tmp_path, "path": path}
     request = REQUEST_REGISTRY[operation].model_validate(payload)
     translated = code not in {"execution_failed", "cancelled"}
     expected = ViperFailure(
@@ -1079,10 +1077,10 @@ def test_api_failed_run_retains_durable_recovery_handles(
     monkeypatch.setattr(api, "execute_benchmark_run", fail)
     payload = (
         {
-            "resolved_run": tmp_path / "resolved.yaml",
+            "path": tmp_path / "resolved.yaml",
         }
         if operation == "execute_benchmark"
-        else {"run_spec": tmp_path / "spec.yaml"}
+        else {"path": tmp_path / "spec.yaml"}
     )
     failed = dispatch(operation, {"root": tmp_path, **payload})
     assert isinstance(failed, ViperFailure)

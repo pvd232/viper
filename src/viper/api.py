@@ -276,7 +276,8 @@ class SuccessModel(APIModel):
 _Op = TypeVar("_Op", bound=OperationName)
 _Payload = TypeVar("_Payload")
 _Query = TypeVar(
-    "_Query", bound=RunQuery | ArtifactQuery | BenchmarkQuery | MeasurementQuery
+    "_Query",
+    bound=RunQuery | ArtifactQuery | BenchmarkQuery | MeasurementQuery | KnowledgeQuery,
 )
 
 
@@ -383,18 +384,10 @@ class FreezeStagePlanSuccess(SuccessModel):
     publication_path: Path | None = None
 
 
-class ExecuteStageRequest(_OptionalSourceTrust):
-    """Select one frozen stage for complete single-stage run execution."""
+class ExecutionRequest(_OptionalSourceTrust):
+    """Bind one execution path. The handler determines the input document type."""
 
-    stage_spec: Path
-    root: Path | None = None
-    timeout_seconds: float | None = Field(default=None, gt=0)
-
-
-class RunRequest(_OptionalSourceTrust):
-    """Select one frozen plan for complete execution on the active host."""
-
-    run_spec: Path
+    path: Path
     root: Path | None = None
     timeout_seconds: float | None = Field(default=None, gt=0)
 
@@ -439,14 +432,6 @@ class RetrySuccess(_RunCompletion):
 
     operation: Literal["retry"] = "retry"
     attempt_id: int = Field(ge=2)
-
-
-class ExecuteBenchmarkRequest(_OptionalSourceTrust):
-    """Select a candidate run for its frozen benchmark."""
-
-    resolved_run: Path
-    root: Path | None = None
-    timeout_seconds: float | None = Field(default=None, gt=0)
 
 
 class ExecuteBenchmarkSuccess(SuccessModel):
@@ -756,13 +741,6 @@ class PublishRunJournalRequest(APIModel):
     )
 
 
-class KnowledgeSearchRequest(APIModel):
-    """Select one workspace and one exact knowledge query payload."""
-
-    root: Path | None = None
-    query: KnowledgeQuery
-
-
 class PublishKnowledgeRequest(APIModel):
     """Select one workspace and one typed knowledge record."""
 
@@ -798,6 +776,7 @@ RestoreSuccess = Response[Literal["restore"], RestoreResult]
 RetryPublicationSuccess = Response[Literal["retry_publication"], PublicationStatus]
 RunManySuccess = Response[Literal["run_many"], ExperimentExecutionResult]
 RunSuccess = RunCompletion[Literal["run"]]
+KnowledgeSearchRequest = Search[KnowledgeQuery]
 SearchArtifactsRequest = Search[ArtifactQuery]
 SearchArtifactsSuccess = Response[
     Literal["search_artifacts"], CatalogPage[CatalogArtifact]
@@ -1034,14 +1013,10 @@ def freeze_stage_plan(request: FreezeStagePlanRequest) -> FreezeStagePlanSuccess
 
 
 def execute_stage(
-    request: ExecuteStageRequest,
+    request: ExecutionRequest,
 ) -> ExecuteStageSuccess:
     """Execute a saved stage through the complete run lifecycle."""
-    path = (
-        request.stage_spec
-        if request.root is not None
-        else request.stage_spec.absolute()
-    )
+    path = request.path if request.root is not None else request.path.absolute()
     root = _root(request.root or path, "execute_stage")
     with _execution_errors("execute_stage", path):
         result = execute_stage_run(
@@ -1177,22 +1152,20 @@ def _execution_errors(
 
 
 def _execute_run_request(
-    repository_root: Path, request: RunRequest, operation: Literal["run", "retry"]
+    repository_root: Path, request: ExecutionRequest, operation: Literal["run", "retry"]
 ) -> RunExecutionResult:
     """Execute a selected plan and map failures using the verified result."""
-    with _execution_errors(operation, request.run_spec):
+    with _execution_errors(operation, request.path):
         return execute_run(
             repository_root,
-            request.run_spec
-            if request.root is not None
-            else request.run_spec.absolute(),
+            request.path if request.root is not None else request.path.absolute(),
             timeout_seconds=request.timeout_seconds,
             retry=operation == "retry",
             trusted_source_repositories=request.trusted_source_repositories,
         )
 
 
-def run_request(request: RunRequest) -> RunSuccess:
+def run_request(request: ExecutionRequest) -> RunSuccess:
     """Execute, publish, and verify one complete run on the active host.
 
     Execute a committed run_spec on the server host and wait for its terminal
@@ -1200,7 +1173,7 @@ def run_request(request: RunRequest) -> RunSuccess:
     by run_id before another execution call. Failed results include available
     journal and immutable references.
     """
-    repository_root = _root(request.root or request.run_spec.absolute(), "run")
+    repository_root = _root(request.root or request.path.absolute(), "run")
     result = _execute_run_request(repository_root, request, "run")
     return RunSuccess._from_execution(
         result,
@@ -1214,19 +1187,19 @@ def run_request(request: RunRequest) -> RunSuccess:
     )
 
 
-def retry_request(request: RunRequest) -> RetrySuccess:
+def retry_request(request: ExecutionRequest) -> RetrySuccess:
     """Append an attempt to a previously failed or interrupted frozen plan.
 
     Inspect its journal and resolve the cause first. Reuse the same run_spec; source
     or configuration changes require a new plan.
     """
-    repository_root = _root(request.root or request.run_spec.absolute(), "retry")
+    repository_root = _root(request.root or request.path.absolute(), "retry")
     result = _execute_run_request(repository_root, request, "retry")
     return RetrySuccess._from_execution(result)
 
 
 def execute_benchmark(
-    request: ExecuteBenchmarkRequest,
+    request: ExecutionRequest,
 ) -> ExecuteBenchmarkSuccess:
     """Execute and verify one independent benchmark confirmation.
 
@@ -1234,14 +1207,12 @@ def execute_benchmark(
     plan. Inspect result.status, including failed criteria, and preserve result_path.
     """
     repository_root = _root(
-        request.root or request.resolved_run.absolute(), "execute_benchmark"
+        request.root or request.path.absolute(), "execute_benchmark"
     )
-    with _execution_errors("execute_benchmark", request.resolved_run):
+    with _execution_errors("execute_benchmark", request.path):
         execution = execute_benchmark_run(
             repository_root,
-            request.resolved_run
-            if request.root is not None
-            else request.resolved_run.absolute(),
+            request.path if request.root is not None else request.path.absolute(),
             timeout_seconds=request.timeout_seconds,
             trusted_source_repositories=request.trusted_source_repositories,
         )

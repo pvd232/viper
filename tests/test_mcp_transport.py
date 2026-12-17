@@ -207,7 +207,7 @@ def test_mcp_invalid_field_returns_location(tmp_path: Path) -> None:
     assert result.is_error
     errors = result.structured_content["details"]["errors"]
     assert {tuple(error["loc"]) for error in errors} == {
-        ("run_spec",),
+        ("path",),
         ("timeout_seconds",),
     }
     assert all("input" not in error for error in errors)
@@ -565,7 +565,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
             if journal
             else 120,
         ) as client:
-            result = await client.call_tool("run", {"run_spec": prepared["path"]})
+            result = await client.call_tool("run", {"path": prepared["path"]})
             assert not result.is_error, result.structured_content
             assert result.structured_content["run_id"] == prepared["run_id"]
             resolved = Path(result.structured_content["resolved_run"])

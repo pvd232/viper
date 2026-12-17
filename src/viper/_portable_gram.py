@@ -13,7 +13,7 @@ from . import _portable_energy as energy
 from . import _portable_radix as radix
 from . import _portable_sharing as cs
 from ._portable_bank import Demand
-from ._portable_planning import discover_factors
+from ._portable_planning import Decision, discover_factors
 from ._portable_prepared import source_rows
 from ._portable_wide import LIMIT
 
@@ -61,15 +61,6 @@ class Block:
 
 
 @dataclass(frozen=True, slots=True)
-class Decision:
-    """Keep checked layouts and scores in their original tie-breaking order."""
-
-    layouts: tuple[tuple[str, tuple[Block, ...]], ...]
-    costs: tuple[int, ...]
-    winner: int
-
-
-@dataclass(frozen=True, slots=True)
 class Moments:
     """Store exact sufficient statistics in one common unit."""
 
@@ -100,7 +91,7 @@ class _Kernel:
 
     stream: Callable[[], Iterator[int]]
     total: Callable[[], int]
-    decision: Decision | None = None
+    decision: Decision[tuple[str, tuple[Block, ...]]] | None = None
     energies: tuple[energy.Energy, energy.Energy] | None = None
     reduction_costs: tuple[int, int] | None = None
 
@@ -383,7 +374,7 @@ def _compile(
         return k, bound, base
     combined, bank, delta = pair
 
-    blocks = base.decision.layouts[base.decision.winner][1]
+    blocks = base.decision.selected[1]
     # For p planes the diagonal has p*(p+1)/2 distinct products.
     old = (
         sum(
@@ -432,8 +423,8 @@ def _panel(
         for (name, groups), aux in zip(options, summaries, strict=True)
     )
     costs = tuple(_cost(bs, n, len(rows[0]), len(pairs), prices) for _, bs in layouts)
-    winner = costs.index(min(costs))
-    choice = Decision(layouts, costs, winner)
+    choice = Decision.choose(layouts, costs)
+    winner = choice.winner
     groups = options[winner][1]
     selected = summaries[winner]
     if len(groups) <= 1:

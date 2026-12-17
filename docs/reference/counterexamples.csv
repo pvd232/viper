@@ -1,0 +1,30 @@
+scope,name,role,consumer,case,answer A,answer B
+role,value,value,Is the gap negative?,zero threshold / gap = -1 / gap = 1,1,0
+role,signature,signature,Does this vector fit?,two input coordinates / width 2 / width 3,1,0
+role,definition,definition,What does this operator return?,inputs 2 and 3 / multiply / add,6,5
+role,application,application,What is left minus right?,sources 2 and 3 / left = 2 / left = 3,-1,1
+role,authorization,authorization,May call 7 run?,same metric and inputs / grant 7 / grant 8,1,0
+role,execution,execution,Which attempt produced this?,two identical outcomes / attempt 1 / attempt 2,1,2
+role,result,result,Is the submitted sum correct?,2 + 3 / submitted 5 / submitted 6,1,0
+role,observation,observation,Which step is cited?,loss 4 at steps 3 and 8 / first position / second position,3,8
+role,verification,verification,May the result be published?,same submitted fields / accept / reject,1,0
+role,representation,representation,Which unsigned integer is decoded?,bytes 01 00 / little endian / big endian,1,256
+role,reference,reference,Which immutable owner resolves?,same field 0 / owner A with value 7 / owner B with value 9,7,9
+role,selector,selector,Which value resolves?,one owner with fields 7 and 9 / first field / second field,7,9
+role,provenance,provenance,Is the record downstream of A?,equal input bytes from A and B / edge to A / edge to B,1,0
+role,policy,policy,Is the tied score eligible?,score = cutoff = 3 / inclusive / exclusive,1,0
+role,evidence,evidence,Are the agreeing workers distinct?,two replies of 5 / starts 4 and 5 / starts 4 and 4,1,0
+role,locator,locator,Is the object locally available?,"same digest, only local store mounted / local / remote",1,0
+role,implementation,implementation,How many products execute?,same product requested twice / shared / recomputed,1,2
+role,failure,failure,Can supplying the missing input repair this?,no output / missing input / zero divisor,1,0
+role,view,view,Which citation comes first?,citations 13 and 9 / authored order / reverse order,13,9
+wire,ArtifactRef,reference,Resolve the selected output,"Same owner, positions 0 and 1",13,9
+wire,Definition,definition,Admit a missing score,"Same metric, nullable versus required score",0,1
+wire,Application,application,Resolve the left operand,Swap inputs of a directional operation,2,3
+wire,Assignment,authorization,Admit a reply for grant A,Identical calls under two grants,1,0
+wire,Execution,execution,Identify whether worker B participated,"Same request, distinct starts",1,0
+wire,Data,representation,Decode bytes 01 00,Same payload with two byte orders,1,256
+wire,Verdict,verification,May the subject pass?,Failed and passed checks can cite the same evidence,1,0
+wire,Recording,provenance,Select step 3,Two training observations in the same epoch,1,0
+wire,Result,result,Authenticate the result of the first call,Two equal scores from different positions,1,0
+wire,History,representation,Follow a previously published owner,"Same scope and row, inline versus independently issued",0,1

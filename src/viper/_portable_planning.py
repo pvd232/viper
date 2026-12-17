@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import chain, combinations, islice
+from typing import Generic, Self, TypeVar
 
 from ._portable_sharing import Address, Graph, Node, Op, same
 from .evidence import VerificationError
@@ -236,20 +237,40 @@ def _cost(program: Program, prices: Prices, epochs: tuple[int, ...]) -> int:
     return total
 
 
-@dataclass(frozen=True, slots=True)
-class Decision:
-    """Retain the checked alternatives and their ordered scores for replay."""
+_Option = TypeVar("_Option")
 
-    options: tuple[Candidate, ...]
+
+@dataclass(frozen=True, slots=True)
+class Decision(Generic[_Option]):
+    """Record what actually ran, including its position in the candidate list.
+
+    Replay compares the submitted winner with a fresh choice. Deriving the
+    submitted index from the costs would mask a worker that used another plan.
+    """
+
+    options: tuple[_Option, ...]
     costs: tuple[int, ...]
     winner: int
 
+    @classmethod
+    def choose(cls, options: tuple[_Option, ...], costs: tuple[int, ...]) -> Self:
+        """Select the first minimum without dropping repeated candidates."""
+        if not options or len(options) != len(costs):
+            raise ValueError("expected one cost per candidate")
+        return cls(options, costs, costs.index(min(costs)))
 
-def choose(graph: Graph, prices: Prices, epochs: tuple[int, ...] = ()) -> Decision:
+    @property
+    def selected(self) -> _Option:
+        """Follow the recorded occurrence, even when two candidates agree."""
+        return self.options[self.winner]
+
+
+def choose(
+    graph: Graph, prices: Prices, epochs: tuple[int, ...] = ()
+) -> Decision[Candidate]:
     """Freeze eligibility first. The earliest minimum wins, reference first."""
     options = candidates(graph)
     if type(prices) is not Prices:
         raise VerificationError("VR-PLAN invalid cost profile")
     costs = tuple(_cost(option.program, prices, epochs) for option in options)
-    winner = min(range(len(costs)), key=costs.__getitem__)
-    return Decision(options, costs, winner)
+    return Decision.choose(options, costs)

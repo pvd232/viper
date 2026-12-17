@@ -1,0 +1,552 @@
+module,current,concept,passive sources,decision,question or next obligation
+_cloud.py,ViperCloudError,failure,,open,Test deletion against callers of ViperCloudError
+_cloud.py,CloudRateLimitError,failure,,open,Test deletion against callers of __init__
+_cloud.py,ViperCloudDestination,locator,ViperCloudDestination,open,"Test deletion against callers of kind, owner, workspace"
+_cloud.py,GcsRepository,locator,GcsRepository,open,"Test deletion against callers of provider, bucket, prefix"
+_cloud.py,HuggingFaceRepository,locator,HuggingFaceRepository,open,"Test deletion against callers of provider, repository, repo_type"
+_cloud.py,RevisionManifest,representation,,open,Test deletion against callers of require_revision_identity
+_cloud.py,SnapshotInventory,representation,,open,Test deletion against callers of require_original_inventory
+_cloud.py,LocalSource,locator,,open,Test deletion against callers of observation
+_cloud.py,SnapshotSources,locator,,open,Test deletion against callers of require_known_members
+_cloud.py,SnapshotCopy,locator,SnapshotCopy,open,"Test deletion against callers of source, source_files, expected, dependencies_sha256, previous_head, published"
+_cloud.py,ViperCloudProvider,implementation,,open,"Test deletion against callers of __init__, publish, configure_fetch, configure_offload, configure_transfer, publication_head, recover_publication, write_discovery, read_discovery, iter_discovery, publish_revision, fetch, fetch_to_path, read_manifest, list_files, file_version, verify_file"
+_config/validation.py,ConfigValidationError,failure,,open,Test deletion against callers of ConfigValidationError
+_diagnostic.py,Runtime,execution,,open,Test deletion against callers of current
+_diagnostic.py,Invocation,application,Invocation,open,"Test deletion against callers of field, request"
+_diagnostic.py,DiagnosticPlan,definition,,open,Test deletion against callers of validate_profile
+_diagnostic.py,Origin,provenance,,open,Test deletion against callers of owned_path
+_diagnostic.py,Authorization,authorization,,open,Test deletion against callers of separate
+_diagnostic.py,Outcome,observation,,open,Test deletion against callers of exclusive
+_diagnostic.py,Execution,execution,Execution,open,"Test deletion against callers of execution, purpose, origin, plan, runtime, source, observations"
+_diagnostic.py,DiagnosticRecord,result,,open,Test deletion against callers of select
+_diagnostic.py,DiagnosticReceipt,evidence,DiagnosticReceipt,open,"Test deletion against callers of authorization, identity, bitwise_anchor"
+_diagnostic.py,Job,application,,open,Test deletion against callers of check
+_diagnostic.py,ZeroNorm,failure,,open,Test deletion against callers of ZeroNorm
+_diagnostic_session.py,Session,implementation,,open,Test deletion against callers of __init__
+_diagnostic_session.py,Workers,implementation,,open,"Test deletion against callers of __init__, reserve, run, check, close"
+_discovery.py,MissingDiscoveryBacking,failure,,open,Test deletion against callers of __init__
+_entity_probe.py,ResolutionError,failure,,open,Test deletion against callers of __init__
+_entity_probe.py,Probe,implementation,,open,"Test deletion against callers of __init__, checked_file, _require_owner, _guard, __enter__, __exit__, _exchange, _send, portable, packed, check"
+_entity_resolution.py,EntitySource,value,,open,"Test deletion against callers of scope, header"
+_entity_resolution.py,MetricInput,value,MetricInput,open,"Test deletion against callers of source, role, key, row, value"
+_entity_resolution.py,_Table,implementation,,open,"Test deletion against callers of packed, absent"
+_entity_resolution.py,_Index,implementation,,open,Test deletion against callers of read_metric_input
+_entity_resolution.py,EntityWorker,implementation,,open,"Test deletion against callers of __init__, _index, resolve, prepare, certify, collect"
+_gcs_progress.py,GcsProgressEvent,observation,GcsProgressEvent,open,"Test deletion against callers of phase, bucket, key, owner, workspace, revision, path, bytes, file_count"
+_git_proof.py,GitFileProof,evidence,,open,Test deletion against callers of _check_objects
+_graph.py,_ReadBudget,implementation,,open,"Test deletion against callers of prepare_reader, check"
+_graph.py,PromotionInventory,evidence,PromotionInventory,open,"Test deletion against callers of schema_version, roots, supporting_roots, required_files"
+_graph.py,RunGraphReader,implementation,,open,"Test deletion against callers of __init__, _record_file, discover_snapshot, discover_inventory, read_document, document_decoder, discover_reference, discover_snapshot_document, discover_plan_document, discover_plan_members, discover_stage_reference, discover_typed"
+_metric_signature.py,MetricSignature,signature,,open,"Test deletion against callers of validate_roles, wire"
+_occurrence.py,ObservationModel,observation,ObservationModel,open,"Test deletion against callers of ordinal, field, binding, outcome"
+_offload.py,PublicationError,failure,,open,Test deletion against callers of PublicationError
+_offload.py,PublicationRetryError,failure,,open,Test deletion against callers of PublicationRetryError
+_offload.py,PublicationStatus,view,PublicationStatus,open,"Test deletion against callers of operation_path, status, completed, total, error"
+_offload.py,_Location,locator,_Location,open,"Test deletion against callers of reference, location"
+_offload.py,Operation,value,Operation,open,"Test deletion against callers of id, root, store, targets, status, refs, locations, jobs, terminals, published, cleaned, attempts, ready_at, error"
+_offload.py,PublicationJob,execution,PublicationJob,open,"Test deletion against callers of inventory, status, attempts, ready_at, copies, error"
+_offload.py,PublicationSession,execution,,open,"Test deletion against callers of __init__, hold, _remember, has_verified_copies, admit, record_path, record_terminal, note_result, refs, close, _has_backed_selections"
+_offload.py,_PublicationWait,implementation,,open,"Test deletion against callers of __init__, pause"
+_ontology.py,ArtifactRef,reference,,wire distinction witnessed,Resolve the selected output
+_ontology.py,Definition,definition,Definition,wire distinction witnessed,Admit a missing score
+_ontology.py,Application,application,Application,wire distinction witnessed,Resolve the left operand
+_ontology.py,Assignment,authorization,Assignment,wire distinction witnessed,Admit a reply for grant A
+_ontology.py,Execution,execution,Execution,wire distinction witnessed,Identify whether worker B participated
+_ontology.py,Data,representation,,wire distinction witnessed,Decode bytes 01 00
+_ontology.py,Verdict,verification,Verdict,wire distinction witnessed,May the subject pass?
+_ontology.py,Recording,provenance,Recording,wire distinction witnessed,Select step 3
+_ontology.py,Result,result,Result,wire distinction witnessed,Authenticate the result of the first call
+_ontology.py,History,representation,History,wire distinction witnessed,Follow a previously published owner
+_packed_diagnostics.py,Grouping,selector,,open,Test deletion against callers of __init__
+_packed_diagnostics.py,Source,value,,open,Test deletion against callers of run
+_portable_bank.py,Demand,authorization,Demand,open,"Test deletion against callers of ordinal, pin, root, fields, bindings"
+_portable_batch.py,Call,application,Call,open,"Test deletion against callers of ordinal, plan, artifact"
+_portable_batch.py,ProjectedCall,application,ProjectedCall,open,"Test deletion against callers of ordinal, pin, artifact, fields, bindings, projection"
+_portable_energy.py,_Job,application,,open,Test deletion against callers of owners
+_portable_energy.py,Energy,implementation,Energy,open,"Test deletion against callers of mode, count, batch, digit, bound, costs, run"
+_portable_energy.py,PairMean,implementation,PairMean,open,"Test deletion against callers of mode, costs, run"
+_portable_execution.py,_Job,application,_Job,open,"Test deletion against callers of plan, artifact, checker, authorization, purpose"
+_portable_execution.py,_Execution,execution,_Execution,open,"Test deletion against callers of execution, purpose, origin, plan, uses, result, exact, trace, trace_sha256"
+_portable_execution.py,Record,evidence,Record,open,"Test deletion against callers of plan, measurement, verification"
+_portable_expression.py,Input,definition,Input,open,"Test deletion against callers of op, role, axis"
+_portable_expression.py,Mean,definition,Mean,open,"Test deletion against callers of op, collection_name, axis, expected_positions"
+_portable_expression.py,VectorSub,definition,,open,"Test deletion against callers of _aligned, axis"
+_portable_expression.py,Dot,definition,,open,Test deletion against callers of _aligned
+_portable_expression.py,Binary,definition,Binary,open,"Test deletion against callers of op, left, right"
+_portable_expression.py,Scale,definition,Scale,open,"Test deletion against callers of op, factor, operand"
+_portable_gram.py,Prices,implementation,,open,Test deletion against callers of __post_init__
+_portable_gram.py,Block,implementation,Block,open,"Test deletion against callers of width, removed, shift, planes, bound, wide_total"
+_portable_gram.py,Moments,implementation,,open,"Test deletion against callers of total, mean, population_variance"
+_portable_gram.py,_Kernel,implementation,,open,Test deletion against callers of __call__
+_portable_gram.py,Gram,implementation,,open,"Test deletion against callers of total, mean, moments, population_variance, evaluate"
+_portable_gram.py,Ordered,implementation,,open,Test deletion against callers of evaluate
+_portable_plan.py,Formula,definition,Formula,open,"Test deletion against callers of name, expression"
+_portable_plan.py,Argument,application,Argument,open,"Test deletion against callers of role, position, key"
+_portable_plan.py,InputUse,selector,InputUse,open,"Test deletion against callers of field, role, key, row"
+_portable_plan.py,Plan,definition,,open,"Test deletion against callers of check_arguments, measure, to_bytes, restore"
+_portable_planning.py,Factor,implementation,Factor,open,"Test deletion against callers of node, left, right, multiplier, checks"
+_portable_planning.py,Guard,policy,Guard,open,Test deletion against callers of children
+_portable_planning.py,Program,definition,Program,open,"Test deletion against callers of nodes, roots"
+_portable_planning.py,Candidate,implementation,Candidate,open,"Test deletion against callers of factors, program"
+_portable_planning.py,Prices,implementation,,open,"Test deletion against callers of __post_init__, work"
+_portable_planning.py,Decision,implementation,Decision Decision,shared carrier,"One product used by Decision, Decision"
+_portable_prepared.py,Prepared,implementation,Prepared,open,"Test deletion against callers of decision, denominator, int64, evaluate, dots"
+_portable_projection.py,Pin,authorization,,open,Test deletion against callers of from_producer
+_portable_projection.py,BoundPin,authorization,BoundPin,open,"Test deletion against callers of pin, checker"
+_portable_projection.py,Selection,selector,,open,Test deletion against callers of tensor
+_portable_projection.py,Member,selector,Member,open,"Test deletion against callers of restart, column, label, words"
+_portable_projection.py,Projection,evidence,,open,"Test deletion against callers of to_bytes, read"
+_portable_projection.py,_Source,implementation,_Source,open,"Test deletion against callers of identity, tensor, axis, width, labels, words"
+_portable_radix.py,Layout,representation,Layout,open,"Test deletion against callers of mode, shift, bulk, bits, digits, planes, bound, workspace, nnz, visits"
+_portable_radix.py,Batch,implementation,,open,"Test deletion against callers of numerators, values"
+_portable_resident.py,Dot,implementation,Dot,open,"Test deletion against callers of name, left, right"
+_portable_resident.py,Shared,implementation,Shared,open,"Test deletion against callers of numerators, denominator"
+_portable_resident.py,Program,definition,Program,open,"Test deletion against callers of values, evaluate, shared, project"
+_portable_results.py,Finding,evidence,Finding,open,"Test deletion against callers of selection, summary_id, statistics"
+_portable_results.py,DiagnosticResult,result,,open,"Test deletion against callers of diagnostic, check_groups"
+_portable_results.py,Cell,view,Cell,open,"Test deletion against callers of diagnostic_id, group, summary_id, value"
+_portable_results.py,Report,view,,open,Test deletion against callers of save
+_portable_results.py,_Session,implementation,,open,"Test deletion against callers of __init__, binary, read, check, bind, project"
+_portable_run.py,MetricEvidence,evidence,,open,"Test deletion against callers of check_evidence, fields, exact, scalar, __getitem__"
+_portable_scalar_inputs.py,SourceBinding,application,SourceBinding,open,"Test deletion against callers of name, selection"
+_portable_scalar_inputs.py,Binding,application,Binding,open,"Test deletion against callers of name, selection, coordinate"
+_portable_scalar_inputs.py,IndexedBinding,application,IndexedBinding,open,"Test deletion against callers of positions, index"
+_portable_scalar_inputs.py,VectorReduction,value,VectorReduction,open,"Test deletion against callers of selection, positions, reduction"
+_portable_scalar_inputs.py,GeometryBinding,application,GeometryBinding,open,"Test deletion against callers of name, op, left, right"
+_portable_scalar_inputs.py,ReducedBinding,application,ReducedBinding,open,"Test deletion against callers of positions, reduction"
+_portable_scalar_inputs.py,ExpressionPlan,definition,,open,"Test deletion against callers of version, bindings, source, checker, expression"
+_portable_scheduling.py,Slot,selector,Slot,open,"Test deletion against callers of call, ordinal"
+_portable_scheduling.py,Schedule,implementation,Schedule,open,"Test deletion against callers of graph, tiles, factors, prices"
+_portable_scheduling.py,Attempt,execution,Attempt,open,"Test deletion against callers of tile, slot, node, error"
+_portable_scheduling.py,Result,result,Result,open,"Test deletion against callers of fields, failed, attempts, evictions, decision"
+_portable_sharing.py,Scope,authorization,Scope,open,"Test deletion against callers of owner, workload, authorization, purpose, execution"
+_portable_sharing.py,Request,application,Request,open,"Test deletion against callers of scope, calls, batches"
+_portable_sharing.py,Source,implementation,Source,open,"Test deletion against callers of pin, selection, members"
+_portable_sharing.py,KeyedSource,implementation,KeyedSource,open,"Test deletion against callers of plan, members"
+_portable_sharing.py,Op,implementation,Op,open,"Test deletion against callers of tag, axis, source, factor, positions, schema, policy"
+_portable_sharing.py,Address,selector,Address,open,"Test deletion against callers of scope, call, ordinal, batch, field, name"
+_portable_sharing.py,Use,provenance,Use,open,"Test deletion against callers of address, path, role, op, reads"
+_portable_sharing.py,Node,implementation,Node,open,"Test deletion against callers of op, children"
+_portable_sharing.py,Graph,implementation,Graph,open,"Test deletion against callers of uses, links, nodes, roots, sharing"
+_portable_summary.py,Observation,observation,,open,Test deletion against callers of require_evidence
+_portable_summary.py,Diagnostic,definition,,open,Test deletion against callers of save
+_portable_summary.py,SummaryPlan,definition,,open,"Test deletion against callers of check_members, fingerprint"
+_portable_summary.py,Statistics,evidence,,open,"Test deletion against callers of check_defined, exact"
+_portable_trace.py,Operation,implementation,,open,"Test deletion against callers of tag, children, axis, rows, factor"
+_portable_trace.py,Trace,evidence,,open,"Test deletion against callers of route, authorization, purpose, execution, nodes, uses, roots, visits"
+_portable_tree.py,Constant,definition,Constant,open,"Test deletion against callers of op, value"
+_portable_tree.py,ScalarInput,definition,ScalarInput,open,"Test deletion against callers of op, binding"
+_portable_tree.py,Binary,definition,Binary,open,"Test deletion against callers of op, left, right"
+_portable_tree.py,Power,definition,Power,open,"Test deletion against callers of op, base, exponent"
+_portable_tree.py,Select,definition,Select,open,"Test deletion against callers of op, binding, positions"
+_portable_tree.py,Index,definition,Index,open,"Test deletion against callers of op, source, index"
+_portable_tree.py,VectorInput,definition,VectorInput,open,"Test deletion against callers of op, axis, binding"
+_portable_tree.py,Tabulate,definition,Tabulate,open,"Test deletion against callers of op, axis, cells"
+_portable_tree.py,Coordinate,definition,Coordinate,open,"Test deletion against callers of op, vector, name"
+_portable_tree.py,Coordinates,definition,Coordinates,open,"Test deletion against callers of op, vector"
+_portable_tree.py,Map,definition,Map,open,"Test deletion against callers of op, source, body"
+_portable_tree.py,ZipWith,definition,ZipWith,open,"Test deletion against callers of op, left, right, body"
+_portable_tree.py,Reduce,definition,Reduce,open,"Test deletion against callers of op, source"
+_portable_types.py,Rational,representation,,open,Test deletion against callers of _reduced
+_portable_types.py,Expression,definition,,open,Test deletion against callers of __bool__
+_portable_wide.py,Dot,implementation,,open,"Test deletion against callers of calls, _block, run"
+_progress.py,Reporter,implementation,,open,"Test deletion against callers of __init__, _write, stage, update, tick, run"
+_schema.py,ProtocolModel,representation,,open,Test deletion against callers of ProtocolModel
+_source.py,RunFetcher,implementation,,open,"Test deletion against callers of __init__, close, __enter__, __exit__, _reader_hold, _cloud_service, _hold, _record_path, _local_git_file, _actual_git_file, _git_object, _restore_git_payload, _git_file, read_executable_source, _route, __call__, _access, read, path, observe_path, open, remember_path, read_verified_producer, remember_verified_producer, snapshot_files, list_snapshot_files"
+_storage_locks.py,PayloadLocks,implementation,,open,"Test deletion against callers of __init__, _path, reader, exclusive"
+_storage_locks.py,WorkflowReaders,implementation,,open,"Test deletion against callers of __init__, __enter__, hold, close, __exit__"
+_storage_registry.py,_ArtifactVersion,reference,_ArtifactVersion,open,"Test deletion against callers of source, selection"
+_storage_registry.py,StorageRegistryError,failure,,open,Test deletion against callers of StorageRegistryError
+_storage_registry.py,StorageRegistry,implementation,,open,"Test deletion against callers of __init__, _transaction, _location, _inventory, snapshot, references_at, register_frozen_plan, frozen_plan, _prepare, _bind, register_snapshot, record_materialization, register_artifact, retire_materialization, _retention, retention, artifact_policy, set_retention, artifact_files, _artifact_files, offload_permitted, persist_backing, register_backing, _proof_bytes, backings, pin_source, unpin_source, source_is_pending, binding, register_verified_file, register_git_file, _register_file_proof, git_file_proof, git_file_proof_by_key, file_backings, locations"
+_subprocess.py,Popen,implementation,,open,Test deletion against callers of __init__
+_terminal.py,RestoreError,failure,,open,Test deletion against callers of RestoreError
+_torch_runtime.py,TorchRuntime,implementation,,open,"Test deletion against callers of version, thread_counts, thread_pools, capture_rng, restore_rng, save_checkpoint, load_checkpoint, observe_controls, initialize, observe_cuda, select_cuda_device, autocast, checkpoint_load_context"
+_verification/storage.py,RecordResolver,implementation,,open,"Test deletion against callers of __init__, resolve"
+_verification/storage.py,_FileReader,implementation,,open,Test deletion against callers of read
+_verification/storage.py,_ExecutableSourceReader,implementation,,open,Test deletion against callers of read_executable_source
+_verification/storage.py,_FilePathReader,implementation,,open,Test deletion against callers of path
+_verified_cache.py,VerifiedObjectCache,implementation,,open,"Test deletion against callers of read_path, observe_path, verify_path, read, verified_path, adopt_verified_path, temporary_path, path, write, _path"
+_workers/diagnostic.py,_Call,application,,open,Test deletion against callers of invoke
+_workers/file_access.py,StageFileAccessError,failure,,open,Test deletion against callers of StageFileAccessError
+_workers/file_access.py,StageFileAccessObserver,implementation,,open,"Test deletion against callers of __init__, __enter__, __exit__, _path, _is_runtime_path, _is_null_device, _location, _check_read, _check_write, observe, record_successful_open, require_every_input, _recorded_locations, receipt"
+_workers/objects.py,LiveOutputObjects,implementation,,open,"Test deletion against callers of __init__, __getitem__, __iter__, __len__"
+api.py,APIModel,representation,,open,Test deletion against callers of APIModel
+api.py,ViperFailure,failure,,open,Test deletion against callers of redact_details
+api.py,ViperError,failure,,open,Test deletion against callers of __init__
+api.py,SuccessModel,representation,SuccessModel,open,"Test deletion against callers of status, operation, warnings"
+api.py,Response,result,Response SearchResult EnvDoctorSuccess PublishKnowledgeSuccess,shared carrier,"One product used by Response, SearchResult, EnvDoctorSuccess, PublishKnowledgeSuccess"
+api.py,Search,application,Search KnowledgeSearchRequest,shared carrier,"One product used by Search, KnowledgeSearchRequest"
+api.py,StageValidation,result,StageValidation,open,"Test deletion against callers of operation, path, stage_kind"
+api.py,PathRequest,application,PathRequest,open,Test deletion against callers of path
+api.py,ValidateRunSpecSuccess,result,ValidateRunSpecSuccess,open,"Test deletion against callers of operation, path, run_id, stage_ids"
+api.py,_OptionalSourceTrust,value,_OptionalSourceTrust,open,Test deletion against callers of trusted_source_repositories
+api.py,PreflightRequest,application,PreflightRequest,open,"Test deletion against callers of run_spec, root"
+api.py,PreflightSuccess,result,PreflightSuccess,open,"Test deletion against callers of operation, run_id"
+api.py,StageInputSelection,selector,,open,Test deletion against callers of validate_selection
+api.py,FreezeStagePlanRequest,application,,open,Test deletion against callers of validate_input_names
+api.py,FreezeStagePlanSuccess,result,FreezeStagePlanSuccess,open,"Test deletion against callers of operation, run_id, stage_spec, run_spec, reference, publication_path"
+api.py,ExecutionRequest,application,ExecuteStageRequest RunRequest ExecuteBenchmarkRequest,shared carrier,"One product used by ExecuteStageRequest, RunRequest, ExecuteBenchmarkRequest"
+api.py,_RunCompletion,value,,open,Test deletion against callers of _from_execution
+api.py,RunCompletion,result,RunCompletion,open,"Test deletion against callers of operation, resolved_attempt"
+api.py,RetrySuccess,result,RetrySuccess,open,"Test deletion against callers of operation, attempt_id"
+api.py,ExecuteBenchmarkSuccess,result,ExecuteBenchmarkSuccess,open,"Test deletion against callers of operation, result, result_path, publication_path"
+api.py,ExportRunRequest,application,ExportRunRequest,open,"Test deletion against callers of resolved_run, output, root, trusted_source_repositories"
+api.py,PlanDiffRequest,application,PlanDiffRequest,open,"Test deletion against callers of left_run_spec, right_run_spec, left_root, right_root"
+api.py,ComparisonSuccess,result,PlanDiffSuccess CompareRunsSuccess,shared carrier,"One product used by PlanDiffSuccess, CompareRunsSuccess"
+api.py,StatusRequest,application,,open,Test deletion against callers of validate_selection
+api.py,StatusSuccess,result,StatusSuccess,open,Test deletion against callers of operation
+api.py,PublicationRequest,application,PublicationRequest,open,"Test deletion against callers of root, operation_path"
+api.py,VerificationRequest,application,VerificationRequest,open,"Test deletion against callers of root, trusted_source_repositories"
+api.py,VerifyRunSuccess,result,VerifyRunSuccess,open,"Test deletion against callers of operation, run_id, run_status, successful_attempt_id, stage_ids, measurement_count"
+api.py,LineageSuccess,result,LineageSuccess,open,Test deletion against callers of operation
+api.py,CompareRunsRequest,application,CompareRunsRequest,open,"Test deletion against callers of left_path, right_path, left_root, right_root, trusted_source_repositories"
+api.py,VerifyBenchmarkSuccess,result,VerifyBenchmarkSuccess,open,"Test deletion against callers of operation, benchmark_id, run_id, benchmark_status, confirmation_attempt_id"
+api.py,VerifyPointerSuccess,result,VerifyPointerSuccess,open,"Test deletion against callers of operation, file_count"
+api.py,SchemaRequest,application,SchemaRequest,open,Test deletion against callers of name
+api.py,SchemaSuccess,result,SchemaSuccess,open,"Test deletion against callers of operation, name, json_schema"
+api.py,CapabilitiesSuccess,result,CapabilitiesSuccess,open,"Test deletion against callers of operation, protocol_version, operations, schemas, execution_backends, stage_kinds, authoring_vocabulary"
+api.py,InitWorkspaceRequest,application,,open,Test deletion against callers of validate_package
+api.py,InitWorkspaceSuccess,result,InitWorkspaceSuccess,open,"Test deletion against callers of operation, repository_root, files"
+api.py,LocalRunPath,locator,LocalRunPath,open,"Test deletion against callers of kind, path"
+api.py,ViperCloudRunReference,locator,ViperCloudRunReference,open,"Test deletion against callers of kind, uri"
+api.py,RestoreRequest,application,RestoreRequest,open,"Test deletion against callers of run_reference, repository_root, artifacts, output"
+api.py,ArtifactPolicyRequest,application,,open,Test deletion against callers of validate_selection
+api.py,ArtifactPolicySuccess,result,ArtifactPolicySuccess,open,"Test deletion against callers of operation, artifact, preference"
+api.py,ArtifactStatusRequest,application,,open,Test deletion against callers of validate_selection
+api.py,RunManyRequest,application,RunManyRequest,open,"Test deletion against callers of run_specs, root, max_concurrency, timeout_seconds, stop_on_failure"
+api.py,CatalogRefreshRequest,application,CatalogRefreshRequest,open,"Test deletion against callers of root, run_paths, benchmark_paths, trusted_source_repositories"
+api.py,CatalogSyncRequest,application,CatalogSyncRequest,open,"Test deletion against callers of root, trusted_source_repositories"
+api.py,KnowledgeRefreshRequest,application,KnowledgeRefreshRequest,open,"Test deletion against callers of root, heads"
+api.py,PublishRunJournalRequest,application,PublishRunJournalRequest,open,"Test deletion against callers of root, resolved_run, trusted_source_repositories"
+api.py,PublishKnowledgeRequest,application,PublishKnowledgeRequest,open,"Test deletion against callers of root, record"
+artifact_loaders.py,ArtifactLoaderError,failure,,open,Test deletion against callers of ArtifactLoaderError
+artifact_loaders.py,ArtifactLoaderWorkerContext,execution,,open,Test deletion against callers of validate_paths
+artifact_loaders.py,ArtifactValidationResult,verification,,open,Test deletion against callers of guarantee
+artifact_loaders.py,ArtifactLoaderWorkerResult,result,,open,Test deletion against callers of validate_outcome
+artifact_values.py,StageArtifactRef,reference,StageArtifactRef,open,"Test deletion against callers of stage_id, artifact_name"
+artifact_values.py,ArtifactPointer,reference,ArtifactPointer,open,"Test deletion against callers of schema_version, run, artifact, benchmark_result"
+artifact_values.py,ResolvedSingleFileArtifact,evidence,ResolvedSingleFileArtifact,open,"Test deletion against callers of kind, relative_path, file"
+artifact_values.py,ResolvedBundleMember,evidence,ResolvedBundleMember,open,"Test deletion against callers of relative_path, file"
+artifact_values.py,ResolvedBundleArtifact,evidence,,open,Test deletion against callers of validate_member_paths
+artifact_values.py,FileObject,evidence,,open,"Test deletion against callers of open, read_bytes, read_text"
+artifacts.py,ArtifactLocalCopy,locator,,open,"Test deletion against callers of location, state"
+artifacts.py,ArtifactMemberStorage,locator,,open,"Test deletion against callers of file, offload_allowed_by_policy, local, remote"
+artifacts.py,ArtifactStorageStatus,view,,open,"Test deletion against callers of retention_policy, effective_policy"
+authoring.py,StageDraftOutputRef,selector,StageDraftOutputRef,open,"Test deletion against callers of producer, output_name"
+authoring.py,ExternalInputDraft,definition,,open,"Test deletion against callers of name, path, data_role"
+authoring.py,InputBinding,application,,open,"Test deletion against callers of name, source"
+authoring.py,BaseSpecDraft,definition,,open,Test deletion against callers of validate_output_names
+authoring.py,DownloadSpecDraft,definition,,open,Test deletion against callers of validate_transport
+authoring.py,ComputationDraft,definition,,open,Test deletion against callers of validate_config
+authoring.py,StageDraft,definition,,open,Test deletion against callers of outputs
+authoring.py,FactorLevel,value,,open,"Test deletion against callers of factor_id, level_id"
+authoring.py,FactorDraft,definition,,open,Test deletion against callers of level
+authoring.py,VariantDraft,definition,,open,"Test deletion against callers of levels, stages, estimator, variant_id"
+authoring.py,ReplicateDraft,definition,,open,"Test deletion against callers of seed, replicate_id"
+authoring.py,ExperimentDraft,definition,,open,Test deletion against callers of validate_variants
+authoring.py,RunPlanDraft,definition,,open,"Test deletion against callers of schema_version, run_id, experiment, variant, replicate, benchmark, source, env, reproducibility, execution_policy"
+authoring.py,FrozenPlanFiles,value,,open,Test deletion against callers of stage_path
+authoring.py,_CompiledPlan,value,,open,"Test deletion against callers of run, run_path, files"
+authoring.py,StageSelectionError,failure,,open,Test deletion against callers of StageSelectionError
+benchmark.py,MetricCriterion,definition,MetricCriterion,open,"Test deletion against callers of metric_id, comparison, threshold"
+benchmark.py,RunArtifactDraft,definition,,open,"Test deletion against callers of run, artifact, benchmark_result, path, data_role"
+benchmark.py,BenchmarkDraft,definition,,open,Test deletion against callers of validate_metrics
+benchmark.py,BenchmarkSpec,definition,,open,Test deletion against callers of validate_unique_metrics
+benchmark.py,ArtifactComparisonReceipt,verification,,open,Test deletion against callers of validate_result
+benchmark.py,MetricCriterionResult,result,,open,Test deletion against callers of validate_passed
+benchmark.py,BenchmarkMetricResult,result,BenchmarkMetricResult,open,"Test deletion against callers of metric_id, candidate_citation, confirmation_citation, candidate_verification, confirmation_verification, candidate_value, confirmation_value, matched, criterion"
+benchmark.py,BenchmarkResult,result,,open,Test deletion against callers of validate_receipt_sets
+catalog.py,CatalogRun,view,,open,"Test deletion against callers of run, run_id, experiment_id, variant_id, replicate_id, status, source_commit, env_sha256, reproducibility_sha256, benchmark_id, verification, completed_at"
+catalog.py,CatalogFile,selector,,open,"Test deletion against callers of snapshot, file"
+catalog.py,CatalogArtifact,view,,open,"Test deletion against callers of run, run_id, stage_id, artifact_name, kind, data_role, files, citation"
+catalog.py,CatalogMeasurement,observation,,open,"Test deletion against callers of run, measurement, citation, run_id, attempt_id, stage_id, metric_id, value, epoch, step, origin, measured_at"
+catalog.py,CatalogBenchmark,view,,open,"Test deletion against callers of result, run, benchmark_id, status, metrics"
+catalog.py,_RunQueryContext,execution,,open,"Test deletion against callers of experiment_id, variant_ids, run_ids, limit, cursor"
+catalog.py,RunQuery,application,RunQuery,open,"Test deletion against callers of replicate_ids, statuses, source_commit, env_sha256, reproducibility_sha256, benchmark_id, input_sha256, artifact_sha256"
+catalog.py,ArtifactQuery,application,ArtifactQuery,open,"Test deletion against callers of stage_ids, artifact_names, data_roles, sha256, source_commit"
+catalog.py,MeasurementQuery,application,MeasurementQuery,open,"Test deletion against callers of run_ids, stage_ids, metric_ids, input_sha256, env_sha256, minimum, maximum, origins"
+catalog.py,BenchmarkQuery,application,BenchmarkQuery,open,"Test deletion against callers of benchmark_ids, statuses, metric_ids, source_commit, env_sha256, input_sha256, artifact_sha256"
+catalog.py,CatalogPage,view,,open,"Test deletion against callers of items, next_cursor"
+catalog.py,CatalogRefreshResult,result,,open,"Test deletion against callers of database, sha256, accepted, rejected"
+catalog.py,CatalogRunSource,view,,open,Test deletion against callers of from_verified
+catalog.py,CatalogBenchmarkSource,view,CatalogBenchmarkSource,open,"Test deletion against callers of reference, verified"
+catalog.py,_InvalidCatalog,failure,,open,Test deletion against callers of _InvalidCatalog
+catalog.py,Catalog,implementation,,open,"Test deletion against callers of __init__, resolve, refresh, sync, register_run, register_benchmark, refresh_knowledge, _refresh, runs, artifacts, measurements, benchmarks, lineage, reuse_candidate, knowledge"
+catalog.py,KnowledgeCatalog,implementation,,open,"Test deletion against callers of __init__, _records, diagnostics, assertions, similar"
+cli.py,CliParseError,failure,,open,Test deletion against callers of CliParseError
+cli.py,ViperArgumentParser,implementation,,open,Test deletion against callers of error
+cli.py,_StageInputAction,implementation,,open,Test deletion against callers of __call__
+cloud.py,PublicationTarget,locator,,open,Test deletion against callers of require_attached_identity_configuration
+cloud.py,ViperCloud,implementation,,open,"Test deletion against callers of __init__, _create_provider, _repository_for, for_target, for_reference, publish, fetch, fetch_to_path, list_files, verify_file, manifest_matches, matches_copy_version, verify_copy, verify_copy_with_versions, _service_for"
+config.py,Config,implementation,,open,Test deletion against callers of validate_extra_values
+config.py,BuildConfig,policy,,open,Test deletion against callers of BuildConfig
+config.py,EmbedConfig,policy,,open,Test deletion against callers of EmbedConfig
+config.py,TrainConfig,policy,,open,Test deletion against callers of TrainConfig
+config.py,EvalConfig,policy,,open,Test deletion against callers of exclude_shared_fields
+config.py,MetricConfig,policy,,open,Test deletion against callers of MetricConfig
+config.py,HttpConfig,policy,,open,Test deletion against callers of HttpConfig
+config.py,DiagnosticConfig,policy,,open,Test deletion against callers of DiagnosticConfig
+config.py,ConfigTypeRef,signature,ConfigTypeRef,open,"Test deletion against callers of owner, path, symbol, sha256, bytes, definition_sha256, schema_sha256"
+evidence.py,VerificationError,failure,,open,Test deletion against callers of VerificationError
+evidence.py,VerificationPolicy,verification,,open,Test deletion against callers of permits_source
+evidence.py,MetricExecutionReceipt,evidence,MetricExecutionReceipt,open,"Test deletion against callers of schema_version, run_id, attempt_id, metric_id, stage_id, purpose, implementation, config_type, config, dependencies, startup, execution_context, python_env, value, started_at, completed_at, outcome"
+evidence.py,MetricVerificationReceipt,verification,,open,Test deletion against callers of validate_execution_ownership
+evidence.py,VerifiedSnapshotFile,evidence,,open,Test deletion against callers of __post_init__
+evidence.py,VerifiedArtifact,evidence,VerifiedArtifact,open,"Test deletion against callers of artifact, files, data_role, references"
+evidence.py,VerifiedInput,evidence,VerifiedInput,open,"Test deletion against callers of path, data_role, artifact, files, references"
+evidence.py,VerifiedRunPlan,evidence,VerifiedRunPlan,open,"Test deletion against callers of run, reference, experiment, variant, benchmark, stages"
+evidence.py,VerifiedRunResult,evidence,VerifiedRunResult,open,"Test deletion against callers of result, plan, attempts, resolved_stages, measurements, measurement_references, inputs, reuse, attempt_stages, attempt_inputs, attempt_reuse"
+evidence.py,VerifiedProducerRun,evidence,VerifiedProducerRun,open,"Test deletion against callers of result, plan, attempts, resolved_stages"
+evidence.py,VerifiedBenchmarkResult,evidence,VerifiedBenchmarkResult,open,"Test deletion against callers of result, run, confirmation, confirmation_stages, confirmation_measurements"
+execution/_attempt.py,_AttemptAllocation,authorization,_AttemptAllocation,open,"Test deletion against callers of plan, stages, previous_run, previous_reference, verified_previous, previous_attempts, established_downloads, attempt_id, workspace, journal"
+execution/_export.py,_RecordingFetcher,implementation,,open,"Test deletion against callers of __init__, __call__, read_executable_source, read, _retain_local, read_viper_source, read_plan_source, read_external_executable, read_external_executable_spec, list_snapshot_files, observe_snapshot"
+execution/_export.py,_BundleFetcher,implementation,,open,"Test deletion against callers of __init__, __call__, read, read_executable_source, _read_local, read_viper_source, read_plan_source, read_external_executable, read_external_executable_spec, list_snapshot_files, observe_snapshot"
+execution/_metric.py,MetricExecutionError,failure,,open,Test deletion against callers of MetricExecutionError
+execution/_metric.py,MetricWorkerContext,execution,,open,"Test deletion against callers of schema_version, repository_root, run, attempt_id, stage_id, stage, metric, purpose, member_names, targets, dependencies, result_path, reader_store"
+execution/_metric.py,MetricWorkerResult,result,,open,"Test deletion against callers of receipt, error"
+execution/_promotion.py,CopyRequest,application,CopyRequest,open,"Test deletion against callers of schema_version, repository_root, inventory, policy, destination, limits, trusted_source_repositories"
+execution/_promotion_journal.py,_Progress,implementation,_Progress,open,"Test deletion against callers of schema_version, operation_sha256, copies, versions"
+execution/_promotion_journal.py,PublicationJournal,implementation,,open,"Test deletion against callers of __init__, __enter__, __exit__, _save, publish"
+execution/_promotion_transfer.py,TransferSpace,value,,open,"Test deletion against callers of __init__, check, configure_cloud, prepare_reader, release"
+execution/_recovery.py,AbandonedAttempt,execution,AbandonedAttempt,open,"Test deletion against callers of attempt_id, path, raw, entries, purpose, plan, attempt"
+execution/_restore.py,_PlannedFile,value,,open,"Test deletion against callers of selector, reference, destination"
+execution/_restore.py,_IndexedFile,value,,open,"Test deletion against callers of reference, declared_path"
+execution/_reuse.py,ReuseStageResult,provenance,ReuseStageResult,open,"Test deletion against callers of resolved, snapshot, files"
+execution/_stage.py,StageExecutionError,failure,,open,Test deletion against callers of __init__
+execution/_stage.py,StageProcessInterrupted,failure,,open,Test deletion against callers of __init__
+execution/_stage.py,StageWorkerContext,execution,,open,"Test deletion against callers of schema_version, repository_root, run_spec_path, binding, implementation, plan_identity, experiment_identity, result_path, physical_inputs, input_identities, producer_inputs, targets, reader_store"
+execution/_stage.py,StageWorkerResult,result,,open,"Test deletion against callers of execution_context, python_env, startup, invocation, error"
+execution/_stage.py,StageProcessResult,result,StageProcessResult,open,"Test deletion against callers of command, artifacts, publication_sources, execution_context, python_env, startup, invocation, stdout, stderr, output_paths"
+execution/errors.py,RunError,failure,,open,Test deletion against callers of __init__
+execution/errors.py,RunAdmissionError,failure,,open,Test deletion against callers of __init__
+execution/errors.py,RunPromotionError,failure,,open,Test deletion against callers of RunPromotionError
+execution/errors.py,BenchmarkExecutionError,failure,,open,Test deletion against callers of BenchmarkExecutionError
+execution/errors.py,RunExportError,failure,,open,Test deletion against callers of RunExportError
+execution/results.py,EnrolledRun,evidence,EnrolledRun,open,"Test deletion against callers of operation_path, sources"
+execution/results.py,RunExecutionResult,result,,open,"Test deletion against callers of run_id, status, completed_stage_ids, failed_stage_id"
+execution/results.py,RunBundleEntry,representation,,open,"Test deletion against callers of path, bytes, sha256, source"
+execution/results.py,RunBundleSnapshot,representation,,open,Test deletion against callers of validate_members
+execution/results.py,RunBundleManifest,representation,,open,Test deletion against callers of validate_manifest
+execution/results.py,RunExportResult,result,,open,"Test deletion against callers of bundle_path, manifest_path, manifest_sha256, file_count, total_bytes"
+execution/results.py,ConfirmationRunResult,result,,open,"Test deletion against callers of attempt, attempt_reference, attempt_path, journal_path"
+execution/results.py,BenchmarkExecutionResult,result,,open,Test deletion against callers of status
+execution/results.py,ExperimentRunFailure,failure,,open,"Test deletion against callers of code, message"
+execution/results.py,ExperimentRunResult,result,,open,Test deletion against callers of validate_status
+execution/results.py,ExperimentExecutionResult,result,,open,"Test deletion against callers of runs, publication_path"
+experiments.py,FactorSpec,definition,,open,Test deletion against callers of validate_unique_levels
+experiments.py,ReplicateSpec,definition,ReplicateSpec,open,"Test deletion against callers of replicate_id, seed"
+experiments.py,ExperimentSpec,definition,,open,Test deletion against callers of validate_common_invariants
+experiments.py,VariantSpec,definition,VariantSpec,open,"Test deletion against callers of schema_version, experiment_id, variant_id, levels, config_digests"
+gcs.py,_DigestWriter,implementation,,open,"Test deletion against callers of __init__, write"
+gcs.py,GcsProvider,implementation,,open,"Test deletion against callers of __init__, for_identity, configure_transfer, _emit_progress, _run_parallel, _revision_prefix, _file_key, _manifest_key, write_discovery, read_discovery, iter_discovery, _upload_exact, _matches, _verified_generation, _load_manifest, publish_revision, _member, _event, fetch, fetch_to_path, _download, _download_python_to_path, _download_sliced_to_path, read_manifest, file_version, verify_file"
+http.py,HttpOrigin,value,,open,Test deletion against callers of validate_normalized_host
+http.py,EnvSecretRef,locator,,open,Test deletion against callers of validate_variable_name
+http.py,HttpRequestSpec,definition,,open,Test deletion against callers of validate_public_headers_and_credential_origin
+http.py,HttpRetrievalPolicy,policy,,open,Test deletion against callers of validate_normalized_hosts
+http.py,ExternalExecutableSpec,definition,ExternalExecutableSpec,open,"Test deletion against callers of executable_id, command, sha256, bytes"
+http.py,BuiltinHttpImplementationSpec,definition,,open,Test deletion against callers of validate_executables
+http.py,WorkspaceHttpImplementationSpec,definition,,open,Test deletion against callers of validate_unique_executables
+http.py,ObservedHttpResponse,observation,,open,Test deletion against callers of validate_persisted_headers
+http.py,ResolvedExternalExecutable,value,ResolvedExternalExecutable,open,"Test deletion against callers of spec, path"
+http.py,ResolvedHttpImplementation,value,,open,Test deletion against callers of validate_executable_resolution
+http.py,ResolvedHttpRetrieval,value,,open,Test deletion against callers of validate_timing_and_content
+http.py,HttpRetrievalError,failure,,open,Test deletion against callers of HttpRetrievalError
+http.py,RuntimeHttpCredential,value,RuntimeHttpCredential,open,"Test deletion against callers of header, prefix, value"
+http.py,HttpContext,execution,HttpContext,open,"Test deletion against callers of request, credential, workspace, destination, policy, config, executables"
+http.py,HttpResult,result,HttpResult,open,"Test deletion against callers of body, response, identity"
+http.py,CustomHttpDraft,definition,,open,"Test deletion against callers of implementation, config, executables"
+http.py,HttpDefinition,definition,HttpDefinition,open,"Test deletion against callers of id, config_type, executables"
+http.py,HttpCallable,implementation,,open,Test deletion against callers of __call__
+http.py,_BorrowedTransport,implementation,,open,"Test deletion against callers of __init__, handle_request"
+huggingface.py,HuggingFaceProvider,implementation,,open,"Test deletion against callers of __init__, configure_fetch, configure_offload, configure_transfer, _api_repo_type, publish_revision, publication_head, _head, _read_discovery_at, write_discovery, read_discovery, iter_discovery, recover_publication, _download, _member, fetch, file_version, verify_file, _chunks, _transfer, fetch_to_path, read_manifest"
+inputs.py,LocalSource,locator,LocalSource,open,"Test deletion against callers of kind, path"
+inputs.py,ExternalInputRef,locator,ExternalInputRef,open,"Test deletion against callers of kind, source, data_role"
+inputs.py,ResolvedExternalInputRef,locator,ResolvedExternalInputRef,open,"Test deletion against callers of kind, source, file, data_role"
+inputs.py,StoredInputRef,locator,,open,Test deletion against callers of validate_materialization_path
+inputs.py,FutureInputRef,locator,FutureInputRef,open,"Test deletion against callers of kind, producer_stage_id, name"
+inputs.py,ResolvedProducerInputRef,reference,ResolvedProducerInputRef,open,"Test deletion against callers of kind, producer, name, pointer"
+inputs.py,VerifiedDownloadSource,evidence,,open,Test deletion against callers of validate_stage_receipt
+inputs.py,DownloadSourceNode,provenance,DownloadSourceNode,open,"Test deletion against callers of node_id, kind"
+inputs.py,DownloadSourceEdge,provenance,DownloadSourceEdge,open,"Test deletion against callers of source, target, relation"
+inputs.py,DownloadSourceClosureReceipt,provenance,,open,Test deletion against callers of validate_roots
+inspection.py,InspectionError,failure,,open,Test deletion against callers of InspectionError
+inspection.py,Change,view,,open,"Test deletion against callers of path, kind, left, right"
+inspection.py,Comparison,view,,open,Test deletion against callers of identical
+inspection.py,AttemptJournalStatus,view,,open,"Test deletion against callers of next_states, terminal"
+inspection.py,LineageNode,provenance,,open,"Test deletion against callers of node_id, kind, data_role, path, reuse_key_sha256"
+inspection.py,LineageEdge,provenance,,open,"Test deletion against callers of source, target, relation"
+inspection.py,RunLineage,provenance,,open,"Test deletion against callers of run_id, nodes, edges"
+journal.py,JournalEntry,observation,,open,"Test deletion against callers of sequence, state, recorded_at, event, details"
+journal.py,DurableJournal,implementation,,open,"Test deletion against callers of __init__, read, append, latest"
+journals.py,JournalSettings,policy,JournalSettings,open,"Test deletion against callers of enabled, authored_by, timeout_seconds"
+journals.py,JournalPassage,view,JournalPassage,open,"Test deletion against callers of text, byte_start, byte_end, section, kind, fields"
+journals.py,JournalPublicationResult,result,,open,"Test deletion against callers of source, assertions, vectors, skipped"
+journals.py,JournalEncodingResult,result,JournalEncodingResult,open,"Test deletion against callers of encoder, values, encodings"
+keys.py,Train,value,Train,open,"Test deletion against callers of MODEL, RESUME_STATE"
+keys.py,Eval,value,Eval,open,"Test deletion against callers of MODEL, TEST, PREDICTIONS"
+knowledge.py,DiagnosticSignature,signature,,open,"Test deletion against callers of metric_ids, validate_components"
+knowledge.py,JournalEvidence,view,,open,Test deletion against callers of require_occurrence
+knowledge.py,JournalSource,view,,open,Test deletion against callers of validate_span
+knowledge.py,JournalAssertion,view,,open,"Test deletion against callers of validate_source_text, validate_review"
+knowledge.py,DiagnosticVectorView,view,,open,Test deletion against callers of validate_metrics
+knowledge.py,JournalEncoderFile,view,JournalEncoderFile,open,"Test deletion against callers of path, sha256, bytes"
+knowledge.py,JournalEncoderSpec,definition,,open,Test deletion against callers of validate_files
+knowledge.py,JournalEncoding,view,JournalEncoding,open,"Test deletion against callers of text_sha256, encoder_sha256, token_count"
+knowledge.py,JournalVectorView,view,JournalVectorView,open,"Test deletion against callers of kind, view_id, version, embedder, dimensions, distance"
+knowledge.py,KnowledgeVector,view,,open,Test deletion against callers of validate_values
+knowledge.py,KnowledgeRecordEnvelope,representation,,open,Test deletion against callers of validate_kind
+knowledge.py,KnowledgeManifest,view,KnowledgeManifest,open,"Test deletion against callers of schema_version, record, previous, published_at"
+knowledge.py,KnowledgePublicationResult,result,,open,"Test deletion against callers of record, manifest"
+knowledge.py,DiagnosticQuery,application,,open,"Test deletion against callers of kind, runs, stage_ids, metric_ids, limit, cursor"
+knowledge.py,AssertionQuery,application,,open,"Test deletion against callers of kind, kinds, statuses, evidence_kinds, limit, cursor"
+knowledge.py,SimilarityQuery,application,,open,Test deletion against callers of validate_values
+knowledge.py,CatalogKnowledgeRecord,view,,open,"Test deletion against callers of reference, record"
+knowledge.py,SimilarityMatch,view,,open,"Test deletion against callers of source, vector, distance"
+knowledge.py,KnowledgeStore,implementation,,open,"Test deletion against callers of __init__, _previous, publish"
+mcp.py,MCPAdapter,implementation,,open,"Test deletion against callers of __init__, list_tools, call_tool"
+metrics.py,FloatComparator,verification,,open,Test deletion against callers of validate_tolerance
+metrics.py,MetricDependency,signature,MetricDependency,open,"Test deletion against callers of source, name, data_role"
+metrics.py,MetricSpec,definition,,open,Test deletion against callers of validate_lifecycle
+metrics.py,ResolvedMetricDependency,evidence,ResolvedMetricDependency,open,"Test deletion against callers of dependency, files"
+metrics.py,MetricError,failure,,open,Test deletion against callers of MetricError
+metrics.py,MetricContext,execution,MetricContext,open,"Test deletion against callers of config, inputs, artifacts"
+metrics.py,MetricDefinition,definition,MetricDefinition,open,"Test deletion against callers of metric_id, mode, joint"
+metrics.py,StatefulMetric,implementation,,open,"Test deletion against callers of __init__, update, compute"
+metrics.py,MetricHandle,implementation,,open,"Test deletion against callers of __init__, update, record"
+metrics.py,MeasurementSink,implementation,,open,"Test deletion against callers of __init__, append"
+metrics.py,MetricDraft,definition,,open,"Test deletion against callers of implementation, config, dependencies, comparator"
+metrics.py,MetricObjectiveDraft,definition,,open,"Test deletion against callers of metric, direction"
+metrics.py,MetricCriterionDraft,definition,,open,"Test deletion against callers of metric, comparison, threshold"
+metrics.py,MetricObjectiveSpec,definition,MetricObjectiveSpec,open,"Test deletion against callers of metric_id, direction"
+ontology.py,PublicationError,failure,,open,Test deletion against callers of PublicationError
+ontology.py,Catalog,implementation,,open,"Test deletion against callers of __init__, transaction"
+ontology.py,Records,implementation,,open,"Test deletion against callers of __init__, lookup, _register, attach, link_check, checks, _owner, resolve, read, publish, issue, start, _validate, complete, seal, _archive, _seal"
+outputs.py,EntitySpec,signature,,open,Test deletion against callers of validate_fields
+outputs.py,OutputDraft,signature,,open,Test deletion against callers of validate_loader
+outputs.py,OutputSpec,signature,,open,Test deletion against callers of validate_storage_path
+preflight.py,PreflightCheck,verification,,open,"Test deletion against callers of code, status, target, message"
+preflight.py,PreflightReport,view,,open,Test deletion against callers of ready
+randomness.py,PythonRNGState,value,,open,Test deletion against callers of validate_restorable
+randomness.py,PCG64InternalState,value,PCG64InternalState,open,"Test deletion against callers of state, inc"
+randomness.py,PCG64GeneratorState,value,PCG64GeneratorState,open,"Test deletion against callers of bit_generator, state, has_uint32, uinteger"
+randomness.py,LegacyNumPyRNGState,value,LegacyNumPyRNGState,open,"Test deletion against callers of bit_generator, keys, position, has_gaussian, cached_gaussian"
+randomness.py,NumPyRNGState,value,NumPyRNGState,open,"Test deletion against callers of generators, legacy_global"
+randomness.py,JaxKeyState,value,,open,Test deletion against callers of validate_word_count
+randomness.py,MainProcessRNGState,value,,open,Test deletion against callers of validate_torch_state
+references.py,GitSource,locator,,open,Test deletion against callers of normalize_ssh_repository
+references.py,GitFileRef,locator,,open,Test deletion against callers of path
+references.py,HuggingFaceFileRef,locator,HuggingFaceFileRef,open,"Test deletion against callers of kind, repository, commit, path, repo_type"
+references.py,LocalFileRef,locator,LocalFileRef,open,"Test deletion against callers of kind, workspace, store, commit, path"
+references.py,LocalStageResultSnapshotRef,locator,LocalStageResultSnapshotRef,open,"Test deletion against callers of kind, workspace, store, commit"
+references.py,HuggingFaceStageResultSnapshotRef,locator,HuggingFaceStageResultSnapshotRef,open,"Test deletion against callers of kind, repository, commit, repo_type"
+references.py,GcsFileRef,locator,GcsFileRef,open,"Test deletion against callers of kind, bucket, prefix, owner, workspace, revision, path"
+references.py,GcsStageResultSnapshotRef,locator,GcsStageResultSnapshotRef,open,"Test deletion against callers of kind, bucket, prefix, owner, workspace, revision"
+references.py,FileIdentity,representation,,open,Test deletion against callers of from_bytes
+references.py,CallableRef,reference,CallableRef,open,"Test deletion against callers of path, symbol, sha256, bytes"
+references.py,ResolvedFileRef,locator,,open,Test deletion against callers of snapshot_member
+references.py,SnapshotFileRef,locator,SnapshotFileRef,open,Test deletion against callers of path
+references.py,ResolvedGitFileRef,locator,ResolvedGitFileRef,open,Test deletion against callers of stored_at
+references.py,StageResultRef,reference,StageResultRef,open,"Test deletion against callers of stage_id, snapshot, resolved_spec"
+references.py,Document,locator,,open,"Test deletion against callers of at, bind_role, check_path"
+repository.py,InitError,failure,,open,Test deletion against callers of InitError
+repository.py,InitConflict,failure,,open,Test deletion against callers of InitConflict
+repository.py,RepositorySettings,policy,RepositorySettings,open,Test deletion against callers of schema_version
+repository.py,RootError,failure,,open,Test deletion against callers of RootError
+repository.py,PathError,failure,,open,Test deletion against callers of PathError
+restoration.py,RestoredFile,value,RestoredFile,open,"Test deletion against callers of path, status"
+restoration.py,RestoredArtifact,value,RestoredArtifact,open,"Test deletion against callers of selector, files"
+restoration.py,RestoreResult,result,RestoreResult,open,"Test deletion against callers of run, artifacts"
+resume.py,DataLoaderConfiguration,value,,open,Test deletion against callers of validate_worker_configuration
+resume.py,DataLoaderResumeState,value,DataLoaderResumeState,open,"Test deletion against callers of configuration, state_dict"
+resume.py,ResumeState,value,,open,Test deletion against callers of validate_resume_state
+retention.py,RunFileEvictionError,failure,,open,Test deletion against callers of RunFileEvictionError
+reuse.py,ReuseFileIdentity,representation,ReuseFileIdentity,open,Test deletion against callers of relative_path
+reuse.py,ReuseInputIdentity,value,,open,Test deletion against callers of validate_members
+reuse.py,StageReuseKey,value,StageReuseKey,open,"Test deletion against callers of schema_version, stage_id, stage_sha256, inputs, seed, env_sha256, reproducibility_sha256, metric_sha256s"
+reuse.py,ReusedStageFile,locator,,open,Test deletion against callers of validate_identity
+reuse.py,ReusedMetricEvidence,provenance,ReusedMetricEvidence,open,"Test deletion against callers of metric_id, measurement, verification"
+reuse.py,StageReuseReceipt,provenance,StageReuseReceipt,open,"Test deletion against callers of schema_version, stage_id, key, source_run, source_attempt, source_stage, files, metrics, completed_at"
+reuse.py,ExecutedStageCompletion,execution,ExecutedStageCompletion,open,"Test deletion against callers of kind, source, env, execution_context, startup, invocation, command"
+reuse.py,ReusedStageCompletion,provenance,ReusedStageCompletion,open,"Test deletion against callers of kind, receipt, lockfile"
+reuse.py,StageReuseCandidate,provenance,StageReuseCandidate,open,"Test deletion against callers of key, source_run, source_attempt, attempt_id, source_stage, completed_at"
+roles.py,DataRole,value,,open,Test deletion against callers of DataRole
+runs.py,AttemptFailure,failure,AttemptFailure,open,"Test deletion against callers of code, stage_id, message, occurred_at"
+runs.py,RunAttempt,execution,,open,Test deletion against callers of validate_common_invariants
+runs.py,RunStageRef,reference,,open,Test deletion against callers of resolve
+runs.py,RunPlan,definition,,open,Test deletion against callers of validate_common_invariants
+runs.py,RunResult,result,,open,Test deletion against callers of validate_common_invariants
+runtime.py,GCEProvisioningRef,reference,GCEProvisioningRef,open,"Test deletion against callers of kind, project, name, id"
+runtime.py,PythonDistributionSpec,definition,PythonDistributionSpec,open,"Test deletion against callers of name, version"
+runtime.py,PythonDistributionObservation,observation,PythonDistributionObservation,open,"Test deletion against callers of name, version, root"
+runtime.py,PythonDistributionConflict,policy,PythonDistributionConflict,open,"Test deletion against callers of name, installations"
+runtime.py,PythonEnvironmentDiagnosis,policy,,open,Test deletion against callers of validate_health
+runtime.py,PythonEnvironmentError,failure,,open,Test deletion against callers of __init__
+runtime.py,CPUComputeSpec,definition,CPUComputeSpec,open,Test deletion against callers of kind
+runtime.py,CUDAComputeSpec,definition,CUDAComputeSpec,open,"Test deletion against callers of kind, model, count"
+runtime.py,NumPyRandomnessSpec,definition,NumPyRandomnessSpec,open,"Test deletion against callers of generators, capture_legacy_global"
+runtime.py,TorchDeterminismSpec,definition,TorchDeterminismSpec,open,"Test deletion against callers of deterministic_algorithms, deterministic_warn_only, cudnn_deterministic, cudnn_benchmark, cublas_workspace_config"
+runtime.py,TorchPrecisionSpec,definition,,open,Test deletion against callers of validate_autocast
+runtime.py,ParallelismSpec,definition,ParallelismSpec,open,"Test deletion against callers of process_count, torch_intraop_threads, torch_interop_threads, dataloader"
+runtime.py,ReproducibilitySpec,policy,ReproducibilitySpec,open,"Test deletion against callers of determinism, precision, parallelism, numpy_randomness, jax_keys, framework"
+runtime.py,NumPyReproducibilitySpec,policy,NumPyReproducibilitySpec,open,"Test deletion against callers of framework, threads, numpy_randomness, jax_keys"
+runtime.py,JaxReproducibilitySpec,policy,JaxReproducibilitySpec,open,"Test deletion against callers of framework, deterministic_algorithms, matmul_precision, enable_x64, threefry_partitionable, threads, numpy_randomness, jax_keys"
+runtime.py,GeneratorInitializationReceipt,evidence,,open,Test deletion against callers of validate_identity_fields
+runtime.py,PythonEnvSpec,definition,,open,Test deletion against callers of validate_distribution_order
+runtime.py,GCEEnvironment,definition,GCEEnvSpec ResolvedGCEEnv,shared carrier,"One product used by GCEEnvSpec, ResolvedGCEEnv"
+runtime.py,LocalEnvironment,definition,LocalEnvSpec ResolvedLocalEnv,shared carrier,"One product used by LocalEnvSpec, ResolvedLocalEnv"
+runtime.py,TorchCUDAControls,policy,TorchCUDAControls,open,"Test deletion against callers of linalg_library, blas_library, nvidia_tf32_override, torch_allow_tf32_cublas_override"
+runtime.py,RuntimeControlsReceipt,evidence,RuntimeControlsReceipt,open,"Test deletion against callers of backend, cuda, deterministic_algorithms, deterministic_warn_only, cudnn_deterministic, cudnn_benchmark, cudnn_allow_tf32, float32_matmul_precision, torch_intraop_threads, torch_interop_threads, autocast_enabled, autocast_dtype"
+runtime.py,NumPyRuntimeControlsReceipt,evidence,NumPyRuntimeControlsReceipt,open,"Test deletion against callers of framework, backend"
+runtime.py,JaxRuntimeControlsReceipt,evidence,JaxRuntimeControlsReceipt,open,"Test deletion against callers of framework, backend, matmul_precision, enable_x64, threefry_partitionable, default_prng_impl, random_seed_offset, disable_jit, enable_compilation_cache"
+runtime.py,ProcessStartupReceipt,execution,ProcessStartupReceipt,open,"Test deletion against callers of env, observed_controls, reproducibility, generators"
+runtime.py,GCEHostContext,execution,GCEHostContext,open,"Test deletion against callers of provider, project_id, provisioning, machine_type, zone, guest_os_name, guest_os_version, kernel_release"
+runtime.py,LocalHostContext,execution,LocalHostContext,open,"Test deletion against callers of provider, operating_system, release, architecture"
+runtime.py,CPUContext,execution,CPUContext,open,"Test deletion against callers of architecture, model, instruction_features"
+runtime.py,CPUBackendContext,execution,CPUBackendContext,open,"Test deletion against callers of kind, device"
+runtime.py,CUDADeviceContext,execution,CUDADeviceContext,open,"Test deletion against callers of ordinal, model, compute_capability_major, compute_capability_minor, memory_bytes"
+runtime.py,CUDABackendContext,execution,,open,Test deletion against callers of validate_unique_device_ordinals
+runtime.py,NativeLibraryContext,execution,NativeLibraryContext,open,"Test deletion against callers of implementation, version"
+runtime.py,NativeThreadPoolContext,execution,NativeThreadPoolContext,open,Test deletion against callers of threads
+runtime.py,NumericalRuntimeContext,execution,,open,Test deletion against callers of validate_framework
+runtime.py,ExecutionContext,execution,ExecutionContext,open,"Test deletion against callers of host, cpu, backend, numerical_runtime"
+runtime.py,RuntimeInitialization,execution,RuntimeInitialization,open,"Test deletion against callers of numpy_generators, jax_keys, generators"
+serialization.py,UniqueKeySafeLoader,representation,,open,Test deletion against callers of UniqueKeySafeLoader
+serialization.py,_UniqueKeyCSafeLoader,representation,,open,Test deletion against callers of _UniqueKeyCSafeLoader
+stages.py,StageContext,execution,,open,"Test deletion against callers of input_file, input_dir"
+stages.py,StageDependencyRef,reference,StageDependencyRef,open,"Test deletion against callers of path, sha256, bytes"
+stages.py,StageImplementationRef,reference,StageImplementationRef,open,Test deletion against callers of dependencies
+stages.py,StageContextBinding,evidence,StageContextBinding,open,"Test deletion against callers of schema_version, run_id, attempt_id, stage_id, config_type, config_digest, inputs, outputs, metric_ids, numpy_generator_names, jax_key_names"
+stages.py,StageFileAccessReceipt,evidence,,open,Test deletion against callers of validate_paths
+stages.py,StageInvocationReceipt,evidence,,open,Test deletion against callers of validate_timing
+stages.py,StageApplication,application,,open,Test deletion against callers of validate_output_paths
+stages.py,DownloadApplication,application,,open,Test deletion against callers of validate_download_outputs
+stages.py,ComputationApplication,application,,open,Test deletion against callers of validate_local_path_collisions
+stages.py,BuildApplication,application,BuildApplication,open,"Test deletion against callers of kind, config"
+stages.py,EmbedApplication,application,,open,Test deletion against callers of validate_objective
+stages.py,DiagnosticApplication,application,DiagnosticApplication,open,"Test deletion against callers of kind, config"
+stages.py,TrainApplication,application,,open,Test deletion against callers of validate_training_contract
+stages.py,EvalApplication,application,,open,Test deletion against callers of validate_eval_contract
+stages.py,StageResult,result,StageResult,open,"Test deletion against callers of schema_version, kind, application, artifacts, completed_at"
+stages.py,DownloadResult,result,,open,"Test deletion against callers of validate_execution_environment, validate_download_retrievals"
+stages.py,ComputationResult,result,,open,Test deletion against callers of validate_closure_coverage
+stages.py,StageDefinition,definition,StageDefinition,open,"Test deletion against callers of kind, config_type"
+stages.py,StageDefinitionError,failure,,open,Test deletion against callers of StageDefinitionError
+storage.py,LocalStoreError,failure,,open,Test deletion against callers of LocalStoreError
+storage.py,StorageConfigurationError,failure,,open,Test deletion against callers of StorageConfigurationError
+storage.py,LocalStorageDestination,locator,LocalStorageDestination,open,Test deletion against callers of kind
+storage.py,StorageSettings,policy,,open,Test deletion against callers of require_matching_repository
+storage.py,RunPromotionPolicy,policy,RunPromotionPolicy,open,Test deletion against callers of hosts
+storage.py,TransferLimits,policy,TransferLimits,open,"Test deletion against callers of staging_bytes, cache_bytes, connections"
+storage.py,ArtifactStore,implementation,,open,"Test deletion against callers of __init__, discovery_clients, discover_terminal, discover_snapshot, _matches_committed_version, _discovered_remotes, _check_remote_member, discover_git, write, _publish, capture, hold, record_path, adopt_verified_reference, _observe, snapshot, resolved_files, _local_snapshot, _register_snapshot, _snapshot_record, snapshot_files, list_snapshot_files, reference, resolve, read, read_resolved, _check_git_reference, cache_verified_bytes, _download, _resolve, _target, _cloud"
+test_impact.py,TestSelection,value,TestSelection,open,"Test deletion against callers of tests, unresolved"
+verification.py,_ProofWalk,implementation,,open,"Test deletion against callers of __init__, walk"
+verification.py,_StageContext,execution,_StageContext,open,"Test deletion against callers of run, attempt_id, stage"
+verification.py,_VerifiedProducerCache,implementation,,open,"Test deletion against callers of read_verified_producer, remember_verified_producer"
+verification.py,VerificationSession,implementation,,open,"Test deletion against callers of __init__, verify_benchmark, verify_benchmark_reference, verify_plan, verify_run, verify_run_reference, verify_producer, _prove_producer"
+worker.py,WorkerError,failure,,open,Test deletion against callers of WorkerError
+worker.py,ExecutionPolicy,authorization,,open,"Test deletion against callers of backend, timeout_seconds"
+worker.py,WorkerRequest,application,,open,Test deletion against callers of validate_paths
+worker.py,WorkerResult,result,,open,"Test deletion against callers of backend, command, started_at, completed_at, returncode, stdout, stderr"
+workspace.py,WorkspaceError,failure,,open,Test deletion against callers of WorkspaceError
+workspace.py,RunWorkspaceLock,implementation,,open,"Test deletion against callers of for_run, acquire, held, __enter__, __exit__, release"
+workspace.py,AttemptWorkspace,implementation,,open,"Test deletion against callers of create, resolve, acquire, release"

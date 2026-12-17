@@ -77,7 +77,7 @@ def test_every_candidate(n, monkeypatch):
         x[0, 0] = np.nextafter(np.float32(2**-39), np.float32(1))
     oracle = _oracle(x, _ROWS, _PAIRS)
     auto = rd.prepare32(x, _ROWS, _PAIRS, uses=75)
-    choices = auto.decision.layouts
+    choices = auto.decision.options
     assert tuple(auto.values()) == oracle
     for option in choices:
         with monkeypatch.context() as change:
@@ -87,7 +87,7 @@ def test_every_candidate(n, monkeypatch):
                 lambda candidate, *_, target=option: int(candidate != target),
             )
             batch = rd.prepare32(x, _ROWS, _PAIRS, lanes=1)
-            assert batch.decision.layouts == choices
+            assert batch.decision.options == choices
             assert batch.decision.selected == option
             assert tuple(batch.values()) == oracle
 
@@ -105,7 +105,7 @@ def test_matrix_and_tie(monkeypatch):
     monkeypatch.setattr(rd, "_price", lambda *_: 1)
     tie = rd.prepare32(x, _ROWS, _PAIRS)
     assert tie.decision.winner == 0
-    assert tie.decision.layouts == batch.decision.layouts
+    assert tie.decision.options == batch.decision.options
 
 
 @_native
@@ -128,7 +128,7 @@ def test_width_and_reuse():
             x[0, :] = x[0, 0]
         first = rd.prepare32(x, rows, pairs)
         hot = rd.prepare32(x, rows, pairs, uses=128)
-        assert first.decision.layouts == hot.decision.layouts
+        assert first.decision.options == hot.decision.options
         assert first.decision.selected.mode == ("wide" if dense else "direct")
         assert hot.decision.selected.mode == ("toom" if dense else "two")
         assert first.decision.selected.bulk == (2000 if dense else 1999)
@@ -266,7 +266,7 @@ def test_sparse_skew_and_budget():
     heavy = np.array([(2, 2), (1, 2), (2, 2), (2, 2)], np.int64)
     a = rd.prepare32(x, rows, light, uses=64)
     b = rd.prepare32(x, rows, heavy, uses=64)
-    sa, sb = (next(z for z in p.decision.layouts if z.mode == "sparse") for p in (a, b))
+    sa, sb = (next(z for z in p.decision.options if z.mode == "sparse") for p in (a, b))
     assert sa.nnz == sb.nnz == n + 1
     assert (sa.visits, sb.visits) == (5, 7 * n + 1)
     assert a.decision.selected == sa and b.decision.selected != sb
@@ -276,7 +276,7 @@ def test_sparse_skew_and_budget():
     edge = rd.prepare32(x, rows, light, uses=64, workspace=budget)
     assert edge.decision.selected == sa
     tiny = rd.prepare32(x, rows, light, uses=64, workspace=budget - 1)
-    assert all(z.mode != "sparse" for z in tiny.decision.layouts)
+    assert all(z.mode != "sparse" for z in tiny.decision.options)
     assert tuple(tiny.values()) == tuple(a.values())
 
 

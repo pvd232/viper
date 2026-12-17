@@ -1,3 +1,4 @@
+import Ontology.Erasure
 import Ontology.Passive
 import Ontology.Correspondence
 import Ontology.Reduction
@@ -54,6 +55,28 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Ontology.Basis.rejects_erasure,
+    ``Ontology.Basis.separation_required,
+    ``Ontology.Basis.complete,
+    ``Ontology.Basis.unique,
+    ``Ontology.Basis.size,
+    ``Ontology.Basis.distinguish,
+    ``Ontology.Basis.necessary,
+    ``Ontology.Basis.choices_minimal,
+    ``Ontology.Publication.routes_exact,
+    ``Ontology.Publication.route_keys_unique,
+    ``Ontology.Publication.output_minimal,
+    ``Ontology.Publication.unique_tests,
+    ``Ontology.Publication.coverage,
+    ``Ontology.Publication.Test.distinct,
+    ``Ontology.Publication.Test.insufficient,
+    ``Ontology.Erasure.omit_name_iff,
+    ``Ontology.Erasure.shared_request,
+    ``Ontology.Erasure.operation_required,
+    ``Ontology.Erasure.shared_decision,
+    ``Ontology.Erasure.winner_required,
+    ``Ontology.Erasure.anonymous_product,
+    ``Ontology.Erasure.adapter_coverage,
     ``Ontology.Passive.coverage,
     ``Ontology.Passive.readiness_minimal,
     ``Ontology.Passive.status_minimal,

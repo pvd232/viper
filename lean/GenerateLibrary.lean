@@ -1,3 +1,5 @@
+import Ontology.Erasure
+import Ontology.Publication
 import Ontology.Correspondence
 import Ontology.Inventory
 import Ontology.Passive
@@ -25,6 +27,13 @@ def main : IO UInt32 := do
   IO.println (Lean.toJson (Ontology.Reduction.bindings.map (fun (k,t) => (k,render t)))).compress
   IO.println (Lean.toJson Ontology.Reduction.changes).compress
   IO.println (Lean.toJson Ontology.Relations.exportSchema).compress
+  let shapes := (library.filter fun m => m.path == "_ontology.py").flatMap Module.declarations
+  unless Ontology.Publication.accepts shapes do
+    throw (IO.userError "a core declaration has no checked erasure test")
+  IO.println Ontology.Basis.exportTrials.compress
+  IO.println (Lean.toJson Ontology.Publication.exportCore).compress
+  IO.println (Lean.toJson Ontology.Publication.routes).compress
+  IO.println (Lean.toJson (Ontology.Erasure.adapters observations)).compress
   for m in library do
     IO.println (exportModule m).compress
   return 0

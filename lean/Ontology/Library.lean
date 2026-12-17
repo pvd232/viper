@@ -544,11 +544,6 @@ private def m__portable_gram : Module :=
       ⟨"bound", .behavior, (.name "int"), none⟩,
       ⟨"wide_total", .behavior, (.name "bool"), none⟩
     ], []⟩,
-    ⟨"Decision", .implementation, [], [
-      ⟨"layouts", .behavior, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.specialize "tuple" [(.name "Block"), (.name "...")])]), (.name "...")]), none⟩,
-      ⟨"costs", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
-      ⟨"winner", .behavior, (.name "int"), none⟩
-    ], []⟩,
     ⟨"Moments", .implementation, [], [
       ⟨"count", .behavior, (.name "int"), none⟩,
       ⟨"denominator", .behavior, (.name "int"), none⟩,
@@ -558,7 +553,7 @@ private def m__portable_gram : Module :=
     ⟨"_Kernel", .implementation, [], [
       ⟨"stream", .behavior, (.specialize "Callable" [(.name "[]"), (.specialize "Iterator" [(.name "int")])]), none⟩,
       ⟨"total", .behavior, (.specialize "Callable" [(.name "[]"), (.name "int")]), none⟩,
-      ⟨"decision", .behavior, (.either (.name "Decision") (.name "None")), (some "None")⟩,
+      ⟨"decision", .behavior, (.either (.specialize "Decision" [(.specialize "tuple" [(.name "str"), (.specialize "tuple" [(.name "Block"), (.name "...")])])]) (.name "None")), (some "None")⟩,
       ⟨"energies", .behavior, (.either (.specialize "tuple" [(.name "energy.Energy"), (.name "energy.Energy")]) (.name "None")), (some "None")⟩,
       ⟨"reduction_costs", .behavior, (.either (.specialize "tuple" [(.name "int"), (.name "int")]) (.name "None")), (some "None")⟩
     ], ["__call__"]⟩,
@@ -629,17 +624,17 @@ private def m__portable_planning : Module :=
       ⟨"vsub", .behavior, (.name "int"), (some "1")⟩,
       ⟨"scalar", .behavior, (.name "int"), (some "1")⟩
     ], ["__post_init__", "work"]⟩,
-    ⟨"Decision", .implementation, [], [
-      ⟨"options", .behavior, (.specialize "tuple" [(.name "Candidate"), (.name "...")]), none⟩,
+    ⟨"Decision", .implementation, ["Generic[_Option]"], [
+      ⟨"options", .behavior, (.specialize "tuple" [(.name "_Option"), (.name "...")]), none⟩,
       ⟨"costs", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
       ⟨"winner", .behavior, (.name "int"), none⟩
-    ], []⟩
+     ], ["choose", "selected"]⟩
   ], ["_terms", "_factor", "discover_factors", "lower", "_build", "candidates", "_cost", "choose"]⟩
 
 private def m__portable_prepared : Module :=
   ⟨"_portable_prepared.py", [
     ⟨"Prepared", .implementation, [], [
-      ⟨"decision", .behavior, (.name "Decision"), none⟩,
+      ⟨"decision", .behavior, (.specialize "Decision" [(.name "Candidate")]), none⟩,
       ⟨"denominator", .behavior, (.name "int"), none⟩,
       ⟨"int64", .behavior, (.name "bool"), none⟩,
       ⟨"evaluate", .behavior, (.specialize "Callable" [(.name "[]"), (.name "Fraction")]), none⟩,
@@ -712,13 +707,8 @@ private def m__portable_radix : Module :=
       ⟨"nnz", .value, (.name "int"), (some "0")⟩,
       ⟨"visits", .value, (.name "int"), (some "0")⟩
     ], []⟩,
-    ⟨"Decision", .implementation, [], [
-      ⟨"layouts", .behavior, (.specialize "tuple" [(.name "Layout"), (.name "...")]), none⟩,
-      ⟨"costs", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
-      ⟨"winner", .behavior, (.name "int"), none⟩
-    ], ["selected"]⟩,
     ⟨"Batch", .implementation, [], [
-      ⟨"decision", .behavior, (.name "Decision"), none⟩,
+      ⟨"decision", .behavior, (.specialize "Decision" [(.name "Layout")]), none⟩,
       ⟨"denominator", .behavior, (.name "int"), none⟩,
       ⟨"run", .producer, (.specialize "Callable" [(.name "[]"), (.name "Results")]), none⟩
     ], ["numerators", "values"]⟩
@@ -848,7 +838,7 @@ private def m__portable_scheduling : Module :=
       ⟨"failed", .fields, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
       ⟨"attempts", .evidence, (.specialize "tuple" [(.name "Attempt"), (.name "...")]), none⟩,
       ⟨"evictions", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "int"), (.specialize "tuple" [(.name "int"), (.name "...")])]), (.name "...")]), none⟩,
-      ⟨"decision", .fields, (.either (.name "Decision") (.name "None")), (some "None")⟩
+      ⟨"decision", .fields, (.either (.specialize "Decision" [(.name "Candidate")]) (.name "None")), (some "None")⟩
     ], []⟩
   ], ["_compatible", "schedule", "_check", "execute", "execute_single", "_execute_checked", "check_replies"]⟩
 
@@ -1260,13 +1250,8 @@ private def m_api : Module :=
       ⟨"reference", .fields, (.name "PlanFile"), none⟩,
       ⟨"publication_path", .fields, (.either (.name "Path") (.name "None")), (some "None")⟩
     ], []⟩,
-    ⟨"ExecuteStageRequest", .application, ["_OptionalSourceTrust"], [
-      ⟨"stage_spec", .arguments, (.name "Path"), none⟩,
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"timeout_seconds", .arguments, (.either (.name "float") (.name "None")), (some "Field(default=None, gt=0)")⟩
-    ], []⟩,
-    ⟨"RunRequest", .application, ["_OptionalSourceTrust"], [
-      ⟨"run_spec", .arguments, (.name "Path"), none⟩,
+    ⟨"ExecutionRequest", .application, ["_OptionalSourceTrust"], [
+      ⟨"path", .arguments, (.name "Path"), none⟩,
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"timeout_seconds", .arguments, (.either (.name "float") (.name "None")), (some "Field(default=None, gt=0)")⟩
     ], []⟩,
@@ -1285,11 +1270,6 @@ private def m_api : Module :=
     ⟨"RetrySuccess", .result, ["_RunCompletion"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'retry'")]), (some "'retry'")⟩,
       ⟨"attempt_id", .producer, (.name "int"), (some "Field(ge=2)")⟩
-    ], []⟩,
-    ⟨"ExecuteBenchmarkRequest", .application, ["_OptionalSourceTrust"], [
-      ⟨"resolved_run", .arguments, (.name "Path"), none⟩,
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"timeout_seconds", .arguments, (.either (.name "float") (.name "None")), (some "Field(default=None, gt=0)")⟩
     ], []⟩,
     ⟨"ExecuteBenchmarkSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'execute_benchmark'")]), (some "'execute_benchmark'")⟩,
@@ -1440,10 +1420,6 @@ private def m_api : Module :=
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"resolved_run", .arguments, (.name "Path"), (some "Field(description='Saved terminal result, absolute or relative to the workspace.')")⟩,
       ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1, description='Trusted repositories whose saved artifact loaders may run.')")⟩
-    ], []⟩,
-    ⟨"KnowledgeSearchRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"query", .arguments, (.name "KnowledgeQuery"), none⟩
     ], []⟩,
     ⟨"PublishKnowledgeRequest", .application, ["APIModel"], [
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
@@ -2731,7 +2707,7 @@ private def m_ontology : Module :=
     ⟨"PublicationError", .failure, ["RuntimeError"], [], []⟩,
     ⟨"Catalog", .implementation, [], [], ["__init__", "transaction"]⟩,
     ⟨"Records", .implementation, [], [], ["__init__", "lookup", "_register", "attach", "link_check", "checks", "_owner", "resolve", "read", "publish", "issue", "start", "_validate", "complete", "seal", "_archive", "_seal"]⟩
-  ], ["_digest", "_encode", "_decode", "reference", "_check", "_unique", "_layout", "project", "recover"]⟩
+  ], ["_digest", "_encode", "_decode", "reference", "_check", "_unique", "_layout", "_shape", "project", "recover"]⟩
 
 private def m_outputs : Module :=
   ⟨"outputs.py", [

@@ -42,6 +42,11 @@ REFERENCE = ROOT / "docs/reference"
 CROSSWALK = REFERENCE / "ontology-reduction.csv"
 
 
+Trials = list[tuple[str, tuple[dict[str, str], tuple[int, int]]]]
+Tests = list[tuple[str, str, str, str, int, int]]
+Evidence = tuple[Trials, Tests, list[tuple[str, str]], list[Qualified]]
+GATE = REFERENCE / "counterexamples.csv"
+REVIEW = REFERENCE / "reopened-audit.csv"
 AUDIT = REFERENCE / "passive-audit.csv"
 
 
@@ -140,7 +145,7 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
     return buffer.getvalue()
 
 
-def library() -> tuple[list[Module], Schema, Bindings, list[Reduction]]:
+def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence]:
     """Evaluate the checked Lean inventory and reject drift before linking."""
     cwd = ROOT / "lean"
     subprocess.run(
@@ -152,6 +157,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction]]:
             "Ontology.Relations",
             "Ontology.Passive",
             "Ontology.Correspondence",
+            "Ontology.Erasure",
         ],
         cwd=cwd,
         check=True,
@@ -166,8 +172,28 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction]]:
         cwd=cwd,
         input=json.dumps(payload).encode(),
     )
-    decisions, aliases, reductions, header, *modules = stream.splitlines()
+    (
+        decisions,
+        aliases,
+        reductions,
+        header,
+        trials,
+        tests,
+        routes,
+        products,
+        *modules,
+    ) = stream.splitlines()
     for row, (owner, _) in zip(audit, json.loads(decisions), strict=True):
+        if row["module"] == "api.py" and row["source"] in {
+            "ExecuteStageRequest",
+            "RunRequest",
+            "ExecuteBenchmarkRequest",
+        }:
+            row["owner"] = "ExecutionRequest"
+        if row["module"] == "_portable_gram.py" and row["source"] == "Decision":
+            row["module"] = "_portable_planning.py"
+        if row["module"] == "api.py" and row["source"] == "KnowledgeSearchRequest":
+            row["owner"] = "Search"
         if owner != [row["module"], row["owner"]]:
             raise ValueError(f"unexpected target for {row['source']}: {owner}")
     entries = json.loads(aliases)
@@ -189,6 +215,12 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction]]:
         schema,
         bindings,
         [(x, y, rule, detail) for x, (y, (rule, detail)) in json.loads(reductions)],
+        (
+            json.loads(trials),
+            json.loads(tests),
+            json.loads(routes),
+            json.loads(products),
+        ),
     )
 
 
@@ -280,11 +312,21 @@ def materialize(
     for left, right in zip(classes(before), classes(after), strict=True):
         if left.name not in owners or ast.dump(left) == ast.dump(right):
             continue
-        if left.name != right.name or _functions(left) or left.keywords:
+
+        # An audited data carrier can now also implement operations. The
+        # linker may restore its fields but may never alter a method body.
+        def host(cls: ast.ClassDef) -> list[str]:
+            return [
+                ast.dump(item)
+                for item in cls.body
+                if not isinstance(item, ast.AnnAssign)
+            ]
+
+        if left.name != right.name or left.keywords or host(left) != host(right):
             raise ValueError(f"unexpected host behavior in {left.name}")
         if any(
             not (
-                isinstance(member, (ast.AnnAssign, ast.Pass))
+                isinstance(member, (ast.AnnAssign, ast.Pass, ast.FunctionDef))
                 or (
                     i == 0
                     and isinstance(member, ast.Expr)
@@ -361,12 +403,99 @@ def verify_generation(
     materialize(empty, regenerated, owners, aliases)
 
 
-def index(modules: list[Module], schema: Schema) -> str:
+def review(
+    modules: list[Module], evidence: Evidence, changes: list[Reduction]
+) -> tuple[str, str]:
+    """Separate supported distinctions from host types still awaiting a decision."""
+    trials, tests, routes, products = evidence
+    roles = {role for role, _ in trials}
+    if len(roles) != 19 or len(trials) != len(roles):
+        raise ValueError("missing or repeated core concept")
+    expected = [
+        (name, role)
+        for path, _, ds in modules
+        if path == "_ontology.py"
+        for name, role, *_ in ds
+    ]
+    if [(t[0], t[1]) for t in tests] != expected:
+        raise ValueError("unwitnessed wire type")
+    if len(dict(routes)) != len(routes) or len(routes) != 5:
+        raise ValueError("incomplete publication routing")
+    buf = io.StringIO()
+    rows = csv.writer(buf, lineterminator="\n")
+    rows.writerow(("scope", "name", "role", "consumer", "case", "answer A", "answer B"))
+    for role, (trial, (left, right)) in trials:
+        if left == right:
+            raise ValueError("consumer did not distinguish the alternatives")
+        rows.writerow(
+            (
+                "role",
+                role,
+                role,
+                trial["question"],
+                trial["fixed"] + " / " + trial["first"] + " / " + trial["second"],
+                left,
+                right,
+            )
+        )
+    for name, role, question, example, a, b in tests:
+        if a == b or role not in roles:
+            raise ValueError("invalid wire example")
+        rows.writerow(("wire", name, role, question, example, a, b))
+    redirects = {tuple(old): tuple(new) for old, new, *_ in changes}
+    redirects["api.py", "SearchResult"] = ("api.py", "Response")
+    owners: dict[tuple[str, ...], list[str]] = collections.defaultdict(list)
+    for r in audited():
+        old = (r["module"], r["source"])
+        owners[redirects.get(old, old)].append(old[1])
+    if len(products) != len(owners) or {tuple(p) for p in products} != set(owners):
+        raise ValueError("different Lean and Python product inventories")
+    inventory = io.StringIO()
+    audit = csv.writer(inventory, lineterminator="\n")
+    audit.writerow(
+        (
+            "module",
+            "current",
+            "concept",
+            "passive sources",
+            "decision",
+            "question or next obligation",
+        )
+    )
+    questions = {name: question for name, _, question, *_ in tests}
+    for path, _, declarations in modules:
+        for name, role, _, methods, fields in declarations:
+            if role not in roles:
+                raise ValueError(f"unwitnessed concept for {path}.{name}")
+            prior = owners.pop((path, name), [])
+            if path == "_ontology.py":
+                decision, reason = "wire distinction witnessed", questions[name]
+            elif len(prior) > 1:
+                decision, reason = (
+                    "shared carrier",
+                    "One product used by " + ", ".join(prior),
+                )
+            else:
+                decision = "open"
+                reason = "Test deletion against callers of " + (
+                    ", ".join(methods) or ", ".join(f[0] for f in fields) or name
+                )
+            audit.writerow((path, name, role, " ".join(prior), decision, reason))
+    if owners:
+        raise ValueError(f"unassigned original source rows {owners}")
+    return buf.getvalue(), inventory.getvalue()
+
+
+def index(modules: list[Module], schema: Schema, evidence: Evidence) -> str:
     """Generate the runtime projection vocabulary without importing host modules."""
+    products = {tuple(p) for p in evidence[3]}
     lines = [
         '"""Generated from the Lean library and relation declarations."""',
         "",
         "# fmt: off",
+        f"OUTPUT_KIND: dict[str, str] = {dict(evidence[2])!r}  # noqa: E501",
+        "WIRE_SHAPES: dict[str, str] = "
+        f"{ {t[0]: t[1] for t in evidence[1]}!r}  # noqa: E501",
         *(f"{name} = {tuple(sql)!r}  # noqa: E501" for name, sql in schema.items()),
         "",
         "PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {",
@@ -376,7 +505,11 @@ def index(modules: list[Module], schema: Schema) -> str:
             key = "viper." + path[:-3].replace("/", ".") + "." + name
             pairs = tuple((part, k) for k, part, _, _ in fields)
             lines.append(f"    {key!r}: ({concept!r}, {pairs!r}),  # noqa: E501")
-    return "\n".join([*lines, "}", "# fmt: on", ""])
+    lines += ["}", "", "PRODUCTS = frozenset(("]
+    for path, name in sorted(products):
+        key = "viper." + path[:-3].replace("/", ".") + "." + name
+        lines.append(f"    {key!r},")
+    return "\n".join([*lines, "))", "# fmt: on", ""])
 
 
 def emit(output: Path, generated: dict[str, str]) -> None:
@@ -491,6 +624,7 @@ def generate(
     schema: Schema,
     bindings: Bindings,
     changes: list[Reduction],
+    evidence: Evidence,
     output: Path | None,
     write: bool,
     wheel: Path | None,
@@ -508,11 +642,21 @@ def generate(
     table = crosswalk(modules, changes)
     if not write and (not CROSSWALK.exists() or CROSSWALK.read_text() != table):
         raise ValueError("stale ontology reduction table")
-    generated = {INDEX: index(modules, schema)}
+    checked, reopened = review(modules, evidence, changes)
+    if not write and (GATE.read_text() != checked or REVIEW.read_text() != reopened):
+        raise ValueError("stale erasure audit")
+    generated = {INDEX: index(modules, schema, evidence)}
     stale = []
     owners: dict[str, set[str]] = collections.defaultdict(set)
     for row in audited():
-        owners[row["module"]].add(row["owner"])
+        key = (row["module"], row["source"])
+        target = next(
+            (tuple(new) for old, new, *_ in changes if tuple(old) == key), None
+        )
+        if target is None:
+            owners[row["module"]].add(row["owner"])
+        else:
+            owners[target[0]].add(target[1])
     refresh: dict[str, str] = {}
     for m in modules:
         path = m[0]
@@ -539,6 +683,8 @@ def generate(
             (PACKAGE / path).write_text(text)
         (PACKAGE / INDEX).write_text(generated[INDEX])
         CROSSWALK.write_text(table)
+        GATE.write_text(checked)
+        REVIEW.write_text(reopened)
     elif stale and output is None:
         raise ValueError(f"stale Python declarations: {stale}")
     if wheel:

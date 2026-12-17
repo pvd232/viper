@@ -193,3 +193,114 @@ def test_independent_observation(tmp_path: Path) -> None:
         assert r.read(early, o.MetricResult, producer=e.select(0)) == _row(e, 0)
         assert r.read(sealed.select(1), o.MetricResult, producer=e.select(1)) == late
         assert r.resolve(early.select("x")) == r.resolve(sealed.select(1).select("x"))
+
+
+def test_the_lean_product_inventory_has_no_nominal_index() -> None:
+    """Every audited passive adapter admits an anonymous in-memory projection."""
+    import csv
+
+    from viper._projections import PRODUCTS, WIRE_SHAPES
+
+    source = Path(__file__).parents[1] / "docs/reference/reopened-audit.csv"
+    with source.open(newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    assert sum(len(r["passive sources"].split()) for r in rows) == 259
+    assert {
+        "viper." + r["module"][:-3].replace("/", ".") + "." + r["current"]
+        for r in rows
+        if r["passive sources"]
+    } == PRODUCTS
+    for key in sorted(PRODUCTS):
+        module, _, name = key.rpartition(".")
+        adapter = getattr(importlib.import_module(module), name)
+        role, _ = o._layout(adapter)
+        assert not isinstance(o._shape(adapter, role), type), key
+    assert {name for name in WIRE_SHAPES} == {
+        r["current"] for r in rows if r["decision"] == "wire distinction witnessed"
+    }
+
+
+def test_projection_keeps_the_interpretation() -> None:
+    """An empty output tuple still has a precise type."""
+    ref = o.ArtifactRef(digest="b" * 64)
+    numbers = o.MetricResult(producer=ref, fields=())
+    links = o.ReferenceResult(producer=ref, fields=())
+    assert o.project(numbers)[1:] == o.project(links)[1:]
+    with pytest.raises(o.PublicationError):
+        o.recover(o.ReferenceResult, o.project(numbers))
+
+
+def test_operation_owns_the_path_interpretation() -> None:
+    """The transport can forget which operation requested the path."""
+    from viper.api import REQUEST_REGISTRY, ExecutionRequest
+
+    payload = {"path": "plan.yaml", "timeout_seconds": 1.25}
+    expected = ExecutionRequest.model_validate(payload)
+    for op in ("run", "retry", "execute_stage", "execute_benchmark"):
+        assert REQUEST_REGISTRY[op] is ExecutionRequest
+        request = REQUEST_REGISTRY[op].model_validate(payload)
+        assert o.recover(ExecutionRequest, o.project(request)) == expected
+        with pytest.raises(ValidationError):
+            REQUEST_REGISTRY[op].model_validate({**payload, "timeout_seconds": 0})
+
+
+def test_planner_tie_preserves_the_reported_position() -> None:
+    """The same value twice still has two possible execution positions."""
+    from dataclasses import replace
+
+    from viper._portable_planning import Decision
+
+    tie = Decision.choose((7, 7), (3, 3))
+    alternate = replace(tie, winner=1)
+    assert tie.winner == 0 and tie.selected == alternate.selected == 7
+    assert o.project(tie) != o.project(alternate)
+    assert o.recover(Decision, o.project(tie)) == tie
+    with pytest.raises(ValueError):
+        Decision.choose((7, 7), (3,))
+
+
+@pytest.mark.parametrize(
+    "purpose", ("metric", "verification", "stage", "diagnostic", "report")
+)
+@pytest.mark.parametrize("payload", ("metric", "verification", "references"))
+def test_publication_matrix(tmp_path: Path, purpose: str, payload: str) -> None:
+    """Exercise every cell of the admission matrix against the real store."""
+    from typing import Any
+
+    catalog = o.Catalog(StorageRegistry(tmp_path))
+    with catalog.transaction(write=True) as records:
+        datum = records.publish(o.Data(format="bytes", content=b"fixed"))
+        inputs = ("subject", "scope", "evidence") if purpose == "verification" else ()
+        definition = o.Definition.model_validate(
+            {
+                "purpose": purpose,
+                "implementation": "a" * 64,
+                "inputs": inputs,
+                "outputs": ("verdict",),
+            }
+        )
+        application = o.Application(
+            definition=records.publish(definition),
+            arguments=tuple((key, datum) for key in inputs),
+        )
+        grant = records.issue(o.Assignment(scope="test", calls=(application,)))
+        producer = records.start(
+            o.Execution(assignment=grant, starts=("first", "second"))
+        ).select(0)
+        proposals: dict[str, Any] = {
+            "metric": o.MetricResult(producer=producer, fields=(("verdict", 0),)),
+            "verification": o.VerificationResult(
+                producer=producer, fields=o.Verdict(decision="passed", reason="test")
+            ),
+            "references": o.ReferenceResult(
+                producer=producer, fields=(("verdict", datum),)
+            ),
+        }
+        proposed = proposals[payload]
+        accepted = purpose if purpose in ("metric", "verification") else "references"
+        if accepted == payload:
+            assert records.resolve(records.complete(proposed)) == proposed
+        else:
+            with pytest.raises(o.PublicationError):
+                records.complete(proposed)
+            assert records.lookup("result", grant.digest, 0) is None
