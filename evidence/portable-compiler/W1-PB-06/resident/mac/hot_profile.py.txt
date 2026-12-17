@@ -1,0 +1,49 @@
+"""Isolate the floor for a closed, authorized panel and a separately trusted dense pin."""
+
+import json, sys
+from hashlib import sha256
+from operator import itemgetter
+from pathlib import Path
+from time import perf_counter_ns as clock
+from statistics import median
+from fractions import Fraction
+import numpy as np
+from tests.test_portable_gram import _bank
+from viper import _portable_bank as auth, _portable_gram as gram
+
+rng = np.random.default_rng(241717)
+x = rng.standard_normal((19, 2000)).astype("<f4")
+pairs = [(i, j) for i in range(19) for j in range(i + 1, 19)]
+r = _bank(x, pairs)
+c = r.calls[0]
+pin = c.pin.pin
+root, give = auth.issue(c.pin, c.artifact)
+qs = tuple(q for _, q in c.bindings)
+packet = give(qs)
+assert packet == x.tobytes()
+d = auth.Demand(c.ordinal, pin, root, c.fields, c.bindings)
+
+
+def prepare():
+    return gram.prepare_bank(r.scope, (d,), r.batches, (packet,))
+
+
+import cProfile,pstats
+from viper import _portable_resident as resident
+def show(cp,stage):
+    stats=pstats.Stats(cp)
+    print(stage,stats.total_calls)
+    for fn in ("same","units","verify","_rows","prepare_dots","execute","compute","_planes","_native","_layouts"):
+        print(fn,sum(v[1] for (file,line,name),v in stats.stats.items() if name==fn and "_portable_" in file))
+cold=cProfile.Profile()
+warm=cProfile.Profile()
+cold.enable()
+with resident.session(r.scope,(d,),r.batches,(packet,)) as run:
+    cold.disable()
+    expected=run(r.scope,(c.fields,))
+    warm.enable()
+    answer=run(r.scope,(c.fields,))
+    warm.disable()
+    assert expected==answer
+show(cold,"Admission")
+show(warm,"Fresh evaluation on resident rows")

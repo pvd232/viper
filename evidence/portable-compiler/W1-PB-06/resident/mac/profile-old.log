@@ -1,0 +1,24 @@
+         1692596 function calls (996871 primitive calls) in 0.406 seconds
+
+   Ordered by: internal time
+   List reduced from 183 to 15 due to restriction <15>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+688154/191    0.187    0.000    0.322    0.002 _portable_sharing.py:124(same)
+   686384    0.132    0.000    0.263    0.000 _portable_sharing.py:133(<genexpr>)
+    38000    0.013    0.000    0.016    0.000 _portable_sharing.py:606(units)
+    38019    0.010    0.000    0.034    0.000 _portable_prepared.py:47(<genexpr>)
+    38006    0.008    0.000    0.023    0.000 {built-in method builtins.sum}
+        1    0.007    0.007    0.047    0.047 _portable_prepared.py:31(source_rows)
+      211    0.006    0.000    0.007    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+    38199    0.006    0.000    0.013    0.000 {built-in method builtins.max}
+    38001    0.005    0.000    0.007    0.000 _portable_gram.py:367(<genexpr>)
+    38019    0.004    0.000    0.004    0.000 _portable_prepared.py:51(<genexpr>)
+        1    0.004    0.004    0.004    0.004 _portable_gram.py:161(_native)
+       19    0.003    0.000    0.003    0.000 {built-in method math.gcd}
+  513/171    0.002    0.000    0.003    0.000 _portable_sharing.py:319(visit)
+    38000    0.002    0.000    0.002    0.000 {built-in method builtins.abs}
+  707/191    0.001    0.000    0.002    0.000 _portable_sharing.py:201(_data)
+
+
+22 8796093022208000
