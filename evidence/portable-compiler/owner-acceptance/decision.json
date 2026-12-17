@@ -1,0 +1,16 @@
+{
+  "approval": {
+    "kind": "user_approval",
+    "task_id": "6b2331ca-8b0c-83ea-a289-c90d6d24b0dd",
+    "message_id": "sha256:85c75ef528325e50fa1cd053b58e1045d26a5200acdc0be8fe032fca60410b0e"
+  },
+  "message": "i give you the formal acceptance. override on my authority",
+  "reference_method": "SHA-256 of the exact UTF-8 user message in the cited thread",
+  "scope": "The original PB-01 receipt remains authoritative. The owner accepts the prior PB-02 through PB-04 commits and waives remaining controller gates and independent reviews. PB-02 through PB-04 plans are retrospective. The approval covers the listed source commits only.",
+  "commits": {
+    "W1-PB-01": "15ccadaa472b568dcc96d1acfe9e94af7997088c",
+    "W1-PB-02": "d40ad365f6815f2543824148e7b9e9a5d6a71f7a",
+    "W1-PB-03": "46ad7775fe54d37c980ac5b9192c91e32bf689d6",
+    "W1-PB-04": "a4252f8566c70682c2839feb6822430af5114933"
+  }
+}

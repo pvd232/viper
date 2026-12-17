@@ -1,0 +1,66 @@
+schema_version = 1
+contract_id = "portable-compiler"
+package_sha256 = "e5bc445782b172f90362192e3292e5c337d8ed20ae52c82fa616b94fa88048bd"
+pair_block_id = "W1-PB-03"
+baseline_commit = "d40ad365f6815f2543824148e7b9e9a5d6a71f7a"
+change_summary = ["[W1-PB-03] Preserve authenticated node assignments and propagate batch failures through scatter"]
+deviation_summary = "Retrospective plan for 46ad7775fe54d37c980ac5b9192c91e32bf689d6. The owner accepted the recorded checks and waived additional gates and independent review."
+
+[[actions]]
+operation = "patch"
+patch_path = "patches/change.patch"
+target_paths = ["docs/explanation/portable-scheduling.md", "docs/reference/component-index.md", "lean/Portable/Certification/Scheduling.lean", "lean/VerifyAxioms.lean", "src/viper/_portable_scheduling.py", "tests/conftest.py", "tests/test_portable_scheduling.py"]
+
+[[handoff_targets]]
+label = "Full changes from the previous PairBlock"
+source = "plan"
+path = "patches/change.patch"
+
+[gate]
+source_roots = ["src", "lean", "pyproject.toml", "uv.lock", "README.md", "setup.py", "tools", "Makefile", "docs", "examples"]
+test_roots = ["tests"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["lean", "--version"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["env", "LEAN_NUM_THREADS=4", "make", "check-lean"]
+
+[[gate.steps]]
+role = "typecheck"
+working_directory = "."
+argv = ["pyrefly", "check", "--python-interpreter-path", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "src/viper/_portable_scheduling.py", "tests/conftest.py", "tests/test_portable_scheduling.py"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_portable_scheduling.py::test_cross_batch_sharing", "tests/test_portable_scheduling.py::test_batch_local_only", "tests/test_portable_scheduling.py::test_equal_shape_alias", "tests/test_portable_scheduling.py::test_split_65_calls", "tests/test_portable_scheduling.py::test_failed_tile", "tests/test_portable_scheduling.py::test_padding_as_result", "tests/test_portable_scheduling.py::test_duplicate_call"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_portable_scheduling.py"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_process_startup.py::test_repository_launch_sites_use_spawn_safe_subprocess"]
+
+[[gate.steps]]
+role = "documentation"
+working_directory = "."
+argv = ["ruff", "check", "--select", "D", "--ignore", "D203,D213,D105,D107", "src/viper/_portable_scheduling.py", "tests/conftest.py", "tests/test_portable_scheduling.py"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "check", "src/viper/_portable_scheduling.py", "tests/conftest.py", "tests/test_portable_scheduling.py"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "format", "--check", "src/viper/_portable_scheduling.py", "tests/conftest.py", "tests/test_portable_scheduling.py"]

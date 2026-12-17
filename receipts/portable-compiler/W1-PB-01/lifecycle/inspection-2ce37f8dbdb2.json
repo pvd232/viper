@@ -1,0 +1,11 @@
+{
+  "gate_receipt_ref": {
+    "path": "receipts/portable-compiler/W1-PB-01/20261216T134244Z.json",
+    "sha256": "712ee1c6b881ca3469c66f967e1d576792f293ccfa37105098445e2fdd868694"
+  },
+  "implementation_repository_commit": "15ccadaa472b568dcc96d1acfe9e94af7997088c",
+  "pair_block_id": "W1-PB-01",
+  "reviewed_at": "2026-12-16T16:26:26.103343Z",
+  "reviewer": "Native independent review 01a27fab-c1cb-76c1-8ad8-6116d8bfddd0",
+  "schema_version": 1
+}

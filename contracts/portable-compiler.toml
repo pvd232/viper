@@ -45,15 +45,9 @@ depends_on = ["GPU-01", "CSE-04"]
 verifier_ids = ["VR-TILE"]
 
 [[requirements]]
-id = "GPU-03"
-claim = "Choose among semantically proved plans for the original request. Integrate plan selection into both workers and retain the exact reference path for unmatched valid formulas."
-depends_on = ["GPU-02"]
-verifier_ids = ["VR-PLAN"]
-
-[[requirements]]
 id = "CSE-05"
-claim = "Each process must build and check its own graph. Bind the execution trace and each answer to the original authorization. Verify again from the original evidence on reload."
-depends_on = ["GPU-03"]
+claim = "Each authorized worker must build and check its own graph. Before publication, verify both traces and every result against the original plan and inputs. Ordinary loads must authenticate the previously verified publication against an independently retained identity without reading the source or evaluating the metric. Explicit audits must reconstruct the calculation from original evidence and independently verify every ordered use and result."
+depends_on = ["GPU-02"]
 verifier_ids = ["VR-REPLAY"]
 
 [[requirements]]
@@ -69,9 +63,15 @@ depends_on = ["RAT-01", "PROJ-01"]
 verifier_ids = ["VR-DERIVE"]
 
 [[requirements]]
+id = "GPU-03"
+claim = "Choose among semantically proved plans for the original request. Integrate plan selection into both workers and retain the exact reference path for unmatched valid formulas. Derive optimized plans automatically from typed expressions, requested outputs and independently proved general transformations. Eligibility must be invariant under application changes and consistent renaming of metrics, roles and output labels that preserve all bindings. Demonstrate equivalent requests from unrelated applications. Select a minimum-cost legal candidate under the declared cost model."
+depends_on = ["GPU-02", "CSE-05", "RAT-02"]
+verifier_ids = ["VR-PLAN"]
+
+[[requirements]]
 id = "RAT-03"
 claim = "Run the new formulas through the same worker, sharing, optimization and replay checks as v1. Preserve the exact domain of definition, all input uses and the final rounding rule."
-depends_on = ["RAT-02", "CSE-05"]
+depends_on = ["RAT-02", "CSE-05", "GPU-03"]
 verifier_ids = ["VR-V2"]
 
 [[requirements]]
@@ -100,7 +100,7 @@ verifier_ids = ["VR-ENTRY"]
 
 [[requirements]]
 id = "API-02"
-claim = "Expose portable.compile and portable.evaluate as thin calls into the managed planner and evaluator. Preserve the existing lower-level API."
+claim = "Expose portable.compile and portable.evaluate as thin calls into the managed planner and evaluator. Preserve the lower-level expression, plan and verification API. Keep worker dispatch and receipt management private. Let users retrieve and audit a saved metric by its ID."
 depends_on = ["API-01"]
 verifier_ids = ["VR-TOOLS"]
 
@@ -336,13 +336,22 @@ acceptance_conditions = [
   "Demonstrate actual dispatch for the reference, one-dot score, five-field and seven-field plans. Keep the four individual products in the seven-field result. Validate exact score sign independently of display rounding. Include squared distance.",
   "Vary costs without changing the set of legal plans. Match the full formula. Changing a role, output, order, column or constant must invalidate that match. A valid nonmatch uses a proved alternative or the canonical evaluator. Reject malformed input.",
   "Prove equal exact results and failure behavior for each plan, then equal encoded reports. Reject a gap formed by subtracting separately rounded scores whenever the exact gap rounds differently.",
-  "Lean 4.37.0 · GPU-03 · Portable.Certification.Planning.selected_plan_correct · VR-PLAN. Prove the complete claim under section 6. Every selected plan is legal for the entire request independently of hardware. Reference, one-dot, five-field and seven-field plans preserve exact results, signs, encoded words and rejection. Valid nonmatches keep a proved alternative or the reference. Premises include Execution. Production check — Instrument both workers, comparing actual dispatch, field order and pre-rounding decisions with canonical evaluation after changing individual match keys. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+  "Use only authenticated typed structure, semantic operands, guards, numeric policy and ordered output demand to derive legal plans. Application IDs, metric names, field spellings, fixture keys and catalogs of complete formulas cannot confer eligibility. Keep labels, role bindings and order in the immutable request and replay identity. Revalidate every changed request from scratch.",
+  "Prove general structural sharing, distributivity, dot bilinearity, exact constant folding, dead arithmetic elimination with all checks retained, and reuse across multiple roots. Check each rule instance and compose its Lean proof. Preserve original occurrences, partial domains, rejection order, batch atomicity, exact signs and once-rounded binary64 outputs. Every admitted expression has a reference path.",
+  "Before cost selection record the rule set, search limits, checked alternatives including the reference, guard evidence and root mapping. Require minimum modeled cost over that set and a reproducible tie rule for automatic selection. A forced legal plan may cost more. Repricing never changes eligibility. Reject invalid forced choices and corrupt derivations.",
+  "Using one unchanged optimizer with application templates disabled, derive one dot for the scalar and four shared dots for the five- and seven-field examples under the specified resident cost profile. Count executed operations per worker. Also require an unrelated application, fresh labels, a reassociated expression, a changed output subset and a new typed context around a strict subexpression. Retain the original squared-distance and fallback controls.",
+  "Reject a catalog-only selector, an unchecked cancellation of a partial expression, a forged proof edge and any cost table that changes legality. Check each mutation against the independent original evaluator and actual dispatch. Require a specific failed assertion or VerificationError at the relevant boundary.",
+  "Lean 4.37.0 · GPU-03 · Portable.Certification.Planning.selected_plan_correct · VR-PLAN. Prove the complete claim under section 6. Every selected plan is legal for the entire request independently of hardware. Reference, one-dot, five-field and seven-field plans preserve exact results, signs, encoded words and rejection. Valid nonmatches keep a proved alternative or the reference. Prove name-invariant eligibility, each general rule on its guarded domain, compositional derivation soundness, total reference coverage and minimum modeled cost for automatic selection among the declared legal candidates. Premises include Execution. Production check — Instrument both workers, comparing actual dispatch, field order and pre-rounding decisions with canonical evaluation after changing individual match keys. Replay the derivation independently and reject template-only dispatch, suppressed failures, illegal repricing and unbound roots. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
 ]
 success_case = {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_force_all_legal_plans"}
 rejection_cases = [
   {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_wrong_multiplier"},
   {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_wrong_field_order"},
   {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_premature_rounding"},
+  {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_template_only_dispatch"},
+  {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_hidden_domain_failure_in_dead_code"},
+  {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_forged_rewrite_derivation"},
+  {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_cost_changes_legality"},
 ]
 
 [[verifiers]]
@@ -350,8 +359,12 @@ id = "VR-REPLAY"
 requirement_ids = ["CSE-05"]
 acceptance_conditions = [
   "Forbid sharing across authorizations, owners, worker purposes or executions. With the same inputs, record one independent shared evaluation per worker. After forced eviction record all recomputations. No value survives the authorization.",
-  "Rebuild from the trusted plan in the parent and at fresh reload. Reject a missing role, wrong plan, detached trace, stale execution, reused buffer or identical one-ULP errors from both workers. Compare every field and use against the original request.",
-  "Lean 4.37.0 · CSE-05 · Portable.Certification.Sharing.isolated_replay · VR-REPLAY. Prove the complete claim under section 6. Each authorized worker constructs its own graph. Every accepted execution and reload has the original owner, use paths and answers. Cross-scope reuse, changed evidence or coordinated numerical corruption cannot pass independent checking. Premises include Execution. Production check — Trace process-local construction, caches and eviction. Reopen from original evidence and inject the same wrong bit into both replies. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+  "Rebuild from the trusted plan in the process that launched both calculations before publication and in portable.audit in a fresh process. Reject a missing role, wrong plan, detached trace, stale execution, reused buffer or identical one-ULP errors from both workers. Compare every field and use against the original request.",
+  "Exercise canonical evaluation first with the trusted original request. Each worker reconstructs its graph independently. The process publishing the metric and a separate process running portable.audit rebuild expectations from original evidence. At GPU-03 repeat with every derived route and check the derivation, dispatch and root map. A missing optional optimizer cannot weaken canonical replay.",
+  "VIPER must automatically retain a trusted verification identity for the owning run outside the editable result store. Issue a saved metric ID only after that write commits. An occupied output cannot be reassigned. After restart recover the metric from its authorized output. Public load and audit must require only the saved metric ID. Bind the input bytes, inventory, metric definition, ordered selections, checker, owner, both execution IDs, traces and exact saved result bytes. A record and a digest supplied together by editable storage cannot authorize a load. Publish a versioned MetricResult through ArtifactStore after numerical verification and independent graph replay. Retain the exact output in the producing attempt and stage artifacts. Keep the input and checker recoverable by immutable reference. Use the existing artifact inventory for standalone recovery.",
+  "In a new process, load the same verified result ten times with the source offline. Require the original ordered bits, zero original input reads, zero worker launches and zero metric evaluations. Reject an absent or mismatched trusted identity, a substituted plan, a changed authorization and modified bytes even if the stored digest was also replaced. Never silently retry a load as an audit.",
+  "Require an explicit audit for fresh numerical verification. Authenticate the original inputs and checker, rebuild the ordered uses and recompute the exact result. Reject changed original evidence and coordinated false replies. Measure loads separately from audits. A load carries the original verification and cannot attest to the current source or count as a new audit.",
+  "Lean 4.37.0 · CSE-05 · Portable.Certification.Sharing.isolated_replay · VR-REPLAY. Prove the complete claim under section 6. Each authorized worker constructs its own graph. Every accepted execution, load and audit has the original owner, use paths and answers. Cross-scope reuse, changed evidence or coordinated numerical corruption cannot pass independent checking. Establish the same replay invariant for reference execution without assuming an optimizer. Use Portable.Output.accepted_unique to prove metric_result_reuse_iff. Prove retained_metric_reuse and load_preserves_verified_result under the explicit premises of a trusted publication identity and binding of the checked bytes to that publication. Keep those premises separate from numerical uniqueness. Premises include Execution. Production check — Trace process-local construction, caches and eviction. Audit from original evidence and inject the same wrong bit into both replies. Repeat the original controls for canonical execution and for every later optimized route. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
 ]
 success_case = {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_rebuild_in_fresh_process"}
 rejection_cases = [
@@ -359,6 +372,9 @@ rejection_cases = [
   {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_shared_worker_buffer"},
   {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_both_workers_wrong"},
   {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_swapped_occurrences"},
+  {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_load_without_recomputation"},
+  {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_untrusted_receipt"},
+  {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_changed_inputs_require_audit"},
 ]
 
 [[verifiers]]
@@ -922,32 +938,32 @@ completion_evidence = ["implementation_review"]
 
 [[pair_blocks]]
 id = "W1-PB-04"
-requirement_ids = ["GPU-03", "CSE-05"]
+requirement_ids = ["CSE-05"]
 depends_on = ["W1-PB-03"]
 repository_id = "viper"
-requirement_contribution = "W1 connects proved plans to both workers, verifies their traces and tests fresh reload."
+requirement_contribution = "W1 verifies independent construction, execution and fresh replay from original evidence using the canonical evaluator first. Reuse this boundary for every derived plan."
 completion_evidence = ["implementation_review"]
 
 [[pair_blocks]]
 id = "W1-PB-05"
 requirement_ids = ["RAT-01", "RAT-02"]
-depends_on = ["W1-PB-01"]
+depends_on = ["W1-PB-01", "W1-PB-04"]
 repository_id = "viper"
 requirement_contribution = "W1 extends the typed language under the approved v2 domain rules. Preserve the v1 reader."
 completion_evidence = ["implementation_review"]
 
 [[pair_blocks]]
 id = "W1-PB-06"
-requirement_ids = ["RAT-03"]
+requirement_ids = ["GPU-03", "RAT-03"]
 depends_on = ["W1-PB-04", "W1-PB-05"]
 repository_id = "viper"
-requirement_contribution = "W1 proves and replays the v2 paths under the same sharing rules."
+requirement_contribution = "W1 proves general rewrites, derives and prices candidates, demonstrates actual plan execution in both workers, then certifies v2 through fresh replay."
 completion_evidence = ["implementation_review"]
 
 [[pair_blocks]]
 id = "W2-PB-01"
 requirement_ids = ["GPU-04"]
-depends_on = ["W1-PB-04"]
+depends_on = ["W1-PB-06"]
 repository_id = "viper"
 requirement_contribution = "W2 executes and traces all five optimizations against published interface fixtures."
 completion_evidence = ["implementation_review"]

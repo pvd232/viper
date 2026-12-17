@@ -1,0 +1,16 @@
+{
+  "block": "W1-PB-01",
+  "commit": "15ccadaa472b568dcc96d1acfe9e94af7997088c",
+  "parent": "41198de74ed6b8bf5002f92a30bee4b4c269b28e",
+  "tree": "3ca210c2c0732c1f60ed82558931b0a1750d9c1f",
+  "tests": 15,
+  "summary": "15 passed in 20.77s",
+  "evidence": "/home/machina/evidence/viper/reconcile.9BTz71/results/15ccada",
+  "sha256": {
+    "results.log": "bb1d8a5d41628482548a08a97a4808c048c19e1b5ffa925b0754cb527ff8bdbe",
+    "tests.xml": "0e3f67f9cbfb0a49111e34b3ab02c6945b80647b28e2a95a6bff1014b94885f6",
+    "replay.sha256": "efc74d0189ae48f7d27410d56e4b8bf5fdb4b678a5e3b2df802614bf8ee5a17e"
+  },
+  "lean": "4.37.0 kernel replay and axiom audit passed",
+  "acceptance": "Prior lifecycle receipt"
+}
