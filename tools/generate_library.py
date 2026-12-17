@@ -124,14 +124,6 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
                     "derived",
                     "The original position is in the citation",
                 ),
-                ("_portable_results.py", "DiagnosticResult"): (
-                    "registered_context",
-                    "Keep ordered summary references and validate their common policy",
-                ),
-                ("_portable_results.py", "Report"): (
-                    "group_address_derived",
-                    "Project the requested field at each diagnostic and group position",
-                ),
                 ("_portable_scalar_inputs.py", "ExpressionPlan"): (
                     "derived",
                     "Inline inherited plan fields",

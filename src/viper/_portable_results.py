@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import secrets
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from fractions import Fraction
 from pathlib import Path
-from typing import Literal, TypeVar
-
-from pydantic import Field
+from typing import Literal
 
 from . import _portable_run as run
 from . import diagnostics
 from . import ontology as o
-from ._cloud import canonical_json_bytes
 from ._portable_run import MetricEvidence
 from ._portable_summary import (
     Classification,
@@ -23,79 +21,41 @@ from ._portable_summary import (
     SummaryPlan,
     summarize,
 )
-from ._schema import NonEmptyStr, ProtocolModel
 from ._storage_registry import StorageRegistryError
 from .evidence import VerificationError
 from .references import FileIdentity, ResolvedFileRef
 from .storage import ArtifactStore
 
-
-class DiagnosticResult(ProtocolModel):
-    """Preserve the whole summary references in first-occurrence order."""
-
-    summaries: tuple[o.ArtifactRef, ...] = Field(min_length=1)
-
-    def selections(self) -> tuple[SummaryPlan, ...]:
-        """Resolve the authorized selection behind each group from the local catalog."""
-        with o.Catalog(ArtifactStore().registry).transaction() as records:
-            return _groups(records, self.summaries)[0]
-
-    @property
-    def diagnostic(self) -> Diagnostic:
-        """Return the question shared by all groups."""
-        return self.selections()[0].diagnostic
-
-
 View = Literal["table", "figure"]
 Projection = tuple[tuple[o.ArtifactRef, ...], ...]
-
-
-class Report(ProtocolModel):
-    """Select one exact field from each group of the ordered diagnostics."""
-
-    title: NonEmptyStr
-    kind: View
-    field: SummaryField
-    diagnostics: tuple[o.ArtifactRef, ...] = Field(min_length=1)
-
-    def project(self) -> Projection:
-        """Preserve diagnostic and group positions, including repeated uses."""
-        with ExitStack() as stack:
-            return _Session(stack, verify=False).project(self.diagnostics, self.field)
-
-    @classmethod
-    def save(
-        cls,
-        *,
-        title: str,
-        kind: View,
-        field: SummaryField,
-        diagnostics: tuple[o.ArtifactRef, ...],
-    ) -> o.ArtifactRef:
-        """Compose a view using saved diagnostics alone."""
-        if field not in ("mean", "reversal_fraction"):
-            raise VerificationError("expected a verified summary field")
-        report = cls(title=title, kind=kind, field=field, diagnostics=diagnostics)
-        report.project()
-        with o.Catalog(ArtifactStore().registry).transaction(write=True) as records:
-            request = records.publish(_request(report))
-            return _publish(records, "report", (("request", request),), diagnostics)
-
-
-Result = MetricEvidence | DiagnosticResult | Report
 Bindings = tuple[tuple[str, o.ArtifactRef], ...]
-Purpose = Literal["diagnostic", "report"]
+Summaries = dict[o.ArtifactRef, tuple[MetricEvidence, o.ArtifactRef]]
+Subject = o.MetricResult | o.ReferenceResult | o.Application
+
+
+@contextmanager
+def _catalog(*, write: bool = False) -> Iterator[o.Records]:
+    """Authenticate each request against one consistent local snapshot."""
+    try:
+        with o.Catalog(ArtifactStore().registry).transaction(write=write) as records:
+            yield records
+    except VerificationError:
+        raise
+    except (o.PublicationError, StorageRegistryError, ValueError) as exc:
+        raise VerificationError("unregistered scientific result") from exc
 
 
 def _groups(
-    records: o.Records, summaries: tuple[o.ArtifactRef, ...]
+    records: o.Records, summaries: tuple[o.ArtifactRef, ...], cache: Summaries
 ) -> tuple[tuple[SummaryPlan, ...], Bindings]:
     """Bind each original computation and exact payload separately from its output."""
     selections: list[SummaryPlan] = []
     groups: set[str] = set()
     arguments: list[tuple[str, o.ArtifactRef]] = []
     for i, ref in enumerate(summaries):
-        saved, evidence = run.summary_evidence(records, ref)
+        if ref not in cache:
+            cache[ref] = run.summary_evidence(records, ref)
+        saved, evidence = cache[ref]
         plan = saved.source
         if not isinstance(plan, SummaryPlan):
             raise VerificationError("expected a summary")
@@ -110,32 +70,20 @@ def _groups(
     return tuple(selections), tuple(arguments)
 
 
-def _request(report: Report) -> o.Data:
-    """Commit to the authored view, including repeated input positions."""
-    return o.Data(format="viper/report-request/2", content=canonical_json_bytes(report))
-
-
-def _definition(purpose: Purpose, arguments: Bindings, count: int) -> o.Definition:
-    """Fix the ordered input and output roles for this publication."""
-    name = "group" if purpose == "diagnostic" else "diagnostic"
+def _definition(arguments: Bindings, count: int) -> o.Definition:
     return o.Definition(
-        purpose=purpose,
-        implementation=FileIdentity.from_bytes(
-            f"viper/portable-{purpose}/2".encode()
-        ).sha256,
+        purpose="diagnostic",
+        implementation=FileIdentity.from_bytes(b"viper/portable-diagnostic/2").sha256,
         inputs=tuple(k for k, _ in arguments),
-        outputs=tuple(f"{name}_{i}" for i in range(count)),
+        outputs=tuple(f"group_{i}" for i in range(count)),
     )
 
 
 def _publish(
-    records: o.Records,
-    purpose: Purpose,
-    arguments: Bindings,
-    links: tuple[o.ArtifactRef, ...],
+    records: o.Records, arguments: Bindings, links: tuple[o.ArtifactRef, ...]
 ) -> o.ArtifactRef:
-    """Commit all ordered uses under one independently issued application."""
-    definition = _definition(purpose, arguments, len(links))
+    """Commit the original group order and the evidence for each summary."""
+    definition = _definition(arguments, len(links))
     app = o.Application(definition=records.publish(definition), arguments=arguments)
     assignment = records.issue(o.Assignment(scope=secrets.token_hex(16), calls=(app,)))
     execution = records.start(
@@ -147,55 +95,107 @@ def _publish(
     )
 
 
-def _document(ref: o.ArtifactRef) -> DiagnosticResult | Report | None:
-    """Admit only the exact ordered outputs and commitments of an issued call."""
-    if ref.selector:
-        raise VerificationError("expected whole scientific result")
-    try:
-        with o.Catalog(ArtifactStore().registry).transaction() as records:
-            result = records.resolve(ref)
-            if isinstance(result, o.MetricResult):
-                return None
-            if not isinstance(result, o.ReferenceResult) or not result.fields:
-                raise VerificationError("unexpected scientific result type")
-            app = records.read(result.producer, o.Application)
-            purpose = records.read(app.definition, o.Definition).purpose
-            links = tuple(v for _, v in result.fields)
-            document: DiagnosticResult | Report
-            if purpose == "diagnostic":
-                document = DiagnosticResult(summaries=links)
-                _, arguments = _groups(records, links)
-            elif purpose == "report" and len(app.arguments) == 1:
-                data = records.read(app.arguments[0][1], o.Data)
-                document = Report.model_validate_json(data.content)
-                arguments = (("request", o.reference(_request(document))),)
-                if document.diagnostics != links:
-                    raise VerificationError("different report lineage")
-            else:
-                raise VerificationError("unexpected scientific result type")
-            definition = _definition(purpose, arguments, len(links))
-            if (
-                app.definition != o.reference(definition)
-                or app.arguments != arguments
-                or tuple(k for k, _ in result.fields) != definition.outputs
-            ):
-                raise VerificationError("substituted scientific result or selection")
-            return document
-    except VerificationError:
-        raise
-    except (o.PublicationError, StorageRegistryError, ValueError) as exc:
-        raise VerificationError("unregistered scientific result") from exc
+def _diagnostic(
+    records: o.Records, ref: o.ArtifactRef, cache: Summaries
+) -> tuple[o.ReferenceResult, tuple[SummaryPlan, ...]]:
+    """Require the precise producing call and evidence at every group position."""
+    result = records.resolve(ref)
+    if ref.selector or not isinstance(result, o.ReferenceResult) or not result.fields:
+        raise VerificationError("unexpected diagnostic result type")
+    app = records.read(result.producer, o.Application)
+    if records.read(app.definition, o.Definition).purpose != "diagnostic":
+        raise VerificationError("expected a diagnostic result")
+    plans, arguments = _groups(records, tuple(v for _, v in result.fields), cache)
+    definition = _definition(arguments, len(plans))
+    if (
+        app.definition != o.reference(definition)
+        or app.arguments != arguments
+        or tuple(k for k, _ in result.fields) != definition.outputs
+    ):
+        raise VerificationError("substituted scientific result or selection")
+    return result, plans
 
 
-def _read(result_id: o.ArtifactRef) -> Result:
-    """Authenticate one saved result without resolving its upstream inputs."""
-    if not isinstance(result_id, o.ArtifactRef):
-        raise VerificationError("expected a published ArtifactRef")
-    document = _document(result_id)
-    return document if document is not None else run.evidence(result_id)
+def _presentation(count: int) -> o.Definition:
+    """Describe a possible rendering. Saving its inputs performs no execution."""
+    return o.Definition(
+        purpose="report",
+        implementation=FileIdentity.from_bytes(b"viper/portable-report/3").sha256,
+        inputs=("title", "kind", "field", *(f"diagnostic_{i}" for i in range(count))),
+        outputs=("view",),
+    )
 
 
-_T = TypeVar("_T", bound=Result)
+def _project(records: o.Records, app: o.Application, cache: Summaries) -> Projection:
+    """Select exact fields in input order, including repeated diagnostics."""
+    args = app.arguments
+    definition = _presentation(len(args) - 3)
+    if (
+        len(args) < 4
+        or app.definition != o.reference(definition)
+        or records.read(app.definition, o.Definition) != definition
+        or tuple(name for name, _ in args) != definition.inputs
+    ):
+        raise VerificationError("invalid report application")
+
+    def text(ref: o.ArtifactRef) -> str:
+        value = records.read(ref, o.Data)
+        if (
+            ref.selector
+            or value.format != "text/plain;charset=utf-8"
+            or not value.content
+        ):
+            raise VerificationError("expected nonempty presentation text")
+        return value.content.decode()
+
+    _, kind, field = (text(ref) for _, ref in args[:3])
+    if kind not in ("table", "figure"):
+        raise VerificationError("expected a table or figure")
+    if field not in ("mean", "reversal_fraction"):
+        raise VerificationError("expected a verified summary field")
+    rows: dict[o.ArtifactRef, tuple[o.ArtifactRef, ...]] = {}
+    for _, ref in args[3:]:
+        if ref not in rows:
+            result, _ = _diagnostic(records, ref, cache)
+            rows[ref] = tuple(summary.select(field) for _, summary in result.fields)
+    return tuple(rows[ref] for _, ref in args[3:])
+
+
+def report(
+    *,
+    title: str,
+    kind: View,
+    field: SummaryField,
+    diagnostics: tuple[o.ArtifactRef, ...],
+) -> o.ArtifactRef:
+    """Publish a presentation once for each distinct set of ordered arguments."""
+    with _catalog(write=True) as records:
+        definition = _presentation(len(diagnostics))
+        parameters = (title, kind, field)
+        if not all(isinstance(value, str) and value for value in parameters):
+            raise VerificationError("expected nonempty presentation text")
+        inputs = tuple(
+            records.publish(
+                o.Data(format="text/plain;charset=utf-8", content=value.encode())
+            )
+            for value in parameters
+        )
+        app = o.Application(
+            definition=records.publish(definition),
+            arguments=tuple(
+                zip(definition.inputs, (*inputs, *diagnostics), strict=True)
+            ),
+        )
+        _project(records, app, {})
+        return records.publish(app)
+
+
+def project(ref: o.ArtifactRef) -> Projection:
+    """Recover the ordered field references of a saved presentation."""
+    with _catalog() as records:
+        if ref.selector:
+            raise VerificationError("expected a whole report application")
+        return _project(records, records.read(ref, o.Application), {})
 
 
 class _Session:
@@ -205,7 +205,7 @@ class _Session:
         self.stack = stack
         self.verify = verify
         self.binaries: dict[ResolvedFileRef, Path] = {}
-        self.results: dict[o.ArtifactRef, Result] = {}
+        self.results: dict[o.ArtifactRef, MetricEvidence] = {}
 
     def binary(self, checker: ResolvedFileRef) -> Path:
         """Recover each trusted executable once during this call."""
@@ -215,34 +215,20 @@ class _Session:
             )
         return self.binaries[checker]
 
-    def read(self, ref: o.ArtifactRef, expected: type[_T], *, leaf: bool = False) -> _T:
-        """Check the required edge type before descending into the next level."""
-        if ref in self.results:
-            result = self.results[ref]
-        else:
-            result = _read(ref)
-        if not isinstance(result, expected):
-            raise VerificationError("unexpected scientific result type")
-        if (
-            leaf
-            and isinstance(result, MetricEvidence)
-            and isinstance(result.source, SummaryPlan)
-        ):
-            raise VerificationError("expected original measurement")
+    def read(self, ref: o.ArtifactRef) -> MetricEvidence:
+        """Check each original measurement once per operation."""
         if ref not in self.results:
+            saved = run.evidence(ref)
+            if isinstance(saved.source, SummaryPlan):
+                raise VerificationError("expected original measurement")
             if self.verify:
-                self.check(result)
-            self.results[ref] = result
-        return result
+                self.check(saved)
+            self.results[ref] = saved
+        return self.results[ref]
 
-    def check(self, result: Result) -> None:
-        """Rebuild each claim from authenticated dependencies, including exclusions."""
-        if isinstance(result, Report):
-            self.project(result.diagnostics, result.field)
-        elif isinstance(result, DiagnosticResult):
-            for ref in result.summaries:
-                self.read(ref, MetricEvidence)
-        elif isinstance(result.source, SummaryPlan):
+    def check(self, result: MetricEvidence) -> None:
+        """Rebuild each claim from its sources, including exclusions."""
+        if isinstance(result.source, SummaryPlan):
             plan = result.source
             bound, rows = self.bind(
                 plan.diagnostic,
@@ -272,7 +258,7 @@ class _Session:
         for row in observations:
             decision: Classification = "excluded"
             if row.metric_id is not None:
-                saved = self.read(row.metric_id, MetricEvidence, leaf=True)
+                saved = self.read(row.metric_id)
                 if not run._matches(saved.checker, checker):
                     raise VerificationError("different measurement checker")
                 q = saved.scalar(policy.field)
@@ -287,23 +273,11 @@ class _Session:
         except ValueError as exc:
             raise VerificationError(f"invalid group selection: {exc}") from exc
 
-    def project(
-        self, refs: tuple[o.ArtifactRef, ...], field: SummaryField
-    ) -> Projection:
-        """Extend each summary reference in original order."""
-        return tuple(
-            tuple(
-                summary.select(field)
-                for summary in self.read(ref, DiagnosticResult).summaries
-            )
-            for ref in refs
-        )
-
 
 def diagnose(
     policy: Diagnostic, observations: tuple[Observation, ...]
 ) -> o.ArtifactRef:
-    """Save independently verifiable metric results before publishing the finding."""
+    """Publish verified summaries and their ordered references."""
     groups: dict[str, list[Observation]] = {}
     for row in observations:
         groups.setdefault(row.group, []).append(row)
@@ -322,7 +296,7 @@ def diagnose(
             key = f"portable/checkers/{identity.sha256}"
             checker = ArtifactStore().write({key: data})[key]
         else:
-            checker = session.read(first, MetricEvidence, leaf=True).checker
+            checker = session.read(first).checker
         binary = session.binary(checker)
         verified: list[MetricEvidence] = []
         store = ArtifactStore()
@@ -345,27 +319,59 @@ def diagnose(
         # All summary outcomes and the diagnostic commit or roll back together.
         with o.Catalog(store.registry).transaction(write=True) as records:
             refs = tuple(run.publish_summary(records, saved) for saved in verified)
-            plans, arguments = _groups(records, refs)
+            plans, arguments = _groups(records, refs, {})
             if plans != tuple(saved.source for saved in verified):
                 raise VerificationError("different diagnostic selection")
-            return _publish(records, "diagnostic", arguments, refs)
+            return _publish(records, arguments, refs)
 
 
-def load(result_id: o.ArtifactRef) -> DiagnosticResult | Report | o.MetricResult:
-    """Read a published result without opening numerical inputs."""
-    if not isinstance(result_id, o.ArtifactRef):
-        raise VerificationError("expected a published ArtifactRef")
-    document = _document(result_id)
-    return document if document is not None else run.read_result(result_id)
-
-
-def audit(result_id: o.ArtifactRef) -> DiagnosticResult | Report | o.MetricResult:
-    """Reproduce the complete dependency chain once per distinct ID per call."""
+def _replay(cache: Summaries) -> None:
+    """Release the registry snapshot before running numerical verification."""
     with ExitStack() as stack:
         session = _Session(stack, verify=True)
-        result = _read(result_id)
-        session.check(result)
-        if isinstance(result, MetricEvidence):
-            run.retain_check(result_id, result)
-            return run.read_result(result_id)
-        return result
+        for saved, _ in cache.values():
+            session.check(saved)
+
+
+def selections(ref: o.ArtifactRef, *, verify: bool = False) -> tuple[SummaryPlan, ...]:
+    """Recover the authorized grouping, optionally replaying its measurements."""
+    cache: Summaries = {}
+    with _catalog() as records:
+        _, plans = _diagnostic(records, ref, cache)
+    if verify:
+        _replay(cache)
+    return plans
+
+
+def _read(ref: o.ArtifactRef, cache: Summaries) -> Subject:
+    if not isinstance(ref, o.ArtifactRef) or ref.selector:
+        raise VerificationError("expected a whole published ArtifactRef")
+    with _catalog() as records:
+        value = records.resolve(ref)
+        if isinstance(value, o.Application):
+            _project(records, value, cache)
+            return value
+        if isinstance(value, o.ReferenceResult):
+            return _diagnostic(records, ref, cache)[0]
+        if not isinstance(value, o.MetricResult):
+            raise VerificationError("unexpected scientific result type")
+    return run.read_result(ref)
+
+
+def load(result_id: o.ArtifactRef) -> Subject:
+    """Read a published result or presentation without opening numerical inputs."""
+    return _read(result_id, {})
+
+
+def audit(result_id: o.ArtifactRef) -> Subject:
+    """Reproduce the dependency chain once per distinct measurement per call."""
+    cache: Summaries = {}
+    result = _read(result_id, cache)
+    if isinstance(result, o.MetricResult):
+        saved = run.evidence(result_id)
+        with ExitStack() as stack:
+            _Session(stack, verify=True).check(saved)
+        run.retain_check(result_id, saved)
+    else:
+        _replay(cache)
+    return result

@@ -109,9 +109,9 @@ _portable_resident.py,Shared,numerators denominator,_portable_resident.py,Shared
 _portable_resident.py,Program,values evaluate shared project,_portable_resident.py,Program,definition,values=definition evaluate=definition shared=definition project=definition,identity,
 _portable_results.py,Metric,plan,_portable_plan.py,Plan,definition,version=context rounding=definition source=source inventory=source checker=evidence fields=definition arguments=arguments,derived,Plan.measure
 _portable_results.py,Finding,selection summary_id statistics,_ontology.py,ArtifactRef,reference,digest=source selector=selector,registered_context,An ordered summary reference resolves the issued plan and exact statistics
-_portable_results.py,DiagnosticResult,findings,_portable_results.py,DiagnosticResult,result,summaries=fields,registered_context,Keep ordered summary references and validate their common policy
+_portable_results.py,DiagnosticResult,findings,_ontology.py,Result,result,producer=producer fields=fields,diagnostic_erasure,A producer and ordered group references recover the authorized selections
 _portable_results.py,Cell,diagnostic_id group summary_id field value,_ontology.py,ArtifactRef,reference,digest=source selector=selector,group_address_derived,Select the field at the original diagnostic and group positions
-_portable_results.py,Report,title kind field diagnostics cells,_portable_results.py,Report,view,title=fields kind=context field=selector diagnostics=fields,group_address_derived,Project the requested field at each diagnostic and group position
+_portable_results.py,Report,title kind field diagnostics cells,_ontology.py,Application,application,definition=definition arguments=arguments,report_erasure,"Bind title, kind, field and ordered diagnostic references once. Project fields on demand"
 _portable_results.py,_Session,,_portable_results.py,_Session,implementation,,identity,
 _portable_run.py,MetricEvidence,schema_version path authorization calculation source checker,_portable_run.py,MetricEvidence,evidence,schema_version=context path=storage authorization=evidence calculation=evidence source=source checker=evidence,identity,
 _portable_scalar.py,Constant,op value,_portable_tree.py,Constant,definition,op=definition value=definition,role_required,Constant

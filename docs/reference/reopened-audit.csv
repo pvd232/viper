@@ -102,9 +102,7 @@ _portable_radix.py,Batch,implementation,,open,"Test deletion against callers of 
 _portable_resident.py,Dot,implementation,Dot,open,"Test deletion against callers of name, left, right"
 _portable_resident.py,Shared,implementation,Shared,open,"Test deletion against callers of numerators, denominator"
 _portable_resident.py,Program,definition,Program,open,"Test deletion against callers of values, evaluate, shared, project"
-_portable_results.py,DiagnosticResult,result,,open,"Test deletion against callers of selections, diagnostic"
-_portable_results.py,Report,view,,open,"Test deletion against callers of project, save"
-_portable_results.py,_Session,implementation,,open,"Test deletion against callers of __init__, binary, read, check, bind, project"
+_portable_results.py,_Session,implementation,,open,"Test deletion against callers of __init__, binary, read, check, bind"
 _portable_run.py,MetricEvidence,evidence,,open,"Test deletion against callers of check_evidence, fields, exact, scalar, __getitem__"
 _portable_scalar_inputs.py,SourceBinding,application,SourceBinding,open,"Test deletion against callers of name, selection"
 _portable_scalar_inputs.py,Binding,application,Binding,open,"Test deletion against callers of name, selection, coordinate"
@@ -418,7 +416,7 @@ metrics.py,MetricCriterionDraft,definition,,open,"Test deletion against callers 
 metrics.py,MetricObjectiveSpec,definition,MetricObjectiveSpec,open,"Test deletion against callers of metric_id, direction"
 ontology.py,PublicationError,failure,,open,Test deletion against callers of PublicationError
 ontology.py,Catalog,implementation,,open,"Test deletion against callers of __init__, transaction"
-ontology.py,Records,implementation,,open,"Test deletion against callers of __init__, lookup, _register, attach, link_check, checks, _owner, resolve, read, publish, issue, start, _validate, complete, seal, _archive, _seal"
+ontology.py,Records,implementation,,open,"Test deletion against callers of __init__, lookup, _register, attach, link_check, checks, _owner, resolve, read, _validate_call, publish, issue, start, _validate, complete, seal, _archive, _seal"
 outputs.py,EntitySpec,signature,,open,Test deletion against callers of validate_fields
 outputs.py,OutputDraft,signature,,open,Test deletion against callers of validate_loader
 outputs.py,OutputSpec,signature,,open,Test deletion against callers of validate_storage_path

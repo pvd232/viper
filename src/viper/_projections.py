@@ -113,8 +113,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_resident.Dot': ('implementation', (('behavior', 'name'), ('behavior', 'left'), ('behavior', 'right'))),  # noqa: E501
     'viper._portable_resident.Shared': ('implementation', (('behavior', 'numerators'), ('behavior', 'denominator'))),  # noqa: E501
     'viper._portable_resident.Program': ('definition', (('definition', 'values'), ('definition', 'evaluate'), ('definition', 'shared'), ('definition', 'project'))),  # noqa: E501
-    'viper._portable_results.DiagnosticResult': ('result', (('fields', 'summaries'),)),  # noqa: E501
-    'viper._portable_results.Report': ('view', (('fields', 'title'), ('context', 'kind'), ('selector', 'field'), ('fields', 'diagnostics'))),  # noqa: E501
     'viper._portable_results._Session': ('implementation', ()),  # noqa: E501
     'viper._portable_run.MetricEvidence': ('evidence', (('context', 'schema_version'), ('storage', 'path'), ('evidence', 'authorization'), ('evidence', 'calculation'), ('source', 'source'), ('evidence', 'checker'))),  # noqa: E501
     'viper._portable_scalar_inputs.SourceBinding': ('application', (('arguments', 'name'), ('arguments', 'selection'))),  # noqa: E501

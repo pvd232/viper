@@ -129,8 +129,8 @@ def test_order_and_decisions(data):
     )
     saved = policy().save((row(tiny, "a"), row(zero, "b"), row(other, "c")))
     finding = portable.audit(saved)
-    assert isinstance(finding, portable.DiagnosticResult)
-    group = portable.evidence(finding.summaries[0])
+    assert isinstance(finding, ontology.ReferenceResult)
+    group = portable.evidence(finding.fields[0][1])
     assert isinstance(group.source, SummaryPlan)
     assert isinstance(group.calculation, Statistics)
     assert group.calculation.ties == 2
@@ -154,9 +154,9 @@ def test_summary_evidence(data):
         )
     )
     saved = portable.load(ref)
-    assert isinstance(saved, portable.DiagnosticResult)
-    group, excluded = saved.summaries
-    selected, held_out = saved.selections()
+    assert isinstance(saved, ontology.ReferenceResult)
+    group, excluded = (ref for _, ref in saved.fields)
+    selected, held_out = portable.selections(ref)
     logical = portable.audit(group)
     assert isinstance(logical, portable.MetricResult)
     assert isinstance(group, ontology.ArtifactRef)
@@ -192,9 +192,9 @@ def test_failed_group(tmp_path: Path, checker: Path, monkeypatch):
     (tmp_path / "viper.toml").touch()
     ref = policy().save((row(None, "x", "all", "missing fit"),))
     result = portable.audit(ref)
-    assert isinstance(result, portable.DiagnosticResult)
-    assert portable.exact(result.summaries[0].select("mean")) is None
-    assert portable.exact(result.summaries[0].select("reversal_fraction")) is None
+    assert isinstance(result, ontology.ReferenceResult)
+    assert portable.exact(result.fields[0][1].select("mean")) is None
+    assert portable.exact(result.fields[0][1].select("reversal_fraction")) is None
     with pytest.raises(ValueError, match="requires a measurement"):
         row(None, "x")
 
@@ -217,16 +217,16 @@ def _offline(root, diagnostic_id):
     ):
         ids = []
         for kind in ("table", "figure"):
-            ref = portable.Report.save(
+            ref = portable.report(
                 title="Reversals",
                 kind=kind,
                 field="reversal_fraction",
                 diagnostics=(diagnostic_id,),
             )
             report = portable.load(ref)
-            assert isinstance(report, portable.Report)
-            assert report.diagnostics == (diagnostic_id,)
-            assert portable.exact(report.project()[0][0]) == Fraction(1, 2)
+            assert isinstance(report, ontology.Application)
+            assert report.arguments[3:] == (("diagnostic_0", diagnostic_id),)
+            assert portable.exact(portable.project(ref)[0][0]) == Fraction(1, 2)
             ids.append(ref)
         return ids
 
@@ -248,11 +248,12 @@ def test_recursive_report(data, monkeypatch):
     ) as pool:
         table, figure = pool.submit(_offline, Path.cwd(), first).result(timeout=90)
     t, f = portable.load(table), portable.load(figure)
-    assert isinstance(t, portable.Report) and isinstance(f, portable.Report)
-    assert t.project() == f.project() and portable.exact(t.project()[0][0]) == Fraction(
-        1, 2
-    )
-    both = portable.Report.save(
+    assert isinstance(t, ontology.Application) and isinstance(f, ontology.Application)
+    assert table != figure
+    assert portable.project(table) == portable.project(figure) and portable.exact(
+        portable.project(table)[0][0]
+    ) == Fraction(1, 2)
+    both = portable.report(
         title="Both",
         kind="table",
         field="reversal_fraction",
@@ -262,8 +263,10 @@ def test_recursive_report(data, monkeypatch):
         _portable_execution, "check_original", wraps=_portable_execution.check_original
     ) as check:
         report = portable.audit(both)
-        assert isinstance(report, portable.Report)
-        assert [portable.exact(c) for group in report.project() for c in group] == [
+        assert isinstance(report, ontology.Application)
+        assert [
+            portable.exact(c) for group in portable.project(both) for c in group
+        ] == [
             Fraction(1, 2),
             0,
         ]
@@ -282,39 +285,56 @@ def test_reject_substitution(data):
     first = policy().save((row(zero, "a"),))
     second = policy().save((row(other, "a"),))
     a, b = portable.load(first), portable.load(second)
-    assert isinstance(a, portable.DiagnosticResult) and isinstance(
-        b, portable.DiagnosticResult
+    assert isinstance(a, ontology.ReferenceResult) and isinstance(
+        b, ontology.ReferenceResult
     )
-    one, two = a.summaries[0], b.summaries[0]
+    one, two = a.fields[0][1], b.fields[0][1]
     assert portable.evidence(one).calculation == portable.evidence(two).calculation
     catalog = ontology.Catalog(ArtifactStore().registry)
     with catalog.transaction(write=True) as records:
         original = records.read(first, ontology.ReferenceResult)
         app = records.read(original.producer, ontology.Application)
-        bad = _portable_results._publish(records, "diagnostic", app.arguments, (two,))
+        bad = _portable_results._publish(records, app.arguments, (two,))
     with pytest.raises(VerificationError, match="selection"):
         portable.audit(bad)
-    ref = portable.Report.save(
+    ref = portable.report(
         title="View", kind="table", field="mean", diagnostics=(first,)
     )
     report = portable.load(ref)
-    assert isinstance(report, portable.Report)
+    assert isinstance(report, ontology.Application)
     with catalog.transaction(write=True) as records:
-        original = records.read(ref, ontology.ReferenceResult)
-        app = records.read(original.producer, ontology.Application)
-        bad = _portable_results._publish(records, "report", app.arguments, (second,))
-    with pytest.raises(VerificationError, match="lineage"):
-        portable.audit(bad)
+        # A different input creates a different application. A metric in a
+        # diagnostic slot may pass structural binding but fails admission.
+        args = report.arguments[:3]
+        changed = records.publish(
+            ontology.Application(
+                definition=report.definition,
+                arguments=(*args, ("diagnostic_0", second)),
+            )
+        )
+        invalid = records.publish(
+            ontology.Application(
+                definition=report.definition, arguments=(*args, ("diagnostic_0", zero))
+            )
+        )
+        with pytest.raises(ontology.PublicationError, match="argument order"):
+            records.publish(
+                ontology.Application(
+                    definition=report.definition,
+                    arguments=tuple(reversed(report.arguments)),
+                )
+            )
+    assert changed != ref and portable.project(changed) != portable.project(ref)
+    with pytest.raises(VerificationError, match="type"):
+        portable.audit(invalid)
     for cls, old in ((report, "cells"), (a, "findings")):
         with pytest.raises(ValueError, match="Extra inputs"):
             type(cls).model_validate({**cls.model_dump(), old: (1,)})
     with pytest.raises(VerificationError, match="type"):
-        portable.Report.save(
-            title="Bad", kind="figure", field="mean", diagnostics=(zero,)
-        )
+        portable.report(title="Bad", kind="figure", field="mean", diagnostics=(zero,))
     with pytest.raises(VerificationError, match="verified summary"):
         invalid_field = cast(Any, "median")
-        portable.Report.save(
+        portable.report(
             title="Bad", kind="table", field=invalid_field, diagnostics=(first,)
         )
     with patch.object(ArtifactStore, "write") as write:
@@ -364,6 +384,7 @@ def test_saved_workflow_in_guide(tmp_path: Path, checker: Path, monkeypatch):
     assert namespace["score"] == 1 / 3
     assert namespace["reproduced"] == namespace["result"]
     assert namespace["replayed"] == namespace["table"]
+    assert namespace["rate"] == 0
 
 
 def test_bad_denominator(data):
@@ -371,8 +392,8 @@ def test_bad_denominator(data):
     _, _, (tiny, zero, *_) = data
     ref = policy().save((row(tiny, "x"), row(zero, "y", "pair", "held out")))
     result = portable.load(ref)
-    assert isinstance(result, portable.DiagnosticResult)
-    group = result.summaries[0]
+    assert isinstance(result, ontology.ReferenceResult)
+    group = result.fields[0][1]
     assert isinstance(group, ontology.ArtifactRef)
     saved = portable.evidence(group)
     assert isinstance(saved, portable.MetricEvidence)
@@ -386,7 +407,7 @@ def test_missing_dependency(data, monkeypatch):
     """A saved projection can be read offline while replay requires the actual input."""
     _, _, (tiny, *_) = data
     finding = policy().save((row(tiny, "x"),))
-    ref = portable.Report.save(
+    ref = portable.report(
         title="View", kind="figure", field="mean", diagnostics=(finding,)
     )
     report = portable.load(ref)
@@ -432,12 +453,12 @@ def test_exact_projection_and_repeated_diagnostic(data):
         )
     )
     with patch.object(ArtifactStore, "read", side_effect=AssertionError("file read")):
-        report_id = portable.Report.save(
+        report_id = portable.report(
             title="Repeated", kind="table", field="mean", diagnostics=(ref, ref)
         )
         report = portable.load(report_id)
-        assert isinstance(report, portable.Report)
-        groups = report.project()
+        assert isinstance(report, ontology.Application)
+        groups = portable.project(report_id)
         assert len(groups) == 2 and groups[0] == groups[1]
         mean, missing = groups[0]
         assert portable.exact(mean) == 1 + Fraction(3, 2**54)
@@ -455,7 +476,41 @@ def test_exact_projection_and_repeated_diagnostic(data):
         ):
             with pytest.raises(VerificationError):
                 portable.exact(bad)
-        assert set(report.model_dump()) == {"diagnostics", "field", "kind", "title"}
+        assert set(report.model_dump()) == {"definition", "arguments"}
+        assert report.arguments[3:] == (("diagnostic_0", ref), ("diagnostic_1", ref))
+        with (
+            patch.object(ontology.Records, "issue", side_effect=AssertionError),
+            patch.object(ontology.Records, "start", side_effect=AssertionError),
+            patch.object(ontology.Records, "complete", side_effect=AssertionError),
+        ):
+            assert (
+                portable.report(
+                    title="Repeated", kind="table", field="mean", diagnostics=(ref, ref)
+                )
+                == report_id
+            )
+            assert (
+                portable.report(
+                    title="Other", kind="table", field="mean", diagnostics=(ref, ref)
+                )
+                != report_id
+            )
+            different = portable.report(
+                title="Repeated",
+                kind="table",
+                field="reversal_fraction",
+                diagnostics=(ref, ref),
+            )
+            assert different != report_id
+            assert portable.exact(portable.project(different)[0][0]) == 0
+        with pytest.raises(VerificationError, match="invalid report"):
+            portable.report(title="Empty", kind="table", field="mean", diagnostics=())
+        with pytest.raises(VerificationError, match="table or figure"):
+            portable.report(
+                title="Bad", kind=cast(Any, "pie"), field="mean", diagnostics=(ref,)
+            )
+        with pytest.raises(VerificationError, match="presentation text"):
+            portable.report(title="", kind="table", field="mean", diagnostics=(ref,))
 
 
 def test_group_obligations(data):
@@ -467,11 +522,18 @@ def test_group_obligations(data):
         .model_copy(update={"group_by": "restart"})
         .save((row(other, "x", "other"),))
     )
-    assert isinstance(a, portable.DiagnosticResult) and isinstance(
-        b, portable.DiagnosticResult
+    assert isinstance(a, ontology.ReferenceResult) and isinstance(
+        b, ontology.ReferenceResult
     )
+    catalog = ontology.Catalog(ArtifactStore().registry)
     for second in (a, b):
+        with catalog.transaction(write=True) as records:
+            left = records.read(a.producer, ontology.Application).arguments
+            right = records.read(second.producer, ontology.Application).arguments
+            bad = _portable_results._publish(
+                records,
+                (*left, ("producer_1", right[0][1]), ("evidence_1", right[1][1])),
+                (a.fields[0][1], second.fields[0][1]),
+            )
         with pytest.raises(VerificationError, match="mixed or repeated"):
-            portable.DiagnosticResult(
-                summaries=a.summaries + second.summaries
-            ).selections()
+            portable.selections(bad)

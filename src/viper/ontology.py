@@ -58,6 +58,7 @@ __all__ = [
 # Tags are independent of Python module names and the physical store.
 _TAGS: dict[str, type[ProtocolModel]] = {
     "definition": Definition,
+    "application": Application,
     "assignment": Assignment,
     "execution": Execution,
     "data": Data,
@@ -324,9 +325,12 @@ class Records:
                 if not 0 <= step < len(rows):
                     raise PublicationError("position outside source")
                 value = rows[step]
-            elif isinstance(value, (MetricResult, ReferenceResult)):
+            elif isinstance(value, (Application, MetricResult, ReferenceResult)):
+                fields = (
+                    value.arguments if isinstance(value, Application) else value.fields
+                )
                 try:
-                    value = dict(value.fields)[step]
+                    value = dict(fields)[step]
                 except KeyError as exc:
                     raise PublicationError("undeclared field") from exc
             else:
@@ -350,8 +354,17 @@ class Records:
             raise PublicationError("substituted producer")
         return value
 
-    def publish(self, record: Data | Definition) -> ArtifactRef:
-        """Register independent data or a computation with an ordered signature."""
+    def _validate_call(self, call: Application) -> None:
+        definition = self.read(call.definition, Definition)
+        _check(
+            tuple(k for k, _ in call.arguments) == definition.inputs,
+            "argument order or membership",
+        )
+        for _, ref in call.arguments:
+            self.resolve(ref)
+
+    def publish(self, record: Data | Definition | Application) -> ArtifactRef:
+        """Register data, a definition or a bound call without issuing execution."""
         if isinstance(record, Definition):
             _check(
                 bool(record.outputs)
@@ -368,6 +381,8 @@ class Records:
                     and record.outputs == ("verdict",),
                     "invalid verifier signature",
                 )
+        elif isinstance(record, Application):
+            self._validate_call(record)
         elif not isinstance(record, Data):
             raise PublicationError("use the owning publication operation")
         return self._register(record)
@@ -376,13 +391,7 @@ class Records:
         """Authorize a fixed sequence and reject attempts to rebind its scope."""
         _check(bool(request.calls), "empty assignment")
         for call in request.calls:
-            definition = self.read(call.definition, Definition)
-            _check(
-                tuple(k for k, _ in call.arguments) == definition.inputs,
-                "argument order or membership",
-            )
-            for _, ref in call.arguments:
-                self.resolve(ref)
+            self._validate_call(call)
         return self._register(request, ("assignment", request.scope, 0))
 
     def start(self, execution: Execution) -> ArtifactRef:

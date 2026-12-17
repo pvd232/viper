@@ -9,12 +9,14 @@ open Mapping
 
 inductive Rule where
   | derived | shared_input | role_required | citation_minimal
-  | registered_context | group_address_derived
+  | registered_context | group_address_derived | diagnostic_erasure | report_erasure
   deriving Lean.ToJson
 
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("_portable_results.py", "DiagnosticResult"), ("_ontology.py", "Result"), .diagnostic_erasure, "A producer and ordered group references recover the authorized selections"),
+  (("_portable_results.py", "Report"), ("_ontology.py", "Application"), .report_erasure, "Bind title, kind, field and ordered diagnostic references once. Project fields on demand"),
   (("_portable_results.py", "Finding"), ("_ontology.py", "ArtifactRef"), .registered_context, "An ordered summary reference resolves the issued plan and exact statistics"),
   (("_portable_results.py", "Cell"), ("_ontology.py", "ArtifactRef"), .group_address_derived, "Select the field at the original diagnostic and group positions"),
   (("api.py", "KnowledgeSearchRequest"), ("api.py", "Search"), .role_required, "Search[KnowledgeQuery]"),

@@ -29,6 +29,11 @@ run_cmd do
     ``Ontology.Erasure.finding_erasure,
     ``Ontology.Erasure.cell_erasure,
     ``Ontology.Erasure.position_required,
+    ``Ontology.Erasure.numbered_roundtrip,
+    ``Ontology.Erasure.diagnostic_erasure,
+    ``Ontology.Erasure.report_echo,
+    ``Ontology.Erasure.report_erasure,
+    ``Ontology.Erasure.field_required,
     ``Ontology.Erasure.anonymous_product,
     ``Ontology.Erasure.adapter_coverage,
   ]

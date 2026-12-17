@@ -735,17 +735,8 @@ private def m__portable_resident : Module :=
 
 private def m__portable_results : Module :=
   ⟨"_portable_results.py", [
-    ⟨"DiagnosticResult", .result, ["ProtocolModel"], [
-      ⟨"summaries", .fields, (.specialize "tuple" [(.name "o.ArtifactRef"), (.name "...")]), (some "Field(min_length=1)")⟩
-    ], ["selections", "diagnostic"]⟩,
-    ⟨"Report", .view, ["ProtocolModel"], [
-      ⟨"title", .fields, (.name "NonEmptyStr"), none⟩,
-      ⟨"kind", .context, (.name "View"), none⟩,
-      ⟨"field", .selector, (.name "SummaryField"), none⟩,
-      ⟨"diagnostics", .fields, (.specialize "tuple" [(.name "o.ArtifactRef"), (.name "...")]), (some "Field(min_length=1)")⟩
-    ], ["project", "save"]⟩,
-    ⟨"_Session", .implementation, [], [], ["__init__", "binary", "read", "check", "bind", "project"]⟩
-  ], ["_groups", "_request", "_definition", "_publish", "_document", "_read", "diagnose", "load", "audit"]⟩
+    ⟨"_Session", .implementation, [], [], ["__init__", "binary", "read", "check", "bind"]⟩
+  ], ["_catalog", "_groups", "_definition", "_publish", "_diagnostic", "_presentation", "_project", "report", "project", "diagnose", "_replay", "selections", "_read", "load", "audit"]⟩
 
 private def m__portable_reuse : Module :=
   ⟨"_portable_reuse.py", [
@@ -2694,7 +2685,7 @@ private def m_ontology : Module :=
   ⟨"ontology.py", [
     ⟨"PublicationError", .failure, ["RuntimeError"], [], []⟩,
     ⟨"Catalog", .implementation, [], [], ["__init__", "transaction"]⟩,
-    ⟨"Records", .implementation, [], [], ["__init__", "lookup", "_register", "attach", "link_check", "checks", "_owner", "resolve", "read", "publish", "issue", "start", "_validate", "complete", "seal", "_archive", "_seal"]⟩
+    ⟨"Records", .implementation, [], [], ["__init__", "lookup", "_register", "attach", "link_check", "checks", "_owner", "resolve", "read", "_validate_call", "publish", "issue", "start", "_validate", "complete", "seal", "_archive", "_seal"]⟩
   ], ["_digest", "_encode", "_decode", "reference", "_check", "_unique", "_layout", "_shape", "project", "recover"]⟩
 
 private def m_outputs : Module :=

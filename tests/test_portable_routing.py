@@ -115,6 +115,21 @@ def test_shared_result(tmp_path: Path) -> None:
             )
         )
         app = o.Application(definition=d, arguments=(("source", x),))
+        spec = r.publish(app)
+        assert r.read(spec, o.Application) == app
+        assert r.resolve(spec.select("source")) == x
+        assert r.publish(app) == spec
+        with pytest.raises(o.PublicationError, match="execution position"):
+            r.complete(
+                o.ReferenceResult(producer=spec, fields=(("model", x), ("score", x)))
+            )
+        with pytest.raises(o.PublicationError, match="unknown or changed"):
+            r.publish(
+                o.Application(
+                    definition=d,
+                    arguments=(("source", o.ArtifactRef(digest="f" * 64)),),
+                )
+            )
         a = r.issue(o.Assignment(scope="stage", calls=(app,)))
         stage = r.start(o.Execution(assignment=a, starts=("worker",)))
         ref = r.complete(
@@ -218,6 +233,18 @@ def test_the_lean_product_inventory_has_no_nominal_index() -> None:
             if name in r["passive sources"].split()
         ] == [("_ontology.py", "ArtifactRef")]
         assert not hasattr(importlib.import_module("viper._portable_results"), name)
+    with (source.parent / "ontology-reduction.csv").open(
+        newline="", encoding="utf-8"
+    ) as file:
+        retired = {
+            row[1]: row[3:5]
+            for row in csv.reader(file)
+            if row[0] == "_portable_results.py"
+        }
+    for name, target in (("DiagnosticResult", "Result"), ("Report", "Application")):
+        assert retired[name] == ["_ontology.py", target]
+        for module in ("viper.portable", "viper._portable_results"):
+            assert not hasattr(importlib.import_module(module), name)
     for key in sorted(PRODUCTS):
         module, _, name = key.rpartition(".")
         adapter = getattr(importlib.import_module(module), name)

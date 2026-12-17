@@ -5,17 +5,15 @@ from __future__ import annotations
 from . import _portable_expression as _expr
 from ._ontology import MetricResult
 from ._portable_plan import InputUse, Plan, plan, verify
-from ._portable_results import DiagnosticResult, Report, audit, load
+from ._portable_results import audit, load, project, report, selections
 from ._portable_run import MetricEvidence, cite, evidence, exact, value
 from ._portable_summary import Diagnostic, Observation
 from ._portable_types import Axis, Positions, Rational
 
 __all__ = [
     "Diagnostic",
-    "DiagnosticResult",
     "InputUse",
     "Observation",
-    "Report",
     "MetricResult",
     "MetricEvidence",
     "cite",
@@ -31,6 +29,9 @@ __all__ = [
     "load",
     "mean",
     "plan",
+    "project",
+    "report",
+    "selections",
     "scale",
     "sub",
     "verify",

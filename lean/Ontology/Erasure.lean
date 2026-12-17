@@ -93,7 +93,6 @@ theorem adapter_coverage (sources : List Passive.Layout) (q : Qualified) :
     q ∈ adapters sources ↔ ∃ s ∈ sources, Passive.owner s.1 = q := by
   simp [adapters]
 
-
 /-- An admitted summary recovers the selection and the exact evidence.
 The reference also retains which execution produced equal evidence. -/
 theorem finding_erasure {X Plan Stats : Type} (ref : X → Wire.ArtifactRef)
@@ -126,5 +125,64 @@ theorem position_required (ref : Wire.ArtifactRef) :
   intro h
   have eq : (0 : Fin 2) = 1 := congrArg Prod.fst (h 0 1 rfl)
   exact (by decide : (0 : Fin 2) ≠ 1) eq
+
+/-- Name occurrences rather than deduplicating equal targets. -/
+def numbered (role : String) : Nat → List Wire.ArtifactRef → Wire.Bindings
+  | _, [] => []
+  | i, r :: rs => (role ++ "_" ++ toString i, r) :: numbered role (i+1) rs
+
+theorem numbered_roundtrip (role : String) (i : Nat) (refs : List Wire.ArtifactRef) :
+    (numbered role i refs).map Prod.snd = refs := by
+  induction refs generalizing i with
+  | nil => rfl
+  | cons r rs ih => simp [numbered, ih]
+
+def groupResult (x : Wire.ArtifactRef × List Wire.ArtifactRef) :
+    Wire.Result Wire.ArtifactRef Wire.Bindings :=
+  ⟨x.1, numbered "group" 0 x.2⟩
+
+/-- For admitted groups the producer and original summary occurrences survive.
+The preceding finding_erasure theorem recovers each plan and exact payload. -/
+theorem diagnostic_erasure :
+    Minimal (id : Wire.ArtifactRef × List Wire.ArtifactRef → _) groupResult := by
+  constructor
+  · intro x y h
+    have eq := congrArg (fun r : Wire.Result Wire.ArtifactRef Wire.Bindings =>
+      (r.producer, r.fields.map Prod.snd)) h
+    simp [groupResult, numbered_roundtrip] at eq
+    exact Prod.ext eq.1 eq.2
+  · intro x y h
+    exact congrArg groupResult h
+
+abbrev Presentation := Wire.ArtifactRef × Wire.ArtifactRef × Wire.ArtifactRef ×
+  List Wire.ArtifactRef
+
+def presentation (definition : Wire.ArtifactRef) (p : Presentation) : Wire.Application :=
+  ⟨definition, ("title", p.1) :: ("kind", p.2.1) :: ("field", p.2.2.1) ::
+    numbered "diagnostic" 0 p.2.2.2⟩
+
+def diagnosticsOf (a : Wire.Application) := (a.arguments.drop 3).map Prod.snd
+
+/-- The previous echo output is a projection of the application, including
+every repeated input. This says nothing about an independently rendered view. -/
+theorem report_echo (definition : Wire.ArtifactRef) (p : Presentation) :
+    diagnosticsOf (presentation definition p) = p.2.2.2 := by
+  simp [diagnosticsOf, presentation, numbered_roundtrip]
+
+theorem report_erasure (definition : Wire.ArtifactRef) :
+    Minimal (id : Presentation → _) (presentation definition) := by
+  constructor
+  · rintro ⟨t,k,f,ds⟩ ⟨t',k',f',ds'⟩ eq
+    have ordered := congrArg diagnosticsOf eq
+    simp only [report_echo] at ordered
+    simp [presentation] at eq
+    exact Prod.ext eq.1 (Prod.ext eq.2.1 (Prod.ext eq.2.2.1 ordered))
+  · intro x y h
+    exact congrArg (presentation definition) h
+
+/-- Changing the field is observable even when the input list stays fixed. -/
+theorem field_required (t k f g d : Wire.ArtifactRef) (diff : f ≠ g) :
+    ¬ Sufficient (fun p : Presentation => p.2.2.1) (fun p => p.2.2.2) :=
+  fun h => diff (h (t,k,f,[d]) (t,k,g,[d]) rfl)
 
 end Ontology.Erasure
