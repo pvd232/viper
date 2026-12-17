@@ -1,0 +1,592 @@
+diff --git a/lean/Portable/Certification/Reuse.lean b/lean/Portable/Certification/Reuse.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e05b8f2f78c842c0b9a951a27a9c8fe4bb3d123
+--- /dev/null
++++ b/lean/Portable/Certification/Reuse.lean
+@@ -0,0 +1,140 @@
++import Portable.Certification.Sharing
++
++/-! Reusing a successful projected discovery under an unchanged admission.
++The concrete guard must imply equality of the decoded request and scope. -/
++namespace Portable.Certification.Reuse
++
++open Sharing
++
++/-- One admission binds the worker, original projections and ordered fields.
++The stamp includes the execution, authorization and checker observation. -/
++structure Input where
++  worker : Nat
++  stamp : List String
++  calls : List CallProjection
++  fields : Fields
++
++abbrev Graph := List (Occ × ((String × String × String × String × String) × Nat × Nat))
++
++def fresh (hash : Tree P.Key → Nat) (x : Input) :=
++  discoverProjected hash x.calls x.fields
++
++/-- Admit only a graph that was discovered from this very request. -/
++structure Held (hash : Tree P.Key → Nat) where
++  input : Input
++  graph : Graph
++  verified : fresh hash input = .ok graph
++
++variable {hash : Tree P.Key → Nat}
++
++/-- Operational guard. Its host implementation can conservatively refuse reuse. -/
++def reuse (h : Held hash) (live same : Bool) : Option Graph :=
++  if live && same then some h.graph else none
++
++/-- A successful guarded read agrees with fresh discovery, with the same
++ordered occurrences. The host equality guard need only be sound. -/
++theorem reuse_exact (h : Held hash) (now : Input) (live same : Bool)
++    (sound : same = true → now = h.input) (g : Graph)
++    (ok : reuse h live same = some g) :
++    live = true ∧ now = h.input ∧ fresh hash now = .ok g ∧
++    g.map Prod.fst = occurrences now.fields := by
++  cases live <;> cases same <;> simp [reuse] at ok
++  have eq := sound rfl
++  subst now
++  subst g
++  have good := (projected_success_iff hash h.input.calls h.input.fields h.graph).mp h.verified
++  have order := discovery_complete hash (projectedEnv h.input.calls) h.input.fields
++  rw [good.2, Option.map_some] at order
++  refine ⟨rfl, rfl, h.verified, ?_⟩
++  split at order
++  · exact Option.some.inj order
++  · contradiction
++
++/-- Changed scope, checker, ordered bindings or call contents preclude a hit. -/
++theorem reject_changed (h : Held hash) (now : Input) (live same : Bool)
++    (sound : same = true → now = h.input) (bad : live = false ∨ now ≠ h.input) :
++    reuse h live same = none := by
++  cases live <;> cases same <;> simp_all [reuse]
++
++/-- Apply any partial evaluator again. Its failure is preserved as well. -/
++theorem run_again {α : Type} (f : Graph → Option α) (h : Held hash)
++    (now : Input) (live same : Bool) (sound : same = true → now = h.input)
++    (ok : live && same) :
++    (reuse h live same).bind f = (fresh hash now).toOption.bind f := by
++  obtain ⟨l,s⟩ := Bool.and_eq_true_iff.mp ok
++  rw [sound s, h.verified]
++  simp [reuse,l,s,Except.toOption]
++
++/-- IDs refer to retained objects inside one worker. The immutable leaf store
++is fixed for the lifetime of the snapshot. Record edges include the type tag
++and each field reference, and files include path, device, inode and both clocks. -/
++structure Snapshot where
++  process : Nat
++  thread : Nat
++  token : Nat
++  root : Nat
++  records : List (Nat × Nat × List Nat)
++  files : List (String × Nat × Nat × Nat × Nat)
++  deriving DecidableEq
++
++def guarded (saved entry exit : Snapshot) (live : Bool) :=
++  live && decide (entry = saved) && decide (exit = saved)
++
++/-- Checking the retained record graph on both sides of execution is sufficient
++for the same decoded interpretation at each endpoint, for any fixed leaf store. -/
++theorem endpoints (decode : Snapshot → Input) (saved entry exit : Snapshot) (live : Bool)
++    (ok : guarded saved entry exit live = true) :
++    live = true ∧ decode entry = decode saved ∧ decode exit = decode saved := by
++  simp [guarded] at ok
++  obtain ⟨⟨l,rfl⟩,rfl⟩ := ok
++  exact ⟨l,rfl,rfl⟩
++
++/-- With this guard, the exact fresh projected graph and all its ordered
++occurrences are available at delivery. No injective hash assumption is needed. -/
++theorem delivery (h : Held hash) (decode : Snapshot → Input)
++    (saved entry exit : Snapshot) (live : Bool) (bound : decode saved = h.input)
++    (ok : guarded saved entry exit live = true) :
++    fresh hash (decode exit) = .ok h.graph ∧
++    h.graph.map Prod.fst = occurrences (decode entry).fields := by
++  obtain ⟨_,e,x⟩ := endpoints decode saved entry exit live ok
++  rw [e,x,bound]
++  exact (reuse_exact h h.input true true (fun _ => rfl) h.graph rfl).2.2
++
++/-- Only the projection fact is retained. Its type fixes all checked sources,
++ordered role selections, pins and replies. It carries no result or graph. -/
++structure Bank where
++  calls : List CallProjection
++  nonempty : calls.isEmpty = false
++  checked : calls.all CallProjection.accept = true
++
++/-- Rebuild every field-dependent obligation against the fixed bank.
++The scope, ordinal, role and path checks still see the new fields. -/
++def derive (b : Bank) (hash : Tree P.Key → Nat) (fs : Fields) :=
++  let env := projectedEnv b.calls
++  if decide ((fs.map fun f => f.1.call).eraseDups = List.range b.calls.length) &&
++      decide ((fs.map fun f => scope f.1).Pairwise Eq) &&
++      fs.all (fun f => ordered env fs f.1.call) &&
++      (records fs).all (fun r => P.bound (env r.1.call) r.2) then
++    match discover hash env fs with
++    | some graph => Except.ok graph
++    | none => Except.error "VR-USE"
++  else Except.error "VR-MAP"
++
++/-- Every new field list, including malformed ones, gets exactly the original
++discovery result or error. No theorem about a previous formula is required. -/
++theorem derive_eq (b : Bank) (hash : Tree P.Key → Nat) (fs : Fields) :
++    derive b hash fs = discoverProjected hash b.calls fs := by
++  have yes : (!b.calls.isEmpty && b.calls.all CallProjection.accept) = true := by
++    rw [b.nonempty, b.checked]
++    rfl
++  simp only [derive, discoverProjected, sourcesReady, yes, Bool.true_and]
++  rfl
++
++/-- A fresh receiver can select its own hash and fields. No saved graph or
++claim of agreement between workers enters the independent discovery. -/
++theorem new_fields (b : Bank) (hash : Tree P.Key → Nat) (fs : Fields) (g : Graph) :
++    derive b hash fs = .ok g ↔ sourcesReady b.calls fs = true ∧
++      discover hash (projectedEnv b.calls) fs = some g := by
++  rw [derive_eq, projected_success_iff]
++
++end Portable.Certification.Reuse
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index 6407af8284dfc6e54344077d2aeea3d301aec534..6fc19ebef456dafa749c8e71f5d3387a4be8f854 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Reuse
+ import Portable.Certification.Direct
+ import Portable.Certification.Energy
+ import Portable.Certification.Adaptive
+@@ -38,6 +39,13 @@ open Lean in
+ run_cmd do
+   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+   let claims := #[
++    ``Portable.Certification.Reuse.reuse_exact,
++    ``Portable.Certification.Reuse.reject_changed,
++    ``Portable.Certification.Reuse.run_again,
++    ``Portable.Certification.Reuse.endpoints,
++    ``Portable.Certification.Reuse.delivery,
++    ``Portable.Certification.Reuse.derive_eq,
++    ``Portable.Certification.Reuse.new_fields,
+     ``Portable.Certification.Prepared.direct_units,
+     ``Portable.Certification.Prepared.prefix_products,
+     ``Portable.Certification.Prepared.prefix_panel,
+diff --git a/src/viper/_portable_reuse.py b/src/viper/_portable_reuse.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..556a2a14c2716a6e4b6043e6c71b3c7b0966330b
+--- /dev/null
++++ b/src/viper/_portable_reuse.py
+@@ -0,0 +1,183 @@
++"""Bind exact CPU work to the lifetime of one authenticated worker request."""
++
++import os
++from collections.abc import Callable, Iterator
++from contextlib import contextmanager
++from contextvars import ContextVar
++from dataclasses import fields, is_dataclass
++from fractions import Fraction
++from pathlib import Path
++from threading import current_thread
++from typing import Literal
++
++from pydantic import BaseModel
++
++from . import _portable_expression as ex
++from . import _portable_gram as gram
++from . import _portable_prepared as scalar
++from . import _portable_sharing as cs
++from ._file_identity import file_observation
++from ._portable_batch import ProjectedCall
++from ._portable_plan import Formula
++from ._portable_projection import BoundPin, Pin, Selection
++from ._portable_types import Rational
++from .evidence import VerificationError
++from .references import FileIdentity
++
++# Only closed v1 records may enter the copy and validation boundary.
++_RECORDS = (
++    cs.Request,
++    cs.Scope,
++    ProjectedCall,
++    BoundPin,
++    Pin,
++    Selection,
++    FileIdentity,
++    Formula,
++    ex.Input,
++    ex.Mean,
++    ex.VectorSub,
++    ex.Dot,
++    ex.Scale,
++    ex.Add,
++    ex.Sub,
++    Rational,
++)
++_PATH = type(Path())
++
++# No input, numerical answer or proof lives in a process-wide lookup table.
++_active: ContextVar[object | None] = ContextVar("viper_active_request", default=None)
++
++
++def _capture(request: cs.Request) -> tuple[cs.Request, Callable[[], None]]:
++    """Retain each record and its field references, including every nested model."""
++    records: list[tuple[object, type, tuple[tuple[str, object], ...], bool]] = []
++    paths: set[Path] = set()
++    copies: dict[int, object] = {}
++
++    def visit(x: object) -> object:
++        """Inspect a shared subtree once. Immutable leaves need no further reads."""
++        if type(x) in (bytes, int, str) or x is None:
++            return x
++        if id(x) in copies:
++            return copies[id(x)]
++        if type(x) is tuple:
++            copies[id(x)] = tuple(visit(child) for child in x)
++            return copies[id(x)]
++        if type(x) is _PATH and isinstance(x, Path):
++            paths.add(x)
++            return Path(str(x))
++        if type(x) not in _RECORDS:
++            raise VerificationError("VR-USE unsupported request record")
++        if isinstance(x, BaseModel):
++            names = tuple(type(x).model_fields)
++        elif is_dataclass(x) and not isinstance(x, type):
++            names = tuple(f.name for f in fields(x))
++        else:
++            raise VerificationError("VR-USE unsupported mutable request value")
++        state = tuple((name, getattr(x, name)) for name in names)
++        records.append((x, type(x), state, hasattr(x, "__dict__")))
++        # Clone from exactly the edges that will be checked, never a second
++        # traversal of mutable records. Only the normal verifier admits this copy.
++        values = {name: visit(child) for name, child in state}
++        if isinstance(x, BaseModel):
++            copies[id(x)] = type(x).model_construct(_fields_set=set(values), **values)
++        else:
++            constructor: Callable[..., object] = type(x)
++            copies[id(x)] = constructor(**values)
++        return copies[id(x)]
++
++    try:
++        owned = visit(request)
++        if type(owned) is not cs.Request:
++            raise VerificationError("VR-USE invalid request")
++        # The normal cold path authenticates the bytes against the pinned digest.
++        # Require the same absolute file and observation around that check and use.
++        files = tuple(
++            (p, str(p.absolute()), file_observation(p.lstat())) for p in paths
++        )
++    except (AttributeError, OSError, RecursionError, TypeError) as exc:
++        raise VerificationError("VR-MAP invalid request or checker") from exc
++
++    def check() -> None:
++        """Reject replacements even if equal by Python coercion or numerical value."""
++        for obj, cls, state, has_dict in records:
++            if type(obj) is not cls or (has_dict and len(vars(obj)) != len(state)):
++                raise VerificationError("VR-USE changed record layout")
++            for name, original in state:
++                if getattr(obj, name, _active) is not original:
++                    raise VerificationError("VR-USE changed authenticated request")
++        try:
++            for p, absolute, observation in files:
++                if (
++                    str(p.absolute()) != absolute
++                    or file_observation(p.lstat()) != observation
++                ):
++                    raise VerificationError("VR-MAP changed checker")
++        except OSError as exc:
++            raise VerificationError("VR-MAP missing checker") from exc
++
++    return owned, check
++
++
++@contextmanager
++def session(
++    request: cs.Request, *, output: Literal["scalar", "mean"], uses: int = 1
++) -> Iterator[Callable[[cs.Request], Fraction]]:
++    """Prepare a private snapshot once. A different request needs its own admission."""
++    if type(request) is not cs.Request or type(uses) is not int or uses < 1:
++        raise VerificationError("VR-USE invalid admission")
++    owned, check = _capture(request)
++    if type(output) is not str:
++        raise VerificationError("VR-PLAN invalid output")
++    if output == "scalar":
++        evaluate = scalar.prepare(owned).evaluate
++    elif output == "mean":
++        plan = gram.prepare_mean(owned, uses=uses)
++        if plan is None:
++            raise VerificationError("VR-PLAN expected a dot collection")
++        evaluate = plan.run
++    else:
++        raise VerificationError("VR-PLAN invalid output")
++    check()
++
++    owner, thread, key = os.getpid(), current_thread(), object()
++    token = _active.set(key)
++    held: tuple[cs.Request, Callable[[], None], Callable[[], Fraction]] | None = (
++        request,
++        check,
++        evaluate,
++    )
++
++    def require_current(current: cs.Request) -> None:
++        """Check the dynamic call context as well as the lifetime of this handle."""
++        if (
++            held is None
++            or current is not held[0]
++            or _active.get() is not key
++            or os.getpid() != owner
++            or current_thread() is not thread
++        ):
++            raise VerificationError("VR-USE foreign or expired admission")
++
++    def run(current: cs.Request) -> Fraction:
++        """Guard dispatch and delivery. Invalidate on integrity failure."""
++        nonlocal held
++        require_current(current)
++        assert held is not None
++        _, validate, execute = held
++        try:
++            validate()
++            value = execute()
++            require_current(current)
++            validate()
++            return value
++        except BaseException:
++            held = None
++            raise
++
++    try:
++        yield run
++    finally:
++        held = None
++        _active.reset(token)
+diff --git a/tests/conftest.py b/tests/conftest.py
+index ee7cc8ba4169157ad41a0a999a50a9e6aa3fc398..00fc15b1ffc4ef439c1680a1ea8573d88bc7356f 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -41,6 +41,7 @@ TIER_BY_MODULE = {
+     "test_portable_sharing": "integration",
+     "test_portable_planning": "integration",
+     "test_portable_gram": "integration",
++    "test_portable_reuse": "integration",
+     "test_portable_prepared": "integration",
+     "test_portable_scheduling": "integration",
+     "test_portable_sharing_replay": "integration",
+@@ -149,6 +150,7 @@ DOMAIN_BY_MODULE = {
+     "test_portable_sharing": "domain_artifacts",
+     "test_portable_planning": "domain_artifacts",
+     "test_portable_gram": "domain_artifacts",
++    "test_portable_reuse": "domain_artifacts",
+     "test_portable_prepared": "domain_artifacts",
+     "test_portable_scheduling": "domain_artifacts",
+     "test_portable_sharing_replay": "domain_artifacts",
+diff --git a/tests/test_portable_reuse.py b/tests/test_portable_reuse.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6482d76daf7a8a7c5a00cbfc3748db043ac0e3b
+--- /dev/null
++++ b/tests/test_portable_reuse.py
+@@ -0,0 +1,208 @@
++"""Check scoped reuse, authenticating the complete request before any dispatch."""
++
++from concurrent.futures import ThreadPoolExecutor
++from contextvars import copy_context
++from dataclasses import replace
++from fractions import Fraction
++from shutil import copyfile
++
++import numpy as np
++import pytest
++
++from tests import _sharing_cases
++from tests._sharing_cases import CHECKER, pair, repeated
++from tests.test_portable_gram import _bank
++from viper import _portable_energy as energy
++from viper import _portable_gram as gram
++from viper import _portable_reuse as reuse
++from viper import _portable_sharing as cs
++from viper.evidence import VerificationError
++
++_setup = _sharing_cases.sharing_environment
++
++
++def test_once_per_binding(monkeypatch):
++    """Count each projection and every arithmetic dispatch across two admissions."""
++    r = pair()
++    log = []
++    verify, total = cs.verify_projection, gram.Gram.mean
++
++    def read(*args):
++        log.append("read")
++        return verify(*args)
++
++    def mean(g):
++        log.append("compute")
++        return total(g)
++
++    monkeypatch.setattr(cs, "verify_projection", read)
++    monkeypatch.setattr(gram.Gram, "mean", mean)
++    for _ in range(2):
++        with reuse.session(r, output="mean") as run:
++            assert [run(r) for _ in range(3)] == [Fraction(9, 2)] * 3
++    assert log == (["read"] * 2 + ["compute"] * 3) * 2
++
++
++def test_foreign_request():
++    """Another owner, batch, execution or equal replacement needs new admission."""
++    r = repeated()
++    replacements = [
++        replace(r, scope=replace(r.scope, **{k: "different"})) for k in vars(r.scope)
++    ]
++    with reuse.session(r, output="scalar") as run:
++        for other in [*replacements, replace(r, batches=("b",)), replace(r)]:
++            with pytest.raises(VerificationError, match="foreign"):
++                run(other)
++        assert run(r) == 40
++
++
++def test_lifetime(monkeypatch):
++    """Restrict even copied execution contexts to the admitting worker lifetime."""
++    r = repeated()
++    with reuse.session(r, output="scalar") as outer:
++        inherited = copy_context()
++        with reuse.session(r, output="scalar") as inner:
++            with pytest.raises(VerificationError, match="foreign"):
++                outer(r)
++            assert inner(r) == 40
++        with (
++            ThreadPoolExecutor(1) as pool,
++            pytest.raises(VerificationError, match="foreign"),
++        ):
++            pool.submit(inherited.run, outer, r).result()
++        with monkeypatch.context() as m:
++            m.setattr(reuse.os, "getpid", lambda: -1)
++            with pytest.raises(VerificationError, match="foreign"):
++                outer(r)
++        assert outer(r) == 40
++    with pytest.raises(VerificationError, match="expired"):
++        inherited.run(outer, r)
++
++
++@pytest.mark.parametrize(
++    "field",
++    [
++        "ordinal",
++        "keys",
++        "artifact",
++        "projection",
++        "axis",
++        "name",
++        "pin",
++        "batches",
++        "owner",
++        "fields",
++        "bindings",
++        "layout",
++    ],
++)
++def test_mutated_record(field):
++    """Change one frozen field in place, then restore it after rejection."""
++    r = repeated()
++    c = r.calls[0]
++    expr = c.fields[0].expression
++    assert isinstance(expr, cs.ex.Dot) and isinstance(expr.left, cs.ex.VectorSub)
++    changes = {
++        "ordinal": (c, "ordinal", True),
++        "keys": (c.bindings[0][1], "keys", (4, 12)),
++        "artifact": (c, "artifact", c.artifact + b"!"),
++        "projection": (c, "projection", b"{}"),
++        "axis": (expr.left.left, "axis", ("y", "x")),
++        "name": (c.fields[0], "name", "other"),
++        "pin": (c.pin.pin, "attempt", True),
++        "batches": (r, "batches", ("B",)),
++        "owner": (r.scope, "owner", "foreign"),
++        "fields": (c, "fields", ()),
++        "bindings": (c, "bindings", c.bindings[::-1]),
++        "layout": (c.fields[0], "extra", 1),
++    }
++    obj, name, value = changes[field]
++    old = getattr(obj, name, None)
++    with reuse.session(r, output="scalar") as run:
++        try:
++            object.__setattr__(obj, name, value)
++            with pytest.raises(VerificationError, match="VR-USE"):
++                run(r)
++        finally:
++            if field == "layout":
++                object.__delattr__(obj, name)
++            else:
++                object.__setattr__(obj, name, old)
++        with pytest.raises(VerificationError, match="expired"):
++            run(r)
++
++
++def test_checker_replacement(tmp_path):
++    """Replacing the authenticated executable invalidates even a warm plan."""
++    r = repeated()
++    c = r.calls[0]
++    f = tmp_path / "checker"
++    copyfile(CHECKER, f)
++    f.chmod(0o700)
++    r = replace(r, calls=(replace(c, pin=replace(c.pin, checker=f)),))
++    with reuse.session(r, output="scalar") as run:
++        assert run(r) == 40
++        f.rename(tmp_path / "old")
++        f.write_bytes(b"changed")
++        with pytest.raises(VerificationError, match="checker"):
++            run(r)
++
++
++def test_bad_last_projection():
++    """Reject a bad later binding before exposing any reusable plan."""
++    r = pair()
++    bad = replace(r.calls[1], projection=b"{}")
++    with (
++        pytest.raises(VerificationError, match="VR-MAP"),
++        reuse.session(replace(r, calls=(r.calls[0], bad)), output="mean"),
++    ):
++        pytest.fail("exposed a partial plan")
++
++
++def test_changed_during_execution(monkeypatch):
++    """A post-dispatch change must prevent the result from escaping."""
++    r = repeated()
++    prepare = reuse.scalar.prepare
++
++    def intercept(owned):
++        plan = prepare(owned)
++
++        def changed():
++            result = plan.evaluate()
++            object.__setattr__(r, "batches", ("changed",))
++            return result
++
++        return replace(plan, evaluate=changed)
++
++    monkeypatch.setattr(reuse.scalar, "prepare", intercept)
++    with (
++        reuse.session(r, output="scalar") as run,
++        pytest.raises(VerificationError, match="changed"),
++    ):
++        run(r)
++
++
++@pytest.mark.parametrize("uses", [1, 1000])
++def test_live_numerical_work(uses, monkeypatch):
++    """Recompute an exact rational from prepared native words on every use."""
++    a = np.array([[1, 2], [-3, 4], [5, 0]], dtype="f4")
++    r = _bank(a, [(0, 1), (1, 2), (0, 2)])
++    calls = []
++    original = energy.prepare32
++
++    def capture(x, u):
++        p = original(x, u)
++        if p is None:
++            return None
++
++        def evaluate():
++            calls.append(p.mode)
++            return p.run()
++
++        return replace(p, run=evaluate)
++
++    monkeypatch.setattr(energy, "prepare32", capture)
++    with reuse.session(r, output="mean", uses=uses) as run:
++        assert [run(r) for _ in range(7)] == [Fraction(-5, 3)] * 7
++    if energy._LIB is not None:
++        assert calls == ["prefix" if uses == 1 else "packed"] * 7

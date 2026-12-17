@@ -1,0 +1,88 @@
+"""Time full admissions, guarded repeats and prepared arithmetic separately."""
+
+import hashlib, json, platform, sys
+from fractions import Fraction
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns as clock
+import numpy as np
+from viper import _portable_gram as gram, _portable_prepared as scalar
+from viper import _portable_reuse as reuse
+from tests.test_portable_gram import _bank
+from tests._sharing_cases import repeated
+
+
+def durations(methods, target, number):
+    raw = {k: [] for k in methods}
+    for i in range(number):
+        for key in list(methods)[:: 1 if i % 2 else -1]:
+            f = methods[key]
+            t = clock()
+            result = f()
+            raw[key].append(clock() - t)
+            if key not in ("f32", "f64"):
+                assert result == target
+    return raw
+
+
+def sweep(req, output, target, mat=None):
+    def fresh():
+        return (
+            gram.prepare_mean(req).run()
+            if output == "mean"
+            else scalar.prepare(req).evaluate()
+        )
+
+    def enter():
+        with reuse.session(req, output=output, uses=100) as execute:
+            return execute(req)
+
+    times = durations(dict(fresh=fresh, enter=enter), target, 7)
+    bare = (
+        gram.prepare_mean(req, uses=100).run
+        if output == "mean"
+        else scalar.prepare(req).evaluate
+    )
+
+    def numpy(x):
+        y = x.sum(axis=0)
+        z = x.ravel()
+        return lambda: (y @ y - z @ z) / (len(x) * (len(x) - 1))
+
+    with reuse.session(req, output=output, uses=100) as run:
+        methods = dict(guarded=lambda: run(req), bare=bare)
+        if mat is not None:
+            methods.update(f32=numpy(mat), f64=numpy(mat.astype("f8")))
+        durations(methods, target, 11)
+        times.update(durations(methods, target, 151))
+    ns = {k: median(v) for k, v in times.items()}
+    print(
+        output,
+        "us",
+        {k: round(v / 1e3, 3) for k, v in ns.items()},
+        "p95",
+        sorted(times["guarded"])[143] / 1e3,
+        flush=True,
+    )
+    return dict(exact=str(target), times=times)
+
+
+a = np.random.default_rng(241717).standard_normal((19, 2000)).astype("f4")
+pairs = [(i, j) for i in range(19) for j in range(i + 1, 19)]
+r = _bank(a, pairs)
+# Independent exact integer sum over all pairs.
+scale = max(float(x).as_integer_ratio()[1] for x in a.flat)
+z = [[int(float(x) * scale) for x in row] for row in a]
+target = Fraction(
+    sum(sum(u * v for u, v in zip(z[i], z[j], strict=True)) for i, j in pairs),
+    len(pairs) * scale**2,
+)
+report = dict(
+    machine=platform.machine(),
+    python=platform.python_version(),
+    numpy=np.__version__,
+    input_sha=hashlib.sha256(a.tobytes()).hexdigest(),
+    mean=sweep(r, "mean", target, a),
+    distance=sweep(repeated(), "scalar", Fraction(40)),
+)
+Path(sys.argv[1]).write_text(json.dumps(report, separators=(",", ":")) + "\n")

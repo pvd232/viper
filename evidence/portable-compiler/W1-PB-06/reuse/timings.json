@@ -1,0 +1,120 @@
+{
+  "mac": {
+    "machine": "arm64",
+    "python": "3.14.10",
+    "numpy": "2.5.5",
+    "input_sha": "8abf1044db08deb7b2b5ced5f24f459459b758fe4fea2b14476b0e9d309c7008",
+    "mean": {
+      "exact": "41356231221652597289645/25235145892834666610688",
+      "median_us": {
+        "fresh": 287169.75,
+        "enter": 285180.208,
+        "guarded": 185.5,
+        "bare": 5.292,
+        "f32": 3.542,
+        "f64": 9.625
+      },
+      "guarded_p95_us": 205.791,
+      "recheck_vs_repeat_ratio": 1548.0849056603774
+    },
+    "distance": {
+      "exact": "40",
+      "median_us": {
+        "fresh": 115282.042,
+        "enter": 117918.708,
+        "guarded": 18.75,
+        "bare": 2.333
+      },
+      "guarded_p95_us": 19.417,
+      "recheck_vs_repeat_ratio": 6148.375573333334
+    },
+    "different": {
+      "digest": "2f920ac8b35df9f179d3b7a7ac8b2ed544ba340e4bd0bec0fea7ca91e03a18b9",
+      "answers": 144,
+      "unique_edges": 116,
+      "median_ms": {
+        "separate": 2122.7612085,
+        "receipt": 521.690771,
+        "grouped": 378.7431875
+      },
+      "range_ms": {
+        "separate": [
+          1916.252291,
+          2491.665375
+        ],
+        "receipt": [
+          474.754792,
+          1196.372375
+        ],
+        "grouped": [
+          288.3945,
+          696.707916
+        ]
+      },
+      "ratios": {
+        "separate": 1.0,
+        "receipt": 4.069002801086546,
+        "grouped": 5.60475086697104
+      }
+    }
+  },
+  "linux": {
+    "machine": "x86_64",
+    "python": "3.14.6",
+    "numpy": "2.5.5",
+    "input_sha": "8abf1044db08deb7b2b5ced5f24f459459b758fe4fea2b14476b0e9d309c7008",
+    "mean": {
+      "exact": "41356231221652597289645/25235145892834666610688",
+      "median_us": {
+        "fresh": 362744.23,
+        "enter": 365611.461,
+        "guarded": 350.84,
+        "bare": 11.63,
+        "f32": 10.72,
+        "f64": 13.84
+      },
+      "guarded_p95_us": 613.92,
+      "recheck_vs_repeat_ratio": 1033.9306521491278
+    },
+    "distance": {
+      "exact": "40",
+      "median_us": {
+        "fresh": 145950.948,
+        "enter": 146642.089,
+        "guarded": 27.44,
+        "bare": 4.23
+      },
+      "guarded_p95_us": 42.97,
+      "recheck_vs_repeat_ratio": 5318.912099125364
+    },
+    "different": {
+      "digest": "2f920ac8b35df9f179d3b7a7ac8b2ed544ba340e4bd0bec0fea7ca91e03a18b9",
+      "answers": 144,
+      "unique_edges": 116,
+      "median_ms": {
+        "separate": 2255.0343475,
+        "receipt": 686.9902195,
+        "grouped": 389.5315535
+      },
+      "range_ms": {
+        "separate": [
+          2223.285519,
+          5538.714062
+        ],
+        "receipt": [
+          637.161688,
+          1333.597222
+        ],
+        "grouped": [
+          374.14902,
+          810.531334
+        ]
+      },
+      "ratios": {
+        "separate": 1.0,
+        "receipt": 3.2824839182444867,
+        "grouped": 5.789092891803437
+      }
+    }
+  }
+}

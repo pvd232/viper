@@ -1,0 +1,1184 @@
+diff --git a/lean/Portable/Certification/Direct.lean b/lean/Portable/Certification/Direct.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ca7ac7f5a0b907fc81705c811f177e91ec18de2
+--- /dev/null
++++ b/lean/Portable/Certification/Direct.lean
+@@ -0,0 +1,76 @@
++import Portable.Binary32
++import Portable.Certification.Energy
++
++/-! A running sum gives every unordered dot once, without a matrix of products. -/
++namespace Portable.Certification.Prepared
++
++/-- Remove a common binary scale directly from a word. An exponent of
++zero uses no hidden bit. Either sign of zero can use every base. -/
++def directUnits (w base : Nat) : Int :=
++  let e := (w / 2^23) % 256
++  let m := w % 2^23 + (if e = 0 then 0 else 2^23)
++  let v : Nat := m * 2^((e-1)-base)
++  if w < 2^31 then v else -(v : Int)
++
++/-- The shift removed from units32 is base = lowest nonzero level minus one. -/
++theorem direct_units (w base : Nat)
++    (span : base ≤ (w / 2^23) % 256 - 1 ∨
++      ((w / 2^23) % 256 = 0 ∧ w % 2^23 = 0)) :
++    units32 w = directUnits w base * (2:Int)^base := by
++  have scale (m e : Nat) (h : base ≤ e) :
++      (m * 2^e : Nat) = (m * 2^(e-base)) * 2^base := by
++    rw [Nat.mul_assoc, ← Nat.pow_add, Nat.sub_add_cancel h]
++  unfold units32 directUnits
++  dsimp only
++  by_cases zero : (w / 2^23) % 256 = 0
++  · rcases span with h | ⟨_,h⟩
++    · have : base = 0 := by omega
++      simp [zero,this]
++    · simp [zero,h]
++  · have h : base ≤ (w / 2^23) % 256 - 1 := by omega
++    simp only [ite_eq_right zero, Nat.add_comm (w % 2^23), scale _ _ h]
++    split <;> simp [Int.neg_mul]
++
++/-- Process an arbitrary suffix with an initial prefix sum and accumulator. -/
++theorem prefix_products (xs : List Int) (s a : Int) :
++    xs.foldl (fun p x => (p.1+x, p.2+p.1*x)) (s,a) =
++      (s+xs.sum, a+s*xs.sum+pairSum xs) := by
++  induction xs generalizing s a with
++  | nil => simp [pairSum]
++  | cons x rest ih =>
++    rw [List.foldl_cons, ih, List.sum_cons, pairSum]
++    simp only [Prod.mk.injEq]
++    constructor <;> grind
++
++/-- Adding the per-coordinate prefix results agrees with the energy identity. -/
++theorem prefix_panel (cols : List (List Int)) :
++    (cols.map fun xs =>
++      (xs.foldl (fun p x => (p.1+x,p.2+p.1*x)) (0,0)).2).sum =
++      ((cols.map fun xs => xs.sum*xs.sum).sum -
++       (cols.map fun xs => (xs.map fun x => x*x).sum).sum) / 2 := by
++  rw [panel_total]
++  simp [prefix_products]
++
++/-- Bound any partial accumulation by the number of processed products
++times the maximum coordinate and the maximum prefix magnitude. -/
++theorem prefix_bound (ps : List (Int × Int)) (n w m : Nat)
++    (count : ps.length ≤ w*n)
++    (small : ∀ p ∈ ps, p.1.natAbs ≤ n*m ∧ p.2.natAbs ≤ m)
++    (safe : w*((n*m)*(n*m)) < 2^127) : (dotZ ps).natAbs < 2^127 := by
++  have reorder : w*((n*m)*(n*m)) = w*n*((n*m)*m) := by grind
++  rw [reorder] at safe
++  apply Nat.lt_of_le_of_lt _ safe
++  apply Nat.le_trans _ (Nat.mul_le_mul_right _ count)
++  clear count safe
++  induction ps with
++  | nil => simp [dotZ]
++  | cons p ps ih =>
++    obtain ⟨a,b⟩ := small p (by simp)
++    have tail := ih (fun q h => small q (by simp [h]))
++    change (p.1*p.2 + dotZ ps).natAbs ≤ _
++    rw [List.length_cons, Nat.succ_mul, Nat.add_comm _ (n*m*m)]
++    apply Nat.le_trans (Int.natAbs_add_le _ _)
++    rw [Int.natAbs_mul]
++    exact Nat.add_le_add (Nat.mul_le_mul a b) tail
++
++end Portable.Certification.Prepared
+diff --git a/lean/Portable/Certification/Reuse.lean b/lean/Portable/Certification/Reuse.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e05b8f2f78c842c0b9a951a27a9c8fe4bb3d123
+--- /dev/null
++++ b/lean/Portable/Certification/Reuse.lean
+@@ -0,0 +1,140 @@
++import Portable.Certification.Sharing
++
++/-! Reusing a successful projected discovery under an unchanged admission.
++The concrete guard must imply equality of the decoded request and scope. -/
++namespace Portable.Certification.Reuse
++
++open Sharing
++
++/-- One admission binds the worker, original projections and ordered fields.
++The stamp includes the execution, authorization and checker observation. -/
++structure Input where
++  worker : Nat
++  stamp : List String
++  calls : List CallProjection
++  fields : Fields
++
++abbrev Graph := List (Occ × ((String × String × String × String × String) × Nat × Nat))
++
++def fresh (hash : Tree P.Key → Nat) (x : Input) :=
++  discoverProjected hash x.calls x.fields
++
++/-- Admit only a graph that was discovered from this very request. -/
++structure Held (hash : Tree P.Key → Nat) where
++  input : Input
++  graph : Graph
++  verified : fresh hash input = .ok graph
++
++variable {hash : Tree P.Key → Nat}
++
++/-- Operational guard. Its host implementation can conservatively refuse reuse. -/
++def reuse (h : Held hash) (live same : Bool) : Option Graph :=
++  if live && same then some h.graph else none
++
++/-- A successful guarded read agrees with fresh discovery, with the same
++ordered occurrences. The host equality guard need only be sound. -/
++theorem reuse_exact (h : Held hash) (now : Input) (live same : Bool)
++    (sound : same = true → now = h.input) (g : Graph)
++    (ok : reuse h live same = some g) :
++    live = true ∧ now = h.input ∧ fresh hash now = .ok g ∧
++    g.map Prod.fst = occurrences now.fields := by
++  cases live <;> cases same <;> simp [reuse] at ok
++  have eq := sound rfl
++  subst now
++  subst g
++  have good := (projected_success_iff hash h.input.calls h.input.fields h.graph).mp h.verified
++  have order := discovery_complete hash (projectedEnv h.input.calls) h.input.fields
++  rw [good.2, Option.map_some] at order
++  refine ⟨rfl, rfl, h.verified, ?_⟩
++  split at order
++  · exact Option.some.inj order
++  · contradiction
++
++/-- Changed scope, checker, ordered bindings or call contents preclude a hit. -/
++theorem reject_changed (h : Held hash) (now : Input) (live same : Bool)
++    (sound : same = true → now = h.input) (bad : live = false ∨ now ≠ h.input) :
++    reuse h live same = none := by
++  cases live <;> cases same <;> simp_all [reuse]
++
++/-- Apply any partial evaluator again. Its failure is preserved as well. -/
++theorem run_again {α : Type} (f : Graph → Option α) (h : Held hash)
++    (now : Input) (live same : Bool) (sound : same = true → now = h.input)
++    (ok : live && same) :
++    (reuse h live same).bind f = (fresh hash now).toOption.bind f := by
++  obtain ⟨l,s⟩ := Bool.and_eq_true_iff.mp ok
++  rw [sound s, h.verified]
++  simp [reuse,l,s,Except.toOption]
++
++/-- IDs refer to retained objects inside one worker. The immutable leaf store
++is fixed for the lifetime of the snapshot. Record edges include the type tag
++and each field reference, and files include path, device, inode and both clocks. -/
++structure Snapshot where
++  process : Nat
++  thread : Nat
++  token : Nat
++  root : Nat
++  records : List (Nat × Nat × List Nat)
++  files : List (String × Nat × Nat × Nat × Nat)
++  deriving DecidableEq
++
++def guarded (saved entry exit : Snapshot) (live : Bool) :=
++  live && decide (entry = saved) && decide (exit = saved)
++
++/-- Checking the retained record graph on both sides of execution is sufficient
++for the same decoded interpretation at each endpoint, for any fixed leaf store. -/
++theorem endpoints (decode : Snapshot → Input) (saved entry exit : Snapshot) (live : Bool)
++    (ok : guarded saved entry exit live = true) :
++    live = true ∧ decode entry = decode saved ∧ decode exit = decode saved := by
++  simp [guarded] at ok
++  obtain ⟨⟨l,rfl⟩,rfl⟩ := ok
++  exact ⟨l,rfl,rfl⟩
++
++/-- With this guard, the exact fresh projected graph and all its ordered
++occurrences are available at delivery. No injective hash assumption is needed. -/
++theorem delivery (h : Held hash) (decode : Snapshot → Input)
++    (saved entry exit : Snapshot) (live : Bool) (bound : decode saved = h.input)
++    (ok : guarded saved entry exit live = true) :
++    fresh hash (decode exit) = .ok h.graph ∧
++    h.graph.map Prod.fst = occurrences (decode entry).fields := by
++  obtain ⟨_,e,x⟩ := endpoints decode saved entry exit live ok
++  rw [e,x,bound]
++  exact (reuse_exact h h.input true true (fun _ => rfl) h.graph rfl).2.2
++
++/-- Only the projection fact is retained. Its type fixes all checked sources,
++ordered role selections, pins and replies. It carries no result or graph. -/
++structure Bank where
++  calls : List CallProjection
++  nonempty : calls.isEmpty = false
++  checked : calls.all CallProjection.accept = true
++
++/-- Rebuild every field-dependent obligation against the fixed bank.
++The scope, ordinal, role and path checks still see the new fields. -/
++def derive (b : Bank) (hash : Tree P.Key → Nat) (fs : Fields) :=
++  let env := projectedEnv b.calls
++  if decide ((fs.map fun f => f.1.call).eraseDups = List.range b.calls.length) &&
++      decide ((fs.map fun f => scope f.1).Pairwise Eq) &&
++      fs.all (fun f => ordered env fs f.1.call) &&
++      (records fs).all (fun r => P.bound (env r.1.call) r.2) then
++    match discover hash env fs with
++    | some graph => Except.ok graph
++    | none => Except.error "VR-USE"
++  else Except.error "VR-MAP"
++
++/-- Every new field list, including malformed ones, gets exactly the original
++discovery result or error. No theorem about a previous formula is required. -/
++theorem derive_eq (b : Bank) (hash : Tree P.Key → Nat) (fs : Fields) :
++    derive b hash fs = discoverProjected hash b.calls fs := by
++  have yes : (!b.calls.isEmpty && b.calls.all CallProjection.accept) = true := by
++    rw [b.nonempty, b.checked]
++    rfl
++  simp only [derive, discoverProjected, sourcesReady, yes, Bool.true_and]
++  rfl
++
++/-- A fresh receiver can select its own hash and fields. No saved graph or
++claim of agreement between workers enters the independent discovery. -/
++theorem new_fields (b : Bank) (hash : Tree P.Key → Nat) (fs : Fields) (g : Graph) :
++    derive b hash fs = .ok g ↔ sourcesReady b.calls fs = true ∧
++      discover hash (projectedEnv b.calls) fs = some g := by
++  rw [derive_eq, projected_success_iff]
++
++end Portable.Certification.Reuse
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index bdfaaef0a9659ad78f7b708b12c701186c058497..6fc19ebef456dafa749c8e71f5d3387a4be8f854 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,5 @@
++import Portable.Certification.Reuse
++import Portable.Certification.Direct
+ import Portable.Certification.Energy
+ import Portable.Certification.Adaptive
+ import Portable.Certification.Moments
+@@ -37,6 +39,17 @@ open Lean in
+ run_cmd do
+   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+   let claims := #[
++    ``Portable.Certification.Reuse.reuse_exact,
++    ``Portable.Certification.Reuse.reject_changed,
++    ``Portable.Certification.Reuse.run_again,
++    ``Portable.Certification.Reuse.endpoints,
++    ``Portable.Certification.Reuse.delivery,
++    ``Portable.Certification.Reuse.derive_eq,
++    ``Portable.Certification.Reuse.new_fields,
++    ``Portable.Certification.Prepared.direct_units,
++    ``Portable.Certification.Prepared.prefix_products,
++    ``Portable.Certification.Prepared.prefix_panel,
++    ``Portable.Certification.Prepared.prefix_bound,
+     ``Portable.Certification.Prepared.magnitude_energy,
+     ``Portable.Certification.Prepared.scaled_energy,
+     ``Portable.Certification.Prepared.fused_energy,
+diff --git a/src/viper/_portable_energy.c b/src/viper/_portable_energy.c
+index 397b7c74405ef044426d93d727b69df58d0421e8..8c6c132da3630c1505e594240de994b53ef8fe0d 100644
+--- a/src/viper/_portable_energy.c
++++ b/src/viper/_portable_energy.c
+@@ -71,3 +71,78 @@ void energies(const Job *a, const Job *b, U64 *out) {
+     evaluate(a, out);
+     if (b) evaluate(b, out + 2);
+ }
++
++/* For a finite binary32 word, value = signed significand * 2^(level - 150).
++   Zeros need no precision. Subnormals and the first normal share level 1. */
++typedef long long S64;
++typedef __int128 S128;
++
++static U32 level(U32 word) {
++    U32 e = (word >> 23) & 255;
++    return e ? e : 1;
++}
++
++static U32 coefficient(U32 word) {
++    return (word & 0x7fffff) | ((U32)((word & 0x7f800000) != 0) << 23);
++}
++
++static S64 scaled(U32 word, U32 base) {
++    /* Zero can have a lower level than base. Its coefficient is still zero. */
++    S64 v = (S64)coefficient(word) << ((level(word) - base) & 63);
++    S64 sign = -(S64)(word >> 31);
++    return (v ^ sign) - sign;
++}
++
++/* Scan unsigned magnitudes so neither NaNs nor subnormals need FP arithmetic. */
++U32 span32(const U32 *x, U64 n) {
++    U32 lo = 0x7fffffff, hi = 0;
++    for (U64 i = 0; i < n; ++i) {
++        U32 a = x[i] & 0x7fffffff;
++        U32 nz = a ? a : 0x7fffffff;
++        if (nz < lo) lo = nz;
++        if (a > hi) hi = a;
++    }
++    return (level(hi ? lo : 0) << 8) | level(hi);
++}
++
++/* Before row r, sums[j] contains rows 0 .. r-1 of coordinate j.
++   Multiplying once by that prefix includes each earlier row exactly once. */
++void prefix32(const U32 *restrict x, U64 rows, U64 width, U32 base,
++              S64 *restrict sums, U64 *restrict out) {
++    S128 total = 0;
++    for (U64 j = 0; j < width; ++j) sums[j] = scaled(x[j], base);
++    for (U64 i = 1; i < rows; ++i) {
++        for (U64 j = 0; j < width; ++j) {
++            S64 v = scaled(x[i*width+j], base);
++            total += (S128)sums[j] * v;
++            sums[j] += v;
++        }
++    }
++    emit((U128)total, out);
++}
++
++/* Counting sort by exponent while computing the independent column sums.
++   The caller has established the nonzero span and every accumulation bound. */
++void pack32(const U32 *restrict x, U64 rows, U64 width, U32 base,
++            U32 *restrict digits, U64 *restrict ends, S64 *restrict sums) {
++    U64 n = rows * width;
++    for (U64 i = 0; i < n; ++i) {
++        U32 a = x[i] & 0x7fffffff;
++        U32 g = a ? level(a)-base : 0;
++        ++ends[g];
++    }
++    U64 pos[64], offset = 0;
++    for (U32 g = 0; g < 64; ++g) {
++        pos[g] = offset;
++        offset += ends[g];
++        ends[g] = offset;
++    }
++    for (U64 i = 0; i < rows; ++i) {
++        for (U64 j = 0; j < width; ++j) {
++            U32 word = x[i*width+j];
++            U32 g = (word & 0x7fffffff) ? level(word)-base : 0;
++            digits[pos[g]++] = coefficient(word);
++            sums[j] += scaled(word, base);
++        }
++    }
++}
+diff --git a/src/viper/_portable_energy.py b/src/viper/_portable_energy.py
+index e15ab2a22b4e6f725f8484244af405488a54a63c..62272d711cb18334e68cebe5e4c46e063de207f0 100644
+--- a/src/viper/_portable_energy.py
++++ b/src/viper/_portable_energy.py
+@@ -7,12 +7,16 @@ import subprocess
+ import sys
+ from collections.abc import Callable
+ from dataclasses import dataclass
++from fractions import Fraction
++from functools import lru_cache
+ from pathlib import Path
+ from tempfile import TemporaryDirectory
+ 
+ import numpy as np
+ from numpy.typing import NDArray
+ 
++from .evidence import VerificationError
++
+ _SOURCE = Path(__file__).with_suffix(".c")
+ _U64 = (1 << 64) - 1
+ _Result = ct.c_uint64 * 2
+@@ -76,6 +80,13 @@ def _load() -> ct.CDLL | None:
+         ct.POINTER(ct.c_uint64),
+     ]
+     lib.energies.restype = None
++    ptr, size, word = ct.c_void_p, ct.c_uint64, ct.c_uint32
++    lib.span32.argtypes = [ptr, size]
++    lib.span32.restype = word
++    lib.prefix32.argtypes = [ptr, size, size, word, ptr, ptr]
++    lib.prefix32.restype = None
++    lib.pack32.argtypes = [ptr, size, size, word, ptr, ptr, ptr]
++    lib.pack32.restype = None
+     return lib
+ 
+ 
+@@ -185,16 +196,109 @@ def difference(
+     lhs, rhs = _plan(left, native, fold), _plan(right, native, fold)
+     if lhs is None or rhs is None:
+         return None
++    return lhs[0], rhs[0], _difference(lhs[1], rhs[1])
++
++
++def _difference(a: _Job, b: _Job) -> Callable[[], int]:
++    """Retain two prepared jobs and subtract after unsigned reconstruction."""
++    assert _LIB is not None
+     evaluate = _LIB.energies
+     result = ct.c_uint64 * 4
+-    a, b = lhs[1], rhs[1]
+ 
+     def run() -> int:
+         out = result()
+         evaluate(a, b, out)
+         return ((out[1] - out[3]) << 64) + out[0] - out[2]
+ 
+-    return lhs[0], rhs[0], run
++    return run
++
++
++@dataclass(frozen=True, slots=True)
++class PairMean:
++    """A scalar reduction with its predicted work over the expected uses."""
++
++    mode: str
++    costs: tuple[tuple[str, int], ...]
++    run: Callable[[], Fraction]
++
++
++@lru_cache(maxsize=128)
++def _work(rows: int, width: int, uses: int) -> tuple[tuple[str, int], ...]:
++    """Cache dimension-only work estimates. Each input is checked afresh."""
++    size = rows * width
++    # Relative work units. A prefix product includes a wide multiply and decode.
++    # Packing counts exponents, scatters digits, and plans the combined row.
++    prefix = 12 * size * uses
++    packed = 40 * size + 512 * width + (size + 5 * width) * uses
++    return (("prefix", prefix), ("packed", packed))
++
++
++def prepare32(values: NDArray[np.uint32], uses: int = 1) -> PairMean | None:
++    """Mean of all distinct unordered row dots from finite binary32 encodings."""
++    if type(uses) is not int or uses < 1:
++        raise ValueError("expected uses must be a positive integer")
++    lib = _LIB
++    if lib is None or type(values) is not np.ndarray or values.dtype != np.uint32:
++        return None
++    if values.ndim != 2 or values.shape[0] < 2 or not values.shape[1]:
++        return None
++
++    # Capture bytes once. The range scan and both execution paths see the same bits.
++    rows, width = values.shape
++    x = _ptr(values)
++    span = lib.span32(x, values.size)
++    base, high = divmod(span, 256)
++    if high == 255:
++        raise VerificationError("VR-MAP invalid binary32")
++
++    # Every scaled magnitude is strictly below 2**bits, including subnormals.
++    bits = 24 + high - base
++    peak = (1 << bits) - 1
++    if rows * peak >= 1 << 62 or width * (rows * peak) ** 2 >= 1 << 127:
++        return None
++
++    # Each product has the scale twice. Positive scales go into the numerator.
++    exponent = 2 * (base - 150)
++    divisor = (rows * (rows - 1) // 2) << max(0, -exponent)
++    shift = max(0, exponent)
++    costs = _work(rows, width, uses)
++    mode = min(costs, key=lambda item: item[1])[0]
++
++    if mode == "prefix":
++        execute = lib.prefix32
++        scratch = ct.c_int64 * width
++
++        def direct() -> Fraction:
++            # Call-local scratch makes simultaneous evaluations independent.
++            out = _Result()
++            execute(x, rows, width, base, scratch(), out)
++            value = (ct.c_int64(out[1]).value << 64) + out[0]
++            return Fraction(value << shift, divisor)
++
++        return PairMean(mode, costs, direct)
++
++    # Bounded counting sort. Coefficients are at most 24 bits by construction.
++    digits = np.empty(values.size, dtype=np.uint32)
++    ends = np.zeros(64, dtype=np.uint64)
++    sums = np.zeros(width, dtype=np.int64)
++    lib.pack32(
++        x, rows, width, base, digits.ctypes.data, ends.ctypes.data, sums.ctypes.data
++    )
++    combined = _plan(sums, 1, 4)
++    if combined is None:
++        return None
++    groups = high - base + 1
++    args = (_ptr(digits), _ptr(ends[:groups]), _ptr(np.arange(groups, dtype=np.uint8)))
++    batch = min(values.size, _U64 // ((1 << 24) - 1) ** 2)
++    bank = _Job(*args, groups, batch, 0)
++    bank.owners = args
++    delta = _difference(combined[1], bank)
++
++    def packed() -> Fraction:
++        # Each unordered pair occurs twice after diagonal subtraction.
++        return Fraction((delta() // 2) << shift, divisor)
++
++    return PairMean(mode, costs, packed)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/src/viper/_portable_gram.py b/src/viper/_portable_gram.py
+index c9c0bc7a3f9ac808bb545d808742c2ba95c61aca..615cafa1302c85632b14f83649f6d0635f3fb549 100644
+--- a/src/viper/_portable_gram.py
++++ b/src/viper/_portable_gram.py
+@@ -1,5 +1,6 @@
+ """Prepare exact CPU Gram evaluations for authenticated direct dot requests."""
+ 
++from array import array
+ from collections.abc import Callable, Iterator
+ from dataclasses import dataclass, replace
+ from fractions import Fraction
+@@ -542,7 +543,7 @@ def _fixed(
+     return k, bound, _Kernel(stream, linear or total)
+ 
+ 
+-def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
++def _match(request: cs.Request) -> cs.Graph | None:
+     """Authenticate first. Leave other expressions to the ordinary evaluator."""
+     graph = cs.discover(request)
+     if any(
+@@ -556,6 +557,17 @@ def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
+         return None
+     if any(graph.nodes[i].op.tag != "dot" for _, i in graph.roots):
+         return None
++    return graph
++
++
++def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
++    """Retain the full ordered output interface."""
++    graph = _match(request)
++    return None if graph is None else _full(graph, prices)
++
++
++def _full(graph: cs.Graph, prices: Prices) -> Gram:
++    """Lower the admitted graph once, including the exact fallback."""
+     sources, denominator = source_rows(graph)
+     index = {node: i for i, node in enumerate(sources)}
+     pairs = []
+@@ -564,3 +576,42 @@ def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
+         pairs.append((index[a], index[b]))
+     k, bound, run = _compile(tuple(sources.values()), tuple(pairs), prices)
+     return Gram(tuple(addr for addr, _ in graph.roots), denominator**2, k, bound, run)
++
++
++def _words(rows: tuple[tuple[int, ...], ...]) -> NDArray[np.uint32]:
++    """Pack authenticated native words once per row, with no float round trip."""
++    if array("I").itemsize != 4:
++        return np.asarray(rows, dtype=np.uint32)
++    return np.stack([np.frombuffer(array("I", row), dtype=np.uint32) for row in rows])
++
++
++def prepare_mean(request: cs.Request, *, uses: int = 1) -> energy.PairMean | None:
++    """Prepare only the scalar mean when the caller consumes a complete panel."""
++    graph = _match(request)
++    if graph is None:
++        return None
++    if type(uses) is not int or uses < 1:
++        raise ValueError("expected uses must be a positive integer")
++    sources = {
++        i: node.op.source for i, node in enumerate(graph.nodes) if node.op.source
++    }
++    n = len(sources)
++    if (
++        n >= 2
++        and len(graph.roots) == n * (n - 1) // 2
++        and all(len(source.members) == 1 for source in sources.values())
++    ):
++        # Distinct non-loop edges at this cardinality cover every unordered pair.
++        seen = set()
++        for _, root in graph.roots:
++            a, b = graph.nodes[root].children
++            if a == b or a not in sources or b not in sources:
++                break
++            seen.add((min(a, b), max(a, b)))
++        if len(seen) == len(graph.roots):
++            words = _words(tuple(s.members[0].words for s in sources.values()))
++            selected = energy.prepare32(words, uses)
++            if selected is not None:
++                return selected
++    # No second authentication. Preserve the same graph, roots and full evaluator.
++    return energy.PairMean("panel", (), _full(graph, Prices()).mean)
+diff --git a/src/viper/_portable_reuse.py b/src/viper/_portable_reuse.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..556a2a14c2716a6e4b6043e6c71b3c7b0966330b
+--- /dev/null
++++ b/src/viper/_portable_reuse.py
+@@ -0,0 +1,183 @@
++"""Bind exact CPU work to the lifetime of one authenticated worker request."""
++
++import os
++from collections.abc import Callable, Iterator
++from contextlib import contextmanager
++from contextvars import ContextVar
++from dataclasses import fields, is_dataclass
++from fractions import Fraction
++from pathlib import Path
++from threading import current_thread
++from typing import Literal
++
++from pydantic import BaseModel
++
++from . import _portable_expression as ex
++from . import _portable_gram as gram
++from . import _portable_prepared as scalar
++from . import _portable_sharing as cs
++from ._file_identity import file_observation
++from ._portable_batch import ProjectedCall
++from ._portable_plan import Formula
++from ._portable_projection import BoundPin, Pin, Selection
++from ._portable_types import Rational
++from .evidence import VerificationError
++from .references import FileIdentity
++
++# Only closed v1 records may enter the copy and validation boundary.
++_RECORDS = (
++    cs.Request,
++    cs.Scope,
++    ProjectedCall,
++    BoundPin,
++    Pin,
++    Selection,
++    FileIdentity,
++    Formula,
++    ex.Input,
++    ex.Mean,
++    ex.VectorSub,
++    ex.Dot,
++    ex.Scale,
++    ex.Add,
++    ex.Sub,
++    Rational,
++)
++_PATH = type(Path())
++
++# No input, numerical answer or proof lives in a process-wide lookup table.
++_active: ContextVar[object | None] = ContextVar("viper_active_request", default=None)
++
++
++def _capture(request: cs.Request) -> tuple[cs.Request, Callable[[], None]]:
++    """Retain each record and its field references, including every nested model."""
++    records: list[tuple[object, type, tuple[tuple[str, object], ...], bool]] = []
++    paths: set[Path] = set()
++    copies: dict[int, object] = {}
++
++    def visit(x: object) -> object:
++        """Inspect a shared subtree once. Immutable leaves need no further reads."""
++        if type(x) in (bytes, int, str) or x is None:
++            return x
++        if id(x) in copies:
++            return copies[id(x)]
++        if type(x) is tuple:
++            copies[id(x)] = tuple(visit(child) for child in x)
++            return copies[id(x)]
++        if type(x) is _PATH and isinstance(x, Path):
++            paths.add(x)
++            return Path(str(x))
++        if type(x) not in _RECORDS:
++            raise VerificationError("VR-USE unsupported request record")
++        if isinstance(x, BaseModel):
++            names = tuple(type(x).model_fields)
++        elif is_dataclass(x) and not isinstance(x, type):
++            names = tuple(f.name for f in fields(x))
++        else:
++            raise VerificationError("VR-USE unsupported mutable request value")
++        state = tuple((name, getattr(x, name)) for name in names)
++        records.append((x, type(x), state, hasattr(x, "__dict__")))
++        # Clone from exactly the edges that will be checked, never a second
++        # traversal of mutable records. Only the normal verifier admits this copy.
++        values = {name: visit(child) for name, child in state}
++        if isinstance(x, BaseModel):
++            copies[id(x)] = type(x).model_construct(_fields_set=set(values), **values)
++        else:
++            constructor: Callable[..., object] = type(x)
++            copies[id(x)] = constructor(**values)
++        return copies[id(x)]
++
++    try:
++        owned = visit(request)
++        if type(owned) is not cs.Request:
++            raise VerificationError("VR-USE invalid request")
++        # The normal cold path authenticates the bytes against the pinned digest.
++        # Require the same absolute file and observation around that check and use.
++        files = tuple(
++            (p, str(p.absolute()), file_observation(p.lstat())) for p in paths
++        )
++    except (AttributeError, OSError, RecursionError, TypeError) as exc:
++        raise VerificationError("VR-MAP invalid request or checker") from exc
++
++    def check() -> None:
++        """Reject replacements even if equal by Python coercion or numerical value."""
++        for obj, cls, state, has_dict in records:
++            if type(obj) is not cls or (has_dict and len(vars(obj)) != len(state)):
++                raise VerificationError("VR-USE changed record layout")
++            for name, original in state:
++                if getattr(obj, name, _active) is not original:
++                    raise VerificationError("VR-USE changed authenticated request")
++        try:
++            for p, absolute, observation in files:
++                if (
++                    str(p.absolute()) != absolute
++                    or file_observation(p.lstat()) != observation
++                ):
++                    raise VerificationError("VR-MAP changed checker")
++        except OSError as exc:
++            raise VerificationError("VR-MAP missing checker") from exc
++
++    return owned, check
++
++
++@contextmanager
++def session(
++    request: cs.Request, *, output: Literal["scalar", "mean"], uses: int = 1
++) -> Iterator[Callable[[cs.Request], Fraction]]:
++    """Prepare a private snapshot once. A different request needs its own admission."""
++    if type(request) is not cs.Request or type(uses) is not int or uses < 1:
++        raise VerificationError("VR-USE invalid admission")
++    owned, check = _capture(request)
++    if type(output) is not str:
++        raise VerificationError("VR-PLAN invalid output")
++    if output == "scalar":
++        evaluate = scalar.prepare(owned).evaluate
++    elif output == "mean":
++        plan = gram.prepare_mean(owned, uses=uses)
++        if plan is None:
++            raise VerificationError("VR-PLAN expected a dot collection")
++        evaluate = plan.run
++    else:
++        raise VerificationError("VR-PLAN invalid output")
++    check()
++
++    owner, thread, key = os.getpid(), current_thread(), object()
++    token = _active.set(key)
++    held: tuple[cs.Request, Callable[[], None], Callable[[], Fraction]] | None = (
++        request,
++        check,
++        evaluate,
++    )
++
++    def require_current(current: cs.Request) -> None:
++        """Check the dynamic call context as well as the lifetime of this handle."""
++        if (
++            held is None
++            or current is not held[0]
++            or _active.get() is not key
++            or os.getpid() != owner
++            or current_thread() is not thread
++        ):
++            raise VerificationError("VR-USE foreign or expired admission")
++
++    def run(current: cs.Request) -> Fraction:
++        """Guard dispatch and delivery. Invalidate on integrity failure."""
++        nonlocal held
++        require_current(current)
++        assert held is not None
++        _, validate, execute = held
++        try:
++            validate()
++            value = execute()
++            require_current(current)
++            validate()
++            return value
++        except BaseException:
++            held = None
++            raise
++
++    try:
++        yield run
++    finally:
++        held = None
++        _active.reset(token)
+diff --git a/src/viper/_portable_sharing.py b/src/viper/_portable_sharing.py
+index c6e6e76ebc874e6e2104a8be8d0ccddaef0f67f2..bacd514b81444a23feb60be0277e280d4344bb85 100644
+--- a/src/viper/_portable_sharing.py
++++ b/src/viper/_portable_sharing.py
+@@ -124,6 +124,10 @@ def same(a: object, b: object) -> bool:
+     """Compare records without accepting Python's True == 1 or 1.0 == 1."""
+     if type(a) is not type(b):
+         return False
++    # Axis labels and encoded words dominate repeated structural comparisons.
++    # After the type check these builtins need no dataclass or model dispatch.
++    if type(a) is str or type(a) is int:
++        return a == b
+     if isinstance(a, tuple) and isinstance(b, tuple):
+         return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+     if is_dataclass(a) and not isinstance(a, type):
+@@ -387,6 +391,7 @@ def _intern(
+         raise VerificationError("VR-KEY unknown sharing mode")
+     nodes: list[Node] = []
+     buckets: dict[int, list[int]] = {}
++    op_fields = tuple(f.name for f in fields(Op))
+     links = [-1] * len(uses)
+     cursor = 0
+ 
+@@ -403,7 +408,14 @@ def _intern(
+             return links[pos]
+         bucket = buckets.setdefault(digest(key), [])
+         for idx in bucket:
+-            if same(nodes[idx], key):
++            prior = nodes[idx]
++            # These operations have already passed authentication. Identical
++            # immutable fields need no traversal of the same axis and words.
++            # Children are local integer IDs. Preserve their order.
++            identical = prior.children == key.children and all(
++                getattr(prior.op, name) is getattr(op, name) for name in op_fields
++            )
++            if identical or same(prior, key):
+                 links[pos] = idx
+                 return idx
+         idx = len(nodes)
+diff --git a/tests/conftest.py b/tests/conftest.py
+index ee7cc8ba4169157ad41a0a999a50a9e6aa3fc398..00fc15b1ffc4ef439c1680a1ea8573d88bc7356f 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -41,6 +41,7 @@ TIER_BY_MODULE = {
+     "test_portable_sharing": "integration",
+     "test_portable_planning": "integration",
+     "test_portable_gram": "integration",
++    "test_portable_reuse": "integration",
+     "test_portable_prepared": "integration",
+     "test_portable_scheduling": "integration",
+     "test_portable_sharing_replay": "integration",
+@@ -149,6 +150,7 @@ DOMAIN_BY_MODULE = {
+     "test_portable_sharing": "domain_artifacts",
+     "test_portable_planning": "domain_artifacts",
+     "test_portable_gram": "domain_artifacts",
++    "test_portable_reuse": "domain_artifacts",
+     "test_portable_prepared": "domain_artifacts",
+     "test_portable_scheduling": "domain_artifacts",
+     "test_portable_sharing_replay": "domain_artifacts",
+diff --git a/tests/test_portable_gram.py b/tests/test_portable_gram.py
+index dc0bb2a13d684fc0ddf6d19ba85f9c41a2a16d13..7d97756e64e566e7318586228b5501b6aa4550b4 100644
+--- a/tests/test_portable_gram.py
++++ b/tests/test_portable_gram.py
+@@ -432,3 +432,110 @@ def test_energy_difference():
+     a.fill(0)
+     b.fill(0)
+     assert delta() == expected == left.run() - right.run()
++
++
++def _mean_reference(data):
++    """Independently sum every dyadic pair with Python integer ratios."""
++    scale = max(float(x).as_integer_ratio()[1] for x in data.flat)
++    rows = [[int(float(x) * scale) for x in row] for row in data]
++    n = len(rows)
++    result = sum(
++        sum(a * b for a, b in zip(rows[i], rows[j], strict=True))
++        for i in range(n)
++        for j in range(i)
++    )
++    return Fraction(result, scale**2 * (n * (n - 1) // 2))
++
++
++def test_direct_words():
++    """Exercise zeros, subnormals, positive shifts, cancellation and striding."""
++    if energy._LIB is None:
++        pytest.skip("optional energy kernel is absent")
++    rng = np.random.default_rng(91728)
++    for x in (
++        np.array([[0.0, -0.0], [-0.0, 0.0], [0.0, 0.0]], dtype="f4"),
++        np.array([[1, 0x807FFFFF], [0x00800000, 0x80000001], [7, 0]], dtype="u4").view(
++            "f4"
++        ),
++        np.array([[0x7F7FFFFF], [0xFF7FFFFF]], dtype="u4").view("f4"),
++        rng.standard_normal((7, 79)).astype("f4")[::-2, ::3],
++        rng.standard_normal((19, 211)).astype("f4"),
++    ):
++        target = _mean_reference(x)
++        for uses, mode in ((1, "prefix"), (1000, "packed")):
++            plan = energy.prepare32(x.view("u4"), uses)
++            assert plan and plan.mode == mode
++            assert min(plan.costs, key=lambda item: item[1])[0] == mode
++            assert plan.run() == target
++
++
++def test_direct_admission(monkeypatch):
++    """Reordering rows is legal only after validating the full pair cover."""
++    data = np.random.default_rng(1847).standard_normal((5, 11)).astype("f4")
++    pairs = [(j, i) for i in range(5) for j in range(i + 1, 5)][::-1]
++    request = _bank(data, pairs)
++    target = _mean_reference(data)
++    broken = replace(request.calls[0], projection=b"{}")
++    with pytest.raises(VerificationError):
++        gram.prepare_mean(replace(request, calls=(broken,)))
++    assert gram.prepare_mean(repeated()) is None
++    if energy._LIB is not None:
++
++        def fail(*args):
++            raise AssertionError("a scalar-only reduction built a panel")
++
++        with monkeypatch.context() as m:
++            m.setattr(gram, "_full", fail)
++            for uses in (1, 1000):
++                plan = gram.prepare_mean(request, uses=uses)
++                assert plan and plan.run() == target
++    with monkeypatch.context() as m:
++        m.setattr(energy, "_LIB", None)
++        fallback = gram.prepare_mean(request)
++        assert fallback and fallback.mode == "panel" and fallback.run() == target
++
++
++def test_direct_fallback():
++    """Preserve repeated and missing pairs, self-dots and the full exponent range."""
++    data = np.array([[1, 2], [3, 4], [-2, 0]], dtype="f4")
++    full = [(0, 1), (2, 0), (1, 2)]
++    for req in (
++        _bank(data, [(0, 1), (1, 0), (2, 0)]),
++        _bank(data, [(0, 1), (2, 0), (1, 1)]),
++        _bank(data, full[:-1]),
++        _bank(np.array([[2**-149, 0], [1, -1], [0, -(2**127)]], dtype="f4"), full),
++        pair(),
++    ):
++        expected = gram.prepare(req)
++        plan = gram.prepare_mean(req)
++        assert expected and plan and plan.mode == "panel"
++        assert plan.run() == expected.mean()
++
++
++def test_direct_reuse():
++    """Cache work estimates without retaining data or trusting a previous span."""
++    if energy._LIB is None:
++        pytest.skip("optional energy kernel is absent")
++    a = np.arange(1, 121, dtype="f4").reshape(10, 12)
++    for uses in (1, 1000):
++        x = a.copy()
++        first = energy.prepare32(x.view("u4"), uses)
++        assert first
++        x *= -2
++        second = energy.prepare32(x.view("u4"), uses)
++        assert second and second.costs is first.costs
++        assert second.run() == 4 * first.run() == _mean_reference(x)
++        x[0, 1] = np.inf
++        with pytest.raises(VerificationError, match="binary32"):
++            energy.prepare32(x.view("u4"), uses)
++        x[0, 2] = np.nan
++        with pytest.raises(VerificationError, match="binary32"):
++            energy.prepare32(x.view("u4"), uses)
++        with ThreadPoolExecutor(4) as pool:
++            assert (
++                list(pool.map(lambda _: first.run(), range(12)))
++                == [_mean_reference(a)] * 12
++            )
++    for invalid in (0, -1, True):
++        with pytest.raises(ValueError, match="positive"):
++            energy.prepare32(a.view("u4"), invalid)
+diff --git a/tests/test_portable_reuse.py b/tests/test_portable_reuse.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6482d76daf7a8a7c5a00cbfc3748db043ac0e3b
+--- /dev/null
++++ b/tests/test_portable_reuse.py
+@@ -0,0 +1,208 @@
++"""Check scoped reuse, authenticating the complete request before any dispatch."""
++
++from concurrent.futures import ThreadPoolExecutor
++from contextvars import copy_context
++from dataclasses import replace
++from fractions import Fraction
++from shutil import copyfile
++
++import numpy as np
++import pytest
++
++from tests import _sharing_cases
++from tests._sharing_cases import CHECKER, pair, repeated
++from tests.test_portable_gram import _bank
++from viper import _portable_energy as energy
++from viper import _portable_gram as gram
++from viper import _portable_reuse as reuse
++from viper import _portable_sharing as cs
++from viper.evidence import VerificationError
++
++_setup = _sharing_cases.sharing_environment
++
++
++def test_once_per_binding(monkeypatch):
++    """Count each projection and every arithmetic dispatch across two admissions."""
++    r = pair()
++    log = []
++    verify, total = cs.verify_projection, gram.Gram.mean
++
++    def read(*args):
++        log.append("read")
++        return verify(*args)
++
++    def mean(g):
++        log.append("compute")
++        return total(g)
++
++    monkeypatch.setattr(cs, "verify_projection", read)
++    monkeypatch.setattr(gram.Gram, "mean", mean)
++    for _ in range(2):
++        with reuse.session(r, output="mean") as run:
++            assert [run(r) for _ in range(3)] == [Fraction(9, 2)] * 3
++    assert log == (["read"] * 2 + ["compute"] * 3) * 2
++
++
++def test_foreign_request():
++    """Another owner, batch, execution or equal replacement needs new admission."""
++    r = repeated()
++    replacements = [
++        replace(r, scope=replace(r.scope, **{k: "different"})) for k in vars(r.scope)
++    ]
++    with reuse.session(r, output="scalar") as run:
++        for other in [*replacements, replace(r, batches=("b",)), replace(r)]:
++            with pytest.raises(VerificationError, match="foreign"):
++                run(other)
++        assert run(r) == 40
++
++
++def test_lifetime(monkeypatch):
++    """Restrict even copied execution contexts to the admitting worker lifetime."""
++    r = repeated()
++    with reuse.session(r, output="scalar") as outer:
++        inherited = copy_context()
++        with reuse.session(r, output="scalar") as inner:
++            with pytest.raises(VerificationError, match="foreign"):
++                outer(r)
++            assert inner(r) == 40
++        with (
++            ThreadPoolExecutor(1) as pool,
++            pytest.raises(VerificationError, match="foreign"),
++        ):
++            pool.submit(inherited.run, outer, r).result()
++        with monkeypatch.context() as m:
++            m.setattr(reuse.os, "getpid", lambda: -1)
++            with pytest.raises(VerificationError, match="foreign"):
++                outer(r)
++        assert outer(r) == 40
++    with pytest.raises(VerificationError, match="expired"):
++        inherited.run(outer, r)
++
++
++@pytest.mark.parametrize(
++    "field",
++    [
++        "ordinal",
++        "keys",
++        "artifact",
++        "projection",
++        "axis",
++        "name",
++        "pin",
++        "batches",
++        "owner",
++        "fields",
++        "bindings",
++        "layout",
++    ],
++)
++def test_mutated_record(field):
++    """Change one frozen field in place, then restore it after rejection."""
++    r = repeated()
++    c = r.calls[0]
++    expr = c.fields[0].expression
++    assert isinstance(expr, cs.ex.Dot) and isinstance(expr.left, cs.ex.VectorSub)
++    changes = {
++        "ordinal": (c, "ordinal", True),
++        "keys": (c.bindings[0][1], "keys", (4, 12)),
++        "artifact": (c, "artifact", c.artifact + b"!"),
++        "projection": (c, "projection", b"{}"),
++        "axis": (expr.left.left, "axis", ("y", "x")),
++        "name": (c.fields[0], "name", "other"),
++        "pin": (c.pin.pin, "attempt", True),
++        "batches": (r, "batches", ("B",)),
++        "owner": (r.scope, "owner", "foreign"),
++        "fields": (c, "fields", ()),
++        "bindings": (c, "bindings", c.bindings[::-1]),
++        "layout": (c.fields[0], "extra", 1),
++    }
++    obj, name, value = changes[field]
++    old = getattr(obj, name, None)
++    with reuse.session(r, output="scalar") as run:
++        try:
++            object.__setattr__(obj, name, value)
++            with pytest.raises(VerificationError, match="VR-USE"):
++                run(r)
++        finally:
++            if field == "layout":
++                object.__delattr__(obj, name)
++            else:
++                object.__setattr__(obj, name, old)
++        with pytest.raises(VerificationError, match="expired"):
++            run(r)
++
++
++def test_checker_replacement(tmp_path):
++    """Replacing the authenticated executable invalidates even a warm plan."""
++    r = repeated()
++    c = r.calls[0]
++    f = tmp_path / "checker"
++    copyfile(CHECKER, f)
++    f.chmod(0o700)
++    r = replace(r, calls=(replace(c, pin=replace(c.pin, checker=f)),))
++    with reuse.session(r, output="scalar") as run:
++        assert run(r) == 40
++        f.rename(tmp_path / "old")
++        f.write_bytes(b"changed")
++        with pytest.raises(VerificationError, match="checker"):
++            run(r)
++
++
++def test_bad_last_projection():
++    """Reject a bad later binding before exposing any reusable plan."""
++    r = pair()
++    bad = replace(r.calls[1], projection=b"{}")
++    with (
++        pytest.raises(VerificationError, match="VR-MAP"),
++        reuse.session(replace(r, calls=(r.calls[0], bad)), output="mean"),
++    ):
++        pytest.fail("exposed a partial plan")
++
++
++def test_changed_during_execution(monkeypatch):
++    """A post-dispatch change must prevent the result from escaping."""
++    r = repeated()
++    prepare = reuse.scalar.prepare
++
++    def intercept(owned):
++        plan = prepare(owned)
++
++        def changed():
++            result = plan.evaluate()
++            object.__setattr__(r, "batches", ("changed",))
++            return result
++
++        return replace(plan, evaluate=changed)
++
++    monkeypatch.setattr(reuse.scalar, "prepare", intercept)
++    with (
++        reuse.session(r, output="scalar") as run,
++        pytest.raises(VerificationError, match="changed"),
++    ):
++        run(r)
++
++
++@pytest.mark.parametrize("uses", [1, 1000])
++def test_live_numerical_work(uses, monkeypatch):
++    """Recompute an exact rational from prepared native words on every use."""
++    a = np.array([[1, 2], [-3, 4], [5, 0]], dtype="f4")
++    r = _bank(a, [(0, 1), (1, 2), (0, 2)])
++    calls = []
++    original = energy.prepare32
++
++    def capture(x, u):
++        p = original(x, u)
++        if p is None:
++            return None
++
++        def evaluate():
++            calls.append(p.mode)
++            return p.run()
++
++        return replace(p, run=evaluate)
++
++    monkeypatch.setattr(energy, "prepare32", capture)
++    with reuse.session(r, output="mean", uses=uses) as run:
++        assert [run(r) for _ in range(7)] == [Fraction(-5, 3)] * 7
++    if energy._LIB is not None:
++        assert calls == ["prefix" if uses == 1 else "packed"] * 7
+diff --git a/tests/test_portable_sharing.py b/tests/test_portable_sharing.py
+index c53e722599e8b09c206df46394f51f71229713a8..7a93e9376388e7404d5cae848f0a7330aa2dda84 100644
+--- a/tests/test_portable_sharing.py
++++ b/tests/test_portable_sharing.py
+@@ -14,6 +14,7 @@ from tests._sharing_cases import (
+     reject,
+     repeated,
+ )
++from viper import _portable_sharing as cs
+ from viper import portable as p
+ from viper._portable_projection import project
+ from viper._portable_sharing import Request, discover, evaluate, expand
+@@ -166,3 +167,27 @@ def test_source_pin_and_coefficient_classes():
+     assert len(g.nodes) == 8
+     assert len({i for _, i in g.roots}) == 4
+     assert [v for _, v in evaluate(r, g)] == [Fraction(20, 3), Fraction(40, 3)] * 2
++
++
++def test_intern_identity(monkeypatch):
++    """Reuse immutable operands while preserving collision and strict type checks."""
++    assert not cs.same((1,), (True,))
++    assert not cs.same((1,), (1.0,))
++    assert not cs.same(("7",), (7,))
++    a, b = p.input("a", AX), p.input("b", AX)
++    c = call(8, [("ab", p.dot(a, b)), ("ba", p.dot(b, a))], [("a", (4,)), ("b", (9,))])
++    request = Request(SCOPE, (c,), ("X",))
++    uses = cs.authenticate(request)
++    original = cs.same
++
++    def compare(left, right):
++        if type(left) is cs.Source and left is right:
++            raise AssertionError("traversed a repeated authenticated source")
++        return original(left, right)
++
++    with monkeypatch.context() as m:
++        m.setattr(cs, "same", compare)
++        shared = cs._intern(uses, True, lambda _: 0)
++    assert shared.links == (2, 0, 1, 3, 1, 0)
++    assert cs.expand(request, shared) == (c.fields,)
++    assert len(cs._intern(uses, False, hash).nodes) == 6
