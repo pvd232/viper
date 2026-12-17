@@ -152,7 +152,10 @@ def test_summary_evidence(data):
     saved = portable.load(ref)
     assert isinstance(saved, portable.DiagnosticResult)
     group, excluded = saved.findings
-    metric = portable.audit(group.summary_id)
+    logical = portable.audit(group.summary_id)
+    assert isinstance(logical, portable.MetricResult)
+    assert isinstance(group.summary_id, ontology.ArtifactRef)
+    metric = portable.evidence(group.summary_id)
     assert isinstance(metric, portable.MetricEvidence)
     assert isinstance(metric.source, SummaryPlan) and metric.source == group.selection
     assert metric.exact["mean"] == 1 + Fraction(3, 2**54)
@@ -160,7 +163,11 @@ def test_summary_evidence(data):
     assert metric.address("reversal_fraction").ordinal == 1
     assert group.statistics.denominator == 2
     assert [m.observation.metric_id for m in metric.source.members] == [left, right]
-    empty = portable.audit(excluded.summary_id)
+    empty_result = portable.audit(excluded.summary_id)
+    assert isinstance(empty_result, portable.MetricResult)
+    assert empty_result.fields == (("mean", None), ("reversal_fraction", None))
+    assert isinstance(excluded.summary_id, ontology.ArtifactRef)
+    empty = portable.evidence(excluded.summary_id)
     assert isinstance(empty, portable.MetricEvidence)
     assert isinstance(empty.calculation, Statistics)
     assert empty.calculation.denominator == 0
@@ -297,7 +304,7 @@ def test_reject_substitution(data):
     with pytest.raises(VerificationError, match="original measurement"):
         policy().save((row(one.summary_id, "a"),))
     with pytest.raises(VerificationError, match="unregistered"):
-        portable.load(first.model_copy(update={"sha256": "f" * 64}))
+        portable.load(first.model_copy(update={"digest": "f" * 64}))
 
 
 def test_wrong_exact_same_bits(data, monkeypatch):
@@ -346,7 +353,8 @@ def test_bad_denominator(data):
     result = portable.load(ref)
     assert isinstance(result, portable.DiagnosticResult)
     group = result.findings[0]
-    saved = portable.load(group.summary_id)
+    assert isinstance(group.summary_id, ontology.ArtifactRef)
+    saved = portable.evidence(group.summary_id)
     assert isinstance(saved, portable.MetricEvidence)
     document = saved.model_dump(mode="json")
     document["calculation"]["denominator"] = 2

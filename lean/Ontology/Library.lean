@@ -753,16 +753,16 @@ private def m__portable_results : Module :=
     ], ["fields", "measure"]⟩,
     ⟨"Finding", .evidence, ["ProtocolModel"], [
       ⟨"selection", .evidence, (.name "SummaryPlan"), none⟩,
-      ⟨"summary_id", .evidence, (.name "ResolvedFileRef"), none⟩,
+      ⟨"summary_id", .evidence, (.name "SavedId"), none⟩,
       ⟨"statistics", .evidence, (.name "Statistics"), none⟩
     ], []⟩,
     ⟨"DiagnosticResult", .result, ["ProtocolModel"], [
       ⟨"findings", .fields, (.specialize "tuple" [(.name "Finding"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], ["diagnostic", "check_groups"]⟩,
     ⟨"Cell", .view, ["ProtocolModel"], [
-      ⟨"diagnostic_id", .fields, (.name "ResolvedFileRef"), none⟩,
+      ⟨"diagnostic_id", .fields, (.name "SavedId"), none⟩,
       ⟨"group", .fields, (.name "NonEmptyStr"), none⟩,
-      ⟨"summary_id", .fields, (.name "ResolvedFileRef"), none⟩,
+      ⟨"summary_id", .fields, (.name "SavedId"), none⟩,
       ⟨"field", .selector, (.name "SummaryField"), none⟩,
       ⟨"value", .fields, (.either (.name "Fraction") (.name "None")), none⟩
     ], []⟩,
@@ -770,11 +770,11 @@ private def m__portable_results : Module :=
       ⟨"title", .fields, (.name "NonEmptyStr"), none⟩,
       ⟨"kind", .context, (.name "View"), none⟩,
       ⟨"field", .selector, (.name "SummaryField"), none⟩,
-      ⟨"diagnostics", .fields, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"diagnostics", .fields, (.specialize "tuple" [(.name "SavedId"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"cells", .fields, (.specialize "tuple" [(.name "Cell"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], ["save"]⟩,
     ⟨"_Session", .implementation, [], [], ["__init__", "binary", "read", "check", "bind", "project"]⟩
-  ], ["_publish", "_read", "diagnose", "load", "audit"]⟩
+  ], ["_projection", "_links", "_publish", "_document", "_read", "diagnose", "load", "audit"]⟩
 
 private def m__portable_reuse : Module :=
   ⟨"_portable_reuse.py", [
@@ -791,7 +791,7 @@ private def m__portable_run : Module :=
       ⟨"source", .source, (.either (.name "ResolvedFileRef") (.name "SummaryPlan")), (some "Field(description='Original file or ordered field selection for an audit.')")⟩,
       ⟨"checker", .evidence, (.name "ResolvedFileRef"), (some "Field(description='Pinned Lean checker for an audit.')")⟩
     ], ["check_evidence", "fields", "exact", "scalar", "__getitem__", "address"]⟩
-  ], ["result_path", "_matches", "decode_result", "_read_dependency", "execute", "measure", "_execute", "for_origin", "for_attempt", "_match_output", "_from_pointer", "load", "installed_checker", "_trusted_checker", "trusted_binary", "replay", "_request", "_issue", "_result", "_publish", "cite", "read_result", "evidence", "value", "retain_check"]⟩
+  ], ["result_path", "_matches", "decode_result", "_read_dependency", "execute", "measure", "_execute", "for_origin", "for_attempt", "_match_output", "_from_pointer", "load", "installed_checker", "_trusted_checker", "trusted_binary", "replay", "_request", "_issue", "_plan", "_result", "_publish", "cite", "read_result", "evidence", "value", "retain_check"]⟩
 
 private def m__portable_scalar : Module :=
   ⟨"_portable_scalar.py", [

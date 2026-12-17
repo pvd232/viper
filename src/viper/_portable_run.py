@@ -405,18 +405,27 @@ _locator = TypeAdapter(ResolvedFileRef | ArtifactPointer)
 
 
 def _request(
-    plan: Plan, auth: Authorization
+    plan: Plan | SummaryPlan, auth: Authorization
 ) -> tuple[o.Definition, o.Data, o.Assignment]:
     """Separate frozen behavior from concrete operands and issuance."""
-    spec = plan.model_dump(mode="json", include={"fields", "version", "rounding"})
-    formula = json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()
+    if isinstance(plan, SummaryPlan):
+        formula = b"viper/summary/1"
+        outputs = ("mean", "reversal_fraction")
+        data = o.Data(
+            format="viper/portable-summary/1", content=canonical_json_bytes(plan)
+        )
+    else:
+        spec = plan.model_dump(mode="json", include={"fields", "version", "rounding"})
+        formula = json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()
+        outputs = tuple(f.name for f in plan.fields)
+        data = o.Data(format="viper/portable-plan/1", content=plan.to_bytes())
     definition = o.Definition(
         purpose="metric",
         implementation=FileIdentity.from_bytes(formula).sha256,
         inputs=("request",),
-        outputs=tuple(f.name for f in plan.fields),
+        outputs=outputs,
+        nullable=outputs if isinstance(plan, SummaryPlan) else (),
     )
-    data = o.Data(format="viper/portable-plan/1", content=plan.to_bytes())
     app = o.Application(
         definition=o.reference(definition), arguments=(("request", o.reference(data)),)
     )
@@ -427,7 +436,9 @@ def _request(
     )
 
 
-def _issue(store: ArtifactStore, plan: Plan, auth: Authorization) -> o.ArtifactRef:
+def _issue(
+    store: ArtifactStore, plan: Plan | SummaryPlan, auth: Authorization
+) -> o.ArtifactRef:
     """Bind a single request before computing and keep issuance idempotent."""
     definition, data, request = _request(plan, auth)
     catalog = o.Catalog(store.registry)
@@ -446,15 +457,35 @@ def _issue(store: ArtifactStore, plan: Plan, auth: Authorization) -> o.ArtifactR
     return assignment
 
 
-def _result(
-    plan: Plan, auth: Authorization, record: execution.Record
-) -> tuple[o.Execution, o.MetricResult]:
-    _, _, request = _request(plan, auth)
+def _plan(saved: MetricEvidence) -> Plan | SummaryPlan:
+    if isinstance(saved.calculation, execution.Record):
+        return saved.calculation.plan
+    if isinstance(saved.source, SummaryPlan):
+        return saved.source
+    raise VerificationError("invalid summary source")
+
+
+def _result(saved: MetricEvidence) -> tuple[o.Execution, o.MetricResult]:
+    auth = saved.authorization
+    _, _, request = _request(_plan(saved), auth)
     producer = o.Execution(
         assignment=o.reference(request), starts=(auth.measurement, auth.verification)
     )
+    fields = (
+        saved.calculation.measurement.result
+        if isinstance(saved.calculation, execution.Record)
+        else tuple(
+            (
+                name,
+                None
+                if value is None
+                else int.from_bytes(struct.pack(">d", value), "big"),
+            )
+            for name, value in saved.fields.items()
+        )
+    )
     return producer, o.MetricResult(
-        producer=o.reference(producer).select(0), fields=record.measurement.result
+        producer=o.reference(producer).select(0), fields=fields
     )
 
 
@@ -463,10 +494,7 @@ def _publish(
     saved: MetricEvidence,
     locator: ResolvedFileRef | ArtifactPointer,
 ) -> o.ArtifactRef:
-    record = saved.calculation
-    if not isinstance(record, execution.Record):
-        raise VerificationError("expected a worker calculation")
-    producer, logical = _result(record.plan, saved.authorization, record)
+    producer, logical = _result(saved)
     with o.Catalog(store.registry).transaction(write=True) as records:
         records.start(producer)
         ref = records.complete(logical)
@@ -483,10 +511,8 @@ def _publish(
 def cite(locator: ResolvedFileRef | ArtifactPointer) -> o.ArtifactRef:
     """Bind a verified native result once, preserving both worker identities."""
     saved = load(locator)
-    if not isinstance(saved.calculation, execution.Record):
-        raise VerificationError("expected original measurement")
     store = ArtifactStore()
-    _issue(store, saved.calculation.plan, saved.authorization)
+    _issue(store, _plan(saved), saved.authorization)
     return _publish(store, saved, locator)
 
 
@@ -512,11 +538,7 @@ def evidence(ref: o.ArtifactRef) -> MetricEvidence:
         if location.format != "viper/portable-evidence/1":
             raise VerificationError("unexpected metric evidence")
     saved = load(_locator.validate_json(location.content))
-    record = saved.calculation
-    if (
-        not isinstance(record, execution.Record)
-        or _result(record.plan, saved.authorization, record)[1] != result
-    ):
+    if _result(saved)[1] != result:
         raise VerificationError("substituted measurement or producer")
     return saved
 

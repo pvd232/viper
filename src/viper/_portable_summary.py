@@ -48,7 +48,7 @@ class Diagnostic(ProtocolModel):
     interpretation: NonEmptyStr
     comparison: Literal["negative-is-reversal"] = "negative-is-reversal"
 
-    def save(self, observations: tuple[Observation, ...]) -> ResolvedFileRef:
+    def save(self, observations: tuple[Observation, ...]) -> ArtifactRef:
         """Publish verified summaries and retain the complete selection."""
         from ._portable_results import diagnose  # noqa: PLC0415
 
