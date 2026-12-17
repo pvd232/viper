@@ -18,6 +18,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from . import ontology as o
 from ._discovery import terminal_records
+from ._projections import CATALOG
 from ._schema import (
     SHA256,
     ArtifactName,
@@ -299,53 +300,7 @@ class CatalogBenchmarkSource:
 
 
 _CATALOG_VERSION = 2
-_SCHEMA = f"""
-PRAGMA user_version = {_CATALOG_VERSION};
-CREATE TABLE sources (
-    source_key TEXT PRIMARY KEY,
-    reference_json TEXT NOT NULL,
-    accepted INTEGER NOT NULL,
-    error TEXT
-);
-CREATE TABLE runs (
-    source_key TEXT PRIMARY KEY,
-    payload_json TEXT NOT NULL,
-    lineage_json TEXT NOT NULL
-);
-CREATE TABLE inputs (source_key TEXT NOT NULL, sha256 TEXT NOT NULL);
-CREATE TABLE artifacts (
-    source_key TEXT NOT NULL,
-    payload_json TEXT NOT NULL
-);
-CREATE TABLE files (
-    source_key TEXT NOT NULL,
-    artifact_name TEXT NOT NULL,
-    sha256 TEXT NOT NULL
-);
-CREATE TABLE measurements (
-    source_key TEXT NOT NULL,
-    payload_json TEXT NOT NULL
-);
-CREATE TABLE benchmarks (
-    source_key TEXT NOT NULL,
-    payload_json TEXT NOT NULL
-);
-CREATE TABLE stage_reuse_keys (
-    key_sha256 TEXT NOT NULL,
-    source_key TEXT NOT NULL,
-    completed_at TEXT NOT NULL,
-    run_id TEXT NOT NULL,
-    attempt_id INTEGER NOT NULL,
-    payload_json TEXT NOT NULL,
-    PRIMARY KEY (key_sha256, source_key)
-);
-CREATE TABLE knowledge_records (
-    reference_key TEXT PRIMARY KEY,
-    reference_json TEXT NOT NULL,
-    record_kind TEXT NOT NULL,
-    payload_json TEXT NOT NULL
-);
-"""
+_SCHEMA = f"PRAGMA user_version = {_CATALOG_VERSION};" + ";".join(CATALOG)
 
 
 def _source_error(

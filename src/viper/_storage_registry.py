@@ -23,6 +23,7 @@ from ._cloud import (
     validate_snapshot_copy,
 )
 from ._git_proof import GitFileProof, verify_git_file_proof
+from ._projections import PUBLICATION, RETENTION, STORAGE
 from ._schema import SHA256, ProtocolModel, RelPath
 from .artifact_values import (
     FileObservation,
@@ -51,100 +52,6 @@ from .serialization import (
     ensure_directory_synchronized,
     parse_yaml_bytes,
     write_synchronized,
-)
-
-_SCHEMA = (
-    """CREATE TABLE payloads (
-        sha256 TEXT NOT NULL,
-        bytes INTEGER NOT NULL CHECK (bytes >= 0),
-        PRIMARY KEY (sha256, bytes)
-    )""",
-    """CREATE TABLE snapshots (
-        key TEXT PRIMARY KEY NOT NULL,
-        inventory BLOB NOT NULL
-    )""",
-    """CREATE TABLE snapshot_members (
-        snapshot_key TEXT NOT NULL REFERENCES snapshots(key),
-        path TEXT NOT NULL,
-        sha256 TEXT NOT NULL,
-        bytes INTEGER NOT NULL,
-        PRIMARY KEY (snapshot_key, path),
-        FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes)
-    )""",
-    """CREATE TABLE local_bindings (
-        path TEXT NOT NULL,
-        sha256 TEXT NOT NULL,
-        bytes INTEGER NOT NULL,
-        device INTEGER NOT NULL,
-        inode INTEGER NOT NULL,
-        mtime_ns INTEGER NOT NULL,
-        ctime_ns INTEGER NOT NULL,
-        custody TEXT NOT NULL CHECK (custody IN ('output', 'cache', 'external')),
-        retired INTEGER NOT NULL CHECK (retired IN (0, 1)),
-        PRIMARY KEY (path, sha256, bytes),
-        FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes)
-    )""",
-    "CREATE INDEX members_by_payload ON snapshot_members(sha256, bytes)",
-    "CREATE INDEX bindings_by_payload ON local_bindings(sha256, bytes)",
-    "CREATE UNIQUE INDEX active_binding_by_path "
-    "ON local_bindings(path) WHERE retired = 0",
-)
-
-_RETENTION_SCHEMA = (
-    """
-    CREATE TABLE IF NOT EXISTS artifact_versions (
-        key TEXT PRIMARY KEY,
-        snapshot_key TEXT NOT NULL,
-        preference TEXT NOT NULL DEFAULT 'inherit'
-            CHECK (preference IN ('inherit', 'keep', 'offload')),
-        UNIQUE (key, snapshot_key),
-        FOREIGN KEY (snapshot_key) REFERENCES snapshots(key)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS artifact_members (
-        artifact_key TEXT NOT NULL,
-        snapshot_key TEXT NOT NULL,
-        path TEXT NOT NULL,
-        PRIMARY KEY (artifact_key, path),
-        FOREIGN KEY (artifact_key, snapshot_key)
-            REFERENCES artifact_versions(key, snapshot_key),
-        FOREIGN KEY (snapshot_key, path)
-            REFERENCES snapshot_members(snapshot_key, path)
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS subscribers_by_member "
-    "ON artifact_members(snapshot_key, path)",
-)
-
-_PUBLICATION_SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS cloud_backings (
-        snapshot_key TEXT NOT NULL REFERENCES snapshots(key),
-        copy_key TEXT NOT NULL,
-        proof_path TEXT NOT NULL,
-        proof_sha256 TEXT NOT NULL,
-        PRIMARY KEY (snapshot_key, copy_key)
-    )""",
-    """CREATE TABLE IF NOT EXISTS verified_files (
-        key TEXT PRIMARY KEY,
-        sha256 TEXT NOT NULL,
-        bytes INTEGER NOT NULL,
-        proof_path TEXT NOT NULL,
-        proof_sha256 TEXT NOT NULL,
-        FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes)
-    )""",
-    "CREATE INDEX IF NOT EXISTS verified_files_by_payload "
-    "ON verified_files(sha256, bytes)",
-    """CREATE TABLE IF NOT EXISTS publication_sources (
-        key TEXT PRIMARY KEY,
-        snapshot_key TEXT NOT NULL REFERENCES snapshots(key)
-    )""",
-    """CREATE TABLE IF NOT EXISTS frozen_plans (
-        path TEXT PRIMARY KEY NOT NULL,
-        snapshot_key TEXT NOT NULL,
-        FOREIGN KEY (snapshot_key, path)
-            REFERENCES snapshot_members(snapshot_key, path)
-    )""",
 )
 
 RetentionPreference = Literal["inherit", "keep", "offload"]
@@ -251,14 +158,14 @@ class StorageRegistry:
                 ).fetchall()
                 if tables:
                     raise StorageRegistryError("unrecognized storage registry")
-                for statement in _SCHEMA:
+                for statement in STORAGE:
                     cnx.execute(statement)
                 cnx.execute("PRAGMA user_version = 1")
             elif version != 1:
                 raise StorageRegistryError("unsupported storage registry version")
 
             if write:
-                for stmt in (*_RETENTION_SCHEMA, *_PUBLICATION_SCHEMA):
+                for stmt in (*RETENTION, *PUBLICATION):
                     cnx.execute(stmt)
             yield cnx
             cnx.commit()

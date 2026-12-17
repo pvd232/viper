@@ -29,7 +29,7 @@ from ._ontology import (
     Verdict,
     VerificationResult,
 )
-from ._projections import PROJECTIONS
+from ._projections import PROJECTIONS, RECORDS
 from ._schema import ProtocolModel
 from ._storage_registry import StorageRegistry
 
@@ -66,16 +66,6 @@ _TAGS: dict[str, type[ProtocolModel]] = {
     "history": History,
 }
 _KINDS = {model: tag for tag, model in _TAGS.items()}
-_SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS records (
-        digest TEXT PRIMARY KEY NOT NULL, document BLOB NOT NULL
-    ) WITHOUT ROWID""",
-    """CREATE TABLE IF NOT EXISTS bindings (
-        relation TEXT NOT NULL, owner TEXT NOT NULL, position INTEGER NOT NULL,
-        digest TEXT NOT NULL REFERENCES records(digest),
-        PRIMARY KEY (relation, owner, position)
-    ) WITHOUT ROWID""",
-)
 _A = TypeVar("_A")
 
 
@@ -194,7 +184,7 @@ class Records:
     def __init__(self, connection: sqlite3.Connection, *, initialize: bool = False):
         """Retain only this transaction's authenticated owners."""
         if initialize:
-            for statement in _SCHEMA:
+            for statement in RECORDS:
                 connection.execute(statement)
         self._db = connection
         self._cache: dict[str, ProtocolModel] = {}

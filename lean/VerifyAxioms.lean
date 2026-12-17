@@ -1,4 +1,5 @@
 import Ontology.Mapping
+import Ontology.Relations
 import Ontology.Wire
 import Ontology
 import Portable.Certification.Radix
@@ -49,6 +50,8 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Ontology.Relations.unique_names,
+    ``Ontology.Relations.emitted,
     ``Ontology.Mapping.check_iff,
     ``Ontology.Mapping.recover_projection,
     ``Ontology.Mapping.projection_injective,
