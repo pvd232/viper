@@ -276,7 +276,7 @@ private def m__local_scope : Module :=
 private def m__measurement : Module :=
   ⟨"_measurement.py", [
 
-  ], ["citations", "observations"]⟩
+  ], ["citations", "display", "observations"]⟩
 
 private def m__metric_signature : Module :=
   ⟨"_metric_signature.py", [
@@ -379,6 +379,14 @@ private def m__ontology : Module :=
     ⟨"Verdict", .verification, ["ProtocolModel"], [
       ⟨"decision", .evidence, (.name "Decision"), none⟩,
       ⟨"reason", .fields, (.name "NonEmptyStr"), none⟩
+    ], []⟩,
+    ⟨"Recording", .provenance, ["ProtocolModel"], [
+      ⟨"run_id", .producer, (.name "RunId"), none⟩,
+      ⟨"attempt_id", .producer, (.name "int"), (some "Field(strict=True, ge=1)")⟩,
+      ⟨"stage_id", .producer, (.name "StageId"), none⟩,
+      ⟨"measured_at", .producer, (.name "AwareDatetime"), none⟩,
+      ⟨"epoch", .producer, (.either (.name "Position") (.name "None")), (some "None")⟩,
+      ⟨"step", .producer, (.either (.name "Position") (.name "None")), (some "None")⟩
     ], []⟩,
     ⟨"Result", .result, ["ProtocolModel", "Generic[Producer, Fields]"], [
       ⟨"producer", .producer, (.name "Producer"), none⟩,
@@ -1441,7 +1449,7 @@ private def m_api : Module :=
     ⟨"RestoreRequest", .application, ["APIModel"], [
       ⟨"run_reference", .arguments, (.name "RestoreRequestReference"), none⟩,
       ⟨"repository_root", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"artifacts", .arguments, (.specialize "tuple" [(.name "ArtifactRestoreSelector"), (.name "...")]), (some "()")⟩,
+      ⟨"artifacts", .arguments, (.specialize "tuple" [(.name "StageArtifactRef"), (.name "...")]), (some "()")⟩,
       ⟨"output", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩
     ], []⟩,
     ⟨"ArtifactPolicyRequest", .application, ["APIModel"], [
@@ -1526,8 +1534,8 @@ private def m_artifact_loaders : Module :=
 private def m_artifact_values : Module :=
   ⟨"artifact_values.py", [
     ⟨"StageArtifactRef", .reference, ["ProtocolModel"], [
-      ⟨"stage_id", .producer, (.name "StageId"), none⟩,
-      ⟨"artifact_name", .selector, (.name "ArtifactName"), none⟩
+      ⟨"stage_id", .producer, (.name "StageId"), (some "Field(description='Stage that produced the artifact.')")⟩,
+      ⟨"artifact_name", .selector, (.name "ArtifactName"), (some "Field(description='Name declared by that stage.')")⟩
     ], []⟩,
     ⟨"ArtifactPointer", .reference, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "2")]), (some "2")⟩,
@@ -1718,8 +1726,8 @@ private def m_benchmark : Module :=
     ], ["validate_passed"]⟩,
     ⟨"BenchmarkMetricResult", .result, ["ProtocolModel"], [
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
-      ⟨"candidate_citation", .fields, (.either (.name "ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
-      ⟨"confirmation_citation", .fields, (.either (.name "ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
+      ⟨"candidate_citation", .fields, (.name "ArtifactRef"), none⟩,
+      ⟨"confirmation_citation", .fields, (.name "ArtifactRef"), none⟩,
       ⟨"candidate_verification", .fields, (.name "ResolvedFileRef"), none⟩,
       ⟨"confirmation_verification", .fields, (.name "ResolvedFileRef"), none⟩,
       ⟨"candidate_value", .fields, (.name "float"), (some "Field(allow_inf_nan=False)")⟩,
@@ -1931,10 +1939,7 @@ private def m_evidence : Module :=
     ], []⟩,
     ⟨"MetricVerificationReceipt", .verification, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "1")]), (some "1")⟩,
-      ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
-      ⟨"stage_id", .producer, (.name "StageId"), none⟩,
-      ⟨"measurement", .evidence, (.name "Measurement"), none⟩,
-      ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
+      ⟨"citation", .source, (.name "ArtifactRef"), none⟩,
       ⟨"production", .evidence, (.name "MetricExecutionReceipt"), none⟩,
       ⟨"recomputation", .evidence, (.name "MetricExecutionReceipt"), none⟩,
       ⟨"comparator", .constraints, (.name "FloatComparator"), none⟩,
@@ -1972,7 +1977,7 @@ private def m_evidence : Module :=
       ⟨"plan", .definition, (.name "VerifiedRunPlan"), none⟩,
       ⟨"attempts", .evidence, (.specialize "tuple" [(.name "RunAttempt"), (.name "...")]), none⟩,
       ⟨"resolved_stages", .evidence, (.specialize "dict" [(.name "StageId"), (.name "StageResult")]), none⟩,
-      ⟨"measurements", .evidence, (.specialize "tuple" [(.name "Measurement"), (.name "...")]), none⟩,
+      ⟨"measurements", .evidence, (.specialize "tuple" [(.name "RecordedMetric"), (.name "...")]), none⟩,
       ⟨"measurement_references", .evidence, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "()")⟩,
       ⟨"inputs", .arguments, (.specialize "dict" [(.name "StageId"), (.specialize "dict" [(.name "InputName"), (.name "VerifiedInput")])]), (some "field(default_factory=dict)")⟩,
       ⟨"reuse", .evidence, (.specialize "dict" [(.name "StageId"), (.name "StageReuseReceipt")]), (some "field(default_factory=dict)")⟩,
@@ -1991,7 +1996,7 @@ private def m_evidence : Module :=
       ⟨"run", .producer, (.name "VerifiedRunResult"), none⟩,
       ⟨"confirmation", .evidence, (.name "RunAttempt"), none⟩,
       ⟨"confirmation_stages", .evidence, (.specialize "dict" [(.name "StageId"), (.name "StageResult")]), none⟩,
-      ⟨"confirmation_measurements", .evidence, (.specialize "tuple" [(.name "Measurement"), (.name "...")]), none⟩
+      ⟨"confirmation_measurements", .evidence, (.specialize "tuple" [(.name "RecordedMetric"), (.name "...")]), none⟩
     ], []⟩
   ], ["_normalized_stage", "_normalized_environment", "verified_input_identity", "build_stage_reuse_key", "interrupted_recomputed_stage", "attempt_reuse_candidates", "catalog_reuse_candidates"]⟩
 
@@ -2126,7 +2131,7 @@ private def m_execution___resolution : Module :=
 private def m_execution___restore : Module :=
   ⟨"execution/_restore.py", [
     ⟨"_PlannedFile", .value, ["BaseModel"], [
-      ⟨"selector", .value, (.name "ArtifactRestoreSelector"), none⟩,
+      ⟨"selector", .value, (.name "StageArtifactRef"), none⟩,
       ⟨"reference", .value, (.name "ResolvedFileRef"), none⟩,
       ⟨"destination", .storage, (.name "Path"), none⟩
     ], []⟩,
@@ -2437,7 +2442,7 @@ private def m_inputs : Module :=
     ], []⟩,
     ⟨"StoredInputRef", .locator, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'stored'")]), (some "'stored'")⟩,
-      ⟨"pointer", .storage, (.name "PointerRef"), none⟩,
+      ⟨"pointer", .storage, (.name "PointerFile"), none⟩,
       ⟨"path", .storage, (.name "RelPath"), none⟩,
       ⟨"data_role", .storage, (.name "DataRole"), none⟩,
       ⟨"materialization", .storage, (.specialize "Literal" [(.name "'attempt_workspace'")]), (some "'attempt_workspace'")⟩
@@ -2477,7 +2482,7 @@ private def m_inputs : Module :=
       ⟨"nodes", .evidence, (.specialize "tuple" [(.name "DownloadSourceNode"), (.name "...")]), (some "Field(min_length=1, description='Every provenance record visited by the closure walk.')")⟩,
       ⟨"edges", .evidence, (.specialize "tuple" [(.name "DownloadSourceEdge"), (.name "...")]), (some "Field(min_length=1, description='Every provenance relationship followed by the closure walk.')")⟩
     ], ["validate_roots"]⟩
-  ], ["validate_stored_input_path", "pointer_location", "pointer_location_matches", "pointer_path"]⟩
+  ], ["validate_stored_input_path"]⟩
 
 private def m_inspection : Module :=
   ⟨"inspection.py", [
@@ -2762,16 +2767,6 @@ private def m_metrics : Module :=
       ⟨"dependency", .evidence, (.name "MetricDependency"), none⟩,
       ⟨"files", .storage, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], []⟩,
-    ⟨"Measurement", .observation, ["ProtocolModel"], [
-      ⟨"run_id", .producer, (.name "RunId"), none⟩,
-      ⟨"attempt_id", .producer, (.name "int"), (some "Field(ge=1)")⟩,
-      ⟨"stage_id", .producer, (.name "StageId"), none⟩,
-      ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
-      ⟨"value", .fields, (.name "float"), (some "Field(allow_inf_nan=False)")⟩,
-      ⟨"measured_at", .producer, (.name "AwareDatetime"), none⟩,
-      ⟨"epoch", .producer, (.either (.name "int") (.name "None")), (some "Field(default=None, ge=0)")⟩,
-      ⟨"step", .producer, (.either (.name "int") (.name "None")), (some "Field(default=None, ge=0)")⟩
-    ], ["result"]⟩,
     ⟨"MetricError", .failure, ["RuntimeError"], [], []⟩,
     ⟨"MetricContext", .execution, ["Generic[MetricConfigT]"], [
       ⟨"config", .arguments, (.name "MetricConfigT"), none⟩,
@@ -2805,7 +2800,7 @@ private def m_metrics : Module :=
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"direction", .definition, (.name "ObjectiveDirection"), none⟩
     ], []⟩
-  ], ["_validate_metric_lifecycle", "metric", "load_metric_object", "load_metric", "metric_definition", "freeze_signature", "validate_assignments", "validate_metric_definition", "bind_stage_metric", "compare_metric_values", "measure", "is_recomputed_metric", "min", "max", "invoke_metric"]⟩
+  ], ["_validate_metric_lifecycle", "_finite", "recorded_value", "metric", "load_metric_object", "load_metric", "metric_definition", "freeze_signature", "validate_assignments", "validate_metric_definition", "bind_stage_metric", "compare_metric_values", "measure", "is_recomputed_metric", "min", "max", "invoke_metric"]⟩
 
 private def m_ontology : Module :=
   ⟨"ontology.py", [
@@ -2912,7 +2907,6 @@ private def m_references : Module :=
     ⟨"GitFileRef", .locator, ["GitSource"], [
       ⟨"path", .storage, (.name "RelPath"), none⟩
     ], []⟩,
-    ⟨"ArtifactPointerRef", .locator, ["GitFileRef"], [], ["validate_pointer_path"]⟩,
     ⟨"HuggingFaceFileRef", .locator, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'huggingface'")]), (some "'huggingface'")⟩,
       ⟨"repository", .storage, (.name "NonEmptyStr"), none⟩,
@@ -2998,16 +2992,12 @@ private def m_repository : Module :=
 
 private def m_restoration : Module :=
   ⟨"restoration.py", [
-    ⟨"ArtifactRestoreSelector", .selector, ["ProtocolModel"], [
-      ⟨"stage_id", .producer, (.name "StageId"), (some "Field(description='Stage that produced the artifact.')")⟩,
-      ⟨"artifact_name", .selector, (.name "ArtifactName"), (some "Field(description='Artifact name declared by the selected stage.')")⟩
-    ], ["__hash__"]⟩,
     ⟨"RestoredFile", .value, ["ProtocolModel"], [
       ⟨"path", .storage, (.name "Path"), (some "Field(description='Final path of the verified file.')")⟩,
       ⟨"status", .value, (.specialize "Literal" [(.name "'restored'"), (.name "'already_present'")]), (some "Field(description='Whether VIPER wrote the file or found matching bytes.')")⟩
     ], []⟩,
     ⟨"RestoredArtifact", .value, ["ProtocolModel"], [
-      ⟨"selector", .value, (.name "ArtifactRestoreSelector"), (some "Field(description='Stage artifact selected by the caller.')")⟩,
+      ⟨"selector", .value, (.name "StageArtifactRef"), (some "Field(description='Stage artifact selected by the caller.')")⟩,
       ⟨"files", .storage, (.specialize "tuple" [(.name "RestoredFile"), (.name "...")]), (some "Field(min_length=1, description='Verified files belonging to the selected artifact.')")⟩
     ], []⟩,
     ⟨"RestoreResult", .result, ["ProtocolModel"], [
@@ -3169,14 +3159,8 @@ private def m_runs : Module :=
 
 private def m_runtime : Module :=
   ⟨"runtime.py", [
-    ⟨"GCEBootImageRef", .reference, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'boot_image'")]), (some "'boot_image'")⟩,
-      ⟨"project", .source, (.name "NonEmptyStr"), none⟩,
-      ⟨"name", .selector, (.name "NonEmptyStr"), none⟩,
-      ⟨"id", .source, (.name "NonEmptyStr"), none⟩
-    ], []⟩,
-    ⟨"GCEMachineImageRef", .reference, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'machine_image'")]), (some "'machine_image'")⟩,
+    ⟨"GCEProvisioningRef", .reference, ["ProtocolModel"], [
+      ⟨"kind", .context, (.specialize "Literal" [(.name "'boot_image'"), (.name "'machine_image'")]), none⟩,
       ⟨"project", .source, (.name "NonEmptyStr"), none⟩,
       ⟨"name", .selector, (.name "NonEmptyStr"), none⟩,
       ⟨"id", .source, (.name "NonEmptyStr"), none⟩

@@ -154,12 +154,8 @@ class BenchmarkMetricResult(ProtocolModel):
     """Record one metric across candidate and confirmation executions."""
 
     metric_id: MetricId
-    candidate_citation: ArtifactRef | None = Field(
-        default=None, exclude_if=lambda x: x is None
-    )
-    confirmation_citation: ArtifactRef | None = Field(
-        default=None, exclude_if=lambda x: x is None
-    )
+    candidate_citation: ArtifactRef
+    confirmation_citation: ArtifactRef
     candidate_verification: ResolvedFileRef
     confirmation_verification: ResolvedFileRef
     candidate_value: float = Field(allow_inf_nan=False)

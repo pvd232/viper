@@ -303,18 +303,18 @@ def publish_completed_journal(
             selected = [
                 (reference, citation)
                 for measurement, reference, _, citation in occurrences
-                if measurement.metric_id == passage.fields["metric"]
+                if measurement.fields[0][0] == passage.fields["metric"]
                 and (
                     "stage" not in passage.fields
-                    or measurement.stage_id == passage.fields["stage"]
+                    or measurement.producer.stage_id == passage.fields["stage"]
                 )
                 and (
                     "epoch" not in passage.fields
-                    or str(measurement.epoch) == passage.fields["epoch"]
+                    or str(measurement.producer.epoch) == passage.fields["epoch"]
                 )
                 and (
                     "step" not in passage.fields
-                    or str(measurement.step) == passage.fields["step"]
+                    or str(measurement.producer.step) == passage.fields["step"]
                 )
             ]
             if not selected:

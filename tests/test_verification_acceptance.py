@@ -37,6 +37,7 @@ from tests.fixtures import (
 )
 from viper import config, verification
 from viper import config as current_config
+from viper._measurement import citations
 from viper._verification import storage as verification_storage
 from viper._verification.attempt import (
     _verify_invocations,
@@ -102,15 +103,15 @@ from viper.knowledge import (
     knowledge,
 )
 from viper.metrics import (
-    Measurement,
     MetricObjectiveSpec,
     MetricSpec,
+    RecordedMetric,
     ResolvedMetricDependency,
     is_recomputed_metric,
+    recorded_value,
 )
 from viper.outputs import OutputSpec
 from viper.references import (
-    ArtifactPointerRef,
     BenchmarkFile,
     BenchmarkSpecFile,
     CallableRef,
@@ -158,8 +159,8 @@ from viper.runtime import (
     CPUContext,
     ExecutionContext,
     ExecutionPolicyRef,
-    GCEBootImageRef,
     GCEHostContext,
+    GCEProvisioningRef,
     NativeLibraryContext,
     NativeThreadPoolContext,
     NumericalRuntimeContext,
@@ -369,7 +370,8 @@ def environment(source_commit: str) -> GCEEnvironmentSpec:
     """Build the shared requested execution environment."""
     return GCEEnvironmentSpec(
         kind="gce",
-        provisioning=GCEBootImageRef(
+        provisioning=GCEProvisioningRef(
+            kind="boot_image",
             project="viper-project",
             name="viper-image",
             id="123456789",
@@ -387,7 +389,8 @@ def execution_context() -> ExecutionContext:
         host=GCEHostContext(
             provider="gce",
             project_id="viper-project",
-            provisioning=GCEBootImageRef(
+            provisioning=GCEProvisioningRef(
+                kind="boot_image",
                 project="viper-project",
                 name="viper-image",
                 id="123456789",
@@ -434,7 +437,7 @@ def publish_metric_verification(
     commit: str,
 ) -> ResolvedFileRef:
     """Publish one complete synthetic metric-verification receipt."""
-    measurement = Measurement.model_validate_json(measurement_raw)
+    measurement = RecordedMetric.model_validate_json(measurement_raw)
     assert metric.comparator is not None
     dependencies = tuple(
         ResolvedMetricDependency(
@@ -456,26 +459,24 @@ def publish_metric_verification(
         startup=startup_receipt(run),
         execution_context=execution_context(),
         python_env=python_environment(),
-        value=measurement.value,
+        value=recorded_value(measurement),
         started_at=stage_completed_at + timedelta(seconds=10),
         completed_at=stage_completed_at + timedelta(seconds=20),
     )
     recomputation = production.model_copy(
         update={
             "purpose": "verification",
-            "started_at": measurement.measured_at + timedelta(seconds=10),
-            "completed_at": measurement.measured_at + timedelta(seconds=20),
+            "started_at": measurement.producer.measured_at + timedelta(seconds=10),
+            "completed_at": measurement.producer.measured_at + timedelta(seconds=20),
         }
     )
     receipt = MetricVerificationReceipt(
-        metric_id=metric.metric_id,
-        stage_id=stage_id,
-        measurement=measurement,
+        citation=citations((measurement,), metric)[0],
         production=production,
         recomputation=recomputation,
         comparator=metric.comparator,
         passed=True,
-        completed_at=measurement.measured_at + timedelta(seconds=30),
+        completed_at=measurement.producer.measured_at + timedelta(seconds=30),
     )
     path = (
         f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}/"
@@ -674,7 +675,8 @@ def resolved_environment(
     lockfile = add_source_file(store, source_commit, "environment.yml", lock_raw)
     return ResolvedGCEEnvironment(
         kind="gce",
-        provisioning=GCEBootImageRef(
+        provisioning=GCEProvisioningRef(
+            kind="boot_image",
             project="viper-project",
             name="viper-image",
             id="123456789",
@@ -886,7 +888,7 @@ def resolved_pointer(
 ) -> PointerFile:
     """Build one resolved promoted-artifact pointer reference."""
     raw = yaml_bytes(pointer)
-    location = ArtifactPointerRef(
+    location = GitFileRef(
         repository=SOURCE_REPOSITORY,
         commit=source_commit,
         path=path,
@@ -1721,10 +1723,9 @@ def build_complete_fixture(
     )
 
     measurement_raw = (
-        b'{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAB",'
+        b'{"producer":{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAB",'
         b'"attempt_id":1,"stage_id":"evaluate",'
-        b'"metric_id":"pearson_correlation","value":0.91,'
-        b'"measured_at":"2026-08-20T21:41:00Z"}\n'
+        b'"measured_at":"2026-08-20T21:41:00Z"},"fields":[["pearson_correlation",4606371770867090719]]}\n'
     )
     measurement_location = hf_file(
         MAIN_FILES_COMMIT,
@@ -1939,10 +1940,9 @@ def build_benchmark_fixture(
     evaluate_commit = snapshot_revision(confirmations["evaluate"].snapshot)
 
     measurement_raw = (
-        b'{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAB",'
+        b'{"producer":{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAB",'
         b'"attempt_id":2,"stage_id":"evaluate",'
-        b'"metric_id":"pearson_correlation","value":0.91,'
-        b'"measured_at":"2026-08-20T21:41:00Z"}\n'
+        b'"measured_at":"2026-08-20T21:41:00Z"},"fields":[["pearson_correlation",4606371770867090719]]}\n'
     )
     measurement_location = hf_file(
         "f" * 40,
@@ -2056,6 +2056,16 @@ def build_benchmark_fixture(
         ),
         metrics=(
             BenchmarkMetricResult(
+                candidate_citation=MetricVerificationReceipt.model_validate(
+                    yaml.safe_load(
+                        store.fetch(
+                            selected_attempt.metric_verification_files[0].stored_at
+                        )
+                    )
+                ).citation,
+                confirmation_citation=MetricVerificationReceipt.model_validate(
+                    yaml.safe_load(store.fetch(metric_verification_reference.stored_at))
+                ).citation,
                 metric_id="pearson_correlation",
                 candidate_verification=selected_attempt.metric_verification_files[0],
                 confirmation_verification=metric_verification_reference,
@@ -2828,12 +2838,16 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
         update={
             "inputs": {
                 "reference_predictions": StoredInputRef(
-                    pointer=ArtifactPointerRef(
-                        repository=SOURCE_REPOSITORY,
-                        commit=MAIN_SOURCE_COMMIT,
-                        path=(
-                            ".viper/pointers/"
-                            f"{'a' * 64}/predict/raw_gene_predictions.pointer.yaml"
+                    pointer=PointerFile.at(
+                        sha256="1" * 64,
+                        bytes=7,
+                        stored_at=GitFileRef(
+                            repository=SOURCE_REPOSITORY,
+                            commit=MAIN_SOURCE_COMMIT,
+                            path=(
+                                ".viper/pointers/"
+                                f"{'a' * 64}/predict/raw_gene_predictions.pointer.yaml"
+                            ),
                         ),
                     ),
                     path="inputs/parity/historical_predictions.npz",
@@ -2970,7 +2984,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
 
         self.assertEqual(set(verified.resolved_stages), {"build", "train", "evaluate"})
         self.assertEqual(len(verified.measurements), 1)
-        self.assertEqual(verified.measurements[0].value, 0.91)
+        self.assertEqual(recorded_value(verified.measurements[0]), 0.91)
 
     def test_bundle_rejects_an_unrecorded_published_member(self) -> None:
         """Reject a snapshot file omitted from the resolved bundle member list."""
@@ -3033,10 +3047,9 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         resolved_run, store, _ = build_complete_fixture()
         attempt = fetch_attempt(store, resolved_run.attempts[0])
         measurement_raw = (
-            b'{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAB",'
+            b'{"producer":{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAB",'
             b'"attempt_id":1,"stage_id":"evaluate",'
-            b'"metric_id":"pearson_correlation","value":0.91,'
-            b'"measured_at":"2026-08-20T21:46:00Z"}\n'
+            b'"measured_at":"2026-08-20T21:46:00Z"},"fields":[["pearson_correlation",4606371770867090719]]}\n'
         )
         reference = attempt.measurement_files[0].model_copy(
             update={
@@ -3138,7 +3151,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         )
 
         self.assertEqual(verified.result.status, "passed")
-        self.assertEqual(verified.confirmation_measurements[0].value, 0.91)
+        self.assertEqual(recorded_value(verified.confirmation_measurements[0]), 0.91)
 
     def test_strict_benchmark_records_a_threshold_failure(self) -> None:
         """Accept a failed result when both recomputed values miss the threshold."""
@@ -3948,7 +3961,7 @@ def test_benchmark_reference_rejects_later_corruption() -> None:
     assert session.verify_benchmark_reference(reference) is first
     assert first.confirmation.attempt_id != candidate.successful_attempt_id
     assert first.result.status == "passed"
-    assert first.confirmation_measurements[0].value == 0.91
+    assert recorded_value(first.confirmation_measurements[0]) == 0.91
     # A separate audit must not inherit the completed proof.
     store.put(location, b"corrupt benchmark")
     with pytest.raises(VerificationError, match="byte-count|SHA-256"):

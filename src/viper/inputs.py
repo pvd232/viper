@@ -10,11 +10,9 @@ from ._schema import ProtocolModel, RelPath, repo_file_paths_overlap
 from .http import HttpRequestSpec
 from .ids import InputName, OutputName, RunId, StageId
 from .references import (
-    ArtifactPointerRef,
     PointerFile,
     SnapshotFileRef,
     StageResultRef,
-    StorageModel,
 )
 from .roles import DataRole
 
@@ -43,9 +41,6 @@ class ResolvedExternalInputRef(ProtocolModel):
     data_role: DataRole
 
 
-PointerRef = ArtifactPointerRef | PointerFile
-
-
 def validate_stored_input_path(path: RelPath) -> RelPath:
     """Return a stored-input path rooted beneath the consumer's inputs directory."""
     if not str(path).startswith("inputs/"):
@@ -53,30 +48,11 @@ def validate_stored_input_path(path: RelPath) -> RelPath:
     return path
 
 
-def pointer_location(pointer: PointerRef) -> StorageModel:
-    """Return the immutable storage location of one artifact pointer."""
-    if isinstance(pointer, PointerFile):
-        return pointer.stored_at
-    return pointer
-
-
-def pointer_location_matches(pointer: PointerRef, location: StorageModel) -> bool:
-    """Compare pointer address fields across supported model subclasses."""
-    return pointer_location(pointer).model_dump(mode="json") == location.model_dump(
-        mode="json"
-    )
-
-
-def pointer_path(pointer: PointerRef) -> RelPath:
-    """Return the path containing one artifact pointer."""
-    return pointer_location(pointer).path
-
-
 class StoredInputRef(ProtocolModel):
     """Select a prior run's artifact through its stored pointer."""
 
     kind: Literal["stored"] = "stored"
-    pointer: PointerRef
+    pointer: PointerFile
     path: RelPath
     data_role: DataRole
     materialization: Literal["attempt_workspace"] = "attempt_workspace"
@@ -86,7 +62,7 @@ class StoredInputRef(ProtocolModel):
     @model_validator(mode="after")
     def validate_materialization_path(self) -> StoredInputRef:
         """Require the consumer path and pointer path to occupy separate roots."""
-        selected_pointer_path = pointer_path(self.pointer)
+        selected_pointer_path = self.pointer.stored_at.path
         if repo_file_paths_overlap(
             self.path, selected_pointer_path
         ) or self.path.endswith(".pointer.yaml"):

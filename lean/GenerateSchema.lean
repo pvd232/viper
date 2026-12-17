@@ -34,7 +34,7 @@ private def observation : MetaM Json := do
 private def ontology : MetaM Json := do
   let records := #[``Ontology.Wire.ArtifactRef, ``Ontology.Wire.Definition,
     ``Ontology.Wire.Application, ``Ontology.Wire.Assignment, ``Ontology.Wire.Execution,
-    ``Ontology.Wire.Data, ``Ontology.Wire.Verdict, ``Ontology.Wire.Result, ``Ontology.Wire.History]
+    ``Ontology.Wire.Data, ``Ontology.Wire.Verdict, ``Ontology.Wire.Recording, ``Ontology.Wire.Result, ``Ontology.Wire.History]
   let rows ← records.mapM fun name => do
     let fields ← getStructureFields (← getEnv) name |>.mapM fun field => do
       let info ← getConstInfo (name ++ field)

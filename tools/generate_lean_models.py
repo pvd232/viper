@@ -335,6 +335,12 @@ def _ontology(
         "Bindings": "tuple[tuple[NonEmptyStr, ArtifactRef], ...]",
         "Observations": "tuple[MetricResult | ArtifactRef, ...]",
         "Fields": "Fields",
+        "Producer": "Producer",
+        "AttemptNumber": "int = Field(strict=True, ge=1)",
+        "ObservedAt": "AwareDatetime",
+        "Coordinate": "Position | None = None",
+        "RunId": "RunId",
+        "StageId": "StageId",
     }
     args = {"ArtifactRef": ", Generic[S, T]", "Result": ", Generic[Producer, Fields]"}
     doc = {
@@ -345,6 +351,7 @@ def _ontology(
         "Execution": "Bind a request to its independent worker starts.",
         "Data": "Retain opaque bytes under their declared interpretation.",
         "Verdict": "Record a completed check and its reason.",
+        "Recording": "Bind native observations to a worker and sampling coordinates.",
         "Result": "Index an ordered outcome by its producing call.",
         "History": "Seal a stream once, retaining original observation positions.",
     }
@@ -354,11 +361,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Generic, Literal
 
-from pydantic import ConfigDict, Field, StrictStr
+from pydantic import AwareDatetime, ConfigDict, Field, StrictStr
 from typing_extensions import TypeVar
 
 from ._portable_types import Binary64
 from ._schema import SHA256, NonEmptyStr, ProtocolModel
+from .ids import RunId, StageId
 
 S = TypeVar("S")
 T = TypeVar("T", default=S)
@@ -384,7 +392,7 @@ Selector = tuple[Name | Position, ...]
             )
         for name, kind in fields:
             extra = " = ()" if name == "nullable" else ""
-            annotation = "Producer" if name == "producer" else types[kind]
+            annotation = types[kind]
             output += f"    {name}: {annotation}{extra}\n"
         types[record] = record
         if record == "ArtifactRef":

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -30,7 +29,6 @@ from .experiments import ExperimentSpec, VariantSpec
 from .ids import InputName, StageId
 from .inputs import ResolvedExternalInputRef, StoredInputRef
 from .references import (
-    ArtifactPointerRef,
     BenchmarkFile,
     BenchmarkSpecFile,
     GitSource,
@@ -311,13 +309,6 @@ class RunGraphReader:
 
     def discover_typed(self, value: Any) -> None:
         """Walk typed objects and register every referenced protocol document."""
-        if isinstance(value, ArtifactPointerRef):
-            raw = self.fetcher(value)
-            reference = PointerFile.at(
-                stored_at=value, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
-            )
-            self.discover_reference(reference)
-            return
         if isinstance(value, SnapshotFileRef) and self._reading:
             snapshot = snapshot_for(self._reading[-1])
             reference = resolve_snapshot_file_ref(snapshot, value)

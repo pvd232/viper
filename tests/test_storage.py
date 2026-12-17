@@ -33,7 +33,11 @@ from viper._terminal import read_local_benchmark_terminal
 from viper._verification.storage import (
     verify_resolved_file_bytes,
 )
-from viper.artifact_values import ResolvedBundleArtifact, ResolvedSingleFileArtifact
+from viper.artifact_values import (
+    ResolvedBundleArtifact,
+    ResolvedSingleFileArtifact,
+    StageArtifactRef,
+)
 from viper.artifacts import _observe_local_copy
 from viper.cloud import ViperCloud
 from viper.evidence import VerificationError
@@ -62,7 +66,6 @@ from viper.references import (
     RunFile,
     SnapshotFileRef,
 )
-from viper.restoration import ArtifactRestoreSelector
 from viper.runs import RunPlan, RunResult
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.storage import (
@@ -1066,7 +1069,7 @@ def _restore_plan(
     """Register tiny real sources for the restoration boundary."""
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     store = ArtifactStore(root)
-    selector = ArtifactRestoreSelector(stage_id="train", artifact_name="model")
+    selector = StageArtifactRef(stage_id="train", artifact_name="model")
     return store, tuple(
         _PlannedFile(
             selector=selector,
@@ -1326,12 +1329,10 @@ def test_restore_cleans_partial_copy_before_publication(
 
 def test_multi_artifact_restore_uses_declared_paths(tmp_path: Path) -> None:
     """Place several selected artifacts beneath one output directory."""
-    prediction = ArtifactRestoreSelector(
+    prediction = StageArtifactRef(
         stage_id="predict", artifact_name="raw_gene_predictions"
     )
-    receipt = ArtifactRestoreSelector(
-        stage_id="evaluate", artifact_name="parity_receipt"
-    )
+    receipt = StageArtifactRef(stage_id="evaluate", artifact_name="parity_receipt")
 
     planned = _plan_files(
         root=tmp_path,
@@ -1417,8 +1418,8 @@ def test_multi_artifact_restore_rejects_overlapping_declared_paths(
     tmp_path: Path,
 ) -> None:
     """Reject selected artifacts that declare the same destination path."""
-    first = ArtifactRestoreSelector(stage_id="first", artifact_name="result")
-    second = ArtifactRestoreSelector(stage_id="second", artifact_name="result")
+    first = StageArtifactRef(stage_id="first", artifact_name="result")
+    second = StageArtifactRef(stage_id="second", artifact_name="result")
 
     with pytest.raises(RestoreError, match="restore destinations overlap"):
         _plan_files(

@@ -78,7 +78,7 @@ from .inputs import (
     VerifiedDownloadSource,
 )
 from .metrics import (
-    Measurement,
+    RecordedMetric,
     is_recomputed_metric,
 )
 from .outputs import OutputSpec
@@ -637,16 +637,17 @@ def executed_reuse_metric_evidence(
         source.measurements, source.measurement_references, strict=True
     ):
         if (
-            row.attempt_id != attempt.attempt_id
-            or row.stage_id != stage_id
-            or row.metric_id not in selected
+            row.producer.attempt_id != attempt.attempt_id
+            or row.producer.stage_id != stage_id
+            or row.fields[0][0] not in selected
         ):
             continue
-        if row.run_id != source.plan.run.run_id or reference != measurements.get(
-            row.metric_id
+        if (
+            row.producer.run_id != source.plan.run.run_id
+            or reference != measurements.get(row.fields[0][0])
         ):
             raise VerificationError("reuse receipt measurement differs")
-        found[row.metric_id] = reference
+        found[row.fields[0][0]] = reference
     evidence = []
     for metric_id in metric_ids:
         if metric_id not in found:
@@ -1732,7 +1733,7 @@ def _verify_attempt_evidence(
 ) -> tuple[
     dict[StageId, StageResult],
     dict[StageId, dict[InputName, VerifiedInput]],
-    tuple[Measurement, ...],
+    tuple[RecordedMetric, ...],
 ]:
     """Apply the same evidence obligations to candidate and confirmation attempts."""
     policy, fetcher, records = session.policy, session.fetcher, session.records
@@ -1847,7 +1848,7 @@ def _verify_run_result(
         fetcher=fetcher,
         records=records,
     )
-    all_measurements: list[Measurement] = []
+    all_measurements: list[RecordedMetric] = []
     measurement_references: list[ResolvedFileRef] = []
     successful_stages: dict[StageId, StageResult] = {}
     successful_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}

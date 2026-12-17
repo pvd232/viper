@@ -73,6 +73,8 @@ run_cmd do
     ``Ontology.Minimal.producer_required,
     ``Ontology.Minimal.fields_required,
     ``Ontology.Minimal.shared_input,
+    ``Ontology.Minimal.registered_context,
+    ``Ontology.Minimal.receipt_projection,
     ``Ontology.Mapping.formal_unique,
     ``Ontology.Mapping.checked,
     ``Ontology.Mapping.module_names,

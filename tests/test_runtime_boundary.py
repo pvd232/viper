@@ -55,9 +55,9 @@ def test_metric_update_does_not_validate_or_persist(
 
     def reject_measurement(*args: object, **kwargs: object) -> object:
         del args, kwargs
-        raise AssertionError("MetricHandle.update constructed Measurement")
+        raise AssertionError("MetricHandle.update constructed RecordedMetric")
 
-    monkeypatch.setattr(metrics, "Measurement", reject_measurement)
+    monkeypatch.setattr(metrics, "RecordedMetric", reject_measurement)
     handle = metrics.MetricHandle(
         _stateful_metric_type(metrics),
         cast("Any", _ExplodingSink()),
@@ -109,16 +109,16 @@ def test_measurement_sink_writes_expected_record(tmp_path: Path) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
 
-    saved = metrics.Measurement.model_validate_json(lines[0])
+    saved = metrics.RecordedMetric.model_validate_json(lines[0])
     assert saved == returned
-    assert saved.run_id == "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-    assert saved.attempt_id == 1
-    assert saved.stage_id == "train"
-    assert saved.metric_id == "loss"
-    assert saved.value == 0.5
-    assert saved.measured_at == measured_at
-    assert saved.epoch == 1
-    assert saved.step is None
+    assert saved.producer.run_id == "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    assert saved.producer.attempt_id == 1
+    assert saved.producer.stage_id == "train"
+    assert saved.fields[0][0] == "loss"
+    assert metrics.recorded_value(saved) == 0.5
+    assert saved.producer.measured_at == measured_at
+    assert saved.producer.epoch == 1
+    assert saved.producer.step is None
 
 
 def test_execution_policy_reproducible_default() -> None:
@@ -207,3 +207,32 @@ def test_execution_policy_rejects_unknown_names(selection: str) -> None:
     """Require a supported preset name or explicit custom settings."""
     with pytest.raises(ValueError, match="execution policy must be"):
         resolve_execution_policy(cast(Any, selection))
+
+
+def test_recording_requires_one_finite_word(tmp_path: Path) -> None:
+    """Preserve signed zero and reject alternate or redundant scalar encodings."""
+    sink = metrics.MeasurementSink(
+        tmp_path / "history.jsonl",
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        attempt_id=1,
+        stage_id="train",
+        metric_id="loss",
+    )
+    row = sink.append(-0.0)
+    assert row.fields == (("loss", 1 << 63),)
+    assert metrics.recorded_value(row).hex() == "-0x0.0p+0"
+    decoded = row.model_dump()
+    for fields in (
+        (),
+        row.fields * 2,
+        (("loss", float("nan")),),
+        (("loss", True),),
+        (("loss", 0x7FF0000000000000),),
+        (("loss", 0xFFF8000000000001),),
+    ):
+        with pytest.raises(ValidationError):
+            metrics.RecordedMetric.model_validate({**decoded, "fields": fields})
+    with pytest.raises(ValidationError):
+        metrics.RecordedMetric.model_validate(
+            dict(**row.producer.model_dump(), metric_id="loss", value=-0.0)
+        )

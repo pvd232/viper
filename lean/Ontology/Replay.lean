@@ -46,14 +46,14 @@ abbrev Bindings := Wire.ArtifactRef → Option ReplayGrant
 The existing replay checker verifies both traces on the original inputs. -/
 def admit (issued : Bindings) (expected : Wire.ArtifactRef)
     (roles : P.Env) (request : Request) (record : Receipt)
-    (result : Wire.Result Words) : Prop :=
+    (result : Wire.Result Wire.ArtifactRef Words) : Prop :=
   result.producer = expected ∧ issued expected = some record.authorization ∧
   checkReplay record.authorization roles request record = true ∧
   payload result.fields = record.measurement
 
 theorem pinned_replay (issued : Bindings) (expected : Wire.ArtifactRef)
     (roles : P.Env) (request : Request) (record : Receipt)
-    (result : Wire.Result Words)
+    (result : Wire.Result Wire.ArtifactRef Words)
     (accepted : admit issued expected roles request record result) :
     result.producer = expected ∧ issued result.producer = some record.authorization ∧
     record.measurementTrace.execution ≠ record.verificationTrace.execution ∧
@@ -66,7 +66,7 @@ theorem pinned_replay (issued : Bindings) (expected : Wire.ArtifactRef)
 
 theorem unique_result (issued : Bindings) (expected : Wire.ArtifactRef)
     (roles : P.Env) (request : Request) (a b : Receipt)
-    (x y : Wire.Result Words)
+    (x y : Wire.Result Wire.ArtifactRef Words)
     (first : admit issued expected roles request a x)
     (second : admit issued expected roles request b y) :
     x = y ∧ a.authorization = b.authorization := by

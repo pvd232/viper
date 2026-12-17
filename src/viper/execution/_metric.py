@@ -253,14 +253,11 @@ def run_after_stage_metrics(
             raise RunError(f"metric {metric_id!r} verification failed") from exc
         comparator = cast(FloatComparator, metric.comparator)
         passed = compare_metric_values(
-            measurement.value,
+            production.value,
             recomputation.value,
             comparator,
         )
         receipt = MetricVerificationReceipt(
-            metric_id=metric_id,
-            stage_id=stage_id,
-            measurement=measurement,
             citation=citations((measurement,), metric)[0],
             production=production,
             recomputation=recomputation,

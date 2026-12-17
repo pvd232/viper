@@ -146,16 +146,6 @@ def output_pointer_path(
     return path
 
 
-class ArtifactPointerRef(GitFileRef):
-    """A Git reference to the pointer selecting a promoted artifact."""
-
-    @model_validator(mode="after")
-    def validate_pointer_path(self) -> ArtifactPointerRef:
-        """Enforce the canonical promoted-input pointer path."""
-        _validate_pointer_path(self.path)
-        return self
-
-
 class HuggingFaceFileRef(ProtocolModel):
     """A file stored at an exact Hugging Face repository revision."""
 
@@ -398,7 +388,6 @@ BenchmarkFile = Document[Literal["benchmark_result"]]
 
 
 __all__ = [
-    "ArtifactPointerRef",
     "CallableRef",
     "CloudFileRef",
     "CloudStageResultSnapshotRef",

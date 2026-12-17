@@ -18,8 +18,8 @@ from .experiments import ExperimentSpec, VariantSpec
 from .ids import InputName, MetricId, RunId, StageId
 from .metrics import (
     FloatComparator,
-    Measurement,
     MetricSpec,
+    RecordedMetric,
     ResolvedMetricDependency,
     is_recomputed_metric,
 )
@@ -103,10 +103,7 @@ class MetricVerificationReceipt(ProtocolModel):
     """Bind one measurement to independent recomputation evidence."""
 
     schema_version: Literal[1] = 1
-    metric_id: MetricId
-    stage_id: StageId
-    measurement: Measurement
-    citation: ArtifactRef | None = Field(default=None, exclude_if=lambda x: x is None)
+    citation: ArtifactRef
     production: MetricExecutionReceipt
     recomputation: MetricExecutionReceipt
     comparator: FloatComparator
@@ -116,25 +113,11 @@ class MetricVerificationReceipt(ProtocolModel):
     @model_validator(mode="after")
     def validate_execution_ownership(self) -> MetricVerificationReceipt:
         """Require both workers to select one frozen metric invocation."""
-        expected = (
-            self.measurement.run_id,
-            self.measurement.attempt_id,
-            self.stage_id,
-            self.metric_id,
-        )
-        if self.measurement.stage_id != self.stage_id:
-            raise ValueError("verification stage ID differs from its measurement")
-        if self.measurement.metric_id != self.metric_id:
-            raise ValueError("verification metric ID differs from its measurement")
-        for receipt in (self.production, self.recomputation):
-            received = (
-                receipt.run_id,
-                receipt.attempt_id,
-                receipt.stage_id,
-                receipt.metric_id,
-            )
-            if received != expected:
-                raise ValueError("metric worker identity differs from its measurement")
+        if any(
+            getattr(self.production, key) != getattr(self.recomputation, key)
+            for key in ("run_id", "attempt_id", "stage_id", "metric_id")
+        ):
+            raise ValueError("metric worker identity differs from its measurement")
         if self.production.purpose != "measurement":
             raise ValueError("production receipt must use measurement purpose")
         if self.recomputation.purpose != "verification":
@@ -150,8 +133,6 @@ class MetricVerificationReceipt(ProtocolModel):
             for field in bindings
         ):
             raise ValueError("metric worker invocation bindings differ")
-        if self.production.value.hex() != self.measurement.value.hex():
-            raise ValueError("production value differs from its measurement")
         latest = self.production.completed_at
         if self.recomputation.completed_at > latest:
             latest = self.recomputation.completed_at
@@ -217,7 +198,7 @@ class VerifiedRunResult:
     plan: VerifiedRunPlan
     attempts: tuple[RunAttempt, ...]
     resolved_stages: dict[StageId, StageResult]
-    measurements: tuple[Measurement, ...]
+    measurements: tuple[RecordedMetric, ...]
     # Each entry identifies the JSONL file containing the same-position measurement.
     measurement_references: tuple[ResolvedFileRef, ...] = ()
     inputs: dict[StageId, dict[InputName, VerifiedInput]] = field(default_factory=dict)
@@ -249,7 +230,7 @@ class VerifiedBenchmarkResult:
     run: VerifiedRunResult
     confirmation: RunAttempt
     confirmation_stages: dict[StageId, StageResult]
-    confirmation_measurements: tuple[Measurement, ...]
+    confirmation_measurements: tuple[RecordedMetric, ...]
 
 
 StorageFetcher = Callable[[StorageModel], bytes]

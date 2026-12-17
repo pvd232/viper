@@ -1388,9 +1388,7 @@ def _compile_plan(
                 input_cache,
                 destination=destination,
             )
-            if not isinstance(selected, StoredInputRef) or not isinstance(
-                selected.pointer, PointerFile
-            ):
+            if not isinstance(selected, StoredInputRef):
                 raise ValueError("benchmark inputs must select completed-run artifacts")
             return selected.pointer
 

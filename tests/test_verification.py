@@ -91,7 +91,6 @@ from viper.metrics import MetricObjectiveSpec, MetricSpec
 from viper.outputs import OutputSpec
 from viper.randomness import JaxKeyState
 from viper.references import (
-    ArtifactPointerRef,
     CallableRef,
     GitFileRef,
     GitSource,
@@ -124,9 +123,9 @@ from viper.runtime import (
     CPUContext,
     ExecutionContext,
     ExecutionPolicyRef,
-    GCEBootImageRef,
     GCEEnvSpec,
     GCEHostContext,
+    GCEProvisioningRef,
     NativeLibraryContext,
     NativeThreadPoolContext,
     NumericalRuntimeContext,
@@ -240,10 +239,10 @@ def git_file(path: str, *, commit: str = GIT_COMMIT) -> GitFileRef:
     )
 
 
-def artifact_pointer(path: str) -> ArtifactPointerRef:
+def artifact_pointer(path: str) -> GitFileRef:
     """Build one canonical promoted-artifact pointer reference."""
     output_name = Path(path).parent.name
-    return ArtifactPointerRef(
+    return GitFileRef(
         repository=REPOSITORY,
         commit=GIT_COMMIT,
         path=f".viper/pointers/{SHA_A}/download/{output_name}.pointer.yaml",
@@ -254,7 +253,8 @@ def environment() -> GCEEnvSpec:
     """Build the shared requested GCE environment."""
     return GCEEnvSpec(
         kind="gce",
-        provisioning=GCEBootImageRef(
+        provisioning=GCEProvisioningRef(
+            kind="boot_image",
             project="viper-project",
             name="viper-image",
             id="123456",
@@ -272,7 +272,8 @@ def execution_context(seed: int = 42) -> ExecutionContext:
         host=GCEHostContext(
             provider="gce",
             project_id="viper-project",
-            provisioning=GCEBootImageRef(
+            provisioning=GCEProvisioningRef(
+                kind="boot_image",
                 project="viper-project",
                 name="viper-image",
                 id="123456",
@@ -394,7 +395,7 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
     else:
         inputs["training_dataset"] = StoredInputRef(
             kind="stored",
-            pointer=artifact_pointer("inputs/datasets/replogle/current.pointer.yaml"),
+            pointer=resolved_pointer("inputs/datasets/replogle/current.pointer.yaml"),
             path="inputs/datasets/replogle/dataset.h5ad",
             data_role=DataRole.TRAIN,
         )
@@ -446,7 +447,7 @@ def build_spec() -> BuildApplication:
         inputs={
             "depmap": StoredInputRef(
                 kind="stored",
-                pointer=artifact_pointer("inputs/priors/depmap/current.pointer.yaml"),
+                pointer=resolved_pointer("inputs/priors/depmap/current.pointer.yaml"),
                 path="inputs/priors/depmap/prior.parquet",
                 data_role=DataRole.TRAIN,
             )
@@ -468,7 +469,8 @@ def resolved_environment(lock_raw: bytes) -> ResolvedGCEEnv:
     """Bind the requested environment to its immutable machine image and lockfile."""
     return ResolvedGCEEnv(
         kind="gce",
-        provisioning=GCEBootImageRef(
+        provisioning=GCEProvisioningRef(
+            kind="boot_image",
             project="viper-project",
             name="viper-image",
             id="123456",
@@ -1472,10 +1474,10 @@ class RunAndStageVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         measured_at = datetime(2026, 8, 21, 12, 30, tzinfo=UTC)
         measurement_raw = (
-            '{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV",'
+            '{"producer":{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV",'
             '"attempt_id":1,"stage_id":"train",'
-            '"metric_id":"training_loss","value":0.1,'
-            f'"measured_at":"{measured_at.isoformat()}"}}\n'
+            f'"measured_at":"{measured_at.isoformat()}"}},"fields":'
+            '[["training_loss",4591870180066957722]]}\n'
         ).encode()
         log_raw = b"training complete\n"
         stage = StageResultRef(
@@ -1540,7 +1542,9 @@ class RunAndStageVerificationTests(unittest.TestCase):
         )
 
         self.assertEqual(len(measurements), 1)
-        self.assertEqual(measurements[0].value, 0.1)
+        self.assertEqual(
+            measurements[0].fields, (("training_loss", 4591870180066957722),)
+        )
 
         split_snapshot = attempt.model_copy(
             update={
@@ -1866,7 +1870,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                     "training_dataset": training_dataset,
                     "validation_dataset": StoredInputRef(
                         kind="stored",
-                        pointer=artifact_pointer(
+                        pointer=resolved_pointer(
                             "inputs/datasets/replogle_validation/current.pointer.yaml"
                         ),
                         path=("inputs/datasets/replogle_validation/dataset.h5ad"),
@@ -2078,7 +2082,13 @@ class RunPlanRelationshipTests(unittest.TestCase):
             self.fail("training_dataset must be a stored input")
         earlier_input = input_ref.model_copy(
             update={
-                "pointer": input_ref.pointer.model_copy(update={"commit": "d" * 40})
+                "pointer": input_ref.pointer.model_copy(
+                    update={
+                        "stored_at": input_ref.pointer.stored_at.model_copy(
+                            update={"commit": "d" * 40}
+                        )
+                    }
+                )
             }
         )
         selected_train = train.model_copy(
@@ -2119,7 +2129,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 ),
                 "test": StoredInputRef(
                     kind="stored",
-                    pointer=artifact_pointer(
+                    pointer=resolved_pointer(
                         "inputs/datasets/replogle_test/current.pointer.yaml"
                     ),
                     path="inputs/datasets/replogle_test/dataset.h5ad",
@@ -2127,7 +2137,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 ),
                 "perturbation_split": StoredInputRef(
                     kind="stored",
-                    pointer=artifact_pointer(
+                    pointer=resolved_pointer(
                         "inputs/benchmarks/replogle/test_split.pointer.yaml"
                     ),
                     path="inputs/benchmarks/replogle/test_split.json",
@@ -2239,7 +2249,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             )
         standalone_payload = evaluation.model_dump(mode="python")
         standalone_payload["inputs"]["model"] = StoredInputRef(
-            pointer=artifact_pointer("inputs/models/model.pointer.yaml"),
+            pointer=resolved_pointer("inputs/models/model.pointer.yaml"),
             path="inputs/models/model.json",
             data_role=DataRole.TRAIN,
         ).model_dump(mode="python")
@@ -2353,7 +2363,7 @@ class StoredInputSelectionTests(unittest.TestCase):
                 TrainKeys.MODEL: {
                     "kind": "stored",
                     "data_role": "train",
-                    "pointer": artifact_pointer(
+                    "pointer": resolved_pointer(
                         "inputs/models/toy/parameters.pointer.yaml"
                     ),
                     "path": "inputs/models/toy/parameters.bin",
@@ -2361,7 +2371,7 @@ class StoredInputSelectionTests(unittest.TestCase):
                 TrainKeys.RESUME_STATE: {
                     "kind": "stored",
                     "data_role": "train",
-                    "pointer": artifact_pointer(
+                    "pointer": resolved_pointer(
                         "inputs/models/toy/resume_state.pointer.yaml"
                     ),
                     "path": "inputs/models/toy/resume_state.bin",

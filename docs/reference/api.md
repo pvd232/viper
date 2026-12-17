@@ -508,15 +508,10 @@ Successful execution automatically registers its verified result with
 `Catalog.register_run(CatalogRunSource(...))`, preserving other indexed records.
 `Catalog.refresh()` rebuilds the index from the explicitly supplied sources.
 See [automatic registration and refresh](../how-to/catalog-knowledge-mcp.md#build-the-local-catalog).
-Resolve an output or measurement with `catalog().resolve(row.citation)` after
-checking that the citation is present. See [artifact identity and the Lean
-mapping](../explanation/lean-ontology.md) for original positions, independently
-published observations and the two migration tables.
-A catalog measurement and a bound diagnostic retain the physical
-[`MeasurementAddress`](../../src/viper/metrics.py) for historical reads. Its ordinal counts
-nonblank measurement records in the original file before filtering or
-pagination. Reuse preserves the producer address. Use `catalog-refresh`
-to rebuild a derived index from a previous release.
+Resolve the required citation of every output or measurement with
+`catalog().resolve(row.citation)`. The selector preserves the position
+in the sealed history before filtering or pagination. Reuse preserves the
+producer. See [artifact identity and the Lean mapping](../explanation/lean-ontology.md).
 All run-backed queries accept exact `run_ids`.
 `viper.artifacts.artifact_storage(artifact, root=None)` observes a selected
 `CatalogArtifact` through local metadata and returns `ArtifactStorageStatus`.

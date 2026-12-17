@@ -16,7 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from . import ontology as o
 from ._discovery import terminal_records
-from ._measurement import citations, observations
+from ._measurement import citations, display, observations
 from ._projections import CATALOG
 from ._schema import (
     SHA256,
@@ -428,7 +428,7 @@ def _measurement_rows(
             citation=citation,
             origin="executed",
             ordinal=ordinal,
-            **measurement.model_dump(),
+            **display(measurement),
         )
 
 
@@ -729,7 +729,7 @@ def _write_benchmark_source(
     records = o.Records(connection)
     specs = {m.metric_id: m for m in source.verified.run.plan.experiment.metrics}
     for row in source.verified.confirmation_measurements:
-        spec = specs.get(row.metric_id)
+        spec = specs.get(row.fields[0][0])
         if spec is not None and spec.dependencies:
             citations((row,), spec, records)
     benchmark = CatalogBenchmark(

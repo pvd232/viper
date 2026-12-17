@@ -39,7 +39,6 @@ from viper.knowledge import (
 )
 from viper.metrics import FloatComparator, MetricDependency, MetricSpec
 from viper.references import (
-    ArtifactPointerRef,
     CallableRef,
     FileIdentity,
     GitFileRef,
@@ -179,7 +178,7 @@ def test_file_reference_types_share_exact_byte_identity() -> None:
         "relative_path": "value.bin",
     }
 
-    pointer = ArtifactPointerRef(
+    pointer = GitFileRef(
         repository="https://github.com/example/viper-project",
         commit=GIT_COMMIT,
         path=f".viper/pointers/{SHA_A}/download/data.pointer.yaml",
@@ -336,9 +335,14 @@ def stored_input(
     output_name = Path(pointer_path).parent.name
     return {
         "kind": "stored",
-        "pointer": git_file(
-            f".viper/pointers/{SHA_A}/download/{output_name}.pointer.yaml"
-        ),
+        "pointer": {
+            "kind": "artifact_pointer",
+            "sha256": SHA_B,
+            "bytes": 7,
+            "stored_at": git_file(
+                f".viper/pointers/{SHA_A}/download/{output_name}.pointer.yaml"
+            ),
+        },
         "path": path,
         "data_role": data_role.value,
     }
@@ -663,9 +667,9 @@ class TrainingCheckpointTests(unittest.TestCase):
             TrainApplication.model_validate(alternate_input)
 
         invalid_pointer = train_payload()
-        invalid_pointer["inputs"]["training_dataset"]["pointer"]["path"] = (
-            "inputs/datasets/replogle.pointer.yaml"
-        )
+        invalid_pointer["inputs"]["training_dataset"]["pointer"]["stored_at"][
+            "path"
+        ] = "inputs/datasets/replogle.pointer.yaml"
         with self.assertRaisesRegex(ValidationError, "output pointer path"):
             TrainApplication.model_validate(invalid_pointer)
 
@@ -1443,7 +1447,7 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
     stage = args["stage"].model_dump(mode="json")
     moved_pointer = args.copy()
     stored = stage["inputs"]["training_dataset"]
-    stored["pointer"]["commit"] = "b" * 40
+    stored["pointer"]["stored_at"]["commit"] = "b" * 40
     stored["path"] = "inputs/renamed/elsewhere.bin"
     moved_pointer["stage"] = TrainApplication.model_validate(stage)
     assert build_stage_reuse_key(**moved_pointer) == original

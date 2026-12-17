@@ -28,16 +28,14 @@ from ..inputs import (
     ResolvedExternalInputRef,
     ResolvedInputRef,
     ResolvedProducerInputRef,
-    pointer_location_matches,
 )
 from ..journal import JournalEntry, parse_journal_bytes
-from ..metrics import Measurement, is_recomputed_metric
+from ..metrics import RecordedMetric, is_recomputed_metric
 from ..references import (
     GcsFileRef,
     HuggingFaceFileRef,
     LocalFileRef,
     PlanFile,
-    PointerFile,
     ResolvedFileRef,
     StageResultRef,
     StageResultSnapshotRef,
@@ -344,14 +342,12 @@ def verify_input_application(
             )
         return
     pointer = resolved.pointer
-    if pointer is None or not pointer_location_matches(
-        declared.pointer, pointer.stored_at
-    ):
+    if pointer is None or declared.pointer.stored_at != pointer.stored_at:
         raise VerificationError(
             f"resolved input {name!r} pointer location must match "
             "the stage spec pointer location"
         )
-    if isinstance(declared.pointer, PointerFile) and pointer != declared.pointer:
+    if pointer != declared.pointer:
         raise VerificationError(
             f"resolved input {name!r} pointer identity differs from the stage spec"
         )
@@ -622,7 +618,7 @@ def verify_attempt_files(
     resolved_stages: Mapping[StageId, StageResult],
     fetcher: StorageFetcher | None = None,
     measurement_references: list[ResolvedFileRef] | None = None,
-) -> tuple[Measurement, ...]:
+) -> tuple[RecordedMetric, ...]:
     """Verify an attempt's measurements and logs against their file identities."""
     completed_stage_ids = {stage.stage_id for stage in attempt.resolved_stages}
     planned_stage_ids = tuple(stage.stage_id for stage in run.stages)
@@ -631,7 +627,7 @@ def verify_attempt_files(
         planned_stage_ids
     ):
         permitted_log_stage_ids.add(planned_stage_ids[len(completed_stage_ids)])
-    measurements: list[Measurement] = []
+    measurements: list[RecordedMetric] = []
     root = run_root(run)
     for reference in attempt.measurement_files:
         if not isinstance(
@@ -657,39 +653,41 @@ def verify_attempt_files(
             if not line.strip():
                 continue
             try:
-                measurement = Measurement.model_validate(
+                measurement = RecordedMetric.model_validate(
                     json.loads(line, object_pairs_hook=unique_json_object)
                 )
             except ValueError as exc:
                 raise VerificationError(
-                    "measurement file contains an invalid Measurement row"
+                    "measurement file contains an invalid RecordedMetric row"
                 ) from exc
 
-            if measurement.run_id != run.run_id:
+            if measurement.producer.run_id != run.run_id:
                 raise VerificationError("measurement run ID does not match the run")
-            if measurement.attempt_id != attempt.attempt_id:
+            if measurement.producer.attempt_id != attempt.attempt_id:
                 raise VerificationError(
                     "measurement attempt ID does not match its containing attempt"
                 )
-            if measurement.stage_id not in completed_stage_ids:
+            if measurement.producer.stage_id not in completed_stage_ids:
                 raise VerificationError(
                     "measurement stage is absent from its containing attempt"
                 )
-            stage_spec = stage_specs[measurement.stage_id]
-            if measurement.metric_id not in stage_spec.metric_ids:
+            stage_spec = stage_specs[measurement.producer.stage_id]
+            if measurement.fields[0][0] not in stage_spec.metric_ids:
                 raise VerificationError(
                     "measurement metric is absent from its stage spec"
                 )
             expected_path = (
-                f"{measurement_root}/{measurement.stage_id}."
-                f"{measurement.metric_id}.jsonl"
+                f"{measurement_root}/{measurement.producer.stage_id}."
+                f"{measurement.fields[0][0]}.jsonl"
             )
             if reference.stored_at.path != expected_path:
                 raise VerificationError(
                     "measurement file path does not match its stage and metric"
                 )
             if not (
-                attempt.started_at <= measurement.measured_at <= attempt.completed_at
+                attempt.started_at
+                <= measurement.producer.measured_at
+                <= attempt.completed_at
             ):
                 raise VerificationError(
                     "measurement timestamp falls outside its containing attempt"
@@ -714,8 +712,8 @@ def verify_attempt_files(
                 matches = [
                     measurement
                     for measurement in measurements
-                    if measurement.stage_id == stage_id
-                    and measurement.metric_id == metric_id
+                    if measurement.producer.stage_id == stage_id
+                    and measurement.fields[0][0] == metric_id
                 ]
                 if len(matches) != 1:
                     raise VerificationError(
@@ -745,26 +743,26 @@ def verify_attempt_files(
 
 def verify_measurement_stage_times(
     resolved_stages: Mapping[StageId, StageResult],
-    measurements: tuple[Measurement, ...],
+    measurements: tuple[RecordedMetric, ...],
     experiment: ExperimentSpec,
 ) -> None:
     """Place stage-recorded and recomputed measurements correctly in time."""
     metrics = {metric.metric_id: metric for metric in experiment.metrics}
     for measurement in measurements:
-        resolved_stage = resolved_stages.get(measurement.stage_id)
+        resolved_stage = resolved_stages.get(measurement.producer.stage_id)
         if resolved_stage is None:
             raise VerificationError("measurement stage has no resolved stage result")
-        metric = metrics[measurement.metric_id]
+        metric = metrics[measurement.fields[0][0]]
         if (
             not is_recomputed_metric(metric)
-            and measurement.measured_at > resolved_stage.completed_at
+            and measurement.producer.measured_at > resolved_stage.completed_at
         ):
             raise VerificationError(
                 "stage-recorded measurement follows its named stage completion"
             )
         if (
             is_recomputed_metric(metric)
-            and measurement.measured_at < resolved_stage.completed_at
+            and measurement.producer.measured_at < resolved_stage.completed_at
         ):
             raise VerificationError(
                 "recomputed measurement timestamp precedes stage completion"

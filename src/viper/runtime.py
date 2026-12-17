@@ -43,28 +43,13 @@ from .resume import DataLoaderConfiguration
 from .worker import worker_python_path
 
 
-class GCEBootImageRef(ProtocolModel):
-    """Select one immutable Google Compute Engine boot image."""
+class GCEProvisioningRef(ProtocolModel):
+    """Select an immutable image in the indicated Compute Engine namespace."""
 
-    kind: Literal["boot_image"] = "boot_image"
+    kind: Literal["boot_image", "machine_image"]
     project: NonEmptyStr
     name: NonEmptyStr
     id: NonEmptyStr
-
-
-class GCEMachineImageRef(ProtocolModel):
-    """Select one immutable Google Compute Engine machine image."""
-
-    kind: Literal["machine_image"] = "machine_image"
-    project: NonEmptyStr
-    name: NonEmptyStr
-    id: NonEmptyStr
-
-
-GCEProvisioningRef = Annotated[
-    GCEBootImageRef | GCEMachineImageRef,
-    Field(discriminator="kind"),
-]
 
 
 class PythonDistributionSpec(ProtocolModel):
@@ -919,7 +904,8 @@ def observe_gce_provisioning(
         ):
             raise RuntimeError(f"invalid GCE image metadata path: {value}")
         project, name = parts[1], parts[4]
-        return GCEBootImageRef(
+        return GCEProvisioningRef(
+            kind="boot_image",
             project=project,
             name=name,
             id=provisioning_id_get("boot_image", project, name),
@@ -934,7 +920,9 @@ def observe_gce_provisioning(
     observed_id = provisioning_id_get(kind, project, name)
     if declared_id != observed_id:
         raise RuntimeError("GCE machine-image metadata ID differs from the API")
-    return GCEMachineImageRef(project=project, name=name, id=observed_id)
+    return GCEProvisioningRef(
+        kind="machine_image", project=project, name=name, id=observed_id
+    )
 
 
 _NATIVE_THREAD_VARIABLES: tuple[StartupVariable, ...] = (

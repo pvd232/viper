@@ -113,7 +113,6 @@ from .repository import (
     init_workspace as create_workspace,
 )
 from .restoration import (
-    ArtifactRestoreSelector,
     RestoreResult,
     ViperCloudRunUri,
 )
@@ -679,7 +678,7 @@ class RestoreRequest(APIModel):
 
     run_reference: RestoreRequestReference
     repository_root: Path | None = None
-    artifacts: tuple[ArtifactRestoreSelector, ...] = ()
+    artifacts: tuple[StageArtifactRef, ...] = ()
     output: Path | None = None
 
 

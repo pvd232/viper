@@ -148,6 +148,7 @@ from viper.metrics import (
     MetricObjectiveSpec,
     MetricSpec,
     measure,
+    recorded_value,
 )
 from viper.metrics import (
     min as minimize,
@@ -175,7 +176,6 @@ from viper.references import (
     snapshot_for,
     snapshot_location,
 )
-from viper.restoration import ArtifactRestoreSelector
 from viper.reuse import ReusedStageCompletion
 from viper.roles import DataRole
 from viper.runs import (
@@ -935,7 +935,9 @@ def test_train_stage_captures_local_external_input(
     )
     assert expected_capture.sha256 == resolved_input.file.sha256
     assert next(
-        row.value for row in verified.measurements if row.metric_id == "parameter_bytes"
+        recorded_value(row)
+        for row in verified.measurements
+        if row.fields[0][0] == "parameter_bytes"
     ) == float(len(b"parameters") + len(b"prior"))
     assert (
         store.read(
@@ -4326,7 +4328,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
         terminal,
         root=cloned,
         artifacts=(
-            ArtifactRestoreSelector(
+            StageArtifactRef(
                 stage_id=frozen.run.estimator.stage_id,
                 artifact_name=frozen.run.estimator.artifact_name,
             ),

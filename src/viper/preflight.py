@@ -23,9 +23,9 @@ from .artifact_values import ArtifactPointer
 from .evidence import StorageFetcher, VerificationError
 from .http import resolve_http, validate_request_policy
 from .ids import InputName, StageId
-from .inputs import StoredInputRef, pointer_location
+from .inputs import StoredInputRef
 from .metrics import validate_metric_definition
-from .references import PlanFile, PointerFile
+from .references import PlanFile
 from .repository import read_source, require_source_history, resolve_execution_path
 from .runs import RunPlan
 from .runtime import (
@@ -230,9 +230,9 @@ def preflight_plan(
                 for name, input_ref in stage.inputs.items():
                     if not isinstance(input_ref, StoredInputRef):
                         continue
-                    raw = fetcher(pointer_location(input_ref.pointer))
-                    if isinstance(input_ref.pointer, PointerFile):
-                        raw = verify_resolved_file_bytes(input_ref.pointer, raw)
+                    raw = verify_resolved_file_bytes(
+                        input_ref.pointer, fetcher(input_ref.pointer.stored_at)
+                    )
                     pointer = ArtifactPointer.model_validate(parse_yaml_bytes(raw))
                     producer = session.verify_producer(pointer.run)
                     repository = producer.plan.run.source.repository

@@ -25,12 +25,13 @@ from ..evidence import (
 from ..ids import InputName, StageId
 from ..metrics import (
     FloatComparator,
-    Measurement,
     MetricDependency,
     MetricSpec,
+    RecordedMetric,
     ResolvedMetricDependency,
     compare_metric_values,
     is_recomputed_metric,
+    recorded_value,
 )
 from ..references import GcsFileRef, HuggingFaceFileRef, LocalFileRef, ResolvedFileRef
 from ..reuse import ReusedStageCompletion, StageReuseReceipt
@@ -114,11 +115,11 @@ def eval_metric_receipts(
             MetricVerificationReceipt.model_validate,
             "benchmark.metrics: metric verification receipt is invalid",
         )
-        if receipt.stage_id != stage_id:
+        if receipt.production.stage_id != stage_id:
             continue
-        if receipt.metric_id in receipts:
+        if receipt.production.metric_id in receipts:
             raise VerificationError("benchmark.metrics: duplicate evaluation receipt")
-        receipts[receipt.metric_id] = (reference, receipt)
+        receipts[receipt.production.metric_id] = (reference, receipt)
     return receipts
 
 
@@ -153,7 +154,7 @@ def verify_recomputed_metrics(
     attempt: RunAttempt,
     plan: VerifiedRunPlan,
     resolved_stages: Mapping[StageId, StageResult],
-    measurements: tuple[Measurement, ...],
+    measurements: tuple[RecordedMetric, ...],
     producer_inputs: Mapping[StageId, Mapping[InputName, VerifiedInput]],
     *,
     policy: VerificationPolicy,
@@ -196,13 +197,13 @@ def verify_recomputed_metrics(
         )
         expected_path = (
             f"{root_path}/attempts/{attempt.attempt_id}/metric_verification/"
-            f"{receipt.stage_id}.{receipt.metric_id}.yaml"
+            f"{receipt.production.stage_id}.{receipt.production.metric_id}.yaml"
         )
         if reference.stored_at.path != expected_path:
             raise VerificationError(
                 "metric verification receipt is outside its canonical path"
             )
-        key = (receipt.stage_id, receipt.metric_id)
+        key = (receipt.production.stage_id, receipt.production.metric_id)
         if key in receipts:
             raise VerificationError(
                 "metric verification receipt identity is duplicated"
@@ -234,8 +235,8 @@ def verify_recomputed_metrics(
             recorded = tuple(
                 measurement
                 for measurement in measurements
-                if measurement.stage_id == stage_id
-                and measurement.metric_id == metric_id
+                if measurement.producer.stage_id == stage_id
+                and measurement.fields[0][0] == metric_id
             )
             receipt = receipts.get((stage_id, metric_id))
             if phase_stopped and (recorded or receipt is not None):
@@ -249,16 +250,15 @@ def verify_recomputed_metrics(
                     "requires exactly one measurement"
                 )
             assert receipt is not None
-            if (
-                receipt.citation is not None
-                and receipt.citation != citations(recorded, metric)[0]
-            ):
+            if receipt.citation != citations(recorded, metric)[0]:
                 raise VerificationError("metric receipt selects a different occurrence")
-            if receipt.measurement != recorded[0] or (
-                receipt.measurement.value.hex() != recorded[0].value.hex()
+            if (
+                receipt.production.run_id != plan.run.run_id
+                or receipt.production.attempt_id != attempt.attempt_id
+                or receipt.production.value.hex() != recorded_value(recorded[0]).hex()
             ):
                 raise VerificationError(
-                    f"metric {metric_id!r} receipt embeds a different measurement"
+                    f"metric {metric_id!r} receipt identifies a different measurement"
                 )
             if receipt.production.implementation != metric.implementation:
                 raise VerificationError(
@@ -319,7 +319,7 @@ def verify_recomputed_metrics(
                 resolved_stage.completed_at
                 <= receipt.production.started_at
                 < receipt.production.completed_at
-                <= recorded[0].measured_at
+                <= recorded[0].producer.measured_at
                 <= receipt.recomputation.started_at
                 < receipt.recomputation.completed_at
                 <= receipt.completed_at
@@ -329,7 +329,7 @@ def verify_recomputed_metrics(
                     f"metric {metric_id!r} execution timing is inconsistent"
                 )
             matched = compare_metric_values(
-                recorded[0].value,
+                recorded_value(recorded[0]),
                 receipt.recomputation.value,
                 cast(FloatComparator, metric.comparator),
             )

@@ -283,15 +283,17 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
         ),
         fetcher=documents.fetch,
     )
-    stage = verified.plan.stages[template.stage_id]
-    resolved = verified.resolved_stages[template.stage_id]
+    stage = verified.plan.stages[template.production.stage_id]
+    resolved = verified.resolved_stages[template.production.stage_id]
     assert isinstance(stage, ComputationApplication) and isinstance(
         resolved, ComputationResult
     )
     current_stage = next(
-        ref for ref in attempt.resolved_stages if ref.stage_id == template.stage_id
+        ref
+        for ref in attempt.resolved_stages
+        if ref.stage_id == template.production.stage_id
     )
-    inputs = verified.inputs.get(template.stage_id, {})
+    inputs = verified.inputs.get(template.production.stage_id, {})
     calls = []
 
     def execute(*args: Any, **kwargs: Any) -> MetricExecutionReceipt:
@@ -312,7 +314,7 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
     metric_execution.run_after_stage_metrics(
         tmp_path,
         run,
-        template.stage_id,
+        template.production.stage_id,
         stage,
         resolved,
         current_stage,

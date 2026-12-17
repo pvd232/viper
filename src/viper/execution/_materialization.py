@@ -55,7 +55,6 @@ from ..inputs import (
 from ..references import (
     BenchmarkFile,
     GitFileRef,
-    PointerFile,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
@@ -279,16 +278,8 @@ def resolve_inputs(
             )
             continue
         else:
-            if isinstance(input_ref.pointer, PointerFile):
-                pointer_raw = fetcher.read(input_ref.pointer)
-                resolved_pointer = input_ref.pointer
-            else:
-                pointer_raw = fetcher(input_ref.pointer)
-                resolved_pointer = PointerFile.at(
-                    sha256=hashlib.sha256(pointer_raw).hexdigest(),
-                    bytes=len(pointer_raw),
-                    stored_at=input_ref.pointer,
-                )
+            resolved_pointer = input_ref.pointer
+            pointer_raw = fetcher.read(resolved_pointer)
             pointer = ArtifactPointer.model_validate(parse_yaml_bytes(pointer_raw))
             verified_run = verified_runs.get(pointer.run)
             if verified_run is None:

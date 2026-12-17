@@ -4,16 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from itertools import groupby
+from typing import Any
 
 from . import ontology as o
-from .metrics import Measurement, MetricSpec, is_recomputed_metric
+from .metrics import MetricSpec, RecordedMetric, is_recomputed_metric, recorded_value
 from .references import ResolvedFileRef
 from .reuse import reuse_digest
 from .serialization import document_digest
 
 
 def citations(
-    stream: tuple[Measurement, ...],
+    stream: tuple[RecordedMetric, ...],
     metric: MetricSpec | None,
     records: o.Records | None = None,
 ) -> tuple[o.ArtifactRef, ...]:
@@ -24,35 +25,40 @@ def citations(
     independent = metric is not None and is_recomputed_metric(metric)
     if independent and len(stream) != 1:
         raise o.PublicationError("expected one independent measurement")
-    if metric is not None and metric.metric_id != first.metric_id:
+    if metric is not None and metric.metric_id != first.fields[0][0]:
         raise o.PublicationError("different metric definition")
     kind = "metric" if independent else "history"
-    scope = (
-        f"{kind}/{first.run_id}/{first.attempt_id}/{first.stage_id}/{first.metric_id}"
-    )
+    producer = first.producer
+    name = first.fields[0][0]
+    scope = f"{kind}/{producer.run_id}/{producer.attempt_id}/{producer.stage_id}/{name}"
     declaration = o.Definition(
         purpose="metric",
         implementation=document_digest(metric)
         if metric
-        else reuse_digest({"metric": first.metric_id}),
+        else reuse_digest({"metric": name}),
         inputs=("context",),
-        outputs=(first.metric_id,),
+        outputs=(name,),
     )
     register = records.publish if records else o.reference
     definition = register(declaration)
     calls = []
     for row in stream:
-        if (row.run_id, row.attempt_id, row.stage_id, row.metric_id) != (
-            first.run_id,
-            first.attempt_id,
-            first.stage_id,
-            first.metric_id,
+        if (
+            row.producer.run_id,
+            row.producer.attempt_id,
+            row.producer.stage_id,
+            row.fields[0][0],
+        ) != (
+            first.producer.run_id,
+            first.producer.attempt_id,
+            first.producer.stage_id,
+            first.fields[0][0],
         ):
             raise o.PublicationError("mixed history scope")
         context = register(
             o.Data(
                 format="viper/observation-context/1",
-                content=row.model_dump_json(exclude={"value"}).encode(),
+                content=row.producer.model_dump_json().encode(),
             )
         )
         calls.append(
@@ -60,7 +66,10 @@ def citations(
         )
     request = o.Assignment(scope=scope, calls=tuple(calls))
     assignment = records.issue(request) if records else o.reference(request)
-    rows = tuple(row.result(assignment.select(i)) for i, row in enumerate(stream))
+    rows = tuple(
+        o.MetricResult(producer=assignment.select(i), fields=row.fields)
+        for i, row in enumerate(stream)
+    )
     archive = records._archive if records else o.reference
     if independent:
         return (archive(rows[0]),)
@@ -68,17 +77,26 @@ def citations(
     return tuple(history.select(i) for i in range(len(rows)))
 
 
+def display(row: RecordedMetric) -> dict[str, Any]:
+    """Project one indexed result into user-facing units and coordinates."""
+    return {
+        **row.producer.model_dump(mode="json"),
+        "metric_id": row.fields[0][0],
+        "value": recorded_value(row),
+    }
+
+
 def observations(
-    measurements: tuple[Measurement, ...],
+    measurements: tuple[RecordedMetric, ...],
     references: tuple[ResolvedFileRef, ...],
     metrics: tuple[MetricSpec, ...],
     records: o.Records | None = None,
-) -> Iterator[tuple[Measurement, ResolvedFileRef, int, o.ArtifactRef]]:
+) -> Iterator[tuple[RecordedMetric, ResolvedFileRef, int, o.ArtifactRef]]:
     """Enumerate contiguous native files and preserve their original positions."""
     definitions = {metric.metric_id: metric for metric in metrics}
     pairs = zip(measurements, references, strict=True)
     for ref, rows in groupby(pairs, key=lambda row: row[1]):
         stream = tuple(row for row, _ in rows)
-        refs = citations(stream, definitions.get(stream[0].metric_id), records)
+        refs = citations(stream, definitions.get(stream[0].fields[0][0]), records)
         for ordinal, (row, citation) in enumerate(zip(stream, refs, strict=True)):
             yield row, ref, ordinal, citation

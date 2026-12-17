@@ -8,7 +8,7 @@ from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.metrics import min
 from viper.outputs import output
 from viper.repository import resolve_root
-from viper.restoration import ArtifactRestoreSelector
+from viper.artifact_values import StageArtifactRef
 from viper.roles import DataRole
 
 forced_training = stage(
@@ -65,9 +65,7 @@ if __name__ == "__main__":
         restored = execution.restore(
             result.reference,
             root=root,
-            artifacts=(
-                ArtifactRestoreSelector(stage_id="train", artifact_name="model"),
-            ),
+            artifacts=(StageArtifactRef(stage_id="train", artifact_name="model"),),
             output=root / "restored" / f"{checked.run_id}.json",
         )
         model = restored.artifacts[0].files[0].path

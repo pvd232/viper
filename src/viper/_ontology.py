@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Generic, Literal
 
-from pydantic import ConfigDict, Field, StrictStr
+from pydantic import AwareDatetime, ConfigDict, Field, StrictStr
 from typing_extensions import TypeVar
 
 from ._portable_types import Binary64
 from ._schema import SHA256, NonEmptyStr, ProtocolModel
+from .ids import RunId, StageId
 
 S = TypeVar("S")
 T = TypeVar("T", default=S)
@@ -90,6 +91,17 @@ class Verdict(ProtocolModel):
 
     decision: Decision
     reason: NonEmptyStr
+
+
+class Recording(ProtocolModel):
+    """Bind native observations to a worker and sampling coordinates."""
+
+    run_id: RunId
+    attempt_id: int = Field(strict=True, ge=1)
+    stage_id: StageId
+    measured_at: AwareDatetime
+    epoch: Position | None = None
+    step: Position | None = None
 
 
 class Result(ProtocolModel, Generic[Producer, Fields]):

@@ -10,7 +10,7 @@ from viper.catalog import ArtifactQuery, MeasurementQuery, RunQuery, catalog
 from viper.inspection import attempt_status
 from viper.knowledge import AssertionQuery, JournalAssertion, JournalEvidence, knowledge
 from viper.repository import resolve_root
-from viper.restoration import ArtifactRestoreSelector
+from viper.artifact_values import StageArtifactRef
 
 if __name__ == "__main__":
     root = resolve_root()
@@ -44,7 +44,7 @@ if __name__ == "__main__":
 
     restored = execution.restore(
         left.reference,
-        artifacts=(ArtifactRestoreSelector(stage_id="train", artifact_name="model"),),
+        artifacts=(StageArtifactRef(stage_id="train", artifact_name="model"),),
         output=root / "restored" / f"{checked.run_id}.json",
     )
     model_path = restored.artifacts[0].files[0].path

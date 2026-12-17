@@ -63,6 +63,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._ontology.Execution': ('execution', (('context', 'assignment'), ('context', 'starts'))),  # noqa: E501
     'viper._ontology.Data': ('representation', (('context', 'format'), ('value', 'content'))),  # noqa: E501
     'viper._ontology.Verdict': ('verification', (('evidence', 'decision'), ('fields', 'reason'))),  # noqa: E501
+    'viper._ontology.Recording': ('provenance', (('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('producer', 'measured_at'), ('producer', 'epoch'), ('producer', 'step'))),  # noqa: E501
     'viper._ontology.Result': ('result', (('producer', 'producer'), ('fields', 'fields'))),  # noqa: E501
     'viper._ontology.History': ('representation', (('producer', 'scope'), ('value', 'observations'))),  # noqa: E501
     'viper._packed_diagnostics.Grouping': ('selector', (('selector', 'size'), ('selector', 'offsets'), ('selector', 'indices'), ('selector', 'complement'), ('selector', 'lengths'))),  # noqa: E501
@@ -314,7 +315,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.evidence.VerificationError': ('failure', ()),  # noqa: E501
     'viper.evidence.VerificationPolicy': ('verification', (('evidence', 'trusted_source_repositories'),)),  # noqa: E501
     'viper.evidence.MetricExecutionReceipt': ('evidence', (('context', 'schema_version'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('definition', 'metric_id'), ('producer', 'stage_id'), ('evidence', 'purpose'), ('evidence', 'implementation'), ('evidence', 'config_type'), ('arguments', 'config'), ('arguments', 'dependencies'), ('evidence', 'startup'), ('evidence', 'execution_context'), ('evidence', 'python_env'), ('evidence', 'value'), ('producer', 'started_at'), ('producer', 'completed_at'), ('evidence', 'outcome'))),  # noqa: E501
-    'viper.evidence.MetricVerificationReceipt': ('verification', (('context', 'schema_version'), ('definition', 'metric_id'), ('producer', 'stage_id'), ('evidence', 'measurement'), ('source', 'citation'), ('evidence', 'production'), ('evidence', 'recomputation'), ('constraints', 'comparator'), ('evidence', 'passed'), ('producer', 'completed_at'))),  # noqa: E501
+    'viper.evidence.MetricVerificationReceipt': ('verification', (('context', 'schema_version'), ('source', 'citation'), ('evidence', 'production'), ('evidence', 'recomputation'), ('constraints', 'comparator'), ('evidence', 'passed'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.evidence.VerifiedSnapshotFile': ('evidence', (('evidence', 'reference'), ('evidence', 'content'), ('storage', 'local_path'))),  # noqa: E501
     'viper.evidence.VerifiedArtifact': ('evidence', (('source', 'artifact'), ('storage', 'files'), ('evidence', 'data_role'), ('evidence', 'references'))),  # noqa: E501
     'viper.evidence.VerifiedInput': ('evidence', (('storage', 'path'), ('evidence', 'data_role'), ('source', 'artifact'), ('storage', 'files'), ('evidence', 'references'))),  # noqa: E501
@@ -435,7 +436,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.metrics.MetricDependency': ('signature', (('source', 'source'), ('constraints', 'name'), ('constraints', 'data_role'))),  # noqa: E501
     'viper.metrics.MetricSpec': ('definition', (('context', 'schema_version'), ('definition', 'signature'), ('definition', 'metric_id'), ('definition', 'implementation'), ('definition', 'config_type'), ('arguments', 'config'), ('definition', 'mode'), ('arguments', 'dependencies'), ('constraints', 'comparator'))),  # noqa: E501
     'viper.metrics.ResolvedMetricDependency': ('evidence', (('evidence', 'dependency'), ('storage', 'files'))),  # noqa: E501
-    'viper.metrics.Measurement': ('observation', (('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('definition', 'metric_id'), ('fields', 'value'), ('producer', 'measured_at'), ('producer', 'epoch'), ('producer', 'step'))),  # noqa: E501
     'viper.metrics.MetricError': ('failure', ()),  # noqa: E501
     'viper.metrics.MetricContext': ('execution', (('arguments', 'config'), ('arguments', 'inputs'), ('fields', 'artifacts'))),  # noqa: E501
     'viper.metrics.MetricDefinition': ('definition', (('definition', 'metric_id'), ('definition', 'mode'), ('definition', 'joint'))),  # noqa: E501
@@ -463,7 +463,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.randomness.MainProcessRNGState': ('value', (('value', 'python'), ('value', 'numpy'), ('value', 'torch_cpu'), ('value', 'torch_cuda'), ('value', 'jax_keys'))),  # noqa: E501
     'viper.references.GitSource': ('locator', (('context', 'kind'), ('storage', 'repository'), ('storage', 'commit'))),  # noqa: E501
     'viper.references.GitFileRef': ('locator', (('storage', 'path'),)),  # noqa: E501
-    'viper.references.ArtifactPointerRef': ('locator', ()),  # noqa: E501
     'viper.references.HuggingFaceFileRef': ('locator', (('context', 'kind'), ('storage', 'repository'), ('storage', 'commit'), ('storage', 'path'), ('storage', 'repo_type'))),  # noqa: E501
     'viper.references.LocalFileRef': ('locator', (('context', 'kind'), ('storage', 'workspace'), ('storage', 'store'), ('storage', 'commit'), ('storage', 'path'))),  # noqa: E501
     'viper.references.LocalStageResultSnapshotRef': ('locator', (('context', 'kind'), ('storage', 'workspace'), ('storage', 'store'), ('storage', 'commit'))),  # noqa: E501
@@ -482,7 +481,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.repository.RepositorySettings': ('policy', (('context', 'schema_version'),)),  # noqa: E501
     'viper.repository.RootError': ('failure', ()),  # noqa: E501
     'viper.repository.PathError': ('failure', ()),  # noqa: E501
-    'viper.restoration.ArtifactRestoreSelector': ('selector', (('producer', 'stage_id'), ('selector', 'artifact_name'))),  # noqa: E501
     'viper.restoration.RestoredFile': ('value', (('storage', 'path'), ('value', 'status'))),  # noqa: E501
     'viper.restoration.RestoredArtifact': ('value', (('value', 'selector'), ('storage', 'files'))),  # noqa: E501
     'viper.restoration.RestoreResult': ('result', (('producer', 'run'), ('fields', 'artifacts'))),  # noqa: E501
@@ -505,8 +503,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runs.RunStageRef': ('reference', (('producer', 'stage_id'), ('definition', 'spec'), ('source', 'sha256'), ('source', 'bytes'))),  # noqa: E501
     'viper.runs.RunPlan': ('definition', (('context', 'schema_version'), ('producer', 'run_id'), ('definition', 'experiment_id'), ('definition', 'variant_id'), ('definition', 'replicate_id'), ('definition', 'benchmark_id'), ('definition', 'seed'), ('source', 'source'), ('definition', 'env'), ('definition', 'reproducibility'), ('definition', 'execution_policy'), ('definition', 'stages'), ('definition', 'estimator'))),  # noqa: E501
     'viper.runs.RunResult': ('result', (('context', 'schema_version'), ('definition', 'spec'), ('fields', 'status'), ('evidence', 'attempts'), ('fields', 'successful_attempt_id'), ('producer', 'completed_at'))),  # noqa: E501
-    'viper.runtime.GCEBootImageRef': ('reference', (('context', 'kind'), ('source', 'project'), ('selector', 'name'), ('source', 'id'))),  # noqa: E501
-    'viper.runtime.GCEMachineImageRef': ('reference', (('context', 'kind'), ('source', 'project'), ('selector', 'name'), ('source', 'id'))),  # noqa: E501
+    'viper.runtime.GCEProvisioningRef': ('reference', (('context', 'kind'), ('source', 'project'), ('selector', 'name'), ('source', 'id'))),  # noqa: E501
     'viper.runtime.PythonDistributionSpec': ('definition', (('definition', 'name'), ('context', 'version'))),  # noqa: E501
     'viper.runtime.PythonDistributionObservation': ('observation', (('selector', 'name'), ('context', 'version'), ('storage', 'root'))),  # noqa: E501
     'viper.runtime.PythonDistributionConflict': ('policy', (('constraints', 'name'), ('constraints', 'installations'))),  # noqa: E501

@@ -28,7 +28,13 @@ from viper import config
 from viper._measurement import citations
 from viper.evidence import MetricVerificationReceipt, VerificationError
 from viper.journal import JournalEntry
-from viper.metrics import MeasurementSink, MetricContext, MetricHandle, invoke_metric
+from viper.metrics import (
+    MeasurementSink,
+    MetricContext,
+    MetricHandle,
+    invoke_metric,
+    recorded_value,
+)
 from viper.reuse import input_identity
 from viper.roles import DataRole
 from viper.runs import AttemptFailure
@@ -284,7 +290,7 @@ def test_metric_config_reaches_live_and_recomputed_execution(tmp_path: Path) -> 
         metric_id="scaled",
     )
 
-    assert MetricHandle(scaled, sink, context).record(3.0).value == 6.0
+    assert recorded_value(MetricHandle(scaled, sink, context).record(3.0)) == 6.0
     assert invoke_metric(scaled, context, 4.0) == 8.0
     assert received == [selected_config, selected_config]
 
@@ -468,10 +474,18 @@ def test_metric_receipt_rejects_equal_value_with_another_producer() -> None:
         yaml.safe_load(store.fetch(ref.stored_at))
     )
     spec = next(
-        m for m in verified.plan.experiment.metrics if m.metric_id == receipt.metric_id
+        m
+        for m in verified.plan.experiment.metrics
+        if m.metric_id == receipt.production.metric_id
     )
-    row = receipt.measurement
-    other = row.model_copy(update={"attempt_id": row.attempt_id + 1})
+    row = verified.measurements[0]
+    other = row.model_copy(
+        update={
+            "producer": row.producer.model_copy(
+                update={"attempt_id": row.producer.attempt_id + 1}
+            )
+        }
+    )
     first = citations((row,), spec)[0]
     changed = citations((other,), spec)[0]
     assert not first.selector and first.digest != changed.digest

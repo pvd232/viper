@@ -24,7 +24,6 @@ from ..inputs import (
     ExternalInputRef,
     FutureInputRef,
     StoredInputRef,
-    pointer_location_matches,
 )
 from ..metrics import MetricSpec, is_recomputed_metric
 from ..outputs import OutputSpec
@@ -651,10 +650,8 @@ def verify_benchmark_inputs(eval: EvalApplication, benchmark: BenchmarkSpec) -> 
 
 
 def _benchmark_pointer_matches(declared: StoredInputRef, expected: PointerFile) -> bool:
-    """Check exact resolved pointer identity or the pinned legacy address."""
-    if isinstance(declared.pointer, PointerFile):
-        return declared.pointer == expected
-    return pointer_location_matches(declared.pointer, expected.stored_at)
+    """A benchmark binds the exact pointer bytes and storage location."""
+    return declared.pointer == expected
 
 
 def verify_config_type_references(

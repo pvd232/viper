@@ -13,9 +13,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Generic, Literal, TypeVar, cast
+from typing import Annotated, Any, Generic, Literal, TypeVar, cast
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
 from ._entity_probe import Probe
 from ._metric_signature import (
@@ -25,7 +31,8 @@ from ._metric_signature import (
     check_assignments,
     derive,
 )
-from ._ontology import ArtifactRef, MetricResult  # noqa: F401
+from ._ontology import Recording, Result
+from ._portable_types import Binary64
 from ._schema import (
     ProtocolModel,
 )
@@ -117,24 +124,19 @@ class ResolvedMetricDependency(ProtocolModel):
     files: tuple[ResolvedFileRef, ...] = Field(min_length=1)
 
 
-class Measurement(ProtocolModel):
-    """One observed metric value produced during a run stage."""
+def _finite(bits: int) -> int:
+    if (bits >> 52) & 0x7FF == 0x7FF:
+        raise ValueError("native measurements must be finite")
+    return bits
 
-    run_id: RunId
-    attempt_id: int = Field(ge=1)
-    stage_id: StageId
-    metric_id: MetricId
 
-    value: float = Field(allow_inf_nan=False)
-    measured_at: AwareDatetime
+FiniteBinary64 = Annotated[Binary64, AfterValidator(_finite)]
+RecordedMetric = Result[Recording, tuple[tuple[MetricId, FiniteBinary64]]]
 
-    epoch: int | None = Field(default=None, ge=0)
-    step: int | None = Field(default=None, ge=0)
 
-    def result(self, producer: ArtifactRef) -> MetricResult:
-        """Preserve binary64 bits including signed zero under the original call."""
-        bits = int.from_bytes(struct.pack(">d", self.value), "big")
-        return MetricResult(producer=producer, fields=((self.metric_id, bits),))
+def recorded_value(row: RecordedMetric) -> float:
+    """Decode exactly one native scalar, including the sign of zero."""
+    return struct.unpack(">d", row.fields[0][1].to_bytes(8, "big"))[0]
 
 
 class MetricError(RuntimeError):
@@ -341,7 +343,7 @@ class MetricHandle:
         epoch: int | None = None,
         step: int | None = None,
         **kwargs: Any,
-    ) -> Measurement:
+    ) -> RecordedMetric:
         """Compute and persist one measurement during the active stage."""
         if self._stateful is not None:
             if args or kwargs:
@@ -388,7 +390,7 @@ def compare_metric_values(
 
 
 class MeasurementSink:
-    """Append synchronized Measurement rows owned by one active stage."""
+    """Append synchronized RecordedMetric rows owned by one active stage."""
 
     def __init__(
         self,
@@ -413,17 +415,18 @@ class MeasurementSink:
         measured_at: datetime | None = None,
         epoch: int | None = None,
         step: int | None = None,
-    ) -> Measurement:
+    ) -> RecordedMetric:
         """Construct, append, flush, and synchronize one measurement row."""
-        measurement = Measurement(
-            run_id=self.run_id,
-            attempt_id=self.attempt_id,
-            stage_id=self.stage_id,
-            metric_id=self.metric_id,
-            value=value,
-            measured_at=datetime.now(UTC) if measured_at is None else measured_at,
-            epoch=epoch,
-            step=step,
+        measurement = RecordedMetric(
+            producer=Recording(
+                run_id=self.run_id,
+                attempt_id=self.attempt_id,
+                stage_id=self.stage_id,
+                measured_at=datetime.now(UTC) if measured_at is None else measured_at,
+                epoch=epoch,
+                step=step,
+            ),
+            fields=((self.metric_id, int.from_bytes(struct.pack(">d", value), "big")),),
         )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("ab") as handle:

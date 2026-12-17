@@ -45,7 +45,7 @@ from viper.knowledge import (
     diagnostic_component_sha256,
     knowledge,
 )
-from viper.metrics import Measurement
+from viper.metrics import RecordedMetric
 from viper.references import (
     GitFileRef,
     LocalFileRef,
@@ -458,14 +458,18 @@ def test_catalog_results_retain_immutable_sources(tmp_path: Path) -> None:
 def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
     """Filter one row before paging identical scores across two attempts."""
     verified = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
-    row = Measurement(
-        run_id=RUN_ID,
-        attempt_id=1,
-        stage_id="train",
-        metric_id="loss",
-        value=2.0,
-        measured_at=verified.result.completed_at,
-    )
+    from viper.metrics import MeasurementSink  # noqa: PLC0415
+
+    def sample(attempt: int, value: float) -> RecordedMetric:
+        return MeasurementSink(
+            tmp_path / "samples",
+            run_id=RUN_ID,
+            attempt_id=attempt,
+            stage_id="train",
+            metric_id="loss",
+        ).append(value, measured_at=verified.result.completed_at)
+
+    row = sample(1, 2.0)
     first, second = (
         ResolvedFileRef(
             sha256=str(i) * 64,
@@ -479,8 +483,8 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
         for i in (1, 2)
     )
     # A row skipped by the filter still occupies position zero in its file.
-    earlier = row.model_copy(update={"value": 0.0})
-    retry = row.model_copy(update={"attempt_id": 2, "value": 3.0})
+    earlier = sample(1, 0.0)
+    retry = sample(2, 3.0)
     source = _catalog_source(
         replace(
             verified,

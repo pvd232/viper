@@ -88,7 +88,6 @@ from viper.references import (
 )
 from viper.repository import InitConflict, RootError
 from viper.restoration import (
-    ArtifactRestoreSelector,
     RestoredArtifact,
     RestoredFile,
     RestoreResult,
@@ -512,7 +511,7 @@ def test_restore_result_matches_python_api_and_cli(
         "[workspace]\nschema_version = 2\n",
         encoding="utf-8",
     )
-    selector = ArtifactRestoreSelector(stage_id="train", artifact_name="model")
+    selector = StageArtifactRef(stage_id="train", artifact_name="model")
     expected = RestoreResult(
         run=RunFile.at(
             sha256="a" * 64,
@@ -542,7 +541,7 @@ def test_restore_result_matches_python_api_and_cli(
         run_reference: Path,
         *,
         root: Path,
-        artifacts: tuple[ArtifactRestoreSelector, ...],
+        artifacts: tuple[StageArtifactRef, ...],
         output: Path | None,
     ) -> RestoreResult:
         """Record the normalized public arguments and return one result."""

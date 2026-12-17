@@ -34,8 +34,8 @@ from .references import (
 class StageArtifactRef(ProtocolModel):
     """Select one named artifact produced by one stage."""
 
-    stage_id: StageId
-    artifact_name: ArtifactName
+    stage_id: StageId = Field(description="Stage that produced the artifact.")
+    artifact_name: ArtifactName = Field(description="Name declared by that stage.")
 
 
 class ArtifactPointer(ProtocolModel):

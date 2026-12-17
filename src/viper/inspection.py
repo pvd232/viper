@@ -8,11 +8,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ._measurement import observations
+from ._measurement import display, observations
 from ._schema import SHA256
 from .evidence import VerifiedRunResult
 from .ids import RunId
-from .inputs import ExternalInputRef, FutureInputRef, StoredInputRef, pointer_path
+from .inputs import ExternalInputRef, FutureInputRef, StoredInputRef
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
 from .repository import PathError, resolve_execution_path, resolve_path
 from .reuse import stage_reuse_key_sha256
@@ -224,9 +224,7 @@ def attempt_status(journal_path: Path) -> AttemptJournalStatus:
 def _verified_run_document(verified: VerifiedRunResult) -> dict[str, Any]:
     """Convert one verified terminal run into a stable comparison document."""
     plan = verified.plan
-    rows = [
-        measurement.model_dump(mode="json") for measurement in verified.measurements
-    ]
+    rows = [display(measurement) for measurement in verified.measurements]
     if verified.measurement_references:
         refs = observations(
             verified.measurements,
@@ -358,7 +356,7 @@ def lineage(verified: VerifiedRunResult) -> RunLineage:
                         node_id=source,
                         kind="promoted_selection",
                         data_role=input_ref.data_role,
-                        path=pointer_path(input_ref.pointer),
+                        path=input_ref.pointer.stored_at.path,
                     )
                 else:
                     continue

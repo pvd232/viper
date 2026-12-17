@@ -81,20 +81,20 @@ theorem group_address_derived (field : String) :
   derived (fun ref => select ref field)
 
 theorem result_minimal :
-    Minimal (id : Wire.Result A → Wire.Result A) (fun r => (r.producer, r.fields)) := by
+    Minimal (id : Wire.Result Wire.ArtifactRef A → Wire.Result Wire.ArtifactRef A) (fun r => (r.producer, r.fields)) := by
   constructor
   · rintro ⟨x,a⟩ ⟨y,b⟩ h; simpa using h
-  · intro x y h; exact congrArg (fun r : Wire.Result A => (r.producer,r.fields)) h
+  · intro x y h; exact congrArg (fun r : Wire.Result Wire.ArtifactRef A => (r.producer,r.fields)) h
 
 theorem producer_required (a : A) :
-    ¬ Sufficient (id : Wire.Result A → Wire.Result A) Wire.Result.fields := by
+    ¬ Sufficient (id : Wire.Result Wire.ArtifactRef A → Wire.Result Wire.ArtifactRef A) Wire.Result.fields := by
   intro h
-  have e := congrArg (fun r : Wire.Result A => r.producer.selector)
+  have e := congrArg (fun r : Wire.Result Wire.ArtifactRef A => r.producer.selector)
     (h ⟨⟨0, []⟩, a⟩ ⟨⟨0, [.position 0]⟩, a⟩ rfl)
   cases e
 
 theorem fields_required (a b : A) (diff : a ≠ b) :
-    ¬ Sufficient (id : Wire.Result A → Wire.Result A) Wire.Result.producer := by
+    ¬ Sufficient (id : Wire.Result Wire.ArtifactRef A → Wire.Result Wire.ArtifactRef A) Wire.Result.producer := by
   intro h
   exact diff (congrArg Wire.Result.fields (h ⟨⟨0, []⟩, a⟩ ⟨⟨0, []⟩, b⟩ rfl))
 
@@ -103,5 +103,32 @@ may share an input representation and still dispatch differently. -/
 theorem shared_input (op : K) (handler : K → A → B) :
     Minimal (fun x => (x, handler op x)) (id : A → A) :=
   derived (handler op)
+
+/-- The issuer recovers each observation context from the call. A second
+copy in every sealed result supplies no additional observation. -/
+theorem registered_context (lookup : Wire.ArtifactRef → Wire.Recording)
+    (publish : Wire.Recording → Wire.ArtifactRef)
+    (correct : ∀ c, lookup (publish c) = c) :
+    Minimal (id : Wire.Result Wire.Recording A → Wire.Result Wire.Recording A)
+      (fun r => (publish r.producer, r.fields)) := by
+  constructor
+  · rintro ⟨p,x⟩ ⟨q,y⟩ h
+    have hp : publish p = publish q := congrArg Prod.fst h
+    have hx : x = y := congrArg Prod.snd h
+    have he : p = q := by simpa only [correct] using congrArg lookup hp
+    cases he
+    cases hx
+    rfl
+  · intro x y h
+    cases h
+    rfl
+
+/-- An authenticated verification retains a result reference, and the two
+workers still have to agree on the invocation and satisfy the comparator. -/
+theorem receipt_projection (read : Wire.ArtifactRef → Option A) (check : A → B → Bool)
+    (ref : Wire.ArtifactRef) (row : A) (worker : B) (registered : read ref = some row) :
+    ((read ref).map (fun r => check r worker)) = some (check row worker) := by
+  rw [registered]
+  rfl
 
 end Ontology.Minimal

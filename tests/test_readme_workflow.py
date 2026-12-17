@@ -44,7 +44,7 @@ from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import RunExecutionResult
 from viper.inputs import StoredInputRef
 from viper.journals import JournalSettings
-from viper.metrics import MeasurementSink, MetricContext, MetricHandle
+from viper.metrics import MeasurementSink, MetricContext, MetricHandle, recorded_value
 from viper.references import (
     GitFileRef,
     GitSource,
@@ -1420,9 +1420,9 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         mae.record()
     mae.update(1.0, 2.0)
     mae.update(3.0, 5.0)
-    assert mae.record(step=2).value == 1.5
+    assert recorded_value(mae.record(step=2)) == 1.5
     mae.update(5.0, 5.0)
-    assert mae.record(step=3).value == 1.0
+    assert recorded_value(mae.record(step=3)) == 1.0
     assert len(mae_sink.path.read_text().splitlines()) == 2
 
     for order, expected in [(1, 7.0), (2, 5.0)]:

@@ -39,14 +39,14 @@ Use the `result:` path printed by the CPU quickstart:
 ```python
 from viper import execution
 from viper.repository import resolve_root
-from viper.restoration import ArtifactRestoreSelector
+from viper.artifact_values import StageArtifactRef
 
 root = resolve_root()
 run_path = root / "experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml"
 restored = execution.restore(
     run_path,
     root=root,
-    artifacts=(ArtifactRestoreSelector(stage_id="train", artifact_name="model"),),
+    artifacts=(StageArtifactRef(stage_id="train", artifact_name="model"),),
 )
 for artifact in restored.artifacts:
     for file in artifact.files:
