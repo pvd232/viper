@@ -107,6 +107,12 @@ def _load() -> ct.CDLL | None:
         lib.execute.restype = None
         lib.moments32.argtypes = [ct.c_size_t] * 3 + [p] * 4
         lib.moments32.restype = None
+        lib.digit_products.argtypes = [ct.c_size_t] * 4 + [p] * 3
+        lib.digit_products.restype = ct.c_int
+        lib.plane_bias.argtypes = [ct.c_size_t, ct.c_size_t, p, p]
+        lib.plane_bias.restype = ct.c_int
+        lib.planes64.argtypes = [ct.c_size_t] * 3 + [p, p, ct.c_double, p]
+        lib.planes64.restype = ct.c_int
         lib.round_columns.argtypes = (
             [ct.c_size_t] * 3 + [ct.c_int] * 2 + [ct.c_double] * 2 + [p] * 5
         )

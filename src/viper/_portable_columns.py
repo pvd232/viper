@@ -208,7 +208,50 @@ class _Builder:
                         return self.mul(x, self.add(op, a.args[1 - i], b.args[1 - j]))
         return self.node(op, (a, b), _bound(a) + _bound(b))
 
+    def normalize(self, q: _Ratio) -> _Ratio:
+        """Collapse an integer affine chain over one opaque subexpression.
+
+        Every divisor has already been registered by combine. Never inspect
+        live values or cancel the guard when a coefficient becomes zero.
+        """
+        if not isinstance(q.d, int):
+            return q
+        base, scale, offset = q.n, 1, 0
+        while isinstance(base, _Node) and base.op in ("add", "sub", "mul"):
+            left, right = base.args
+            if isinstance(right, int):
+                if base.op == "mul":
+                    scale *= right
+                else:
+                    offset += scale * (right if base.op == "add" else -right)
+                base = left
+            elif isinstance(left, int):
+                if base.op == "mul":
+                    scale *= left
+                else:
+                    offset += scale * left
+                    if base.op == "sub":
+                        scale = -scale
+                base = right
+            else:
+                break
+        if isinstance(base, int):
+            offset += scale * base
+            base, scale = 0, 0
+        d = q.d
+        g = math.gcd(scale, offset, d)
+        if d < 0:
+            g = -g
+        numerator = self.add("add", self.mul(base, scale // g), offset // g)
+        return _Ratio(numerator, d // g)
+
     def combine(self, op: str, a: _Ratio, b: _Ratio) -> _Ratio:
+        result = self._combine(op, a, b)
+        if isinstance(a.n, int) or isinstance(b.n, int):
+            return self.normalize(result)
+        return result
+
+    def _combine(self, op: str, a: _Ratio, b: _Ratio) -> _Ratio:
         if op == "div":
             self.require(b.n)
             if a == b:
@@ -324,14 +367,17 @@ class _Builder:
         return q
 
 
-def _order(roots: tuple[_Term, ...]) -> list[_Node]:
+def _order(
+    roots: tuple[_Term, ...], stop: frozenset[_Node] = frozenset()
+) -> list[_Node]:
     seen: dict[_Node, None] = {}
 
     def visit(x: _Term) -> None:
         if isinstance(x, int) or x in seen:
             return
-        for y in x.args:
-            visit(y)
+        if x not in stop:
+            for y in x.args:
+                visit(y)
         seen[x] = None
 
     for t in roots:
@@ -349,6 +395,90 @@ def _operation(op: str, dtype: type) -> Callable[..., Any]:
             return lambda a, b: np.sum(a * b, axis=1, dtype=object)
         return partial(np.einsum, "ij,ij->i")
     return _OPS[op]
+
+
+def _pack_reductions(
+    data: dict[_Node, _Array], order: list[_Node]
+) -> dict[_Node, Callable[[], _Array]]:
+    """Compile wide integer dot and sum nodes, even below a rational parent."""
+    packed: dict[tuple[_Node, int, int], _Array] = {}
+    reductions: dict[_Node, Callable[[], _Array]] = {}
+
+    def digits(x: _Term, bits: int, count: int) -> _Array | None:
+        if isinstance(x, int):
+            return None
+        key = (x, bits, count)
+        if key in packed:
+            return packed[key]
+        if x.op == "read":
+            a = data[x]
+            if a.ndim != 2 or a.dtype.kind not in "iuf":
+                return None
+            if a.dtype.kind == "f" or x.limit <= 1 << 53:
+                # Integer units. Choosing this top leaves no final scaling.
+                planes = moments.digit_planes(a, bits * count, bits, count)
+            else:
+                # Keep the sign in the leading digit of a two's-complement input.
+                mask = (1 << bits) - 1
+                planes = [a >> (bits * (count - 1))]
+                planes += [(a >> (bits * j)) & mask for j in reversed(range(count - 1))]
+            result = np.stack(planes, axis=1, dtype=np.float64)
+        elif x.op == "mul":
+            source, factor = x.args
+            if (
+                not isinstance(factor, int)
+                or not isinstance(source, _Node)
+                or source.op != "read"
+            ):
+                return None
+            a = data[source]
+            if a.dtype.kind not in "iuf" or a.ndim != 2:
+                return None
+            if (
+                factor <= 0
+                or factor & (factor - 1)
+                or (a.dtype.kind != "f" and source.limit > 1 << 53)
+            ):
+                return None
+            # Align unequal binary denominators by an exact exponent shift.
+            scaled = np.ldexp(a.astype(np.float64, copy=False), factor.bit_length() - 1)
+            result = np.stack(
+                moments.digit_planes(scaled, bits * count, bits, count), axis=1
+            )
+        elif x.op == "sub":
+            if any(isinstance(a, int) or a.op not in ("read", "mul") for a in x.args):
+                return None
+            left, right = (digits(a, bits, count) for a in x.args)
+            if left is None or right is None:
+                return None
+            result = left - right
+        else:
+            return None
+        result.setflags(write=False)
+        packed[key] = result
+        return result
+
+    for node in order:
+        if node.op not in ("dot", "sum") or not 64 <= node.width <= 1 << 20:
+            continue
+        # Reserve a sign-independent factor of two per subtraction.
+        logn = (node.width - 1).bit_length()
+        bits = (52 - logn) // (2 if node.op == "dot" else 1) - 1
+        count = max(
+            1, (max(_bound(a) for a in node.args).bit_length() + bits - 1) // bits
+        )
+        if count > 6:
+            continue
+        a = digits(node.args[0], bits, count)
+        if a is None:
+            continue
+        if node.op == "sum":
+            reductions[node] = partial(moments.plane_sum, a, bits)
+        else:
+            b = digits(node.args[1], bits, count)
+            if b is not None:
+                reductions[node] = partial(moments.plane_dot, a, b, bits)
+    return reductions
 
 
 def _kernel(
@@ -373,6 +503,9 @@ def _kernel(
         return slots[x]
 
     order = _order(roots)
+    fused = _pack_reductions(data, order) if dtype is object else {}
+    if fused:
+        order = _order(roots, frozenset(fused))
     for node in order:
         if node.op == "read":
             leaf(node)
@@ -386,7 +519,12 @@ def _kernel(
         if node.op == "read":
             continue
         slots[node] = len(initial) + len(steps)
-        steps.append((_operation(node.op, dtype), tuple(slots[a] for a in node.args)))
+        if node in fused:
+            steps.append((fused[node], ()))
+        else:
+            steps.append(
+                (_operation(node.op, dtype), tuple(slots[a] for a in node.args))
+            )
     idx = tuple(slots[t] for t in roots)
     if len(steps) == 1 and idx == (len(initial),):
         f, inds = steps[0]
@@ -396,6 +534,9 @@ def _kernel(
     def run() -> tuple[Any, ...]:
         vals = initial.copy()
         for op, ix in steps:
+            if not ix:
+                vals.append(op())
+                continue
             vals.append(
                 op(vals[ix[0]]) if len(ix) == 1 else op(vals[ix[0]], vals[ix[1]])
             )
@@ -459,6 +600,100 @@ def _rounded(v: Exact, kind: type) -> _Array:
     return np.fromiter((int(x) / y for x, y in pairs), kind)
 
 
+def _literal_shift(
+    t: tree.Node, cols: dict[str, Column], output: str
+) -> Program | None:
+    """Round x + p/q once. Retain the exact constant for ambiguous rows."""
+    lib = radix._LIB
+    if lib is None or output not in ("binary32", "binary64"):
+        return None
+    if not isinstance(t, tree.Binary) or t.op not in ("add", "sub"):
+        return None
+    x, literal = t.left, t.right
+    if t.op == "add" and isinstance(x, Constant):
+        x, literal = literal, x
+    if not isinstance(x, ScalarInput) or not isinstance(literal, Constant):
+        return None
+    single = output == "binary32"
+    kind = np.float32 if single else np.float64
+    col = cols[x.binding]
+    a = col.values
+    if col.axis is not None or col.denominator != 1 or a.dtype != kind:
+        return None
+    p = literal.value.numerator * (1 if t.op == "add" else -1)
+    q = literal.value.denominator
+    constant = Fraction(p, q)
+    if not Fraction(1, 1 << 100) <= abs(constant) <= 1 << 100:
+        return None
+    # Inspect the encoding so a flush-to-zero mode cannot hide a tiny input.
+    word = np.uint32 if single else np.uint64
+    mag = a.view(word) & ((1 << (8 * a.itemsize - 1)) - 1)
+    lower = kind(2.0**-100).view(word)
+    upper = kind(2.0**100).view(word)
+    if np.any((mag > upper) | ((mag != 0) & (mag < lower))):
+        return None
+    hi = float(constant)
+    tail = constant - Fraction(hi)
+    if tail and abs(tail) < Fraction(1, 1 << 300):
+        return None
+    lo = float(tail)
+    rows = len(a)
+    lanes = radix.column_lanes(rows, 1, 16384)
+
+    def run() -> _Array:
+        out = np.empty(rows, kind)
+        retry = np.empty(rows, np.uint8)
+        lib.round_columns(
+            rows,
+            1,
+            lanes,
+            int(single),
+            4,
+            hi,
+            lo,
+            a.ctypes.data,
+            None,
+            None,
+            out.ctypes.data,
+            retry.ctypes.data,
+        )
+        at = np.flatnonzero(retry)
+        if at.size:
+            n, d = _integers(Column(a[at]))
+            nums = np.frompyfunc(int, 1, 1)(n) * q + p * d
+            out[at] = _rounded(Exact(np.asarray(nums), d * q), kind)
+        return out
+
+    return Program(output, "rational-shift-" + output, (t.op,), 0, run)
+
+
+def _planes64(node: tree.Reduce, col: Column) -> Program | None:
+    """Fuse the per-row grid split, two sums and one final rounded add."""
+    lib = radix._LIB
+    x = col.values
+    if lib is None or x.dtype != np.float64 or col.denominator != 1:
+        return None
+    rows, width = x.shape
+    if not rows or width < 4 or (node.op == "mean" and width & (width - 1)):
+        return None
+    bias = np.empty(rows, np.float64)
+    if not lib.plane_bias(rows, width, x.ctypes.data, bias.ctypes.data):
+        return None
+    bias.setflags(write=False)
+    scale = 1.0 / width if node.op == "mean" else 1.0
+    lanes = radix.column_lanes(rows, width, 32768)
+
+    def evaluate() -> _Array:
+        out = np.empty(rows, np.float64)
+        if not lib.planes64(
+            rows, width, lanes, x.ctypes.data, bias.ctypes.data, scale, out.ctypes.data
+        ):
+            raise ArithmeticError("two-plane reduction requires round-to-nearest")
+        return out
+
+    return Program("binary64", "planes64-" + node.op, (node.op,), 0, evaluate)
+
+
 def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | None:
     """Select one-round fusion or a screened row reduction on bounded sources."""
     lib = radix._LIB
@@ -479,7 +714,11 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
         action = 1
     elif (
         isinstance(t, tree.Reduce)
-        and (t.op == "sum" or single and t.op == "product")
+        and (
+            t.op == "sum"
+            or (t.op == "mean" and not single)
+            or (single and t.op == "product")
+        )
         and isinstance(t.source, tree.Coordinates)
     ):
         leaves = (t.source.vector,)
@@ -507,6 +746,10 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
         x = col.values
         if col.denominator != 1 or x.dtype != kind:
             return None
+        if action == 0 and not single and isinstance(t, tree.Reduce):
+            plan = _planes64(t, col)
+            if plan is not None or t.op == "mean":
+                return plan
         mag = np.abs(x)
         peak = float(mag.max(initial=0))
         if action == 3:
@@ -523,11 +766,7 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
     if not 0 < width <= 1 << 20:
         return None
     rows = len(arrays[0])
-    lanes = (
-        radix.column_lanes(rows, width, 16384)
-        if single
-        else min(8, rows, 1 + (rows * width) // 16384)
-    )
+    lanes = radix.column_lanes(rows, width, 16384)
     # Eight independent partial sums. The total number of errors is linear
     # in width, but their amplitude and accumulation depth use the shorter
     # lane length. Include all eight merges and one last residual.
@@ -1051,6 +1290,7 @@ def prepare(
     node = _canonical(node)
     single = (
         _direct(node, cols, output)
+        or _literal_shift(node, cols, output)
         or _native(node, cols, output)
         or _specialized(node, cols, output)
     )
