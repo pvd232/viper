@@ -47,18 +47,11 @@ UInt32 = Annotated[int, Field(ge=0, lt=2**32)]
 UInt128 = Annotated[int, Field(ge=0, lt=2**128)]
 
 
-class PCG64InternalState(ProtocolModel):
-    """The 128-bit state and stream increment of one PCG64 generator."""
-
-    state: UInt128
-    inc: UInt128
-
-
 class PCG64GeneratorState(ProtocolModel):
     """Complete state required to restore one NumPy PCG64 generator."""
 
-    bit_generator: Literal["PCG64"] = "PCG64"
-    state: PCG64InternalState
+    state: UInt128
+    inc: UInt128
     has_uint32: Literal[0, 1]
     uinteger: UInt32
 
@@ -66,18 +59,10 @@ class PCG64GeneratorState(ProtocolModel):
 class LegacyNumPyRNGState(ProtocolModel):
     """Complete state required to restore NumPy's global MT19937 generator."""
 
-    bit_generator: Literal["MT19937"] = "MT19937"
     keys: tuple[UInt32, ...] = Field(min_length=624, max_length=624)
     position: int = Field(ge=0, le=624)
     has_gaussian: Literal[0, 1]
     cached_gaussian: float = Field(allow_inf_nan=False)
-
-
-class NumPyRNGState(ProtocolModel):
-    """Named PCG64 states and the optional legacy global NumPy state."""
-
-    generators: dict[HumanId, PCG64GeneratorState]
-    legacy_global: LegacyNumPyRNGState | None
 
 
 class JaxKeyState(ProtocolModel):
@@ -136,7 +121,8 @@ class MainProcessRNGState(ProtocolModel):
     """Generator states owned by the main training process."""
 
     python: PythonRNGState
-    numpy: NumPyRNGState
+    numpy_generators: dict[HumanId, PCG64GeneratorState]
+    numpy_legacy: LegacyNumPyRNGState | None
     torch_cpu: bytes | None = Field(
         default=None, min_length=1, exclude_if=lambda value: value is None
     )
@@ -160,7 +146,15 @@ def capture_pcg64_generator(
     if not isinstance(generator.bit_generator, np.random.PCG64):
         raise ValueError("named NumPy generators must use PCG64")
 
-    return PCG64GeneratorState.model_validate(generator.bit_generator.state)
+    raw = generator.bit_generator.state
+    return PCG64GeneratorState.model_validate(
+        {
+            "state": raw["state"]["state"],
+            "inc": raw["state"]["inc"],
+            "has_uint32": raw["has_uint32"],
+            "uinteger": raw["uinteger"],
+        }
+    )
 
 
 def restore_pcg64_generator(
@@ -171,7 +165,15 @@ def restore_pcg64_generator(
     if not isinstance(generator.bit_generator, np.random.PCG64):
         raise ValueError("named NumPy generators must use PCG64")
 
-    generator.bit_generator.state = cast("_PCG64State", saved.model_dump(mode="python"))
+    generator.bit_generator.state = cast(
+        "_PCG64State",
+        {
+            "bit_generator": "PCG64",
+            "state": {"state": saved.state, "inc": saved.inc},
+            "has_uint32": saved.has_uint32,
+            "uinteger": saved.uinteger,
+        },
+    )
 
 
 def capture_legacy_numpy_state() -> LegacyNumPyRNGState:
@@ -188,7 +190,6 @@ def capture_legacy_numpy_state() -> LegacyNumPyRNGState:
         raise ValueError("legacy NumPy global state must use MT19937")
 
     return LegacyNumPyRNGState(
-        bit_generator="MT19937",
         keys=tuple(int(value) for value in keys),
         position=int(position),
         has_gaussian=1 if int(has_gaussian) == 1 else 0,
@@ -200,7 +201,7 @@ def restore_legacy_numpy_state(state: LegacyNumPyRNGState) -> None:
     """Restore NumPy's legacy global MT19937 state."""
     np.random.set_state(
         (
-            state.bit_generator,
+            "MT19937",
             np.asarray(state.keys, dtype=np.uint32),
             state.position,
             state.has_gaussian,
@@ -228,15 +229,11 @@ def capture_main_process_rng(
             internal_state=tuple(int(value) for value in python_internal),
             gaussian_cache=python_gaussian,
         ),
-        numpy=NumPyRNGState(
-            generators={
-                generator_id: capture_pcg64_generator(generator)
-                for generator_id, generator in numpy_generators.items()
-            },
-            legacy_global=(
-                capture_legacy_numpy_state() if capture_legacy_global else None
-            ),
-        ),
+        numpy_generators={
+            generator_id: capture_pcg64_generator(generator)
+            for generator_id, generator in numpy_generators.items()
+        },
+        numpy_legacy=(capture_legacy_numpy_state() if capture_legacy_global else None),
         jax_keys={name: capture_jax_key(key) for name, key in (jax_keys or {}).items()},
         torch_cpu=torch_cpu,
         torch_cuda=torch_cuda,
@@ -261,7 +258,7 @@ def restore_main_process_rng(
                 raise ValueError("saved JAX key implementation differs")
             restored_keys[name] = restore_jax_key(saved)
 
-    saved_names = set(state.numpy.generators)
+    saved_names = set(state.numpy_generators)
     supplied_names = set(numpy_generators)
 
     if saved_names != supplied_names:
@@ -277,14 +274,14 @@ def restore_main_process_rng(
         )
     )
 
-    for generator_id, saved_generator in state.numpy.generators.items():
+    for generator_id, saved_generator in state.numpy_generators.items():
         restore_pcg64_generator(
             saved_generator,
             numpy_generators[generator_id],
         )
 
-    if state.numpy.legacy_global is not None:
-        restore_legacy_numpy_state(state.numpy.legacy_global)
+    if state.numpy_legacy is not None:
+        restore_legacy_numpy_state(state.numpy_legacy)
 
     if framework is not None and state.torch_cpu is not None:
         framework.restore_rng(state.torch_cpu, state.torch_cuda)

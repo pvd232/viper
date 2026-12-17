@@ -94,7 +94,6 @@ from viper.evidence import (
     VerificationError,
     VerificationPolicy,
     VerifiedArtifact,
-    VerifiedInput,
     VerifiedRunResult,
     VerifiedSnapshotFile,
     catalog_reuse_candidates,
@@ -242,9 +241,8 @@ def test_reuse_identity_ignores_the_consumer_filename(consumer_name: str) -> Non
         sha256=hashlib.sha256(payload).hexdigest(),
         bytes=len(payload),
     )
-    artifact = ResolvedSingleFileArtifact(relative_path="original.npz", file=reference)
-    value = VerifiedInput(
-        path=f"inputs/control/{consumer_name}",
+    artifact = ResolvedSingleFileArtifact(relative_path=consumer_name, file=reference)
+    value = VerifiedArtifact(
         data_role=DataRole.TRAIN,
         artifact=artifact,
         files=(VerifiedSnapshotFile(reference=reference, content=payload),),

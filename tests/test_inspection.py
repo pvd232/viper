@@ -98,7 +98,7 @@ def _run(stage_raw: bytes, *, seed: int) -> RunPlan:
             },
             "env": {
                 "kind": "local",
-                "compute": {"kind": "cpu"},
+                "compute": "cpu",
                 "python_env": python_environment().model_dump(mode="json"),
                 "lockfile": {
                     "kind": "git",

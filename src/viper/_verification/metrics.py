@@ -19,7 +19,6 @@ from ..evidence import (
     VerificationError,
     VerificationPolicy,
     VerifiedArtifact,
-    VerifiedInput,
     VerifiedRunPlan,
 )
 from ..ids import InputName, StageId
@@ -154,7 +153,7 @@ def verify_recomputed_metrics(
     plan: VerifiedRunPlan,
     resolved_stages: Mapping[StageId, StageResult],
     measurements: tuple[RecordedMetric, ...],
-    producer_inputs: Mapping[StageId, Mapping[InputName, VerifiedInput]],
+    producer_inputs: Mapping[StageId, Mapping[InputName, VerifiedArtifact]],
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,

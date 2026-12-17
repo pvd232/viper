@@ -55,11 +55,11 @@ from viper.runs import (
     RunResult,
 )
 from viper.runtime import (
-    CPUBackendContext,
-    CPUComputeSpec,
+    ComputeSpec,
     CUDABackendContext,
     CUDAComputeSpec,
     LocalEnvSpec,
+    backend_kind,
 )
 from viper.serialization import (
     parse_yaml_bytes,
@@ -198,7 +198,7 @@ def _freeze_signal_plan(
     host: str,
     port: int,
     *,
-    compute: CPUComputeSpec | CUDAComputeSpec | None = None,
+    compute: ComputeSpec | None = None,
 ) -> Path:
     """Freeze one download-then-blocking-train plan for a real coordinator."""
     _git(root, "add", ".")
@@ -262,7 +262,7 @@ def _freeze_signal_plan(
         """Compile the plan against one committed source snapshot."""
         source = GitSource.model_validate({"repository": REPOSITORY, "commit": commit})
         environment = LocalEnvSpec(
-            compute=CPUComputeSpec() if compute is None else compute,
+            compute="cpu" if compute is None else compute,
             lockfile=GitFileRef.model_validate(
                 {
                     "repository": REPOSITORY,
@@ -302,7 +302,7 @@ def _freeze_signal_plan(
 @pytest.mark.parametrize(
     ("compute", "expected_backend_type", "expected_artifact"),
     (
-        (CPUComputeSpec(), CPUBackendContext, b"cpu:13.0"),
+        ("cpu", str, b"cpu:13.0"),
         (
             CUDAComputeSpec(model="NVIDIA L4", count=1),
             CUDABackendContext,
@@ -314,14 +314,14 @@ def _freeze_signal_plan(
 def test_live_l4_stage_records_requested_backend(
     tmp_path: Path,
     signal_http_source: tuple[str, int],
-    compute: CPUComputeSpec | CUDAComputeSpec,
-    expected_backend_type: type[CPUBackendContext] | type[CUDABackendContext],
+    compute: ComputeSpec,
+    expected_backend_type: type[str] | type[CUDABackendContext],
     expected_artifact: bytes,
 ) -> None:
     """Execute and verify separate CPU and CUDA plans on the L4 host."""
     assert torch.cuda.is_available()
 
-    root = tmp_path / compute.kind
+    root = tmp_path / backend_kind(compute)
     root.mkdir()
     _git(root, "init", "--quiet")
     _git(root, "config", "user.email", "viper@example.com")
@@ -354,7 +354,7 @@ def test_live_l4_stage_records_requested_backend(
     assert verified.attempts[-1].status == "succeeded"
     assert isinstance(backend, expected_backend_type)
     assert train_result.completion.startup.env["CUDA_VISIBLE_DEVICES"] == (
-        "" if compute.kind == "cpu" else "0"
+        "" if compute == "cpu" else "0"
     )
 
     if isinstance(backend, CUDABackendContext):

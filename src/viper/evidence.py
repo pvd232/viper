@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import AwareDatetime, Field, model_validator
 
 from ._ontology import ArtifactRef
-from ._schema import ProtocolModel, RelPath, RNGSeed
+from ._schema import ProtocolModel, RNGSeed
 from .artifact_values import ResolvedArtifact
 from .benchmark import BenchmarkResult, BenchmarkSpec
 from .config import ConfigTypeRef, MetricConfig
@@ -168,17 +168,6 @@ class VerifiedArtifact:
 
 
 @dataclass(frozen=True)
-class VerifiedInput:
-    """A verified input artifact with its logical invocation path."""
-
-    path: RelPath
-    data_role: DataRole
-    artifact: ResolvedArtifact
-    files: tuple[VerifiedSnapshotFile, ...]
-    references: tuple[ResolvedFileRef, ...] = ()
-
-
-@dataclass(frozen=True)
 class VerifiedRunPlan:
     """The connected records constituting one verified run plan."""
 
@@ -191,28 +180,6 @@ class VerifiedRunPlan:
 
 
 @dataclass(frozen=True)
-class VerifiedRunResult:
-    """A verified terminal run and its connected records."""
-
-    result: RunResult
-    plan: VerifiedRunPlan
-    attempts: tuple[RunAttempt, ...]
-    resolved_stages: dict[StageId, StageResult]
-    measurements: tuple[RecordedMetric, ...]
-    # Each entry identifies the JSONL file containing the same-position measurement.
-    measurement_references: tuple[ResolvedFileRef, ...] = ()
-    inputs: dict[StageId, dict[InputName, VerifiedInput]] = field(default_factory=dict)
-    reuse: dict[StageId, StageReuseReceipt] = field(default_factory=dict)
-    attempt_stages: dict[int, dict[StageId, StageResult]] = field(default_factory=dict)
-    attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = field(
-        default_factory=dict
-    )
-    attempt_reuse: dict[int, dict[StageId, StageReuseReceipt]] = field(
-        default_factory=dict
-    )
-
-
-@dataclass(frozen=True)
 class VerifiedProducerRun:
     """Retain verified producer structure separately from input payload bytes."""
 
@@ -220,6 +187,26 @@ class VerifiedProducerRun:
     plan: VerifiedRunPlan
     attempts: tuple[RunAttempt, ...]
     resolved_stages: dict[StageId, StageResult]
+
+
+@dataclass(frozen=True)
+class VerifiedRunResult(VerifiedProducerRun):
+    """Extend verified run structure with payload and measurement evidence."""
+
+    measurements: tuple[RecordedMetric, ...]
+    # Each entry identifies the JSONL file containing the same-position measurement.
+    measurement_references: tuple[ResolvedFileRef, ...] = ()
+    inputs: dict[StageId, dict[InputName, VerifiedArtifact]] = field(
+        default_factory=dict
+    )
+    reuse: dict[StageId, StageReuseReceipt] = field(default_factory=dict)
+    attempt_stages: dict[int, dict[StageId, StageResult]] = field(default_factory=dict)
+    attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedArtifact]]] = field(
+        default_factory=dict
+    )
+    attempt_reuse: dict[int, dict[StageId, StageReuseReceipt]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
@@ -273,7 +260,7 @@ def _normalized_environment(
 
 def verified_input_identity(
     input_name: InputName,
-    value: VerifiedInput,
+    value: VerifiedArtifact,
 ) -> ReuseInputIdentity:
     """Identify the same immutable input values used at execution."""
     return artifact_input_identity(
@@ -415,7 +402,6 @@ __all__ = [
     "VerificationPolicy",
     "VerifiedArtifact",
     "VerifiedBenchmarkResult",
-    "VerifiedInput",
     "VerifiedRunPlan",
     "VerifiedRunResult",
     "VerifiedSnapshotFile",

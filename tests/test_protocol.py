@@ -263,11 +263,11 @@ def environment(*, compute: dict | None = None) -> dict:
             "id": "123456789",
         },
         "machine_type": "n2-standard-8",
-        "compute": compute or {"kind": "cpu"},
+        "compute": compute or "cpu",
         "lockfile": git_file("uv.lock"),
         "python_env": {
             "python_version": "3.13.0",
-            "distributions": [{"name": "viper-provenance", "version": "0.1.0"}],
+            "distributions": [["viper-provenance", "0.1.0"]],
         },
     }
 
@@ -285,7 +285,6 @@ def reproducibility() -> dict:
         "precision": {
             "float32_matmul_precision": "highest",
             "cudnn_allow_tf32": False,
-            "autocast_enabled": False,
             "autocast_dtype": None,
         },
         "parallelism": {
@@ -614,7 +613,6 @@ class RuntimeInvariantTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "ordinals"):
             CUDABackendContext.model_validate(
                 {
-                    "kind": "cuda",
                     "gpu_devices": [device, device],
                     "nvidia_driver_version": "580.65",
                     "pytorch_cuda_version": "12.8",

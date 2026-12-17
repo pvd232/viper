@@ -14,12 +14,9 @@ from viper.references import (
     ResolvedGitFileRef,
 )
 from viper.runtime import (
-    CPUBackendContext,
-    CPUComputeSpec,
     GCEEnvSpec,
     GCEHostContext,
     GCEProvisioningRef,
-    PythonDistributionSpec,
     PythonEnvSpec,
     ResolvedGCEEnv,
     observe_gce_execution,
@@ -52,7 +49,7 @@ def _provisioning_id(kind: str, project: str, name: str) -> str:
 def test_python_environment_is_normalized_sorted_and_exact() -> None:
     """Capture one canonical mapping of the active installed distributions."""
     environment = observe_python_env()
-    names = tuple(distribution.name for distribution in environment.distributions)
+    names = tuple(name for name, _ in environment.distributions)
 
     assert environment.python_version == platform.python_version()
     assert names == tuple(sorted(names))
@@ -66,8 +63,8 @@ def test_python_environment_rejects_noncanonical_distribution_order() -> None:
         PythonEnvSpec(
             python_version="3.14.0",
             distributions=(
-                PythonDistributionSpec(name="zeta", version="1"),
-                PythonDistributionSpec(name="alpha", version="1"),
+                ("zeta", "1"),
+                ("alpha", "1"),
             ),
         )
 
@@ -84,7 +81,7 @@ def test_gce_boot_image_binds_metadata_name_to_server_id() -> None:
 def test_gce_execution_records_host_and_cpu_backend() -> None:
     """Construct complete GCE host evidence for one CPU stage."""
     context = observe_gce_execution(
-        CPUComputeSpec(),
+        "cpu",
         metadata_get=_metadata,
         provisioning_id_get=_provisioning_id,
     )
@@ -94,7 +91,7 @@ def test_gce_execution_records_host_and_cpu_backend() -> None:
     assert context.host.machine_type == "g2-standard-12"
     assert context.host.zone == "us-central1-a"
     assert context.host.provisioning.id == "987654321"
-    assert isinstance(context.backend, CPUBackendContext)
+    assert context.backend == "cpu"
 
 
 def test_gce_boot_image_rejects_malformed_metadata_path() -> None:
@@ -146,14 +143,14 @@ def test_gce_environment_rejects_each_changed_identity() -> None:
     requested = GCEEnvSpec(
         provisioning=provisioning,
         machine_type="g2-standard-12",
-        compute=CPUComputeSpec(),
+        compute="cpu",
         lockfile=lockfile,
         python_env=python,
     )
     resolved = ResolvedGCEEnv(
         provisioning=provisioning,
         machine_type="g2-standard-12",
-        compute=CPUComputeSpec(),
+        compute="cpu",
         lockfile=ResolvedGitFileRef(
             sha256="0" * 64,
             bytes=4,
@@ -162,7 +159,7 @@ def test_gce_environment_rejects_each_changed_identity() -> None:
         python_env=python,
     )
     context = observe_gce_execution(
-        CPUComputeSpec(),
+        "cpu",
         metadata_get=_metadata,
         provisioning_id_get=_provisioning_id,
     )

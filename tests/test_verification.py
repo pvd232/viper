@@ -118,8 +118,6 @@ from viper.runs import (
     RunStageRef,
 )
 from viper.runtime import (
-    CPUBackendContext,
-    CPUComputeSpec,
     CPUContext,
     ExecutionContext,
     GCEEnvSpec,
@@ -259,7 +257,7 @@ def environment() -> GCEEnvSpec:
             id="123456",
         ),
         machine_type="n2-standard-8",
-        compute=CPUComputeSpec(kind="cpu"),
+        compute="cpu",
         lockfile=git_file("uv.lock"),
         python_env=python_environment(),
     )
@@ -288,7 +286,7 @@ def execution_context(seed: int = 42) -> ExecutionContext:
             model="Intel Cascade Lake",
             instruction_features=("avx2",),
         ),
-        backend=CPUBackendContext(kind="cpu", device="cpu"),
+        backend="cpu",
         numerical_runtime=NumericalRuntimeContext(
             python_version="3.12.4",
             pytorch_version="2.7.1",
@@ -475,7 +473,7 @@ def resolved_environment(lock_raw: bytes) -> ResolvedGCEEnv:
             id="123456",
         ),
         machine_type="n2-standard-8",
-        compute=CPUComputeSpec(kind="cpu"),
+        compute="cpu",
         lockfile=resolved_git(lock_raw, "uv.lock"),
         python_env=python_environment(),
     )
@@ -945,23 +943,16 @@ class FileVerificationTests(unittest.TestCase):
         )
         baseline = resume_state()
         rng = baseline.main_process_rng
-        numpy_state = rng.numpy
         mismatches = (
             (
                 "artifact.semantic.resume_state: NumPy generator names differ",
                 run,
-                rng.model_copy(
-                    update={"numpy": numpy_state.model_copy(update={"generators": {}})}
-                ),
+                rng.model_copy(update={"numpy_generators": {}}),
             ),
             (
                 "artifact.semantic.resume_state: legacy NumPy state differs",
                 run,
-                rng.model_copy(
-                    update={
-                        "numpy": numpy_state.model_copy(update={"legacy_global": None})
-                    }
-                ),
+                rng.model_copy(update={"numpy_legacy": None}),
             ),
             (
                 "artifact.semantic.resume_state: JAX keys differ",

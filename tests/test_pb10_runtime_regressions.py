@@ -73,7 +73,7 @@ def test_worker_environment_preserves_pythonpath(
     )
     assert worker_python_path(existing) == expected
     _, controls = runtime.resolve_execution_policy("relaxed")
-    env = runtime.child_process_environment(7, controls, runtime.CPUComputeSpec())
+    env = runtime.child_process_environment(7, controls, "cpu")
     assert env["PYTHONPATH"] == expected
     assert env["VIPER_TEST_INHERITED"] == "keep"
     assert env["CUDA_VISIBLE_DEVICES"] == ""

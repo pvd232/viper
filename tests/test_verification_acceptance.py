@@ -154,8 +154,6 @@ from viper.runs import (
     RunStageRef,
 )
 from viper.runtime import (
-    CPUBackendContext,
-    CPUComputeSpec,
     CPUContext,
     ExecutionContext,
     GCEHostContext,
@@ -376,7 +374,7 @@ def environment(source_commit: str) -> GCEEnvironmentSpec:
             id="123456789",
         ),
         machine_type="n2-standard-8",
-        compute=CPUComputeSpec(kind="cpu"),
+        compute="cpu",
         lockfile=git_file(source_commit, "environment.yml"),
         python_env=python_environment(),
     )
@@ -405,7 +403,7 @@ def execution_context() -> ExecutionContext:
             model="Intel Cascade Lake",
             instruction_features=("avx2",),
         ),
-        backend=CPUBackendContext(kind="cpu", device="cpu"),
+        backend="cpu",
         numerical_runtime=NumericalRuntimeContext(
             python_version="3.14.0",
             pytorch_version="2.8.0",
@@ -681,7 +679,7 @@ def resolved_environment(
             id="123456789",
         ),
         machine_type="n2-standard-8",
-        compute=CPUComputeSpec(kind="cpu"),
+        compute="cpu",
         lockfile=lockfile,
         python_env=python_environment(),
     )
@@ -2704,13 +2702,7 @@ def test_external_input_identity_survives_execution() -> None:
         snapshot(snapshot_commit),
         fetcher=store.fetch,
     )
-    assert verified["dataset"].path == captured_input_path(
-        run_id=run_id,
-        attempt_id=attempt_id,
-        stage_id=stage_id,
-        input_name="dataset",
-        source_path=source.path,
-    )
+    assert verified["dataset"].files[0].reference == captured
     resolved_input = resolved.inputs["dataset"]
     assert isinstance(resolved_input, ResolvedExternalInputRef)
     assert resolved_input.source == source

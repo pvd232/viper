@@ -21,6 +21,30 @@ def owner (key : Qualified) : Qualified :=
 fixed, named operation can supply the interpretation of its payload. -/
 def direct (source : Layout) : List String :=
   match source.1 with
+  | ("evidence.py", "VerifiedInput") =>
+    ["artifact", "files", "data_role", "references"]
+  | ("evidence.py", "VerifiedRunResult") =>
+    ["measurements", "measurement_references", "inputs", "reuse", "attempt_stages", "attempt_inputs", "attempt_reuse"]
+  | ("randomness.py", "PCG64InternalState") =>
+    ["state", "inc", "has_uint32", "uinteger"]
+  | ("randomness.py", "PCG64GeneratorState") =>
+    ["state", "inc", "has_uint32", "uinteger"]
+  | ("randomness.py", "LegacyNumPyRNGState") =>
+    ["keys", "position", "has_gaussian", "cached_gaussian"]
+  | ("randomness.py", "NumPyRNGState") =>
+    ["python", "numpy_generators", "numpy_legacy", "torch_cpu", "torch_cuda", "jax_keys"]
+  | ("runtime.py", "PythonDistributionSpec") =>
+    ["python_version", "distributions"]
+  | ("runtime.py", "PythonDistributionConflict") =>
+    ["interpreter", "python_version", "search_paths", "distributions"]
+  | ("runtime.py", "CPUComputeSpec") =>
+    ["kind", "compute", "lockfile", "python_env"]
+  | ("runtime.py", "CUDAComputeSpec") =>
+    ["model", "count"]
+  | ("runtime.py", "NumPyRuntimeControlsReceipt") =>
+    ["env", "observed_controls", "reproducibility", "generators"]
+  | ("runtime.py", "CPUBackendContext") =>
+    ["host", "cpu", "backend", "numerical_runtime"]
   | ("_portable_results.py", "Finding") | ("_portable_results.py", "Cell") =>
     ["digest", "selector"]
   | ("_portable_gram.py", "Decision") => ["options", "costs", "winner"]

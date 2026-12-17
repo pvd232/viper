@@ -483,7 +483,7 @@ def verify_run_plan_relationships(
 
     for stage_id, stage in stages.items():
         if isinstance(run.reproducibility, NumPyReproducibilitySpec):
-            if (stage.env or run.env).compute.kind != "cpu":
+            if (stage.env or run.env).compute != "cpu":
                 raise VerificationError("NumPy runtime supports CPU execution only")
         if stage.env is not None:
             require_source_snapshot(
@@ -574,9 +574,7 @@ def verify_run_plan_relationships(
 
     _verify_benchmark_numerics(
         run.reproducibility,
-        cuda=any(
-            (stage.env or run.env).compute.kind == "cuda" for stage in stages.values()
-        ),
+        cuda=any((stage.env or run.env).compute != "cpu" for stage in stages.values()),
     )
     for stage_id, stage in stages.items():
         if isinstance(stage, DownloadApplication):

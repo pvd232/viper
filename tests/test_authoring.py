@@ -78,7 +78,6 @@ from viper.resume import DataLoaderConfiguration
 from viper.roles import DataRole
 from viper.runs import RunPlan
 from viper.runtime import (
-    CPUComputeSpec,
     CUDAComputeSpec,
     EnvSpec,
     LocalEnvSpec,
@@ -140,7 +139,7 @@ def environment_payload(commit: str = COMMIT) -> dict[str, object]:
             "id": "123456789",
         },
         "machine_type": "n2-standard-8",
-        "compute": {"kind": "cpu"},
+        "compute": "cpu",
         "lockfile": {
             "kind": "git",
             "repository": "https://github.com/example/viper-project",
@@ -149,7 +148,7 @@ def environment_payload(commit: str = COMMIT) -> dict[str, object]:
         },
         "python_env": {
             "python_version": "3.13.0",
-            "distributions": [{"name": "viper-provenance", "version": "0.1.0"}],
+            "distributions": [["viper-provenance", "0.1.0"]],
         },
     }
 
@@ -167,7 +166,6 @@ def reproducibility_payload() -> dict[str, object]:
         "precision": {
             "float32_matmul_precision": "highest",
             "cudnn_allow_tf32": False,
-            "autocast_enabled": False,
             "autocast_dtype": None,
         },
         "parallelism": {
@@ -776,7 +774,7 @@ def test_plan_pins_inferred_local_environment(
     draft = plan(stage=training)
     assert draft.source == source
     assert isinstance(draft.env, LocalEnvSpec)
-    assert draft.env.compute == CPUComputeSpec()
+    assert draft.env.compute == "cpu"
     assert draft.env.python_env == observe_python_env()
     assert draft.env.lockfile.repository == source.repository
     assert draft.env.lockfile.commit == source.commit

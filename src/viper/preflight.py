@@ -199,14 +199,14 @@ def preflight_plan(
                 ):
                     raise ValueError("active GCE host differs from the frozen env")
         with _check(checks, "startup.distributed", stage_id):
-            if environment.compute.kind == "cuda" and environment.compute.count > 1:
+            if environment.compute != "cpu" and environment.compute.count > 1:
                 raise ValueError("VIPER supports one CUDA device per stage")
         with _check(checks, "startup.compute", stage_id):
             if isinstance(run.reproducibility, JaxReproducibilitySpec):
                 jax_module()
             elif isinstance(run.reproducibility, ReproducibilitySpec):
                 torch_runtime()
-            if environment.compute.kind == "cuda" and environment.compute.count == 1:
+            if environment.compute != "cpu" and environment.compute.count == 1:
                 select_cuda_device(environment.compute.model, run.reproducibility)
 
         if verified is None or session is None or fetcher is None:

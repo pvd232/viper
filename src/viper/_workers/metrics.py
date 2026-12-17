@@ -24,6 +24,7 @@ from ..reuse import ReuseFileIdentity, ReuseInputIdentity
 from ..runtime import (
     apply_reproducibility,
     autocast_context,
+    backend_kind,
     observe_execution,
     observe_process_startup,
     observe_python_env,
@@ -116,12 +117,13 @@ def main(argv: list[str] | None = None) -> int:
             for ref in binding.files:
                 fetcher.path(ref)
         with autocast_context(
-            context.run.reproducibility, backend=effective_environment.compute.kind
+            context.run.reproducibility,
+            backend=backend_kind(effective_environment.compute),
         ):
             startup = observe_process_startup(
                 initialization=initialization,
                 reproducibility=context.run.reproducibility,
-                backend=effective_environment.compute.kind,
+                backend=backend_kind(effective_environment.compute),
             )
             value = float(
                 callable_metric(

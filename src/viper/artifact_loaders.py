@@ -138,12 +138,12 @@ def _validate_resume_state(value: object, settings: RuntimeSpec) -> None:
         )
 
     expected_numpy = settings.numpy_randomness
-    saved_numpy = resume_state.main_process_rng.numpy
-    if set(saved_numpy.generators) != set(expected_numpy.generators):
+    saved = resume_state.main_process_rng
+    if set(saved.numpy_generators) != set(expected_numpy.generators):
         raise ArtifactLoaderError(
             "artifact.semantic.resume_state: NumPy generator names differ"
         )
-    if (saved_numpy.legacy_global is not None) != expected_numpy.capture_legacy_global:
+    if (saved.numpy_legacy is not None) != expected_numpy.capture_legacy_global:
         raise ArtifactLoaderError(
             "artifact.semantic.resume_state: legacy NumPy state differs"
         )

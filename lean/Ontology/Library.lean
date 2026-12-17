@@ -1690,13 +1690,6 @@ private def m_evidence : Module :=
       ⟨"data_role", .evidence, (.name "DataRole"), none⟩,
       ⟨"references", .evidence, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "()")⟩
     ], []⟩,
-    ⟨"VerifiedInput", .evidence, [], [
-      ⟨"path", .storage, (.name "RelPath"), none⟩,
-      ⟨"data_role", .evidence, (.name "DataRole"), none⟩,
-      ⟨"artifact", .source, (.name "ResolvedArtifact"), none⟩,
-      ⟨"files", .storage, (.specialize "tuple" [(.name "VerifiedSnapshotFile"), (.name "...")]), none⟩,
-      ⟨"references", .evidence, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "()")⟩
-    ], []⟩,
     ⟨"VerifiedRunPlan", .evidence, [], [
       ⟨"run", .producer, (.name "RunPlan"), none⟩,
       ⟨"reference", .evidence, (.name "PlanFile"), none⟩,
@@ -1705,24 +1698,20 @@ private def m_evidence : Module :=
       ⟨"benchmark", .evidence, (.either (.name "BenchmarkSpec") (.name "None")), none⟩,
       ⟨"stages", .evidence, (.specialize "dict" [(.name "StageId"), (.name "StageApplication")]), none⟩
     ], []⟩,
-    ⟨"VerifiedRunResult", .evidence, [], [
-      ⟨"result", .evidence, (.name "RunResult"), none⟩,
-      ⟨"plan", .definition, (.name "VerifiedRunPlan"), none⟩,
-      ⟨"attempts", .evidence, (.specialize "tuple" [(.name "RunAttempt"), (.name "...")]), none⟩,
-      ⟨"resolved_stages", .evidence, (.specialize "dict" [(.name "StageId"), (.name "StageResult")]), none⟩,
-      ⟨"measurements", .evidence, (.specialize "tuple" [(.name "RecordedMetric"), (.name "...")]), none⟩,
-      ⟨"measurement_references", .evidence, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "()")⟩,
-      ⟨"inputs", .arguments, (.specialize "dict" [(.name "StageId"), (.specialize "dict" [(.name "InputName"), (.name "VerifiedInput")])]), (some "field(default_factory=dict)")⟩,
-      ⟨"reuse", .evidence, (.specialize "dict" [(.name "StageId"), (.name "StageReuseReceipt")]), (some "field(default_factory=dict)")⟩,
-      ⟨"attempt_stages", .evidence, (.specialize "dict" [(.name "int"), (.specialize "dict" [(.name "StageId"), (.name "StageResult")])]), (some "field(default_factory=dict)")⟩,
-      ⟨"attempt_inputs", .evidence, (.specialize "dict" [(.name "int"), (.specialize "dict" [(.name "StageId"), (.specialize "dict" [(.name "InputName"), (.name "VerifiedInput")])])]), (some "field(default_factory=dict)")⟩,
-      ⟨"attempt_reuse", .evidence, (.specialize "dict" [(.name "int"), (.specialize "dict" [(.name "StageId"), (.name "StageReuseReceipt")])]), (some "field(default_factory=dict)")⟩
-    ], []⟩,
     ⟨"VerifiedProducerRun", .evidence, [], [
       ⟨"result", .evidence, (.name "RunResult"), none⟩,
       ⟨"plan", .definition, (.name "VerifiedRunPlan"), none⟩,
       ⟨"attempts", .evidence, (.specialize "tuple" [(.name "RunAttempt"), (.name "...")]), none⟩,
       ⟨"resolved_stages", .evidence, (.specialize "dict" [(.name "StageId"), (.name "StageResult")]), none⟩
+    ], []⟩,
+    ⟨"VerifiedRunResult", .evidence, ["VerifiedProducerRun"], [
+      ⟨"measurements", .evidence, (.specialize "tuple" [(.name "RecordedMetric"), (.name "...")]), none⟩,
+      ⟨"measurement_references", .evidence, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "()")⟩,
+      ⟨"inputs", .arguments, (.specialize "dict" [(.name "StageId"), (.specialize "dict" [(.name "InputName"), (.name "VerifiedArtifact")])]), (some "field(default_factory=dict)")⟩,
+      ⟨"reuse", .evidence, (.specialize "dict" [(.name "StageId"), (.name "StageReuseReceipt")]), (some "field(default_factory=dict)")⟩,
+      ⟨"attempt_stages", .evidence, (.specialize "dict" [(.name "int"), (.specialize "dict" [(.name "StageId"), (.name "StageResult")])]), (some "field(default_factory=dict)")⟩,
+      ⟨"attempt_inputs", .evidence, (.specialize "dict" [(.name "int"), (.specialize "dict" [(.name "StageId"), (.specialize "dict" [(.name "InputName"), (.name "VerifiedArtifact")])])]), (some "field(default_factory=dict)")⟩,
+      ⟨"attempt_reuse", .evidence, (.specialize "dict" [(.name "int"), (.specialize "dict" [(.name "StageId"), (.name "StageReuseReceipt")])]), (some "field(default_factory=dict)")⟩
     ], []⟩,
     ⟨"VerifiedBenchmarkResult", .evidence, [], [
       ⟨"result", .evidence, (.name "BenchmarkResult"), none⟩,
@@ -2580,26 +2569,17 @@ private def m_randomness : Module :=
       ⟨"internal_state", .value, (.specialize "tuple" [(.name "int"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"gaussian_cache", .value, (.either (.name "float") (.name "None")), none⟩
     ], ["validate_restorable"]⟩,
-    ⟨"PCG64InternalState", .value, ["ProtocolModel"], [
-      ⟨"state", .value, (.name "UInt128"), none⟩,
-      ⟨"inc", .value, (.name "UInt128"), none⟩
-    ], []⟩,
     ⟨"PCG64GeneratorState", .value, ["ProtocolModel"], [
-      ⟨"bit_generator", .value, (.specialize "Literal" [(.name "'PCG64'")]), (some "'PCG64'")⟩,
-      ⟨"state", .value, (.name "PCG64InternalState"), none⟩,
+      ⟨"state", .value, (.name "UInt128"), none⟩,
+      ⟨"inc", .value, (.name "UInt128"), none⟩,
       ⟨"has_uint32", .value, (.specialize "Literal" [(.name "0"), (.name "1")]), none⟩,
       ⟨"uinteger", .value, (.name "UInt32"), none⟩
     ], []⟩,
     ⟨"LegacyNumPyRNGState", .value, ["ProtocolModel"], [
-      ⟨"bit_generator", .value, (.specialize "Literal" [(.name "'MT19937'")]), (some "'MT19937'")⟩,
       ⟨"keys", .value, (.specialize "tuple" [(.name "UInt32"), (.name "...")]), (some "Field(min_length=624, max_length=624)")⟩,
       ⟨"position", .value, (.name "int"), (some "Field(ge=0, le=624)")⟩,
       ⟨"has_gaussian", .value, (.specialize "Literal" [(.name "0"), (.name "1")]), none⟩,
       ⟨"cached_gaussian", .value, (.name "float"), (some "Field(allow_inf_nan=False)")⟩
-    ], []⟩,
-    ⟨"NumPyRNGState", .value, ["ProtocolModel"], [
-      ⟨"generators", .value, (.specialize "dict" [(.name "HumanId"), (.name "PCG64GeneratorState")]), none⟩,
-      ⟨"legacy_global", .value, (.either (.name "LegacyNumPyRNGState") (.name "None")), none⟩
     ], []⟩,
     ⟨"JaxKeyState", .value, ["ProtocolModel"], [
       ⟨"implementation", .value, (.name "JaxPRNGImplementation"), none⟩,
@@ -2607,7 +2587,8 @@ private def m_randomness : Module :=
     ], ["validate_word_count"]⟩,
     ⟨"MainProcessRNGState", .value, ["ProtocolModel"], [
       ⟨"python", .value, (.name "PythonRNGState"), none⟩,
-      ⟨"numpy", .value, (.name "NumPyRNGState"), none⟩,
+      ⟨"numpy_generators", .value, (.specialize "dict" [(.name "HumanId"), (.name "PCG64GeneratorState")]), none⟩,
+      ⟨"numpy_legacy", .value, (.either (.name "LegacyNumPyRNGState") (.name "None")), none⟩,
       ⟨"torch_cpu", .value, (.either (.name "bytes") (.name "None")), (some "Field(default=None, min_length=1, exclude_if=lambda value: value is None)")⟩,
       ⟨"torch_cuda", .value, (.specialize "tuple" [(.name "bytes"), (.name "...")]), none⟩,
       ⟨"jax_keys", .value, (.specialize "dict" [(.name "HumanId"), (.name "JaxKeyState")]), (some "Field(default_factory=dict, exclude_if=lambda value: not value)")⟩
@@ -2881,34 +2862,19 @@ private def m_runtime : Module :=
       ⟨"name", .selector, (.name "NonEmptyStr"), none⟩,
       ⟨"id", .source, (.name "NonEmptyStr"), none⟩
     ], []⟩,
-    ⟨"PythonDistributionSpec", .definition, ["ProtocolModel"], [
-      ⟨"name", .definition, (.name "NormalizedDistributionName"), none⟩,
-      ⟨"version", .context, (.name "NonEmptyStr"), none⟩
-    ], []⟩,
     ⟨"PythonDistributionObservation", .observation, ["ProtocolModel"], [
       ⟨"name", .selector, (.name "NormalizedDistributionName"), none⟩,
       ⟨"version", .context, (.name "NonEmptyStr"), none⟩,
       ⟨"root", .storage, (.name "Path"), none⟩
     ], []⟩,
-    ⟨"PythonDistributionConflict", .policy, ["ProtocolModel"], [
-      ⟨"name", .constraints, (.name "NormalizedDistributionName"), none⟩,
-      ⟨"installations", .constraints, (.specialize "tuple" [(.name "PythonDistributionObservation"), (.name "...")]), (some "Field(min_length=2)")⟩
-    ], []⟩,
     ⟨"PythonEnvironmentDiagnosis", .policy, ["ProtocolModel"], [
       ⟨"interpreter", .constraints, (.name "Path"), none⟩,
       ⟨"python_version", .constraints, (.name "NonEmptyStr"), none⟩,
       ⟨"search_paths", .constraints, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
-      ⟨"distributions", .constraints, (.specialize "tuple" [(.name "PythonDistributionObservation"), (.name "...")]), none⟩,
-      ⟨"conflicts", .constraints, (.specialize "tuple" [(.name "PythonDistributionConflict"), (.name "...")]), none⟩,
-      ⟨"violations", .constraints, (.specialize "tuple" [(.name "PythonEnvironmentViolation"), (.name "...")]), none⟩,
-      ⟨"healthy", .constraints, (.name "bool"), none⟩
-    ], ["validate_health"]⟩,
+      ⟨"distributions", .constraints, (.specialize "tuple" [(.name "PythonDistributionObservation"), (.name "...")]), none⟩
+    ], ["conflicts", "violations", "healthy"]⟩,
     ⟨"PythonEnvironmentError", .failure, ["RuntimeError"], [], ["__init__"]⟩,
-    ⟨"CPUComputeSpec", .definition, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'cpu'")]), (some "'cpu'")⟩
-    ], []⟩,
     ⟨"CUDAComputeSpec", .definition, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'cuda'")]), (some "'cuda'")⟩,
       ⟨"model", .definition, (.name "NonEmptyStr"), none⟩,
       ⟨"count", .definition, (.name "int"), (some "Field(ge=1)")⟩
     ], []⟩,
@@ -2926,9 +2892,8 @@ private def m_runtime : Module :=
     ⟨"TorchPrecisionSpec", .definition, ["ProtocolModel"], [
       ⟨"float32_matmul_precision", .definition, (.specialize "Literal" [(.name "'highest'"), (.name "'high'"), (.name "'medium'")]), none⟩,
       ⟨"cudnn_allow_tf32", .definition, (.name "bool"), none⟩,
-      ⟨"autocast_enabled", .definition, (.name "bool"), none⟩,
       ⟨"autocast_dtype", .definition, (.either (.specialize "Literal" [(.name "'float16'"), (.name "'bfloat16'")]) (.name "None")), none⟩
-    ], ["validate_autocast"]⟩,
+    ], []⟩,
     ⟨"ParallelismSpec", .definition, ["ProtocolModel"], [
       ⟨"process_count", .definition, (.name "int"), (some "Field(ge=1)")⟩,
       ⟨"torch_intraop_threads", .definition, (.name "int"), (some "Field(ge=1)")⟩,
@@ -2941,7 +2906,7 @@ private def m_runtime : Module :=
       ⟨"parallelism", .constraints, (.name "ParallelismSpec"), none⟩,
       ⟨"numpy_randomness", .constraints, (.name "NumPyRandomnessSpec"), none⟩,
       ⟨"jax_keys", .constraints, (.specialize "dict" [(.name "HumanId"), (.name "JaxPRNGImplementation")]), (some "Field(default_factory=dict, exclude_if=lambda value: not value)")⟩,
-      ⟨"framework", .constraints, (.either (.specialize "Literal" [(.name "'torch'")]) (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩
+      ⟨"framework", .constraints, (.specialize "Literal" [(.name "'torch'")]), (some "'torch'")⟩
     ], []⟩,
     ⟨"NumPyReproducibilitySpec", .policy, ["ProtocolModel"], [
       ⟨"framework", .constraints, (.specialize "Literal" [(.name "'numpy'")]), (some "'numpy'")⟩,
@@ -2969,7 +2934,7 @@ private def m_runtime : Module :=
     ], ["validate_identity_fields"]⟩,
     ⟨"PythonEnvSpec", .definition, ["ProtocolModel"], [
       ⟨"python_version", .definition, (.name "NonEmptyStr"), none⟩,
-      ⟨"distributions", .definition, (.specialize "tuple" [(.name "PythonDistributionSpec"), (.name "...")]), (some "Field(min_length=1)")⟩
+      ⟨"distributions", .definition, (.specialize "tuple" [(.specialize "tuple" [(.name "NormalizedDistributionName"), (.name "NonEmptyStr")]), (.name "...")]), (some "Field(min_length=1)")⟩
     ], ["validate_distribution_order"]⟩,
     ⟨"GCEEnvironment", .definition, ["ProtocolModel", "Generic[_Lock]"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'gce'")]), (some "'gce'")⟩,
@@ -2981,7 +2946,7 @@ private def m_runtime : Module :=
     ], []⟩,
     ⟨"LocalEnvironment", .definition, ["ProtocolModel", "Generic[_Lock]"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'local'")]), (some "'local'")⟩,
-      ⟨"compute", .definition, (.name "ComputeSpec"), (some "Field(default_factory=CPUComputeSpec)")⟩,
+      ⟨"compute", .definition, (.name "ComputeSpec"), (some "'cpu'")⟩,
       ⟨"lockfile", .definition, (.name "_Lock"), none⟩,
       ⟨"python_env", .definition, (.name "PythonEnvSpec"), none⟩
     ], []⟩,
@@ -3004,10 +2969,6 @@ private def m_runtime : Module :=
       ⟨"torch_interop_threads", .evidence, (.name "int"), (some "Field(ge=1, description='Observed CPU thread count used across PyTorch operations.')")⟩,
       ⟨"autocast_enabled", .evidence, (.name "bool"), (some "Field(description='Whether autocast was enabled in the user call context.')")⟩,
       ⟨"autocast_dtype", .evidence, (.either (.specialize "Literal" [(.name "'float16'"), (.name "'bfloat16'")]) (.name "None")), (some "Field(description='Autocast dtype at invocation; None when autocast was disabled.')")⟩
-    ], []⟩,
-    ⟨"NumPyRuntimeControlsReceipt", .evidence, ["ProtocolModel"], [
-      ⟨"framework", .evidence, (.specialize "Literal" [(.name "'numpy'")]), (some "'numpy'")⟩,
-      ⟨"backend", .evidence, (.specialize "Literal" [(.name "'cpu'")]), (some "'cpu'")⟩
     ], []⟩,
     ⟨"JaxRuntimeControlsReceipt", .evidence, ["ProtocolModel"], [
       ⟨"framework", .evidence, (.specialize "Literal" [(.name "'jax'")]), (some "'jax'")⟩,
@@ -3047,10 +3008,6 @@ private def m_runtime : Module :=
       ⟨"model", .context, (.name "NonEmptyStr"), none⟩,
       ⟨"instruction_features", .context, (.specialize "tuple" [(.name "NonEmptyStr"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], []⟩,
-    ⟨"CPUBackendContext", .execution, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'cpu'")]), (some "'cpu'")⟩,
-      ⟨"device", .context, (.specialize "Literal" [(.name "'cpu'")]), (some "'cpu'")⟩
-    ], []⟩,
     ⟨"CUDADeviceContext", .execution, ["ProtocolModel"], [
       ⟨"ordinal", .context, (.name "int"), (some "Field(ge=0)")⟩,
       ⟨"model", .context, (.name "NonEmptyStr"), none⟩,
@@ -3059,7 +3016,6 @@ private def m_runtime : Module :=
       ⟨"memory_bytes", .context, (.name "int"), (some "Field(gt=0)")⟩
     ], []⟩,
     ⟨"CUDABackendContext", .execution, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'cuda'")]), (some "'cuda'")⟩,
       ⟨"gpu_devices", .context, (.specialize "tuple" [(.name "CUDADeviceContext"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"nvidia_driver_version", .context, (.name "NonEmptyStr"), none⟩,
       ⟨"pytorch_cuda_version", .context, (.either (.name "NonEmptyStr") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
@@ -3080,7 +3036,7 @@ private def m_runtime : Module :=
       ⟨"blas", .context, (.name "NativeLibraryContext"), none⟩,
       ⟨"lapack", .context, (.name "NativeLibraryContext"), none⟩,
       ⟨"native_thread_pools", .context, (.specialize "tuple" [(.name "NativeThreadPoolContext"), (.name "...")]), none⟩,
-      ⟨"framework", .context, (.either (.specialize "Literal" [(.name "'torch'"), (.name "'numpy'"), (.name "'jax'")]) (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
+      ⟨"framework", .context, (.specialize "Literal" [(.name "'torch'"), (.name "'numpy'"), (.name "'jax'")]), (some "'torch'")⟩,
       ⟨"jax_version", .context, (.either (.name "NonEmptyStr") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
       ⟨"jaxlib_version", .context, (.either (.name "NonEmptyStr") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩
     ], ["validate_framework"]⟩,
@@ -3095,7 +3051,7 @@ private def m_runtime : Module :=
       ⟨"jax_keys", .context, (.specialize "dict" [(.name "str"), (.name "JaxKey")]), none⟩,
       ⟨"generators", .context, (.specialize "tuple" [(.name "GeneratorInitializationReceipt"), (.name "...")]), none⟩
     ], []⟩
-  ], ["_preset_settings", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "validate_execution_policy", "observe_runtime_controls", "validate_execution_backend", "validate_execution_environment", "_gce_metadata", "_gce_provisioning_id", "_gce_resource_name", "observe_gce_provisioning", "process_environment", "child_process_environment", "_sha256", "_numpy_state_bytes", "_startup_environment", "diagnose_python_env", "observe_python_env", "apply_reproducibility", "observe_process_startup", "_numpy_build_dependency", "_instruction_features", "select_cuda_device", "_observe_execution", "observe_local_execution", "observe_gce_execution", "observe_execution", "autocast_context"]⟩
+  ], ["_preset_settings", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "validate_execution_policy", "observe_runtime_controls", "backend_kind", "validate_execution_backend", "validate_execution_environment", "_gce_metadata", "_gce_provisioning_id", "_gce_resource_name", "observe_gce_provisioning", "process_environment", "child_process_environment", "_sha256", "_numpy_state_bytes", "_startup_environment", "diagnose_python_env", "observe_python_env", "apply_reproducibility", "observe_process_startup", "_numpy_build_dependency", "_instruction_features", "select_cuda_device", "_observe_execution", "observe_local_execution", "observe_gce_execution", "observe_execution", "autocast_context"]⟩
 
 private def m_serialization : Module :=
   ⟨"serialization.py", [

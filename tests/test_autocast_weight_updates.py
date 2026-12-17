@@ -21,7 +21,7 @@ def test_worker_autocast_refreshes_updated_weights(
         settings = settings.model_copy(
             update={
                 "precision": settings.precision.model_copy(
-                    update={"autocast_enabled": True, "autocast_dtype": "bfloat16"}
+                    update={"autocast_dtype": "bfloat16"}
                 )
             }
         )
@@ -52,7 +52,7 @@ def test_worker_autocast_allows_multiple_backward_steps(
         settings = settings.model_copy(
             update={
                 "precision": settings.precision.model_copy(
-                    update={"autocast_enabled": True, "autocast_dtype": "bfloat16"}
+                    update={"autocast_dtype": "bfloat16"}
                 )
             }
         )
@@ -77,7 +77,7 @@ def test_worker_autocast_restores_callers_cache_setting() -> None:
     settings = settings.model_copy(
         update={
             "precision": settings.precision.model_copy(
-                update={"autocast_enabled": True, "autocast_dtype": "bfloat16"}
+                update={"autocast_dtype": "bfloat16"}
             )
         }
     )

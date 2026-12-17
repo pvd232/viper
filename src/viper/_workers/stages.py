@@ -35,6 +35,7 @@ from ..runtime import (
     ProcessStartupReceipt,
     apply_reproducibility,
     autocast_context,
+    backend_kind,
     observe_execution,
     observe_process_startup,
     observe_python_env,
@@ -356,13 +357,13 @@ def main(argv: list[str] | None = None) -> int:
         with (
             _activate_workspace_modules(function),
             autocast_context(
-                run.reproducibility, backend=effective_environment.compute.kind
+                run.reproducibility, backend=backend_kind(effective_environment.compute)
             ),
         ):
             startup = observe_process_startup(
                 initialization,
                 run.reproducibility,
-                effective_environment.compute.kind,
+                backend_kind(effective_environment.compute),
             )
             if stage.file_access == "declared":
                 measurement_paths = tuple(

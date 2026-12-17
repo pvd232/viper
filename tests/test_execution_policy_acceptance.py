@@ -21,14 +21,14 @@ import torch
 
 from viper._verification.runtime import verify_runtime_controls
 from viper.runtime import (
-    CPUComputeSpec, CUDAComputeSpec, apply_reproducibility, autocast_context,
+    CUDAComputeSpec, apply_reproducibility, autocast_context,
     observe_process_startup, process_environment, resolve_execution_policy,
 )
 
 backend, mode = sys.argv[1:]
 selection = resolve_execution_policy("relaxed")[1] if mode == "custom" else mode
 policy, settings = resolve_execution_policy(selection)
-compute = CPUComputeSpec() if backend == "cpu" else CUDAComputeSpec(
+compute = "cpu" if backend == "cpu" else CUDAComputeSpec(
     model="NVIDIA L4", count=1
 )
 for key, value in process_environment(

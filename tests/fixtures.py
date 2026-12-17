@@ -40,9 +40,7 @@ from viper.metrics import FloatComparator, MetricDependency, MetricKind, MetricS
 from viper.randomness import (
     LegacyNumPyRNGState,
     MainProcessRNGState,
-    NumPyRNGState,
     PCG64GeneratorState,
-    PCG64InternalState,
     PythonRNGState,
 )
 from viper.references import CallableRef, GitFileRef, RunFile, StorageModel
@@ -55,7 +53,6 @@ from viper.retention import RetentionPreference
 from viper.roles import DataRole
 from viper.runs import RunPlan
 from viper.runtime import (
-    CPUComputeSpec,
     GeneratorInitializationReceipt,
     ProcessStartupReceipt,
     ReproducibilitySpec,
@@ -244,7 +241,6 @@ def reproducibility() -> ReproducibilitySpec:
             "precision": {
                 "float32_matmul_precision": "highest",
                 "cudnn_allow_tf32": False,
-                "autocast_enabled": False,
                 "autocast_dtype": None,
             },
             "parallelism": {
@@ -303,7 +299,7 @@ def startup_receipt(run: RunPlan) -> ProcessStartupReceipt:
         env=process_environment(
             run.seed,
             run.reproducibility,
-            CPUComputeSpec(),
+            "cpu",
         ),
         observed_controls=RuntimeControlsReceipt(
             backend="cpu",
@@ -315,7 +311,7 @@ def startup_receipt(run: RunPlan) -> ProcessStartupReceipt:
             float32_matmul_precision=settings.precision.float32_matmul_precision,
             torch_intraop_threads=settings.parallelism.torch_intraop_threads,
             torch_interop_threads=settings.parallelism.torch_interop_threads,
-            autocast_enabled=settings.precision.autocast_enabled,
+            autocast_enabled=settings.precision.autocast_dtype is not None,
             autocast_dtype=settings.precision.autocast_dtype,
         ),
         reproducibility=run.reproducibility,
@@ -385,20 +381,19 @@ def resume_state(
                 internal_state=random.Random(0).getstate()[1],
                 gaussian_cache=None,
             ),
-            numpy=NumPyRNGState(
-                generators={
-                    "training": PCG64GeneratorState(
-                        state=PCG64InternalState(state=1, inc=1),
-                        has_uint32=0,
-                        uinteger=0,
-                    )
-                },
-                legacy_global=LegacyNumPyRNGState(
-                    keys=(0,) * 624,
-                    position=0,
-                    has_gaussian=0,
-                    cached_gaussian=0.0,
-                ),
+            numpy_generators={
+                "training": PCG64GeneratorState(
+                    state=1,
+                    inc=1,
+                    has_uint32=0,
+                    uinteger=0,
+                )
+            },
+            numpy_legacy=LegacyNumPyRNGState(
+                keys=(0,) * 624,
+                position=0,
+                has_gaussian=0,
+                cached_gaussian=0.0,
             ),
             torch_cpu=b"torch-cpu",
             torch_cuda=(),

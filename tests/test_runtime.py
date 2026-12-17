@@ -82,7 +82,7 @@ def test_python_env_conflict_reports_actionable_locations(
     diagnosis = caught.value.diagnosis
     assert diagnosis.interpreter == tmp_path / "bin/python"
     assert diagnosis.search_paths == tuple(str(root) for root in roots)
-    assert diagnosis.conflicts[0].name == "cffi"
+    assert tuple(diagnosis.conflicts) == ("cffi",)
     assert diagnosis.violations == ("conflicting_versions",)
 
 

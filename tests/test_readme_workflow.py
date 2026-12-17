@@ -1188,7 +1188,7 @@ def test_standalone_download_infers_local_environment(
     )
     assert frozen.source == read_source(root)
     assert frozen.env.kind == "local"
-    assert frozen.env.compute.kind == "cpu"
+    assert frozen.env.compute == "cpu"
     assert frozen.env.lockfile.path == "uv.lock"
     assert frozen.env.lockfile.commit == frozen.source.commit
     with workflow(root):

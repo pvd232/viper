@@ -42,13 +42,13 @@ def process_environment(
         "--xla_cpu_enable_fast_math=false",
         "--xla_cpu_multi_thread_eigen=false",
     ]
-    if compute.kind == "cuda" and reproducibility.deterministic_algorithms:
+    if compute != "cpu" and reproducibility.deterministic_algorithms:
         flags += [
             "--xla_gpu_exclude_nondeterministic_ops=true",
             "--xla_gpu_autotune_level=0",
         ]
     return {
-        "JAX_PLATFORMS": compute.kind,
+        "JAX_PLATFORMS": "cpu" if compute == "cpu" else "cuda",
         "JAX_DEFAULT_MATMUL_PRECISION": reproducibility.matmul_precision,
         "JAX_ENABLE_X64": str(reproducibility.enable_x64).lower(),
         "JAX_THREEFRY_PARTITIONABLE": str(
@@ -103,7 +103,7 @@ def observe_controls() -> JaxRuntimeControlsReceipt:
 def observe_versions(compute: ComputeSpec) -> tuple[str, str]:
     """Read the JAX versions and require its CPU platform when requested."""
     jax = jax_module()
-    if compute.kind == "cpu" and not jax.devices("cpu"):
+    if compute == "cpu" and not jax.devices("cpu"):
         raise RuntimeError("JAX CPU backend is unavailable")
     return jax.__version__, importlib.metadata.version("jaxlib")
 

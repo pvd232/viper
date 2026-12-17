@@ -271,10 +271,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.evidence.MetricVerificationReceipt': ('verification', (('context', 'schema_version'), ('source', 'citation'), ('evidence', 'production'), ('evidence', 'recomputation'), ('constraints', 'comparator'), ('evidence', 'passed'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.evidence.VerifiedSnapshotFile': ('evidence', (('evidence', 'reference'), ('evidence', 'content'), ('storage', 'local_path'))),  # noqa: E501
     'viper.evidence.VerifiedArtifact': ('evidence', (('source', 'artifact'), ('storage', 'files'), ('evidence', 'data_role'), ('evidence', 'references'))),  # noqa: E501
-    'viper.evidence.VerifiedInput': ('evidence', (('storage', 'path'), ('evidence', 'data_role'), ('source', 'artifact'), ('storage', 'files'), ('evidence', 'references'))),  # noqa: E501
     'viper.evidence.VerifiedRunPlan': ('evidence', (('producer', 'run'), ('evidence', 'reference'), ('evidence', 'experiment'), ('evidence', 'variant'), ('evidence', 'benchmark'), ('evidence', 'stages'))),  # noqa: E501
-    'viper.evidence.VerifiedRunResult': ('evidence', (('evidence', 'result'), ('definition', 'plan'), ('evidence', 'attempts'), ('evidence', 'resolved_stages'), ('evidence', 'measurements'), ('evidence', 'measurement_references'), ('arguments', 'inputs'), ('evidence', 'reuse'), ('evidence', 'attempt_stages'), ('evidence', 'attempt_inputs'), ('evidence', 'attempt_reuse'))),  # noqa: E501
     'viper.evidence.VerifiedProducerRun': ('evidence', (('evidence', 'result'), ('definition', 'plan'), ('evidence', 'attempts'), ('evidence', 'resolved_stages'))),  # noqa: E501
+    'viper.evidence.VerifiedRunResult': ('evidence', (('evidence', 'measurements'), ('evidence', 'measurement_references'), ('arguments', 'inputs'), ('evidence', 'reuse'), ('evidence', 'attempt_stages'), ('evidence', 'attempt_inputs'), ('evidence', 'attempt_reuse'))),  # noqa: E501
     'viper.evidence.VerifiedBenchmarkResult': ('evidence', (('evidence', 'result'), ('producer', 'run'), ('evidence', 'confirmation'), ('evidence', 'confirmation_stages'), ('evidence', 'confirmation_measurements'))),  # noqa: E501
     'viper.execution._attempt._AttemptAllocation': ('authorization', (('definition', 'plan'), ('context', 'stages'), ('context', 'previous_run'), ('context', 'previous_reference'), ('context', 'verified_previous'), ('context', 'previous_attempts'), ('context', 'established_downloads'), ('producer', 'attempt_id'), ('storage', 'workspace'), ('context', 'journal'))),  # noqa: E501
     'viper.execution._export._RecordingFetcher': ('implementation', ()),  # noqa: E501
@@ -405,12 +404,10 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.preflight.PreflightCheck': ('verification', (('evidence', 'code'), ('evidence', 'status'), ('evidence', 'target'), ('evidence', 'message'))),  # noqa: E501
     'viper.preflight.PreflightReport': ('view', (('producer', 'run_id'), ('fields', 'checks'))),  # noqa: E501
     'viper.randomness.PythonRNGState': ('value', (('context', 'version'), ('value', 'internal_state'), ('value', 'gaussian_cache'))),  # noqa: E501
-    'viper.randomness.PCG64InternalState': ('value', (('value', 'state'), ('value', 'inc'))),  # noqa: E501
-    'viper.randomness.PCG64GeneratorState': ('value', (('value', 'bit_generator'), ('value', 'state'), ('value', 'has_uint32'), ('value', 'uinteger'))),  # noqa: E501
-    'viper.randomness.LegacyNumPyRNGState': ('value', (('value', 'bit_generator'), ('value', 'keys'), ('value', 'position'), ('value', 'has_gaussian'), ('value', 'cached_gaussian'))),  # noqa: E501
-    'viper.randomness.NumPyRNGState': ('value', (('value', 'generators'), ('value', 'legacy_global'))),  # noqa: E501
+    'viper.randomness.PCG64GeneratorState': ('value', (('value', 'state'), ('value', 'inc'), ('value', 'has_uint32'), ('value', 'uinteger'))),  # noqa: E501
+    'viper.randomness.LegacyNumPyRNGState': ('value', (('value', 'keys'), ('value', 'position'), ('value', 'has_gaussian'), ('value', 'cached_gaussian'))),  # noqa: E501
     'viper.randomness.JaxKeyState': ('value', (('value', 'implementation'), ('value', 'words'))),  # noqa: E501
-    'viper.randomness.MainProcessRNGState': ('value', (('value', 'python'), ('value', 'numpy'), ('value', 'torch_cpu'), ('value', 'torch_cuda'), ('value', 'jax_keys'))),  # noqa: E501
+    'viper.randomness.MainProcessRNGState': ('value', (('value', 'python'), ('value', 'numpy_generators'), ('value', 'numpy_legacy'), ('value', 'torch_cpu'), ('value', 'torch_cuda'), ('value', 'jax_keys'))),  # noqa: E501
     'viper.references.GitSource': ('locator', (('context', 'kind'), ('storage', 'repository'), ('storage', 'commit'))),  # noqa: E501
     'viper.references.GitFileRef': ('locator', (('storage', 'path'),)),  # noqa: E501
     'viper.references.HuggingFaceFileRef': ('locator', (('context', 'kind'), ('storage', 'repository'), ('storage', 'commit'), ('storage', 'path'), ('storage', 'repo_type'))),  # noqa: E501
@@ -454,16 +451,13 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runs.RunPlan': ('definition', (('context', 'schema_version'), ('producer', 'run_id'), ('definition', 'experiment_id'), ('definition', 'variant_id'), ('definition', 'replicate_id'), ('definition', 'benchmark_id'), ('definition', 'seed'), ('source', 'source'), ('definition', 'env'), ('definition', 'reproducibility'), ('definition', 'execution_policy'), ('definition', 'stages'), ('definition', 'estimator'))),  # noqa: E501
     'viper.runs.RunResult': ('result', (('context', 'schema_version'), ('definition', 'spec'), ('fields', 'status'), ('evidence', 'attempts'), ('fields', 'successful_attempt_id'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.runtime.GCEProvisioningRef': ('reference', (('context', 'kind'), ('source', 'project'), ('selector', 'name'), ('source', 'id'))),  # noqa: E501
-    'viper.runtime.PythonDistributionSpec': ('definition', (('definition', 'name'), ('context', 'version'))),  # noqa: E501
     'viper.runtime.PythonDistributionObservation': ('observation', (('selector', 'name'), ('context', 'version'), ('storage', 'root'))),  # noqa: E501
-    'viper.runtime.PythonDistributionConflict': ('policy', (('constraints', 'name'), ('constraints', 'installations'))),  # noqa: E501
-    'viper.runtime.PythonEnvironmentDiagnosis': ('policy', (('constraints', 'interpreter'), ('constraints', 'python_version'), ('constraints', 'search_paths'), ('constraints', 'distributions'), ('constraints', 'conflicts'), ('constraints', 'violations'), ('constraints', 'healthy'))),  # noqa: E501
+    'viper.runtime.PythonEnvironmentDiagnosis': ('policy', (('constraints', 'interpreter'), ('constraints', 'python_version'), ('constraints', 'search_paths'), ('constraints', 'distributions'))),  # noqa: E501
     'viper.runtime.PythonEnvironmentError': ('failure', ()),  # noqa: E501
-    'viper.runtime.CPUComputeSpec': ('definition', (('context', 'kind'),)),  # noqa: E501
-    'viper.runtime.CUDAComputeSpec': ('definition', (('context', 'kind'), ('definition', 'model'), ('definition', 'count'))),  # noqa: E501
+    'viper.runtime.CUDAComputeSpec': ('definition', (('definition', 'model'), ('definition', 'count'))),  # noqa: E501
     'viper.runtime.NumPyRandomnessSpec': ('definition', (('definition', 'generators'), ('definition', 'capture_legacy_global'))),  # noqa: E501
     'viper.runtime.TorchDeterminismSpec': ('definition', (('definition', 'deterministic_algorithms'), ('definition', 'deterministic_warn_only'), ('definition', 'cudnn_deterministic'), ('definition', 'cudnn_benchmark'), ('definition', 'cublas_workspace_config'))),  # noqa: E501
-    'viper.runtime.TorchPrecisionSpec': ('definition', (('definition', 'float32_matmul_precision'), ('definition', 'cudnn_allow_tf32'), ('definition', 'autocast_enabled'), ('definition', 'autocast_dtype'))),  # noqa: E501
+    'viper.runtime.TorchPrecisionSpec': ('definition', (('definition', 'float32_matmul_precision'), ('definition', 'cudnn_allow_tf32'), ('definition', 'autocast_dtype'))),  # noqa: E501
     'viper.runtime.ParallelismSpec': ('definition', (('definition', 'process_count'), ('definition', 'torch_intraop_threads'), ('definition', 'torch_interop_threads'), ('definition', 'dataloader'))),  # noqa: E501
     'viper.runtime.ReproducibilitySpec': ('policy', (('constraints', 'determinism'), ('constraints', 'precision'), ('constraints', 'parallelism'), ('constraints', 'numpy_randomness'), ('constraints', 'jax_keys'), ('constraints', 'framework'))),  # noqa: E501
     'viper.runtime.NumPyReproducibilitySpec': ('policy', (('constraints', 'framework'), ('constraints', 'threads'), ('constraints', 'numpy_randomness'), ('constraints', 'jax_keys'))),  # noqa: E501
@@ -474,15 +468,13 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runtime.LocalEnvironment': ('definition', (('context', 'kind'), ('definition', 'compute'), ('definition', 'lockfile'), ('definition', 'python_env'))),  # noqa: E501
     'viper.runtime.TorchCUDAControls': ('policy', (('constraints', 'linalg_library'), ('constraints', 'blas_library'), ('constraints', 'nvidia_tf32_override'), ('constraints', 'torch_allow_tf32_cublas_override'))),  # noqa: E501
     'viper.runtime.RuntimeControlsReceipt': ('evidence', (('evidence', 'backend'), ('evidence', 'cuda'), ('evidence', 'deterministic_algorithms'), ('evidence', 'deterministic_warn_only'), ('evidence', 'cudnn_deterministic'), ('evidence', 'cudnn_benchmark'), ('evidence', 'cudnn_allow_tf32'), ('evidence', 'float32_matmul_precision'), ('evidence', 'torch_intraop_threads'), ('evidence', 'torch_interop_threads'), ('evidence', 'autocast_enabled'), ('evidence', 'autocast_dtype'))),  # noqa: E501
-    'viper.runtime.NumPyRuntimeControlsReceipt': ('evidence', (('evidence', 'framework'), ('evidence', 'backend'))),  # noqa: E501
     'viper.runtime.JaxRuntimeControlsReceipt': ('evidence', (('evidence', 'framework'), ('evidence', 'backend'), ('evidence', 'matmul_precision'), ('evidence', 'enable_x64'), ('evidence', 'threefry_partitionable'), ('evidence', 'default_prng_impl'), ('evidence', 'random_seed_offset'), ('evidence', 'disable_jit'), ('evidence', 'enable_compilation_cache'))),  # noqa: E501
     'viper.runtime.ProcessStartupReceipt': ('execution', (('context', 'env'), ('context', 'observed_controls'), ('context', 'reproducibility'), ('context', 'generators'))),  # noqa: E501
     'viper.runtime.GCEHostContext': ('execution', (('context', 'provider'), ('context', 'project_id'), ('context', 'provisioning'), ('context', 'machine_type'), ('context', 'zone'), ('context', 'guest_os_name'), ('context', 'guest_os_version'), ('context', 'kernel_release'))),  # noqa: E501
     'viper.runtime.LocalHostContext': ('execution', (('context', 'provider'), ('context', 'operating_system'), ('context', 'release'), ('context', 'architecture'))),  # noqa: E501
     'viper.runtime.CPUContext': ('execution', (('context', 'architecture'), ('context', 'model'), ('context', 'instruction_features'))),  # noqa: E501
-    'viper.runtime.CPUBackendContext': ('execution', (('context', 'kind'), ('context', 'device'))),  # noqa: E501
     'viper.runtime.CUDADeviceContext': ('execution', (('context', 'ordinal'), ('context', 'model'), ('context', 'compute_capability_major'), ('context', 'compute_capability_minor'), ('context', 'memory_bytes'))),  # noqa: E501
-    'viper.runtime.CUDABackendContext': ('execution', (('context', 'kind'), ('context', 'gpu_devices'), ('context', 'nvidia_driver_version'), ('context', 'pytorch_cuda_version'), ('context', 'cudnn_version'), ('context', 'jax_platform_version'))),  # noqa: E501
+    'viper.runtime.CUDABackendContext': ('execution', (('context', 'gpu_devices'), ('context', 'nvidia_driver_version'), ('context', 'pytorch_cuda_version'), ('context', 'cudnn_version'), ('context', 'jax_platform_version'))),  # noqa: E501
     'viper.runtime.NativeLibraryContext': ('execution', (('context', 'implementation'), ('context', 'version'))),  # noqa: E501
     'viper.runtime.NativeThreadPoolContext': ('execution', (('context', 'threads'),)),  # noqa: E501
     'viper.runtime.NumericalRuntimeContext': ('execution', (('context', 'python_version'), ('context', 'pytorch_version'), ('context', 'numpy_version'), ('context', 'blas'), ('context', 'lapack'), ('context', 'native_thread_pools'), ('context', 'framework'), ('context', 'jax_version'), ('context', 'jaxlib_version'))),  # noqa: E501
@@ -648,7 +640,6 @@ PRODUCTS = frozenset((
     'viper.evidence.MetricExecutionReceipt',
     'viper.evidence.VerifiedArtifact',
     'viper.evidence.VerifiedBenchmarkResult',
-    'viper.evidence.VerifiedInput',
     'viper.evidence.VerifiedProducerRun',
     'viper.evidence.VerifiedRunPlan',
     'viper.evidence.VerifiedRunResult',
@@ -689,9 +680,8 @@ PRODUCTS = frozenset((
     'viper.metrics.MetricObjectiveSpec',
     'viper.metrics.ResolvedMetricDependency',
     'viper.randomness.LegacyNumPyRNGState',
-    'viper.randomness.NumPyRNGState',
+    'viper.randomness.MainProcessRNGState',
     'viper.randomness.PCG64GeneratorState',
-    'viper.randomness.PCG64InternalState',
     'viper.references.CallableRef',
     'viper.references.GcsFileRef',
     'viper.references.GcsStageResultSnapshotRef',
@@ -715,8 +705,6 @@ PRODUCTS = frozenset((
     'viper.reuse.StageReuseKey',
     'viper.reuse.StageReuseReceipt',
     'viper.runs.AttemptFailure',
-    'viper.runtime.CPUBackendContext',
-    'viper.runtime.CPUComputeSpec',
     'viper.runtime.CPUContext',
     'viper.runtime.CUDAComputeSpec',
     'viper.runtime.CUDADeviceContext',
@@ -732,12 +720,11 @@ PRODUCTS = frozenset((
     'viper.runtime.NativeThreadPoolContext',
     'viper.runtime.NumPyRandomnessSpec',
     'viper.runtime.NumPyReproducibilitySpec',
-    'viper.runtime.NumPyRuntimeControlsReceipt',
     'viper.runtime.ParallelismSpec',
     'viper.runtime.ProcessStartupReceipt',
-    'viper.runtime.PythonDistributionConflict',
     'viper.runtime.PythonDistributionObservation',
-    'viper.runtime.PythonDistributionSpec',
+    'viper.runtime.PythonEnvSpec',
+    'viper.runtime.PythonEnvironmentDiagnosis',
     'viper.runtime.ReproducibilitySpec',
     'viper.runtime.RuntimeControlsReceipt',
     'viper.runtime.RuntimeInitialization',

@@ -17,6 +17,14 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("runtime.py", "PythonDistributionSpec"), ("runtime.py", "PythonEnvSpec"), .derived, "Store the sorted unique name and version pairs directly"),
+  (("runtime.py", "PythonDistributionConflict"), ("runtime.py", "PythonEnvironmentDiagnosis"), .derived, "Group observed roots by name and filter for unequal versions"),
+  (("runtime.py", "CPUComputeSpec"), ("runtime.py", "LocalEnvironment"), .derived, "The cpu alternative of ComputeSpec in both local and GCE requests"),
+  (("runtime.py", "CPUBackendContext"), ("runtime.py", "ExecutionContext"), .derived, "The cpu alternative of observed backend"),
+  (("runtime.py", "NumPyRuntimeControlsReceipt"), ("runtime.py", "ProcessStartupReceipt"), .derived, "Use the numpy alternative of observed controls and check the CPU independently"),
+  (("randomness.py", "PCG64InternalState"), ("randomness.py", "PCG64GeneratorState"), .derived, "State and increment belong to the same generator as the cached word"),
+  (("randomness.py", "NumPyRNGState"), ("randomness.py", "MainProcessRNGState"), .derived, "Use the process checkpoint for named generators and the optional global stream"),
+  (("evidence.py", "VerifiedInput"), ("evidence.py", "VerifiedArtifact"), .derived, "Read the checked artifact from the input binding after validating the path"),
   (("api.py", "PathRequest"), ("_ontology.py", "Application"), .request_erasure, "Bind validated keyword operands to validate_stage, validate_resolved_stage, validate_run_spec"),
   (("api.py", "ValidateStageRequest"), ("_ontology.py", "Application"), .request_erasure, "Bind validated keyword operands to validate_stage"),
   (("api.py", "ValidateStageSuccess"), ("api.py", "StageValidation"), .role_required, "StageValidation[Literal['validate_stage']]"),
@@ -170,7 +178,11 @@ theorem retired (baseline emitted : List Qualified) (ok : covers baseline emitte
 /-- A native measurement factors into a producer context and the common
 result. Other declarations each contribute one primary layout. -/
 def layouts (source : Qualified) : List Qualified :=
-  if source == ("metrics.py", "Measurement") then
+  if source == ("runtime.py", "CPUComputeSpec") then
+    [destination source, ("runtime.py", "GCEEnvironment")]
+  else if source == ("evidence.py", "VerifiedRunResult") then
+    [destination source, ("evidence.py", "VerifiedProducerRun")]
+  else if source == ("metrics.py", "Measurement") then
     [destination source, ("_ontology.py", "Recording")]
   else if source == ("_portable_summary.py", "Diagnostic") then
     [destination source, ("_ontology.py", "Application"), ("_ontology.py", "Data")]

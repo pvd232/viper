@@ -56,7 +56,6 @@ from .evidence import (
     VerificationPolicy,
     VerifiedArtifact,
     VerifiedBenchmarkResult,
-    VerifiedInput,
     VerifiedProducerRun,
     VerifiedRunPlan,
     VerifiedRunResult,
@@ -806,10 +805,10 @@ def verify_stage_reuse(
 
 
 def _merge_stage_inputs(
-    *groups: Mapping[StageId, Mapping[InputName, VerifiedInput]],
-) -> dict[StageId, dict[InputName, VerifiedInput]]:
+    *groups: Mapping[StageId, Mapping[InputName, VerifiedArtifact]],
+) -> dict[StageId, dict[InputName, VerifiedArtifact]]:
     """Combine independently verified input kinds and reject name collisions."""
-    merged: dict[StageId, dict[InputName, VerifiedInput]] = {}
+    merged: dict[StageId, dict[InputName, VerifiedArtifact]] = {}
     for group in groups:
         for stage_id, inputs in group.items():
             stage_inputs = merged.setdefault(stage_id, {})
@@ -821,7 +820,7 @@ def _merge_stage_inputs(
 
 
 def _input_identities(
-    inputs: Mapping[InputName, VerifiedInput],
+    inputs: Mapping[InputName, VerifiedArtifact],
 ) -> tuple[ReuseInputIdentity, ...]:
     """Convert verified input bytes into the stable identity used by reuse."""
     return tuple(
@@ -835,7 +834,7 @@ def _verify_reused_stages(
     plan: VerifiedRunPlan,
     attempts: tuple[RunAttempt, ...],
     stages: Mapping[int, Mapping[StageId, StageResult]],
-    inputs: Mapping[int, Mapping[StageId, Mapping[InputName, VerifiedInput]]],
+    inputs: Mapping[int, Mapping[StageId, Mapping[InputName, VerifiedArtifact]]],
     session: VerificationSession,
 ) -> dict[int, dict[StageId, StageReuseReceipt]]:
     """Follow and verify every reuse receipt in every recorded attempt."""
@@ -1158,7 +1157,7 @@ def bind_producer(
 
 def _select_artifact_occurrence(
     pointer: ArtifactPointer,
-    verified_run: VerifiedRunResult | VerifiedProducerRun,
+    verified_run: VerifiedProducerRun,
     *,
     binding: ResolvedProducerInputRef | None = None,
     expected_data_role: DataRole | None = None,
@@ -1218,7 +1217,7 @@ def _select_artifact_occurrence(
 def select_artifact_in_run(
     pointer: ArtifactPointer,
     *,
-    verified_run: VerifiedRunResult | VerifiedProducerRun,
+    verified_run: VerifiedProducerRun,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None,
     binding: ResolvedProducerInputRef | None = None,
@@ -1272,7 +1271,7 @@ def select_artifact_in_run(
 def verify_producer_artifact(
     pointer: ArtifactPointer,
     *,
-    verified_run: VerifiedRunResult | VerifiedProducerRun,
+    verified_run: VerifiedProducerRun,
     policy: VerificationPolicy,
     expected_data_role: DataRole | None,
     validate_loader: bool = False,
@@ -1389,17 +1388,17 @@ def _verify_producer_inputs(
     attempt: RunAttempt,
     session: VerificationSession,
     verify_payloads: bool = True,
-) -> dict[StageId, dict[InputName, VerifiedInput]]:
+) -> dict[StageId, dict[InputName, VerifiedArtifact]]:
     """Verify saved inputs from earlier stages, reading their files when requested."""
     completed = {ref.stage_id: ref for ref in attempt.resolved_stages}
-    verified_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
+    verified_inputs: dict[StageId, dict[InputName, VerifiedArtifact]] = {}
     fetcher = session.fetcher
     for stage_id, result in resolved_stages.items():
         if not isinstance(result, ComputationResult):
             continue
         stage = stage_specs[stage_id]
         assert isinstance(stage, ComputationApplication)
-        inputs: dict[InputName, VerifiedInput] = {}
+        inputs: dict[InputName, VerifiedArtifact] = {}
         pointers: dict[InputName, ArtifactPointer] = {}
         for name, declared in stage.inputs.items():
             if isinstance(declared, ExternalInputRef):
@@ -1422,7 +1421,6 @@ def _verify_producer_inputs(
                 verified = verify_snapshot_artifact(
                     reference, artifact, data_role=output.data_role, fetcher=fetcher
                 )
-                path = output.path
             else:
                 pointer = _read_stored_pointer(
                     name, binding, fetcher=fetcher, records=session.records
@@ -1447,14 +1445,7 @@ def _verify_producer_inputs(
                     binding=binding,
                     session=session,
                 )
-                path = declared.path
-            inputs[name] = VerifiedInput(
-                path=path,
-                data_role=verified.data_role,
-                artifact=verified.artifact,
-                files=verified.files,
-                references=verified.references,
-            )
+            inputs[name] = verified
         verify_stored_input_selections(stage_id, stage, pointers)
         if inputs:
             verified_inputs[stage_id] = inputs
@@ -1564,7 +1555,7 @@ def benchmark_comparisons(
 def _verify_benchmark_fixed_inputs(
     candidate: VerifiedRunResult,
     confirmation_stages: Mapping[StageId, StageResult],
-    confirmation_inputs: Mapping[StageId, Mapping[InputName, VerifiedInput]],
+    confirmation_inputs: Mapping[StageId, Mapping[InputName, VerifiedArtifact]],
 ) -> None:
     """Compare verified fixed input values and exact stored producer occurrences."""
     for stage_id, stage in candidate.plan.stages.items():
@@ -1731,7 +1722,7 @@ def _verify_attempt_evidence(
     measurement_references: list[ResolvedFileRef] | None = None,
 ) -> tuple[
     dict[StageId, StageResult],
-    dict[StageId, dict[InputName, VerifiedInput]],
+    dict[StageId, dict[InputName, VerifiedArtifact]],
     tuple[RecordedMetric, ...],
 ]:
     """Apply the same evidence obligations to candidate and confirmation attempts."""
@@ -1755,7 +1746,7 @@ def _verify_attempt_evidence(
         attempt=attempt,
         session=session,
     )
-    external_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
+    external_inputs: dict[StageId, dict[InputName, VerifiedArtifact]] = {}
     stage_references = {item.stage_id: item for item in attempt.resolved_stages}
     for stage_id, resolved_stage in verified_stages.items():
         if not isinstance(resolved_stage, ComputationResult):
@@ -1850,9 +1841,9 @@ def _verify_run_result(
     all_measurements: list[RecordedMetric] = []
     measurement_references: list[ResolvedFileRef] = []
     successful_stages: dict[StageId, StageResult] = {}
-    successful_inputs: dict[StageId, dict[InputName, VerifiedInput]] = {}
+    successful_inputs: dict[StageId, dict[InputName, VerifiedArtifact]] = {}
     attempt_stages: dict[int, dict[StageId, StageResult]] = {}
-    all_attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = {}
+    all_attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedArtifact]]] = {}
     established_downloads: dict[StageId, DownloadResult] = {}
 
     for attempt in attempts:

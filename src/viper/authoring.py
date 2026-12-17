@@ -140,7 +140,6 @@ from .runs import (
 )
 from .runtime import (
     ComputeSpec,
-    CPUComputeSpec,
     EnvSpec,
     ExecutionMode,
     LocalEnvSpec,
@@ -682,7 +681,7 @@ def _resolve_plan_environment(
             "a regular workspace-root uv.lock; commit it or supply env explicitly"
         )
     return source, LocalEnvSpec(
-        compute=CPUComputeSpec() if compute is None else compute,
+        compute="cpu" if compute is None else compute,
         lockfile=GitFileRef(
             repository=source.repository, commit=source.commit, path="uv.lock"
         ),

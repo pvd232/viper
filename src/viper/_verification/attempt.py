@@ -12,7 +12,7 @@ from ..evidence import (
     StorageFetcher,
     VerificationError,
     VerificationPolicy,
-    VerifiedInput,
+    VerifiedArtifact,
     VerifiedSnapshotFile,
 )
 from ..experiments import ExperimentSpec
@@ -69,7 +69,6 @@ from ..stages import (
     StageResult,
 )
 from ..workspace import (
-    captured_input_path,
     captured_input_snapshot_path,
     stage_context_binding,
 )
@@ -777,9 +776,9 @@ def verify_external_inputs(
     snapshot: StageResultSnapshotRef,
     *,
     fetcher: StorageFetcher | None,
-) -> dict[InputName, VerifiedInput]:
+) -> dict[InputName, VerifiedArtifact]:
     """Verify and return each local input captured by one completed stage."""
-    verified: dict[InputName, VerifiedInput] = {}
+    verified: dict[InputName, VerifiedArtifact] = {}
     for input_name, resolved_input in resolved.inputs.items():
         if not isinstance(resolved_input, ResolvedExternalInputRef):
             continue
@@ -810,14 +809,7 @@ def verify_external_inputs(
             raise VerificationError(
                 f"input.local.identity: captured input {input_name!r} differs"
             ) from exc
-        verified[input_name] = VerifiedInput(
-            path=captured_input_path(
-                run_id=run.run_id,
-                attempt_id=attempt.attempt_id,
-                stage_id=stage_id,
-                input_name=input_name,
-                source_path=planned_input.source.path,
-            ),
+        verified[input_name] = VerifiedArtifact(
             data_role=planned_input.data_role,
             artifact=ResolvedSingleFileArtifact(
                 relative_path=planned_input.source.path,

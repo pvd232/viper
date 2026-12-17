@@ -113,6 +113,38 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("runtime.py", "PythonEnvironmentDiagnosis"): (
+                    "derived",
+                    "Derive health and conflicts from installations",
+                ),
+                ("runtime.py", "CUDAComputeSpec"): (
+                    "derived",
+                    "The CUDA branch is selected by model and count",
+                ),
+                ("runtime.py", "CUDABackendContext"): (
+                    "derived",
+                    "Only the CUDA observation carries devices",
+                ),
+                ("randomness.py", "PCG64GeneratorState"): (
+                    "derived",
+                    "PCG64 fixes the algorithm and owns state and increment",
+                ),
+                ("randomness.py", "LegacyNumPyRNGState"): (
+                    "derived",
+                    "The global stream fixes the algorithm to MT19937",
+                ),
+                ("randomness.py", "MainProcessRNGState"): (
+                    "derived",
+                    "The process owns both NumPy streams",
+                ),
+                ("evidence.py", "VerifiedRunResult"): (
+                    "derived",
+                    "Extend verified structure with checked payloads",
+                ),
+                ("runtime.py", "TorchPrecisionSpec"): (
+                    "derived",
+                    "An optional dtype fixes whether autocast is requested",
+                ),
                 ("inspection.py", "AttemptJournalStatus"): (
                     "derived",
                     "Use path. The state determines termination and successors.",
@@ -186,6 +218,18 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         *modules,
     ) = stream.splitlines()
     for row, (owner, _) in zip(audit, json.loads(decisions), strict=True):
+        projected = {
+            ("runtime.py", "PythonDistributionSpec"): "PythonEnvSpec",
+            ("runtime.py", "PythonDistributionConflict"): "PythonEnvironmentDiagnosis",
+            ("runtime.py", "CPUComputeSpec"): "LocalEnvironment",
+            ("runtime.py", "CPUBackendContext"): "ExecutionContext",
+            ("runtime.py", "NumPyRuntimeControlsReceipt"): "ProcessStartupReceipt",
+            ("randomness.py", "PCG64InternalState"): "PCG64GeneratorState",
+            ("randomness.py", "NumPyRNGState"): "MainProcessRNGState",
+            ("evidence.py", "VerifiedInput"): "VerifiedArtifact",
+        }.get((row["module"], row["source"]))
+        if projected:
+            row["owner"] = projected
         if row["module"] == "api.py":
             if row["source"].endswith("Request") or row["source"] in (
                 "_OptionalSourceTrust",

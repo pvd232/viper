@@ -244,7 +244,7 @@ class TorchRuntime:
         if not isinstance(reproducibility, ReproducibilitySpec):
             raise ValueError("PyTorch runtime requires PyTorch settings")
         precision = reproducibility.precision
-        if not precision.autocast_enabled:
+        if precision.autocast_dtype is None:
             # A disabled outer autocast still extends the lifetime of nested caches.
             return nullcontext()
         device_type = backend or ("cuda" if torch.cuda.is_available() else "cpu")

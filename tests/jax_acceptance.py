@@ -16,11 +16,12 @@ from viper._verification.runtime import verify_process_startup
 from viper.randomness import capture_main_process_rng, restore_main_process_rng
 from viper.resume import ResumeState
 from viper.runtime import (
-    CPUComputeSpec,
+    ComputeSpec,
     CUDAComputeSpec,
     JaxReproducibilitySpec,
     ProcessStartupReceipt,
     apply_reproducibility,
+    backend_kind,
     child_process_environment,
     observe_local_execution,
     observe_process_startup,
@@ -37,9 +38,9 @@ SPEC = JaxReproducibilitySpec.model_validate(
 )
 
 
-def compute_for(model: str) -> CPUComputeSpec | CUDAComputeSpec:
+def compute_for(model: str) -> ComputeSpec:
     """Require the requested platform without allowing a CPU fallback."""
-    return CPUComputeSpec() if model == "cpu" else CUDAComputeSpec(model=model, count=1)
+    return "cpu" if model == "cpu" else CUDAComputeSpec(model=model, count=1)
 
 
 def worker(root: Path, name: str, model: str, count: int, prior: str) -> None:
@@ -48,10 +49,10 @@ def worker(root: Path, name: str, model: str, count: int, prior: str) -> None:
     jnp = jax.numpy
     compute = compute_for(model)
     rng = apply_reproducibility(7, SPEC)
-    startup = observe_process_startup(rng, SPEC, compute.kind)
+    startup = observe_process_startup(rng, SPEC, backend_kind(compute))
     verify_process_startup("train", 7, SPEC, compute, startup)
     execution = observe_local_execution(compute, SPEC)
-    assert execution.backend.kind == compute.kind
+    assert backend_kind(execution.backend) == backend_kind(compute)
     assert execution.numerical_runtime.framework == "jax"
     assert execution.numerical_runtime.pytorch_version is None
     assert jax.config.jax_default_matmul_precision == "highest"

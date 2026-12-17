@@ -152,7 +152,7 @@ def test_execution_policy_relaxed_allows_nondeterminism() -> None:
     assert relaxed.precision == strict.precision
     assert relaxed.precision.float32_matmul_precision == "highest"
     assert relaxed.precision.cudnn_allow_tf32 is False
-    assert relaxed.precision.autocast_enabled is False
+    assert relaxed.precision.autocast_dtype is None
     assert relaxed.numpy_randomness == strict.numpy_randomness
     assert relaxed.parallelism.torch_intraop_threads == torch.get_num_threads()
     assert relaxed.parallelism.torch_interop_threads == torch.get_num_interop_threads()
@@ -188,16 +188,16 @@ def test_execution_policy_custom_preserves_and_copies_settings() -> None:
 
 
 def test_execution_policy_revalidates_custom_settings() -> None:
-    """Reject unchecked custom copies with inconsistent autocast settings."""
+    """Reject unchecked custom copies with unsupported autocast types."""
     _, settings = resolve_execution_policy()
     invalid = settings.model_copy(
         update={
             "precision": settings.precision.model_copy(
-                update={"autocast_enabled": True, "autocast_dtype": None}
+                update={"autocast_dtype": "float64"}
             )
         }
     )
-    with pytest.raises(ValidationError, match="autocast_dtype is required"):
+    with pytest.raises(ValidationError, match="autocast_dtype"):
         resolve_execution_policy(invalid)
 
 
