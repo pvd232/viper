@@ -19,7 +19,6 @@ from . import _subprocess as subprocess
 from ._cloud import canonical_json_bytes
 from ._diagnostic import (
     Authorization,
-    BoundMeasurement,
     DiagnosticPlan,
     DiagnosticReceipt,
     DiagnosticRecord,
@@ -45,7 +44,6 @@ from .references import ArtifactRef, FileIdentity
 from .repository import resolve_path
 
 __all__ = [
-    "BoundMeasurement",
     "DiagnosticPlan",
     "DiagnosticRecord",
     "ArtifactRef",
@@ -406,7 +404,7 @@ def execute_many(
 
 def reload(
     plan: DiagnosticPlan,
-    reference: ArtifactRef | DiagnosticReceipt,
+    reference: ArtifactRef,
     *,
     root: Path,
     artifact: Path,
@@ -422,7 +420,7 @@ def reload(
 
 def reload_many(
     plan: DiagnosticPlan,
-    references: tuple[ArtifactRef | DiagnosticReceipt, ...],
+    references: tuple[ArtifactRef, ...],
     *,
     root: Path,
     artifact: Path,
@@ -437,10 +435,9 @@ def reload_many(
     probe = _check_inputs(root, plan, binary)
     from . import _diagnostic_history as history  # noqa: PLC0415
 
-    proofs = tuple(
-        history.receipt(store, ref) if isinstance(ref, ArtifactRef) else ref
-        for ref in references
-    )
+    if any(not isinstance(ref, ArtifactRef) for ref in references):
+        raise VerificationError("expected a published ArtifactRef")
+    proofs = tuple(history.receipt(store, ref) for ref in references)
     records = tuple((ref.authorization, _read_record(store, ref)) for ref in proofs)
     verify_records(plan, artifact.resolve(), records, probe)
     anchors: dict[str, str] = {}
@@ -455,10 +452,8 @@ def reload_many(
                 raise VerificationError("bitwise diagnostic drift on reload")
     admitted = []
     for ref, (_, record) in zip(references, records, strict=True):
-        if isinstance(ref, ArtifactRef):
-            history.check(record, ref)
-            record = record.model_copy(update={"citation": ref})
-        admitted.append(record)
+        history.check(record, ref)
+        admitted.append(record.model_copy(update={"citation": ref}))
     return tuple(admitted)
 
 

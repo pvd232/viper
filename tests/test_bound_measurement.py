@@ -192,16 +192,20 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
     assert record.measurement.execution != record.verification.execution
     assert record.measurement.origin == job.authorization.origin
     selected = record.select("again")
-    assert selected.citation == saved.select(2).select("again")
+    assert selected == saved.select(2).select("again")
     proof = d.receipt(saved, store=tmp_path)
-    assert selected.origin == proof.authorization.origin
-    assert selected.measurement.ordinal == selected.verification.ordinal == 2
-    assert selected.verifier == proof.authorization.verification
-    assert selected.source == job.plan.source
+    assert record.measurement.origin == proof.authorization.origin
+    assert (
+        record.measurement.observations[2].ordinal
+        == record.verification.observations[2].ordinal
+        == 2
+    )
+    assert record.verification.execution == proof.authorization.verification
+    assert record.plan.source == job.plan.source
     with pytest.raises(KeyError):
         record.select("unknown")
-    assert [f.ordinal for f in record.fields] == [0, 1, 2]
-    assert all(f.execution == proof.authorization.measurement for f in record.fields)
+    assert [f.ordinal for f in record.measurement.observations] == [0, 1, 2]
+    assert record.measurement.execution == proof.authorization.measurement
     with (
         patch.object(d, "_dispatch") as launch,
         pytest.raises(VerificationError, match="duplicate invocation"),
@@ -442,12 +446,12 @@ def test_independent_batch_publication(tmp_path: Path) -> None:
     for origin, ref, grouped in zip(origins, refs, records, strict=True):
         record = d.reload(job.plan, ref, **paths)
         assert grouped == record
-        address = grouped.select("again").address
-        assert address == (origin.run, origin.attempt, origin.stage, origin.file, 2)
+        address = grouped.select("again")
+        assert address == ref.select(2).select("again")
         assert record.measurement.origin == record.verification.origin == origin
-        assert record.fields[0].outcome.reason == "zero_norm"
+        assert record.measurement.observations[0].outcome.reason == "zero_norm"
         assert "fields" not in record.model_dump()
-        assert record.fields[1].outcome is record.measurement.observations[1].outcome
+        assert record.select("first").selector == (0, "first")
     with patch.object(d, "_dispatch") as launch:
         for invalid in ((), (origins[0], origins[0]), origins):
             with pytest.raises(VerificationError):
@@ -521,8 +525,8 @@ def test_lockstep_counter_cannot_pass_as_stateless(tmp_path: Path) -> None:
     records = d.reload_many(plan, refs, **paths)
     assert tuple(r.measurement.origin for r in records) == origins
     assert tuple(r.verification.origin for r in records) == origins
-    assert [r.select("first").measurement.outcome.value for r in records] == [1, 4, 7]
-    assert [r.select("first").verification.outcome.value for r in records] == [7, 1, 4]
+    assert [r.measurement.observations[0].outcome.value for r in records] == [1, 4, 7]
+    assert [r.verification.observations[0].outcome.value for r in records] == [7, 1, 4]
 
 
 def test_version_tracks_distribution_replacement() -> None:
@@ -626,7 +630,15 @@ def test_session_reload_authenticates_latest_record(tmp_path: Path, fault: str) 
             with pytest.raises(VerificationError, match="file changed"):
                 d.reload(job.plan, ref, **paths)
             proof = d.receipt(ref, store=tmp_path)
-            ref = proof.model_copy(update={"identity": proof.identity.from_bytes(raw)})
+            forged = proof.model_copy(
+                update={"identity": proof.identity.from_bytes(raw)}
+            )
+            with (
+                patch("viper._diagnostic_history.receipt", return_value=forged),
+                pytest.raises(VerificationError, match="binding"),
+            ):
+                d.reload(job.plan, ref, **paths)
+            return
         with pytest.raises(VerificationError, match="binding"):
             d.reload(job.plan, ref, **paths)
 
@@ -768,8 +780,11 @@ def test_bitwise_session_anchor_on_reload(tmp_path: Path) -> None:
     proof = d.receipt(saved, store=tmp_path)
     (tmp_path / proof.authorization.origin.file).write_bytes(raw)
     forged = proof.model_copy(update={"identity": proof.identity.from_bytes(raw)})
-    with pytest.raises(VerificationError, match="drift"):
-        d.reload(job.plan, forged, **paths)
+    with (
+        patch("viper._diagnostic_history.receipt", return_value=forged),
+        pytest.raises(VerificationError, match="drift"),
+    ):
+        d.reload(job.plan, saved, **paths)
 
 
 def test_session_signature_depends_on_declaration_and_source(tmp_path: Path) -> None:

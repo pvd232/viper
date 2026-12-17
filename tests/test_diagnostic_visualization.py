@@ -50,7 +50,7 @@ def test_original_occurrences(
     assert rows[0].attrib["aria-label"].startswith("0 first left 21 (0)")
     assert rows[2].attrib["aria-label"].startswith("2 again left 21 (0)")
     assert rows[0][4].text == "undefined · zero norm"
-    assert rows[1][4].text == repr(record.fields[1].outcome.value)
+    assert rows[1][4].text == repr(record.measurement.observations[1].outcome.value)
     assert len(root.findall(".//{*}circle")) == 1
 
 
@@ -139,8 +139,9 @@ def test_finite_range(
     expected = x + float((middle - low) / (high - low)) * (z - x)
     assert dots[1].attrib["cx"] == f"{expected:.2f}"
     assert root.findall("{*}g")[1][4].text == repr(limits[1])
-    assert many.fields[1].outcome is entries[1].outcome
-    assert many.select("score_1").field.outcome is entries[1].outcome
+    assert many.measurement.observations[1].outcome is entries[1].outcome
+    with pytest.raises(ValueError, match="unpublished"):
+        many.select("score_1")
 
 
 @pytest.mark.documentation(("docs/reference/api.md", "python", (2,)))

@@ -45,7 +45,7 @@ from viper.knowledge import (
     diagnostic_component_sha256,
     knowledge,
 )
-from viper.metrics import Measurement, MeasurementAddress
+from viper.metrics import Measurement
 from viper.references import (
     GitFileRef,
     LocalFileRef,
@@ -495,13 +495,8 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
     next_page = index.measurements(
         MeasurementQuery(minimum=2.0, maximum=2.0, cursor=page.next_cursor)
     )
-    assert [item.address for item in page.items + next_page.items] == [
-        MeasurementAddress(RUN_ID, 1, "train", first.stored_at.path, i) for i in (1, 2)
-    ]
     (item,) = index.measurements(MeasurementQuery(minimum=3.0)).items
-    assert item.address == MeasurementAddress(
-        RUN_ID, 2, "train", second.stored_at.path, 0
-    )
+    assert item.citation.selector == (0,)
     assert item.measurement == second
     left, right = (r.citation for r in page.items + next_page.items)
     assert left and right and item.citation

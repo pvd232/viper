@@ -54,7 +54,7 @@ def published(tmp_path_factory: pytest.TempPathFactory, checker: Path):
         (root / "viper.toml").touch()
         path = root / "inputs.npz"
         plan = examples._comparison(checker, path)
-        metric = portable.Metric(plan=plan)
+        metric = plan
         multi = metric.measure(artifact=path, checker=checker)
         unit = portable.input("a", ("x", "y"))
         refs = []
@@ -75,9 +75,7 @@ def published(tmp_path_factory: pytest.TempPathFactory, checker: Path):
                 fields={"gap": portable.scale(factor, portable.dot(unit, unit))},
                 keys={"a": 100},
             )
-            refs.append(
-                portable.Metric(plan=scalar).measure(artifact=path, checker=checker)
-            )
+            refs.append(scalar.measure(artifact=path, checker=checker))
         path.unlink()
     return root, metric, multi, refs
 
@@ -100,7 +98,7 @@ def test_order_and_decisions(data):
     assert isinstance(result, portable.MetricEvidence)
     assert (
         tuple(result.fields)
-        == metric.fields
+        == tuple(f.name for f in metric.fields)
         == (
             "a_r_a_s",
             "b_r_b_s",
@@ -135,7 +133,11 @@ def test_order_and_decisions(data):
     group = finding.findings[0]
     assert group.statistics.ties == 2
     assert group.statistics.reversal_fraction == Fraction(1, 3)
-    assert [m.decision for m in group.selection.members] == ["reversal", "tie", "tie"]
+    assert [decision for _, decision in group.selection.members] == [
+        "reversal",
+        "tie",
+        "tie",
+    ]
 
 
 def test_summary_evidence(data):
@@ -160,9 +162,9 @@ def test_summary_evidence(data):
     assert isinstance(metric.source, SummaryPlan) and metric.source == group.selection
     assert metric.exact["mean"] == 1 + Fraction(3, 2**54)
     assert metric["mean"] == 1.0000000000000002
-    assert metric.address("reversal_fraction").ordinal == 1
+    assert portable.value(group.summary_id.select("reversal_fraction")) == 0
     assert group.statistics.denominator == 2
-    assert [m.observation.metric_id for m in metric.source.members] == [left, right]
+    assert [row.metric_id for row, _ in metric.source.members] == [left, right]
     empty_result = portable.audit(excluded.summary_id)
     assert isinstance(empty_result, portable.MetricResult)
     assert empty_result.fields == (("mean", None), ("reversal_fraction", None))
@@ -172,7 +174,7 @@ def test_summary_evidence(data):
     assert isinstance(empty.calculation, Statistics)
     assert empty.calculation.denominator == 0
     assert empty.fields == {"mean": None, "reversal_fraction": None}
-    assert [m.observation.exclusion for m in excluded.selection.members] == [
+    assert [row.exclusion for row, _ in excluded.selection.members] == [
         "held out",
         "missing fit",
     ]
@@ -336,7 +338,7 @@ def test_saved_workflow_in_guide(tmp_path: Path, checker: Path, monkeypatch):
     (tmp_path / "viper.toml").touch()
     path = tmp_path / "source.npz"
     plan = _example(checker, path)
-    result_id = portable.Metric(plan=plan).measure(artifact=path, checker=checker)
+    result_id = plan.measure(artifact=path, checker=checker)
     document = ROOT / "docs/explanation/portable-compiler-api.md"
     namespace: dict[str, Any] = {"result_id": result_id}
     for snippet in python_blocks(document.read_text()):

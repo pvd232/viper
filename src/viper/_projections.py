@@ -26,10 +26,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._diagnostic.Origin': ('provenance', (('producer', 'run'), ('producer', 'attempt'), ('producer', 'stage'), ('storage', 'file'))),  # noqa: E501
     'viper._diagnostic.Authorization': ('authorization', (('producer', 'origin'), ('definition', 'plan'), ('evidence', 'measurement'), ('evidence', 'verification'))),  # noqa: E501
     'viper._diagnostic.Outcome': ('observation', (('fields', 'value'), ('fields', 'reason'))),  # noqa: E501
-    'viper._diagnostic.Observation': ('observation', ()),  # noqa: E501
     'viper._diagnostic.Execution': ('execution', (('producer', 'execution'), ('context', 'purpose'), ('producer', 'origin'), ('definition', 'plan'), ('context', 'runtime'), ('source', 'source'), ('fields', 'observations'))),  # noqa: E501
-    'viper._diagnostic.FieldValue': ('observation', (('selector', 'field'), ('producer', 'execution'), ('selector', 'ordinal'), ('fields', 'outcome'))),  # noqa: E501
-    'viper._diagnostic.BoundMeasurement': ('observation', (('producer', 'origin'), ('selector', 'field'), ('evidence', 'measurement'), ('evidence', 'verification'), ('fields', 'verifier'), ('source', 'source'), ('definition', 'metric'), ('constraints', 'policy'), ('source', 'citation'))),  # noqa: E501
     'viper._diagnostic.DiagnosticRecord': ('result', (('definition', 'plan'), ('evidence', 'measurement'), ('evidence', 'verification'), ('source', 'citation'))),  # noqa: E501
     'viper._diagnostic.DiagnosticReceipt': ('evidence', (('evidence', 'authorization'), ('source', 'identity'), ('evidence', 'bitwise_anchor'))),  # noqa: E501
     'viper._diagnostic.Job': ('application', (('storage', 'root'), ('storage', 'path'), ('arguments', 'binary'), ('arguments', 'checked_file'), ('definition', 'plan'), ('evidence', 'authorization'), ('arguments', 'purpose'), ('arguments', 'following'))),  # noqa: E501
@@ -116,10 +113,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_resident.Dot': ('implementation', (('behavior', 'name'), ('behavior', 'left'), ('behavior', 'right'))),  # noqa: E501
     'viper._portable_resident.Shared': ('implementation', (('behavior', 'numerators'), ('behavior', 'denominator'))),  # noqa: E501
     'viper._portable_resident.Program': ('definition', (('definition', 'values'), ('definition', 'evaluate'), ('definition', 'shared'), ('definition', 'project'))),  # noqa: E501
-    'viper._portable_results.Metric': ('definition', (('definition', 'plan'),)),  # noqa: E501
     'viper._portable_results.Finding': ('evidence', (('evidence', 'selection'), ('evidence', 'summary_id'), ('evidence', 'statistics'))),  # noqa: E501
     'viper._portable_results.DiagnosticResult': ('result', (('fields', 'findings'),)),  # noqa: E501
-    'viper._portable_results.Cell': ('view', (('fields', 'diagnostic_id'), ('fields', 'group'), ('fields', 'summary_id'), ('selector', 'field'), ('fields', 'value'))),  # noqa: E501
+    'viper._portable_results.Cell': ('view', (('fields', 'diagnostic_id'), ('fields', 'group'), ('fields', 'summary_id'), ('fields', 'value'))),  # noqa: E501
     'viper._portable_results.Report': ('view', (('fields', 'title'), ('context', 'kind'), ('selector', 'field'), ('fields', 'diagnostics'), ('fields', 'cells'))),  # noqa: E501
     'viper._portable_results._Session': ('implementation', ()),  # noqa: E501
     'viper._portable_run.MetricEvidence': ('evidence', (('context', 'schema_version'), ('storage', 'path'), ('evidence', 'authorization'), ('evidence', 'calculation'), ('source', 'source'), ('evidence', 'checker'))),  # noqa: E501
@@ -153,7 +149,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_sharing.Graph': ('implementation', (('behavior', 'uses'), ('behavior', 'links'), ('behavior', 'nodes'), ('behavior', 'roots'), ('behavior', 'sharing'))),  # noqa: E501
     'viper._portable_summary.Observation': ('observation', (('fields', 'subject'), ('fields', 'group'), ('definition', 'metric_id'), ('fields', 'exclusion'))),  # noqa: E501
     'viper._portable_summary.Diagnostic': ('definition', (('definition', 'question'), ('definition', 'field'), ('definition', 'group_by'), ('definition', 'inclusion'), ('definition', 'interpretation'), ('definition', 'comparison'))),  # noqa: E501
-    'viper._portable_summary.Member': ('selector', (('selector', 'observation'), ('selector', 'address'), ('selector', 'decision'))),  # noqa: E501
     'viper._portable_summary.SummaryPlan': ('definition', (('definition', 'diagnostic'), ('definition', 'group'), ('definition', 'members'))),  # noqa: E501
     'viper._portable_summary.Statistics': ('evidence', (('evidence', 'denominator'), ('evidence', 'ties'), ('evidence', 'mean'), ('evidence', 'reversal_fraction'))),  # noqa: E501
     'viper._portable_trace.Operation': ('implementation', (('behavior', 'tag'), ('behavior', 'children'), ('behavior', 'axis'), ('behavior', 'rows'), ('behavior', 'factor'))),  # noqa: E501
@@ -440,7 +435,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.metrics.MetricDependency': ('signature', (('source', 'source'), ('constraints', 'name'), ('constraints', 'data_role'))),  # noqa: E501
     'viper.metrics.MetricSpec': ('definition', (('context', 'schema_version'), ('definition', 'signature'), ('definition', 'metric_id'), ('definition', 'implementation'), ('definition', 'config_type'), ('arguments', 'config'), ('definition', 'mode'), ('arguments', 'dependencies'), ('constraints', 'comparator'))),  # noqa: E501
     'viper.metrics.ResolvedMetricDependency': ('evidence', (('evidence', 'dependency'), ('storage', 'files'))),  # noqa: E501
-    'viper.metrics.MeasurementAddress': ('selector', (('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('storage', 'file'), ('selector', 'ordinal'))),  # noqa: E501
     'viper.metrics.Measurement': ('observation', (('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('definition', 'metric_id'), ('fields', 'value'), ('producer', 'measured_at'), ('producer', 'epoch'), ('producer', 'step'))),  # noqa: E501
     'viper.metrics.MetricError': ('failure', ()),  # noqa: E501
     'viper.metrics.MetricContext': ('execution', (('arguments', 'config'), ('arguments', 'inputs'), ('fields', 'artifacts'))),  # noqa: E501

@@ -14,12 +14,10 @@ from . import _portable_run as run
 from . import diagnostics
 from . import ontology as o
 from ._cloud import canonical_json_bytes
-from ._portable_plan import Plan
 from ._portable_run import MetricEvidence
 from ._portable_summary import (
+    Classification,
     Diagnostic,
-    Member,
-    MetricId,
     Observation,
     Statistics,
     SummaryField,
@@ -30,32 +28,14 @@ from ._schema import NonEmptyStr, ProtocolModel
 from ._storage_registry import StorageRegistryError
 from .evidence import VerificationError
 from .references import FileIdentity, ResolvedFileRef
-from .storage import ArtifactStore, LocalStoreError
-
-
-class Metric(ProtocolModel):
-    """Apply a portable definition to its pinned inputs as a fresh measurement."""
-
-    plan: Plan
-
-    @property
-    def fields(self) -> tuple[str, ...]:
-        """Return the declared output order."""
-        return tuple(f.name for f in self.plan.fields)
-
-    def measure(self, *, artifact: Path, checker: Path) -> o.ArtifactRef:
-        """Publish through the same verified path as a standalone run."""
-        return run.measure(self.plan, artifact, checker)
-
-
-SavedId = o.ArtifactRef | ResolvedFileRef
+from .storage import ArtifactStore
 
 
 class Finding(ProtocolModel):
     """Keep one group's membership and verified result available offline."""
 
     selection: SummaryPlan
-    summary_id: SavedId
+    summary_id: o.ArtifactRef
     statistics: Statistics
 
 
@@ -82,10 +62,9 @@ class DiagnosticResult(ProtocolModel):
 class Cell(ProtocolModel):
     """One table value or plot coordinate, including its complete lookup key."""
 
-    diagnostic_id: SavedId
+    diagnostic_id: o.ArtifactRef
     group: NonEmptyStr
-    summary_id: SavedId
-    field: SummaryField
+    summary_id: o.ArtifactRef
     value: Fraction | None
 
 
@@ -98,7 +77,7 @@ class Report(ProtocolModel):
     title: NonEmptyStr
     kind: View
     field: SummaryField
-    diagnostics: tuple[SavedId, ...] = Field(min_length=1)
+    diagnostics: tuple[o.ArtifactRef, ...] = Field(min_length=1)
     cells: tuple[Cell, ...] = Field(min_length=1)
 
     @classmethod
@@ -108,7 +87,7 @@ class Report(ProtocolModel):
         title: str,
         kind: View,
         field: SummaryField,
-        diagnostics: tuple[SavedId, ...],
+        diagnostics: tuple[o.ArtifactRef, ...],
     ) -> o.ArtifactRef:
         """Compose a view using saved diagnostic records alone."""
         with ExitStack() as stack:
@@ -126,7 +105,6 @@ class Report(ProtocolModel):
 
 Result = MetricEvidence | DiagnosticResult | Report
 _documents = TypeAdapter(DiagnosticResult | Report)
-_PREFIX = "portable/results/"
 
 
 def _projection(
@@ -164,9 +142,7 @@ def _links(document: DiagnosticResult | Report) -> tuple[o.ArtifactRef, ...]:
         if isinstance(document, Report)
         else tuple(f.summary_id for f in document.findings)
     )
-    if not all(isinstance(ref, o.ArtifactRef) for ref in links):
-        raise VerificationError("expected logical operands")
-    return tuple(ref for ref in links if isinstance(ref, o.ArtifactRef))
+    return links
 
 
 def _publish(document: DiagnosticResult | Report) -> o.ArtifactRef:
@@ -223,31 +199,12 @@ def _document(ref: o.ArtifactRef) -> DiagnosticResult | Report | None:
         raise VerificationError("unregistered scientific result") from exc
 
 
-def _read(result_id: MetricId) -> Result:
+def _read(result_id: o.ArtifactRef) -> Result:
     """Authenticate one saved result without resolving its upstream inputs."""
-    if isinstance(result_id, o.ArtifactRef):
-        document = _document(result_id)
-        return document if document is not None else run.evidence(result_id)
-    if not isinstance(
-        result_id, ResolvedFileRef
-    ) or not result_id.stored_at.path.startswith(_PREFIX):
-        return run.load(result_id)
-    store = ArtifactStore()
-    path = result_id.stored_at.path
-    try:
-        if path != f"{_PREFIX}{result_id.sha256}.json" or store.registry.references_at(
-            path
-        ) != {result_id}:
-            raise VerificationError("unregistered scientific result")
-        raw = store.read(result_id)
-        result = _documents.validate_json(raw)
-        if canonical_json_bytes(result) != raw:
-            raise VerificationError("noncanonical scientific result")
-        return result
-    except VerificationError:
-        raise
-    except (ValueError, OSError, StorageRegistryError, LocalStoreError) as exc:
-        raise VerificationError("invalid or missing scientific result") from exc
+    if not isinstance(result_id, o.ArtifactRef):
+        raise VerificationError("expected a published ArtifactRef")
+    document = _document(result_id)
+    return document if document is not None else run.evidence(result_id)
 
 
 _T = TypeVar("_T", bound=Result)
@@ -260,7 +217,7 @@ class _Session:
         self.stack = stack
         self.verify = verify
         self.binaries: dict[ResolvedFileRef, Path] = {}
-        self.results: dict[MetricId, Result] = {}
+        self.results: dict[o.ArtifactRef, Result] = {}
 
     def binary(self, checker: ResolvedFileRef) -> Path:
         """Recover each trusted executable once during this call."""
@@ -270,7 +227,7 @@ class _Session:
             )
         return self.binaries[checker]
 
-    def read(self, ref: MetricId, expected: type[_T], *, leaf: bool = False) -> _T:
+    def read(self, ref: o.ArtifactRef, expected: type[_T], *, leaf: bool = False) -> _T:
         """Check the required edge type before descending into the next level."""
         if ref in self.results:
             result = self.results[ref]
@@ -308,7 +265,7 @@ class _Session:
             bound, rows = self.bind(
                 plan.diagnostic,
                 plan.group,
-                tuple(m.observation for m in plan.members),
+                tuple(row for row, _ in plan.members),
                 result.checker,
             )
             if (
@@ -331,22 +288,16 @@ class _Session:
         members = []
         rows = []
         for row in observations:
-            address = None
-            decision = "excluded"
+            decision: Classification = "excluded"
             if row.metric_id is not None:
                 saved = self.read(row.metric_id, MetricEvidence, leaf=True)
                 if not run._matches(saved.checker, checker):
                     raise VerificationError("different measurement checker")
                 q = saved.scalar(policy.field)
-                address = (
-                    row.metric_id.select(policy.field)
-                    if isinstance(row.metric_id, o.ArtifactRef)
-                    else saved.address(policy.field)
-                )
                 rows.append((row.exclusion is None, q))
                 if row.exclusion is None:
                     decision = "reversal" if q < 0 else "tie" if q == 0 else "positive"
-            members.append(Member(observation=row, address=address, decision=decision))
+            members.append((row, decision))
         try:
             return SummaryPlan(
                 diagnostic=policy, group=group, members=tuple(members)
@@ -355,7 +306,7 @@ class _Session:
             raise VerificationError(f"invalid group selection: {exc}") from exc
 
     def project(
-        self, refs: tuple[SavedId, ...], field: SummaryField
+        self, refs: tuple[o.ArtifactRef, ...], field: SummaryField
     ) -> tuple[Cell, ...]:
         """Forbid calculations and preserve the identity of every displayed value."""
         if field not in ("mean", "reversal_fraction"):
@@ -369,7 +320,6 @@ class _Session:
                         diagnostic_id=ref,
                         group=finding.selection.group,
                         summary_id=finding.summary_id,
-                        field=field,
                         value=finding.statistics.exact[field],
                     )
                 )
@@ -435,21 +385,21 @@ def diagnose(
         return _publish(DiagnosticResult(findings=findings))
 
 
-def load(result_id: MetricId) -> Result | o.MetricResult:
-    """Recover a logical result or read a historical physical document."""
-    if isinstance(result_id, o.ArtifactRef):
-        document = _document(result_id)
-        return document if document is not None else run.read_result(result_id)
-    return _read(result_id)
+def load(result_id: o.ArtifactRef) -> DiagnosticResult | Report | o.MetricResult:
+    """Read a published result without opening numerical inputs."""
+    if not isinstance(result_id, o.ArtifactRef):
+        raise VerificationError("expected a published ArtifactRef")
+    document = _document(result_id)
+    return document if document is not None else run.read_result(result_id)
 
 
-def audit(result_id: MetricId) -> Result | o.MetricResult:
+def audit(result_id: o.ArtifactRef) -> DiagnosticResult | Report | o.MetricResult:
     """Reproduce the complete dependency chain once per distinct ID per call."""
     with ExitStack() as stack:
         session = _Session(stack, verify=True)
         result = _read(result_id)
         session.check(result)
-        if isinstance(result_id, o.ArtifactRef) and isinstance(result, MetricEvidence):
+        if isinstance(result, MetricEvidence):
             run.retain_check(result_id, result)
             return run.read_result(result_id)
         return result

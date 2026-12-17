@@ -19,7 +19,7 @@ from ._occurrence import Natural
 from ._portable_types import ExactFields
 from ._schema import NonEmptyStr, ProtocolModel
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import ArtifactRef, FileIdentity
 
 
 class Formula(ProtocolModel):
@@ -119,6 +119,12 @@ class Plan(ProtocolModel):
         if [(arg.role, arg.position) for arg in self.arguments] != expected:
             raise ValueError("arguments differ from the requested formula")
         return self
+
+    def measure(self, *, artifact: Path, checker: Path) -> ArtifactRef:
+        """Execute the declared fields once and publish a new verified result."""
+        from ._portable_run import measure  # noqa: PLC0415
+
+        return measure(self, artifact, checker)
 
     def to_bytes(self) -> bytes:
         """Save the plan separately from the proposed answers."""

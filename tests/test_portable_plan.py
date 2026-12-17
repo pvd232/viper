@@ -246,15 +246,8 @@ def test_execute_and_reload_in_fresh_process(tmp_path: Path, checker: Path) -> N
         ("B", 40, 3),
         ("C", 50, 4),
     ]
-    assert record.address("distance") == (
-        owner.run,
-        owner.attempt,
-        owner.stage,
-        owner.file,
-        1,
-    )
-    with pytest.raises(KeyError):
-        record.address("unknown")
+    assert record.measurement.origin == owner
+    assert record.measurement.result[1][0] == "distance"
 
     with pytest.raises(VerificationError, match="duplicate invocation"):
         _portable_execution.execute(

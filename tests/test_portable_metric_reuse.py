@@ -7,7 +7,7 @@ import pytest
 
 from tests import test_portable_plan as examples
 from tests.test_entity_resolution import _fit, _source
-from viper import _portable_execution, _portable_run, diagnostics, portable
+from viper import _portable_execution, diagnostics, portable
 from viper._file_identity import identify_path
 from viper.references import FileIdentity
 from viper.storage import ArtifactStore
@@ -59,7 +59,7 @@ def test_one_result_two_questions(
     (tmp_path / "viper.toml").touch()
     path = tmp_path / "bank.npz"
     plan = _comparison(checker, path)
-    result_id = _portable_run.execute(plan, artifact=path, checker=checker)
+    result_id = plan.measure(artifact=path, checker=checker)
     path.unlink()
 
     def forbidden(*args, **kwargs):
@@ -84,9 +84,9 @@ def test_one_result_two_questions(
     # select different fields of the same observation.
     separation = portable.load(result_id)
     similarity = portable.load(result_id)
-    assert isinstance(separation, portable.MetricEvidence)
-    assert isinstance(similarity, portable.MetricEvidence)
-    assert opened == [result_id, result_id]
+    assert isinstance(separation, portable.MetricResult)
+    assert isinstance(similarity, portable.MetricResult)
+    assert not opened
     assert separation == similarity
     expected = [
         ("a_r_a_s", 0.80),
@@ -97,17 +97,12 @@ def test_one_result_two_questions(
         ("swapped", 0.55),
         ("same_minus_swapped", 0.30),
     ]
-    assert list(separation.fields.items()) == expected
-    assert separation["same_minus_swapped"] == 0.30
-    # Subtracting the two already rounded binary64 averages would give
-    # 0.29999999999999993. The gap is itself an independently rounded field.
-    assert (
-        separation["same"] - separation["swapped"] != separation["same_minus_swapped"]
+    assert tuple(name for name, _ in separation.fields) == tuple(
+        name for name, _ in expected
     )
-    assert similarity["a_r_a_s"] == 0.80
-    assert similarity["b_r_b_s"] == 0.90
-    for index, (name, _) in enumerate(expected):
-        address = separation.address(name)
-        assert address == similarity.address(name)
-        assert address.file == result_id.stored_at.path
-        assert address.ordinal == index
+    for name, number in expected:
+        assert portable.value(result_id.select(name)) == number
+    assert portable.value(result_id.select("same")) - portable.value(
+        result_id.select("swapped")
+    ) != portable.value(result_id.select("same_minus_swapped"))
+    assert not opened

@@ -56,19 +56,15 @@ def test_automatic_recovery(local) -> None:
     result_id = _portable_run.for_origin(owner)
     assert result_id == original
     assert not (root / "bank.npz").exists()
-    result = portable.load(result_id)
+    ref = portable.cite(result_id)
+    result = portable.evidence(ref)
     assert isinstance(result, portable.MetricEvidence)
     assert isinstance(result.calculation, _portable_execution.Record)
     assert list(result.fields.items()) == [("separation", 1 / 3), ("distance", 1.0)]
-    assert result.address("distance") == (
-        owner.run,
-        owner.attempt,
-        owner.stage,
-        result_id.stored_at.path,
-        1,
-    )
+    assert result.authorization.origin == owner
+    assert portable.value(ref.select("distance")) == 1.0
     assert result.calculation.measurement.trace != result.calculation.verification.trace
-    assert portable.audit(result_id) == result
+    assert portable.audit(ref) == portable.load(ref)
     with pytest.raises(VerificationError):
         _portable_run.for_origin(diagnostics.new_origin("portable"))
 
@@ -83,6 +79,8 @@ def test_public_metric_reads(local, monkeypatch: pytest.MonkeyPatch) -> None:
 
     original = _portable_execution.check_original
     checks = []
+    ref = portable.cite(result_id)
+    evidence = portable.evidence(ref)
     read = ArtifactStore.read
     resolve = ArtifactStore.resolve
     opened = []
@@ -106,15 +104,14 @@ def test_public_metric_reads(local, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ArtifactStore, "read", fetch)
     monkeypatch.setattr(ArtifactStore, "resolve", locate)
     for _ in range(10):
-        loaded = portable.load(result_id)
-        assert isinstance(loaded, portable.MetricEvidence)
-        assert loaded["separation"] == 1 / 3
-    assert opened == [result_id] * 10
-    assert not checks
-    result = portable.audit(result_id)
-    assert isinstance(result, portable.MetricEvidence)
-    assert result["distance"] == 1.0
-    assert opened[10:] == [result_id, result.source, result.checker]
+        loaded = portable.load(ref)
+        assert isinstance(loaded, portable.MetricResult)
+        assert portable.value(ref.select("separation")) == 1 / 3
+    assert not opened and not checks
+    result = portable.audit(ref)
+    assert result == loaded
+    assert portable.value(ref.select("distance")) == 1.0
+    assert opened == [result_id, evidence.source, evidence.checker]
     assert checks == [1]
 
 
@@ -135,8 +132,10 @@ def test_substituted_publication(local) -> None:
     """Reject even a syntactically valid result under a substituted file identity."""
     _, _, result_id = local
     changed = result_id.model_copy(update={"sha256": "0" * 64})
+    with pytest.raises(VerificationError, match="metric result artifact"):
+        portable.cite(changed)
     for operation in (portable.load, portable.audit):
-        with pytest.raises(VerificationError, match="metric result artifact"):
+        with pytest.raises(VerificationError, match="ArtifactRef"):
             operation(changed)
 
 
@@ -148,7 +147,8 @@ def test_first_publication_wins(local, checker: Path, tmp_path: Path) -> None:
     with pytest.raises(VerificationError, match="already published"):
         _portable_run.execute(plan, artifact=source, checker=checker, origin=owner)
     assert _portable_run.for_origin(owner) == result_id
-    loaded = portable.load(result_id)
+    ref = portable.cite(result_id)
+    loaded = portable.evidence(ref)
     assert isinstance(loaded, portable.MetricEvidence)
     assert loaded["separation"] == 1 / 3
 
@@ -178,11 +178,12 @@ def test_checker_requires_independent_trust(local, monkeypatch: pytest.MonkeyPat
     """A saved result can never authorize an arbitrary executable for audit."""
     _, _, result_id = local
     monkeypatch.setenv("VIPER_CHECKER_SHA256", "0" * 64)
-    loaded = portable.load(result_id)
+    ref = portable.cite(result_id)
+    loaded = portable.evidence(ref)
     assert isinstance(loaded, portable.MetricEvidence)
     assert loaded["distance"] == 1.0
     with pytest.raises(VerificationError, match="trusted installation"):
-        portable.audit(result_id)
+        portable.audit(ref)
 
 
 def test_valid_bytes_without_publication(local, monkeypatch: pytest.MonkeyPatch):
@@ -190,6 +191,8 @@ def test_valid_bytes_without_publication(local, monkeypatch: pytest.MonkeyPatch)
     _, _, result_id = local
     registry = type(ArtifactStore().registry)
     monkeypatch.setattr(registry, "references_at", lambda self, path: set())
+    with pytest.raises(VerificationError, match="metric result artifact"):
+        portable.cite(result_id)
     for operation in (portable.load, portable.audit):
-        with pytest.raises(VerificationError, match="metric result artifact"):
+        with pytest.raises(VerificationError, match="ArtifactRef"):
             operation(result_id)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from . import _portable_expression as _expr
 from ._portable_plan import InputUse, Plan, plan, verify
-from ._portable_results import DiagnosticResult, Metric, Report, audit, load
+from ._portable_results import DiagnosticResult, Report, audit, load
 from ._portable_run import MetricEvidence, cite, evidence, value
 from ._portable_summary import Diagnostic, Observation
 from ._portable_types import Axis, Positions, Rational
@@ -14,7 +14,6 @@ __all__ = [
     "Diagnostic",
     "DiagnosticResult",
     "InputUse",
-    "Metric",
     "Observation",
     "Report",
     "MetricResult",

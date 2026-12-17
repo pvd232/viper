@@ -163,7 +163,7 @@ The [two-question regression](../../tests/test_portable_metric_reuse.py) exercis
 
 ### Save a diagnostic and a report
 
-Use `portable.Metric(plan=plan).measure(artifact=path, checker=checker)` to obtain a fresh standalone measurement ID. The example below uses an existing `separation` field. Each subject names one comparison within a group. Supplying `exclusion` preserves the reason while removing that observation from both denominators.
+Use `plan.measure(artifact=path, checker=checker)` to obtain a fresh standalone measurement ID. The example below uses an existing `separation` field. Each subject names one comparison within a group. Supplying `exclusion` preserves the reason while removing that observation from both denominators.
 
 ```python
 question = portable.Diagnostic(

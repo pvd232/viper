@@ -87,10 +87,10 @@ def test_portable_reuse_and_drift(tmp_path: Path) -> None:
             != d.receipt(b, store=tmp_path).authorization.measurement
         )
         for record in d.reload_many(plan, (a, b), **paths):
-            values = [item.outcome.value for item in record.fields]
+            values = [item.outcome.value for item in record.measurement.observations]
             assert values == [1.0, -1.0, 0.0, None, 0.6]
             assert values[2] is not None and values[2].hex() == "0x0.0p+0"
-            assert record.fields[3].outcome.reason == "zero_norm"
+            assert record.measurement.observations[3].outcome.reason == "zero_norm"
         check.assert_called_once()
         with pytest.raises(VerificationError, match="comparison failed"):
             d.execute(plan, origin=third, **paths)
@@ -145,7 +145,7 @@ def test_portable_frame(tmp_path: Path) -> None:
 
 
 def _reload(
-    plan: d.DiagnosticPlan, ref: d.DiagnosticReceipt, paths: dict[str, Path]
+    plan: d.DiagnosticPlan, ref: d.ArtifactRef, paths: dict[str, Path]
 ) -> subprocess.CompletedProcess[bytes]:
     """Start with an empty process and numerical cache."""
     return subprocess.run(
@@ -164,7 +164,7 @@ def test_forged_reload_in_new_process(tmp_path: Path) -> None:
     owner = d.new_origin("cosine")
     ref = d.execute(plan, origin=owner, **paths)
     proof = d.receipt(ref, store=tmp_path)
-    accepted = _reload(plan, proof, paths)
+    accepted = _reload(plan, ref, paths)
     assert accepted.returncode == 0, accepted.stderr
     path = tmp_path / owner.file
     payload = json.loads(path.read_bytes())
@@ -175,17 +175,19 @@ def test_forged_reload_in_new_process(tmp_path: Path) -> None:
     raw = json.dumps(payload).encode()
     path.write_bytes(raw)
     forged = proof.model_copy(update={"identity": proof.identity.from_bytes(raw)})
-    process = _reload(plan, forged, paths)
-    assert (
-        process.returncode
-        and b"VerificationError: diagnostic outcome comparison failed" in process.stderr
-    )
+    process = _reload(plan, ref, paths)
+    assert process.returncode and b"file changed" in process.stderr
+    with (
+        patch("viper._diagnostic_history.receipt", return_value=forged),
+        pytest.raises(VerificationError, match="outcome comparison failed"),
+    ):
+        d.reload(plan, ref, **paths)
 
 
 if __name__ == "__main__":
     saved, reference, names = json.load(sys.stdin)
     d.reload(
         d.DiagnosticPlan.model_validate_json(saved),
-        d.DiagnosticReceipt.model_validate_json(reference),
+        d.ArtifactRef.model_validate_json(reference),
         **{key: Path(value) for key, value in names.items()},
     )

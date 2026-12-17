@@ -663,7 +663,10 @@ def catalog_artifact(
     run = RunFile.at(
         sha256=reference.sha256, bytes=reference.bytes, stored_at=reference.stored_at
     )
+    from viper.references import ArtifactRef  # noqa: PLC0415
+
     item = CatalogArtifact(
+        citation=ArtifactRef(digest=run.sha256).select(artifact_name),
         run=run,
         run_id=run_id,
         stage_id=stage_id,

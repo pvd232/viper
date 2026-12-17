@@ -13,13 +13,10 @@ from pydantic import Field, model_validator
 from . import _subprocess as subprocess
 from ._cloud import canonical_json_bytes
 from ._schema import NonEmptyStr, ProtocolModel
-from .artifact_values import ArtifactPointer
 from .evidence import VerificationError
-from .metrics import MeasurementAddress
 from .references import ArtifactRef, FileIdentity, ResolvedFileRef
 
 SummaryField = Literal["mean", "reversal_fraction"]
-MetricId = ArtifactRef | ResolvedFileRef | ArtifactPointer
 
 
 class Observation(ProtocolModel):
@@ -27,7 +24,7 @@ class Observation(ProtocolModel):
 
     subject: NonEmptyStr
     group: NonEmptyStr
-    metric_id: MetricId | None
+    metric_id: ArtifactRef | None
     exclusion: NonEmptyStr | None = None
 
     @model_validator(mode="after")
@@ -55,12 +52,7 @@ class Diagnostic(ProtocolModel):
         return diagnose(self, observations)
 
 
-class Member(ProtocolModel):
-    """Bind membership to a field address and its exact classification."""
-
-    observation: Observation
-    address: ArtifactRef | MeasurementAddress | None
-    decision: Literal["excluded", "reversal", "tie", "positive"]
+Classification = Literal["excluded", "reversal", "tie", "positive"]
 
 
 class SummaryPlan(ProtocolModel):
@@ -68,26 +60,23 @@ class SummaryPlan(ProtocolModel):
 
     diagnostic: Diagnostic
     group: NonEmptyStr
-    members: tuple[Member, ...] = Field(min_length=1)
+    members: tuple[tuple[Observation, Classification], ...] = Field(min_length=1)
 
     @model_validator(mode="after")
     def check_members(self) -> Self:
-        """Count each subject and each producing address at most once per group."""
+        """Count each subject and each producing result at most once per group."""
         subjects = set()
-        addresses = set()
-        for member in self.members:
-            row = member.observation
+        measurements = set()
+        for row, decision in self.members:
             if row.group != self.group or row.subject in subjects:
                 raise VerificationError("different group or duplicate subject")
-            if (row.metric_id is None) != (member.address is None) or (
-                row.exclusion is None
-            ) == (member.decision == "excluded"):
+            if (row.exclusion is None) == (decision == "excluded"):
                 raise VerificationError("inconsistent exclusion or measurement")
             subjects.add(row.subject)
-            if member.address is not None:
-                if member.address in addresses:
+            if row.metric_id is not None:
+                if row.metric_id in measurements:
                     raise VerificationError("duplicate measurement")
-                addresses.add(member.address)
+                measurements.add(row.metric_id)
         return self
 
     def fingerprint(self, checker: ResolvedFileRef) -> str:

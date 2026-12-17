@@ -299,7 +299,7 @@ its [setup](../../tests/test_bound_measurement.py) show the complete call.
 4. **Read the result.** Run `record = diagnostics.reload(plan, ref, **paths)`
    using the VIPER version and checker recorded in the plan. Reload checks
    the saved records and scores. Only execution calls the metric.
-   `record.select("pair_9")` gives you both workers' observations of that pair.
+   `record.select("pair_9")` returns its published field reference.
    Its `citation` selects the original ordinal and the named field. Read the
    verification receipt with `diagnostics.receipt(ref, store=paths["store"])`.
 5. **Plot the measurements.** Pass the full `record` to
@@ -363,7 +363,7 @@ with diagnostics.session(reuse_workers=True):
         owner = diagnostics.new_origin(stage)
         ref = diagnostics.execute(plan, origin=owner, **paths)
         result = diagnostics.reload(plan, ref, **paths)
-        print(result.select(plan.calls[0].field).measurement.outcome)
+        print(result.measurement.observations[0].outcome)
 ```
 
 Keep the caller, plan, input paths and store fixed throughout the session.
@@ -381,11 +381,9 @@ Allow room for two groups at once. [Session checks](../explanation/lean-provenan
 explain when VIPER can reuse an earlier message. Closing the session
 releases those records and stops the workers.
 
-`record.fields` gives the measurements in call order. The `address` of
-`record.select("pair_9")` gives the run, attempt, stage, file and original
-call number. In the [five-call example](../explanation/architecture.md)
-that number is 4. It counts calls from zero. The input row for program 9
-is still 5.
+The measurement and verification workers each retain an ordered sequence of
+observations. Select a field on a reloaded record to obtain its ArtifactRef.
+The reference retains the history digest, the original position and the field name.
 
 ### What the metric receives
 

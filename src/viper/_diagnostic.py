@@ -23,7 +23,7 @@ from ._occurrence import Natural, ObservationModel
 from ._ontology import ArtifactRef
 from ._schema import SHA256, ProtocolModel, RelPath, Symbol
 from .ids import HumanId, RunId, StageId
-from .metrics import MeasurementAddress, MetricSpec
+from .metrics import MetricSpec
 from .references import FileIdentity
 
 Policy = Literal["bitwise", "absolute", "attribution", "portable_cosine"]
@@ -214,8 +214,7 @@ class Outcome(ProtocolModel):
         return self
 
 
-class Observation(ObservationModel[Outcome]):
-    """Decode the Lean observation's optional binary64 word as a typed outcome."""
+Observation = ObservationModel[Outcome]
 
 
 class Execution(ProtocolModel):
@@ -230,41 +229,6 @@ class Execution(ProtocolModel):
     observations: tuple[Observation, ...] = Field(min_length=1)
 
 
-class FieldValue(ProtocolModel):
-    """A diagnostic component refers to a particular production occurrence."""
-
-    field: HumanId
-    execution: Token
-    ordinal: Natural
-    outcome: Outcome
-
-
-class BoundMeasurement(ProtocolModel):
-    """One diagnostic field with its complete original execution address."""
-
-    origin: Origin
-    field: FieldValue
-    measurement: Observation
-    verification: Observation
-    verifier: Token
-    source: EntitySource
-    metric: MetricSpec
-    policy: Policy
-
-    citation: ArtifactRef | None = None
-
-    @property
-    def address(self) -> MeasurementAddress:
-        """Locate this occurrence in its authenticated measurement file."""
-        return MeasurementAddress(
-            self.origin.run,
-            self.origin.attempt,
-            self.origin.stage,
-            self.origin.file,
-            self.measurement.ordinal,
-        )
-
-
 class DiagnosticRecord(ProtocolModel):
     """Store each original measurement and its independent verification."""
 
@@ -274,36 +238,13 @@ class DiagnosticRecord(ProtocolModel):
 
     citation: ArtifactRef | None = Field(default=None, exclude=True)
 
-    def _field(self, obs: Observation) -> FieldValue:
-        return FieldValue(
-            execution=self.measurement.execution,
-            field=obs.field,
-            ordinal=obs.ordinal,
-            outcome=obs.outcome,
-        )
-
-    @property
-    def fields(self) -> tuple[FieldValue, ...]:
-        """Project original measurements in order without storing a third score."""
-        return tuple(self._field(obs) for obs in self.measurement.observations)
-
-    def select(self, name: str) -> BoundMeasurement:
-        """Follow a verified field to its exact original occurrence by ordinal."""
-        for index, obs in enumerate(self.measurement.observations):
-            if obs.field == name:
-                return BoundMeasurement(
-                    origin=self.measurement.origin,
-                    citation=self.citation.select(index).select(name)
-                    if self.citation
-                    else None,
-                    field=self._field(obs),
-                    measurement=obs,
-                    verification=self.verification.observations[index],
-                    verifier=self.verification.execution,
-                    source=self.plan.source,
-                    metric=self.plan.metric,
-                    policy=self.plan.policy,
-                )
+    def select(self, name: str) -> ArtifactRef:
+        """Select a field at its original position in a published history."""
+        if self.citation is None:
+            raise ValueError("an unpublished diagnostic has no citation")
+        for index, observation in enumerate(self.measurement.observations):
+            if observation.field == name:
+                return self.citation.select(index).select(name)
         raise KeyError(name)
 
 

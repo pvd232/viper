@@ -54,7 +54,6 @@ from .knowledge import (
     SimilarityPage,
     SimilarityQuery,
 )
-from .metrics import MeasurementAddress
 from .references import (
     BenchmarkFile,
     LocalFileRef,
@@ -125,7 +124,7 @@ class CatalogArtifact(BaseModel):
     kind: Literal["file", "bundle"]
     data_role: DataRole
     files: tuple[CatalogFile, ...] = Field(min_length=1)
-    citation: o.ArtifactRef | None = Field(default=None, exclude_if=lambda x: x is None)
+    citation: o.ArtifactRef
 
 
 class CatalogMeasurement(BaseModel):
@@ -135,7 +134,7 @@ class CatalogMeasurement(BaseModel):
 
     run: RunFile
     measurement: ResolvedFileRef
-    citation: o.ArtifactRef | None = Field(default=None, exclude_if=lambda x: x is None)
+    citation: o.ArtifactRef
     run_id: RunId
     attempt_id: int = Field(strict=True, ge=1)
     ordinal: int = Field(strict=True, ge=0)
@@ -146,17 +145,6 @@ class CatalogMeasurement(BaseModel):
     step: int | None = Field(default=None, ge=0)
     origin: MeasurementOrigin
     measured_at: AwareDatetime
-
-    @property
-    def address(self) -> MeasurementAddress:
-        """Keep the original record number through filtering and pagination."""
-        return MeasurementAddress(
-            self.run_id,
-            self.attempt_id,
-            self.stage_id,
-            self.measurement.stored_at.path,
-            self.ordinal,
-        )
 
 
 class CatalogBenchmark(BaseModel):

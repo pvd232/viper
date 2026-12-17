@@ -29,8 +29,8 @@ def test_zero_norm_reason(tmp_path: Path) -> None:
     """Admit signed zero only after a successful call and keep its reason."""
     job = make_job(tmp_path, zero=True)
     record = paired(job)
-    assert record.fields[0].outcome == Outcome(reason="zero_norm")
-    assert record.fields[1].outcome.value is not None
+    assert record.measurement.observations[0].outcome == Outcome(reason="zero_norm")
+    assert record.measurement.observations[1].outcome.value is not None
     verify(job, record)
 
 
@@ -114,13 +114,16 @@ def test_one_serialized_occurrence(tmp_path: Path) -> None:
     assert set(payload) == {"plan", "measurement", "verification"}
     decoded = DiagnosticRecord.model_validate_json(json.dumps(payload))
     verify(job, decoded)
+    assert decoded.measurement.execution == job.authorization.measurement
     for i, call in enumerate(job.plan.calls):
-        selection = decoded.select(call.field)
-        assert selection.field == decoded.fields[i]
-        assert selection.field.execution == job.authorization.measurement
-        assert selection.field.ordinal == i
-        assert selection.field.outcome is decoded.measurement.observations[i].outcome
-    payload["fields"] = [field.model_dump() for field in record.fields]
+        entry = decoded.measurement.observations[i]
+        assert entry.field == call.field
+        assert entry.ordinal == i
+        with pytest.raises(ValueError, match="unpublished"):
+            decoded.select(call.field)
+    payload["fields"] = [
+        field.model_dump() for field in record.measurement.observations
+    ]
     with pytest.raises(ValueError, match="extra_forbidden"):
         DiagnosticRecord.model_validate_json(json.dumps(payload))
 

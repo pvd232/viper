@@ -122,7 +122,6 @@ private def m__diagnostic : Module :=
       ⟨"value", .fields, (.either (.name "float") (.name "None")), (some "Field(default=None, strict=True, allow_inf_nan=False)")⟩,
       ⟨"reason", .fields, (.either (.specialize "Literal" [(.name "'zero_norm'")]) (.name "None")), (some "None")⟩
     ], ["exclusive"]⟩,
-    ⟨"Observation", .observation, ["ObservationModel[Outcome]"], [], []⟩,
     ⟨"Execution", .execution, ["ProtocolModel"], [
       ⟨"execution", .producer, (.name "Token"), none⟩,
       ⟨"purpose", .context, (.name "Purpose"), none⟩,
@@ -132,29 +131,12 @@ private def m__diagnostic : Module :=
       ⟨"source", .source, (.name "EntitySource"), none⟩,
       ⟨"observations", .fields, (.specialize "tuple" [(.name "Observation"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], []⟩,
-    ⟨"FieldValue", .observation, ["ProtocolModel"], [
-      ⟨"field", .selector, (.name "HumanId"), none⟩,
-      ⟨"execution", .producer, (.name "Token"), none⟩,
-      ⟨"ordinal", .selector, (.name "Natural"), none⟩,
-      ⟨"outcome", .fields, (.name "Outcome"), none⟩
-    ], []⟩,
-    ⟨"BoundMeasurement", .observation, ["ProtocolModel"], [
-      ⟨"origin", .producer, (.name "Origin"), none⟩,
-      ⟨"field", .selector, (.name "FieldValue"), none⟩,
-      ⟨"measurement", .evidence, (.name "Observation"), none⟩,
-      ⟨"verification", .evidence, (.name "Observation"), none⟩,
-      ⟨"verifier", .fields, (.name "Token"), none⟩,
-      ⟨"source", .source, (.name "EntitySource"), none⟩,
-      ⟨"metric", .definition, (.name "MetricSpec"), none⟩,
-      ⟨"policy", .constraints, (.name "Policy"), none⟩,
-      ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "None")⟩
-    ], ["address"]⟩,
     ⟨"DiagnosticRecord", .result, ["ProtocolModel"], [
       ⟨"plan", .definition, (.name "DiagnosticPlan"), none⟩,
       ⟨"measurement", .evidence, (.name "Execution"), none⟩,
       ⟨"verification", .evidence, (.name "Execution"), none⟩,
       ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "Field(default=None, exclude=True)")⟩
-    ], ["_field", "fields", "select"]⟩,
+    ], ["select"]⟩,
     ⟨"DiagnosticReceipt", .evidence, ["ProtocolModel"], [
       ⟨"authorization", .evidence, (.name "Authorization"), none⟩,
       ⟨"identity", .source, (.name "FileIdentity"), none⟩,
@@ -498,7 +480,7 @@ private def m__portable_execution : Module :=
       ⟨"plan", .definition, (.name "Plan"), (some "Field(description='Original metric definition and input identities.')")⟩,
       ⟨"measurement", .evidence, (.name "_Execution"), (some "Field(description='Ordered uses and result from the measurement calculation.')")⟩,
       ⟨"verification", .evidence, (.name "_Execution"), (some "Field(description='Ordered uses and result from the independent calculation.')")⟩
-    ], ["address"]⟩
+    ], []⟩
   ], ["fingerprint", "run_worker", "_dispatch", "check_bindings", "check_original", "execute", "compute_verified", "receipt_identity", "_read_record", "load", "audit"]⟩
 
 private def m__portable_expression : Module :=
@@ -616,7 +598,7 @@ private def m__portable_plan : Module :=
       ⟨"checker", .evidence, (.name "FileIdentity"), (some "Field(description='Exact verifyPortableOutput executable.')")⟩,
       ⟨"fields", .definition, (.specialize "tuple" [(.name "Formula"), (.name "...")]), (some "Field(min_length=1, description='Ordered named results.')")⟩,
       ⟨"arguments", .arguments, (.specialize "tuple" [(.name "Argument"), (.name "...")]), (some "Field(min_length=1, description='Source keys in order of first use.')")⟩
-    ], ["check_arguments", "to_bytes", "restore"]⟩
+    ], ["check_arguments", "measure", "to_bytes", "restore"]⟩
   ], ["_leaves", "_requirements", "plan", "_request", "resolve", "verify", "_run_checker"]⟩
 
 private def m__portable_planning : Module :=
@@ -760,29 +742,25 @@ private def m__portable_resident : Module :=
 
 private def m__portable_results : Module :=
   ⟨"_portable_results.py", [
-    ⟨"Metric", .definition, ["ProtocolModel"], [
-      ⟨"plan", .definition, (.name "Plan"), none⟩
-    ], ["fields", "measure"]⟩,
     ⟨"Finding", .evidence, ["ProtocolModel"], [
       ⟨"selection", .evidence, (.name "SummaryPlan"), none⟩,
-      ⟨"summary_id", .evidence, (.name "SavedId"), none⟩,
+      ⟨"summary_id", .evidence, (.name "o.ArtifactRef"), none⟩,
       ⟨"statistics", .evidence, (.name "Statistics"), none⟩
     ], []⟩,
     ⟨"DiagnosticResult", .result, ["ProtocolModel"], [
       ⟨"findings", .fields, (.specialize "tuple" [(.name "Finding"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], ["diagnostic", "check_groups"]⟩,
     ⟨"Cell", .view, ["ProtocolModel"], [
-      ⟨"diagnostic_id", .fields, (.name "SavedId"), none⟩,
+      ⟨"diagnostic_id", .fields, (.name "o.ArtifactRef"), none⟩,
       ⟨"group", .fields, (.name "NonEmptyStr"), none⟩,
-      ⟨"summary_id", .fields, (.name "SavedId"), none⟩,
-      ⟨"field", .selector, (.name "SummaryField"), none⟩,
+      ⟨"summary_id", .fields, (.name "o.ArtifactRef"), none⟩,
       ⟨"value", .fields, (.either (.name "Fraction") (.name "None")), none⟩
     ], []⟩,
     ⟨"Report", .view, ["ProtocolModel"], [
       ⟨"title", .fields, (.name "NonEmptyStr"), none⟩,
       ⟨"kind", .context, (.name "View"), none⟩,
       ⟨"field", .selector, (.name "SummaryField"), none⟩,
-      ⟨"diagnostics", .fields, (.specialize "tuple" [(.name "SavedId"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"diagnostics", .fields, (.specialize "tuple" [(.name "o.ArtifactRef"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"cells", .fields, (.specialize "tuple" [(.name "Cell"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], ["save"]⟩,
     ⟨"_Session", .implementation, [], [], ["__init__", "binary", "read", "check", "bind", "project"]⟩
@@ -802,7 +780,7 @@ private def m__portable_run : Module :=
       ⟨"calculation", .evidence, (.either (.name "execution.Record") (.name "Statistics")), (some "Field(description='Worker evidence or independently checked grouped statistics.')")⟩,
       ⟨"source", .source, (.either (.name "ResolvedFileRef") (.name "SummaryPlan")), (some "Field(description='Original file or ordered field selection for an audit.')")⟩,
       ⟨"checker", .evidence, (.name "ResolvedFileRef"), (some "Field(description='Pinned Lean checker for an audit.')")⟩
-    ], ["check_evidence", "fields", "exact", "scalar", "__getitem__", "address"]⟩
+    ], ["check_evidence", "fields", "exact", "scalar", "__getitem__"]⟩
   ], ["result_path", "_matches", "decode_result", "_read_dependency", "execute", "measure", "_execute", "for_origin", "for_attempt", "_match_output", "_from_pointer", "load", "installed_checker", "_trusted_checker", "trusted_binary", "replay", "_request", "_issue", "_plan", "_result", "_publish", "cite", "read_result", "evidence", "value", "retain_check"]⟩
 
 private def m__portable_scalar : Module :=
@@ -973,7 +951,7 @@ private def m__portable_summary : Module :=
     ⟨"Observation", .observation, ["ProtocolModel"], [
       ⟨"subject", .fields, (.name "NonEmptyStr"), none⟩,
       ⟨"group", .fields, (.name "NonEmptyStr"), none⟩,
-      ⟨"metric_id", .definition, (.either (.name "MetricId") (.name "None")), none⟩,
+      ⟨"metric_id", .definition, (.either (.name "ArtifactRef") (.name "None")), none⟩,
       ⟨"exclusion", .fields, (.either (.name "NonEmptyStr") (.name "None")), (some "None")⟩
     ], ["require_evidence"]⟩,
     ⟨"Diagnostic", .definition, ["ProtocolModel"], [
@@ -984,15 +962,10 @@ private def m__portable_summary : Module :=
       ⟨"interpretation", .definition, (.name "NonEmptyStr"), none⟩,
       ⟨"comparison", .definition, (.specialize "Literal" [(.name "'negative-is-reversal'")]), (some "'negative-is-reversal'")⟩
     ], ["save"]⟩,
-    ⟨"Member", .selector, ["ProtocolModel"], [
-      ⟨"observation", .selector, (.name "Observation"), none⟩,
-      ⟨"address", .selector, (.either (.either (.name "ArtifactRef") (.name "MeasurementAddress")) (.name "None")), none⟩,
-      ⟨"decision", .selector, (.specialize "Literal" [(.name "'excluded'"), (.name "'reversal'"), (.name "'tie'"), (.name "'positive'")]), none⟩
-    ], []⟩,
     ⟨"SummaryPlan", .definition, ["ProtocolModel"], [
       ⟨"diagnostic", .definition, (.name "Diagnostic"), none⟩,
       ⟨"group", .definition, (.name "NonEmptyStr"), none⟩,
-      ⟨"members", .definition, (.specialize "tuple" [(.name "Member"), (.name "...")]), (some "Field(min_length=1)")⟩
+      ⟨"members", .definition, (.specialize "tuple" [(.specialize "tuple" [(.name "Observation"), (.name "Classification")]), (.name "...")]), (some "Field(min_length=1)")⟩
     ], ["check_members", "fingerprint"]⟩,
     ⟨"Statistics", .evidence, ["ProtocolModel"], [
       ⟨"denominator", .evidence, (.name "int"), (some "Field(ge=0, strict=True)")⟩,
@@ -1794,12 +1767,12 @@ private def m_catalog : Module :=
       ⟨"kind", .context, (.specialize "Literal" [(.name "'file'"), (.name "'bundle'")]), none⟩,
       ⟨"data_role", .fields, (.name "DataRole"), none⟩,
       ⟨"files", .storage, (.specialize "tuple" [(.name "CatalogFile"), (.name "...")]), (some "Field(min_length=1)")⟩,
-      ⟨"citation", .source, (.either (.name "o.ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩
+      ⟨"citation", .source, (.name "o.ArtifactRef"), none⟩
     ], []⟩,
     ⟨"CatalogMeasurement", .observation, ["BaseModel"], [
       ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"measurement", .evidence, (.name "ResolvedFileRef"), none⟩,
-      ⟨"citation", .source, (.either (.name "o.ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
+      ⟨"citation", .source, (.name "o.ArtifactRef"), none⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"attempt_id", .producer, (.name "int"), (some "Field(strict=True, ge=1)")⟩,
       ⟨"ordinal", .selector, (.name "int"), (some "Field(strict=True, ge=0)")⟩,
@@ -1810,7 +1783,7 @@ private def m_catalog : Module :=
       ⟨"step", .producer, (.either (.name "int") (.name "None")), (some "Field(default=None, ge=0)")⟩,
       ⟨"origin", .producer, (.name "MeasurementOrigin"), none⟩,
       ⟨"measured_at", .producer, (.name "AwareDatetime"), none⟩
-    ], ["address"]⟩,
+    ], []⟩,
     ⟨"CatalogBenchmark", .view, ["BaseModel"], [
       ⟨"result", .fields, (.name "BenchmarkFile"), none⟩,
       ⟨"run", .producer, (.name "RunFile"), none⟩,
@@ -2788,13 +2761,6 @@ private def m_metrics : Module :=
     ⟨"ResolvedMetricDependency", .evidence, ["ProtocolModel"], [
       ⟨"dependency", .evidence, (.name "MetricDependency"), none⟩,
       ⟨"files", .storage, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "Field(min_length=1)")⟩
-    ], []⟩,
-    ⟨"MeasurementAddress", .selector, ["NamedTuple"], [
-      ⟨"run_id", .producer, (.name "RunId"), none⟩,
-      ⟨"attempt_id", .producer, (.name "int"), none⟩,
-      ⟨"stage_id", .producer, (.name "StageId"), none⟩,
-      ⟨"file", .storage, (.name "str"), none⟩,
-      ⟨"ordinal", .selector, (.name "int"), none⟩
     ], []⟩,
     ⟨"Measurement", .observation, ["ProtocolModel"], [
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
