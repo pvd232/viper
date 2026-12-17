@@ -25,7 +25,12 @@ from tests._documentation import (
 )
 from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
-from viper.api import OPERATIONS, REQUEST_REGISTRY, OperationName
+from viper.api import (
+    OPERATIONS,
+    REQUEST_REGISTRY,
+    OperationName,
+    operation_success_model,
+)
 from viper.cli import CLI_OPERATION_REGISTRY, build_parser, main
 from viper.diagnostics import Invocation
 
@@ -188,11 +193,14 @@ def test_public_markdown_links_resolve() -> None:
 def test_api_operation_table_matches_python_and_cli_surfaces() -> None:
     """Keep every typed API operation beside its exact CLI command."""
     rows = re.findall(
-        r"^\| `([a-z_]+)` \| `[^`]+` \| `[^`]+` \| `([a-z_ -]+)` \|$",
+        r"^\| `([a-z_]+)` \| `([^`]+)` \| `([^`]+)` \| `([a-z_ -]+)` \|$",
         API_REFERENCE.read_text(),
         flags=re.MULTILINE,
     )
-    documented = dict(rows)
+    for operation, request, success, _ in rows:
+        assert request == REQUEST_REGISTRY[operation].__name__
+        assert success == operation_success_model(operation).__name__
+    documented = {op: cli for op, _, _, cli in rows}
 
     expected = {
         operation: command for command, operation in CLI_OPERATION_REGISTRY.items()
