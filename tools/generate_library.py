@@ -54,7 +54,9 @@ Evidence = tuple[
     list[dict[str, Any]],
     list[dict[str, str]],
     list[tuple[str, str, str, str, str, str, bool, bool]],
+    list[tuple[Qualified, list[str]]],
 ]
+INTERFACES = REFERENCE / "runtime-interfaces.csv"
 GATE = REFERENCE / "counterexamples.csv"
 REVIEW = REFERENCE / "reopened-audit.csv"
 AUDIT = REFERENCE / "passive-audit.csv"
@@ -226,6 +228,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         signatures,
         views,
         runtime,
+        surfaces,
         *modules,
     ) = stream.splitlines()
     for row, (owner, _) in zip(audit, json.loads(decisions), strict=True):
@@ -300,6 +303,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             json.loads(signatures),
             json.loads(views),
             json.loads(runtime),
+            json.loads(surfaces),
         ),
     )
 
@@ -531,9 +535,9 @@ def verify_generation(
 
 def review(
     modules: list[Module], evidence: Evidence, changes: list[Reduction]
-) -> tuple[str, str]:
+) -> tuple[str, str, str]:
     """Separate supported distinctions from host types still awaiting a decision."""
-    trials, tests, routes, products, _, _, views, runtime = evidence
+    trials, tests, routes, products, _, _, views, runtime, surfaces = evidence
     roles = {role for role, _ in trials}
     if len(roles) != 19 or len(trials) != len(roles):
         raise ValueError("missing or repeated core concept")
@@ -602,11 +606,22 @@ def review(
                 item["second"],
             )
         )
+    interfaces = io.StringIO()
+    variants = csv.writer(interfaces, lineterminator="\n")
+    variants.writerow(
+        ("module", "record", "fields", "slot", "consumer", "first", "second")
+    )
+    layouts = {tuple(key): " ".join(fields) for key, fields in surfaces}
+    if len(layouts) != len(surfaces):
+        raise ValueError("a runtime interface has multiple definitions")
     decisions = {}
     for path, name, slot, consumer, first, second, a, b in runtime:
         if a == b or first == second or (path, name) in decisions:
             raise ValueError(f"invalid runtime counterexample for {path}.{name}")
         decisions[path, name] = f"{consumer} via {slot}"
+        variants.writerow(
+            (path, name, layouts.pop((path, name)), slot, consumer, first, second)
+        )
         rows.writerow(("runtime", name, slot, consumer, f"{first} / {second}", a, b))
     questions = {name: question for name, _, question, *_ in tests}
     for path, _, declarations in modules:
@@ -640,7 +655,9 @@ def review(
         raise ValueError(f"unassigned runtime obligations {decisions}")
     if owners:
         raise ValueError(f"unassigned original source rows {owners}")
-    return buf.getvalue(), inventory.getvalue()
+    if layouts:
+        raise ValueError(f"missing runtime consumers {layouts}")
+    return buf.getvalue(), inventory.getvalue(), interfaces.getvalue()
 
 
 def index(modules: list[Module], schema: Schema, evidence: Evidence) -> str:
@@ -808,7 +825,9 @@ def generate(
     table = crosswalk(modules, changes)
     if not write and (not CROSSWALK.exists() or CROSSWALK.read_text() != table):
         raise ValueError("stale ontology reduction table")
-    checked, reopened = review(modules, evidence, changes)
+    checked, reopened, surfaces = review(modules, evidence, changes)
+    if not write and INTERFACES.read_text() != surfaces:
+        raise ValueError("stale runtime interfaces")
     if not write and (GATE.read_text() != checked or REVIEW.read_text() != reopened):
         raise ValueError("stale erasure audit")
     generated = {INDEX: index(modules, schema, evidence)}
@@ -857,6 +876,7 @@ def generate(
         CROSSWALK.write_text(table)
         GATE.write_text(checked)
         REVIEW.write_text(reopened)
+        INTERFACES.write_text(surfaces)
     elif stale and output is None:
         raise ValueError(f"stale Python declarations: {stale}")
     if wheel:

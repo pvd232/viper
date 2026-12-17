@@ -54,6 +54,8 @@ run_cmd do
     ``Ontology.Runtime.structure_projection,
     ``Ontology.Runtime.reuse_stage_id,
     ``Ontology.Runtime.reuse_reference,
+    ``Ontology.Runtime.independent_interfaces,
+    ``Ontology.Runtime.no_untagged_merge,
     ``Ontology.Runtime.unique,
     ``Ontology.Runtime.coverage,
     ``Ontology.Operations.request_erasure,

@@ -49,7 +49,11 @@ def main : IO UInt32 := do
   IO.println (Lean.toJson Ontology.Operations.witnesses).compress
   unless Ontology.Runtime.accepts library do
     throw (IO.userError "runtime obligation and declared boundary differ")
+  let surfaces := Ontology.Runtime.interfaces library
+  unless Ontology.Runtime.separated surfaces do
+    throw (IO.userError "two runtime interfaces admit the same field queries")
   IO.println (Lean.toJson Ontology.Runtime.witnesses).compress
+  IO.println (Lean.toJson surfaces).compress
   for m in library do
     IO.println (exportModule m).compress
   return 0

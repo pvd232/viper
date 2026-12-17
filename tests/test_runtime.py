@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import csv
+import inspect
 import random
+from dataclasses import fields, is_dataclass
+from importlib import import_module
 from pathlib import Path
 
 import numpy as np
@@ -212,3 +216,29 @@ def test_checkpoint_restores_pending_uint32_and_legacy_gaussian() -> None:
     finally:
         random.setstate(python_state)
         np.random.set_state(numpy_state)
+
+
+def test_runtime_interfaces_match_lean() -> None:
+    """Check live fields, inherited slots and failure constructors against Lean."""
+    source = Path(__file__).parents[1] / "docs/reference/runtime-interfaces.csv"
+    with source.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    observed: dict[frozenset[str], str] = {}
+    for row in rows:
+        module = import_module("viper." + row["module"][:-3].replace("/", "."))
+        name = row["record"]
+        record = getattr(module, name)
+        if issubclass(record, BaseException):
+            if record.__init__ is ValueError.__init__:
+                names = ["args"]
+            else:
+                names = list(inspect.signature(record).parameters)
+        elif is_dataclass(record):
+            names = [field.name for field in fields(record)]
+        else:
+            names = list(record.model_fields)
+        assert names == row["fields"].split(), name
+        signature = frozenset(names)
+        assert signature not in observed, (name, observed.get(signature))
+        observed[signature] = name
+    assert len(observed) == len(rows) > 0

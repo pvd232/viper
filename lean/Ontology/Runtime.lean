@@ -263,6 +263,56 @@ def scope (lib : List Mapping.Module) : List (String × Declaration) :=
       (m.path == "stages.py" && ["StageInvocationReceipt", "ComputationResult"].contains d.name)
     ).map fun d => (m.path, d)
 
+/-- Compare the available fields, including inherited columns. The four
+exceptions expose constructor arguments instead of persisted fields. -/
+def surface (lib : List Mapping.Module) (d : Declaration) : List String :=
+  match d.name with
+  | "PythonEnvironmentError" => ["diagnosis"]
+  | "VerificationError" => ["args"]
+  | "StageExecutionError" => ["message", "invocation", "stdout", "stderr"]
+  | "StageProcessInterrupted" => ["outcome"]
+  | _ =>
+    let parents := ["VerifiedProducerRun", "NativeLibraryContext", "FileIdentity", "StageResult"]
+    let inherited := if d.bases.any (parents.contains ·) then
+      (lib.flatMap Mapping.Module.declarations).filterMap fun base =>
+        if d.bases.contains base.name then some (fields base) else none
+      else []
+    (inherited.flatten ++ fields d).eraseDups
+
+abbrev Interface := (String × String) × List String
+
+def interfaces (lib : List Mapping.Module) : List Interface :=
+  (scope lib).map fun (m,d) => ((m,d.name), surface lib d)
+
+/-- Use a named field query, independent of declaration order, type names
+and the number of fields. A common representation must preserve all
+answers for each variant, including whether the field is available. -/
+def apart (a b : Interface) : Bool :=
+  (a.2 ++ b.2).any fun k => a.2.contains k != b.2.contains k
+
+def separated (ds : List Interface) : Bool :=
+  ds.all fun a => ds.all fun b => a.1 == b.1 || apart a b
+
+theorem independent_interfaces {ds : List Interface}
+    (h : separated ds = true) {a b : Interface} (ha : a ∈ ds) (hb : b ∈ ds)
+    (hne : a.1 ≠ b.1) :
+    ∃ k, a.2.contains k ≠ b.2.contains k := by
+  have choice := List.all_eq_true.mp (List.all_eq_true.mp h a ha) b hb
+  have sep : apart a b = true := by simpa [hne] using choice
+  obtain ⟨k, _, hk⟩ := List.any_eq_true.mp sep
+  exact ⟨k, by simpa using hk⟩
+
+theorem no_untagged_merge {ds : List Interface}
+    (h : separated ds = true) {a b : Interface} (ha : a ∈ ds) (hb : b ∈ ds)
+    (hne : a.1 ≠ b.1) {Wire : Type}
+    (encode : Interface → Wire) (available : Wire → String → Bool)
+    (sound : ∀ i ∈ ds, ∀ k, available (encode i) k = i.2.contains k) :
+    encode a ≠ encode b := by
+  intro same
+  obtain ⟨k, diff⟩ := independent_interfaces h ha hb hne
+  apply diff
+  rw [← sound a ha, ← sound b hb, same]
+
 def accepts (lib : List Mapping.Module) : Bool :=
   let ds := scope lib
   ds.all (fun d => boundaries.any (fun b => matchesDecl b d.1 d.2)) &&
