@@ -8,6 +8,7 @@ from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
+from ._measurement import observations
 from ._schema import SHA256
 from .evidence import VerifiedRunResult
 from .ids import RunId
@@ -235,8 +236,19 @@ def attempt_status(journal_path: Path) -> AttemptJournalStatus:
 def _verified_run_document(verified: VerifiedRunResult) -> dict[str, Any]:
     """Convert one verified terminal run into a stable comparison document."""
     plan = verified.plan
+    rows = [
+        measurement.model_dump(mode="json") for measurement in verified.measurements
+    ]
+    if verified.measurement_references:
+        refs = observations(
+            verified.measurements,
+            verified.measurement_references,
+            plan.experiment.metrics,
+        )
+        for row, (_, _, _, ref) in zip(rows, refs, strict=True):
+            row["citation"] = ref.model_dump(mode="json")
     measurements = sorted(
-        (measurement.model_dump(mode="json") for measurement in verified.measurements),
+        rows,
         key=lambda measurement: (
             measurement["attempt_id"],
             measurement["stage_id"],

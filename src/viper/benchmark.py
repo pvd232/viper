@@ -19,6 +19,7 @@ from .ids import EvalId, InputName, MetricId
 from .inputs import validate_stored_input_path
 from .metrics import MetricCriterionDraft, MetricDraft, metric_definition
 from .references import (
+    ArtifactRef,
     ResolvedArtifactPointerRef,
     ResolvedBenchmarkResultRef,
     ResolvedBenchmarkSpecRef,
@@ -153,6 +154,12 @@ class BenchmarkMetricResult(ProtocolModel):
     """Record one metric across candidate and confirmation executions."""
 
     metric_id: MetricId
+    candidate_citation: ArtifactRef | None = Field(
+        default=None, exclude_if=lambda x: x is None
+    )
+    confirmation_citation: ArtifactRef | None = Field(
+        default=None, exclude_if=lambda x: x is None
+    )
     candidate_verification: ResolvedFileRef
     confirmation_verification: ResolvedFileRef
     candidate_value: float = Field(allow_inf_nan=False)

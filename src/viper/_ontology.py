@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Generic, Literal, TypeVar
+from typing import Annotated, Any, Generic, Literal
 
 from pydantic import ConfigDict, Field, StrictStr
+from typing_extensions import TypeVar
 
 from ._portable_types import Binary64
 from ._schema import SHA256, NonEmptyStr, ProtocolModel
 
 S = TypeVar("S")
-T = TypeVar("T")
+T = TypeVar("T", default=S)
 Fields = TypeVar("Fields")
 Position = Annotated[int, Field(strict=True, ge=0)]
 Name = Annotated[StrictStr, Field(min_length=1)]

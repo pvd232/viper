@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import viper._subprocess as subprocess
 
+from .._measurement import citations
 from .._schema import RelPath
 from .._verification.metrics import resolve_metric_dependencies
 from ..artifact_values import artifact_members
@@ -260,6 +261,7 @@ def run_after_stage_metrics(
             metric_id=metric_id,
             stage_id=stage_id,
             measurement=measurement,
+            citation=citations((measurement,), metric)[0],
             production=production,
             recomputation=recomputation,
             comparator=comparator,

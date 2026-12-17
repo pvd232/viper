@@ -25,6 +25,7 @@ from tests.test_verification_acceptance import (
     yaml_bytes,
 )
 from viper import config
+from viper._measurement import citations
 from viper.evidence import MetricVerificationReceipt, VerificationError
 from viper.journal import JournalEntry
 from viper.metrics import MeasurementSink, MetricContext, MetricHandle, invoke_metric
@@ -455,3 +456,29 @@ def test_interrupted_metric_phase_verifies_available_evidence(mode: str) -> None
         executed_reuse_metric_evidence(
             verified, failed, "evaluate", ("pearson_correlation",)
         )
+
+
+def test_metric_receipt_rejects_equal_value_with_another_producer() -> None:
+    """Reject a genuine selection from a second call, even when its bits agree."""
+    run, store, _ = build_complete_fixture()
+    verified = verify_run_result(run, policy=POLICY, fetcher=store.fetch)
+    attempt = fetch_attempt(store, run.attempts[0])
+    ref = attempt.metric_verification_files[0]
+    receipt = MetricVerificationReceipt.model_validate(
+        yaml.safe_load(store.fetch(ref.stored_at))
+    )
+    spec = next(
+        m for m in verified.plan.experiment.metrics if m.metric_id == receipt.metric_id
+    )
+    row = receipt.measurement
+    other = row.model_copy(update={"attempt_id": row.attempt_id + 1})
+    first = citations((row,), spec)[0]
+    changed = citations((other,), spec)[0]
+    assert not first.selector and first.digest != changed.digest
+    raw = yaml_bytes(receipt.model_copy(update={"citation": changed}))
+    store.put(ref.stored_at, raw)
+    forged = ref.model_copy(update={"sha256": sha256(raw), "bytes": len(raw)})
+    updated = attempt.model_copy(update={"metric_verification_files": (forged,)})
+    tampered = replace_run_attempts(store, run, (updated,))
+    with pytest.raises(VerificationError, match="different occurrence"):
+        verify_run_result(tampered, policy=POLICY, fetcher=store.fetch)

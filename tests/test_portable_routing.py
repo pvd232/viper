@@ -1,11 +1,13 @@
 """Test bindings at issuance, start, publication and authenticated reload."""
 
+import importlib
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from viper import ontology as o
+from viper._projections import PROJECTIONS
 from viper._storage_registry import StorageRegistry
 
 
@@ -144,3 +146,18 @@ def test_mapping() -> None:
     with pytest.raises(o.PublicationError):
         o.recover(o.MetricResult, (projected[0], projected[1], projected[2][::-1]))
     assert o.recover(o.ArtifactRef, o.project(ref)) == ref
+
+
+def test_inherited_fields() -> None:
+    """Match every loaded model's public fields, including inherited order."""
+    assert o.ArtifactRef[int] is o.ArtifactRef[int, int]
+    modules = {name.rpartition(".")[0] for name in PROJECTIONS}
+    for module in sorted(modules):
+        for obj in vars(importlib.import_module(module)).copy().values():
+            if (
+                isinstance(obj, type)
+                and obj.__module__ == module
+                and issubclass(obj, BaseModel)
+            ):
+                _, fields = o._layout(obj)
+                assert [key for _, key in fields] == list(obj.model_fields)

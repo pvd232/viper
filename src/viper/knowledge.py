@@ -23,6 +23,7 @@ from ._schema import SHA256, NonEmptyStr, ProtocolModel
 from ._storage_locks import file_lock
 from .ids import MetricId, StageId
 from .references import (
+    ArtifactRef,
     LocalFileRef,
     ResolvedArtifactPointerRef,
     ResolvedFileRef,
@@ -98,6 +99,7 @@ class JournalEvidence(ProtocolModel):
 
     kind: JournalEvidenceKind
     reference: ResolvedFileRef
+    citation: ArtifactRef | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class JournalSource(ProtocolModel):

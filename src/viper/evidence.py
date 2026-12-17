@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from ._ontology import ArtifactRef
 from ._schema import ProtocolModel, RelPath, RNGSeed
 from .artifact_values import ResolvedArtifact
 from .benchmark import BenchmarkResult, BenchmarkSpec
@@ -105,6 +106,7 @@ class MetricVerificationReceipt(ProtocolModel):
     metric_id: MetricId
     stage_id: StageId
     measurement: Measurement
+    citation: ArtifactRef | None = Field(default=None, exclude_if=lambda x: x is None)
     production: MetricExecutionReceipt
     recomputation: MetricExecutionReceipt
     comparator: FloatComparator
@@ -148,7 +150,7 @@ class MetricVerificationReceipt(ProtocolModel):
             for field in bindings
         ):
             raise ValueError("metric worker invocation bindings differ")
-        if self.production.value != self.measurement.value:
+        if self.production.value.hex() != self.measurement.value.hex():
             raise ValueError("production value differs from its measurement")
         latest = self.production.completed_at
         if self.recomputation.completed_at > latest:

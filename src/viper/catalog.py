@@ -6,11 +6,9 @@ import hashlib
 import json
 import math
 import sqlite3
-import struct
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from itertools import groupby
 from pathlib import Path
 from typing import Generic, Literal, TypeVar
 
@@ -18,6 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from . import ontology as o
 from ._discovery import terminal_records
+from ._measurement import citations, observations
 from ._projections import CATALOG
 from ._schema import (
     SHA256,
@@ -444,82 +443,21 @@ def _measurement_rows(
     source: CatalogRunSource, owners: o.Records
 ) -> Iterator[CatalogMeasurement]:
     """Number verified JSONL records in file order before querying the catalog."""
-    rows = zip(
-        source.verified.measurements,
-        source.verified.measurement_references,
-        strict=True,
-    )
-    # verify_attempt_files emits contiguous records for each unique file.
-    for reference, records in groupby(rows, key=lambda row: row[1]):
-        stream = tuple(row for row, _ in records)
-        first = stream[0]
-        scope = (
-            f"history/{first.run_id}/{first.attempt_id}/"
-            f"{first.stage_id}/{first.metric_id}"
+    verified = source.verified
+    for measurement, reference, ordinal, citation in observations(
+        verified.measurements,
+        verified.measurement_references,
+        verified.plan.experiment.metrics,
+        owners,
+    ):
+        yield CatalogMeasurement(
+            run=source.reference,
+            measurement=reference,
+            citation=citation,
+            origin="executed",
+            ordinal=ordinal,
+            **measurement.model_dump(),
         )
-        spec = next(
-            (
-                m
-                for m in source.verified.plan.experiment.metrics
-                if m.metric_id == first.metric_id
-            ),
-            None,
-        )
-        definition = owners.publish(
-            o.Definition(
-                purpose="metric",
-                implementation=document_digest(spec)
-                if spec
-                else reuse_digest({"metric": first.metric_id}),
-                inputs=("context",),
-                outputs=(first.metric_id,),
-            )
-        )
-        calls = []
-        for row in stream:
-            if (row.run_id, row.attempt_id, row.stage_id, row.metric_id) != (
-                first.run_id,
-                first.attempt_id,
-                first.stage_id,
-                first.metric_id,
-            ):
-                raise o.PublicationError("mixed history scope")
-            context = owners.publish(
-                o.Data(
-                    format="viper/observation-context/1",
-                    content=row.model_dump_json(exclude={"value"}).encode(),
-                )
-            )
-            calls.append(
-                o.Application(definition=definition, arguments=(("context", context),))
-            )
-        request = owners.issue(o.Assignment(scope=scope, calls=tuple(calls)))
-        history = owners._archive(
-            o.History(
-                scope=request.digest,
-                observations=tuple(
-                    o.MetricResult(
-                        producer=request.select(i),
-                        fields=(
-                            (
-                                row.metric_id,
-                                int.from_bytes(struct.pack(">d", row.value), "big"),
-                            ),
-                        ),
-                    )
-                    for i, row in enumerate(stream)
-                ),
-            )
-        )
-        for ordinal, measurement in enumerate(stream):
-            yield CatalogMeasurement(
-                run=source.reference,
-                measurement=reference,
-                citation=history.select(ordinal),
-                origin="executed",
-                ordinal=ordinal,
-                **measurement.model_dump(),
-            )
 
 
 def _query_key(query: BaseModel) -> str:
@@ -816,6 +754,12 @@ def _write_benchmark_source(
     benchmark_id = source.verified.run.plan.run.benchmark_id
     if benchmark_id is None:
         raise ValueError("verified benchmark run has no benchmark ID")
+    records = o.Records(connection)
+    specs = {m.metric_id: m for m in source.verified.run.plan.experiment.metrics}
+    for row in source.verified.confirmation_measurements:
+        spec = specs.get(row.metric_id)
+        if spec is not None and spec.dependencies:
+            citations((row,), spec, records)
     benchmark = CatalogBenchmark(
         result=source.reference,
         benchmark_id=benchmark_id,

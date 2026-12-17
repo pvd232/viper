@@ -128,6 +128,12 @@ def _layout(model: type) -> tuple[str, tuple[tuple[str, str], ...]]:
             parts.update((key, part) for part, key in fields)
     if concept is None:
         raise PublicationError("unmapped declaration")
+    if issubclass(model, BaseModel):
+        # Pydantic resolves generic parameters and inherited order. Exclude
+        # private trust state such as a verified run ID from reconstruction.
+        if set(model.model_fields) != {k for k in parts if not k.startswith("_")}:
+            raise PublicationError("different runtime model fields")
+        return concept, tuple((parts[key], key) for key in model.model_fields)
     return concept, tuple((part, key) for key, part in parts.items())
 
 
@@ -420,7 +426,7 @@ class Records:
         """Preserve positions without publishing a separate owner for each row."""
         return self._seal(history, archived=False)
 
-    def _archive(self, record: History | ReferenceResult) -> ArtifactRef:
+    def _archive(self, record: History | ReferenceResult | MetricResult) -> ArtifactRef:
         """Import only terminal records admitted by the native run verifier."""
         if isinstance(record, History):
             return self._seal(record, archived=True)

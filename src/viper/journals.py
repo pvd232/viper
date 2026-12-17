@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import viper._subprocess as subprocess
 
+from ._measurement import observations
 from ._offload import current_session
 from ._schema import NonEmptyStr, ProtocolModel
 from ._source import RunFetcher
@@ -281,6 +282,17 @@ def publish_completed_journal(
     # create different assertion/vector bytes just because the clock advanced.
     created_at = verified.result.completed_at
     declarations: list[JournalAssertion] = []
+    occurrences = (
+        tuple(
+            observations(
+                verified.measurements,
+                verified.measurement_references,
+                verified.plan.experiment.metrics,
+            )
+        )
+        if any("metric" in p.fields for p in passages)
+        else ()
+    )
     for passage in passages:
         evidence = [JournalEvidence(kind="run", reference=run)]
         if "metric" not in passage.fields and any(
@@ -289,10 +301,8 @@ def publish_completed_journal(
             raise ValueError("journal Stage/Epoch/Step selectors require Metric")
         if "metric" in passage.fields:
             selected = [
-                (measurement, reference)
-                for measurement, reference in zip(
-                    verified.measurements, verified.measurement_references, strict=True
-                )
+                (reference, citation)
+                for measurement, reference, _, citation in occurrences
                 if measurement.metric_id == passage.fields["metric"]
                 and (
                     "stage" not in passage.fields
@@ -309,10 +319,11 @@ def publish_completed_journal(
             ]
             if not selected:
                 raise ValueError("journal measurement selector has no saved match")
-            references = {reference.sha256: reference for _, reference in selected}
             evidence.extend(
-                JournalEvidence(kind="measurement", reference=references[key])
-                for key in sorted(references)
+                JournalEvidence(
+                    kind="measurement", reference=reference, citation=citation
+                )
+                for reference, citation in selected
             )
         assertion = JournalAssertion(
             assertion_id=f"journal-{source.sha256}-{passage.byte_start}-{run.sha256}",

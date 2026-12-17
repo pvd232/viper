@@ -52,6 +52,9 @@ run_cmd do
   let claims := #[
     ``Ontology.Relations.unique_names,
     ``Ontology.Relations.emitted,
+    ``Ontology.Mapping.exchange_twice,
+    ``Ontology.Mapping.recover_name,
+    ``Ontology.Mapping.distinct_names,
     ``Ontology.Mapping.checked,
     ``Ontology.Mapping.module_names,
     ``Ontology.Mapping.class_names,

@@ -263,6 +263,10 @@ def check_replies(
     """Replay an exact CPU result and reject altered fields, traces or failures."""
     expected = execute(request, plan, sharing=sharing, flush_after=flush_after)
     if not cs.same(result, expected):
+        # A different worker changes both the plan witness and the occurrence.
+        # Diagnose that ownership violation before comparing optimization costs.
+        if type(result) is Result and not cs.same(result.fields, expected.fields):
+            raise VerificationError("VR-TILE ordered field or worker differs")
         if type(result) is Result and not cs.same(result.decision, expected.decision):
             raise VerificationError("VR-PLAN changed alternatives, costs or winner")
         raise VerificationError("VR-TILE result differs from checked execution")

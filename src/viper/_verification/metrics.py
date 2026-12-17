@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Literal, cast
 
+from .._measurement import citations
 from ..benchmark import (
     ArtifactComparisonReceipt,
     BenchmarkMetricResult,
@@ -248,7 +249,14 @@ def verify_recomputed_metrics(
                     "requires exactly one measurement"
                 )
             assert receipt is not None
-            if receipt.measurement != recorded[0]:
+            if (
+                receipt.citation is not None
+                and receipt.citation != citations(recorded, metric)[0]
+            ):
+                raise VerificationError("metric receipt selects a different occurrence")
+            if receipt.measurement != recorded[0] or (
+                receipt.measurement.value.hex() != recorded[0].value.hex()
+            ):
                 raise VerificationError(
                     f"metric {metric_id!r} receipt embeds a different measurement"
                 )
@@ -387,6 +395,8 @@ def benchmark_metric_results(
         results.append(
             BenchmarkMetricResult(
                 metric_id=metric_id,
+                candidate_citation=candidate_receipt.citation,
+                confirmation_citation=confirmation_receipt.citation,
                 candidate_verification=candidate_ref,
                 confirmation_verification=confirmation_ref,
                 candidate_value=candidate_value,

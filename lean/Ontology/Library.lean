@@ -291,6 +291,11 @@ private def m__local_scope : Module :=
 
   ], ["local_scope_root", "scoped_local_resolution"]⟩
 
+private def m__measurement : Module :=
+  ⟨"_measurement.py", [
+
+  ], ["citations", "observations"]⟩
+
 private def m__metric_signature : Module :=
   ⟨"_metric_signature.py", [
     ⟨"MetricSignature", .signature, ["ProtocolModel"], [
@@ -1823,6 +1828,8 @@ private def m_benchmark : Module :=
     ], ["validate_passed"]⟩,
     ⟨"BenchmarkMetricResult", .result, ["ProtocolModel"], [
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
+      ⟨"candidate_citation", .fields, (.either (.name "ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
+      ⟨"confirmation_citation", .fields, (.either (.name "ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
       ⟨"candidate_verification", .fields, (.name "ResolvedFileRef"), none⟩,
       ⟨"confirmation_verification", .fields, (.name "ResolvedFileRef"), none⟩,
       ⟨"candidate_value", .fields, (.name "float"), (some "Field(allow_inf_nan=False)")⟩,
@@ -2041,6 +2048,7 @@ private def m_evidence : Module :=
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
       ⟨"measurement", .evidence, (.name "Measurement"), none⟩,
+      ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
       ⟨"production", .evidence, (.name "MetricExecutionReceipt"), none⟩,
       ⟨"recomputation", .evidence, (.name "MetricExecutionReceipt"), none⟩,
       ⟨"comparator", .constraints, (.name "FloatComparator"), none⟩,
@@ -2703,7 +2711,8 @@ private def m_knowledge : Module :=
     ], ["validate_components"]⟩,
     ⟨"JournalEvidence", .view, ["ProtocolModel"], [
       ⟨"kind", .context, (.name "JournalEvidenceKind"), none⟩,
-      ⟨"reference", .fields, (.name "ResolvedFileRef"), none⟩
+      ⟨"reference", .fields, (.name "ResolvedFileRef"), none⟩,
+      ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩
     ], []⟩,
     ⟨"JournalSource", .view, ["ProtocolModel"], [
       ⟨"document", .fields, (.name "ResolvedFileRef"), (some "Field(description='Retained original UTF-8 Markdown revision.')")⟩,
@@ -2887,7 +2896,7 @@ private def m_metrics : Module :=
       ⟨"measured_at", .producer, (.name "AwareDatetime"), none⟩,
       ⟨"epoch", .producer, (.either (.name "int") (.name "None")), (some "Field(default=None, ge=0)")⟩,
       ⟨"step", .producer, (.either (.name "int") (.name "None")), (some "Field(default=None, ge=0)")⟩
-    ], []⟩,
+    ], ["result"]⟩,
     ⟨"MetricError", .failure, ["RuntimeError"], [], []⟩,
     ⟨"MetricContext", .execution, ["Generic[MetricConfigT]"], [
       ⟨"config", .arguments, (.name "MetricConfigT"), none⟩,
@@ -3796,6 +3805,7 @@ def library : List Module := [
   m__jax_runtime,
   m__journal_encoder,
   m__local_scope,
+  m__measurement,
   m__metric_signature,
   m__modules,
   m__occurrence,

@@ -105,3 +105,40 @@ def exportModule (m : Module) : Json :=
         toJson (render f.annotation), toJson f.initial])])]
 
 end Ontology.Mapping
+
+namespace Ontology.Mapping
+
+abbrev Qualified := String × String
+
+/-- A legacy name and its replacement are two spellings of the same evidence.
+Keep the module in the key to distinguish equally named records. -/
+def renames : List (Qualified × Qualified) := [
+  (("_diagnostic.py", "DiagnosticRef"), ("_diagnostic.py", "DiagnosticReceipt")),
+  (("_portable_run.py", "MetricResult"), ("_portable_run.py", "MetricEvidence"))
+]
+
+def exchange (a b x : Qualified) :=
+  if x = a then b else if x = b then a else x
+
+theorem exchange_twice (a b x : Qualified) : exchange a b (exchange a b x) = x := by
+  unfold exchange
+  split <;> split <;> simp_all <;> split <;> simp_all
+
+def translate (pairs : List (Qualified × Qualified)) (x : Qualified) :=
+  pairs.foldl (fun n p => exchange p.1 p.2 n) x
+
+theorem recover_name (pairs : List (Qualified × Qualified)) (x : Qualified) :
+    translate pairs.reverse (translate pairs x) = x := by
+  induction pairs generalizing x with
+  | nil => rfl
+  | cons a as ih =>
+    simp only [translate, List.reverse_cons, List.foldl_cons, List.foldl_append,
+      List.foldl_nil] at *
+    rw [ih, exchange_twice]
+
+theorem distinct_names (x y : Qualified) :
+    translate renames x = translate renames y ↔ x = y := by
+  refine ⟨fun h => ?_, fun h => h ▸ rfl⟩
+  simpa only [recover_name] using congrArg (translate renames.reverse) h
+
+end Ontology.Mapping

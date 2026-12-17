@@ -8,6 +8,7 @@ def main : IO UInt32 := do
     IO.eprintln "invalid library declaration"
     return 1
   IO.println (Lean.toJson Ontology.Relations.exportSchema).compress
+  IO.println (Lean.toJson renames).compress
   for m in library do
     IO.println (exportModule m).compress
   return 0

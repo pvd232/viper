@@ -6,6 +6,7 @@ import importlib.util
 import inspect
 import math
 import os
+import struct
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
@@ -24,7 +25,7 @@ from ._metric_signature import (
     check_assignments,
     derive,
 )
-from ._ontology import MetricResult  # noqa: F401
+from ._ontology import ArtifactRef, MetricResult  # noqa: F401
 from ._schema import (
     ProtocolModel,
 )
@@ -139,6 +140,11 @@ class Measurement(ProtocolModel):
 
     epoch: int | None = Field(default=None, ge=0)
     step: int | None = Field(default=None, ge=0)
+
+    def result(self, producer: ArtifactRef) -> MetricResult:
+        """Preserve binary64 bits including signed zero under the original call."""
+        bits = int.from_bytes(struct.pack(">d", self.value), "big")
+        return MetricResult(producer=producer, fields=((self.metric_id, bits),))
 
 
 class MetricError(RuntimeError):
