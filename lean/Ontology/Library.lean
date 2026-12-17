@@ -774,7 +774,7 @@ private def m__portable_results : Module :=
       ⟨"cells", .fields, (.specialize "tuple" [(.name "Cell"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], ["save"]⟩,
     ⟨"_Session", .implementation, [], [], ["__init__", "binary", "read", "check", "bind", "project"]⟩
-  ], ["_publish", "load", "diagnose", "audit"]⟩
+  ], ["_publish", "_read", "diagnose", "load", "audit"]⟩
 
 private def m__portable_reuse : Module :=
   ⟨"_portable_reuse.py", [
@@ -783,15 +783,15 @@ private def m__portable_reuse : Module :=
 
 private def m__portable_run : Module :=
   ⟨"_portable_run.py", [
-    ⟨"MetricResult", .result, ["ProtocolModel"], [
+    ⟨"MetricEvidence", .evidence, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "3")]), (some "Field(description='Portable verification format.')")⟩,
       ⟨"path", .storage, (.name "RelPath"), (some "Field(description=\"Owning attempt's registered verification file.\")")⟩,
       ⟨"authorization", .evidence, (.name "Authorization"), (some "Field(description='Producing run, approved formula and two execution IDs.')")⟩,
-      ⟨"calculation", .fields, (.either (.name "execution.Record") (.name "Statistics")), (some "Field(description='Worker evidence or independently checked grouped statistics.')")⟩,
+      ⟨"calculation", .evidence, (.either (.name "execution.Record") (.name "Statistics")), (some "Field(description='Worker evidence or independently checked grouped statistics.')")⟩,
       ⟨"source", .source, (.either (.name "ResolvedFileRef") (.name "SummaryPlan")), (some "Field(description='Original file or ordered field selection for an audit.')")⟩,
       ⟨"checker", .evidence, (.name "ResolvedFileRef"), (some "Field(description='Pinned Lean checker for an audit.')")⟩
     ], ["check_evidence", "fields", "exact", "scalar", "__getitem__", "address"]⟩
-  ], ["result_path", "_matches", "decode_result", "_read_dependency", "execute", "for_origin", "for_attempt", "_match_output", "_from_pointer", "load", "installed_checker", "_trusted_checker", "trusted_binary", "replay"]⟩
+  ], ["result_path", "_matches", "decode_result", "_read_dependency", "execute", "measure", "_execute", "for_origin", "for_attempt", "_match_output", "_from_pointer", "load", "installed_checker", "_trusted_checker", "trusted_binary", "replay", "_request", "_issue", "_result", "_publish", "cite", "read_result", "evidence", "value", "retain_check"]⟩
 
 private def m__portable_scalar : Module :=
   ⟨"_portable_scalar.py", [
@@ -974,7 +974,7 @@ private def m__portable_summary : Module :=
     ], ["save"]⟩,
     ⟨"Member", .selector, ["ProtocolModel"], [
       ⟨"observation", .selector, (.name "Observation"), none⟩,
-      ⟨"address", .selector, (.either (.name "MeasurementAddress") (.name "None")), none⟩,
+      ⟨"address", .selector, (.either (.either (.name "ArtifactRef") (.name "MeasurementAddress")) (.name "None")), none⟩,
       ⟨"decision", .selector, (.specialize "Literal" [(.name "'excluded'"), (.name "'reversal'"), (.name "'tie'"), (.name "'positive'")]), none⟩
     ], []⟩,
     ⟨"SummaryPlan", .definition, ["ProtocolModel"], [
@@ -2918,7 +2918,7 @@ private def m_ontology : Module :=
   ⟨"ontology.py", [
     ⟨"PublicationError", .failure, ["RuntimeError"], [], []⟩,
     ⟨"Catalog", .implementation, [], [], ["__init__", "transaction"]⟩,
-    ⟨"Records", .implementation, [], [], ["__init__", "lookup", "_register", "_owner", "resolve", "read", "publish", "issue", "start", "_validate", "complete", "seal"]⟩
+    ⟨"Records", .implementation, [], [], ["__init__", "lookup", "_register", "attach", "link_check", "checks", "_owner", "resolve", "read", "publish", "issue", "start", "_validate", "complete", "seal"]⟩
   ], ["_digest", "_encode", "_decode", "reference", "_check", "_unique", "_layout", "project", "recover"]⟩
 
 private def m_outputs : Module :=

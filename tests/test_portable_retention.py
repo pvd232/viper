@@ -57,7 +57,7 @@ def test_automatic_recovery(local) -> None:
     assert result_id == original
     assert not (root / "bank.npz").exists()
     result = portable.load(result_id)
-    assert isinstance(result, portable.MetricResult)
+    assert isinstance(result, portable.MetricEvidence)
     assert isinstance(result.calculation, _portable_execution.Record)
     assert list(result.fields.items()) == [("separation", 1 / 3), ("distance", 1.0)]
     assert result.address("distance") == (
@@ -107,12 +107,12 @@ def test_public_metric_reads(local, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ArtifactStore, "resolve", locate)
     for _ in range(10):
         loaded = portable.load(result_id)
-        assert isinstance(loaded, portable.MetricResult)
+        assert isinstance(loaded, portable.MetricEvidence)
         assert loaded["separation"] == 1 / 3
     assert opened == [result_id] * 10
     assert not checks
     result = portable.audit(result_id)
-    assert isinstance(result, portable.MetricResult)
+    assert isinstance(result, portable.MetricEvidence)
     assert result["distance"] == 1.0
     assert opened[10:] == [result_id, result.source, result.checker]
     assert checks == [1]
@@ -149,7 +149,7 @@ def test_first_publication_wins(local, checker: Path, tmp_path: Path) -> None:
         _portable_run.execute(plan, artifact=source, checker=checker, origin=owner)
     assert _portable_run.for_origin(owner) == result_id
     loaded = portable.load(result_id)
-    assert isinstance(loaded, portable.MetricResult)
+    assert isinstance(loaded, portable.MetricEvidence)
     assert loaded["separation"] == 1 / 3
 
 
@@ -179,7 +179,7 @@ def test_checker_requires_independent_trust(local, monkeypatch: pytest.MonkeyPat
     _, _, result_id = local
     monkeypatch.setenv("VIPER_CHECKER_SHA256", "0" * 64)
     loaded = portable.load(result_id)
-    assert isinstance(loaded, portable.MetricResult)
+    assert isinstance(loaded, portable.MetricEvidence)
     assert loaded["distance"] == 1.0
     with pytest.raises(VerificationError, match="trusted installation"):
         portable.audit(result_id)

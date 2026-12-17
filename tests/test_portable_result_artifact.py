@@ -61,7 +61,9 @@ def test_attempt_binds_result(tmp_path: Path, checker: Path, monkeypatch):
     # A stage file alone cannot establish that its attempt succeeded.
     with pytest.raises(VerificationError, match="producing run pointer"):
         portable.load(result_id)
-    result = portable.MetricResult.model_validate_json(ArtifactStore().read(result_id))
+    result = portable.MetricEvidence.model_validate_json(
+        ArtifactStore().read(result_id)
+    )
     assert result.address("distance").file == result_id.stored_at.path
     assert result.address("distance").run_id == run.run_id
     assert result.address("distance").ordinal == 1

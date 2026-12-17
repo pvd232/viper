@@ -116,7 +116,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_results.Cell': ('view', (('fields', 'diagnostic_id'), ('fields', 'group'), ('fields', 'summary_id'), ('selector', 'field'), ('fields', 'value'))),  # noqa: E501
     'viper._portable_results.Report': ('view', (('fields', 'title'), ('context', 'kind'), ('selector', 'field'), ('fields', 'diagnostics'), ('fields', 'cells'))),  # noqa: E501
     'viper._portable_results._Session': ('implementation', ()),  # noqa: E501
-    'viper._portable_run.MetricResult': ('result', (('context', 'schema_version'), ('storage', 'path'), ('evidence', 'authorization'), ('fields', 'calculation'), ('source', 'source'), ('evidence', 'checker'))),  # noqa: E501
+    'viper._portable_run.MetricEvidence': ('evidence', (('context', 'schema_version'), ('storage', 'path'), ('evidence', 'authorization'), ('evidence', 'calculation'), ('source', 'source'), ('evidence', 'checker'))),  # noqa: E501
     'viper._portable_scalar.Constant': ('definition', (('definition', 'op'), ('definition', 'value'))),  # noqa: E501
     'viper._portable_scalar.ScalarInput': ('definition', (('definition', 'op'), ('definition', 'binding'))),  # noqa: E501
     'viper._portable_scalar.Add': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501

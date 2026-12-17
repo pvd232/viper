@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import struct
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -12,11 +13,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 
 from . import _portable_execution as execution
 from . import _portable_trace as tracing
 from . import diagnostics
+from . import ontology as o
 from ._cloud import canonical_json_bytes
 from ._diagnostic import Authorization, Origin
 from ._file_identity import identify_path, open_file
@@ -51,7 +53,7 @@ def _matches(reference: ResolvedFileRef, identity: FileIdentity) -> bool:
     return (reference.sha256, reference.bytes) == (identity.sha256, identity.bytes)
 
 
-class MetricResult(ProtocolModel):
+class MetricEvidence(ProtocolModel):
     """One ordered measurement or group summary with its audit dependencies."""
 
     schema_version: Literal[3] = Field(description="Portable verification format.")
@@ -172,9 +174,9 @@ class MetricResult(ProtocolModel):
         )
 
 
-def decode_result(document: object) -> MetricResult:
+def decode_result(document: object) -> MetricEvidence:
     """Decode JSON arrays through the strict wire schema after document resolution."""
-    return MetricResult.model_validate_json(json.dumps(document))
+    return MetricEvidence.model_validate_json(json.dumps(document))
 
 
 def _read_dependency(path: Path, identity: FileIdentity) -> bytes:
@@ -191,7 +193,25 @@ def execute(
     origin: Origin | None = None,
     run: RunPlan | None = None,
 ) -> ResolvedFileRef:
-    """Publish a verified result last. Its resolved reference is the result ID."""
+    """Return the physical evidence required by a native stage."""
+    return _execute(plan, artifact, checker, origin, run)[0]
+
+
+def measure(plan: Plan, artifact: Path, checker: Path) -> o.ArtifactRef:
+    """Publish and return a standalone result through a single worker launch."""
+    _, ref = _execute(plan, artifact, checker, None, None)
+    if ref is None:
+        raise VerificationError("missing standalone measurement")
+    return ref
+
+
+def _execute(
+    plan: Plan,
+    artifact: Path,
+    checker: Path,
+    origin: Origin | None,
+    run: RunPlan | None,
+) -> tuple[ResolvedFileRef, o.ArtifactRef | None]:
     store = ArtifactStore()
     owner = origin if origin is not None else diagnostics.new_origin("portable")
     key = result_path(owner, run)
@@ -202,6 +222,9 @@ def execute(
         if store.registry.references_at(key):
             raise VerificationError("metric output already published")
         auth = diagnostics._authorize(owner, execution.fingerprint(plan))
+        # Persist assignment before either worker starts. A failed launch leaves
+        # a recoverable authorization, with no completed outcome.
+        _issue(store, plan, auth)
         record = execution.compute_verified(plan, auth, artifact, checker)
 
         # Archive verified dependencies before making a result discoverable.
@@ -214,7 +237,7 @@ def execute(
                 checker_name: _read_dependency(checker, plan.checker),
             }
         )
-        result = MetricResult(
+        result = MetricEvidence(
             schema_version=3,
             path=key,
             authorization=auth,
@@ -222,7 +245,9 @@ def execute(
             source=deps[source_name],
             checker=deps[checker_name],
         )
-        return store.write({key: canonical_json_bytes(result)})[key]
+        physical = store.write({key: canonical_json_bytes(result)})[key]
+        # A managed publication requires the verified successful attempt.
+        return physical, _publish(store, result, physical) if run is None else None
 
 
 def for_origin(origin: Origin) -> ResolvedFileRef:
@@ -295,7 +320,7 @@ def _from_pointer(pointer: ArtifactPointer) -> ResolvedFileRef:
             return _match_output(producer.plan.run, attempt, stage.stage_id, selected)
 
 
-def load(result_id: ResolvedFileRef | ArtifactPointer) -> MetricResult:
+def load(result_id: ResolvedFileRef | ArtifactPointer) -> MetricEvidence:
     """Load an exact verified output without opening any audit dependencies."""
     managed = isinstance(result_id, ArtifactPointer)
     if isinstance(result_id, ArtifactPointer):
@@ -318,7 +343,7 @@ def load(result_id: ResolvedFileRef | ArtifactPointer) -> MetricResult:
                     "unregistered or ambiguous metric result artifact"
                 )
         raw = store.read(ref)
-        result = MetricResult.model_validate_json(raw)
+        result = MetricEvidence.model_validate_json(raw)
         if canonical_json_bytes(result) != raw:
             raise VerificationError("noncanonical metric result")
         if not managed and result.path != result_path(result.authorization.origin):
@@ -365,7 +390,7 @@ def trusted_binary(checker: ResolvedFileRef) -> Iterator[Path]:
         yield binary
 
 
-def replay(saved: MetricResult, source: Path, binary: Path) -> None:
+def replay(saved: MetricEvidence, source: Path, binary: Path) -> None:
     """Recover original rows and independently verify both retained executions."""
     if not isinstance(saved.calculation, execution.Record) or not isinstance(
         saved.source, ResolvedFileRef
@@ -374,3 +399,177 @@ def replay(saved: MetricResult, source: Path, binary: Path) -> None:
     execution.check_original(
         saved.calculation.plan, saved.authorization, saved.calculation, source, binary
     )
+
+
+_locator = TypeAdapter(ResolvedFileRef | ArtifactPointer)
+
+
+def _request(
+    plan: Plan, auth: Authorization
+) -> tuple[o.Definition, o.Data, o.Assignment]:
+    """Separate frozen behavior from concrete operands and issuance."""
+    spec = plan.model_dump(mode="json", include={"fields", "version", "rounding"})
+    formula = json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()
+    definition = o.Definition(
+        purpose="metric",
+        implementation=FileIdentity.from_bytes(formula).sha256,
+        inputs=("request",),
+        outputs=tuple(f.name for f in plan.fields),
+    )
+    data = o.Data(format="viper/portable-plan/1", content=plan.to_bytes())
+    app = o.Application(
+        definition=o.reference(definition), arguments=(("request", o.reference(data)),)
+    )
+    return (
+        definition,
+        data,
+        o.Assignment(scope="portable/" + auth.origin.file, calls=(app,)),
+    )
+
+
+def _issue(store: ArtifactStore, plan: Plan, auth: Authorization) -> o.ArtifactRef:
+    """Bind a single request before computing and keep issuance idempotent."""
+    definition, data, request = _request(plan, auth)
+    catalog = o.Catalog(store.registry)
+    with catalog.transaction(write=True) as records:
+        records.publish(definition)
+        records.publish(data)
+        assignment = records.issue(request)
+        records.attach(
+            "authorization",
+            assignment,
+            o.Data(
+                format="viper/portable-authorization/1",
+                content=canonical_json_bytes(auth),
+            ),
+        )
+    return assignment
+
+
+def _result(
+    plan: Plan, auth: Authorization, record: execution.Record
+) -> tuple[o.Execution, o.MetricResult]:
+    _, _, request = _request(plan, auth)
+    producer = o.Execution(
+        assignment=o.reference(request), starts=(auth.measurement, auth.verification)
+    )
+    return producer, o.MetricResult(
+        producer=o.reference(producer).select(0), fields=record.measurement.result
+    )
+
+
+def _publish(
+    store: ArtifactStore,
+    saved: MetricEvidence,
+    locator: ResolvedFileRef | ArtifactPointer,
+) -> o.ArtifactRef:
+    record = saved.calculation
+    if not isinstance(record, execution.Record):
+        raise VerificationError("expected a worker calculation")
+    producer, logical = _result(record.plan, saved.authorization, record)
+    with o.Catalog(store.registry).transaction(write=True) as records:
+        records.start(producer)
+        ref = records.complete(logical)
+        records.attach(
+            "portable",
+            ref,
+            o.Data(
+                format="viper/portable-evidence/1", content=_locator.dump_json(locator)
+            ),
+        )
+        return ref
+
+
+def cite(locator: ResolvedFileRef | ArtifactPointer) -> o.ArtifactRef:
+    """Bind a verified native result once, preserving both worker identities."""
+    saved = load(locator)
+    if not isinstance(saved.calculation, execution.Record):
+        raise VerificationError("expected original measurement")
+    store = ArtifactStore()
+    _issue(store, saved.calculation.plan, saved.authorization)
+    return _publish(store, saved, locator)
+
+
+def read_result(ref: o.ArtifactRef) -> o.MetricResult:
+    """Load the original two-field result without reopening numerical inputs."""
+    if ref.selector:
+        raise VerificationError("expected a whole metric result")
+    with o.Catalog(ArtifactStore().registry).transaction() as records:
+        result = records.read(ref, o.MetricResult)
+        if records.lookup("portable", ref.digest) is None:
+            raise VerificationError("unregistered portable measurement")
+        return result
+
+
+def evidence(ref: o.ArtifactRef) -> MetricEvidence:
+    """Reestablish producer, original registry membership and exact word order."""
+    result = read_result(ref)
+    with o.Catalog(ArtifactStore().registry).transaction() as records:
+        target = records.lookup("portable", ref.digest)
+        if target is None:
+            raise VerificationError("missing metric evidence")
+        location = records.read(target, o.Data)
+        if location.format != "viper/portable-evidence/1":
+            raise VerificationError("unexpected metric evidence")
+    saved = load(_locator.validate_json(location.content))
+    record = saved.calculation
+    if (
+        not isinstance(record, execution.Record)
+        or _result(record.plan, saved.authorization, record)[1] != result
+    ):
+        raise VerificationError("substituted measurement or producer")
+    return saved
+
+
+def value(ref: o.ArtifactRef) -> float:
+    """Select one finite binary64 value from the original published measurement."""
+    if len(ref.selector) != 1 or not isinstance(ref.selector[0], str):
+        raise VerificationError("expected one named field")
+    saved = read_result(o.ArtifactRef(digest=ref.digest))
+    word = dict(saved.fields).get(ref.selector[0])
+    if word is None:
+        raise VerificationError("unknown or undefined field")
+    return struct.unpack(">d", word.to_bytes(8, "big"))[0]
+
+
+def retain_check(ref: o.ArtifactRef, saved: MetricEvidence) -> o.ArtifactRef:
+    """Retain each successful independent audit separately from the measurement."""
+    with o.Catalog(ArtifactStore().registry).transaction(write=True) as records:
+        definition = records.publish(
+            o.Definition(
+                purpose="verification",
+                implementation=saved.checker.sha256,
+                inputs=("subject", "scope", "evidence"),
+                outputs=("verdict",),
+            )
+        )
+        scope = records.publish(
+            o.Data(
+                format="viper/portable-audit/1",
+                content=saved.authorization.plan.encode(),
+            )
+        )
+        proof = records.lookup("portable", ref.digest)
+        if proof is None:
+            raise VerificationError("missing audit evidence")
+        call = o.Application(
+            definition=definition,
+            arguments=(("subject", ref), ("scope", scope), ("evidence", proof)),
+        )
+        assignment = records.issue(
+            o.Assignment(scope=secrets.token_hex(16), calls=(call,))
+        )
+        check = records.start(
+            o.Execution(assignment=assignment, starts=(secrets.token_hex(16),))
+        )
+        outcome = records.complete(
+            o.VerificationResult(
+                producer=check.select(0),
+                fields=o.Verdict(
+                    decision="passed",
+                    reason="Both worker traces and exact fields replayed.",
+                ),
+            )
+        )
+        records.link_check(ref, outcome)
+        return outcome

@@ -233,6 +233,44 @@ class Records:
         self._cache[ref.digest] = decoded
         return ref
 
+    def attach(self, relation: str, subject: ArtifactRef, data: Data) -> ArtifactRef:
+        """Register evidence without letting storage locations enter the subject."""
+        _check(
+            relation in ("authorization", "portable", "migration"), "unexpected binding"
+        )
+        _check(not subject.selector, "expected a whole subject")
+        self.resolve(subject)
+        return self._register(data, (relation, subject.digest, 0))
+
+    def link_check(self, subject: ArtifactRef, check: ArtifactRef) -> None:
+        """Preserve each audit of this exact subject, including repeated verdicts."""
+        verification = self.read(check, VerificationResult)
+        app = self.read(verification.producer, Application)
+        _check(
+            not subject.selector
+            and bool(app.arguments)
+            and app.arguments[0] == ("subject", subject),
+            "different subject",
+        )
+        checks = self.checks(subject)
+        if check not in checks:
+            self._db.execute(
+                "INSERT INTO bindings VALUES ('check',?,?,?)",
+                (subject.digest, len(checks), check.digest),
+            )
+
+    def checks(self, subject: ArtifactRef) -> tuple[ArtifactRef, ...]:
+        """Read check references in publication order."""
+        _check(not subject.selector, "expected whole subject")
+        return tuple(
+            ArtifactRef(digest=row[0])
+            for row in self._db.execute(
+                "SELECT digest FROM bindings WHERE relation='check' "
+                "AND owner=? ORDER BY position",
+                (subject.digest,),
+            )
+        )
+
     def _owner(self, digest: str) -> ProtocolModel:
         if digest not in self._cache:
             row = self._db.execute(

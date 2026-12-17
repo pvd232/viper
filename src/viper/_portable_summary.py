@@ -16,10 +16,10 @@ from ._schema import NonEmptyStr, ProtocolModel
 from .artifact_values import ArtifactPointer
 from .evidence import VerificationError
 from .metrics import MeasurementAddress
-from .references import FileIdentity, ResolvedFileRef
+from .references import ArtifactRef, FileIdentity, ResolvedFileRef
 
 SummaryField = Literal["mean", "reversal_fraction"]
-MetricId = ResolvedFileRef | ArtifactPointer
+MetricId = ArtifactRef | ResolvedFileRef | ArtifactPointer
 
 
 class Observation(ProtocolModel):
@@ -59,7 +59,7 @@ class Member(ProtocolModel):
     """Bind membership to a field address and its exact classification."""
 
     observation: Observation
-    address: MeasurementAddress | None
+    address: ArtifactRef | MeasurementAddress | None
     decision: Literal["excluded", "reversal", "tie", "positive"]
 
 

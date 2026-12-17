@@ -11,9 +11,10 @@ from pydantic import Field, TypeAdapter, model_validator
 
 from . import _portable_run as run
 from . import diagnostics
+from . import ontology as o
 from ._cloud import canonical_json_bytes
 from ._portable_plan import Plan
-from ._portable_run import MetricResult
+from ._portable_run import MetricEvidence
 from ._portable_summary import (
     Diagnostic,
     Member,
@@ -41,9 +42,9 @@ class Metric(ProtocolModel):
         """Return the declared output order."""
         return tuple(f.name for f in self.plan.fields)
 
-    def measure(self, *, artifact: Path, checker: Path) -> ResolvedFileRef:
+    def measure(self, *, artifact: Path, checker: Path) -> o.ArtifactRef:
         """Publish through the same verified path as a standalone run."""
-        return run.execute(self.plan, artifact=artifact, checker=checker)
+        return run.measure(self.plan, artifact, checker)
 
 
 class Finding(ProtocolModel):
@@ -119,7 +120,7 @@ class Report(ProtocolModel):
             )
 
 
-Result = MetricResult | DiagnosticResult | Report
+Result = MetricEvidence | DiagnosticResult | Report
 _documents = TypeAdapter(DiagnosticResult | Report)
 _PREFIX = "portable/results/"
 
@@ -131,8 +132,10 @@ def _publish(document: DiagnosticResult | Report) -> ResolvedFileRef:
     return ArtifactStore().write({path: data})[path]
 
 
-def load(result_id: MetricId) -> Result:
+def _read(result_id: MetricId) -> Result:
     """Authenticate one saved result without resolving its upstream inputs."""
+    if isinstance(result_id, o.ArtifactRef):
+        return run.evidence(result_id)
     if not isinstance(
         result_id, ResolvedFileRef
     ) or not result_id.stored_at.path.startswith(_PREFIX):
@@ -180,12 +183,12 @@ class _Session:
         if ref in self.results:
             result = self.results[ref]
         else:
-            result = load(ref)
+            result = _read(ref)
         if not isinstance(result, expected):
             raise VerificationError("unexpected scientific result type")
         if (
             leaf
-            and isinstance(result, MetricResult)
+            and isinstance(result, MetricEvidence)
             and isinstance(result.source, SummaryPlan)
         ):
             raise VerificationError("expected original measurement")
@@ -202,7 +205,7 @@ class _Session:
                 raise VerificationError("different report values or lineage")
         elif isinstance(result, DiagnosticResult):
             for finding in result.findings:
-                saved = self.read(finding.summary_id, MetricResult)
+                saved = self.read(finding.summary_id, MetricEvidence)
                 if (
                     saved.source != finding.selection
                     or saved.calculation != finding.statistics
@@ -239,11 +242,15 @@ class _Session:
             address = None
             decision = "excluded"
             if row.metric_id is not None:
-                saved = self.read(row.metric_id, MetricResult, leaf=True)
+                saved = self.read(row.metric_id, MetricEvidence, leaf=True)
                 if not run._matches(saved.checker, checker):
                     raise VerificationError("different measurement checker")
                 q = saved.scalar(policy.field)
-                address = saved.address(policy.field)
+                address = (
+                    row.metric_id.select(policy.field)
+                    if isinstance(row.metric_id, o.ArtifactRef)
+                    else saved.address(policy.field)
+                )
                 rows.append((row.exclusion is None, q))
                 if row.exclusion is None:
                     decision = "reversal" if q < 0 else "tie" if q == 0 else "positive"
@@ -299,7 +306,7 @@ def diagnose(
             key = f"portable/checkers/{identity.sha256}"
             checker = ArtifactStore().write({key: data})[key]
         else:
-            checker = session.read(first, MetricResult, leaf=True).checker
+            checker = session.read(first, MetricEvidence, leaf=True).checker
         binary = session.binary(checker)
         pending: dict[str, bytes] = {}
         verified: list[tuple[str, SummaryPlan, Statistics]] = []
@@ -309,7 +316,7 @@ def diagnose(
             auth = diagnostics._authorize(owner, selection.fingerprint(checker))
             stats = summarize(rows, binary)
             path = run.result_path(owner)
-            metric = MetricResult(
+            metric = MetricEvidence(
                 schema_version=3,
                 path=path,
                 authorization=auth,
@@ -330,10 +337,20 @@ def diagnose(
         return _publish(DiagnosticResult(findings=findings))
 
 
-def audit(result_id: MetricId) -> Result:
+def load(result_id: MetricId) -> Result | o.MetricResult:
+    """Recover a logical result or read a historical physical document."""
+    if isinstance(result_id, o.ArtifactRef):
+        return run.read_result(result_id)
+    return _read(result_id)
+
+
+def audit(result_id: MetricId) -> Result | o.MetricResult:
     """Reproduce the complete dependency chain once per distinct ID per call."""
     with ExitStack() as stack:
         session = _Session(stack, verify=True)
-        result = load(result_id)
+        result = _read(result_id)
         session.check(result)
+        if isinstance(result_id, o.ArtifactRef) and isinstance(result, MetricEvidence):
+            run.retain_check(result_id, result)
+            return run.read_result(result_id)
         return result

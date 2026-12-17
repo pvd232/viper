@@ -14,7 +14,13 @@ import pytest
 from tests import test_portable_metric_reuse as examples
 from tests._documentation import ROOT, python_blocks
 from tests.test_portable_plan import _example
-from viper import _portable_execution, _portable_results, _portable_run, portable
+from viper import (
+    _portable_execution,
+    _portable_results,
+    _portable_run,
+    ontology,
+    portable,
+)
 from viper._portable_summary import Statistics, SummaryPlan
 from viper.evidence import VerificationError
 from viper.storage import ArtifactStore
@@ -87,8 +93,11 @@ def data(published, monkeypatch):
 def test_order_and_decisions(data):
     """Reject ambiguous fields and distinguish negative underflow from an exact tie."""
     metric, multi, (tiny, zero, _, _, other) = data
-    result = portable.audit(multi)
-    assert isinstance(result, portable.MetricResult)
+    logical = portable.audit(multi)
+    assert isinstance(logical, portable.MetricResult)
+    assert logical == portable.load(multi)
+    result = portable.evidence(multi)
+    assert isinstance(result, portable.MetricEvidence)
     assert (
         tuple(result.fields)
         == metric.fields
@@ -107,13 +116,19 @@ def test_order_and_decisions(data):
         result.scalar()
     with pytest.raises(VerificationError, match="unknown"):
         policy().save((row(multi, "x"),))
-    negative = portable.load(tiny)
-    assert isinstance(negative, portable.MetricResult)
+    negative = portable.evidence(tiny)
+    assert isinstance(negative, portable.MetricEvidence)
     assert negative["gap"] == 0 and math.copysign(1, negative["gap"]) == -1
     assert negative.scalar() == Fraction(-1, 2**1075)
-    a, b = portable.load(zero), portable.load(other)
-    assert isinstance(a, portable.MetricResult) and isinstance(b, portable.MetricResult)
-    assert a.exact == b.exact and zero != other and a.address("gap") != b.address("gap")
+    a, b = portable.evidence(zero), portable.evidence(other)
+    assert isinstance(a, portable.MetricEvidence) and isinstance(
+        b, portable.MetricEvidence
+    )
+    assert (
+        a.exact == b.exact
+        and zero != other
+        and zero.select("gap") != other.select("gap")
+    )
     saved = policy().save((row(tiny, "a"), row(zero, "b"), row(other, "c")))
     finding = portable.audit(saved)
     assert isinstance(finding, portable.DiagnosticResult)
@@ -138,7 +153,7 @@ def test_summary_evidence(data):
     assert isinstance(saved, portable.DiagnosticResult)
     group, excluded = saved.findings
     metric = portable.audit(group.summary_id)
-    assert isinstance(metric, portable.MetricResult)
+    assert isinstance(metric, portable.MetricEvidence)
     assert isinstance(metric.source, SummaryPlan) and metric.source == group.selection
     assert metric.exact["mean"] == 1 + Fraction(3, 2**54)
     assert metric["mean"] == 1.0000000000000002
@@ -146,7 +161,7 @@ def test_summary_evidence(data):
     assert group.statistics.denominator == 2
     assert [m.observation.metric_id for m in metric.source.members] == [left, right]
     empty = portable.audit(excluded.summary_id)
-    assert isinstance(empty, portable.MetricResult)
+    assert isinstance(empty, portable.MetricEvidence)
     assert isinstance(empty.calculation, Statistics)
     assert empty.calculation.denominator == 0
     assert empty.fields == {"mean": None, "reversal_fraction": None}
@@ -288,8 +303,8 @@ def test_reject_substitution(data):
 def test_wrong_exact_same_bits(data, monkeypatch):
     """Even two consistent forged operands with the original bits fail Lean replay."""
     _, _, (tiny, *_) = data
-    metric = portable.load(tiny)
-    assert isinstance(metric, portable.MetricResult)
+    metric = portable.evidence(tiny)
+    assert isinstance(metric, portable.MetricEvidence)
     saved = metric.calculation
     assert isinstance(saved, _portable_execution.Record)
     forged = {"exact": (("gap", Fraction(-1, 2**1076)),)}
@@ -332,11 +347,11 @@ def test_bad_denominator(data):
     assert isinstance(result, portable.DiagnosticResult)
     group = result.findings[0]
     saved = portable.load(group.summary_id)
-    assert isinstance(saved, portable.MetricResult)
+    assert isinstance(saved, portable.MetricEvidence)
     document = saved.model_dump(mode="json")
     document["calculation"]["denominator"] = 2
     with pytest.raises(ValueError, match="retained decisions"):
-        portable.MetricResult.model_validate(document)
+        portable.MetricEvidence.model_validate(document)
 
 
 def test_missing_dependency(data, monkeypatch):
@@ -356,3 +371,23 @@ def test_missing_dependency(data, monkeypatch):
     assert portable.load(ref) == report
     with pytest.raises(FileNotFoundError, match="missing original"):
         portable.audit(ref)
+
+
+def test_repeated_audit(data):
+    """Keep completed checks distinct even when the result and verdict agree."""
+    _, ref, _ = data
+    catalog = ontology.Catalog(ArtifactStore().registry)
+    with catalog.transaction() as records:
+        previous = records.checks(ref)
+    original = portable.load(ref)
+    assert portable.audit(ref) == portable.audit(ref) == original
+    with catalog.transaction() as records:
+        checks = records.checks(ref)
+        assert checks[:-2] == previous
+        assert checks[-2] != checks[-1]
+        for check in checks[-2:]:
+            verdict = records.read(check, ontology.VerificationResult)
+            assert verdict.fields.decision == "passed"
+            assert records.read(verdict.producer, ontology.Application).arguments[
+                0
+            ] == ("subject", ref)

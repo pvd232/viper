@@ -117,8 +117,8 @@ Use the result ID retained by the producing run. Several diagnostics can reuse t
 from viper import portable
 
 result = portable.load(result_id)
-score = result["separation"]
-address = result.address("separation")
+address = result_id.select("separation")
+score = portable.value(address)
 ```
 
 VIPER authenticates the saved bytes against the trusted reference and checks the result's internal bindings. The original input and Lean checker can stay offline. A failed load raises an error. Only an explicit audit requests fresh numerical verification.
@@ -133,7 +133,7 @@ VIPER retrieves the pinned input and checker from the artifact store, reconstruc
 
 ### What VIPER retains
 
-The private publisher verifies both worker replies before saving the input, checker and versioned `MetricResult` through `ArtifactStore`. Each result contains its plan, ordered field bits, authorizations, traces and references to both audit dependencies. Each field has a `MeasurementAddress`. A `DiagnosticResult` retains membership and summary IDs. A `Report` selects a stored field from its diagnostics.
+The publisher registers an assignment before starting the workers. A completed measurement yields an `ArtifactRef`. Its digest identifies the producer and the complete ordered field payload. Use `result_id.select("gap")` to cite a field. `portable.load` reads the two-field result and `portable.evidence` authenticates its versioned physical record, including the plan, authorizations, worker traces and dependencies. Each successful `portable.audit` records a separate verdict against the original result. Historical stage outputs require their verified run pointer.
 
 A managed `ArtifactPointer` must identify the exact output listed in the successful attempt's `metric_verification_files` and the stage's artifacts. For standalone results, the native workspace inventory must independently list exactly the supplied `ResolvedFileRef` at the authorized output path. Managed reads require the producing run's pointer. Keep the workspace inventory and the run reference separate from editable result storage. W1-PB-07 will connect stage measurements and standalone evaluation to this publisher. Local retention lasts only as long as the artifact store keeps all three files.
 
@@ -185,7 +185,7 @@ replayed = portable.audit(table_id)
 
 `load` authenticates one artifact. A report stores a table or figure projection with the exact value, diagnostic, group, summary ID and field for every cell or mark. Rendering belongs to the application. Use `audit` to follow every saved dependency, including excluded measurements, and replay the numerical checks. Each invocation checks shared inputs once. The caller supplies the authorized subject-to-ID map and the scientific grouping rule. The BAMI adapter independently compares that inventory against each saved selection.
 
-Use `result.scalar(name)` for exact comparisons. For empty groups, `summary.fields` retains two `None` values and scalar access raises an error. When all attempted measurements failed, retain a reason for every missing input. VIPER pins the installed checker for that diagnostic.
+Use `portable.evidence(result_id).scalar(name)` for exact comparisons. For empty groups, `summary.fields` retains two `None` values and scalar access raises an error. When all attempted measurements failed, retain a reason for every missing input. VIPER pins the installed checker for that diagnostic.
 
 ### Keeping all seven fields
 
