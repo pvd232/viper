@@ -1,0 +1,11 @@
+name, uuid, driver_version, compute_cap
+NVIDIA L4, GPU-1198665a-808d-7d73-e2cc-661556dd5956, 580.196.07, 8.9
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2025 NVIDIA Corporation
+Built on Wed_Apr__9_19:24:57_PDT_2025
+Cuda compilation tools, release 12.9, V12.9.41
+Build cuda_12.9.r12.9/compiler.35813241_0
+f2160fb149d46ebe875e51b5a6326c4a27d9957c2dd5a399c6f58bc410f21ee7  moments.cu
+53359c5d6e0b011697b8fa25a345d7559cf2e0e9f9f908becaf7b73ec62659b4  moments
+a6bbacf996714e777d920891053c3ecbae123a9004f058cb801cba2fe2678071  invalid.cu
+6a81c520876ba0f5ffae2e6885a6706446516dffad98555a738a55d506057590  invalid

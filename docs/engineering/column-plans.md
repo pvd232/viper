@@ -294,6 +294,35 @@ exercise these failures. The [routing proofs](../../lean/Portable/Certification/
 cover authorization, exact retry and rejection given the observed signals.
 The numerical validity of a reported bound remains a separate obligation.
 
+## Optional CUDA moment proposals
+
+The [column compiler](../../src/viper/_portable_columns.py) accepts an explicit
+[device policy](../../src/viper/_portable_screen.py) for binary32 squared
+distance and population variance. The caller checks capability before
+preparation and supplies a launcher and exact CPU authorization. A missing
+launcher denotes a pre-dispatch miss. An explicit device request for an
+unsupported expression fails. Existing callers keep their CPU behavior.
+
+The [CUDA producer](../../src/viper/_portable_moments.cu) computes directed
+binary64 bounds from finite binary32 inputs. Each invocation sends a fresh
+16-byte execution ID, the VSC2 header and the source words. The reply echoes
+the ID and supplies four columns in row order. The two binary64 endpoints
+precede their two nearest-even binary32 casts. All fields use little-endian
+encoding. A launch, copy or synchronization error ends the attempt.
+
+Before any retry, the [Lean proposal checker](../../lean/Portable/Certification/DeviceBounds.lean)
+reconstructs the exact value from the host's saved input bytes. It checks
+both bounds and both casts. Equal casts determine the unique rounded answer.
+Different casts require an authorized exact retry for that row. Failure of
+the enclosure check rejects the batch, even when a retry would produce
+the right answer. Both endpoint casts must be finite. The usual VSC2 check
+then verifies every final word. The host assigns separate execution IDs
+to the proposal and refinement under one owner.
+
+The [L4 replay](../../evidence/portable-compiler/W1-PB-08/20261217-ce339f5d/verification.md)
+covers both operations. This path sits below the managed metric API and
+issues no managed measurement receipt.
+
 ## Independent signed audit
 
 The [offline checker](../../lean/Portable/Certification/ColumnAudit.lean)

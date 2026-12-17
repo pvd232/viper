@@ -80,6 +80,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define which operations return a vector and which return a number. Combine them to express squared distance and restart separation. |
 | [Portable/Certification/ColumnPlans.lean](../../lean/Portable/Certification/ColumnPlans.lean) | Prove scoped column identities, bounded digit products and the interval selection rule. |
 | [Portable/Certification/ColumnAudit.lean](../../lean/Portable/Certification/ColumnAudit.lean) | Verify signed binary32 results against exact source expressions in audit packets. |
+| [Portable/Certification/DeviceBounds.lean](../../lean/Portable/Certification/DeviceBounds.lean) | Verify both endpoint casts and the enclosure before any device retry. |
 | [Portable/Certification/Screen.lean](../../lean/Portable/Certification/Screen.lean) | Check binary32 moment packets and prove enclosure, global nearest-even rounding and stability. |
 | [Portable/Certification/VectorPlanes.lean](../../lean/Portable/Certification/VectorPlanes.lean) | Prove split bounds, exact SIMD reduction and scaled reconstruction. |
 | [Portable/Certification/ExactColumns.lean](../../lean/Portable/Certification/ExactColumns.lean) | Prove affine folding, exact reconstruction and the bounds on fused products. |
@@ -287,6 +288,7 @@ that the runtime observer saw every event.
 | [_portable_columns.py](../../src/viper/_portable_columns.py) | Prepare immutable typed columns, preserve domain checks and select a numerical route. |
 | [_portable_tensors.py](../../src/viper/_portable_tensors.py) | Verify FX nodes and closed JAX expressions against the admitted source before sharing the exact CPU evaluator. |
 | [_portable_numpy.py](../../src/viper/_portable_numpy.py) | Check NumPy dispatch against admitted source and lower ordered fields to the existing expression language. |
+| [_portable_moments.cu](../../src/viper/_portable_moments.cu) | Propose outward binary64 bounds and binary32 endpoint casts on CUDA. |
 | [_portable_moments.py](../../src/viper/_portable_moments.py) | Evaluate digit reductions and refine ambiguous binary32 distances and variances. |
 | [_portable_screen.py](../../src/viper/_portable_screen.py) | Bind screened and refined words to immutable sources and replay their exact trace through Lean. |
 | [_portable_batch.py](../../src/viper/_portable_batch.py) | Authenticate each call and replay the complete ordered response before returning a batch. |
@@ -323,6 +325,7 @@ The examples run separately from the library. Their paths are relative to the [e
 | [setup.py](../../setup.py) | Prepare versioned package-description links and installation instructions for distribution. |
 | [tools/generate_lean_models.py](../../tools/generate_lean_models.py) | Turn the Lean description into Python classes and a list of operations. Compare them with existing files unless the user requests a rewrite. |
 | [tools/verify_lean.py](../../tools/verify_lean.py) | Build Lean, replay proofs, check the axioms used by the listed theorems and compare the generated files. |
+| [tools/verify_device_bounds.py](../../tools/verify_device_bounds.py) | Exercise a live CUDA moment kernel and the invalid-launch control. |
 | [tools/verify_portable_output.py](../../tools/verify_portable_output.py) | Run the restart calculation and record the hashes of the source, inputs, executable and results. |
 | [test_impact.py](../../src/viper/test_impact.py) | Select tests from repository-neutral declaration relationships. |
 | [tools/build_test_impact_graph.py](../../tools/build_test_impact_graph.py) | Build the declaration graph with VIPER's retained CodeQL/AST analyzer. |
@@ -465,6 +468,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Reject two identical wrong scores and a correct cosine calculated from the wrong row. |
 | [test_portable_expression.py](../../tests/test_portable_expression.py) | Check the formulas that Python builds, saves and reads. Reject reversed columns, unknown operations, repeated positions and invalid fractions. |
 | [PortableExamples.lean](../../tests/PortableExamples.lean) | Compare the six formulas from Python with the original Lean definitions. Detect swapped arguments even when the scores agree. |
+| [test_portable_device_bounds.py](../../tests/test_portable_device_bounds.py) | Reject invalid device replies and check retry authorization, ownership and final bits. |
 | [test_portable_columns.py](../../tests/test_portable_columns.py) | Compare prepared arithmetic with exact answers and test strict domains, axes and reuse. |
 | [test_portable_vector_planes.py](../../tests/test_portable_vector_planes.py) | Exercise binary64 grid guards, fused reductions and fallback. |
 | [test_portable_exact_columns.py](../../tests/test_portable_exact_columns.py) | Check packed integer intermediate results and shifts against independent rational arithmetic. |

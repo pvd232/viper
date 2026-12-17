@@ -101,7 +101,10 @@ covers the array compiler from `5eb7db1a` and the three managed frontends.
 | ROUTE-02 | [Authorized exact retries and zero native re-entry](../lean/Portable/Certification/Fallback.lean), with [fault tests](../tests/test_portable_routing.py) |
 
 These checks assume [faithful runtime observations](../docs/engineering/numpy-capture.md#scope-of-certification).
-The capable-GPU retry and failure cases still require live device evidence.
+The [L4 run](../evidence/portable-compiler/W1-PB-08/20261217-ce339f5d/verification.md)
+covers binary32 distance and variance proposals, a forced exact CPU retry,
+a capability miss, a false bound and a failed device launch. The column path
+is opt-in. Managed metrics still need device dispatch and saved-run replay.
 The generated statuses below retain the existing acceptance records.
 Formal acceptance and integration with the evolving schema remain open.
 
