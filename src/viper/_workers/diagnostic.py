@@ -231,6 +231,10 @@ def _serve() -> None:
 
 if __name__ == "__main__" and sys.argv[1:] == ["--serve"]:
     _serve()
+elif __name__ == "__main__" and sys.argv[1:] == ["--portable-v2"]:
+    from .._portable_rational_replay import run_worker as run_rational_worker
+
+    sys.stdout.buffer.write(run_rational_worker(sys.stdin.buffer.read()))
 elif __name__ == "__main__" and sys.argv[1:] == ["--portable"]:
     from .._portable_execution import run_worker
 

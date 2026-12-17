@@ -1,3 +1,4 @@
+import Portable.Certification.RationalReplay
 import Portable.Certification.Planning
 import Portable.Certification.Radix
 import Portable.Certification.PackedDiagnostic
@@ -46,6 +47,8 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Rational.memo_occurrences,
+    ``Portable.Certification.Rational.version_two_replay,
     ``Portable.Certification.SparseResidual.support_mono,
     ``Portable.Certification.SparseResidual.shift_guard,
     ``Portable.Certification.SparseResidual.minimal_shift,

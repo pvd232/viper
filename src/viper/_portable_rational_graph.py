@@ -1,0 +1,290 @@
+"""Evaluate a typed v2 expression over exact, authenticated rows.
+
+Lean checks every original binding, axis and partial operation before evaluation.
+Intern only structurally equal syntax. Each application gets a fresh local cache.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from fractions import Fraction
+from math import prod
+from operator import add, mul, sub, truediv
+from typing import Literal
+
+from pydantic import ConfigDict, StrictInt
+
+from . import _portable_scalar_inputs as inputs
+from . import _portable_tree as tree
+from ._portable_projection import Member, Projection
+from ._portable_scalar import Constant, ScalarInput
+from ._portable_sharing import units
+from ._schema import ProtocolModel
+from .evidence import VerificationError
+
+Mode = Literal["reference", "shared"]
+Axis = tuple[str, ...]
+Path = tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Row:
+    axis: Axis
+    values: tuple[Fraction, ...]
+
+
+_Item = Fraction | _Row
+_Group = tuple[Member, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Series:
+    # An empty sequence still has an element type and possibly a vector width.
+    axis: Axis | None
+    values: tuple[_Item, ...]
+
+
+_Value = _Item | _Series
+
+
+class Graph(ProtocolModel):
+    """Preserve the whole syntax and identify every executed cache miss."""
+
+    model_config = ConfigDict(strict=True)
+    mode: Mode
+    occurrences: tuple[tuple[Path, StrictInt], ...]
+    nodes: tuple[tuple[str, tuple[StrictInt, ...]], ...]
+    visits: tuple[tuple[Path, StrictInt], ...]
+
+
+def _scalar(value: _Value) -> Fraction:
+    if not isinstance(value, Fraction):
+        raise VerificationError("VR-V2 expected a scalar")
+    return value
+
+
+def _row(value: _Value) -> _Row:
+    if not isinstance(value, _Row):
+        raise VerificationError("VR-V2 expected a vector")
+    return value
+
+
+def _series(value: _Value) -> _Series:
+    if not isinstance(value, _Series):
+        raise VerificationError("VR-V2 expected a series")
+    return value
+
+
+def _read(axis: Axis, m: Member) -> _Row:
+    return _Row(axis, tuple(Fraction(units(w), 1 << 149) for w in m.words))
+
+
+def _select(axis: Axis, group: _Group, positions: tuple[int, ...]) -> _Series:
+    by_column = {m.column: m for m in group}
+    return _Series(axis, tuple(_read(axis, by_column[i]) for i in positions))
+
+
+def _reduce(op: str, series: _Series) -> _Item:
+    values = series.values
+    if op == "count":
+        return Fraction(len(values))
+    if series.axis is not None:
+        rows = tuple(_row(v) for v in values)
+        return _Row(
+            series.axis,
+            tuple(
+                _scalar(_reduce(op, _Series(None, tuple(r.values[i] for r in rows))))
+                for i in range(len(series.axis))
+            ),
+        )
+    numbers = tuple(_scalar(v) for v in values)
+    if op == "product":
+        return prod(numbers, start=Fraction(1))
+    total = sum(numbers, Fraction(0))
+    if op == "sum":
+        return total
+    mean = total / len(numbers)
+    if op == "mean":
+        return mean
+    if op != "populationVariance":
+        raise VerificationError("VR-V2 unknown reduction")
+    return sum(((x - mean) ** 2 for x in numbers), Fraction(0)) / len(numbers)
+
+
+def _binary(op: str, a: _Value, b: _Value) -> Fraction:
+    if op in ("dot", "squaredDistance"):
+        left, right = _row(a), _row(b)
+        pairs = zip(left.values, right.values, strict=True)
+        return sum(
+            (x * y if op == "dot" else (x - y) ** 2 for x, y in pairs), Fraction(0)
+        )
+    f = {"add": add, "sub": sub, "mul": mul, "div": truediv}[op]
+    return f(_scalar(a), _scalar(b))
+
+
+def _bindings(
+    plan: inputs.ExpressionPlan, projection: Projection | None
+) -> tuple[dict[str, Fraction], dict[str, _Group]]:
+    constants: dict[str, Fraction] = {}
+    groups: dict[str, _Group] = {}
+    if projection is None:
+        return constants, groups
+    axis = projection.axis
+    members = iter(projection.groups)
+
+    def vector(binding: inputs.VectorReduction) -> _Row:
+        source = _select(axis, next(members), binding.positions)
+        return _row(_reduce(binding.reduction, source))
+
+    for arg in plan.bindings:
+        if isinstance(arg, inputs.GeometryBinding):
+            constants[arg.name] = _binary(arg.op, vector(arg.left), vector(arg.right))
+            continue
+        group = next(members)
+        if isinstance(arg, inputs.SourceBinding):
+            groups[arg.name] = group
+            continue
+        if isinstance(arg, inputs.ReducedBinding):
+            selected = _select(axis, group, arg.positions)
+            row = _row(_reduce(arg.reduction, selected))
+        elif isinstance(arg, inputs.IndexedBinding):
+            row = _row(_select(axis, group, arg.positions).values[arg.index])
+        else:
+            (member,) = group
+            row = _read(axis, member)
+        constants[arg.name] = row.values[axis.index(arg.coordinate)]
+    return constants, groups
+
+
+def _children(node: tree.Node) -> tuple[tree.Node, ...]:
+    match node:
+        case tree.Binary():
+            return node.left, node.right
+        case tree.Power():
+            return (node.base,)
+        case tree.Tabulate():
+            return node.cells
+        case tree.Coordinate() | tree.Coordinates():
+            return (node.vector,)
+        case tree.Reduce() | tree.Index():
+            return (node.source,)
+        case tree.Map():
+            return node.source, node.body
+        case tree.ZipWith():
+            return node.left, node.right, node.body
+        case _:
+            return ()
+
+
+def _axis(node: tree.Node, axis: Axis) -> Axis | None:
+    """Recover the typed result of an empty map without executing its body."""
+    if isinstance(node, (tree.Tabulate, tree.VectorInput)):
+        return node.axis
+    if isinstance(node, tree.Select):
+        return axis
+    if isinstance(node, (tree.Map, tree.ZipWith)):
+        return _axis(node.body, axis)
+    if (
+        isinstance(node, tree.Index)
+        or isinstance(node, tree.Reduce)
+        and node.op != "count"
+    ):
+        return _axis(node.source, axis)
+    return None
+
+
+def compute(
+    plan: inputs.ExpressionPlan, projection: Projection | None, mode: Mode
+) -> tuple[Fraction, Graph]:
+    """Keep paths separate from program slots and slots separate from visits."""
+    constants, groups = _bindings(plan, projection)
+    axis = projection.axis if projection else ()
+    occurrences: list[tuple[Path, int]] = []
+    nodes: list[tuple[str, tuple[int, ...]]] = []
+    expressions: list[tree.Node] = []
+    seen: dict[tree.Node, int] = {}
+    visits: list[tuple[Path, int]] = []
+
+    def compile_node(node: tree.Node, path: Path) -> int:
+        # Visit children even on a hit. Every original operand has an address.
+        children = tuple(
+            compile_node(child, (*path, i)) for i, child in enumerate(_children(node))
+        )
+        slot = seen.get(node) if mode == "shared" else None
+        if slot is None:
+            slot = len(nodes)
+            seen[node] = slot
+            nodes.append((node.op, children))
+            expressions.append(node)
+        occurrences.append((path, slot))
+        return slot
+
+    def run(root: int, env: dict[str, _Item], scope: Path) -> _Value:
+        cache: dict[int, _Value] = {}
+
+        def get(slot: int) -> _Value:
+            if slot not in cache:
+                value = apply(slot)
+                visits.append((scope, slot))
+                cache[slot] = value
+            return cache[slot]
+
+        def apply(slot: int) -> _Value:
+            node = expressions[slot]
+            op, edges = nodes[slot]
+            match node:
+                case Constant():
+                    return Fraction(node.value.numerator, node.value.denominator)
+                case ScalarInput():
+                    return (
+                        env[node.binding]
+                        if node.binding in env
+                        else constants[node.binding]
+                    )
+                case tree.VectorInput():
+                    if node.binding in env:
+                        return env[node.binding]
+                    (member,) = groups[node.binding]
+                    return _read(axis, member)
+                case tree.Select():
+                    return _select(axis, groups[node.binding], node.positions)
+                case tree.Binary():
+                    return _binary(op, get(edges[0]), get(edges[1]))
+                case tree.Power():
+                    return _scalar(get(edges[0])) ** node.exponent
+                case tree.Tabulate():
+                    return _Row(node.axis, tuple(_scalar(get(e)) for e in edges))
+                case tree.Coordinate():
+                    row = _row(get(edges[0]))
+                    return row.values[row.axis.index(node.name)]
+                case tree.Coordinates():
+                    return _Series(None, _row(get(edges[0])).values)
+                case tree.Index():
+                    return _series(get(edges[0])).values[node.index]
+                case tree.Reduce():
+                    return _reduce(op, _series(get(edges[0])))
+                case tree.Map() | tree.ZipWith():
+                    sources = [_series(get(e)).values for e in edges[:-1]]
+                    items: list[_Item] = []
+                    for i, args in enumerate(zip(*sources, strict=True)):
+                        local = {**env, "x": args[0]}
+                        if len(args) == 2:
+                            local["y"] = args[1]
+                        # Sibling applications cannot reuse each other's x or y.
+                        result = run(edges[-1], local, (*scope, slot, i))
+                        if isinstance(result, _Series):
+                            raise VerificationError("VR-V2 invalid body")
+                        items.append(result)
+                    return _Series(_axis(node.body, axis), tuple(items))
+            raise VerificationError("VR-V2 unsupported expression")
+
+        return get(root)
+
+    root = compile_node(plan.expression, ())
+    answer = _scalar(run(root, {}, ()))
+    return answer, Graph(
+        mode=mode,
+        occurrences=tuple(occurrences),
+        nodes=tuple(nodes),
+        visits=tuple(visits),
+    )

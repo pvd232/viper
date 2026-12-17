@@ -60,18 +60,24 @@ private def replay (mode : String) (text : String) : Except String Bool := do
 /-- Read the caller’s request in both modes, with the same depth limit. -/
 def main (args : List String) : IO UInt32 := do
   match args with
-  | ["--evaluate-scalar"] =>
+  | ["--evaluate-scalar"] | ["--evaluate-exact"] =>
     let text ← (← IO.getStdin).readToEnd
     let .ok document := Lean.Json.parse text | return 2
-    match Portable.Certification.Rational.readCalculation document with
+    match Portable.Certification.Rational.readExactWith Portable.Rational.Tree.named document with
     | .error reason =>
         IO.eprintln reason
         return 2
     | .ok none =>
         IO.println "false"
         return 1
-    | .ok (some result) =>
-        IO.println (Lean.toJson (result.bits, result.negative)).compress
+    | .ok (some q) =>
+        let some result := Portable.Rational.observe q | IO.println "false"; return 1
+        -- A worker can agree after rounding while disagreeing on the exact value.
+        let pair := Lean.toJson (result.bits, result.negative)
+        if args == ["--evaluate-exact"] then
+          IO.println (Lean.Json.arr #[pair, Lean.toJson q.num, Lean.toJson q.den]).compress
+        else
+          IO.println pair.compress
         return 0
   | ["--evaluate-batch"] =>
     let text ← (← IO.getStdin).readToEnd
