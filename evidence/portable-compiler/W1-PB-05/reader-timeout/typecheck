@@ -1,0 +1,2 @@
+ WARN PYTHONPATH environment variable is set to `/tmp/viper-pb05-reader.j3kSjIio/work/src:/tmp/viper-pb05-reader.j3kSjIio/work`. Checks in other environments may not include these paths.
+ INFO 0 errors (2 warnings not shown, use `--min-severity=warn` to see them)
