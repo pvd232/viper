@@ -11,6 +11,7 @@ from typing import overload
 
 import viper._subprocess as subprocess
 
+from .._cloud import ViperCloudRepository
 from .._graph import PromotionInventory, enroll_run
 from .._terminal import resolve_run_reference
 from ..authoring import RunPlanDraft, freeze_run_plan, freeze_stage_plan
@@ -25,7 +26,6 @@ from ..references import (
 )
 from ..repository import resolve_execution_path, resolve_root
 from ..storage import (
-    RunPromotionPolicy,
     TransferLimits,
     ViperCloudDestination,
     storage_root,
@@ -63,7 +63,7 @@ def promote_run_to_cloud(
     destination: ViperCloudDestination,
     *,
     root: Path | None = None,
-    policy: RunPromotionPolicy,
+    hosts: tuple[ViperCloudRepository, ...],
     limits: TransferLimits,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
     supporting_roots: tuple[
@@ -79,7 +79,7 @@ def promote_run_to_cloud(
     destination: ViperCloudDestination,
     *,
     root: Path | None = None,
-    policy: RunPromotionPolicy | None = None,
+    hosts: tuple[ViperCloudRepository, ...] | None = None,
     limits: TransferLimits | None = None,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
     supporting_roots: tuple[
@@ -91,7 +91,7 @@ def promote_run_to_cloud(
     """Publish exact saved run bytes and return their additional cloud references.
 
     The simple call publishes one local run through workspace settings.
-    policy selects additional hosts; limits bounds the separate copy process.
+    The hosts receive additional copies within the specified transfer limits.
     That form accepts several roots, checks required_files, and returns references
     in host order and then source-root order. Original publications and workspace
     settings remain unchanged. supporting_roots includes separately recorded source
@@ -105,16 +105,14 @@ def promote_run_to_cloud(
         )
     else:
         root = storage_root(root)
-    if policy is None:
+    if hosts is None:
         if (
             isinstance(source, tuple)
             or limits is not None
             or required_files is not None
             or supporting_roots
         ):
-            raise ValueError(
-                "multiple roots and copy limits require a promotion policy"
-            )
+            raise ValueError("multiple roots and copy limits require destination hosts")
         return _promote_run_to_cloud(root, source, destination)
     if limits is None:
         raise ValueError("additional graph publications require transfer limits")
@@ -130,7 +128,7 @@ def promote_run_to_cloud(
             supporting_roots=supporting_roots,
             required_files=dict(required_files or {}),
         ),
-        policy=policy,
+        hosts=hosts,
         destination=destination,
         limits=limits,
         trusted_source_repositories=trusted_source_repositories,
@@ -158,7 +156,7 @@ def promote_run_to_cloud(
     try:
         response = json.loads(completed.stdout.splitlines()[-1])
         published = []
-        for host, result in zip(policy.hosts, response["publications"], strict=True):
+        for host, result in zip(hosts, response["publications"], strict=True):
             if result["host"] != host.model_dump(mode="json"):
                 raise ValueError("publication host changed")
             if (

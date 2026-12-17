@@ -278,7 +278,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.execution._metric.MetricExecutionError': ('failure', ()),  # noqa: E501
     'viper.execution._metric.MetricWorkerContext': ('execution', (('context', 'schema_version'), ('context', 'repository_root'), ('producer', 'run'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('producer', 'stage'), ('definition', 'metric'), ('context', 'purpose'), ('context', 'member_names'), ('context', 'targets'), ('arguments', 'dependencies'), ('context', 'result_path'), ('context', 'reader_store'))),  # noqa: E501
     'viper.execution._metric.MetricWorkerResult': ('result', (('evidence', 'receipt'), ('fields', 'error'))),  # noqa: E501
-    'viper.execution._promotion.CopyRequest': ('application', (('context', 'schema_version'), ('arguments', 'repository_root'), ('source', 'inventory'), ('constraints', 'policy'), ('storage', 'destination'), ('arguments', 'limits'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
+    'viper.execution._promotion.CopyRequest': ('application', (('context', 'schema_version'), ('arguments', 'repository_root'), ('source', 'inventory'), ('constraints', 'hosts'), ('storage', 'destination'), ('arguments', 'limits'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
     'viper.execution._promotion_journal._Progress': ('implementation', (('context', 'schema_version'), ('behavior', 'operation_sha256'), ('storage', 'copies'), ('behavior', 'versions'))),  # noqa: E501
     'viper.execution._promotion_journal.PublicationJournal': ('implementation', ()),  # noqa: E501
     'viper.execution._promotion_transfer.TransferSpace': ('value', ()),  # noqa: E501
@@ -495,7 +495,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.storage.LocalStoreError': ('failure', ()),  # noqa: E501
     'viper.storage.StorageConfigurationError': ('failure', ()),  # noqa: E501
     'viper.storage.StorageSettings': ('policy', (('storage', 'destination'), ('storage', 'repository'), ('constraints', 'offload'))),  # noqa: E501
-    'viper.storage.RunPromotionPolicy': ('policy', (('constraints', 'hosts'),)),  # noqa: E501
     'viper.storage.TransferLimits': ('policy', (('constraints', 'staging_bytes'), ('constraints', 'cache_bytes'), ('constraints', 'connections'))),  # noqa: E501
     'viper.storage.ArtifactStore': ('implementation', ()),  # noqa: E501
     'viper.test_impact.TestSelection': ('value', (('value', 'tests'), ('value', 'unresolved'))),  # noqa: E501
@@ -721,7 +720,6 @@ PRODUCTS = frozenset((
     'viper.stages.StageDependencyRef',
     'viper.stages.StageImplementationRef',
     'viper.stages.StageResult',
-    'viper.storage.RunPromotionPolicy',
     'viper.storage.StorageSettings',
     'viper.storage.TransferLimits',
     'viper.test_impact.TestSelection',

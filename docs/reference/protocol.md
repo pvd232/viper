@@ -55,12 +55,27 @@ operation. The snapshot covers the instant before the scientific call. A reused 
 its producer’s observations.
 See the [runtime policy and receipts](../../src/viper/runtime.py).
 
+## Artifact identity and retrieval
+
+An `ArtifactPointer` points to a pinned run and a stage output. Authenticate
+the run at its canonical path, check the successful attempt and verify the
+producer binding before using `occurrence()`. Its `ArtifactRef` uses the
+original run document digest and the selector `(stage_id, artifact_name)`.
+An exact copy can move. A different encoding needs an independently verified pin.
+Two outputs can have identical bytes and still have different selectors.
+
+A `StoredFile` pairs a local, GCS or Hugging Face snapshot with a member
+path. The registry scopes each retention preference to the physical snapshot
+and selection. Verified copies may supply the bytes while the receipt retains
+its original reference. Git sources keep their repository and commit constraints.
+See the [storage proofs](../../lean/Ontology/Storage.lean).
+
 ## Input references
 
 | Type | Selects |
 | --- | --- |
-| `ExternalInputRef` | A repository file captured for the current run. |
-| `FutureInputRef` | An output from an earlier stage in the same run. |
+| `ExternalInputRef` | A relative repository path captured for the current run. |
+| `StageArtifactRef` | An output from an earlier stage in the same run. |
 | `StoredInputRef` | An artifact from a verified earlier run. |
 
 Once resolved, both planned producer inputs become a
@@ -81,7 +96,7 @@ content, not independent source authenticity. Subsequent attempts of the same
 plan must enforce the previously sealed identity.
 
 A computation stage may set `input_roots="download"`. Before VIPER reuses or starts that
-stage, `verify_download_source_closure()` follows same-run `FutureInputRef` producers,
+stage, `verify_download_source_closure()` follows same-run `StageArtifactRef` producers,
 prior-run `StoredInputRef` producers, and exact stage-reuse sources. It rejects
 `ExternalInputRef` leaves and accepts the stage only when every terminal leaf is a
 `DownloadResult` receipt whose request, body reference, and artifact reference

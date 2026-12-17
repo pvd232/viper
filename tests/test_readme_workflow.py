@@ -762,7 +762,8 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     monkeypatch.setattr("builtins.input", lambda prompt: str(local_result.path))
     promotion: dict[str, Any] = {}
     exec(compile(programs[6], "promote_run.py", "exec"), promotion)
-    assert promotion["promoted"].stored_at.kind == "gcs"
+    assert isinstance(promotion["promoted"].stored_at, StoredFile)
+    assert promotion["promoted"].stored_at.snapshot.kind == "gcs"
     assert promotion["stream"].closed
     promoted_model = artifact_access.artifact(promotion["promoted"])
     assert isinstance(promoted_model, FileObject)

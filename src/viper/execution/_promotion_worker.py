@@ -25,7 +25,7 @@ def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:
     results = []
     with tempfile.TemporaryDirectory(dir=directory, prefix="work-") as work:
         space = TransferSpace(Path(work) / "files", request.limits)
-        for host in request.policy.hosts:
+        for host in request.hosts:
             target_directory = directory / document_digest(host)
             target_directory.mkdir(parents=True, exist_ok=True)
             cloud = ViperCloud(root, host)
@@ -66,7 +66,6 @@ def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:
                     "required_files_checked": len(request.inventory.required_files),
                     "operation_sha256": operation,
                     "inventory_sha256": document_digest(request.inventory),
-                    "policy_sha256": document_digest(request.policy),
                     "mapping_sha256": document_digest(journal.progress),
                     "host": host.model_dump(mode="json"),
                     "supporting_roots": [

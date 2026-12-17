@@ -41,6 +41,7 @@ from .references import (
     StageResultRef,
     StageResultSnapshotRef,
     StorageRef,
+    TerminalFile,
     resolve_snapshot_file_ref,
     same_git_repository,
     snapshot_for,
@@ -83,7 +84,7 @@ class PromotionInventory(ProtocolModel):
     )
     roots: tuple[RunFile, ...] = Field(min_length=1, description="Runs to publish.")
     supporting_roots: tuple[
-        SerializeAsAny[StageResultRef | ResolvedFileRef | RunFile | BenchmarkFile],
+        SerializeAsAny[StageResultRef | ResolvedFileRef | TerminalFile],
         ...,
     ] = Field(
         default=(),

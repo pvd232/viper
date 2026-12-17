@@ -40,6 +40,7 @@ from .references import (
     ResolvedFileRef,
     RunFile,
     StageResultSnapshotRef,
+    TerminalFile,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -86,7 +87,7 @@ class Operation(ProtocolModel):
     refs: tuple[ResolvedFileRef, ...] = ()
     locations: tuple[tuple[ResolvedFileRef, LocalSource], ...] = ()
     jobs: tuple[SHA256, ...] = ()
-    terminals: dict[RelPath, RunFile | BenchmarkFile] = Field(default_factory=dict)
+    terminals: dict[RelPath, TerminalFile] = Field(default_factory=dict)
     published: bool = False
     cleaned: bool = False
     attempts: int = 0
@@ -296,7 +297,7 @@ class PublicationSession:
         self.before_close: Callable[[], None] | None = None
         self._readers: dict[tuple[Path, str], WorkflowReaders] = {}
         self._refs: dict[str, ResolvedFileRef] = {}
-        self._terminals: dict[RelPath, RunFile | BenchmarkFile] = {}
+        self._terminals: dict[RelPath, TerminalFile] = {}
         self._locations: dict[tuple[str, str], tuple[ResolvedFileRef, LocalSource]] = {}
         self.verified_files: VerifiedFiles = {}
         self.enrolled_runs: dict[
@@ -439,7 +440,7 @@ class PublicationSession:
             ):
                 self._remember(reference, location)
 
-    def record_terminal(self, reference: RunFile | BenchmarkFile) -> None:
+    def record_terminal(self, reference: TerminalFile) -> None:
         """Record the final reference for a result path."""
         with self._mutex:
             self.hold(reference)

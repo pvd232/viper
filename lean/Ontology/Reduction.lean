@@ -20,6 +20,7 @@ def changes : List Reduction := [
   (("references.py", "LocalFileRef"), ("references.py", "StoredFile"), .derived, "Pair the pinned local snapshot with the original member path"),
   (("references.py", "HuggingFaceFileRef"), ("references.py", "StoredFile"), .derived, "Pair the pinned Hugging Face snapshot with the original member path"),
   (("references.py", "GcsFileRef"), ("references.py", "StoredFile"), .derived, "Pair the pinned GCS snapshot with the original member path"),
+  (("storage.py", "RunPromotionPolicy"), ("execution/_promotion.py", "CopyRequest"), .derived, "Store the ordered nonempty destination sequence in the copy request"),
   (("references.py", "ResolvedGitFileRef"), ("references.py", "ResolvedFileRef"), .derived, "Specialize the verified file to GitFileRef at every Git-only boundary"),
   (("artifact_values.py", "ResolvedBundleMember"), ("artifact_values.py", "ResolvedSingleFileArtifact"), .derived, "A bundle retains a nonempty ordered collection of distinct named files under its root"),
   (("inputs.py", "LocalSource"), ("inputs.py", "ExternalInputRef"), .derived, "Use the validated repository path in the external input and its capture"),
@@ -258,7 +259,19 @@ def bindings : List (Qualified × Term) :=
   specializations ++
   (roles.map fun k =>
     (slot k, .specialize "Document" [.specialize "Literal" [.name (Lean.toJson k).compress]])) ++
-  [(("_diagnostic.py","Observation"), .specialize "ObservationModel" [.name "Outcome"]),
+  [(("references.py","TerminalFile"), .specialize "Annotated" [
+      .either (.name (slot .resolved_run).2) (.name (slot .benchmark_result).2),
+      .name "Field(discriminator='kind')"]),
+   (("references.py","CloudStageResultSnapshotRef"),
+      .either (.name "GcsStageResultSnapshotRef") (.name "HuggingFaceStageResultSnapshotRef")),
+   (("references.py","CloudFileRef"), .specialize "StoredFile" [.name "CloudStageResultSnapshotRef"]),
+   (("references.py","StorageRef"),
+      .either (.name "GitFileRef") (.specialize "StoredFile" [.name "StageResultSnapshotRef"])),
+   (("inputs.py","InputRef"), .either
+      (.either (.name "ExternalInputRef") (.name "StoredInputRef")) (.name "StageArtifactRef")),
+   (("storage.py","StorageDestination"),
+      .either (.specialize "Literal" [.name "'local'"]) (.name "ViperCloudDestination")),
+   (("_diagnostic.py","Observation"), .specialize "ObservationModel" [.name "Outcome"]),
    (("metrics.py","RecordedMetric"), .specialize "Result"
       [.name "Recording", .specialize "tuple" [.specialize "tuple" [.name "MetricId", .name "FiniteBinary64"]]]),
    (("_ontology.py","MetricResult"), .specialize "Result" [.name "ArtifactRef", .name "MetricFields"]),

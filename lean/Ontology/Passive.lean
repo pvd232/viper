@@ -24,6 +24,7 @@ def direct (source : Layout) : List String :=
   | ("references.py", "LocalFileRef") => ["snapshot", "path"]
   | ("references.py", "HuggingFaceFileRef") => ["snapshot", "path"]
   | ("references.py", "GcsFileRef") => ["snapshot", "path"]
+  | ("storage.py", "RunPromotionPolicy") | ("execution/_promotion.py", "CopyRequest") => ["schema_version", "repository_root", "inventory", "hosts", "destination", "limits", "trusted_source_repositories"]
   | ("references.py", "ResolvedGitFileRef") => ["stored_at"]
   | ("artifact_values.py", "ResolvedBundleMember") => ["kind", "relative_path", "file"]
   | ("inputs.py", "LocalSource") => ["kind", "source", "data_role"]

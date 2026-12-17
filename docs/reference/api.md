@@ -188,7 +188,7 @@ The application reference replaces the embedded specification.
 `validate_resolved_stage` validates the result record at the schema boundary.
 Full run verification checks
 the reference against the frozen plan and verifies the result's relationships
-to the declared stage. Both `FutureInputRef` and `StoredInputRef` resolve to
+to the declared stage. Both `StageArtifactRef` and `StoredInputRef` resolve to
 `ResolvedProducerInputRef` in `viper.inputs`, with the exact producer receipt
 and output name; prior-run selection also carries its immutable pointer.
 The planned input types and authoring API retain their separate meanings.
@@ -650,9 +650,9 @@ Logical keys are exact workspace-scoped matches; multiple distinct original
 references require explicit selection. `resolve()` returns a verified local path.
 
 
-`execution.promote_run_to_cloud()` also accepts `policy=RunPromotionPolicy(...)`
-and `limits=TransferLimits(...)`. Both types are defined in `viper.storage`.
-The policy's `hosts` tuple names the additional repositories. The limits supply
+`execution.promote_run_to_cloud()` also accepts `hosts=(host, ...)`
+and `limits=TransferLimits(...)`. Supply the additional repositories in
+publication order. The limits from `viper.storage` supply
 `staging_bytes`, `cache_bytes`, and `connections`. This form accepts one source
 run or a tuple of source runs and returns a tuple of additional `RunFile`
 objects, ordered by host and then by source run, preserving each original byte

@@ -207,7 +207,6 @@ from viper.stages import (
 from viper.storage import (
     ArtifactStore,
     LocalStoreError,
-    RunPromotionPolicy,
     TransferLimits,
     ViperCloudDestination,
     ViperCloudError,
@@ -1924,6 +1923,11 @@ def test_promotion_inventory_preserves_supporting_root_types(tmp_path: Path) -> 
         RunFile,
         BenchmarkFile,
     )
+    assert decoded.supporting_roots == (reference, run, benchmark)
+    forged = inventory.model_dump(mode="json")
+    forged["supporting_roots"][1]["kind"] = "stage_invocation"
+    with pytest.raises(ValueError):
+        PromotionInventory.model_validate(forged)
 
 
 @pytest.mark.parametrize("missing", (False, True))
@@ -3541,6 +3545,8 @@ def test_promotion_discovers_mixed_cloud_ancestors(
 
     def source_client(root, reference):
         """Choose the source client from each saved address."""
+        if isinstance(reference, StoredFile):
+            reference = reference.snapshot
         return case.hf if reference.kind == "huggingface" else case.cloud
 
     monkeypatch.setattr(ViperCloud, "for_reference", source_client)
@@ -3636,6 +3642,8 @@ def test_republication_preserves_files_and_follows_new_references(
 
     def choose_cloud(root, reference):
         """Read only the repository named by each original or copied reference."""
+        if isinstance(reference, StoredFile):
+            reference = reference.snapshot
         if reference.kind == "huggingface":
             return target if reference.repository == repository.repository else case.hf
         return case.cloud
@@ -3682,6 +3690,8 @@ def test_republication_preserves_files_and_follows_new_references(
 
         def destination_only(root, reference):
             """Fail any attempt to read an original cloud repository."""
+            if isinstance(reference, StoredFile):
+                reference = reference.snapshot
             assert reference.kind == "huggingface"
             assert reference.repository == repository.repository
             return target
@@ -3746,6 +3756,8 @@ def test_republication_obeys_resource_limits(
 
     def choose_cloud(root, reference):
         """Keep the original graph's clients separate from the additional host."""
+        if isinstance(reference, StoredFile):
+            reference = reference.snapshot
         if reference.kind == "huggingface":
             return target if reference.repository == "owner/additional" else case.hf
         return case.cloud
@@ -3940,12 +3952,8 @@ def test_copy_worker_preserves_failure_diagnostics(
             roots,
             ViperCloudDestination(owner="owner", workspace="models"),
             root=tmp_path,
-            policy=RunPromotionPolicy(
-                hosts=(
-                    HuggingFaceRepository(
-                        repository="owner/models", repo_type="dataset"
-                    ),
-                )
+            hosts=(
+                HuggingFaceRepository(repository="owner/models", repo_type="dataset"),
             ),
             limits=TransferLimits(staging_bytes=1024, cache_bytes=1024, connections=1),
         )
@@ -3991,6 +3999,8 @@ def test_copy_worker_resumes_and_restores_a_model(
 
     def choose_cloud(root, reference):
         """Select source storage or the additional publication from the address."""
+        if isinstance(reference, StoredFile):
+            reference = reference.snapshot
         if (
             reference.kind == "huggingface"
             and reference.repository == repository.repository
@@ -4019,7 +4029,7 @@ def test_copy_worker_resumes_and_restores_a_model(
             supporting_roots=(supporting,),
             required_files={"prior": supporting},
         ),
-        policy=RunPromotionPolicy(hosts=(repository,)),
+        hosts=(repository,),
         destination=ViperCloudDestination(owner="machina", workspace="models"),
         limits=TransferLimits(
             staging_bytes=64_000_000, cache_bytes=32_000_000, connections=2

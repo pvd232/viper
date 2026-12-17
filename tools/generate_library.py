@@ -55,6 +55,7 @@ Evidence = tuple[
     list[dict[str, str]],
     list[tuple[str, str, str, str, str, str, bool, bool]],
     list[tuple[Qualified, list[str]]],
+    list[tuple[str, str, str, str, str, str, bool, bool]],
 ]
 INTERFACES = REFERENCE / "runtime-interfaces.csv"
 GATE = REFERENCE / "counterexamples.csv"
@@ -116,6 +117,10 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("execution/_promotion.py", "CopyRequest"): (
+                    "derived",
+                    "Validate ordered nonempty hosts on the copy request",
+                ),
                 ("reuse.py", "StageReuseReceipt"): (
                     "derived",
                     "Select stage_id from the reuse key",
@@ -200,6 +205,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             "Ontology.Erasure",
             "Ontology.Operations",
             "Ontology.Runtime",
+            "Ontology.Storage",
             "Portable.Certification.Scientific",
         ],
         cwd=cwd,
@@ -229,6 +235,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         views,
         runtime,
         surfaces,
+        storage,
         *modules,
     ) = stream.splitlines()
     for row, (owner, _) in zip(audit, json.loads(decisions), strict=True):
@@ -253,6 +260,10 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             ("references.py", "LocalFileRef"): ("references.py", "StoredFile"),
             ("references.py", "HuggingFaceFileRef"): ("references.py", "StoredFile"),
             ("references.py", "GcsFileRef"): ("references.py", "StoredFile"),
+            ("storage.py", "RunPromotionPolicy"): (
+                "execution/_promotion.py",
+                "CopyRequest",
+            ),
             ("references.py", "ResolvedGitFileRef"): (
                 "references.py",
                 "ResolvedFileRef",
@@ -330,6 +341,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             json.loads(views),
             json.loads(runtime),
             json.loads(surfaces),
+            json.loads(storage),
         ),
     )
 
@@ -563,7 +575,7 @@ def review(
     modules: list[Module], evidence: Evidence, changes: list[Reduction]
 ) -> tuple[str, str, str]:
     """Separate supported distinctions from host types still awaiting a decision."""
-    trials, tests, routes, products, _, _, views, runtime, surfaces = evidence
+    trials, tests, routes, products, _, _, views, runtime, surfaces, storage = evidence
     roles = {role for role, _ in trials}
     if len(roles) != 19 or len(trials) != len(roles):
         raise ValueError("missing or repeated core concept")
@@ -649,6 +661,11 @@ def review(
             (path, name, layouts.pop((path, name)), slot, consumer, first, second)
         )
         rows.writerow(("runtime", name, slot, consumer, f"{first} / {second}", a, b))
+    for path, name, slot, consumer, first, second, a, b in storage:
+        if a == b or first == second or (path, name) in decisions:
+            raise ValueError(f"invalid storage counterexample for {path}.{name}")
+        decisions[path, name] = f"{consumer} via {slot}"
+        rows.writerow(("storage", name, slot, consumer, f"{first} / {second}", a, b))
     questions = {name: question for name, _, question, *_ in tests}
     for path, _, declarations in modules:
         for name, role, _, methods, fields in declarations:
@@ -678,7 +695,7 @@ def review(
                 )
             audit.writerow((path, name, role, " ".join(prior), decision, reason))
     if decisions:
-        raise ValueError(f"unassigned runtime obligations {decisions}")
+        raise ValueError(f"unassigned observations {decisions}")
     if owners:
         raise ValueError(f"unassigned original source rows {owners}")
     if layouts:

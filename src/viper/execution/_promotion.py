@@ -16,6 +16,7 @@ from .._cloud import (
     PublicationSource,
     SnapshotCopy,
     SnapshotInventory,
+    ViperCloudRepository,
     canonical_json_bytes,
     manifest_revision,
 )
@@ -47,7 +48,6 @@ from ..serialization import (
 )
 from ..storage import (
     ArtifactStore,
-    RunPromotionPolicy,
     TransferLimits,
     ViperCloudDestination,
     load_storage_settings,
@@ -70,8 +70,8 @@ class CopyRequest(ProtocolModel):
     inventory: PromotionInventory = Field(
         description="Selected runs and required file identities."
     )
-    policy: RunPromotionPolicy = Field(
-        description="Cloud hosts receiving the additional graph."
+    hosts: tuple[ViperCloudRepository, ...] = Field(
+        min_length=1, description="Cloud hosts receiving the additional graph."
     )
     destination: ViperCloudDestination = Field(
         description="Owner and workspace used inside each target host."

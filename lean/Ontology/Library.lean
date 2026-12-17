@@ -252,7 +252,7 @@ private def m__graph : Module :=
     ⟨"PromotionInventory", .evidence, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "1")]), (some "Field(default=1, description='Inventory format version.')")⟩,
       ⟨"roots", .evidence, (.specialize "tuple" [(.name "RunFile"), (.name "...")]), (some "Field(min_length=1, description='Runs to publish.')")⟩,
-      ⟨"supporting_roots", .evidence, (.specialize "tuple" [(.specialize "SerializeAsAny" [(.either (.either (.either (.name "StageResultRef") (.name "ResolvedFileRef")) (.name "RunFile")) (.name "BenchmarkFile"))]), (.name "...")]), (some "Field(default=(), description='Additional saved runs, stages, and source files.')")⟩,
+      ⟨"supporting_roots", .evidence, (.specialize "tuple" [(.specialize "SerializeAsAny" [(.either (.either (.name "StageResultRef") (.name "ResolvedFileRef")) (.name "TerminalFile"))]), (.name "...")]), (some "Field(default=(), description='Additional saved runs, stages, and source files.')")⟩,
       ⟨"required_files", .evidence, (.specialize "dict" [(.name "str"), (.name "ResolvedFileRef")]), (some "Field(description='Expected files, keyed by their role in the application.')")⟩
     ], []⟩,
     ⟨"RunGraphReader", .implementation, [], [], ["__init__", "_record_file", "discover_snapshot", "discover_inventory", "read_document", "document_decoder", "discover_reference", "discover_snapshot_document", "discover_plan_document", "discover_plan_members", "discover_stage_reference", "discover_typed"]⟩
@@ -324,7 +324,7 @@ private def m__offload : Module :=
       ⟨"refs", .value, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "()")⟩,
       ⟨"locations", .value, (.specialize "tuple" [(.specialize "tuple" [(.name "ResolvedFileRef"), (.name "LocalSource")]), (.name "...")]), (some "()")⟩,
       ⟨"jobs", .value, (.specialize "tuple" [(.name "SHA256"), (.name "...")]), (some "()")⟩,
-      ⟨"terminals", .value, (.specialize "dict" [(.name "RelPath"), (.either (.name "RunFile") (.name "BenchmarkFile"))]), (some "Field(default_factory=dict)")⟩,
+      ⟨"terminals", .value, (.specialize "dict" [(.name "RelPath"), (.name "TerminalFile")]), (some "Field(default_factory=dict)")⟩,
       ⟨"published", .value, (.name "bool"), (some "False")⟩,
       ⟨"cleaned", .value, (.name "bool"), (some "False")⟩,
       ⟨"attempts", .evidence, (.name "int"), (some "0")⟩,
@@ -1787,7 +1787,7 @@ private def m_execution___promotion : Module :=
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "2")]), (some "Field(default=2, description='Exact-copy request format.')")⟩,
       ⟨"repository_root", .arguments, (.name "AbsolutePath"), (some "Field(description='Workspace used to read the original run and source code.')")⟩,
       ⟨"inventory", .source, (.name "PromotionInventory"), (some "Field(description='Selected runs and required file identities.')")⟩,
-      ⟨"policy", .constraints, (.name "RunPromotionPolicy"), (some "Field(description='Cloud hosts receiving the additional graph.')")⟩,
+      ⟨"hosts", .constraints, (.specialize "tuple" [(.name "ViperCloudRepository"), (.name "...")]), (some "Field(min_length=1, description='Cloud hosts receiving the additional graph.')")⟩,
       ⟨"destination", .storage, (.name "ViperCloudDestination"), (some "Field(description='Owner and workspace used inside each target host.')")⟩,
       ⟨"limits", .arguments, (.name "TransferLimits"), (some "Field(description='Disk and connection budgets for the copy process.')")⟩,
       ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(default_factory=frozenset, description='Additional code repositories permitted during verification.')")⟩
@@ -3137,9 +3137,6 @@ private def m_storage : Module :=
       ⟨"repository", .storage, (.either (.name "ViperCloudRepository") (.name "None")), (some "Field(default=None, description='Cloud repository used when destination selects ViperCloud.')")⟩,
       ⟨"offload", .constraints, (.name "bool"), (some "Field(default=False, strict=True, description='Automatically remove managed local copies after successful workflow completion, verified cloud backing, and completion of their readers.')")⟩
     ], ["require_matching_repository"]⟩,
-    ⟨"RunPromotionPolicy", .policy, ["ProtocolModel"], [
-      ⟨"hosts", .constraints, (.specialize "tuple" [(.name "ViperCloudRepository"), (.name "...")]), (some "Field(min_length=1, description='Destination cloud repositories for graph publication.')")⟩
-    ], []⟩,
     ⟨"TransferLimits", .policy, ["ProtocolModel"], [
       ⟨"staging_bytes", .constraints, (.name "int"), (some "Field(gt=0, strict=True, description=\"Maximum bytes in the copy's working directory.\")")⟩,
       ⟨"cache_bytes", .constraints, (.name "int"), (some "Field(gt=0, strict=True, description=\"Maximum bytes kept in the copy's download cache.\")")⟩,

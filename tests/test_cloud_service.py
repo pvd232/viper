@@ -64,7 +64,6 @@ from viper.references import (
 from viper.serialization import document_digest
 from viper.storage import (
     ArtifactStore,
-    RunPromotionPolicy,
     TransferLimits,
     snapshot_file,
 )
@@ -929,7 +928,7 @@ def test_additional_publication_uses_a_separate_process(
         assert request["inventory"]["schema_version"] == 1
         assert request["limits"] == limits.model_dump()
         assert request["inventory"]["roots"] == [original.model_dump(mode="json")]
-        assert request["policy"]["hosts"] == [host.model_dump(mode="json")]
+        assert request["hosts"] == [host.model_dump(mode="json")]
         response = {
             "passed": True,
             "host": host.model_dump(mode="json"),
@@ -979,7 +978,7 @@ def test_additional_publication_uses_a_separate_process(
             original,
             ViperCloudDestination(owner="owner", workspace="runs"),
             root=tmp_path,
-            policy=RunPromotionPolicy(hosts=(host,)),
+            hosts=(host,),
             limits=limits,
         ) == (copied,)
     else:
@@ -991,7 +990,7 @@ def test_additional_publication_uses_a_separate_process(
                 original,
                 ViperCloudDestination(owner="owner", workspace="runs"),
                 root=tmp_path,
-                policy=RunPromotionPolicy(hosts=(host,)),
+                hosts=(host,),
                 limits=limits,
             )
     assert len(calls) == 1

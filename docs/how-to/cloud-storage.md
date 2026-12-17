@@ -476,8 +476,8 @@ records for the original inventory and pinned Git membership.
 
 ## Plan an additional cloud publication
 
-`RunPromotionPolicy` in `viper.storage` names the target repositories in its
-`hosts` tuple. Each entry uses the existing GCS or Hugging Face repository type.
+Supply the target repositories in a nonempty `hosts` tuple. Each entry
+uses the GCS or Hugging Face repository type.
 The source workspace and existing saved references stay unchanged.
 
 Graph discovery reads saved plans, run records, stage records, and cloud
@@ -490,12 +490,12 @@ when publication prepares the snapshot.
 
 ### Publish to additional hosts
 
-Pass `policy=RunPromotionPolicy(hosts=(host, ...))` and `limits=TransferLimits(...)`
+Pass `hosts=(host, ...)` and `limits=TransferLimits(...)`
 to `execution.promote_run_to_cloud(source, destination, ...)`. A host is an
 existing `GcsRepository` or `HuggingFaceRepository`. `destination` supplies its
 logical owner and workspace. Each target repository must already be accessible.
 
-The policy form accepts one run reference or a tuple of run references. It
+The multi-host form accepts one run reference or a tuple of run references. It
 returns a tuple ordered by host, then by the supplied runs. `required_files`
 can name exact input or output references that must appear in the discovered
 graph. `trusted_source_repositories` permits additional pinned code repositories

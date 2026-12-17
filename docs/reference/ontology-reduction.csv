@@ -356,7 +356,7 @@ execution/_export.py,_BundleFetcher,,execution/_export.py,_BundleFetcher,impleme
 execution/_metric.py,MetricExecutionError,,execution/_metric.py,MetricExecutionError,failure,,identity,
 execution/_metric.py,MetricWorkerContext,schema_version repository_root run attempt_id stage_id stage metric purpose member_names targets dependencies result_path reader_store,execution/_metric.py,MetricWorkerContext,execution,schema_version=context repository_root=context run=producer attempt_id=producer stage_id=producer stage=producer metric=definition purpose=context member_names=context targets=context dependencies=arguments result_path=context reader_store=context,identity,
 execution/_metric.py,MetricWorkerResult,receipt error,execution/_metric.py,MetricWorkerResult,result,receipt=evidence error=fields,identity,
-execution/_promotion.py,CopyRequest,schema_version repository_root inventory policy destination limits trusted_source_repositories,execution/_promotion.py,CopyRequest,application,schema_version=context repository_root=arguments inventory=source policy=constraints destination=storage limits=arguments trusted_source_repositories=arguments,identity,
+execution/_promotion.py,CopyRequest,schema_version repository_root inventory policy destination limits trusted_source_repositories,execution/_promotion.py,CopyRequest,application,schema_version=context repository_root=arguments inventory=source hosts=constraints destination=storage limits=arguments trusted_source_repositories=arguments,derived,Validate ordered nonempty hosts on the copy request
 execution/_promotion_journal.py,_Progress,schema_version operation_sha256 copies versions,execution/_promotion_journal.py,_Progress,implementation,schema_version=context operation_sha256=behavior copies=storage versions=behavior,identity,
 execution/_promotion_journal.py,PublicationJournal,,execution/_promotion_journal.py,PublicationJournal,implementation,,identity,
 execution/_promotion_transfer.py,TransferSpace,,execution/_promotion_transfer.py,TransferSpace,value,,identity,
@@ -608,7 +608,7 @@ storage.py,LocalStoreError,,storage.py,LocalStoreError,failure,,identity,
 storage.py,StorageConfigurationError,,storage.py,StorageConfigurationError,failure,,identity,
 storage.py,LocalStorageDestination,kind,storage.py,StorageSettings,policy,destination=storage repository=storage offload=constraints,derived,Use the local tag of the destination alternative
 storage.py,StorageSettings,destination repository offload,storage.py,StorageSettings,policy,destination=storage repository=storage offload=constraints,identity,
-storage.py,RunPromotionPolicy,hosts,storage.py,RunPromotionPolicy,policy,hosts=constraints,identity,
+storage.py,RunPromotionPolicy,hosts,execution/_promotion.py,CopyRequest,application,schema_version=context repository_root=arguments inventory=source hosts=constraints destination=storage limits=arguments trusted_source_repositories=arguments,derived,Store the ordered nonempty destination sequence in the copy request
 storage.py,TransferLimits,staging_bytes cache_bytes connections,storage.py,TransferLimits,policy,staging_bytes=constraints cache_bytes=constraints connections=constraints,identity,
 storage.py,ArtifactStore,,storage.py,ArtifactStore,implementation,,identity,
 test_impact.py,TestSelection,tests unresolved,test_impact.py,TestSelection,value,tests=value unresolved=value,identity,

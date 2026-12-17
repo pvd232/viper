@@ -1,3 +1,4 @@
+import Ontology.Storage
 import Ontology.Runtime
 import Ontology.Operations
 import Lean
@@ -42,6 +43,23 @@ run_cmd do
     ``Ontology.Erasure.operand_selector_faithful,
     ``Ontology.Erasure.classification_erasure,
     ``Ontology.Erasure.exclusion_required,
+    ``Ontology.Storage.terminal_tag,
+    ``Ontology.Storage.plain_file,
+    ``Ontology.Storage.exact_resolution,
+    ``Ontology.Storage.rejects,
+    ``Ontology.Storage.unverified,
+    ``Ontology.Storage.original_position,
+    ``Ontology.Storage.output_substitution,
+    ``Ontology.Storage.owner_substitution,
+    ``Ontology.Storage.injective,
+    ``Ontology.Storage.commutes,
+    ``Ontology.Storage.authenticated,
+    ``Ontology.Storage.relocation,
+    ``Ontology.Storage.substitution,
+    ``Ontology.Storage.distinct_retention,
+    ``Ontology.Storage.ordered,
+    ``Ontology.Storage.coverage,
+    ``Ontology.Storage.unique,
     ``Ontology.Runtime.necessary,
     ``Ontology.Runtime.cannot_erase,
     ``Ontology.Runtime.singleton_erasure,

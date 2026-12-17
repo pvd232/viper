@@ -3100,12 +3100,13 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         resolved_run, store, _ = build_complete_fixture()
         attempt = fetch_attempt(store, resolved_run.attempts[0])
         measurement = attempt.measurement_files[0]
-        reused_snapshot_measurement = measurement.model_copy(
-            update={
+        reused_snapshot_measurement = type(measurement).model_validate(
+            {
+                **measurement.model_dump(),
                 "stored_at": hf_file(
                     snapshot_revision(attempt.resolved_stages[0].snapshot),
                     measurement.stored_at.path,
-                )
+                ),
             }
         )
         store.put(
@@ -4057,7 +4058,9 @@ def test_computation_result_rejects_wrong_application(change: str) -> None:
     elif change == "location":
         location = hf_file("9" * 40, reference.stored_at.path)
         store.put(location, store.fetch(reference.stored_at))
-        forged = reference.model_copy(update={"stored_at": location})
+        forged = type(reference).model_validate(
+            {**reference.model_dump(), "stored_at": location}
+        )
     else:
         train = attempt.resolved_stages[-2]
         train_result = ComputationResult.model_validate(

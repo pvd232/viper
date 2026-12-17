@@ -105,3 +105,36 @@ runtime,StageProcessResult,stderr,Retain diagnostics emitted independently of th
 runtime,StageResultRef,snapshot,Authenticate the snapshot of the published computation,"""commit-a"" / ""commit-b""",True,False
 runtime,StageInvocationReceipt,outcome,Admit only a successful invocation as evidence of execution,"""succeeded"" / ""failed""",True,False
 runtime,ComputationResult,completion,Select the execution or reuse verification procedure,"""executed"" / ""reused""",True,False
+storage,LocalStageResultSnapshotRef,workspace,Find the registered local inventory beneath the selected root,"""/a"" / ""/b""",True,False
+storage,HuggingFaceStageResultSnapshotRef,repo_type,Choose the dataset namespace even when repository and commit agree,"""dataset"" / ""model""",True,False
+storage,GcsStageResultSnapshotRef,revision,Require the sealed object generation in the selected workspace,"""sealed"" / ""other""",True,False
+storage,StoredFile,path,Select the original member even if two files have the same digest,"""a/model"" / ""b/model""",True,False
+storage,CallableRef,symbol,Resolve the requested callable from a single pinned module,"""fit"" / ""evaluate""",True,False
+storage,SnapshotFileRef,path,Check inventory membership before trusting the payload,"""data/x"" / ""data/y""",True,False
+storage,ResolvedFileRef,stored_at,Require Git origin evidence for an executable source,"""git"" / ""local""",True,False
+storage,StageArtifactRef,artifact_name,Check the checkpoint output within its producing stage,"""model"" / ""resume_state""",True,False
+storage,ArtifactPointer,run,Require both checkpoint components to belong to one immutable run,"""run1"" / ""run2""",True,False
+storage,ResolvedSingleFileArtifact,relative_path,Prevent two members from materializing at overlapping paths,"[""a"",""b""] / [""a"",""a""]",True,False
+storage,ExternalInputRef,source,Open the declared external path under the repository root,"""raw/a"" / ""raw/b""",True,False
+storage,ResolvedExternalInputRef,file,Match the captured member to its verified digest and byte count,"[""abc"",3] / [""abc"",4]",True,False
+storage,ResolvedProducerInputRef,producer,Require the recorded producer to match the completed stage,"[""fit"",""r1""] / [""fit"",""r2""]",True,False
+storage,DownloadSourceNode,kind,Follow a pointer through its document verifier,"""pointer"" / ""reuse""",True,False
+storage,DownloadSourceEdge,relation,Check that the selected edge denotes a producer dependency,"""produced_from"" / ""selects""",True,False
+storage,StageDraftOutputRef,producer,Schedule the live producer before its draft consumer,"""draft1"" / ""draft2""",True,False
+storage,StorageSettings,destination,Require a configured repository for cloud publication,"""viper_cloud"" / ""local""",True,False
+storage,TransferLimits,connections,Allow a second simultaneous transfer only within the configured limit,2 / 1,True,False
+storage,ViperCloudDestination,workspace,Route the run to the requested logical workspace,"""models"" / ""data""",True,False
+storage,GcsRepository,bucket,Select the configured bucket before constructing a cloud key,"""science"" / ""archive""",True,False
+storage,HuggingFaceRepository,repository,Select the destination repository for a new commit,"""owner/a"" / ""owner/b""",True,False
+storage,SnapshotCopy,expected,Require every manifest member before accepting publication,"[""x"",""y""] / [""x""]",True,False
+storage,StorageRegistry,register_artifact,Apply a retention preference only to the addressed copy,"[""local"",""model""] / [""remote"",""model""]",True,False
+storage,PublicationStatus,status,Tell the caller whether publication finished successfully,"""complete"" / ""failed""",True,False
+storage,Operation,locations,Retire a local copy only when its observed file still matches,"[""x"",7] / [""x"",8]",True,False
+storage,PublicationJob,ready_at,Retry the individual snapshot once its backoff expires,4 / 6,True,False
+storage,PromotionInventory,required_files,Ensure all dependencies are present at publication,"[""model"",""config""] / [""model""]",True,False
+storage,CopyRequest,hosts,Include every requested repository in the publication fanout,"[""a"",""b""] / [""a""]",True,False
+storage,_Progress,operation_sha256,Resume a journal only for its original copy request,"""a"" / ""b""",True,False
+storage,GcsProgressEvent,phase,Count a transfer once when its upload finishes,"""upload_done"" / ""upload_start""",True,False
+storage,RestoredFile,status,Report whether this call wrote the file,"""restored"" / ""already_present""",True,False
+storage,RestoredArtifact,selector,Group the returned paths under the requested stage output,"[""fit"",""model""] / [""fit"",""state""]",True,False
+storage,RestoreResult,run,Attribute the restored selection to its sealed run,"""run1"" / ""run2""",True,False

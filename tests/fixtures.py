@@ -587,7 +587,9 @@ original_client = RunFetcher._cloud_service
 
 def allowed_client(self, reference):
     """Reject an attempted read from any original storage location."""
-    if reference.kind != "huggingface" or reference.repository != "owner/additional":
+    from viper.references import StoredFile
+    snapshot = reference.snapshot if isinstance(reference, StoredFile) else reference
+    if snapshot.kind != "huggingface" or snapshot.repository != "owner/additional":
         (root / "blocked.json").write_text(reference.model_dump_json())
         raise RuntimeError("original storage is blocked")
     return original_client(self, reference)

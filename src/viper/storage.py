@@ -136,15 +136,6 @@ class StorageSettings(ProtocolModel):
         return self
 
 
-class RunPromotionPolicy(ProtocolModel):
-    """Choose cloud destinations for a complete run."""
-
-    hosts: tuple[ViperCloudRepository, ...] = Field(
-        min_length=1,
-        description="Destination cloud repositories for graph publication.",
-    )
-
-
 class TransferLimits(ProtocolModel):
     """Limit disk use and simultaneous cloud connections."""
 

@@ -388,6 +388,10 @@ BenchmarkSpecFile = Document[Literal["benchmark_spec"]]
 
 BenchmarkFile = Document[Literal["benchmark_result"]]
 
+# Only a monomorphic slot may infer its role. Mixed inventories and publication
+# journals require the terminal tag before attempting document validation.
+TerminalFile = Annotated[RunFile | BenchmarkFile, Field(discriminator="kind")]
+
 
 __all__ = [
     "CallableRef",
@@ -402,6 +406,7 @@ __all__ = [
     "LocalStageResultSnapshotRef",
     "PointerFile",
     "BenchmarkFile",
+    "TerminalFile",
     "BenchmarkSpecFile",
     "ResolvedFileRef",
     "RunFile",
