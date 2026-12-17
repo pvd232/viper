@@ -166,6 +166,7 @@ def _compile(
         if type(fields) is not tuple or not fields:
             raise VerificationError("VR-USE missing fields")
         names: dict[str, None] = {}
+        known: cs.CheckedLeaves = {}
         # Local instruction indices refer to THIS evaluation alone.
         pairs: dict[tuple[int, int], int] = {}
         differences: list[tuple[int, int]] = []
@@ -240,7 +241,7 @@ def _compile(
                 ):
                     raise VerificationError("VR-USE invalid dot")
             else:
-                cs.validate_formula(f)
+                cs.validate_formula(f, known)
             roots.append(scalar(x))
 
         # Freeze dispatch, indices and field names. No caller models survive.

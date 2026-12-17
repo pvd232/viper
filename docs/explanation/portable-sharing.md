@@ -25,6 +25,15 @@ and binding before validating call ordinals. A bad projection together with a
 duplicate ordinal yields `VR-MAP`. With valid sources the duplicate yields
 `VR-USE`. Both failures occur before the first graph lookup.
 
+Within one field pass, the validator checks each distinct input or mean
+against the strict vector schema and remembers its original field values.
+Shared leaves can occur beneath subtraction, scale and other operators.
+A replacement field, changed record layout or new leaf requires validation.
+Direct dots check both parameter axes at each join. Composite expressions
+retain the recursive scalar schema and depth checks. Every use retains
+its role and path. The table expires at the end of the call or resident binding pass. The next pass
+builds its own table after resolving the sources for its worker.
+
 Within a worker scope, a call position and its ordinal identify each other.
 All fields of one call keep its ordinal. Separate calls require distinct
 ordinals even across batches. Lean checks this relation during discovery

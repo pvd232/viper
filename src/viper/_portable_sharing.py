@@ -125,6 +125,10 @@ def same(a: object, b: object) -> bool:
     """Compare records without accepting Python's True == 1 or 1.0 == 1."""
     if type(a) is not type(b):
         return False
+    # The strict validator can return an already checked, immutable vector
+    # parameter verbatim. Its identity establishes equality of this leaf only.
+    if a is b and type(a) in (ex.Input, ex.Mean):
+        return True
     # Axis labels and encoded words dominate repeated structural comparisons.
     # After the type check these builtins need no dataclass or model dispatch.
     if type(a) is str or type(a) is int:
@@ -198,16 +202,47 @@ def _check_bindings(c: ProjectedCall | bank.Demand, p: Projection) -> None:
         raise VerificationError("VR-MAP missing, extra or reordered binding")
 
 
-def _data(model: BaseModel, depth: int = 0) -> dict[str, object]:
+CheckedLeaves: TypeAlias = dict[int, tuple[object, type, dict[str, object]]]
+
+
+def _parameter(leaf: ex.Input | ex.Mean, known: CheckedLeaves) -> ex.Input | ex.Mean:
+    """Validate a vector parameter once within this call's ordered field pass."""
+    cached = known.get(id(leaf))
+    if cached and cached[0] is leaf and cached[1] is type(leaf):
+        state = cached[2]
+        current = vars(leaf)
+        if current.keys() == state.keys():
+            for key, original in state.items():
+                if current[key] is not original:
+                    break
+            else:
+                return leaf
+    # Rebuild from the original record before trusting its contents. These two
+    # schemas contain only strings and tuples of primitive strings or integers.
+    checked = type(leaf).model_validate(_data(leaf), strict=True)
+    if not same(checked, leaf):
+        raise ValueError("noncanonical vector parameter")
+    known[id(leaf)] = (leaf, type(leaf), vars(leaf).copy())
+    return leaf
+
+
+def _data(
+    model: BaseModel, depth: int = 0, known: CheckedLeaves | None = None
+) -> dict[str, object]:
     """Expose nested records to strict validation without serializing integers."""
     # Formula at level zero, then at most 64 levels including the leaves.
     # Bound descent before invoking a recursive serializer or validator.
     if depth > 64 or vars(model).keys() != type(model).model_fields.keys():
         raise ValueError("invalid record layout or excessive nesting")
-    return {
-        name: _data(value, depth + 1) if isinstance(value, BaseModel) else value
-        for name, value in vars(model).items()
-    }
+    result: dict[str, object] = {}
+    for name, value in vars(model).items():
+        if known is not None and depth < 64 and type(value) in (ex.Input, ex.Mean):
+            result[name] = _parameter(value, known)
+        elif isinstance(value, BaseModel):
+            result[name] = _data(value, depth + 1, known)
+        else:
+            result[name] = value
+    return result
 
 
 def authenticate(request: Request) -> tuple[Use, ...]:
@@ -295,7 +330,7 @@ def _uses(
             )
             for j, (role, selection) in enumerate(c.bindings)
         }
-        known: dict[int, tuple[object, type, dict[str, object]]] = {}
+        known: CheckedLeaves = {}
         for j, f in enumerate(c.fields):
             validate_formula(f, known)
             address = Address(scope, i, c.ordinal, batches[i], j, f.name)
@@ -303,47 +338,35 @@ def _uses(
     return tuple(uses)
 
 
-def validate_formula(
-    f: Formula, known: dict[int, tuple[object, type, dict[str, object]]] | None = None
-) -> None:
-    """Require a strict typed v1 expression, including the original record layout."""
-    # Keep checked immutable leaves only during this pass. A changed field,
-    # different layout, missing record or new leaf requires the full validator.
+def validate_formula(f: Formula, known: CheckedLeaves | None = None) -> None:
+    """Validate every scalar operator and binding, sharing only immutable leaves."""
+    # A direct dot has a fixed two-parameter schema. Validate the join even
+    # when both operands have already appeared under other, aligned dots.
     x = getattr(f, "expression", None)
-    direct = (
-        known is not None
-        and type(f) is Formula
-        and type(f.name) is str
-        and bool(f.name)
-        and type(x) is ex.Dot
-        and type(getattr(x, "op", None)) is str
-        and x.op == "dot"
-        and vars(f).keys() == Formula.model_fields.keys()
-        and vars(x).keys() == ex.Dot.model_fields.keys()
-        and type(x.left) in (ex.Input, ex.Mean)
-        and type(x.right) in (ex.Input, ex.Mean)
-    )
-    if direct and known is not None and isinstance(x, ex.Dot):
-        for leaf in (x.left, x.right):
-            cached = known.get(id(leaf))
-            if cached is None or cached[0] is not leaf or cached[1] is not type(leaf):
-                break
-            state = cached[2]
-            if vars(leaf).keys() != state.keys() or any(
-                getattr(leaf, k) is not v for k, v in state.items()
-            ):
-                break
-        else:
-            return
     try:
-        checked = Formula.model_validate(_data(f), strict=True)
+        if (
+            known is not None
+            and type(f) is Formula
+            and vars(f).keys() == Formula.model_fields.keys()
+            and type(f.name) is str
+            and bool(f.name)
+            and type(x) is ex.Dot
+            and vars(x).keys() == ex.Dot.model_fields.keys()
+            and type(x.op) is str
+            and x.op == "dot"
+            and (type(x.left) is ex.Input or type(x.left) is ex.Mean)
+            and (type(x.right) is ex.Input or type(x.right) is ex.Mean)
+        ):
+            left = _parameter(x.left, known)
+            right = _parameter(x.right, known)
+            if left.axis != right.axis:
+                raise ValueError("vector axes differ")
+            return
+        checked = Formula.model_validate(_data(f, known=known), strict=True)
     except (ValueError, TypeError) as exc:
         raise VerificationError("VR-USE invalid typed field") from exc
     if not same(checked, f):
         raise VerificationError("VR-USE noncanonical field")
-    if direct and known is not None and isinstance(x, ex.Dot):
-        for leaf in (x.left, x.right):
-            known[id(leaf)] = (leaf, type(leaf), vars(leaf).copy())
 
 
 def _field_uses(
