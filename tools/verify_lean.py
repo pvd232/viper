@@ -20,6 +20,7 @@ def main() -> None:
             "VerifyPortableOutput.lean",
             "VerifyAxioms.lean",
             "GenerateSchema.lean",
+            "GenerateLibrary.lean",
         }:
             continue
         modules.append(".".join(relative.with_suffix("").parts))
@@ -31,6 +32,9 @@ def main() -> None:
     )
     subprocess.run(["lake", "env", "leanchecker", "-v", *modules], cwd=LEAN, check=True)
     subprocess.run(["lake", "-q", "lean", "VerifyAxioms.lean"], cwd=LEAN, check=True)
+    subprocess.run(
+        [sys.executable, ROOT / "tools/generate_library.py"], cwd=ROOT, check=True
+    )
     subprocess.run(
         [sys.executable, ROOT / "tools/generate_lean_models.py"], cwd=ROOT, check=True
     )

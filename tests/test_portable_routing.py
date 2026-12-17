@@ -132,3 +132,15 @@ def test_collision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert r.read(ref, o.Data) == v
     with pytest.raises(o.PublicationError):
         o._decode(o._encode(v) + b" ")
+
+
+def test_mapping() -> None:
+    """Retain duplicate values, generic result fields and the original names."""
+    ref = o.ArtifactRef(digest="a" * 64)
+    result = _row(ref, 0)
+    projected = o.project(result)
+    assert [key for _, key, _ in projected[2]] == ["producer", "fields"]
+    assert o.recover(o.MetricResult, projected) == result
+    with pytest.raises(o.PublicationError):
+        o.recover(o.MetricResult, (projected[0], projected[1], projected[2][::-1]))
+    assert o.recover(o.ArtifactRef, o.project(ref)) == ref

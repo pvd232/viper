@@ -11,7 +11,9 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
+
+from pydantic import BaseModel
 
 from ._ontology import (
     Application,
@@ -27,6 +29,7 @@ from ._ontology import (
     Verdict,
     VerificationResult,
 )
+from ._projections import PROJECTIONS
 from ._schema import ProtocolModel
 from ._storage_registry import StorageRegistry
 
@@ -47,6 +50,8 @@ __all__ = [
     "Verdict",
     "VerificationResult",
     "reference",
+    "project",
+    "recover",
 ]
 
 # Tags are independent of Python module names and the physical store.
@@ -120,6 +125,53 @@ def _check(ok: bool, reason: str) -> None:
 
 def _unique(names: tuple[str, ...]) -> bool:
     return len(set(names)) == len(names)
+
+
+def _layout(model: type) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """Expand inherited declarations in the same order as a Python model."""
+    parts: dict[str, str] = {}
+    concept = None
+    for base in reversed(model.__mro__):
+        name = f"{base.__module__}.{base.__name__}".split("[", 1)[0]
+        if name in PROJECTIONS:
+            concept, fields = PROJECTIONS[name]
+            parts.update((key, part) for part, key in fields)
+    if concept is None:
+        raise PublicationError("unmapped declaration")
+    return concept, tuple((part, key) for key, part in parts.items())
+
+
+Projection = tuple[type, str, tuple[tuple[str, str, Any], ...]]
+
+
+def project(value: object) -> Projection:
+    """Group the original values by semantic role, preserving all ordered names.
+
+    This operation stays in memory. Storage endpoints, credentials and host
+    objects retain their existing serialization and access policies.
+    """
+    concept, fields = _layout(type(value))
+    return (
+        type(value),
+        concept,
+        tuple((role, key, getattr(value, key)) for role, key in fields),
+    )
+
+
+def recover(model: type[_A], projection: Projection) -> _A:
+    """Reconstruct a protocol value through its own validators and declared order."""
+    definition, concept, entries = projection
+    _check(model is definition, "different nominal declaration")
+    _check(
+        (concept, tuple((role, key) for role, key, _ in entries)) == _layout(model),
+        "incompatible projection",
+    )
+    if not issubclass(model, BaseModel):
+        raise PublicationError("expected a protocol model")
+    return cast(
+        _A,
+        model.model_validate({key: value for _, key, value in entries}, by_name=True),
+    )
 
 
 class Catalog:
