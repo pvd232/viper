@@ -1,3 +1,4 @@
+import Portable.Certification.Bilinear
 import Portable.Certification.Reductions
 import Portable.Certification.Selection
 import Portable.Certification.Coordinates
@@ -29,6 +30,10 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Planning.factor_left_correct,
+    ``Portable.Certification.Planning.factor_right_correct,
+    ``Portable.Certification.Planning.first_error,
+    ``Portable.Certification.Planning.scaled_correct,
     ``Portable.Certification.Rational.power_iff,
     ``Portable.Certification.Rational.mean_iff,
     ``Portable.Certification.Rational.meanRows_iff,
