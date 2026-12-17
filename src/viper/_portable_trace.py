@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, TypeAdapter
 
+from . import _portable_planning as planning
 from . import _portable_scheduling as scheduling
 from . import _portable_sharing as sharing
 from ._cloud import canonical_json_bytes
@@ -26,7 +27,7 @@ class Operation(ProtocolModel):
     """One typed node, identified locally by its position in the node table."""
 
     model_config = ConfigDict(strict=True)
-    tag: NonEmptyStr = Field(description="Original v1 operator before optimization.")
+    tag: NonEmptyStr = Field(description="Executed v1 operator after lowering.")
     children: tuple[Index, ...] = Field(description="Ordered operand node IDs.")
     axis: SHA256 | None = Field(description="Identity of the original ordered axis.")
     rows: tuple[tuple[Index, Index], ...] = Field(
@@ -35,10 +36,108 @@ class Operation(ProtocolModel):
     factor: tuple[int, int] | None = Field(description="Exact reduced scale, if any.")
 
 
-class Trace(ProtocolModel):
-    """A single resident call with one tile, one slot and no rewrites or evictions."""
+class Rewrite(ProtocolModel):
+    """One exact factor, expressed entirely in original node indices."""
 
     model_config = ConfigDict(strict=True)
+    node: Index
+    left: tuple[Index, ...]
+    right: tuple[Index, ...]
+    multiplier: tuple[int, int]
+    checks: tuple[Index, ...]
+
+
+class Selection(ProtocolModel):
+    """Retain the original occurrences separately from physical execution IDs."""
+
+    model_config = ConfigDict(strict=True)
+    rule: Literal["dot-bilinearity-v1"]
+    limit: Index
+    prices: tuple[Index, Index, Index]
+    alternatives: tuple[tuple[Rewrite, ...], ...]
+    costs: tuple[Index, ...]
+    winner: Index
+    occurrences: tuple[tuple[Index, tuple[Index, ...], str | None, Index], ...]
+    original_nodes: tuple[Operation, ...]
+    original_roots: tuple[tuple[str, Index], ...]
+    signs: tuple[Annotated[int, Field(strict=True, ge=-1, le=1)], ...]
+
+
+def _selection(
+    graph: sharing.Graph, decision: planning.Decision, signs: tuple[int, ...]
+) -> Selection:
+    ids = tuple(range(len(graph.nodes)))
+    prices = planning.Prices()
+    return Selection(
+        rule="dot-bilinearity-v1",
+        limit=planning.MAX_TRIALS,
+        prices=(prices.dot, prices.vsub, prices.scalar),
+        alternatives=tuple(
+            tuple(
+                Rewrite(
+                    node=f.node,
+                    left=f.left,
+                    right=f.right,
+                    multiplier=f.multiplier.as_integer_ratio(),
+                    checks=f.checks,
+                )
+                for f in option.factors
+            )
+            for option in decision.options
+        ),
+        costs=decision.costs,
+        winner=decision.winner,
+        occurrences=tuple(
+            (u.address.field, u.path, u.role, i)
+            for u, i in zip(graph.uses, graph.links, strict=True)
+        ),
+        original_nodes=tuple(_operation(node, ids) for node in graph.nodes),
+        original_roots=tuple((a.name, k) for a, k in graph.roots),
+        signs=signs,
+    )
+
+
+def _physical(
+    graph: sharing.Graph, decision: planning.Decision
+) -> tuple[sharing.Graph, dict[int, int]]:
+    """Number actual arithmetic only. The certificate retains every guard edge."""
+    choice = decision.options[decision.winner]
+    if not choice.factors:
+        return graph, {i: i for i in range(len(graph.nodes))}
+    # Replay the original rule premises before interpreting any new arithmetic.
+    program = planning.lower(graph, choice.factors)
+    if program != choice.program:
+        raise VerificationError("VR-PLAN proposal differs from checked derivation")
+    nodes: list[sharing.Node] = []
+    indices: dict[int, int] = {}
+    leaves: dict[sharing.Op, int] = {}
+    for i, step in enumerate(program.nodes):
+        if isinstance(step, planning.Guard):
+            indices[i] = indices[step.children[-1]]
+            continue
+        indices[i] = len(nodes)
+        if step.op.source is not None:
+            leaves[step.op] = len(nodes)
+        nodes.append(sharing.Node(step.op, tuple(indices[j] for j in step.children)))
+    sources = tuple(u for u in graph.uses if u.role is not None)
+    return sharing.Graph(
+        uses=sources,
+        links=tuple(leaves[u.op] for u in sources),
+        nodes=tuple(nodes),
+        roots=tuple((a, indices[i]) for a, i in program.roots),
+        sharing=True,
+    ), indices
+
+
+class Trace(ProtocolModel):
+    """Physical CPU arithmetic and its independently replayable selection."""
+
+    model_config = ConfigDict(strict=True)
+    selection: Selection | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Original uses and legal alternatives.",
+    )
     route: Literal["exact-cpu-v1"] = Field(description="Checked execution policy.")
     authorization: SHA256 = Field(
         description="Owner, complete plan identity and both authorized executions."
@@ -113,13 +212,20 @@ def calculate(
 ) -> tuple[FieldBits, Trace]:
     """Use the scheduler's actual fields and cache misses for this worker's reply."""
     owner = scope(auth, purpose)
-    graph = sharing.keyed_graph(owner, plan, rows)
-    run = scheduling.execute_single(graph)
+    original = sharing.keyed_graph(owner, plan, rows)
+    run = scheduling.execute_single(original)
     if run.failed or run.evictions or any(a.error is not None for a in run.attempts):
         raise VerificationError("VR-REPLAY incomplete resident computation")
-    visits = tuple((a.tile, a.slot, a.node) for a in run.attempts)
+    if run.decision is None:
+        raise VerificationError("VR-PLAN worker omitted automatic selection")
+    graph, mapping = _physical(original, run.decision)
+    signs = tuple((v > 0) - (v < 0) for _, v in run.fields)
+    cert = _selection(original, run.decision, signs)
+    visits = tuple((a.tile, a.slot, mapping[a.node]) for a in run.attempts)
     ids = tuple(range(len(graph.nodes)))
-    trace = _describe(graph, owner, purpose, ids, visits)
+    trace = _describe(graph, owner, purpose, ids, visits).model_copy(
+        update={"selection": cert}
+    )
     result = tuple(
         (address.name, int.from_bytes(struct.pack(">d", float(value)), "big"))
         for address, value in run.fields
@@ -145,11 +251,24 @@ def check(
     """Rebuild the graph from the original rows and check the execution sequence."""
     owner = scope(auth, purpose)
     graph = sharing.keyed_graph(owner, plan, rows)
+    if trace.selection is None:
+        raise VerificationError("VR-REPLAY missing plan selection")
+    # Reconstruct legal alternatives and prices from authenticated original
+    # rows. Determine signs before rounding through the original evaluator.
+    decision = planning.choose(graph, planning.Prices())
+    original = sharing.original_values(graph)
+    signs = tuple((v > 0) - (v < 0) for _, v in original)
+    cert = _selection(graph, decision, signs)
+    if trace.selection != cert:
+        raise VerificationError(
+            "VR-REPLAY VR-PLAN altered choice, sign or original use"
+        )
+    graph, _ = _physical(graph, decision)
     # The resident scheduler visits each dependency before its first consumer.
     # A worker may label those visits differently. The labels must form a bijection.
     ids = tuple(k for _, _, k in trace.visits)
     if sorted(ids) != list(range(len(graph.nodes))):
         raise VerificationError("VR-REPLAY missing or repeated node execution")
     expected = _describe(graph, owner, purpose, ids, tuple((0, 0, k) for k in ids))
-    if trace != expected:
+    if trace != expected.model_copy(update={"selection": cert}):
         raise VerificationError("VR-REPLAY trace differs from the authorized graph")

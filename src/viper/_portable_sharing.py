@@ -693,7 +693,7 @@ def evaluate(
 ) -> tuple[tuple[Address, Fraction], ...]:
     """Evaluate each checked node exactly once in topological order."""
     expand(request, g, sharing=sharing)
-    return _values(g)
+    return original_values(g)
 
 
 def evaluate_bank(
@@ -703,11 +703,12 @@ def evaluate_bank(
     packets: tuple[bytes, ...],
 ) -> tuple[tuple[Address, Fraction], ...]:
     """Compute the full ordered answer from a freshly constructed private graph."""
-    return _values(discover_bank(scope, calls, batches, packets))
+    return original_values(discover_bank(scope, calls, batches, packets))
 
 
-def _values(g: Graph) -> tuple[tuple[Address, Fraction], ...]:
+def original_values(g: Graph) -> tuple[tuple[Address, Fraction], ...]:
     """Compute only after original replay or independent local construction."""
+    """Evaluate each original node independently of any rewrite or price."""
     values: list[Value] = []
     for n in g.nodes:
         values.append(compute(n.op, tuple(values[k] for k in n.children)))

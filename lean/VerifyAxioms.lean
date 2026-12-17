@@ -1,3 +1,4 @@
+import Portable.Certification.Planning
 import Portable.Certification.Radix
 import Portable.Certification.PackedDiagnostic
 import Portable.Certification.SparseResidual
@@ -157,6 +158,9 @@ run_cmd do
     ``Portable.Certification.Prepared.sub_exact,
     ``Portable.Certification.Prepared.dot_exact,
     ``Portable.Certification.Prepared.restore_scale,
+    ``Portable.Certification.Planning.derivation_sound,
+    ``Portable.Certification.Planning.roots_sound,
+    ``Portable.Certification.Planning.selected_plan_correct,
     ``Portable.Certification.Planning.first_minimum,
     ``Portable.Certification.Planning.selection_preserves,
     ``Portable.Certification.Rational.power_iff,

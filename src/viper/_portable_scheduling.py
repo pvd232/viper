@@ -154,8 +154,7 @@ def execute(
 
 def execute_single(graph: cs.Graph) -> Result:
     """Give a reconstructed single-call graph the same scheduler and fresh cache."""
-    # The existing worker trace still uses original node IDs.
-    return _execute_checked(Schedule(graph, ((Slot(0, 0),),), ()), ("single",), ())
+    return _execute_checked(Schedule(graph, ((Slot(0, 0),),)), ("single",), ())
 
 
 def _execute_checked(
@@ -182,7 +181,10 @@ def _execute_checked(
                 if t in flush_after:
                     epoch += 1
         decision = choose(plan.graph, plan.prices, tuple(epochs))
-        graph = decision.options[decision.winner].program
+        selected = decision.options[decision.winner]
+        graph = lower(plan.graph, selected.factors)
+        if graph != selected.program:
+            raise VerificationError("VR-PLAN changed physical program")
     else:
         graph = lower(plan.graph, plan.factors)
     consumers: list[set[str]] = [set() for _ in graph.nodes]
@@ -263,6 +265,12 @@ def check_replies(
     """Replay an exact CPU result and reject altered fields, traces or failures."""
     expected = execute(request, plan, sharing=sharing, flush_after=flush_after)
     if not cs.same(result, expected):
-        if type(result) is Result and not cs.same(result.decision, expected.decision):
+        # A crossed reply also carries the other worker's plan. Report the
+        # original ownership error before comparing secondary certificates.
+        if (
+            type(result) is Result
+            and cs.same(result.fields, expected.fields)
+            and not cs.same(result.decision, expected.decision)
+        ):
             raise VerificationError("VR-PLAN changed alternatives, costs or winner")
         raise VerificationError("VR-TILE result differs from checked execution")
