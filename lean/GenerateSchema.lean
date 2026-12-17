@@ -2,6 +2,8 @@ import Lean.Elab.Term
 import Lean.Data.Json
 import Occurrence
 import Portable.Expression
+import Portable.Rational
+import Portable.ExpressionTree
 
 /-!
 Reflect the declarations used by the proofs. Emit data for the development
@@ -30,6 +32,7 @@ private def observation : MetaM Json := do
 /-- Recognize the two indices of Expr. A vector must use the declared axis
 itself, including when it occurs under another vector operation. -/
 private def shape (type : Expr) (axis : Option Expr) : MetaM String := do
+  if type.isConstOf ``Portable.Rational.Scalar then return "scalar"
   unless type.isAppOfArity ``Portable.Expr 1 do
     throwError "expected a portable expression, got {type}"
   let index := type.appArg!
@@ -48,11 +51,22 @@ private def fieldType (type : Expr) (axis : Option Expr) : MetaM String := do
     if type.appArg!.isConstOf ``Nat then return "List Nat"
   shape type axis
 
+/-- Reflect one shallow decoder constructor. A child is decoded later, so its
+result type depends on the enclosing expression and local bindings. -/
+private def layerField (type : Expr) : MetaM String := do
+  if type.isConstOf ``Portable.Rational.Tree.EncodedRat then return "Rat"
+  if type.isConstOf ``Json then return "Node"
+  if type.isConstOf ``Int then return "Int"
+  if type.isConstOf ``Nat then return "Nat"
+  if type.isAppOfArity ``List 1 && type.appArg!.isConstOf ``Json then return "List Node"
+  fieldType type none
+
 /-- An explicit axis is data. An implicit axis is an equality constraint on
 the operands and must never become a caller-supplied field. -/
 private def operation (name : Name) : MetaM Json := do
   let info ← getConstInfoCtor name
   forallTelescope info.type fun args result => do
+    let layer := result.isConstOf ``Portable.Rational.Tree.Layer
     let mut axis := none
     let mut shared := false
     let mut fields := #[]
@@ -61,7 +75,9 @@ private def operation (name : Name) : MetaM Json := do
       let key := decl.userName
       unless key.isAtomic && !key.hasMacroScopes do
         throwError "{name}: every argument needs a stable name, got {key}"
-      let kind ← fieldType decl.type axis
+      if layer && decl.binderInfo != .default then
+        throwError "{name}: expected explicit wire fields"
+      let kind ← if layer then layerField decl.type else fieldType decl.type axis
       if key == `axis then
         unless axis.isNone && kind == "List String" do
           throwError "{name}: expected one ordered coordinate axis"
@@ -72,6 +88,8 @@ private def operation (name : Name) : MetaM Json := do
         fields := fields.push (key.toString, kind)
       else
         throwError "{name}: unsupported implicit parameter {key}"
+    if layer then
+      return Json.mkObj [("op", toJson name.getString!), ("fields", toJson fields)]
     let output ← shape result axis
     if shared && fields.countP (fun field => field.2 == "vector") < 2 then
       throwError "{name}: a shared axis requires vector operands"
@@ -86,7 +104,13 @@ private def operation (name : Name) : MetaM Json := do
 elab "reflectedSchemas" : term => do
   let family ← getConstInfoInduct ``Portable.Expr
   let ops ← liftMetaM (family.ctors.mapM operation)
+  let scalars ← getConstInfoInduct ``Portable.Rational.Scalar
+  let scalarOps ← liftMetaM (scalars.ctors.mapM operation)
+  let layers ← getConstInfoInduct ``Portable.Rational.Tree.Layer
+  let nodes ← liftMetaM (layers.ctors.mapM operation)
   let schemas := Json.mkObj [
+    ("tree", Json.mkObj [("version", toJson 2), ("operations", toJson nodes)]),
+    ("scalar", Json.mkObj [("version", toJson 2), ("operations", toJson scalarOps)]),
     ("observation", ← observation),
     ("expression", Json.mkObj [("version", toJson 1), ("operations", toJson ops)])
   ]

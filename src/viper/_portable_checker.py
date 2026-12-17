@@ -13,16 +13,19 @@ from .references import FileIdentity
 
 
 def _run(
-    rule: Literal["VR-BATCH", "VR-MAP"],
+    rule: Literal["VR-BATCH", "VR-MAP", "VR-SCALAR"],
     checker: Path,
     expected: FileIdentity,
     request: object,
     reply: bytes | None,
 ) -> bytes:
     """Send separate request and wire text without accepting partial stdout."""
-    mode = "--batch" if rule == "VR-BATCH" else "--projection"
-    if reply is None:
-        mode = "--evaluate-batch"
+    if rule == "VR-SCALAR":
+        mode = "--evaluate-scalar"
+    elif rule == "VR-MAP":
+        mode = "--projection"
+    else:
+        mode = "--evaluate-batch" if reply is None else "--batch"
     binary = checker.absolute()
     try:
         _, before = identify_path(binary, expected=expected)
@@ -38,6 +41,9 @@ def _run(
             raise VerificationError(f"{rule} checker changed during replay")
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         raise VerificationError(f"{rule} cannot replay request") from exc
+    if rule == "VR-SCALAR" and result.returncode == 2 and not result.stdout:
+        reason = result.stderr.decode("utf-8", errors="replace").strip()
+        raise VerificationError(f"VR-SCALAR {reason or 'invalid request'}")
     if result.returncode == 1 and result.stdout == b"false\n":
         raise VerificationError(f"{rule} rejected by Lean")
     if (
@@ -66,3 +72,8 @@ def replay(
 def evaluate(checker: Path, expected: FileIdentity, request: object) -> bytes:
     """Return the compiled Lean evaluator's whole ordered reply."""
     return _run("VR-BATCH", checker, expected, request, None)
+
+
+def evaluate_scalar(checker: Path, expected: FileIdentity, request: object) -> bytes:
+    """Run the scalar evaluator under the same executable identity checks."""
+    return _run("VR-SCALAR", checker, expected, request, None)

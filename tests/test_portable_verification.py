@@ -1,6 +1,7 @@
 """Check Python formulas with VIPER's compiled Lean verifier."""
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,23 @@ LEAN = Path(__file__).resolve().parents[1] / "lean"
 COLUMNS = ("x",)
 ONE = 0x3F800000  # 1.0 as binary32
 THIRD = 0x3FD5555555555555  # 1/3 rounded once to binary64
+
+
+def run_lean_reader(driver: str, fixtures: Sequence[object]) -> list[Any]:
+    """Run one batch and require one Lean verdict per fixture."""
+    result = subprocess.run(
+        ["lake", "env", "lean", "--run", driver],
+        cwd=LEAN,
+        input=json.dumps(fixtures),
+        text=True,
+        capture_output=True,
+        check=True,
+        # The timeout includes loading Lean and its imports before main runs.
+        timeout=120,
+    )
+    answers = json.loads(result.stdout)
+    assert isinstance(answers, list) and len(answers) == len(fixtures)
+    return answers
 
 
 @pytest.fixture(scope="module")

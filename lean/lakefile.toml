@@ -31,3 +31,11 @@ root = "Main"
 [[lean_exe]]
 name = "verifyPortableOutput"
 root = "VerifyPortableOutput"
+
+# Register the standalone test readers for the normal build and kernel replay.
+[[lean_lib]]
+name = "CheckReaders"
+roots = [
+  "CheckCoordinates", "CheckExpansions", "CheckGeometry", "CheckMapping", "CheckRational",
+  "CheckReductions", "CheckSelection", "CheckSeries", "CheckTreeSchema",
+]

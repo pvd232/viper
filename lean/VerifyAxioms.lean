@@ -1,3 +1,15 @@
+import Portable.Certification.Reductions
+import Portable.Certification.Selection
+import Portable.Certification.Coordinates
+import Portable.Certification.Mapping
+import Portable.Certification.Statistics
+import Portable.Certification.Geometry
+import Portable.Certification.GeometryDecoder
+import Portable.Certification.SeriesDecoder
+import Portable.Certification.Versioned
+import Portable.Certification.ScalarInputs
+import Portable.Certification.Expansions
+import Portable.Certification.Rational
 import Portable.Certification.Replay
 import Portable.Certification.Scheduling
 import Portable.Certification.Sharing
@@ -17,6 +29,44 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Rational.power_iff,
+    ``Portable.Certification.Rational.mean_iff,
+    ``Portable.Certification.Rational.meanRows_iff,
+    ``Portable.Certification.Rational.variance_iff,
+    ``Portable.Certification.Rational.variance_singleton,
+    ``Portable.Certification.Rational.vsub_coordinate,
+    ``Portable.Certification.Rational.dot_iff,
+    ``Portable.Certification.Rational.squaredDistance_iff,
+    ``Portable.Certification.Rational.bind_tabulation_iff,
+    ``Portable.Certification.Rational.geometry_defined,
+    ``Portable.Certification.Rational.series_shape,
+    ``Portable.Certification.Rational.series_count,
+    ``Portable.Certification.Rational.body_iff,
+    ``Portable.Certification.Rational.map_iff,
+    ``Portable.Certification.Rational.zipWith_iff,
+    ``Portable.Certification.Rational.axis_iff,
+    ``Portable.Certification.Rational.coordinate_at,
+    ``Portable.Certification.Rational.coordinate_missing,
+    ``Portable.Certification.Rational.tabulate_iff,
+    ``Portable.Certification.Rational.selection_iff,
+    ``Portable.Certification.Rational.selection_domain,
+    ``Portable.Certification.Rational.index_selection,
+    ``Portable.Certification.Rational.reduction_iff,
+    ``Portable.Certification.Rational.reduction_coordinate,
+    ``Portable.Rational.scalar_roundtrip,
+    ``Portable.Rational.scalar_sound,
+    ``Portable.Certification.Rational.versioned_scalar_semantics,
+    ``Portable.Certification.Rational.projected_scalar_iff,
+    ``Portable.Certification.Rational.projected_index_iff,
+    ``Portable.Certification.Rational.projected_reduction_iff,
+    ``Portable.Certification.Rational.projected_geometry_iff,
+    ``Portable.Rational.Tree.run_iff,
+    ``Portable.Certification.Rational.collection_expansions,
+    ``Portable.Certification.Rational.collection_boundaries,
+    ``Portable.Certification.Rational.quotient_iff,
+    ``Portable.Certification.Rational.evaluate_iff,
+    ``Portable.Certification.Rational.zero_preserves_failure,
+    ``Portable.Certification.Rational.exact_sign,
     ``Portable.Certification.Sharing.matching_results_iff,
     ``Portable.Certification.Sharing.metric_result_reuse_iff,
     ``Portable.Certification.Sharing.load_preserves_verified_result,
@@ -176,6 +226,42 @@ run_cmd do
     ``Portable.total
   ]
   let required := #[
+    ``Portable.Certification.Rational.power_iff,
+    ``Portable.Certification.Rational.mean_iff,
+    ``Portable.Certification.Rational.meanRows_iff,
+    ``Portable.Certification.Rational.variance_iff,
+    ``Portable.Certification.Rational.variance_singleton,
+    ``Portable.Certification.Rational.vsub_coordinate,
+    ``Portable.Certification.Rational.dot_iff,
+    ``Portable.Certification.Rational.squaredDistance_iff,
+    ``Portable.Certification.Rational.bind_tabulation_iff,
+    ``Portable.Certification.Rational.geometry_defined,
+    ``Portable.Certification.Rational.series_shape,
+    ``Portable.Certification.Rational.series_count,
+    ``Portable.Certification.Rational.body_iff,
+    ``Portable.Certification.Rational.map_iff,
+    ``Portable.Certification.Rational.zipWith_iff,
+    ``Portable.Certification.Rational.axis_iff,
+    ``Portable.Certification.Rational.coordinate_at,
+    ``Portable.Certification.Rational.coordinate_missing,
+    ``Portable.Certification.Rational.tabulate_iff,
+    ``Portable.Certification.Rational.selection_iff,
+    ``Portable.Certification.Rational.selection_domain,
+    ``Portable.Certification.Rational.index_selection,
+    ``Portable.Rational.scalar_roundtrip,
+    ``Portable.Rational.scalar_sound,
+    ``Portable.Certification.Rational.versioned_scalar_semantics,
+    ``Portable.Certification.Rational.projected_scalar_iff,
+    ``Portable.Certification.Rational.projected_index_iff,
+    ``Portable.Certification.Rational.projected_reduction_iff,
+    ``Portable.Certification.Rational.projected_geometry_iff,
+    ``Portable.Rational.Tree.run_iff,
+    ``Portable.Certification.Rational.collection_expansions,
+    ``Portable.Certification.Rational.collection_boundaries,
+    ``Portable.Certification.Rational.quotient_iff,
+    ``Portable.Certification.Rational.evaluate_iff,
+    ``Portable.Certification.Rational.zero_preserves_failure,
+    ``Portable.Certification.Rational.exact_sign,
     ``Portable.Certification.Sharing.discovery_precedes_partition,
     ``Portable.Certification.Batch.schedule_preserves_batch,
     ``Portable.Certification.Sharing.uses_preserved,
@@ -443,6 +529,31 @@ run_cmd do
     (outcome r xs x).2 = none ↔
     ∃ y ∈ xs, y.batch = x.batch ∧
       (r.value y = none ∨ ∃ k ∈ r.uses y, r.failed k = true))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Rational Portable.Certification.Rational
+    Portable.Certification.Projection in
+run_cmd do
+  let target := ``Portable.Certification.Rational.collection_expansions
+  let expected ← `(Tree.named = expanded ∧
+    (∀ {E : Type} axis inputs depth (scope : Tree.Scope E) node,
+      Tree.read axis inputs depth scope node = Tree.read axis inputs depth scope node expanded) ∧
+    (∀ formula axis inputs, Tree.run formula axis inputs =
+      Tree.runWith expanded formula axis inputs) ∧
+    (∀ document, readCalculation document = readCalculationWith expanded document) ∧
+    ∀ (source : Source) (qs : List Selection) (reply : Reply) formula bindings result,
+      (accept source qs reply = true ∧
+        calculateWith Tree.named formula bindings reply.axis reply.groups = result) ↔
+      (Valid source qs ∧ reply.identity = source.identity ∧ reply.axis = source.axis ∧
+        reply.selection = qs ∧ reply.groups = qs.map (members source) ∧
+        calculateWith expanded formula bindings source.axis (qs.map (members source)) = result))
   liftTermElabM do
     let ty ← Term.elabType expected
     Term.synthesizeSyntheticMVarsNoPostponing

@@ -21,7 +21,15 @@ def _unique(positions: tuple[int, ...]) -> tuple[int, ...]:
     return positions
 
 
+def _distinct(names: tuple[str, ...]) -> tuple[str, ...]:
+    """Reject ambiguous axes before a v2 vector leaves Python."""
+    if len(set(names)) != len(names):
+        raise ValueError("duplicate coordinate")
+    return names
+
+
 Axis = tuple[str, ...]
+NamedAxis = Annotated[Axis, AfterValidator(_distinct)]
 Positions = Annotated[
     tuple[Annotated[int, Field(ge=0)], ...],
     Field(min_length=1),
@@ -33,7 +41,7 @@ class Rational(ProtocolModel):
     """Represent a Lean Rat exactly, with one reduced spelling for each value."""
 
     model_config = ConfigDict(strict=True)
-    numerator: int = Field(description="Signed numerator of the scaling factor.")
+    numerator: int = Field(description="Signed numerator of the exact rational.")
     denominator: int = Field(gt=0, description="Positive denominator in lowest terms.")
 
     @model_validator(mode="after")

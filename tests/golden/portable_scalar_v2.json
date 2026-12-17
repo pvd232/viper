@@ -1,0 +1,87 @@
+{
+  "operations": [
+    {
+      "fields": [
+        [
+          "value",
+          "Rat"
+        ]
+      ],
+      "op": "literal",
+      "result": "scalar",
+      "sharedAxis": false
+    },
+    {
+      "fields": [
+        [
+          "binding",
+          "String"
+        ]
+      ],
+      "op": "scalarInput",
+      "result": "scalar",
+      "sharedAxis": false
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "scalar"
+        ],
+        [
+          "right",
+          "scalar"
+        ]
+      ],
+      "op": "add",
+      "result": "scalar",
+      "sharedAxis": false
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "scalar"
+        ],
+        [
+          "right",
+          "scalar"
+        ]
+      ],
+      "op": "sub",
+      "result": "scalar",
+      "sharedAxis": false
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "scalar"
+        ],
+        [
+          "right",
+          "scalar"
+        ]
+      ],
+      "op": "mul",
+      "result": "scalar",
+      "sharedAxis": false
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "scalar"
+        ],
+        [
+          "right",
+          "scalar"
+        ]
+      ],
+      "op": "div",
+      "result": "scalar",
+      "sharedAxis": false
+    }
+  ],
+  "version": 2
+}

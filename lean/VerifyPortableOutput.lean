@@ -1,3 +1,4 @@
+import Portable.Certification.ScalarInputs
 import Portable.Certification.Batch
 import Portable.Certification.Projection
 import Lean.Data.Json
@@ -59,6 +60,19 @@ private def replay (mode : String) (text : String) : Except String Bool := do
 /-- Read the caller’s request in both modes, with the same depth limit. -/
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["--evaluate-scalar"] =>
+    let text ← (← IO.getStdin).readToEnd
+    let .ok document := Lean.Json.parse text | return 2
+    match Portable.Certification.Rational.readCalculation document with
+    | .error reason =>
+        IO.eprintln reason
+        return 2
+    | .ok none =>
+        IO.println "false"
+        return 1
+    | .ok (some result) =>
+        IO.println (Lean.toJson (result.bits, result.negative)).compress
+        return 0
   | ["--evaluate-batch"] =>
     let text ← (← IO.getStdin).readToEnd
     let .ok calls := (Lean.Json.parse text).bind Portable.Certification.Batch.readCalls
