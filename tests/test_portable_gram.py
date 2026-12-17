@@ -1,5 +1,6 @@
 """Check exact Gram lowering, strict admission, ordering and integer overflow."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from fractions import Fraction
 
@@ -8,6 +9,7 @@ import pytest
 
 from tests import _sharing_cases
 from tests._sharing_cases import SCOPE, call, pair, repeated
+from viper import _portable_energy as energy
 from viper import _portable_gram as gram
 from viper import _portable_sharing as cs
 from viper import portable as p
@@ -329,3 +331,104 @@ def test_adaptive_wide_total():
     assert run.total() == len(pairs) * 2**52 == sum(run())
     d = run.decision
     assert d is not None and d.layouts[d.winner][1][0].wide_total
+
+
+def test_energy_general():
+    """Cross-check independent shapes, signs, batch tails, and arbitrary bit widths."""
+    if energy._LIB is None:
+        pytest.skip("optional energy kernel is absent")
+    rng = np.random.default_rng(97531)
+    cases = [
+        np.zeros((7, 3, 5), dtype=np.int64),
+        np.array([-(1 << 31), (1 << 31) - 1, -(1 << 45)], dtype=np.int64),
+        np.full(17, (1 << 61) + 1, dtype=np.int64),
+        np.full(65538, (1 << 24) - 1, dtype=np.int64),
+    ]
+    for bits in (8, 24, 32, 41, 49, 55):
+        a = rng.integers(-(1 << bits), 1 << bits, (9, 73), dtype=np.int64)
+        cases.extend((a, a[::-2, ::3], a.T))
+    modes = set()
+    for data in cases:
+        expected = sum(int(v) ** 2 for v in data.flat)
+        for native, fold in ((1, 4), (0, 0), (1, 10**8)):
+            plan = energy.prepare(data, native, fold)
+            assert plan is not None
+            modes.add(plan.mode)
+            assert plan.run() == expected
+            assert plan.batch * plan.digit**2 < 1 << 64
+            assert expected <= plan.bound < 1 << 128
+            assert min(plan.costs, key=lambda t: t[1])[0] == plan.mode
+    assert modes == {"compact", "fused"}
+
+
+def test_energy_guards():
+    """Refuse a narrowing cast or an accumulator without a sufficient bound."""
+    for a in (
+        np.array([], dtype=np.int64),
+        np.array([-(1 << 63)], dtype=np.int64),
+        np.array([1 << 62], dtype=np.int64),
+        np.full(64, 1 << 61, dtype=np.int64),
+        np.array([2.5]),
+    ):
+        assert energy.prepare(a, 1, 4) is None
+
+
+def test_energy_frozen():
+    """The prepared operands survive mutation and concurrent evaluations."""
+    if energy._LIB is None:
+        pytest.skip("optional energy kernel is absent")
+    data = np.arange(-30001, 30000, dtype=np.int64)
+    expected = sum(v * v for v in data.tolist())
+    plan = energy.prepare(data, 1, 4)
+    assert plan is not None
+    data.fill(0)
+    with ThreadPoolExecutor(4) as pool:
+        assert list(pool.map(lambda _: plan.run(), range(24))) == [expected] * 24
+
+
+def test_energy_dispatch(monkeypatch):
+    """Keep failures, repeated outputs and the unaccelerated route observable."""
+    rng = np.random.default_rng(314159)
+    a = rng.integers(-(2**23), 2**23, (11, 317), dtype=np.int64)
+    a <<= rng.integers(0, 16, size=a.shape, dtype=np.int64)
+    rows = tuple(map(tuple, a.tolist()))
+    full = tuple((j, i) for i in range(11) for j in range(i + 1, 11))
+    for pairs in (full, full[:-1] + (full[0],), full[:-1] + ((2, 2),), full[:2]):
+        _, _, run = gram._compile(rows, pairs)
+        exact = tuple(
+            sum(x * y for x, y in zip(rows[i], rows[j], strict=True)) for i, j in pairs
+        )
+        assert run() == exact and run.total() == sum(exact)
+        if pairs == full and energy._LIB is not None:
+            assert run.energies is not None
+            assert tuple(e.mode for e in run.energies) == ("compact", "fused")
+            assert (
+                run.reduction_costs and run.reduction_costs[1] < run.reduction_costs[0]
+            )
+        else:
+            assert run.energies is None
+        with monkeypatch.context() as m:
+            m.setattr(energy, "_LIB", None)
+            _, _, reference = gram._compile(rows, pairs)
+            assert reference.energies is None
+            assert reference.total() == sum(exact)
+    # A zero-price tie retains the original reduction.
+    _, _, tied = gram._compile(rows, full, gram.Prices(0, 0, 0, 0, 0, 0))
+    assert tied.reduction_costs == (0, 0) and tied.energies is None
+
+
+def test_energy_difference():
+    """Pair unrelated shapes, retain signs, and propagate an ineligible operand."""
+    a = np.array([-1, 2, 3], dtype=np.int64)
+    b = np.full((17, 19), (1 << 40) + 3, dtype=np.int64)
+    bad = np.full(64, 1 << 61, dtype=np.int64)
+    assert energy.difference(a, bad, 1, 4) is None
+    if energy._LIB is None:
+        pytest.skip("optional energy kernel is absent")
+    pair = energy.difference(a, b, 1, 4)
+    assert pair is not None
+    left, right, delta = pair
+    expected = 14 - 17 * 19 * ((1 << 40) + 3) ** 2
+    a.fill(0)
+    b.fill(0)
+    assert delta() == expected == left.run() - right.run()

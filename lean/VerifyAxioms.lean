@@ -1,3 +1,4 @@
+import Portable.Certification.Energy
 import Portable.Certification.Adaptive
 import Portable.Certification.Moments
 import Portable.Certification.Gram
@@ -36,6 +37,11 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Prepared.magnitude_energy,
+    ``Portable.Certification.Prepared.scaled_energy,
+    ``Portable.Certification.Prepared.fused_energy,
+    ``Portable.Certification.Prepared.energy_bound,
+    ``Portable.Certification.Prepared.energy_limbs,
     ``Portable.Certification.Prepared.digit_step,
     ``Portable.Certification.Prepared.digit_product,
     ``Portable.Certification.Prepared.digit_norm,

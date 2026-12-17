@@ -8,6 +8,7 @@ from math import isqrt
 import numpy as np
 from numpy.typing import NDArray
 
+from . import _portable_energy as energy
 from . import _portable_sharing as cs
 from ._portable_prepared import source_rows
 from ._portable_wide import LIMIT
@@ -96,6 +97,8 @@ class _Kernel:
     stream: Callable[[], Iterator[int]]
     total: Callable[[], int]
     decision: Decision | None = None
+    energies: tuple[energy.Energy, energy.Energy] | None = None
+    reduction_costs: tuple[int, int] | None = None
 
     def __call__(self) -> tuple[int, ...]:
         """Materialize only when the caller requests the individual numerators."""
@@ -274,15 +277,11 @@ def _pair_total(
 _Group = tuple[int, _Integers, _Packed]
 
 
-def _layouts(rows: _Rows, demand: int) -> Iterator[tuple[str, tuple[_Group, ...]]]:
+def _layouts(z: _Integers | None) -> Iterator[tuple[str, tuple[_Group, ...]]]:
     """Enumerate exact alternatives before consulting any prices."""
     yield "integer", ()
-    if 4 * demand < len(rows) ** 2:
+    if z is None:
         return
-    peak = max((abs(v) for row in rows for v in row), default=0)
-    if peak >= 1 << 62:
-        return
-    z = np.asarray(rows, dtype=np.int64)
     packed = _native(z)
     if packed is not None:
         yield "split" if packed[1] else "direct", ((0, z, packed),)
@@ -352,15 +351,68 @@ def _cost(blocks: tuple[Block, ...], n: int, width: int, count: int, p: Prices) 
 def _compile(
     rows: _Rows, pairs: _Pairs, prices: Prices = Prices()
 ) -> tuple[int | None, int | None, _Kernel]:
-    """Dispatch the first minimum and release the losing operands."""
+    """Price linear reductions separately from materializing ordered entries."""
     n = len(rows)
     demand = len({(min(i, j), max(i, j)) for i, j in pairs})
-    options = tuple(_layouts(rows, demand))
     complete = (
         len(pairs) == n * (n - 1) // 2
         and demand == len(pairs)
         and all(i != j for i, j in pairs)
     )
+    z = None
+    if (
+        4 * demand >= n * n
+        and max((abs(v) for row in rows for v in row), default=0) < 1 << 62
+    ):
+        z = np.asarray(rows, dtype=np.int64)
+    k, bound, base = _panel(rows, pairs, complete, z, prices)
+    if not complete or z is None or not z.size or base.decision is None:
+        return k, bound, base
+
+    # A single aggregate may require more precision than the bank.
+    if n * int(np.abs(z).max()) > LIMIT:
+        return k, bound, base
+    pair = energy.difference(
+        z.sum(axis=0, dtype=np.int64), z, prices.native, prices.gather
+    )
+    if pair is None:
+        return k, bound, base
+    combined, bank, delta = pair
+
+    blocks = base.decision.layouts[base.decision.winner][1]
+    # For p planes the diagonal has p*(p+1)/2 distinct products.
+    old = (
+        sum(
+            prices.native * n * b.width * (b.planes + b.planes * (b.planes + 1) // 2)
+            + prices.launch * (1 + int(b.planes > 1))
+            + prices.integer * b.width * b.wide_total
+            for b in blocks
+        )
+        if blocks
+        else prices.integer * z.size
+    )
+    new = prices.launch + sum(min(v for _, v in a.costs) for a in (bank, combined))
+    costs = (old, new)
+
+    def total() -> int:
+        # Every unordered pair occurs twice in the square of the column sum.
+        return delta() // 2
+
+    if old <= new:
+        return k, bound, replace(base, reduction_costs=costs)
+    return (
+        k,
+        bound,
+        replace(base, total=total, energies=(bank, combined), reduction_costs=costs),
+    )
+
+
+def _panel(
+    rows: _Rows, pairs: _Pairs, complete: bool, z: _Integers | None, prices: Prices
+) -> tuple[int | None, int | None, _Kernel]:
+    """Select the ordered panel independently of the sum of its entries."""
+    n = len(rows)
+    options = tuple(_layouts(z))
     summaries = tuple(
         tuple(_summary(z, pack) if complete else None for _, z, pack in groups)
         for _, groups in options
