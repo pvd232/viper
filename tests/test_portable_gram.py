@@ -109,6 +109,135 @@ def test_gram_randomized():
             ).tolist()
         )
         _, _, run = gram._compile(rows, pairs)
+        assert run.total() == sum(run())
         assert run() == tuple(
             sum(x * y for x, y in zip(rows[i], rows[j])) for i, j in pairs
         )
+
+
+def _check_moments(request):
+    """Compare every reduction with a centered exact rational reference."""
+    ready = gram.prepare(request)
+    assert ready is not None
+    reference = cs.evaluate(request, cs.discover(request))
+    assert ready.evaluate() == reference
+    xs = [v for _, v in reference]
+    total = sum(xs, Fraction())
+    mean = total / len(xs)
+    variance = sum((v - mean) ** 2 for v in xs) / len(xs)
+    moments = ready.moments()
+    assert moments.count == len(xs)
+    assert moments.denominator == ready.denominator
+    assert moments.total() == ready.total() == total
+    assert moments.mean() == ready.mean() == mean
+    assert moments.population_variance() == ready.population_variance() == variance
+    return ready
+
+
+def test_shared_denominator():
+    """Keep odd denominators and weight repeated and reversed pairs separately."""
+    x = p.mean("u", _sharing_cases.AX, (0, 1, 2))
+    y = p.input("v", _sharing_cases.AX)
+    fields = [
+        ("a", p.dot(x, y)),
+        ("b", p.dot(x, x)),
+        ("c", p.dot(y, x)),
+        ("d", p.dot(x, y)),
+    ]
+    item = call(5, fields, [("u", (4, 7, 9)), ("v", (16,))])
+    ready = _check_moments(cs.Request(SCOPE, (item,), ("batch",)))
+    assert ready.shift == 0 and ready.denominator == 9
+    assert _check_moments(pair()).shift is None
+
+
+def test_fused_order_and_cancellation():
+    """Preserve low bits through signed cancellation and a large common offset."""
+    data = np.array([[2**40, 1], [2**40, 2], [-(2**40), -1]], dtype="<f4")
+    bank = _check_moments(_bank(data, [(0, 1), (0, 2), (0, 0), (1, 0), (0, 1)]))
+    assert bank.shift and bank.moments().population_variance() > 0
+    close = _check_moments(_bank(data, [(0, 0), (0, 1)]))
+    assert close.moments().population_variance() == Fraction(1, 4)
+    assert len({float(x) for _, x in close.evaluate()}) == 1
+    single = _check_moments(_bank(data, [(0, 0)]))
+    assert single.moments().population_variance() == 0
+
+
+def test_plane_sum_overflow():
+    """Repeat an exact 2^53 entry until its signed subtotal would overflow."""
+    b = 1 << 26
+    for count in (1023, 1024, 1025):
+        for sign in (-1, 1):
+            k, bound, run = gram._compile(
+                ((b, b), (sign * b, sign * b)), ((0, 1),) * count
+            )
+            assert k == 0 and bound == 2**53
+            assert run.total() == sign * count * 2**53
+            assert sum(run.stream()) == run.total()
+    # A count guard is needed for split planes as well.
+    row = (2**47, 2**47)
+    k, _, run = gram._compile((row,), ((0, 0),) * 65537)
+    assert k and run.total() == 65537 * 2**95
+
+
+def test_fused_no_materialization(monkeypatch):
+    """Linear summaries bypass individual reconstruction and all skip evaluate."""
+    data = np.array([[2**39, 3], [-7, 2**38], [1, 2]], dtype="<f4")
+    ready = gram.prepare(_bank(data, [(0, 1), (0, 0), (1, 0), (2, 2)]))
+    assert ready is not None and ready.shift
+    expected = ready.moments()
+
+    def fail(*args):
+        raise AssertionError("unexpected per-pair materialization")
+
+    monkeypatch.setattr(gram.Gram, "evaluate", fail)
+    monkeypatch.setattr(gram._Kernel, "__call__", fail)
+    assert ready.moments() == expected
+    linear = replace(ready, numerators=replace(ready.numerators, stream=fail))
+    assert linear.total() == expected.total()
+    assert linear.mean() == expected.mean()
+
+
+def test_shared_extremes():
+    """Exercise the unbounded route and reject a request with no observations."""
+    data = np.array([[2**127, 2**-149], [2**-149, -(2**127)]], dtype="<f4")
+    ready = _check_moments(_bank(data, [(0, 0), (1, 1), (1, 0)]))
+    assert ready.shift is None
+    with pytest.raises(VerificationError, match="VR-USE"):
+        gram.prepare(cs.Request(SCOPE, (), ()))
+
+
+def test_complete_pair_identity(monkeypatch):
+    """Select the identity only for a certified complete unordered panel."""
+    choices = []
+    original = gram._pair_total
+
+    def observe(*args):
+        result = original(*args)
+        choices.append(result is not None)
+        return result
+
+    monkeypatch.setattr(gram, "_pair_total", observe)
+    full = ((2, 1), (0, 2), (1, 0))
+    small = ((3, 1), (2, 7), (-1, 4))
+    wide = ((2**40, 3), (-(2**40), 5), (2**39, -1))
+    for rows, pairs, use in [
+        (small, full, True),
+        (wide, full, True),
+        (wide + ((7, 5),), ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (1, 0)), False),
+        (small, ((0, 1), (0, 2), (0, 0)), False),
+        # Each individual row qualifies. Their sum violates the norm guard.
+        (((2**26,), (2**26,)), ((0, 1),), True),
+        (((1 << 127, 1), (-(1 << 127), 3)), ((0, 1),), True),
+    ]:
+        choices.clear()
+        _, _, run = gram._compile(rows, pairs)
+        assert choices == [use]
+        expected = sum(sum(a * b for a, b in zip(rows[i], rows[j])) for i, j in pairs)
+        assert run.total() == sum(run()) == expected
+
+
+def test_complete_pair_statistics():
+    """Check every requested summary on the same authenticated full panel."""
+    data = np.array([[2**40, 3], [-(2**40), 5], [2**39, -1]], dtype="<f4")
+    bank = _check_moments(_bank(data, [(2, 1), (0, 2), (1, 0)]))
+    assert bank.shift and bank.mean() == bank.moments().mean()

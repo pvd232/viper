@@ -1,3 +1,4 @@
+import Portable.Certification.Moments
 import Portable.Certification.Gram
 import Portable.Certification.Wide
 import Portable.Certification.Prepared
@@ -34,6 +35,14 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Prepared.sum_planes,
+    ``Portable.Certification.Prepared.plane_safe,
+    ``Portable.Certification.Prepared.pair_identity,
+    ``Portable.Certification.Prepared.panel_total,
+    ``Portable.Certification.Prepared.fold_moments,
+    ``Portable.Certification.Prepared.shared_total,
+    ``Portable.Certification.Prepared.shared_mean,
+    ``Portable.Certification.Prepared.shared_variance,
     ``Portable.Certification.Prepared.gram_bound,
     ``Portable.Certification.Prepared.gram_partial,
     ``Portable.Certification.Prepared.gram_split,
