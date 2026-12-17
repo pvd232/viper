@@ -334,4 +334,3 @@ def witnesses : List (Array Json) := boundaries.map fun b =>
     toJson (c.observe c.first), toJson (c.observe c.second)]
 
 end Ontology.Runtime
-
