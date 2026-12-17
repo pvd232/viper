@@ -42,6 +42,10 @@ records from repeating that call, such as eight separate pairs of results.
 | [CertifiedEntry.lean](../../lean/CertifiedEntry.lean) | Prove that reusing checked arguments from an unchanged table gives the same decision as checking each call again. |
 | [Bridge.lean](../../lean/Bridge.lean) | State what the bytes sent to Lean must preserve about the requested arguments and the values Python passes to the function. |
 | [Portable/Certification/Interface.lean](../../lean/Portable/Certification/Interface.lean) | Prove convention selection, rejection and agreement between two evaluations of a current plan under the same runtime observations. |
+| [Portable/Certification/Admission.lean](../../lean/Portable/Certification/Admission.lean) | Prove when capture can start and when a conflicting trace stops the call. |
+| [Portable/Certification/Fallback.lean](../../lean/Portable/Certification/Fallback.lean) | Prove that authorized retries preserve the portable route and that faults stop execution. |
+| [Portable/Certification/Frontends.lean](../../lean/Portable/Certification/Frontends.lean) | Check NumPy dispatch, PyTorch FX and JAX primitives against resolved calls and prove agreement for common normalized instructions. |
+| [Portable/Certification/Source.lean](../../lean/Portable/Certification/Source.lean) | Evaluate resolved instructions on selected words and reconcile ordered answers with the V2 decoder. |
 | [Portable/Certification/Routing.lean](../../lean/Portable/Certification/Routing.lean) | Prove that the native event sequence preserves every scheduled unsupported call, including failures. |
 | [MetricSignature.lean](../../lean/MetricSignature.lean) | Check parameter order and apply the function's rule for repeated, distinct or increasing IDs. |
 
@@ -467,6 +471,8 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_adaptive_precision.py](../../tests/test_portable_adaptive_precision.py) | Check adaptive products, shifts, ratios, exact retries and immutable plans. |
 | [test_portable_torch_frontend.py](../../tests/test_portable_torch_frontend.py) | Test symbolic FX capture, eager execution detection, variance and operator order. |
 | [test_portable_jax_frontend.py](../../tests/test_portable_jax_frontend.py) | Check closed JAX graphs, reductions, specialization and returned field order. |
+| [test_portable_capture.py](../../tests/test_portable_capture.py) | Check source identity, guard order, effect exclusion, repeated operands and changes after planning. |
+| [test_portable_correspondence.py](../../tests/test_portable_correspondence.py) | Alter real framework traces after capture and require the Lean checker to reject them. |
 | [test_portable_source_validation.py](../../tests/test_portable_source_validation.py) | Check exact cancellation and reject altered operands, options, constants and outputs before dispatch. |
 | [test_portable_frontend_parity.py](../../tests/test_portable_frontend_parity.py) | Compare exact fractions, field order, source references and reloaded observations across all three libraries. |
 | [test_portable_numpy_frontend.py](../../tests/test_portable_numpy_frontend.py) | Check dispatch, exact worker plans, rounding boundaries and rejection of changed NumPy operations. |

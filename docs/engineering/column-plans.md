@@ -278,6 +278,22 @@ denominator, reciprocal, multiplication and endpoint error in the interval.
 Only matching nonzero casts in range pass. All other rows use exact integers.
 These bounds rely on the documented floating environment and compiler flags.
 
+## Exact retries and rejection
+
+A valid screen that leaves the sign or rounding cell uncertain requires
+exact evaluation. The [column runner](../../src/viper/_portable_columns.py)
+initializes retry flags to an invalid value and requires a zero or one for
+each row. The quotient kernel returns a count and strictly increasing
+in-range row indices. For an odd row count the last index is mandatory
+because the paired kernel leaves that row for exact evaluation.
+
+An absent optional kernel can select an exact implementation before
+dispatch. A broken selected binary or malformed reply stops evaluation.
+The [refinement tests](../../tests/test_portable_adaptive_precision.py)
+exercise these failures. The [routing proofs](../../lean/Portable/Certification/Fallback.lean)
+cover authorization, exact retry and rejection given the observed signals.
+The numerical validity of a reported bound remains a separate obligation.
+
 ## Independent signed audit
 
 The [offline checker](../../lean/Portable/Certification/ColumnAudit.lean)

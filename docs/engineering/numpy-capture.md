@@ -70,40 +70,49 @@ Managed evaluation returns CPU measurements. It supplies no training gradient.
 ## How VIPER checks the translation
 
 On evaluation, VIPER captures the callable again and checks the original
-plan. Before either arithmetic worker starts, the
-[Lean checker](../../lean/Portable/Certification/Translation.lean)
-reconstructs the ordered expressions from the resolved source calls. It
-reads the original argument slots and options, the shapes and the selected
-rows. It checks the resulting trees against the actual request. A changed
-axis, literal, operand or field order can fail even if the numerical answer
-would stay the same. This check runs once per invocation, including in a
-declared stage. It adds a checker process and leaves saved records unchanged.
+plan. The [entry theorem](../../lean/Portable/Certification/Admission.lean)
+states which binding, identity, purity and specialization checks allow a
+probe. An unsupported call can select native execution before capture.
+A conflicting trace stops evaluation.
 
-The theorem `all_occurrences` proves that every parameter and intermediate
-in an accepted program reaches an output through strictly later operations.
-For example, an unused quotient could mask a division by zero. A source
-with unused arithmetic stays native. A contradictory program presented for
-verification fails before worker dispatch.
+Before either CPU worker starts, VIPER invokes the pinned Lean checker
+once with all ordered roots. It performs three checks.
 
-The theorem `checked_lowering` compares the reconstructed expressions under
-the [expanded arithmetic](../../lean/Portable/Certification/Expansions.lean)
-with the accepted V2 fields under the production operations. The two
-interpretations agree in order for the same binding documents, including
-domain failures, exact values, signs and binary64 encodings.
+1. [Frontend correspondence](../../lean/Portable/Certification/Frontends.lean)
+   matches observed NumPy dispatch and PyTorch FX nodes to the resolved
+   calls. For JAX, one call can expand to several primitives. The checker
+   follows the resulting operand slots and checks the returned leaves.
+   For distinct frameworks with the same normalized instructions,
+   `frontend_agreement` proves that the ordered expressions agree while
+   their traces remain distinct.
+2. [Reconstruction](../../lean/Portable/Certification/Translation.lean)
+   checks the actual V2 request against those calls, options and selected
+   rows. The theorem `all_occurrences` requires every parameter and
+   intermediate to reach an output. Dropping an operand or changing an
+   axis can fail even on data where the result would be unchanged.
+3. The [source interpreter](../../lean/Portable/Certification/Source.lean)
+   evaluates the normalized instructions directly on the selected binary32
+   words. The production decoder evaluates the requested V2 trees on the
+   same inputs. For this binding, `source_equivalence` requires agreement
+   on domain failure or the ordered rational results. The theorem
+   `release_iff` permits a reply only for a successful, encodable result.
 
 ## Scope of certification
 
 The [CPU evaluator](../../src/viper/_metric_numpy.py) runs the checked tree
 twice in separate processes with independent execution IDs. One shares equal
-subexpressions. The other retains each occurrence. The parent compares both
-sets of rational values. Lean independently checks each original field, its
-exact fraction, sign and binary64 encoding. The guarantee
-`exact-expression-v2` covers this arithmetic on the selected source bits.
-Python still owns callable resolution, the match between framework traces
-and source occurrences, and the connection between bindings and file bytes.
-The Lean proofs start with that resolved program. Proving the reconstruction
-rules against independent source semantics and completing the frontend
-correspondence proofs remain open under FE-01 through FE-06.
+subexpressions. The other retains each occurrence. The parent checks both
+answers against each other and the Lean reply, including field order,
+fractions, signs and binary64 encodings.
+
+The guarantee `exact-expression-v2` applies to the restricted expression
+on each checked binding. The proof assumes faithful observations. Python
+resolves the callable, inspects purity, records the actual framework events
+and configuration, authenticates the selected bytes and checker, and
+transports the worker replies. The [capture tests](../../tests/test_portable_capture.py)
+and [trace mutations](../../tests/test_portable_correspondence.py) exercise
+this boundary. The proofs cover the supplied observations and the checked
+translation. They leave Python and the installed libraries in the trusted base.
 
 A [declared stage](../../src/viper/_workers/stages.py) starts a fixed evaluator
 before the file observer activates. It accepts typed requests over a pipe.
@@ -129,19 +138,26 @@ libraries. VIPER retains the exact unit until final encoding.
 
 ## Other operations
 
-A valid unsupported operation, such as a square root, selects native execution
-for the entire function. VIPER records the reason. A bad binding, undefined
-quotient, changed plan, missing checker or failed verification stops evaluation.
-These failures never retry the native function. The
-[contract](../../contracts/portable-compiler.toml) tracks general frontend
-correspondence and downstream status propagation separately.
+A valid unsupported operation such as a square root selects native execution
+for the whole function. VIPER records the reason. After admission the
+[fallback theorem](../../lean/Portable/Certification/Fallback.lean) permits
+only authorized checked execution or a stop. A capability miss before
+launch may select an authorized exact CPU plan. A valid but inconclusive
+rounding or sign bound requires an authorized exact retry or a stop.
+
+A changed plan, stale binding, undefined quotient, malformed evidence,
+failed launch, missing checker or verification failure stops evaluation.
+The [routing tests](../../tests/test_portable_routing.py) count entries into
+the original function. A failed portable call gets zero native retries.
+The device transitions have a Lean model. The managed implementation here
+executes on CPU.
 
 ## Reproduce
 
-Run the [entry tests](../../tests/test_portable_metric_api.py) and dispatch
-tests in the activated checkout with Lean 4.37.0.
+Use an activated checkout with Lean 4.37.0. The [CPU verification record](../../evidence/portable-compiler/W1-PB-15/20261217-b89460ee/verification.md)
+includes the column tests, kernel replay and executable hashes.
 
-```sh
-(cd lean && lake build verifyPortableOutput && lake env leanchecker -v Portable.Certification.Translation VerifyPortableOutput)
-python -m pytest -q tests/test_portable_{metric_api,numpy_frontend,torch_frontend,jax_frontend,frontend_parity,routing,source_validation}.py
+```bash
+(cd lean && lake build Portable.Certification.Admission Portable.Certification.Fallback verifyPortableOutput && lake -q lean VerifyAxioms.lean)
+python -m pytest -q tests/test_portable_{metric_api,numpy_frontend,torch_frontend,jax_frontend,frontend_parity,routing,source_validation,correspondence,capture}.py
 ```

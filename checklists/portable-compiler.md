@@ -86,18 +86,24 @@ Close phase 5 only after checking the actual binary and the independent verifier
 
 Follow each linked requirement to its target and verifier IDs in the [contract table](../contracts/portable-compiler.md#1-status). Apply the [proof, production and replay checks](../contracts/portable-compiler.md#lean-certification) to every row. Use the existing receipt for each linked rule. All certification targets start open. A missing proof, unresolved premise, incomplete correspondence, stale dependency or missing runtime result blocks closure. Identify affected downstream rows and revalidate them through the same checks. Keep prior approvals bound to their original revision.
 
-### W1-PB-15 · FE-06 review progress
+<a id="w1-pb-15--fe-06-review-progress"></a>
 
-The [CPU path](../docs/engineering/numpy-capture.md#how-viper-checks-the-translation)
-now checks reconstructed V2 expressions before worker dispatch.
-The [Lean proofs](../lean/Portable/Certification/Translation.lean) cover
-output reachability, rejection of changed ordered trees and agreement with
-expanded arithmetic. The [VR-SOURCE tests](../tests/test_portable_source_validation.py)
-exercise the three real adapters and altered translations.
+### Frontend and routing review progress
 
-FE-06 remains open. The proof begins with resolved calls. It still needs
-independent restricted source semantics, the general correspondence theorem
-and acceptance evidence for the pinned implementation and its dependencies.
+[CPU evidence for b89460ee](../evidence/portable-compiler/W1-PB-15/20261217-b89460ee/verification.md)
+covers the array compiler from `5eb7db1a` and the three managed frontends.
+
+| Requirements | Checked on CPU |
+|---|---|
+| FE-01 | [Guarded entry](../lean/Portable/Certification/Admission.lean) and rejection of conflicting capture evidence |
+| FE-02 through FE-05 | [NumPy dispatch, PyTorch FX, JAX primitives and cross-framework agreement](../lean/Portable/Certification/Frontends.lean) for admitted traces |
+| FE-06 | [Independent source evaluation](../lean/Portable/Certification/Source.lean) against the production V2 decoder for each checked binding |
+| ROUTE-02 | [Authorized exact retries and zero native re-entry](../lean/Portable/Certification/Fallback.lean), with [fault tests](../tests/test_portable_routing.py) |
+
+These checks assume [faithful runtime observations](../docs/engineering/numpy-capture.md#scope-of-certification).
+The capable-GPU retry and failure cases still require live device evidence.
+The generated statuses below retain the existing acceptance records.
+Formal acceptance and integration with the evolving schema remain open.
 
 ## Evidence-derived checklist
 
