@@ -1486,8 +1486,7 @@ private def m_catalog : Module :=
       ⟨"reuse_candidates", .fields, (.specialize "tuple" [(.name "StageReuseCandidate"), (.name "...")]), (some "()")⟩
     ], ["from_verified"]⟩,
     ⟨"_InvalidCatalog", .failure, ["sqlite3.DatabaseError"], [], []⟩,
-    ⟨"Catalog", .implementation, [], [], ["__init__", "resolve", "refresh", "sync", "register_run", "register_benchmark", "refresh_knowledge", "_refresh", "runs", "artifacts", "measurements", "benchmarks", "lineage", "reuse_candidate", "knowledge"]⟩,
-    ⟨"KnowledgeCatalog", .implementation, [], [], ["__init__", "_records", "diagnostics", "assertions", "similar"]⟩
+    ⟨"Catalog", .implementation, [], [], ["__init__", "resolve", "refresh", "sync", "register_run", "register_benchmark", "refresh_knowledge", "_refresh", "runs", "artifacts", "measurements", "benchmarks", "lineage", "reuse_candidate", "_knowledge_records", "diagnostics", "assertions", "similar"]⟩
   ], ["_source_error", "_digests", "_successful_attempt", "_run_row", "_stage_owner", "_artifact_rows", "_measurement_rows", "_query_key", "_cursor_offset", "_validate_reuse_candidate", "catalog_database_path", "_check_catalog_files", "connect_catalog_reader", "_catalog_writer", "_record_source", "_has_run", "_write_run_source", "_knowledge_bytes", "_knowledge_chain", "_write_benchmark_source", "_payloads", "_run_digests", "_matching_runs", "_page", "catalog"]⟩
 
 private def m_cli : Module :=
@@ -2347,8 +2346,7 @@ private def m_metrics : Module :=
 private def m_ontology : Module :=
   ⟨"ontology.py", [
     ⟨"PublicationError", .failure, ["RuntimeError"], [], []⟩,
-    ⟨"Catalog", .implementation, [], [], ["__init__", "transaction"]⟩,
-    ⟨"Records", .implementation, [], [], ["__init__", "lookup", "_register", "attach", "link_check", "checks", "_owner", "resolve", "read", "_validate_call", "publish", "issue", "start", "_validate", "complete", "seal", "_archive", "_seal"]⟩
+    ⟨"Records", .implementation, [], [], ["__init__", "transaction", "lookup", "_register", "attach", "link_check", "checks", "_owner", "resolve", "read", "_validate_call", "publish", "issue", "start", "_validate", "complete", "seal", "_archive", "_seal"]⟩
   ], ["_digest", "_encode", "_decode", "reference", "_check", "_unique", "_layout", "_shape", "project", "recover"]⟩
 
 private def m_outputs : Module :=
@@ -3056,17 +3054,8 @@ private def m_workspace : Module :=
       ⟨"_descriptor", .behavior, (.either (.name "int") (.name "None")), (some "None")⟩
     ], ["for_run", "acquire", "held", "__enter__", "__exit__", "release"]⟩,
     ⟨"AttemptWorkspace", .implementation, [], [
-      ⟨"root", .storage, (.name "Path"), none⟩,
-      ⟨"control", .behavior, (.name "Path"), none⟩,
-      ⟨"source", .source, (.name "Path"), none⟩,
-      ⟨"inputs", .arguments, (.name "Path"), none⟩,
-      ⟨"stages", .behavior, (.name "Path"), none⟩,
-      ⟨"measurements", .behavior, (.name "Path"), none⟩,
-      ⟨"logs", .behavior, (.name "Path"), none⟩,
-      ⟨"terminal", .behavior, (.name "Path"), none⟩,
-      ⟨"lock", .behavior, (.name "Path"), none⟩,
-      ⟨"_lock_descriptor", .behavior, (.either (.name "int") (.name "None")), (some "None")⟩
-    ], ["create", "resolve", "acquire", "release"]⟩
+      ⟨"root", .storage, (.name "Path"), none⟩
+    ], ["control", "source", "inputs", "stages", "measurements", "logs", "terminal", "create", "resolve"]⟩
   ], ["attempt_directories", "workspace_policy", "checked_plan_reference", "checked_stage_document", "checked_plan_stages", "planned_stage_context", "attempt_output_paths", "captured_input_path", "captured_input_snapshot_path", "stored_input_path", "stage_context_binding"]⟩
 
 def library : List Module := [

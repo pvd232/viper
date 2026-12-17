@@ -141,6 +141,7 @@ from viper.stages import (
 from viper.storage import ArtifactStore
 from viper.verification import (
     VerificationSession,
+    _ProofWalk,
     _verify_pointer_producer_structure,
     _verify_producer_inputs,
     verify_pointer_producer,
@@ -2832,3 +2833,19 @@ def test_stage_tag_selects_config_before_decoding(kind: str) -> None:
     del fields["kind"]
     with pytest.raises(ValidationError, match="kind"):
         BuildOrDiagnosticApplication.model_validate(fields)
+
+
+def test_proof_failure_retries_and_active_owner_beats_cache() -> None:
+    """An active owner cannot reenter via a previously verified alias."""
+    walk = _ProofWalk[str, int]("cycle")
+    assert walk.walk("saved", lambda: 1, cycle_key="owner") == 1
+    with pytest.raises(VerificationError, match="cycle"):
+        walk.walk(
+            "new",
+            lambda: walk.walk("saved", lambda: 2, cycle_key="owner"),
+            cycle_key="owner",
+        )
+    assert walk.walk("new", lambda: 3, cycle_key="owner") == 3
+    assert walk.walk("new", lambda: 4, cycle_key="owner") == 3
+    assert walk.walk("saved", lambda: 5, cycle_key="owner") == 1
+    assert _ProofWalk[str, int]("cycle").walk("saved", lambda: 6) == 6

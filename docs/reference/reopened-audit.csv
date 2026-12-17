@@ -9,7 +9,7 @@ _cloud.py,SnapshotInventory,representation,,independent observation,Reject dupli
 _cloud.py,LocalSource,locator,,independent observation,Reject a replaced inode at an unchanged path via observed_stat
 _cloud.py,SnapshotSources,locator,,independent observation,Accept local sources only for members present in the inventory via require_known_members
 _cloud.py,SnapshotCopy,locator,SnapshotCopy,independent observation,Require every manifest member before accepting publication via expected
-_cloud.py,ViperCloudProvider,implementation,,open,"Test deletion against callers of __init__, publish, configure_fetch, configure_offload, configure_transfer, publication_head, recover_publication, write_discovery, read_discovery, iter_discovery, publish_revision, fetch, fetch_to_path, read_manifest, list_files, file_version, verify_file"
+_cloud.py,ViperCloudProvider,implementation,,independent observation,Require a positive attempt budget before publishing a revision via publish
 _config/validation.py,ConfigValidationError,failure,,independent observation,Reject a malformed workspace config before admitting training via @exception
 _diagnostic.py,Runtime,execution,,independent observation,Require the recorded thread limit during replay via current
 _diagnostic.py,Invocation,application,Invocation,independent observation,Bind the left operand of a directional comparison to key 13 via request
@@ -36,7 +36,7 @@ _gcs_progress.py,GcsProgressEvent,observation,GcsProgressEvent,independent obser
 _git_proof.py,GitFileProof,evidence,,independent observation,Require the next Git directory object on a two-component path via tree_objects
 _graph.py,_ReadBudget,implementation,,independent observation,Fail discovery once the read budget is exceeded via check
 _graph.py,PromotionInventory,evidence,PromotionInventory,independent observation,Ensure all dependencies are present at publication via required_files
-_graph.py,RunGraphReader,implementation,,open,"Test deletion against callers of __init__, _record_file, discover_snapshot, discover_inventory, read_document, document_decoder, discover_reference, discover_snapshot_document, discover_plan_document, discover_plan_members, discover_stage_reference, discover_typed"
+_graph.py,RunGraphReader,implementation,,independent observation,Reject a second identity for a previously discovered file of the same size via _record_file
 _metric_signature.py,MetricSignature,signature,,independent observation,Reject a positional prefix longer than the declared argument list via validate_roles
 _occurrence.py,ObservationModel,observation,ObservationModel,independent observation,Bind the reply to the second requested occurrence of a repeated call via ordinal
 _offload.py,PublicationError,failure,,independent observation,Map failed publication to the publication error code via @exception
@@ -44,8 +44,8 @@ _offload.py,PublicationRetryError,failure,,independent observation,Classify reje
 _offload.py,PublicationStatus,view,PublicationStatus,independent observation,Tell the caller whether publication finished successfully via status
 _offload.py,Operation,value,_Location Operation,independent observation,Retire a local copy only when its observed file still matches via locations
 _offload.py,PublicationJob,execution,PublicationJob,independent observation,Retry the individual snapshot once its backoff expires via ready_at
-_offload.py,PublicationSession,execution,,open,"Test deletion against callers of __init__, hold, _remember, has_verified_copies, admit, record_path, record_terminal, note_result, refs, close, _has_backed_selections"
-_offload.py,_PublicationWait,implementation,,open,"Test deletion against callers of __init__, pause"
+_offload.py,PublicationSession,execution,,independent observation,Require verified backing on every requested target via has_verified_copies
+_offload.py,_PublicationWait,implementation,,independent observation,Stop waiting when the deadline is reached via pause
 _ontology.py,ArtifactRef,reference,Finding Cell,wire distinction witnessed,Resolve the selected output
 _ontology.py,Definition,definition,Definition,wire distinction witnessed,Admit a missing score
 _ontology.py,Application,application,Application Search PathRequest _OptionalSourceTrust PreflightRequest ExecuteStageRequest RunRequest ExecuteBenchmarkRequest ExportRunRequest PlanDiffRequest PublicationRequest VerificationRequest CompareRunsRequest SchemaRequest RestoreRequest RunManyRequest CatalogRefreshRequest CatalogSyncRequest KnowledgeRefreshRequest PublishRunJournalRequest KnowledgeSearchRequest PublishKnowledgeRequest,wire distinction witnessed,Resolve the left operand
@@ -129,25 +129,25 @@ _portable_tree.py,Reduce,definition,Reduce,independent observation,Decide whethe
 _portable_types.py,Rational,representation,,independent observation,Require the unique reduced representation of zero via _reduced
 _portable_types.py,Expression,definition,,independent observation,Permit host branching only on concrete truth values via __bool__
 _portable_wide.py,Dot,implementation,,independent observation,Charge a second reduction for a split residual above the direct tail limit via calls
-_progress.py,Reporter,implementation,,open,"Test deletion against callers of __init__, _write, stage, update, tick, run"
+_progress.py,Reporter,implementation,,independent observation,With changing detail emit after ten elapsed seconds via tick
 _schema.py,ProtocolModel,representation,,independent observation,Reject an unexpected protocol field via @base
-_source.py,RunFetcher,implementation,,open,"Test deletion against callers of __init__, close, __enter__, __exit__, _reader_hold, _cloud_service, _hold, _record_path, _local_git_file, _actual_git_file, _git_object, _restore_git_payload, _git_file, read_executable_source, _route, __call__, _access, read, path, observe_path, open, remember_path, read_verified_producer, remember_verified_producer, snapshot_files, list_snapshot_files"
-_storage_locks.py,PayloadLocks,implementation,,open,"Test deletion against callers of __init__, _path, reader, exclusive"
-_storage_locks.py,WorkflowReaders,implementation,,open,"Test deletion against callers of __init__, __enter__, hold, close, __exit__"
+_source.py,RunFetcher,implementation,,independent observation,Route local reads without invoking the cloud service via _route
+_storage_locks.py,PayloadLocks,implementation,,independent observation,Deny exclusive cleanup when a reader retains the payload via exclusive
+_storage_locks.py,WorkflowReaders,implementation,,independent observation,Acquire a second reader only for an identity outside the held set via hold
 _storage_registry.py,StorageRegistryError,failure,,independent observation,Classify invalid registry evidence separately from I/O failure via @exception
 _storage_registry.py,StorageRegistry,implementation,_ArtifactVersion,independent observation,Apply a retention preference only to the addressed copy via register_artifact
-_subprocess.py,Popen,implementation,,open,Test deletion against callers of __init__
+_subprocess.py,Popen,implementation,,independent observation,Reject shell execution on the spawn bridge via __init__
 _terminal.py,RestoreError,failure,,independent observation,Map restoration verification failure before reporting success via @exception
-_torch_runtime.py,TorchRuntime,implementation,,open,"Test deletion against callers of version, thread_counts, thread_pools, capture_rng, restore_rng, save_checkpoint, load_checkpoint, observe_controls, initialize, observe_cuda, select_cuda_device, autocast, checkpoint_load_context"
-_verification/storage.py,RecordResolver,implementation,,open,"Test deletion against callers of __init__, resolve"
+_torch_runtime.py,TorchRuntime,implementation,,independent observation,Choose ordinal zero only when its model matches the request via select_cuda_device
+_verification/storage.py,RecordResolver,implementation,,independent observation,Memoize decoding under the reference and decoder together via resolve
 _verification/storage.py,_FileReader,implementation,,independent observation,Choose a verified byte read for a caller which consumes bytes via read
 _verification/storage.py,_ExecutableSourceReader,implementation,,independent observation,Reject code from an unapproved repository even with matching file bytes via read_executable_source
 _verification/storage.py,_FilePathReader,implementation,,independent observation,Select the member accessible through a local filesystem path via path
-_verified_cache.py,VerifiedObjectCache,implementation,,open,"Test deletion against callers of read_path, observe_path, verify_path, read, verified_path, adopt_verified_path, temporary_path, path, write, _path"
+_verified_cache.py,VerifiedObjectCache,implementation,,independent observation,Reject a different byte count before adoption via adopt_verified_path
 _workers/diagnostic.py,_Call,application,,independent observation,Reuse a previous zero outcome only when the binary64 sign agrees via invoke
 _workers/file_access.py,StageFileAccessError,failure,,independent observation,Abort a worker for access outside the authorized stage files via @exception
-_workers/file_access.py,StageFileAccessObserver,implementation,,open,"Test deletion against callers of __init__, __enter__, __exit__, _path, _is_runtime_path, _is_null_device, _location, _check_read, _check_write, observe, record_successful_open, require_every_input, _recorded_locations, receipt"
-_workers/objects.py,LiveOutputObjects,implementation,,open,"Test deletion against callers of __init__, __getitem__, __iter__, __len__"
+_workers/file_access.py,StageFileAccessObserver,implementation,,independent observation,Require every declared input to have a successful read-open via require_every_input
+_workers/objects.py,LiveOutputObjects,implementation,,independent observation,Observe current output bytes when the metric selects them via __getitem__
 api.py,APIModel,representation,,independent observation,Encode response bytes using the API base64 policy via @base
 api.py,ViperFailure,failure,,independent observation,Suppress secret values while retaining public identifiers via redact_details
 api.py,ViperError,failure,,independent observation,Propagate an API error carrying its original failure code via __init__
@@ -211,13 +211,12 @@ catalog.py,CatalogPage,view,,independent observation,Determine whether a page ha
 catalog.py,CatalogRefreshResult,result,,independent observation,Expose a rejected catalog import even with the same accepted count via rejected
 catalog.py,CatalogRunSource,view,,independent observation,Register the terminal reference belonging to the verified run via from_verified
 catalog.py,_InvalidCatalog,failure,,independent observation,Rebuild an invalid catalog separately from a transient database error via @exception
-catalog.py,Catalog,implementation,,open,"Test deletion against callers of __init__, resolve, refresh, sync, register_run, register_benchmark, refresh_knowledge, _refresh, runs, artifacts, measurements, benchmarks, lineage, reuse_candidate, knowledge"
-catalog.py,KnowledgeCatalog,implementation,,open,"Test deletion against callers of __init__, _records, diagnostics, assertions, similar"
+catalog.py,Catalog,implementation,,independent observation,Keep the requested assertion status in the knowledge page via assertions
 cli.py,CliParseError,failure,,independent observation,Report CLI usage errors separately from execution failures via @exception
 cli.py,ViperArgumentParser,implementation,,independent observation,Return a CLI parse error to a caller instead of terminating its process via error
 cli.py,_StageInputAction,implementation,,independent observation,Accept input name and path with either zero or two selector fields via __call__
 cloud.py,PublicationTarget,locator,,independent observation,Require a matching service identity for the configured cloud target via require_attached_identity_configuration
-cloud.py,ViperCloud,implementation,,open,"Test deletion against callers of __init__, _create_provider, _repository_for, for_target, for_reference, publish, fetch, fetch_to_path, list_files, verify_file, manifest_matches, matches_copy_version, verify_copy, verify_copy_with_versions, _service_for"
+cloud.py,ViperCloud,implementation,,independent observation,Compare version evidence against the trusted digest for a published copy via matches_copy_version
 config.py,Config,implementation,,independent observation,Admit a JSON value as an extension and reject opaque host objects via validate_extra_values
 config.py,BuildConfig,policy,,independent observation,Validate build config ownership when freezing a workspace subclass via @base
 config.py,EmbedConfig,policy,,independent observation,Bind an embedding implementation to the embed config family via @base
@@ -238,14 +237,14 @@ evidence.py,VerifiedProducerRun,evidence,VerifiedProducerRun,independent observa
 evidence.py,VerifiedRunResult,evidence,VerifiedRunResult,independent observation,Locate the measured loss after payload verification via measurements
 evidence.py,VerifiedBenchmarkResult,evidence,VerifiedBenchmarkResult,independent observation,Compare the independent confirmation with a primary value of seven via confirmation_measurements
 execution/_attempt.py,_AttemptAllocation,authorization,_AttemptAllocation,independent observation,Decide whether a prior terminal can be replaced after recovery via previous_reference
-execution/_export.py,_RecordingFetcher,implementation,,open,"Test deletion against callers of __init__, __call__, read_executable_source, read, _retain_local, read_viper_source, read_plan_source, read_external_executable, read_external_executable_spec, list_snapshot_files, observe_snapshot"
-execution/_export.py,_BundleFetcher,implementation,,open,"Test deletion against callers of __init__, __call__, read, read_executable_source, _read_local, read_viper_source, read_plan_source, read_external_executable, read_external_executable_spec, list_snapshot_files, observe_snapshot"
+execution/_export.py,_RecordingFetcher,implementation,,independent observation,Require the referenced member during snapshot capture via observe_snapshot
+execution/_export.py,_BundleFetcher,implementation,,independent observation,Reject a retained member whose storage reference binds another snapshot via list_snapshot_files
 execution/_metric.py,MetricExecutionError,failure,,independent observation,Identify recomputation failure independently of plan decoding via @exception
 execution/_metric.py,MetricWorkerContext,execution,,independent observation,Prevent a verifier reply from filling the measurement slot via purpose
 execution/_promotion.py,CopyRequest,application,CopyRequest RunPromotionPolicy,independent observation,Include every requested repository in the publication fanout via hosts
 execution/_promotion_journal.py,_Progress,implementation,_Progress,independent observation,Resume a journal only for its original copy request via operation_sha256
-execution/_promotion_journal.py,PublicationJournal,implementation,,open,"Test deletion against callers of __init__, __enter__, __exit__, _save, publish"
-execution/_promotion_transfer.py,TransferSpace,value,,open,"Test deletion against callers of __init__, check, configure_cloud, prepare_reader, release"
+execution/_promotion_journal.py,PublicationJournal,implementation,,independent observation,Resume publication only with the saved inventory for that source via publish
+execution/_promotion_transfer.py,TransferSpace,value,,independent observation,Reserve space for the snapshot and its largest file under a ten byte budget via check
 execution/_recovery.py,AbandonedAttempt,execution,AbandonedAttempt,independent observation,Detect changed local evidence between discovery and reconciliation via raw
 execution/_restore.py,_PlannedFile,value,,independent observation,Check two selected artifacts for overlapping destinations before writes via destination
 execution/_stage.py,StageExecutionError,failure,,independent observation,Preserve available invocation evidence on failure via __init__
@@ -272,8 +271,8 @@ execution/results.py,ExperimentExecutionResult,result,,independent observation,K
 experiments.py,FactorSpec,definition,,independent observation,Reject a repeated level name in a frozen factor via validate_unique_levels
 experiments.py,ExperimentSpec,definition,ReplicateSpec,independent observation,Verify seed 17 for r1 across two valid assignments via replicates
 experiments.py,VariantSpec,definition,VariantSpec,independent observation,Check the selected stage configuration across replicates via config_digests
-gcs.py,_DigestWriter,implementation,,open,"Test deletion against callers of __init__, write"
-gcs.py,GcsProvider,implementation,,open,"Test deletion against callers of __init__, for_identity, configure_transfer, _emit_progress, _run_parallel, _revision_prefix, _file_key, _manifest_key, write_discovery, read_discovery, iter_discovery, _upload_exact, _matches, _verified_generation, _load_manifest, publish_revision, _member, _event, fetch, fetch_to_path, _download, _download_python_to_path, _download_sliced_to_path, read_manifest, file_version, verify_file"
+gcs.py,_DigestWriter,implementation,,independent observation,Accumulate every streamed chunk in the reported byte count via write
+gcs.py,GcsProvider,implementation,,independent observation,Bind verified cloud bytes to an unchanged object generation via _verified_generation
 http.py,HttpOrigin,value,,independent observation,Match a canonical host without accepting uppercase spellings via validate_normalized_host
 http.py,EnvSecretRef,locator,,independent observation,Resolve only the requested environment variable via variable
 http.py,HttpRequestSpec,definition,,independent observation,Limit a credential to the authorized origin via validate_public_headers_and_credential_origin
@@ -290,8 +289,8 @@ http.py,HttpResult,result,HttpResult,independent observation,Reject a response w
 http.py,CustomHttpDraft,definition,,independent observation,Freeze the external tool requested by the custom transport via executables
 http.py,HttpDefinition,definition,HttpDefinition,independent observation,Require the pinned workspace downloader before invoking its callable via executables
 http.py,HttpCallable,implementation,,independent observation,Require the selected implementation to return its assigned body via __call__
-http.py,_BorrowedTransport,implementation,,open,"Test deletion against callers of __init__, handle_request"
-huggingface.py,HuggingFaceProvider,implementation,,open,"Test deletion against callers of __init__, configure_fetch, configure_offload, configure_transfer, _api_repo_type, publish_revision, publication_head, _head, _read_discovery_at, write_discovery, read_discovery, iter_discovery, recover_publication, _download, _member, fetch, file_version, verify_file, _chunks, _transfer, fetch_to_path, read_manifest"
+http.py,_BorrowedTransport,implementation,,independent observation,Forward requests through the stage pool while retaining closure authority at the stage via handle_request
+huggingface.py,HuggingFaceProvider,implementation,,independent observation,Require the previous head in the observed commit history after an interrupted publish via recover_publication
 inputs.py,ExternalInputRef,locator,LocalSource ExternalInputRef,independent observation,Open the declared external path under the repository root via source
 inputs.py,ResolvedExternalInputRef,locator,ResolvedExternalInputRef,independent observation,Match the captured member to its verified digest and byte count via file
 inputs.py,StoredInputRef,locator,,independent observation,Keep materialization separate from the pointer location via validate_materialization_path
@@ -308,7 +307,7 @@ inspection.py,LineageNode,provenance,,independent observation,Address a specific
 inspection.py,LineageEdge,provenance,,independent observation,Preserve directed lineage for two different downstream nodes via target
 inspection.py,RunLineage,provenance,,independent observation,Select the root run of a lineage walk via run_id
 journal.py,JournalEntry,observation,,independent observation,Require the next journal ordinal after two entries via sequence
-journal.py,DurableJournal,implementation,,open,"Test deletion against callers of __init__, read, append, latest"
+journal.py,DurableJournal,implementation,,independent observation,Recover the latest complete entry in journal order via latest
 journals.py,JournalSettings,policy,JournalSettings,independent observation,Publish a journal only when the workspace enables it via enabled
 journals.py,JournalPassage,view,JournalPassage,independent observation,Distinguish the first of two identical paragraphs in the same file via byte_start
 journals.py,JournalPublicationResult,result,,independent observation,Report the number of omitted journal items via skipped
@@ -330,7 +329,7 @@ knowledge.py,AssertionQuery,application,,independent observation,Include a revie
 knowledge.py,SimilarityQuery,application,,independent observation,Reject a vector containing a nonfinite coordinate via validate_values
 knowledge.py,CatalogKnowledgeRecord,view,,independent observation,Find the immutable record selected by a knowledge hit via reference
 knowledge.py,SimilarityMatch,view,,independent observation,Rank a closer candidate ahead of one at distance three via distance
-knowledge.py,KnowledgeStore,implementation,,open,"Test deletion against callers of __init__, _previous, publish"
+knowledge.py,KnowledgeStore,implementation,,independent observation,Extend the saved manifest when a previous head exists via _previous
 mcp.py,MCPAdapter,implementation,,independent observation,Permit execution calls only under the execution access policy via call_tool
 metrics.py,FloatComparator,verification,,independent observation,Require zero tolerance in exact mode via validate_tolerance
 metrics.py,MetricDependency,signature,MetricDependency,independent observation,Choose between same-named stage input and output via source
@@ -347,8 +346,7 @@ metrics.py,MetricObjectiveDraft,definition,,independent observation,Choose the w
 metrics.py,MetricCriterionDraft,definition,,independent observation,Apply an inclusive lower bound of three to a score of four via comparison
 metrics.py,MetricObjectiveSpec,definition,MetricObjectiveSpec,independent observation,Require the selected objective in the stage metric IDs via metric_id
 ontology.py,PublicationError,failure,,independent observation,Reject a second inconsistent result for one issued position via @exception
-ontology.py,Catalog,implementation,,open,"Test deletion against callers of __init__, transaction"
-ontology.py,Records,implementation,,open,"Test deletion against callers of __init__, lookup, _register, attach, link_check, checks, _owner, resolve, read, _validate_call, publish, issue, start, _validate, complete, seal, _archive, _seal"
+ontology.py,Records,implementation,,independent observation,Expose staged changes to the next transaction only after a successful write via transaction
 outputs.py,EntitySpec,signature,,independent observation,Separate the row field from the key and shared fields via validate_fields
 outputs.py,OutputDraft,signature,,independent observation,Require a loader for a structured bundle via validate_loader
 outputs.py,OutputSpec,signature,,independent observation,Pin the output to its declared storage member via path
@@ -450,16 +448,16 @@ storage.py,LocalStoreError,failure,,independent observation,Map a local store in
 storage.py,StorageConfigurationError,failure,,independent observation,Map invalid storage configuration before contacting the provider via @exception
 storage.py,StorageSettings,policy,LocalStorageDestination,independent observation,Require a configured repository for cloud publication via destination
 storage.py,TransferLimits,policy,TransferLimits,independent observation,Allow a second simultaneous transfer only within the configured limit via connections
-storage.py,ArtifactStore,implementation,,open,"Test deletion against callers of __init__, discovery_clients, discover_terminal, discover_snapshot, _matches_committed_version, _discovered_remotes, _check_remote_member, discover_git, write, _publish, capture, hold, record_path, adopt_verified_reference, _observe, snapshot, resolved_files, _local_snapshot, _register_snapshot, _snapshot_record, snapshot_files, list_snapshot_files, reference, resolve, read, read_resolved, _check_git_reference, cache_verified_bytes, _download, _resolve, _target, _cloud"
+storage.py,ArtifactStore,implementation,,independent observation,Require a committed digest before trusting a discovered remote copy via _matches_committed_version
 test_impact.py,TestSelection,value,TestSelection,independent observation,Distinguish complete test coverage from a declaration with no known observer via unresolved
-verification.py,_ProofWalk,implementation,,open,"Test deletion against callers of __init__, walk"
+verification.py,_ProofWalk,implementation,,independent observation,Reject reentry on an active owner even with an available proof via walk
 verification.py,_StageContext,execution,_StageContext,independent observation,Read the exact stage occurrence in the selected attempt via attempt_id
 verification.py,_VerifiedProducerCache,implementation,,independent observation,Reuse a producer only for the recorded verification key via read_verified_producer
-verification.py,VerificationSession,implementation,,open,"Test deletion against callers of __init__, verify_benchmark, verify_benchmark_reference, verify_plan, verify_run, verify_run_reference, verify_producer, _prove_producer"
+verification.py,VerificationSession,implementation,,independent observation,Keep structural producer proofs separate from execution results via verify_producer
 worker.py,WorkerError,failure,,independent observation,Distinguish a failed worker protocol from a successful result via @exception
 worker.py,WorkerOutcome,result,,independent observation,Reject a reply containing both a success and an error via validate_outcome
 worker.py,WorkerRequest,application,,independent observation,Reject a nonpositive timeout when a bound is supplied via timeout_seconds
 worker.py,WorkerResult,result,,independent observation,Admit a worker process that exited successfully via returncode
 workspace.py,WorkspaceError,failure,,independent observation,Reject an invalid attempt workspace at the API boundary via @exception
-workspace.py,RunWorkspaceLock,implementation,,open,"Test deletion against callers of for_run, acquire, held, __enter__, __exit__, release"
-workspace.py,AttemptWorkspace,implementation,,open,"Test deletion against callers of create, resolve, acquire, release"
+workspace.py,RunWorkspaceLock,implementation,,independent observation,Prevent simultaneous run ownership across different attempts via acquire
+workspace.py,AttemptWorkspace,implementation,,independent observation,Reject a resolved path outside this attempt even if its name matches via resolve

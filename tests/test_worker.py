@@ -35,15 +35,18 @@ from viper.workspace import (
 
 def test_workspace_enforces_exclusive_run_ownership(tmp_path: Path) -> None:
     """Reject a second owner while one run-workspace lock is active."""
-    workspace = AttemptWorkspace.create(tmp_path, "01JABCDEFGHJKMNPQRSTVWXYZ", 1)
-    workspace.acquire()
-
-    with pytest.raises(WorkspaceError, match="active owner"):
-        workspace.acquire()
-
-    workspace.release()
-    workspace.acquire()
-    workspace.release()
+    run = "01JABCDEFGHJKMNPQRSTVWXYZ"
+    workspace = AttemptWorkspace.create(tmp_path, run, 1)
+    owner = RunWorkspaceLock.for_run(tmp_path, run)
+    assert owner.path == workspace.root.parent / ".active.lock"
+    assert workspace.terminal == workspace.root / "resolved.yaml"
+    for name in ("control", "source", "inputs", "stages", "measurements", "logs"):
+        directory = getattr(workspace, name)
+        assert directory == workspace.root / name and directory.is_dir()
+    with owner, pytest.raises(WorkspaceError, match="active owner"):
+        owner.acquire()
+    with owner:
+        assert owner.held
 
 
 def test_workspace_rejects_path_escape(tmp_path: Path) -> None:

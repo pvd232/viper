@@ -48,7 +48,7 @@ def _request(
 
 def issue(store: Path, plan: DiagnosticPlan, group: tuple[Authorization, ...]) -> None:
     """Reserve the authorized order and independent worker tokens for every origin."""
-    with o.Catalog(StorageRegistry(store)).transaction(write=True) as records:
+    with o.Records.transaction(StorageRegistry(store), write=True) as records:
         for auth in group:
             data, definitions, request = _request(plan, auth)
             records.publish(data)
@@ -102,7 +102,7 @@ def seal(
 ) -> tuple[o.ArtifactRef, ...]:
     """Bind all results in one transaction after verification of the entire group."""
     refs = []
-    with o.Catalog(StorageRegistry(store)).transaction(write=True) as records:
+    with o.Records.transaction(StorageRegistry(store), write=True) as records:
         for record, proof in zip(group, receipts, strict=True):
             execution, history = _history(record)
             records.start(execution)
@@ -121,7 +121,7 @@ def seal(
 
 def receipt(store: Path, ref: o.ArtifactRef) -> DiagnosticReceipt:
     """Load the worker proof associated with the exact published source."""
-    with o.Catalog(StorageRegistry(store)).transaction() as records:
+    with o.Records.transaction(StorageRegistry(store)) as records:
         records.read(ref, o.History)
         target = records.lookup("diagnostic", ref.digest)
         if target is None:

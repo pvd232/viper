@@ -38,7 +38,6 @@ __all__ = [
     "Application",
     "ArtifactRef",
     "Assignment",
-    "Catalog",
     "Data",
     "Definition",
     "Execution",
@@ -192,20 +191,6 @@ def recover(model: type[_A], projection: Projection) -> _A:
     raise PublicationError("expected a checked product")
 
 
-class Catalog:
-    """Use the existing VIPER storage registry for immutable record bindings."""
-
-    def __init__(self, registry: StorageRegistry):
-        """Bind to the caller's workspace, including its observation-only policy."""
-        self._registry = registry
-
-    @contextmanager
-    def transaction(self, *, write: bool = False) -> Iterator[Records]:
-        """Commit the whole publication or roll back every staged record."""
-        with self._registry._transaction(write=write) as connection:
-            yield Records(connection, initialize=write)
-
-
 class Records:
     """Resolve one consistent catalog snapshot, caching decoded owners locally."""
 
@@ -216,6 +201,15 @@ class Records:
                 connection.execute(statement)
         self._db = connection
         self._cache: dict[str, ProtocolModel] = {}
+
+    @classmethod
+    @contextmanager
+    def transaction(
+        cls, registry: StorageRegistry, *, write: bool = False
+    ) -> Iterator[Records]:
+        """Keep authenticated owners local to one atomic registry transaction."""
+        with registry._transaction(write=write) as connection:
+            yield cls(connection, initialize=write)
 
     def lookup(
         self, relation: str, owner: str, position: int = 0

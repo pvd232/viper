@@ -985,11 +985,10 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     with pytest.raises(VerificationError, match="outside approved scope"):
         catalog.refresh_knowledge(knowledge_fetcher=scoped_fetch)
     assert catalog.path.read_bytes() == before
-    records = catalog.knowledge
-    reads = Mock(wraps=records._records)
-    monkeypatch.setattr(records, "_records", reads)
+    reads = Mock(wraps=catalog._knowledge_records)
+    monkeypatch.setattr(catalog, "_knowledge_records", reads)
     reads.reset_mock()
-    similar = records.similar(
+    similar = catalog.similar(
         SimilarityQuery(
             view_id=view.view_id,
             view_version=view.version,
@@ -1000,7 +999,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     assert similar.items[0].distance == 0.0
     reads.assert_called_once_with()
     assert (
-        records.similar(
+        catalog.similar(
             SimilarityQuery(
                 view_id="another-view",
                 view_version="1",

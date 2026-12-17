@@ -424,7 +424,7 @@ receipt. HTTP implementations receive the credential value on their
 context and read its header policy from the request.
 
 All 259 original sources have a recorded decision. The wider
-[declaration inventory](reopened-audit.csv) tracks additional open work.
+[declaration inventory](reopened-audit.csv) records the decision for every emitted declaration.
 
 ## Decisions in the wider inventory
 
@@ -476,3 +476,40 @@ decoded integers. They cover ordered, repeated and out-of-range selections.
 The [native differential tests](../../tests/test_packed_diagnostics.py)
 exercise the implementation separately. A grouping stores the full bank
 count once, in row zero of its validated counts array.
+
+### Services, transactions and workspace ownership
+
+Use `Records.transaction(store.registry, write=True)` for a publication.
+Omit the write flag for a read. A transaction owns one cache of decoded
+owners. An aborted write discards its staged records. The query catalog
+now exposes `diagnostics`, `assertions` and `similar` directly.
+The immutable knowledge publisher still owns publication.
+
+Use `RunWorkspaceLock.for_run` across attempt allocation and execution.
+Each `AttemptWorkspace` holds its root. That root determines its six
+directories and terminal document. An export records each member path
+and its key as an ordered pair, so the two lists always agree in length.
+
+A proof walk checks an active owner before returning a cached proof.
+A failed computation permits a retry. A completed proof is reusable
+inside the same session under its own key. Structural, execution and
+benchmark proofs retain separate scopes.
+
+### Scope of the result
+
+The 253 previously open declarations were reviewed in groups of 116, 61,
+42 and 34. Twelve were retired and one generic worker outcome was added.
+The 242 resulting declarations have individual behavior witnesses. The
+[full inventory](reopened-audit.csv) includes prior reviews and has a
+decision for each of the 462 emitted classes. The generator rejects a
+declaration with no decision and detects drift in the set of behavior
+witnesses. The [reduction table](ontology-reduction.csv) records the
+destination of each original declaration.
+
+For a specified consumer, the quotient by equal answers is a minimal
+sufficient representation. Every sufficient encoding must distinguish
+the exhibited pair. The class count itself has no such lower bound.
+A different implementation can preserve a distinction using another
+type, a value, or a function. The Lean laws apply to the modeled inputs.
+Python, native arithmetic and storage implementations have separate
+executable checks.

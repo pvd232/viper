@@ -40,7 +40,7 @@ Subject = o.MetricResult | o.ReferenceResult | o.Application
 def _catalog(*, write: bool = False) -> Iterator[o.Records]:
     """Authenticate each request against one consistent local snapshot."""
     try:
-        with o.Catalog(ArtifactStore().registry).transaction(write=write) as records:
+        with o.Records.transaction(ArtifactStore().registry, write=write) as records:
             yield records
     except VerificationError:
         raise

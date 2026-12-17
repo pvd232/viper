@@ -104,7 +104,7 @@ if __name__ == "__main__":
         )
     )
     index.refresh_knowledge((publication.manifest,))
-    observations = index.knowledge.assertions(AssertionQuery(statuses=("proposed",)))
+    observations = index.assertions(AssertionQuery(statuses=("proposed",)))
     print(f"observations: {len(observations.items)}")
 ```
 

@@ -121,8 +121,8 @@ if __name__ == "__main__":
         )
     )
     index.refresh_knowledge()
-    observations = index.knowledge.assertions(AssertionQuery(statuses=("proposed",)))
-    matches = index.knowledge.similar(
+    observations = index.assertions(AssertionQuery(statuses=("proposed",)))
+    matches = index.similar(
         SimilarityQuery(view_id=view.view_id, view_version=view.version, values=values)
     )
     print(f"observations: {len(observations.items)}")

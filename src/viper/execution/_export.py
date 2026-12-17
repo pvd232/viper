@@ -75,8 +75,7 @@ class _RecordingFetcher:
     def __init__(self, delegate: RunFetcher) -> None:
         self.delegate = delegate
         self.payloads: dict[str, tuple[dict[str, Any], bytes]] = {}
-        self.snapshots: dict[str, tuple[str, ...]] = {}
-        self.snapshot_paths: dict[str, tuple[RelPath, ...]] = {}
+        self.snapshots: dict[str, tuple[tuple[RelPath, str], ...]] = {}
 
     def __call__(self, location: StorageRef) -> bytes:
         """Retrieve and retain one payload by its complete storage locator."""
@@ -150,16 +149,15 @@ class _RecordingFetcher:
         """Record the complete ordered membership of one immutable snapshot."""
         source = snapshot.model_dump(mode="json")
         snapshot_key = _source_key(source)
-        if snapshot_key in self.snapshot_paths:
-            return self.snapshot_paths[snapshot_key]
+        if snapshot_key in self.snapshots:
+            return tuple(path for path, _ in self.snapshots[snapshot_key])
         paths = self.delegate.list_snapshot_files(snapshot)
         members = []
         for path in paths:
             location = snapshot_location(snapshot, path)
             self(location)
-            members.append(_source_key(location.model_dump(mode="json")))
+            members.append((path, _source_key(location.model_dump(mode="json"))))
         self.snapshots[snapshot_key] = tuple(members)
-        self.snapshot_paths[snapshot_key] = paths
         return paths
 
     def observe_snapshot(
@@ -373,7 +371,7 @@ def export_run(
     snapshots = tuple(
         RunBundleSnapshot(
             source_sha256=key,
-            members=tuple(f"objects/{item[:2]}/{item}" for item in members),
+            members=tuple(f"objects/{item[:2]}/{item}" for _, item in members),
         )
         for key, members in sorted(recording.snapshots.items())
     )

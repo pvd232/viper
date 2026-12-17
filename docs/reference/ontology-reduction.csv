@@ -324,7 +324,7 @@ catalog.py,CatalogRunSource,reference verified reuse_candidates,catalog.py,Catal
 catalog.py,CatalogBenchmarkSource,reference verified,catalog.py,CatalogBenchmark,view,result=fields run=producer benchmark_id=fields status=fields metrics=fields,derived,Register the pair of terminal reference and verified result directly and project the accepted benchmark
 catalog.py,_InvalidCatalog,,catalog.py,_InvalidCatalog,failure,,identity,
 catalog.py,Catalog,,catalog.py,Catalog,implementation,,identity,
-catalog.py,KnowledgeCatalog,,catalog.py,KnowledgeCatalog,implementation,,identity,
+catalog.py,KnowledgeCatalog,,catalog.py,Catalog,implementation,,derived,Read knowledge through the same derived database as other indexed observations
 cli.py,CliParseError,,cli.py,CliParseError,failure,,identity,
 cli.py,ViperArgumentParser,,cli.py,ViperArgumentParser,implementation,,identity,
 cli.py,_StageInputAction,,cli.py,_StageInputAction,implementation,,identity,
@@ -478,7 +478,7 @@ metrics.py,MetricObjectiveDraft,metric direction,metrics.py,MetricObjectiveDraft
 metrics.py,MetricCriterionDraft,metric comparison threshold,metrics.py,MetricCriterionDraft,definition,metric=definition comparison=definition threshold=definition,identity,
 metrics.py,MetricObjectiveSpec,metric_id direction,metrics.py,MetricObjectiveSpec,definition,metric_id=definition direction=definition,identity,
 ontology.py,PublicationError,,ontology.py,PublicationError,failure,,identity,
-ontology.py,Catalog,,ontology.py,Catalog,implementation,,identity,
+ontology.py,Catalog,,ontology.py,Records,implementation,,derived,Open the registry transaction on Records and keep its cache scoped to that connection
 ontology.py,Records,,ontology.py,Records,implementation,,identity,
 outputs.py,EntitySpec,profile bank_type value_type key_field shared_field row_field dependencies,outputs.py,EntitySpec,signature,profile=constraints bank_type=constraints value_type=constraints key_field=constraints shared_field=constraints row_field=constraints dependencies=arguments,identity,
 outputs.py,OutputDraft,kind path loader data_role entity,outputs.py,OutputDraft,signature,kind=context path=storage loader=constraints data_role=constraints entity=constraints,identity,
@@ -622,4 +622,4 @@ worker.py,WorkerRequest,workspace_root working_directory context_path command en
 worker.py,WorkerResult,backend command started_at completed_at returncode stdout stderr,worker.py,WorkerResult,result,command=fields started_at=producer completed_at=producer returncode=fields stdout=fields stderr=fields,derived,The executor fixes the local backend
 workspace.py,WorkspaceError,,workspace.py,WorkspaceError,failure,,identity,
 workspace.py,RunWorkspaceLock,path _descriptor,workspace.py,RunWorkspaceLock,implementation,path=storage _descriptor=behavior,identity,
-workspace.py,AttemptWorkspace,root control source inputs stages measurements logs terminal lock _lock_descriptor,workspace.py,AttemptWorkspace,implementation,root=storage control=behavior source=source inputs=arguments stages=behavior measurements=behavior logs=behavior terminal=behavior lock=behavior _lock_descriptor=behavior,identity,
+workspace.py,AttemptWorkspace,root control source inputs stages measurements logs terminal lock _lock_descriptor,workspace.py,AttemptWorkspace,implementation,root=storage,derived,Derive local paths from root. The run owns its lock

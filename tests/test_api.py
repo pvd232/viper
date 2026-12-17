@@ -1141,9 +1141,7 @@ def test_knowledge_query_routes_to_the_selected_catalog_method(
     monkeypatch.setattr(
         api,
         "catalog",
-        lambda **kwargs: SimpleNamespace(
-            knowledge=SimpleNamespace(**{typed.kind: search})
-        ),
+        lambda **kwargs: SimpleNamespace(**{typed.kind: search}),
     )
     assert search_knowledge(**request).result == page
     assert calls == [typed]
@@ -1346,7 +1344,7 @@ def test_catalog_backend_failures_remain_distinct(
     monkeypatch.setattr(
         api,
         "catalog",
-        lambda **kwargs: SimpleNamespace(knowledge=SimpleNamespace(assertions=fail)),
+        lambda **kwargs: SimpleNamespace(assertions=fail),
     )
     result = dispatch(
         "search_knowledge",

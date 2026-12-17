@@ -24,7 +24,7 @@ if __name__ == "__main__":
     query = AssertionQuery(statuses=("proposed",))
     current: list[JournalAssertion] = []
     while True:
-        page = index.knowledge.assertions(query)
+        page = index.assertions(query)
         current.extend(
             item.record.value
             for item in page.items
@@ -42,7 +42,7 @@ if __name__ == "__main__":
         query = query.model_copy(update={"cursor": page.next_cursor})
     assert current, "Journal capture failed or [journals].enabled is false."
     encoded = encode_journal(("Which experiment reports a final training loss?",))
-    matches = index.knowledge.similar(
+    matches = index.similar(
         SimilarityQuery(
             view_id="journal-qwen3-0.6b",
             view_version=encoded.encodings[0].encoder_sha256,

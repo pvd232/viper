@@ -214,7 +214,7 @@ def _execute(
         auth = diagnostics._authorize(owner, execution.fingerprint(plan))
         # Persist assignment before either worker starts. A failed launch leaves
         # a recoverable authorization, with no completed outcome.
-        with o.Catalog(store.registry).transaction(write=True) as records:
+        with o.Records.transaction(store.registry, write=True) as records:
             issue(records, plan, auth)
         record = execution.compute_verified(plan, auth, artifact, checker)
 
@@ -580,7 +580,7 @@ def _publish(
     if not isinstance(saved.calculation, execution.Record):
         raise VerificationError("expected original measurement")
     producer, logical = _result(saved)
-    with o.Catalog(store.registry).transaction(write=True) as records:
+    with o.Records.transaction(store.registry, write=True) as records:
         records.start(producer)
         ref = records.complete(logical)
         records.attach(
@@ -600,7 +600,7 @@ def cite(locator: ResolvedFileRef | ArtifactPointer) -> o.ArtifactRef:
     """Bind a verified native result once, preserving both worker identities."""
     saved = load(locator)
     store = ArtifactStore()
-    with o.Catalog(store.registry).transaction(write=True) as records:
+    with o.Records.transaction(store.registry, write=True) as records:
         issue(records, _plan(saved), saved.authorization)
     return _publish(store, saved, locator)
 
@@ -609,7 +609,7 @@ def read_result(ref: o.ArtifactRef) -> o.MetricResult:
     """Load the original two-field result without reopening numerical inputs."""
     if ref.selector:
         raise VerificationError("expected a whole metric result")
-    with o.Catalog(ArtifactStore().registry).transaction() as records:
+    with o.Records.transaction(ArtifactStore().registry) as records:
         result = records.read(ref, o.MetricResult)
         if records.lookup("portable", ref.digest) is None:
             raise VerificationError("unregistered portable measurement")
@@ -619,7 +619,7 @@ def read_result(ref: o.ArtifactRef) -> o.MetricResult:
 def evidence(ref: o.ArtifactRef) -> MetricEvidence:
     """Reestablish producer, original registry membership and exact word order."""
     result = read_result(ref)
-    with o.Catalog(ArtifactStore().registry).transaction() as records:
+    with o.Records.transaction(ArtifactStore().registry) as records:
         target = records.lookup("portable", ref.digest)
         if target is None:
             raise VerificationError("missing metric evidence")
@@ -640,7 +640,7 @@ def exact(ref: o.ArtifactRef) -> Fraction | None:
     if len(ref.selector) != 1 or not isinstance(ref.selector[0], str):
         raise VerificationError("expected one named field")
     owner = o.ArtifactRef(digest=ref.digest)
-    with o.Catalog(ArtifactStore().registry).transaction() as records:
+    with o.Records.transaction(ArtifactStore().registry) as records:
         target = records.lookup("portable", ref.digest)
         if target is None:
             raise VerificationError("missing metric evidence")
@@ -666,7 +666,7 @@ def value(ref: o.ArtifactRef) -> float:
 
 def retain_check(ref: o.ArtifactRef, saved: MetricEvidence) -> o.ArtifactRef:
     """Retain each successful independent audit separately from the measurement."""
-    with o.Catalog(ArtifactStore().registry).transaction(write=True) as records:
+    with o.Records.transaction(ArtifactStore().registry, write=True) as records:
         definition = records.publish(
             o.Definition(
                 purpose="verification",

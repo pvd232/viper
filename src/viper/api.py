@@ -1908,7 +1908,13 @@ def search_knowledge(
 ) -> KnowledgeSearchSuccess:
     """Query the catalog with one typed knowledge filter."""
     root = _root(root, "search_knowledge")
-    page = getattr(catalog(root=root).knowledge, query.kind)(query)
+    index = catalog(root=root)
+    if isinstance(query, DiagnosticQuery):
+        page = index.diagnostics(query)
+    elif isinstance(query, AssertionQuery):
+        page = index.assertions(query)
+    else:
+        page = index.similar(query)
     return KnowledgeSearchSuccess(operation="search_knowledge", result=page)
 
 

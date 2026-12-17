@@ -34,7 +34,8 @@ def test_post_flock_failure_releases_descriptor(
     """Every post-acquisition PID write failure relinquishes the shared lock."""
     run_id = "01JABCDEFGHJKMNPQRSTVWXYZ"
     run_lock = RunWorkspaceLock.for_run(tmp_path, run_id)
-    attempt_lock = AttemptWorkspace.create(tmp_path, run_id, 1)
+    attempt = AttemptWorkspace.create(tmp_path, run_id, 1)
+    attempt_lock = RunWorkspaceLock(attempt.root.parent / ".active.lock")
     owner = attempt_lock if attempt_owner else run_lock
     competitor = run_lock if attempt_owner else attempt_lock
 

@@ -1184,20 +1184,7 @@ class Catalog:
             raise ValueError("catalog reuse-key digest collision")
         return candidate
 
-    @property
-    def knowledge(self) -> KnowledgeCatalog:
-        """Open exact and similarity queries over indexed knowledge records."""
-        return KnowledgeCatalog(self.path)
-
-
-class KnowledgeCatalog:
-    """Search saved knowledge records by their fields or vector similarity."""
-
-    def __init__(self, path: Path):
-        """Bind queries to one catalog database."""
-        self.path = path
-
-    def _records(self) -> tuple[CatalogKnowledgeRecord, ...]:
+    def _knowledge_records(self) -> tuple[CatalogKnowledgeRecord, ...]:
         """Load every typed knowledge row in stable reference order."""
         with closing(connect_catalog_reader(self.path)) as connection:
             rows = connection.execute(
@@ -1211,7 +1198,7 @@ class KnowledgeCatalog:
         """Return diagnostic signatures matching exact run and metric fields."""
         values = tuple(
             item
-            for item in self._records()
+            for item in self._knowledge_records()
             if isinstance(item.record.value, DiagnosticSignature)
             and (not query.runs or item.record.value.run in query.runs)
             and (not query.stage_ids or item.record.value.stage_id in query.stage_ids)
@@ -1228,7 +1215,7 @@ class KnowledgeCatalog:
         """Return journal assertions matching exact review and evidence fields."""
         values = tuple(
             item
-            for item in self._records()
+            for item in self._knowledge_records()
             if isinstance(item.record.value, JournalAssertion)
             and (not query.kinds or item.record.value.kind in query.kinds)
             and (not query.statuses or item.record.value.status in query.statuses)
@@ -1242,7 +1229,9 @@ class KnowledgeCatalog:
 
     def similar(self, query: SimilarityQuery) -> CatalogPage[SimilarityMatch]:
         """Rank vectors by exact cosine distance inside one declared view."""
-        index = {document_digest(item.reference): item for item in self._records()}
+        index = {
+            document_digest(item.reference): item for item in self._knowledge_records()
+        }
         matches: list[SimilarityMatch] = []
         query_norm = math.sqrt(sum(value * value for value in query.values))
         if query_norm == 0:
@@ -1306,7 +1295,6 @@ __all__ = [
     "CatalogRefreshResult",
     "CatalogRun",
     "CatalogRunSource",
-    "KnowledgeCatalog",
     "MeasurementQuery",
     "RunQuery",
     "catalog",

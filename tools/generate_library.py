@@ -119,6 +119,10 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("workspace.py", "AttemptWorkspace"): (
+                    "derived",
+                    "Derive local paths from root. The run owns its lock",
+                ),
                 ("_packed_diagnostics.py", "Grouping"): (
                     "derived",
                     "Read the bank size from the first validated count",
@@ -672,7 +676,7 @@ def verify_generation(
 def review(
     modules: list[Module], evidence: Evidence, changes: list[Reduction]
 ) -> tuple[str, str, str]:
-    """Separate supported distinctions from host types still awaiting a decision."""
+    """Require a consumer decision for every emitted declaration."""
     (
         trials,
         tests,
@@ -817,14 +821,11 @@ def review(
             elif prior:
                 raise ValueError(f"unwitnessed audited source {path}.{name}: {prior}")
             else:
-                decision = "open"
-                reason = "Test deletion against callers of " + (
-                    ", ".join(methods) or ", ".join(f[0] for f in fields) or name
-                )
+                raise ValueError(f"unreviewed library declaration {path}.{name}")
             audit.writerow((path, name, role, " ".join(prior), decision, reason))
     # The reviewed keys are frozen independently of regenerated CSVs.
     reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(extra))
-    expected = "bef07aa90b9c3439636c9c2f089fa65d88a089e3ca6d7eb4e24e250ca42db858"
+    expected = "d1b9582bdee2455a0c448d6028ff430a2ccb1ab2a87b4e7da7ecf38e43d634bf"
     if hashlib.sha256(reviewed.encode()).hexdigest() != expected:
         raise ValueError("changed library decision coverage")
     if decisions:

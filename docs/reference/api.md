@@ -529,7 +529,7 @@ rows together, sharing copy reads by byte identity. Each status carries the
 inspection workspace used to interpret registered local paths. See [storage observations](../how-to/catalog-knowledge-mcp.md#inspect-artifact-storage)
 for per-member policy, local-copy states, and historical backing evidence.
 `viper.knowledge.knowledge()` opens the immutable knowledge publisher;
-`catalog().knowledge` opens exact and similarity queries over indexed knowledge records.
+`catalog()` provides `diagnostics()`, `assertions()` and `similar()` for indexed records.
 `catalog().refresh_knowledge()` replaces knowledge rows and retains the execution
 and stage-reuse indexes. The `knowledge_refresh` API operation uses this path.
 

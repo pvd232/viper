@@ -766,14 +766,14 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     )
                     assert not found.is_error
                     assert len(found.structured_content["result"]["items"]) == 1
-                before_failure = index.knowledge.assertions()
+                before_failure = index.assertions()
                 invalid_manifest = dict(manifest)
                 invalid_manifest["sha256"] = "0" * 64
                 failed = await client.call_tool(
                     "knowledge_refresh", {"heads": [invalid_manifest]}
                 )
                 assert failed.is_error
-                assert index.knowledge.assertions() == before_failure
+                assert index.assertions() == before_failure
                 assert index.runs() == before_runs
                 for candidate in candidates:
                     assert index.reuse_candidate(candidate.key) == candidate

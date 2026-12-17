@@ -16,8 +16,10 @@ from viper._storage_registry import StorageRegistry
 from viper.api import REQUEST_REGISTRY
 
 
-def _issue(c: o.Catalog, *, scope: str = "call", stamp: str = "c") -> o.ArtifactRef:
-    with c.transaction(write=True) as r:
+def _issue(
+    c: StorageRegistry, *, scope: str = "call", stamp: str = "c"
+) -> o.ArtifactRef:
+    with o.Records.transaction(c, write=True) as r:
         definition = r.publish(
             o.Definition(
                 implementation=stamp * 64,
@@ -30,8 +32,8 @@ def _issue(c: o.Catalog, *, scope: str = "call", stamp: str = "c") -> o.Artifact
         return r.issue(o.Assignment(scope=scope, calls=(call, call)))
 
 
-def _start(c: o.Catalog, assignment: o.ArtifactRef) -> o.ArtifactRef:
-    with c.transaction(write=True) as r:
+def _start(c: StorageRegistry, assignment: o.ArtifactRef) -> o.ArtifactRef:
+    with o.Records.transaction(c, write=True) as r:
         return r.start(o.Execution(assignment=assignment, starts=("measure", "check")))
 
 
@@ -41,14 +43,14 @@ def _row(e: o.ArtifactRef, i: int, bit: int = 1) -> o.MetricResult:
 
 def test_issued_positions(tmp_path: Path) -> None:
     """Crash recovery, repeated applications, independent checks and conflicts."""
-    c = o.Catalog(StorageRegistry(tmp_path))
+    c = StorageRegistry(tmp_path)
     a = _issue(c)
     assert _issue(c) == a
     with pytest.raises(o.PublicationError):
         _issue(c, stamp="a")
     e = _start(c, a)
     assert _start(c, a) == e
-    with c.transaction(write=True) as records:
+    with o.Records.transaction(c, write=True) as records:
         assert records.lookup("assignment", "call") == a
         assert records.lookup("execution", a.digest) == e
         x, y = (records.complete(_row(e, i)) for i in range(2))
@@ -68,7 +70,7 @@ def test_issued_positions(tmp_path: Path) -> None:
                     fields=o.Verdict(decision="failed", reason="wrong producer"),
                 )
             )
-    with o.Catalog(StorageRegistry(tmp_path)).transaction() as r:
+    with o.Records.transaction(StorageRegistry(tmp_path)) as r:
         assert r.lookup("result", a.digest, 1) == y
         assert r.resolve(x.select("x")) == r.resolve(y.select("x")) == 1
         with pytest.raises(o.PublicationError):
@@ -83,10 +85,10 @@ def test_issued_positions(tmp_path: Path) -> None:
 
 def test_history(tmp_path: Path) -> None:
     """Repeated observations occupy distinct positions in one sealed owner."""
-    c = o.Catalog(StorageRegistry(tmp_path))
+    c = StorageRegistry(tmp_path)
     a = _issue(c)
     e = _start(c, a)
-    with c.transaction(write=True) as r:
+    with o.Records.transaction(c, write=True) as r:
         h = o.History(scope=a.digest, observations=(_row(e, 0), _row(e, 1)))
         owner = r.seal(h)
         assert owner.select(0) != owner.select(1)
@@ -102,9 +104,9 @@ def test_history(tmp_path: Path) -> None:
 
 def test_shared_result(tmp_path: Path) -> None:
     """Following two different stage outputs reaches a single metric result."""
-    c = o.Catalog(StorageRegistry(tmp_path))
+    c = StorageRegistry(tmp_path)
     e = _start(c, _issue(c))
-    with c.transaction(write=True) as r:
+    with o.Records.transaction(c, write=True) as r:
         x = r.complete(_row(e, 0))
         d = r.publish(
             o.Definition(
@@ -144,13 +146,13 @@ def test_shared_result(tmp_path: Path) -> None:
 def test_collision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Preserve the initial binding even with a deliberately constant digest."""
     monkeypatch.setattr(o, "_digest", lambda _: "0" * 64)
-    c = o.Catalog(StorageRegistry(tmp_path))
+    c = StorageRegistry(tmp_path)
     v = o.Data(format="bytes", content=b"\xff")
-    with c.transaction(write=True) as r:
+    with o.Records.transaction(c, write=True) as r:
         ref = r.publish(v)
-    with pytest.raises(o.PublicationError), c.transaction(write=True) as r:
+    with pytest.raises(o.PublicationError), o.Records.transaction(c, write=True) as r:
         r.publish(o.Data(format="bytes", content=b"new"))
-    with c.transaction() as r:
+    with o.Records.transaction(c) as r:
         assert r.read(ref, o.Data) == v
     with pytest.raises(o.PublicationError):
         o._decode(o._encode(v) + b" ")
@@ -185,12 +187,12 @@ def test_inherited_fields() -> None:
 
 def test_independent_observation(tmp_path: Path) -> None:
     """Seal a mixed stream without rebinding an earlier publication."""
-    c = o.Catalog(StorageRegistry(tmp_path))
+    c = StorageRegistry(tmp_path)
     a = _issue(c)
     e = _start(c, a)
-    with c.transaction(write=True) as r:
+    with o.Records.transaction(c, write=True) as r:
         early = r.complete(_row(e, 0))
-    with c.transaction(write=True) as r:
+    with o.Records.transaction(c, write=True) as r:
         late = _row(e, 1)
         for bad in (
             (early, early),
@@ -205,7 +207,7 @@ def test_independent_observation(tmp_path: Path) -> None:
         history = o.History(scope=a.digest, observations=(early, late))
         sealed = r.seal(history)
         assert sealed == r.seal(history)
-    with o.Catalog(StorageRegistry(tmp_path)).transaction() as r:
+    with o.Records.transaction(StorageRegistry(tmp_path)) as r:
         assert r.read(sealed, o.History) == history
         assert r.lookup("result", a.digest, 0) == early
         assert r.lookup("result", a.digest, 1) == sealed.select(1)
@@ -333,8 +335,8 @@ def test_planner_tie_preserves_the_reported_position() -> None:
 @pytest.mark.parametrize("payload", ("metric", "verification", "references"))
 def test_publication_matrix(tmp_path: Path, purpose: str, payload: str) -> None:
     """Exercise every cell of the admission matrix against the real store."""
-    catalog = o.Catalog(StorageRegistry(tmp_path))
-    with catalog.transaction(write=True) as records:
+    registry = StorageRegistry(tmp_path)
+    with o.Records.transaction(registry, write=True) as records:
         datum = records.publish(o.Data(format="bytes", content=b"fixed"))
         inputs = ("subject", "scope", "evidence") if purpose == "verification" else ()
         definition = o.Definition.model_validate(
@@ -394,3 +396,50 @@ def test_all_passive_sources_have_consumer_evidence() -> None:
         if r["module"][:-3].replace("/", ".") + "." + r["current"] in names
     ]
     assert sum(len(r["passive sources"].split()) for r in selected) == 50
+
+
+def test_transaction_aborts_all_staged_owners(tmp_path: Path) -> None:
+    """A rollback preserves earlier commits and discards every staged publication."""
+    registry = StorageRegistry(tmp_path)
+    prior = o.Data(format="bytes", content=b"old")
+    with o.Records.transaction(registry, write=True) as r:
+        original = r.publish(prior)
+    with (
+        pytest.raises(RuntimeError, match="stop"),
+        o.Records.transaction(registry, write=True) as r,
+    ):
+        staged = tuple(
+            r.publish(o.Data(format="bytes", content=v)) for v in (b"a", b"b")
+        )
+        raise RuntimeError("stop")
+    with o.Records.transaction(registry) as r:
+        assert r.read(original, o.Data) == prior
+        for ref in staged:
+            with pytest.raises(o.PublicationError):
+                r.read(ref, o.Data)
+
+
+def test_complete_library_has_consumer_evidence() -> None:
+    """The full emitted inventory must be closed, including service declarations."""
+    directory = Path(__file__).parents[1] / "docs/reference"
+    with (directory / "reopened-audit.csv").open(newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    decisions = {
+        r["module"][:-3].replace("/", ".") + "." + r["current"]: r["decision"]
+        for r in rows
+    }
+    assert len(decisions) == len(rows)
+    assert {"viper." + k for k in decisions} == set(PROJECTIONS)
+    assert set(decisions.values()) == {
+        "independent observation",
+        "wire distinction witnessed",
+        "projection witnessed",
+    }
+    with (directory / "counterexamples.csv").open(newline="", encoding="utf-8") as file:
+        cases = [r for r in csv.DictReader(file) if r["scope"] == "behavior"]
+    assert len(cases) == len({r["name"] for r in cases}) == 242
+    for case in cases:
+        assert decisions[case["name"]] == "independent observation"
+        assert case["answer A"] != case["answer B"]
+    assert "ontology.Catalog" not in decisions
+    assert "catalog.KnowledgeCatalog" not in decisions

@@ -186,6 +186,81 @@ theorem map_defined (xs : List Int) (row : List (Nat × Int)) :
 theorem handle_exact {State Fn Ctx : Type} (b : Sum State (Fn × Ctx)) :
     outcome (emit b) = some b := (outcome_exact _ _).mpr rfl
 
+/-- The proof key and the owner used to reject cycles may differ. An active
+owner takes precedence even on a hit. A failed proof installs no entry. -/
+inductive Walk (Proof : Type)
+  | cycle | failed | ready (value : Proof)
+
+def finish {P : Type} (active : Bool) (cached attempt : Option P) : Walk P × Option P :=
+  if active then (.cycle, cached)
+  else match cached, attempt with
+    | some p, _ => (.ready p, some p)
+    | none, some p => (.ready p, some p)
+    | none, none => (.failed, none)
+
+theorem cycle_first {P : Type} (cached attempt : Option P) :
+    finish true cached attempt = (.cycle,cached) := rfl
+
+theorem cache_iff {P : Type} (cached attempt : Option P) (p : P) :
+    finish false cached attempt = (.ready p, some p) ↔
+    cached = some p ∨ (cached = none ∧ attempt = some p) := by
+  cases cached <;> cases attempt <;> simp [finish]
+
+theorem retry_after_failure {P : Type} (p : P) :
+    finish false (finish false (none : Option P) none).2 (some p) =
+      (.ready p, some p) := rfl
+
+/-- Abstract transaction boundary. Scope includes the registry, access
+mode and the database snapshot. Aborting leaves the original snapshot. -/
+def settle {Db E : Type} (before : Db) (write : Bool) (result : Except E Db) : Db :=
+  match write, result with
+  | true, .ok after => after
+  | _, _ => before
+
+theorem transaction_change {Db E : Type} (before : Db) (write : Bool)
+    (result : Except E Db) :
+    settle before write result ≠ before ↔
+    write = true ∧ ∃ after, result = .ok after ∧ after ≠ before := by
+  cases write <;> cases result <;> simp [settle]
+
+theorem registry_scope {Store : Type} :
+    Minimal.Minimal (id : Store × Bool → Store × Bool)
+      (fun x => ((x.1,()), x.2)) := by
+  constructor
+  · rintro ⟨a,b⟩ ⟨c,d⟩ h
+    simpa using h
+  · intro x y h
+    cases (show x = y from h)
+    rfl
+
+/-- The old knowledge view bound the very same database path. Its complete
+read interface factors through that path, including filtered searches. -/
+theorem queries_factor {Path Question Answer : Type} (query : Path → Question → Answer)
+    (db : Path) (qs : List Question) :
+    qs.map (fun q => query (db,()).1 q) = qs.map (query db) := rfl
+
+theorem workspace_paths {Path : Type} (join : Path → String → Path) :
+    Minimal.Minimal (fun root => (root, ["control","source","inputs","stages",
+      "measurements","logs","resolved.yaml"].map (join root))) id := Minimal.derived _
+
+/-- Pairing before committing snapshot membership preserves both outputs,
+including their order and duplicates. -/
+theorem snapshot_columns {Path Key : Type} (xs : List (Path × Key)) :
+    List.zip (xs.map Prod.fst) (xs.map Prod.snd) = xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [ih]
+
+theorem snapshot_lossless {Path Key : Type} :
+    Minimal.Minimal (fun xs : List (Path × Key) =>
+      (xs.map Prod.fst, xs.map Prod.snd)) id := by
+  constructor
+  · intro x y h
+    rw [show x = y from h]
+  · intro x y h
+    have eq := congrArg (fun z : List Path × List Key => List.zip z.1 z.2) h
+    simpa only [snapshot_columns, id_eq] using eq
+
 def group1 : List Boundary := [
   ⟨"_cloud.py", "ViperCloudError", "@exception", "Handle a provider failure separately from invalid local input",
     test "cloud failure" "invalid document" (exactKey "cloud failure")⟩,
@@ -618,7 +693,75 @@ def group3 : List Boundary := [
 ]
 
 
-def boundaries : List Boundary := group1 ++ group2 ++ group3
+def group4 : List Boundary := [
+  ⟨"_cloud.py", "ViperCloudProvider", "publish", "Require a positive attempt budget before publishing a revision",
+    test 1 0 (fun n => decide (0 < n))⟩,
+  ⟨"_graph.py", "RunGraphReader", "_record_file", "Reject a second identity for a previously discovered file of the same size",
+    test (64,"a") (64,"b") (· == (64,"a"))⟩,
+  ⟨"_offload.py", "PublicationSession", "has_verified_copies", "Require verified backing on every requested target",
+    test ["x","y"] ["x"] (allowed ["x","y"])⟩,
+  ⟨"_offload.py", "_PublicationWait", "pause", "Stop waiting when the deadline is reached",
+    test 9 10 (fun now => decide (now < 10))⟩,
+  ⟨"_progress.py", "Reporter", "tick", "With changing detail emit after ten elapsed seconds",
+    test 10 9 (fun elapsed => decide (10 ≤ elapsed))⟩,
+  ⟨"_source.py", "RunFetcher", "_route", "Route local reads without invoking the cloud service",
+    test "local" "remote" (exactKey "local")⟩,
+  ⟨"_storage_locks.py", "PayloadLocks", "exclusive", "Deny exclusive cleanup when a reader retains the payload",
+    test 0 1 (· == 0)⟩,
+  ⟨"_storage_locks.py", "WorkflowReaders", "hold", "Acquire a second reader only for an identity outside the held set",
+    test ["a"] ["b"] (fun ids => !(ids.contains "b"))⟩,
+  ⟨"_subprocess.py", "Popen", "__init__", "Reject shell execution on the spawn bridge",
+    test false true (!·)⟩,
+  ⟨"_torch_runtime.py", "TorchRuntime", "select_cuda_device", "Choose ordinal zero only when its model matches the request",
+    test ["A","B"] ["B","A"] (fun models => models.head? == some "A")⟩,
+  ⟨"_verification/storage.py", "RecordResolver", "resolve", "Memoize decoding under the reference and decoder together",
+    test ("r","plan") ("r","result") (· == ("r","plan"))⟩,
+  ⟨"_verified_cache.py", "VerifiedObjectCache", "adopt_verified_path", "Reject a different byte count before adoption",
+    test 16 17 (· == 16)⟩,
+  ⟨"_workers/file_access.py", "StageFileAccessObserver", "require_every_input", "Require every declared input to have a successful read-open",
+    test ["train","eval"] ["train"] (allowed ["train","eval"])⟩,
+  ⟨"_workers/objects.py", "LiveOutputObjects", "__getitem__", "Observe current output bytes when the metric selects them",
+    test [8,1] [8,2] (fun history => history.getLast? == some 1)⟩,
+  ⟨"catalog.py", "Catalog", "assertions", "Keep the requested assertion status in the knowledge page",
+    test "proposed" "withdrawn" (exactKey "proposed")⟩,
+  ⟨"cloud.py", "ViperCloud", "matches_copy_version", "Compare version evidence against the trusted digest for a published copy",
+    test "version-a" "version-b" (exactKey "version-a")⟩,
+  ⟨"execution/_export.py", "_RecordingFetcher", "observe_snapshot", "Require the referenced member during snapshot capture",
+    test ["a","b"] ["b"] (fun paths => paths.contains "a")⟩,
+  ⟨"execution/_export.py", "_BundleFetcher", "list_snapshot_files", "Reject a retained member whose storage reference binds another snapshot",
+    test ("s","a") ("t","a") (fun r => r.1 == "s")⟩,
+  ⟨"execution/_promotion_journal.py", "PublicationJournal", "publish", "Resume publication only with the saved inventory for that source",
+    test ["a","b"] ["a","c"] (· == ["a","b"])⟩,
+  ⟨"execution/_promotion_transfer.py", "TransferSpace", "check", "Reserve space for the snapshot and its largest file under a ten byte budget",
+    test (7,3) (7,4) (fun z => decide (z.1 + z.2 ≤ 10))⟩,
+  ⟨"gcs.py", "_DigestWriter", "write", "Accumulate every streamed chunk in the reported byte count",
+    test [2,3] [2] (fun sizes => sizes.sum == 5)⟩,
+  ⟨"gcs.py", "GcsProvider", "_verified_generation", "Bind verified cloud bytes to an unchanged object generation",
+    test ("file",8) ("file",9) (· == ("file",8))⟩,
+  ⟨"http.py", "_BorrowedTransport", "handle_request", "Forward requests through the stage pool while retaining closure authority at the stage",
+    test "stage owned" "request owned" (exactKey "stage owned")⟩,
+  ⟨"huggingface.py", "HuggingFaceProvider", "recover_publication", "Require the previous head in the observed commit history after an interrupted publish",
+    test ["now","old"] ["now","other"] (fun xs => xs.contains "old")⟩,
+  ⟨"journal.py", "DurableJournal", "latest", "Recover the latest complete entry in journal order",
+    test ["start","end"] ["start"] (fun xs => xs.getLast? == some "end")⟩,
+  ⟨"knowledge.py", "KnowledgeStore", "_previous", "Extend the saved manifest when a previous head exists",
+    test true false id⟩,
+  ⟨"ontology.py", "Records", "transaction", "Expose staged changes to the next transaction only after a successful write",
+    test (true,true) (true,false) (fun t => t.1 && t.2)⟩,
+  ⟨"storage.py", "ArtifactStore", "_matches_committed_version", "Require a committed digest before trusting a discovered remote copy",
+    test true false id⟩,
+  ⟨"verification.py", "_ProofWalk", "walk", "Reject reentry on an active owner even with an available proof",
+    test true false (fun a => match finish a (some 3) none with | (.cycle,_) => false | _ => true)⟩,
+  ⟨"verification.py", "VerificationSession", "verify_producer", "Keep structural producer proofs separate from execution results",
+    test "structural proof" "execution proof" (exactKey "structural proof")⟩,
+  ⟨"workspace.py", "RunWorkspaceLock", "acquire", "Prevent simultaneous run ownership across different attempts",
+    test false true (!·)⟩,
+  ⟨"workspace.py", "AttemptWorkspace", "resolve", "Reject a resolved path outside this attempt even if its name matches",
+    test ["attempt-1","logs"] ["attempt-2","logs"] (fun parts => parts.head? == some "attempt-1")⟩
+]
+
+
+def boundaries : List Boundary := group1 ++ group2 ++ group3 ++ group4
 
 def linked (b : Boundary) (path : String) (d : Declaration) : Bool :=
   Runtime.key b == (path,d.name) &&

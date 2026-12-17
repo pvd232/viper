@@ -448,3 +448,35 @@ behavior,metrics.FloatComparator,validate_tolerance,Require zero tolerance in ex
 behavior,metrics.StatefulMetric,update,A summing implementation must account for every update before compute,"[1,2] / [1]",True,False
 behavior,metrics.MetricHandle,record,Reject new positional values when recording accumulated state,[] / [2],True,False
 behavior,metrics.MeasurementSink,append,Keep two otherwise equal measurements tied to their own training steps,8 / 9,True,False
+behavior,_cloud.ViperCloudProvider,publish,Require a positive attempt budget before publishing a revision,1 / 0,True,False
+behavior,_graph.RunGraphReader,_record_file,Reject a second identity for a previously discovered file of the same size,"[64,""a""] / [64,""b""]",True,False
+behavior,_offload.PublicationSession,has_verified_copies,Require verified backing on every requested target,"[""x"",""y""] / [""x""]",True,False
+behavior,_offload._PublicationWait,pause,Stop waiting when the deadline is reached,9 / 10,True,False
+behavior,_progress.Reporter,tick,With changing detail emit after ten elapsed seconds,10 / 9,True,False
+behavior,_source.RunFetcher,_route,Route local reads without invoking the cloud service,"""local"" / ""remote""",True,False
+behavior,_storage_locks.PayloadLocks,exclusive,Deny exclusive cleanup when a reader retains the payload,0 / 1,True,False
+behavior,_storage_locks.WorkflowReaders,hold,Acquire a second reader only for an identity outside the held set,"[""a""] / [""b""]",True,False
+behavior,_subprocess.Popen,__init__,Reject shell execution on the spawn bridge,false / true,True,False
+behavior,_torch_runtime.TorchRuntime,select_cuda_device,Choose ordinal zero only when its model matches the request,"[""A"",""B""] / [""B"",""A""]",True,False
+behavior,_verification.storage.RecordResolver,resolve,Memoize decoding under the reference and decoder together,"[""r"",""plan""] / [""r"",""result""]",True,False
+behavior,_verified_cache.VerifiedObjectCache,adopt_verified_path,Reject a different byte count before adoption,16 / 17,True,False
+behavior,_workers.file_access.StageFileAccessObserver,require_every_input,Require every declared input to have a successful read-open,"[""train"",""eval""] / [""train""]",True,False
+behavior,_workers.objects.LiveOutputObjects,__getitem__,Observe current output bytes when the metric selects them,"[8,1] / [8,2]",True,False
+behavior,catalog.Catalog,assertions,Keep the requested assertion status in the knowledge page,"""proposed"" / ""withdrawn""",True,False
+behavior,cloud.ViperCloud,matches_copy_version,Compare version evidence against the trusted digest for a published copy,"""version-a"" / ""version-b""",True,False
+behavior,execution._export._RecordingFetcher,observe_snapshot,Require the referenced member during snapshot capture,"[""a"",""b""] / [""b""]",True,False
+behavior,execution._export._BundleFetcher,list_snapshot_files,Reject a retained member whose storage reference binds another snapshot,"[""s"",""a""] / [""t"",""a""]",True,False
+behavior,execution._promotion_journal.PublicationJournal,publish,Resume publication only with the saved inventory for that source,"[""a"",""b""] / [""a"",""c""]",True,False
+behavior,execution._promotion_transfer.TransferSpace,check,Reserve space for the snapshot and its largest file under a ten byte budget,"[7,3] / [7,4]",True,False
+behavior,gcs._DigestWriter,write,Accumulate every streamed chunk in the reported byte count,"[2,3] / [2]",True,False
+behavior,gcs.GcsProvider,_verified_generation,Bind verified cloud bytes to an unchanged object generation,"[""file"",8] / [""file"",9]",True,False
+behavior,http._BorrowedTransport,handle_request,Forward requests through the stage pool while retaining closure authority at the stage,"""stage owned"" / ""request owned""",True,False
+behavior,huggingface.HuggingFaceProvider,recover_publication,Require the previous head in the observed commit history after an interrupted publish,"[""now"",""old""] / [""now"",""other""]",True,False
+behavior,journal.DurableJournal,latest,Recover the latest complete entry in journal order,"[""start"",""end""] / [""start""]",True,False
+behavior,knowledge.KnowledgeStore,_previous,Extend the saved manifest when a previous head exists,true / false,True,False
+behavior,ontology.Records,transaction,Expose staged changes to the next transaction only after a successful write,"[true,true] / [true,false]",True,False
+behavior,storage.ArtifactStore,_matches_committed_version,Require a committed digest before trusting a discovered remote copy,true / false,True,False
+behavior,verification._ProofWalk,walk,Reject reentry on an active owner even with an available proof,true / false,False,True
+behavior,verification.VerificationSession,verify_producer,Keep structural producer proofs separate from execution results,"""structural proof"" / ""execution proof""",True,False
+behavior,workspace.RunWorkspaceLock,acquire,Prevent simultaneous run ownership across different attempts,false / true,True,False
+behavior,workspace.AttemptWorkspace,resolve,Reject a resolved path outside this attempt even if its name matches,"[""attempt-1"",""logs""] / [""attempt-2"",""logs""]",True,False

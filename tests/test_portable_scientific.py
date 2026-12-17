@@ -183,7 +183,7 @@ def test_summary_evidence(data):
     metric = portable.evidence(group)
     assert isinstance(metric, portable.MetricEvidence)
     assert isinstance(metric.source, ontology.Application)
-    with ontology.Catalog(ArtifactStore().registry).transaction() as records:
+    with ontology.Records.transaction(ArtifactStore().registry) as records:
         assert unbind(records, metric.source) == (field, metadata, "pair", selected)
     assert metric.exact["mean"] == 1 + Fraction(3, 2**54)
     assert metric["mean"] == 1.0000000000000002
@@ -320,8 +320,8 @@ def test_reject_substitution(data):
     )
     one, two = a.fields[0][1], b.fields[0][1]
     assert portable.evidence(one).calculation == portable.evidence(two).calculation
-    catalog = ontology.Catalog(ArtifactStore().registry)
-    with catalog.transaction(write=True) as records:
+    registry = ArtifactStore().registry
+    with ontology.Records.transaction(registry, write=True) as records:
         original = records.read(first, ontology.ReferenceResult)
         app = records.read(original.producer, ontology.Application)
         bad = _portable_results._publish(records, app.arguments, (two,))
@@ -332,7 +332,7 @@ def test_reject_substitution(data):
     )
     report = portable.load(ref)
     assert isinstance(report, ontology.Application)
-    with catalog.transaction(write=True) as records:
+    with ontology.Records.transaction(registry, write=True) as records:
         # A different input creates a different application. A metric in a
         # diagnostic slot may pass structural binding but fails admission.
         args = report.arguments[:3]
@@ -455,12 +455,12 @@ def test_missing_dependency(data, monkeypatch):
 def test_repeated_audit(data):
     """Keep completed checks distinct even when the result and verdict agree."""
     _, ref, _ = data
-    catalog = ontology.Catalog(ArtifactStore().registry)
-    with catalog.transaction() as records:
+    registry = ArtifactStore().registry
+    with ontology.Records.transaction(registry) as records:
         previous = records.checks(ref)
     original = portable.load(ref)
     assert portable.audit(ref) == portable.audit(ref) == original
-    with catalog.transaction() as records:
+    with ontology.Records.transaction(registry) as records:
         checks = records.checks(ref)
         assert checks[:-2] == previous
         assert checks[-2] != checks[-1]
@@ -490,7 +490,7 @@ def test_exact_projection_and_repeated_diagnostic(data):
         assert portable.exact(mean) == 1 + Fraction(3, 2**54)
         assert portable.exact(mean) != Fraction(portable.value(mean))
         assert portable.exact(missing) is None
-        with ontology.Catalog(ArtifactStore().registry).transaction() as records:
+        with ontology.Records.transaction(ArtifactStore().registry) as records:
             a = report_id.select("diagnostic_0")
             b = report_id.select("diagnostic_1")
             assert a != b and records.resolve(a) == records.resolve(b) == ref
@@ -547,9 +547,9 @@ def test_group_obligations(data):
     assert isinstance(a, ontology.ReferenceResult) and isinstance(
         b, ontology.ReferenceResult
     )
-    catalog = ontology.Catalog(ArtifactStore().registry)
+    registry = ArtifactStore().registry
     for second in (a, b):
-        with catalog.transaction(write=True) as records:
+        with ontology.Records.transaction(registry, write=True) as records:
             left = records.read(a.producer, ontology.Application).arguments
             right = records.read(second.producer, ontology.Application).arguments
             bad = _portable_results._publish(
@@ -568,7 +568,7 @@ def test_canonical_group_application(data):
     original = portable.diagnose(rows, field="gap", metadata={"b": "one", "a": "two"})
     field, metadata, groups = portable.selections(original, verify=True)
     assert (field, metadata, groups) == ("gap", {"a": "two", "b": "one"}, rows)
-    with ontology.Catalog(ArtifactStore().registry).transaction() as records:
+    with ontology.Records.transaction(ArtifactStore().registry) as records:
         ref = records.resolve(original.select("group_0"))
         app = records.read(
             records.read(ref, ontology.MetricResult).producer, ontology.Application

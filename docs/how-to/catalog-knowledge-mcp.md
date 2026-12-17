@@ -187,7 +187,7 @@ publication = store.publish(
     )
 )
 index.refresh_knowledge((publication.manifest,))
-observations = index.knowledge.assertions(AssertionQuery(statuses=("proposed",)))
+observations = index.assertions(AssertionQuery(statuses=("proposed",)))
 print(len(observations.items))
 ```
 

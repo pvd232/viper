@@ -211,7 +211,7 @@ from viper.knowledge import SimilarityQuery
 
 question = "Does fitting the training data prove performance on unseen examples?"
 encoded = encode_journal((question,))
-matches = catalog().knowledge.similar(
+matches = catalog().similar(
     SimilarityQuery(
         view_id="journal-qwen3-0.6b",
         view_version=encoded.encodings[0].encoder_sha256,

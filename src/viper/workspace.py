@@ -119,15 +119,41 @@ class AttemptWorkspace:
     """Identify every writable directory owned by one local run attempt."""
 
     root: Path
-    control: Path
-    source: Path
-    inputs: Path
-    stages: Path
-    measurements: Path
-    logs: Path
-    terminal: Path
-    lock: Path
-    _lock_descriptor: int | None = None
+
+    @property
+    def control(self) -> Path:
+        """Locate the attempt's control directory."""
+        return self.root / "control"
+
+    @property
+    def source(self) -> Path:
+        """Locate the attempt's source directory."""
+        return self.root / "source"
+
+    @property
+    def inputs(self) -> Path:
+        """Locate the attempt's inputs directory."""
+        return self.root / "inputs"
+
+    @property
+    def stages(self) -> Path:
+        """Locate the attempt's stages directory."""
+        return self.root / "stages"
+
+    @property
+    def measurements(self) -> Path:
+        """Locate the attempt's measurements directory."""
+        return self.root / "measurements"
+
+    @property
+    def logs(self) -> Path:
+        """Locate the attempt's logs directory."""
+        return self.root / "logs"
+
+    @property
+    def terminal(self) -> Path:
+        """Locate the attempt's terminal file."""
+        return self.root / "resolved.yaml"
 
     @classmethod
     def create(
@@ -141,17 +167,7 @@ class AttemptWorkspace:
             raise WorkspaceError("attempt_id must be positive")
         root = workspace_root.resolve() / str(run_id) / f"attempt-{attempt_id}"
         root.mkdir(parents=True, exist_ok=False)
-        workspace = cls(
-            root=root,
-            control=root / "control",
-            source=root / "source",
-            inputs=root / "inputs",
-            stages=root / "stages",
-            measurements=root / "measurements",
-            logs=root / "logs",
-            terminal=root / "resolved.yaml",
-            lock=root.parent / ".active.lock",
-        )
+        workspace = cls(root)
         for directory in (
             workspace.control,
             workspace.source,
@@ -171,18 +187,6 @@ class AttemptWorkspace:
         if not candidate.is_relative_to(self.root):
             raise WorkspaceError("workspace path escapes the attempt root")
         return candidate
-
-    def acquire(self) -> None:
-        """Acquire operating-system-managed ownership of the run workspace."""
-        lock = RunWorkspaceLock(self.lock, self._lock_descriptor)
-        lock.acquire()
-        object.__setattr__(self, "_lock_descriptor", lock._descriptor)
-
-    def release(self) -> None:
-        """Release the advisory run-workspace lock held by the process."""
-        lock = RunWorkspaceLock(self.lock, self._lock_descriptor)
-        lock.release()
-        object.__setattr__(self, "_lock_descriptor", lock._descriptor)
 
 
 def attempt_directories(root: Path, *, prefix: str = "attempt-") -> dict[int, Path]:

@@ -228,7 +228,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.catalog.CatalogRunSource': ('view', (('fields', 'reference'), ('fields', 'verified'), ('fields', 'reuse_candidates'))),  # noqa: E501
     'viper.catalog._InvalidCatalog': ('failure', ()),  # noqa: E501
     'viper.catalog.Catalog': ('implementation', ()),  # noqa: E501
-    'viper.catalog.KnowledgeCatalog': ('implementation', ()),  # noqa: E501
     'viper.cli.CliParseError': ('failure', ()),  # noqa: E501
     'viper.cli.ViperArgumentParser': ('implementation', ()),  # noqa: E501
     'viper.cli._StageInputAction': ('implementation', ()),  # noqa: E501
@@ -363,7 +362,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.metrics.MetricCriterionDraft': ('definition', (('definition', 'metric'), ('definition', 'comparison'), ('definition', 'threshold'))),  # noqa: E501
     'viper.metrics.MetricObjectiveSpec': ('definition', (('definition', 'metric_id'), ('definition', 'direction'))),  # noqa: E501
     'viper.ontology.PublicationError': ('failure', ()),  # noqa: E501
-    'viper.ontology.Catalog': ('implementation', ()),  # noqa: E501
     'viper.ontology.Records': ('implementation', ()),  # noqa: E501
     'viper.outputs.EntitySpec': ('signature', (('constraints', 'profile'), ('constraints', 'bank_type'), ('constraints', 'value_type'), ('constraints', 'key_field'), ('constraints', 'shared_field'), ('constraints', 'row_field'), ('arguments', 'dependencies'))),  # noqa: E501
     'viper.outputs.OutputDraft': ('signature', (('context', 'kind'), ('storage', 'path'), ('constraints', 'loader'), ('constraints', 'data_role'), ('constraints', 'entity'))),  # noqa: E501
@@ -478,7 +476,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.worker.WorkerResult': ('result', (('fields', 'command'), ('producer', 'started_at'), ('producer', 'completed_at'), ('fields', 'returncode'), ('fields', 'stdout'), ('fields', 'stderr'))),  # noqa: E501
     'viper.workspace.WorkspaceError': ('failure', ()),  # noqa: E501
     'viper.workspace.RunWorkspaceLock': ('implementation', (('storage', 'path'), ('behavior', '_descriptor'))),  # noqa: E501
-    'viper.workspace.AttemptWorkspace': ('implementation', (('storage', 'root'), ('behavior', 'control'), ('source', 'source'), ('arguments', 'inputs'), ('behavior', 'stages'), ('behavior', 'measurements'), ('behavior', 'logs'), ('behavior', 'terminal'), ('behavior', 'lock'), ('behavior', '_lock_descriptor'))),  # noqa: E501
+    'viper.workspace.AttemptWorkspace': ('implementation', (('storage', 'root'),)),  # noqa: E501
 }
 
 PRODUCTS = frozenset((
