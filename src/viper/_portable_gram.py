@@ -10,8 +10,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from . import _portable_energy as energy
+from . import _portable_radix as radix
 from . import _portable_sharing as cs
 from ._portable_bank import Demand
+from ._portable_planning import discover_factors
 from ._portable_prepared import source_rows
 from ._portable_wide import LIMIT
 
@@ -487,10 +489,29 @@ def _fixed(
         return None, None, _Kernel(scalar, linear or (lambda: sum(scalar())))
 
     z, k, bound = packed
-    # Immutable bytes contain operands only. Every call allocates fresh results.
-    x = np.frombuffer(z.astype(np.float64).tobytes(), dtype=np.float64).reshape(z.shape)
+    x = _immutable(z)
+    linear = _pair_total(rows, complete, summary, x, k, bound)
+    return k, bound, _planes(size, pairs, x, k, bound, linear)
+
+
+def _immutable(z: _Integers) -> NDArray[np.float64]:
+    """Back each exact plane with bytes which cannot be made writable."""
+    return np.frombuffer(z.astype(np.float64).tobytes(), dtype=np.float64).reshape(
+        z.shape
+    )
+
+
+def _planes(
+    size: int,
+    pairs: _Pairs,
+    x: NDArray[np.float64],
+    k: int,
+    bound: int,
+    linear: Callable[[], int] | None = None,
+) -> _Kernel:
+    """Bind a fresh request to a validated matrix of digit planes."""
     # Flat gather indices preserve order, repetitions, reversals and diagonals.
-    width = len(z)
+    width = len(x)
     base = np.array([i * width + j for i, j in pairs], dtype=np.intp)
     if width > 2 * size:
         # Multiply all digit planes once, then gather only requested positions.
@@ -507,8 +528,7 @@ def _fixed(
             for group in zip(*values, strict=True):
                 yield sum(v << s for v, (_, s) in zip(group, terms, strict=True))
 
-        linear = _pair_total(rows, complete, summary, x, k, bound)
-        return k, bound, _Kernel(many_stream, linear or (lambda: sum(many_stream())))
+        return _Kernel(many_stream, linear or (lambda: sum(many_stream())))
 
     offsets = (0, size, size * width, size * (width + 1)) if k else (0,)
     take = base + np.array(offsets, dtype=np.intp)[:, None]
@@ -540,8 +560,7 @@ def _fixed(
         a, b, c, d = sums
         return (a << (2 * k)) + ((b + c) << k) + d
 
-    linear = _pair_total(rows, complete, summary, x, k, bound)
-    return k, bound, _Kernel(stream, linear or total)
+    return _Kernel(stream, linear or total)
 
 
 def _match(request: cs.Request) -> cs.Graph | None:
@@ -633,3 +652,155 @@ def prepare_mean(request: cs.Request, *, uses: int = 1) -> energy.PairMean | Non
                 return selected
     # No second authentication. Preserve the same graph, roots and full evaluator.
     return energy.PairMean("panel", (), _full(graph, Prices()).mean)
+
+
+def prepare_dots(
+    rows: _Rows, prices: Prices = Prices()
+) -> Callable[[_Pairs], Iterator[int]]:
+    """Compile immutable operand planes once. Gather fresh ordered products per call."""
+    size = len(rows)
+    width = len(rows[0])
+    peak = max((abs(x) for row in rows for x in row), default=0)
+    z = np.asarray(rows, dtype=np.int64) if width and peak < 1 << 62 else None
+    # Reuse the exact admissibility checks and adaptive decompositions. Only
+    # numeric input planes survive. No previous Gram product is retained.
+    options = []
+    for _, groups in _layouts(z):
+        blocks = tuple(
+            Block(a.shape[1], e, k, len(planes) // size, bound, False)
+            for e, a, (planes, k, bound) in groups
+        )
+        packed = tuple(
+            (e, _immutable(planes), k, bound) for e, _, (planes, k, bound) in groups
+        )
+        options.append((blocks, packed))
+
+    def compute(pairs: _Pairs) -> Iterator[int]:
+        """Select the layout for this demand and work only on participating rows."""
+        if not pairs:
+            return iter(())
+        order = tuple(dict.fromkeys(i for edge in pairs for i in edge))
+        n = len(order)
+        _, selected = min(
+            options, key=lambda option: _cost(option[0], n, width, len(pairs), prices)
+        )
+        if not selected:
+            return _fixed(rows, pairs, False, None, None)[2].stream()
+
+        # A submatrix retains the original norm bound and exact radix.
+        local = {old: i for i, old in enumerate(order)}
+        edges = pairs if n == size else tuple((local[i], local[j]) for i, j in pairs)
+        parts = []
+        for removed, x, k, bound in selected:
+            if n != size:
+                pick = [i + base for base in range(0, len(x), size) for i in order]
+                x = x[pick]
+            kernel = _planes(n, edges, x, k, bound)
+            parts.append((2 * removed, kernel.stream()))
+        if len(parts) == 1 and not parts[0][0]:
+            return parts[0][1]
+        return (
+            sum(v << s for v, (s, _) in zip(values, parts, strict=True))
+            for values in zip(*(it for _, it in parts), strict=True)
+        )
+
+    return compute
+
+
+@dataclass(frozen=True, slots=True)
+class Ordered:
+    """Exact coefficients and addresses stay separate from the numerical bank."""
+
+    addresses: tuple[cs.Address, ...]
+    weights: tuple[Fraction, ...]
+    batch: radix.Batch
+
+    def evaluate(self) -> tuple[tuple[cs.Address, Fraction], ...]:
+        """Produce the reference value and original address of each occurrence."""
+        return tuple(
+            (addr, w * n / self.batch.denominator)
+            for addr, w, n in zip(
+                self.addresses, self.weights, self.batch.numerators(), strict=True
+            )
+        )
+
+
+def prepare_ordered(
+    request: cs.Request, *, uses: int = 1, lanes: int = 8
+) -> Ordered | None:
+    """Authenticate before lowering. Decline unsupported expressions as a whole.
+
+    This entry point serves callers consuming individual results. prepare_mean
+    retains its cheaper complete-panel reduction. Source IDs, never numerical
+    equality, determine reuse. The kernel accepts only finite, total inputs.
+    """
+    graph = cs.discover(request)
+    if not graph.roots or any(
+        n.op.schema != 1
+        or n.op.policy != "exact/binary64-nearest-even"
+        or n.op.tag not in ("input", "mean", "dot", "vsub", "add", "sub", "scale")
+        for n in graph.nodes
+    ):
+        return None
+    groups: dict[int, radix.Group] = {}
+    words: list[tuple[int, ...]] = []
+    axes = set()
+    for i, node in enumerate(graph.nodes):
+        op = node.op
+        if op.source is None:
+            continue
+        members = op.source.members
+        if (
+            op.tag not in ("input", "mean")
+            or not op.axis
+            or not members
+            or (op.tag == "input" and len(members) != 1)
+            or any(len(m.words) != len(op.axis) for m in members)
+        ):
+            return None
+        axes.add(op.axis)
+        groups[i] = tuple(range(len(words), len(words) + len(members)))
+        words.extend(m.words for m in members)
+    if len(axes) != 1:
+        return None
+
+    # Only use complete root derivations that the existing discovery pass found.
+    rules = {f.node: f for f in discover_factors(graph)}
+
+    def side(i: int) -> tuple[int, ...]:
+        node = graph.nodes[i]
+        return node.children if node.op.tag == "vsub" else (i,)
+
+    indices: dict[tuple[int, ...], int] = {}
+    jobs = []
+    weights = []
+    for _, root in graph.roots:
+        node = graph.nodes[root]
+        weight = Fraction(1)
+        while node.op.tag == "scale" and node.op.factor is not None:
+            weight *= node.op.factor
+            root = node.children[0]
+            node = graph.nodes[root]
+        if node.op.tag == "dot":
+            a, b = node.children
+            operands = (side(a), side(b))
+        elif root in rules:
+            rule = rules[root]
+            operands = (rule.left, rule.right)
+            weight *= rule.multiplier
+        else:
+            return None
+        if any(
+            len(t) not in (1, 2) or any(i not in groups for i in t) for t in operands
+        ):
+            return None
+        jobs.append(tuple(indices.setdefault(t, len(indices)) for t in operands))
+        weights.append(weight)
+
+    rows = tuple((groups[t[0]], groups[t[1]] if len(t) == 2 else None) for t in indices)
+    # Projection authentication has already checked each source word.
+    raw = _words(tuple(words)).view(np.float32)
+    batch = radix.prepare32(
+        raw, rows, np.asarray(jobs, dtype=np.int64), uses=uses, lanes=lanes
+    )
+    return Ordered(tuple(a for a, _ in graph.roots), tuple(weights), batch)

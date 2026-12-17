@@ -1,0 +1,2 @@
+ WARN PYTHONPATH environment variable is set to `/Users/machina/Documents/ChatGPT/Bami 2/portable-compiler-review/src:/Users/machina/Documents/ChatGPT/Bami 2/portable-compiler-review`. Checks in other environments may not include these paths.
+ INFO 0 errors (2 warnings not shown, use `--min-severity=warn` to see them)

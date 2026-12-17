@@ -146,3 +146,31 @@ void pack32(const U32 *restrict x, U64 rows, U64 width, U32 base,
         }
     }
 }
+
+/* Accumulate only the requested edges. Each block is certified to fit in
+   signed 64 bits. The restored blocks and wide tail together fit in 128.
+   Multiply negative subtotals by a positive scale (avoid signed left shift). */
+typedef long long I64;
+typedef __int128 I128;
+_Static_assert(sizeof(int) == 4, "unsupported signed width");
+
+void products(const int *rows, const U32 *pairs, U64 n, U64 width, U64 *out,
+              const U32 *blocks, U64 count, const I64 *wide, U64 tail) {
+    for (U64 p = 0; p < n; ++p) {
+        U32 i = pairs[2*p], j = pairs[2*p+1];
+        const int *a = rows + width*i, *b = rows + width*j;
+        I128 sum = 0;
+        U64 start = 0;
+        for (U64 g = 0; g < count; ++g) {
+            U64 end = blocks[2*g];
+            I64 subtotal = 0;
+            for (U64 t = start; t < end; ++t)
+                subtotal += (I64)a[t] * b[t];
+            sum += (I128)subtotal * ((I128)1 << blocks[2*g+1]);
+            start = end;
+        }
+        for (U64 t = 0; t < tail; ++t)
+            sum += (I128)wide[tail*i+t] * wide[tail*j+t];
+        emit((U128)sum, out + 2*p);
+    }
+}

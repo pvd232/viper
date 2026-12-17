@@ -295,16 +295,55 @@ def _uses(
             )
             for j, (role, selection) in enumerate(c.bindings)
         }
+        known: dict[int, tuple[object, type, dict[str, object]]] = {}
         for j, f in enumerate(c.fields):
-            try:
-                checked = Formula.model_validate(_data(f), strict=True)
-            except (ValueError, TypeError) as exc:
-                raise VerificationError("VR-USE invalid typed field") from exc
-            if not same(checked, f):
-                raise VerificationError("VR-USE noncanonical field")
+            validate_formula(f, known)
             address = Address(scope, i, c.ordinal, batches[i], j, f.name)
             uses.extend(_field_uses(f.expression, address, p.axis, sources))
     return tuple(uses)
+
+
+def validate_formula(
+    f: Formula, known: dict[int, tuple[object, type, dict[str, object]]] | None = None
+) -> None:
+    """Require a strict typed v1 expression, including the original record layout."""
+    # Keep checked immutable leaves only during this pass. A changed field,
+    # different layout, missing record or new leaf requires the full validator.
+    x = getattr(f, "expression", None)
+    direct = (
+        known is not None
+        and type(f) is Formula
+        and type(f.name) is str
+        and bool(f.name)
+        and type(x) is ex.Dot
+        and type(getattr(x, "op", None)) is str
+        and x.op == "dot"
+        and vars(f).keys() == Formula.model_fields.keys()
+        and vars(x).keys() == ex.Dot.model_fields.keys()
+        and type(x.left) in (ex.Input, ex.Mean)
+        and type(x.right) in (ex.Input, ex.Mean)
+    )
+    if direct and known is not None and isinstance(x, ex.Dot):
+        for leaf in (x.left, x.right):
+            cached = known.get(id(leaf))
+            if cached is None or cached[0] is not leaf or cached[1] is not type(leaf):
+                break
+            state = cached[2]
+            if vars(leaf).keys() != state.keys() or any(
+                getattr(leaf, k) is not v for k, v in state.items()
+            ):
+                break
+        else:
+            return
+    try:
+        checked = Formula.model_validate(_data(f), strict=True)
+    except (ValueError, TypeError) as exc:
+        raise VerificationError("VR-USE invalid typed field") from exc
+    if not same(checked, f):
+        raise VerificationError("VR-USE noncanonical field")
+    if direct and known is not None and isinstance(x, ex.Dot):
+        for leaf in (x.left, x.right):
+            known[id(leaf)] = (leaf, type(leaf), vars(leaf).copy())
 
 
 def _field_uses(

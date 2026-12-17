@@ -1,0 +1,7 @@
+{'group': 'overall', 'eligible': 1978, 'negative': 41, 'tied': 0, 'positive': 1937, 'mean': '26028381268135719876162360001740190457/184866537351274002886199791305552297984', 'mean_float': 0.14079552546969554, 'reversal_rate': '41/1978', 'variance': '158231178686615705193738795843113696757947290407914717418928560547362309529/34175636632249986026792946121254223713670713992276870255343249491303130464256', 'variance_float': 0.004629940925147249}
+packed8 0 0 None
+packed1 0 0 None
+scalar 0 0 {'changed_binary64': 1863, 'max_abs_vs_rounded': 5.273559366969494e-16, 'first_max_key': (10, 25, 4, 9)}
+gram 0 0 {'changed_binary64': 1959, 'max_abs_vs_rounded': 3.552713678800501e-15, 'first_max_key': (8, 13, 2, 11)}
+parallel4 0 0 {'changed_binary64': 1957, 'max_abs_vs_rounded': 3.552713678800501e-15, 'first_max_key': (8, 13, 2, 11)}
+parallel8 0 0 {'changed_binary64': 1957, 'max_abs_vs_rounded': 3.552713678800501e-15, 'first_max_key': (8, 13, 2, 11)}

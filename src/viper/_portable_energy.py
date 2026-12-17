@@ -87,6 +87,8 @@ def _load() -> ct.CDLL | None:
     lib.prefix32.restype = None
     lib.pack32.argtypes = [ptr, size, size, word, ptr, ptr, ptr]
     lib.pack32.restype = None
+    lib.products.argtypes = [ptr, ptr, size, size, ptr, ptr, size, ptr, size]
+    lib.products.restype = None
     return lib
 
 
@@ -299,6 +301,75 @@ def prepare32(values: NDArray[np.uint32], uses: int = 1) -> PairMean | None:
         return Fraction((delta() // 2) << shift, divisor)
 
     return PairMean(mode, costs, packed)
+
+
+_Edges = tuple[tuple[int, int], ...]
+_Schedule = Callable[[_Edges], Callable[[], tuple[int, ...]]]
+
+
+def prepare_products(rows: tuple[tuple[int, ...], ...]) -> _Schedule | None:
+    """Prepare an immutable signed panel or defer to arbitrary-width products."""
+    lib = _LIB
+    if lib is None or sys.byteorder != "little" or not rows or not rows[0]:
+        return None
+    size, width = len(rows), len(rows[0])
+    if max(size, width) >= 1 << 32 or any(len(row) != width for row in rows):
+        return None
+    # Use Python integers for the certificate, before any narrowing.
+    peak = max(abs(int(x)) for row in rows for x in row)
+    if peak >= 1 << 63 or width * peak**2 >= 1 << 127:
+        return None
+    source = np.asarray(rows, dtype=np.int64)
+    # The lowest bit present in any row divides the entire column.
+    masks = np.bitwise_or.reduce(source, axis=0).tolist()
+    shifts = np.asarray([(m & -m).bit_length() - 1 if m else 0 for m in masks])
+    reduced = source >> shifts
+    peaks = np.max(np.abs(reduced), axis=0)
+    narrow = peaks < (1 << 30)
+    columns: list[int] = []
+    blocks: list[tuple[int, int]] = []
+    for d in np.unique(shifts[narrow]):
+        group = np.flatnonzero(narrow & (shifts == d))
+        # Each subtotal has at most floor((2^63-1)/max^2) terms.
+        step = ((1 << 63) - 1) // max(1, int(peaks[group].max()) ** 2)
+        start = len(columns)
+        columns.extend(group.tolist())
+        for end in range(start, len(columns), step):
+            blocks.append((min(end + step, len(columns)), 2 * int(d)))
+    # All pointer owners survive every invocation, even for an empty panel.
+    panel = _ptr(reduced[:, columns].astype(np.int32))
+    layout = _ptr(np.asarray(blocks, dtype=np.uint32))
+    wide = _ptr(source[:, ~narrow])
+    count, packed = len(blocks), len(columns)
+
+    def schedule(edges: _Edges) -> Callable[[], tuple[int, ...]]:
+        """Validate the complete index array before the native boundary."""
+        if type(edges) is not tuple or any(
+            type(pair) is not tuple
+            or len(pair) != 2
+            or any(type(i) is not int or not 0 <= i < size for i in pair)
+            for pair in edges
+        ):
+            raise VerificationError("VR-USE invalid product indices")
+        n = len(edges)
+        indices = _ptr(np.asarray(edges, dtype=np.uint32))
+        result = ct.c_uint64 * (2 * n)
+
+        def compute() -> tuple[int, ...]:
+            """Reconstruct signed integers in edge order using private scratch."""
+            out = result()
+            lib.products(
+                panel, indices, n, packed, out, layout, count, wide, width - packed
+            )
+            data = bytes(out)
+            return tuple(
+                int.from_bytes(data[i : i + 16], "little", signed=True)
+                for i in range(0, len(data), 16)
+            )
+
+        return compute
+
+    return schedule
 
 
 if __name__ == "__main__":
