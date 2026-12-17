@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import struct
+from fractions import Fraction
 from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, TypeAdapter
@@ -245,19 +246,68 @@ def digest(trace: Trace, result: FieldBits) -> str:
     ).hexdigest()
 
 
+def _check_factor(g: sharing.Graph, factor: planning.Factor) -> None:
+    """Expand a claimed local product back to the source, without discovery."""
+    terms: list[tuple[int, int, Fraction]] = []
+
+    def visit(index: int, coefficient: Fraction) -> None:
+        node = g.nodes[index]
+        tag = node.op.tag
+        if tag == "dot" and len(terms) < 4:
+            a, b = node.children
+            terms.append((a, b, coefficient))
+        elif tag == "scale" and node.op.factor is not None:
+            visit(node.children[0], coefficient * node.op.factor)
+        elif tag in ("add", "sub"):
+            visit(node.children[0], coefficient)
+            visit(node.children[1], coefficient if tag == "add" else -coefficient)
+        else:
+            raise VerificationError("VR-PLAN non-bilinear proof edge")
+
+    if not 0 <= factor.node < len(g.nodes):
+        raise VerificationError("VR-PLAN missing proof root")
+    visit(factor.node, Fraction(1))
+    if any(len(side) not in (1, 2) for side in (factor.left, factor.right)):
+        raise VerificationError("VR-PLAN invalid difference")
+    expanded = [
+        (a, b, factor.multiplier if i == j else -factor.multiplier)
+        for i, a in enumerate(factor.left)
+        for j, b in enumerate(factor.right)
+    ]
+    checks = tuple(k for x, y, _ in terms for k in (x, y))
+    if sorted(terms) != sorted(expanded) or checks != factor.checks:
+        raise VerificationError("VR-PLAN proof changes coefficients or visits")
+
+
+def reconstruct(g: sharing.Graph) -> planning.Decision:
+    """Rebuild every candidate and reprice it without calling the selector."""
+    options = planning.candidates(g)
+    if not options or options[0].factors or len(options) > planning.MAX_TRIALS:
+        raise VerificationError("VR-PLAN invalid reference or search bound")
+    prices = planning.Prices()
+    costs = []
+    for candidate in options:
+        for factor in candidate.factors:
+            _check_factor(g, factor)
+        built = planning.lower(g, candidate.factors)
+        if candidate.program != built:
+            raise VerificationError("VR-PLAN invalid candidate graph")
+        costs.append(sum(map(prices.work, built.nodes)))
+    return planning.Decision(options, tuple(costs), costs.index(min(costs)))
+
+
 def check(
-    plan: Plan, rows: Rows, auth: Authorization, purpose: Purpose, trace: Trace
+    graph: sharing.Graph,
+    decision: planning.Decision,
+    signs: tuple[int, ...],
+    auth: Authorization,
+    purpose: Purpose,
+    trace: Trace,
 ) -> None:
-    """Rebuild the graph from the original rows and check the execution sequence."""
+    """Bind the reconstructed calculation to this worker's own execution."""
     owner = scope(auth, purpose)
-    graph = sharing.keyed_graph(owner, plan, rows)
     if trace.selection is None:
         raise VerificationError("VR-REPLAY missing plan selection")
-    # Reconstruct legal alternatives and prices from authenticated original
-    # rows. Determine signs before rounding through the original evaluator.
-    decision = planning.choose(graph, planning.Prices())
-    original = sharing.original_values(graph)
-    signs = tuple((v > 0) - (v < 0) for _, v in original)
     cert = _selection(graph, decision, signs)
     if trace.selection != cert:
         raise VerificationError(

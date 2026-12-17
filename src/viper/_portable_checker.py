@@ -13,14 +13,32 @@ from .references import FileIdentity
 
 
 def _run(
-    rule: Literal["VR-BATCH", "VR-MAP", "VR-SCALAR", "VR-V2", "VR-SOURCE"],
+    rule: Literal[
+        "VR-BATCH",
+        "VR-MAP",
+        "VR-SCALAR",
+        "VR-V2",
+        "VR-SOURCE",
+        "VR-PLAN",
+        "VR-OUTPUT",
+        "VR-ORIGINAL",
+        "VR-WORDS",
+    ],
     checker: Path,
     expected: FileIdentity,
     request: object,
     reply: bytes | None,
 ) -> bytes:
     """Send separate request and wire text without accepting partial stdout."""
-    if rule == "VR-SOURCE":
+    if rule == "VR-ORIGINAL":
+        mode = "--verify-original"
+    elif rule == "VR-WORDS":
+        mode = "--verify-words"
+    elif rule == "VR-OUTPUT":
+        mode = "--verify-outputs"
+    elif rule == "VR-PLAN":
+        mode = "--verify-selection"
+    elif rule == "VR-SOURCE":
         mode = "--check-source"
     elif rule == "VR-V2":
         mode = "--evaluate-exact"
@@ -33,6 +51,12 @@ def _run(
     binary = checker.absolute()
     try:
         _, before = identify_path(binary, expected=expected)
+    except (ValueError, OSError) as exc:
+        # The v1 audit exposes source and executable identity errors directly.
+        if rule == "VR-ORIGINAL":
+            raise
+        raise VerificationError(f"{rule} cannot replay request") from exc
+    try:
         payload = json.dumps(
             request if reply is None else [request, reply.decode("utf-8")],
             ensure_ascii=False,
@@ -92,3 +116,14 @@ def evaluate_exact(
 ) -> bytes:
     """Evaluate one V2 root or check all roots against the original source."""
     return _run("VR-SOURCE" if source else "VR-V2", checker, expected, request, None)
+
+
+def confirm(
+    rule: Literal["VR-PLAN", "VR-OUTPUT", "VR-ORIGINAL", "VR-WORDS"],
+    binary: Path,
+    expected: FileIdentity,
+    packet: object,
+) -> None:
+    """Only a literal affirmative response from the pinned checker can release."""
+    if _run(rule, binary, expected, packet, None) != b"true\n":
+        raise VerificationError(f"{rule} invalid decision")

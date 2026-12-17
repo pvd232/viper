@@ -114,7 +114,6 @@ class Result(ProtocolModel, Generic[Producer, Fields]):
     producer: Producer
     fields: Fields
 
-
     @model_validator(mode="after")
     def validate_recording(self) -> Result[Producer, Fields]:
         if isinstance(self.producer, Recording) and self.producer.evidence is not None:

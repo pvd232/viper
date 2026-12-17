@@ -36,7 +36,7 @@ producer and the registry binding.
   caller. The wire format also admits explicit failed and inconclusive verdicts.
 - [Diagnostics](../../src/viper/diagnostics.py) expose their history through
   `ArtifactRef`. Use `diagnostics.receipt(ref, store=store)` to inspect
-  execution evidence. The [routing tests](../../tests/test_portable_routing.py)
+  execution evidence. The [routing tests](../../tests/test_portable_ontology_routing.py)
   cover a mixed history, two uses of one result, recovery after interruption
   and a deliberately colliding digest.
 
@@ -88,7 +88,7 @@ The [current reduction](../reference/ontology-reduction.csv) lists every
 declaration in that last revision, its ordered fields, its destination and
 the rule used. These historical inventories are build inputs only.
 
-| Population | Original | Expanded | Before reduction | Current |
+| Population | Original | Expanded | Before reduction | Reduced baseline |
 | --- | ---: | ---: | ---: | ---: |
 | Python classes including local declarations | 574 | 612 | 624 | 562 |
 | Direct annotations across all classes | 1,865 | 2,007 | 2,036 | 1,929 |
@@ -102,7 +102,10 @@ its replacement exists. The converse check, `exact_inventory`, rejects
 any emitted class outside the image of the reduction. The 624 source
 declarations contribute 561 distinct primary destinations. A native measurement
 also contributes the `Recording` context of its shared `Result`, bringing the
-total to 562. The reduction also specifies typed document slots and result
+baseline to 562. The compiler integration enumerates 42 further declarations in
+a separate list. The [generator](../../lean/GenerateLibrary.lean) checks
+disjointness and bidirectional coverage against the combined inventory. The
+result has 604 classes and 2,109 directly declared fields. The reduction also specifies typed document slots and result
 specializations. The [library](../../lean/Ontology/Library.lean) gives each
 class a concept and each field an ordered role. The [SQL inventory](../reference/ontology-schema.csv)
 tracks the original tables. Two further tables store canonical owners and

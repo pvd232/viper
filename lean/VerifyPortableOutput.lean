@@ -1,3 +1,4 @@
+import Portable.Certification.Arithmetic
 import Portable.Certification.Source
 import Portable.Certification.Scientific
 import Portable.Certification.ScalarInputs
@@ -83,6 +84,18 @@ private def summarize (text : String) : Except String Lean.Json := do
 /-- Read the caller’s request in both modes, with the same depth limit. -/
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["--verify-outputs"] | ["--verify-selection"] | ["--verify-original"] | ["--verify-words"] =>
+    let .ok packet := Lean.Json.parse (← (← IO.getStdin).readToEnd) | return 2
+    let verdict := if args == ["--verify-selection"] then
+        Portable.Certification.Arithmetic.checkPacket packet
+      else if args == ["--verify-original"] then
+        Portable.Certification.Arithmetic.checkOriginal packet
+      else if args == ["--verify-words"] then
+        Portable.Certification.OutputCheck.auditWords packet
+      else Portable.Certification.OutputCheck.checkPacket packet
+    match verdict with
+    | .ok accepted => IO.println accepted; return if accepted then 0 else 1
+    | .error reason => IO.eprintln reason; return 2
   | ["--check-source"] =>
     let text ← (← IO.getStdin).readToEnd
     match Lean.Json.parse text >>= Portable.Certification.Translation.checkSource with

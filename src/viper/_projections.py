@@ -94,7 +94,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_energy.PairMean': ('implementation', (('behavior', 'mode'), ('behavior', 'costs'), ('producer', 'run'))),  # noqa: E501
     'viper._portable_execution._Job': ('application', (('definition', 'plan'), ('source', 'artifact'), ('evidence', 'checker'), ('evidence', 'authorization'), ('arguments', 'purpose'))),  # noqa: E501
     'viper._portable_execution._Execution': ('execution', (('producer', 'execution'), ('context', 'purpose'), ('producer', 'origin'), ('definition', 'plan'), ('context', 'uses'), ('fields', 'result'), ('context', 'exact'), ('evidence', 'trace'), ('context', 'trace_sha256'))),  # noqa: E501
-    'viper._portable_execution.Record': ('evidence', (('definition', 'plan'), ('evidence', 'measurement'), ('evidence', 'verification'))),  # noqa: E501
+    'viper._portable_execution.Record': ('evidence', (('definition', 'plan'), ('evidence', 'measurement'), ('value', 'numerical'), ('evidence', 'verification'))),  # noqa: E501
     'viper._portable_expression.Input': ('definition', (('definition', 'op'), ('definition', 'role'), ('definition', 'axis'))),  # noqa: E501
     'viper._portable_expression.Mean': ('definition', (('definition', 'op'), ('definition', 'collection_name'), ('definition', 'axis'), ('definition', 'expected_positions'))),  # noqa: E501
     'viper._portable_expression.VectorSub': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501

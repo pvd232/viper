@@ -69,7 +69,7 @@ _portable_energy.py,Energy,mode count batch digit bound costs run,_portable_ener
 _portable_energy.py,PairMean,mode costs run,_portable_energy.py,PairMean,implementation,mode=behavior costs=behavior run=producer,identity,
 _portable_execution.py,_Job,plan artifact checker authorization purpose,_portable_execution.py,_Job,application,plan=definition artifact=source checker=evidence authorization=evidence purpose=arguments,identity,
 _portable_execution.py,_Execution,execution purpose origin plan uses result exact trace trace_sha256,_portable_execution.py,_Execution,execution,execution=producer purpose=context origin=producer plan=definition uses=context result=fields exact=context trace=evidence trace_sha256=context,identity,
-_portable_execution.py,Record,plan measurement verification,_portable_execution.py,Record,evidence,plan=definition measurement=evidence verification=evidence,identity,
+_portable_execution.py,Record,plan measurement verification,_portable_execution.py,Record,evidence,plan=definition measurement=evidence numerical=value verification=evidence,derived,Parent reconstructs exact bounds and dependency retries
 _portable_expression.py,Input,op role axis,_portable_expression.py,Input,definition,op=definition role=definition axis=definition,identity,
 _portable_expression.py,Mean,op collection_name axis expected_positions,_portable_expression.py,Mean,definition,op=definition collection_name=definition axis=definition expected_positions=definition,identity,
 _portable_expression.py,VectorSub,op left right,_portable_expression.py,VectorSub,definition,op=definition left=definition right=definition,identity,

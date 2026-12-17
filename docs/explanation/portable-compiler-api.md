@@ -7,7 +7,9 @@
 
 Keep the ordinary VIPER workflow. The author writes a function with the usual library operations. During a managed measurement VIPER checks whether it can certify the complete calculation. If it recognizes the mathematics and authenticates its inputs, it supplies portable results automatically. If an otherwise valid function uses an unsupported operation, VIPER runs the original function and labels its result **native**.
 
-This document specifies the target interface. The decorator, `measure`, `record` and `execution.run` already exist. Automatic array signatures, the three adapters, status fields and the standalone helpers are implementation requirements. The examples below distinguish them from behavior available today.
+The [array adapters](../engineering/numpy-capture.md) support restricted NumPy,
+PyTorch and JAX calls. The [CPU verification guide](../engineering/cpu-correspondence.md)
+describes the separate guarantees for recorded calls, typed plans and column execution.
 
 ## 1. The code a researcher writes
 
@@ -40,11 +42,12 @@ Calling `restart_separation(a_r, b_r, a_s, b_s)` directly on tensors always uses
 Attach the measured metric to the existing stage with `metrics=(separation,)`. Inside that stage, the following call records a scalar. Here `groups` maps the four parameter names to the corresponding groups supplied by the dataset adapter.
 
 ```text
-from viper.metrics import recorded_value
+from viper.metrics import recorded_observation, recorded_value
 
 measurement = context.metrics["restart_separation"].record(**groups)
 print(recorded_value(measurement))
-print(measurement.status)   # proposed field, e.g. "certified"
+observation = recorded_observation(measurement)
+print(observation.status if observation else "legacy")
 ```
 
 Launch the configured study as usual.
@@ -92,7 +95,7 @@ Calling a metric directly and then asking VIPER to record it requests two separa
 | Call the original function | `fn(**tensors)` | Ordinary framework behavior. No VIPER measurement. |
 
 ```text
-# Proposed standalone interface. The two evaluation forms are alternatives.
+# The two evaluation forms are alternatives.
 from viper import portable
 
 compiled = portable.compile(restart_separation, **groups)

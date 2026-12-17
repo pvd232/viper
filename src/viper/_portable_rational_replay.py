@@ -74,7 +74,13 @@ class Record(ProtocolModel):
     verification: _Reply
 
 
-def _calculate(request: Request, files: Files) -> Result:
+def _output(result: Result) -> list[object]:
+    """Bind both the rational and the sign, including underflow to signed zero."""
+    q = result.value
+    return [["value", [result.bits, [q.numerator, [q.denominator, result.negative]]]]]
+
+
+def _calculate(request: Request, files: Files, record: Record | None = None) -> Result:
     if request.backend == "gpu":
         raise VerificationError("VR-V2 no certified device route for v2")
     plan = request.plan
@@ -92,8 +98,25 @@ def _calculate(request: Request, files: Files) -> Result:
             else None,
         )
         # Check the entire original tree, even syntax in an unexecuted map body.
-        raw = checker.evaluate_exact(files.binary, plan.checker, original)
-        (bits, negative), n, d = _oracle.validate_json(raw, strict=True)
+        if record is None:
+            raw = checker.evaluate_exact(files.binary, plan.checker, original)
+            (bits, negative), n, d = _oracle.validate_json(raw, strict=True)
+        else:
+            left, right = record.measurement.result, record.verification.result
+            try:
+                checker.confirm(
+                    "VR-OUTPUT",
+                    files.binary,
+                    plan.checker,
+                    [
+                        [["value", [64, [True, original]]]],
+                        [_output(left), _output(right)],
+                    ],
+                )
+            except VerificationError as exc:
+                raise VerificationError("VR-V2 reconstructed answer rejected") from exc
+            bits, negative = left.bits, left.negative
+            n, d = left.value.numerator, left.value.denominator
         value, trace = graph.compute(plan, projection, request.mode)
         rounded = int.from_bytes(struct.pack(">d", float(value)), "big")
         if value.as_integer_ratio() != (n, d) or (rounded, value < 0) != (
@@ -162,7 +185,7 @@ def _bind(record: Record, request: Request, auth: Authorization) -> None:
 
 def _audit(record: Record, files: Files) -> None:
     # Agreement between child processes alone cannot establish correctness.
-    if _calculate(record.request, files) != record.measurement.result:
+    if _calculate(record.request, files, record) != record.measurement.result:
         raise VerificationError("VR-V2 reconstructed graph or exact result differs")
 
 

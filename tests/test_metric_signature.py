@@ -15,14 +15,18 @@ from viper import _subprocess as subprocess
 from viper._entity_probe import Probe, ResolutionError
 from viper._entity_resolution import EntityWorker
 from viper._file_identity import identify_path
-from viper._metric_signature import MetricSignature
+from viper._metric_signature import ArraySignature, MetricSignature
 from viper._verification.plan import verify_metric_signature
 from viper.authoring import _compile_metric
+from viper.config import MetricConfig
 from viper.evidence import VerificationError
 from viper.experiments import ExperimentSpec, ReplicateSpec
 from viper.metrics import (
+    MeasurementSink,
+    MetricContext,
     MetricError,
     MetricSpec,
+    bind_stage_metric,
     load_metric_object,
     measure,
     validate_assignments,
@@ -266,8 +270,28 @@ def test_context_name_is_not_a_fallback(tmp_path: Path) -> None:
 @pytest.mark.parametrize("name", ["context", "ctx", "_context", "_ctx"])
 def test_context_requires_declared_type(tmp_path: Path, name: str) -> None:
     """A parameter name alone cannot switch the calling convention."""
+    # Array declarations can have arbitrary names. A context-shaped spelling
+    # gives no authority to inject a value into an ordinary call.
+    _, ordinary, source = _declare(tmp_path, name)
+    assert isinstance(ordinary.signature, ArraySignature)
+    assert ordinary.signature.names == (name,) and not ordinary.signature.annotated
+    verify_metric_signature(ordinary, source)
+    with pytest.raises(VerificationError, match="signature"):
+        verify_metric_signature(
+            ordinary.model_copy(update={"signature": "context"}), source
+        )
+    path = tmp_path / "rows"
+    sink = MeasurementSink(
+        path,
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        attempt_id=1,
+        stage_id="sample",
+        metric_id=ordinary.metric_id,
+    )
+    handle = bind_stage_metric(tmp_path, ordinary, sink, MetricContext(MetricConfig()))
     with pytest.raises(MetricError, match="signature"):
-        _declare(tmp_path, name)
+        handle.record()
+    assert not path.exists()
     _, spec, raw = _declare(
         tmp_path,
         "inputs: MetricContext",

@@ -12,17 +12,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
+from pathlib import Path
 from typing import Any, TypeAlias
 
 import numpy as np
 from pydantic import TypeAdapter
 
+from . import _portable_checker as checker
 from . import _portable_moments as moments
 from . import _portable_radix as radix
 from . import _portable_screen as screen
 from . import _portable_sharing as sharing
 from . import _portable_tree as tree
 from ._portable_tree import Constant, ScalarInput
+from .evidence import VerificationError
+from .references import FileIdentity
 
 _Array: TypeAlias = np.ndarray
 _Axis: TypeAlias = tuple[str, ...]
@@ -1525,3 +1529,112 @@ def prepare(
     q = builder.lower(node)
     _check(builder, rows)
     return _emit(builder, q, rows, output, arg)
+
+
+def _literal(x: Any, denominator: int) -> dict[str, Any]:
+    """Decode original integer or IEEE storage without using the optimizer."""
+    if isinstance(x, np.floating):
+        small = x.dtype == np.float32
+        width, mantissa, exponent = (32, 23, 8) if small else (64, 52, 11)
+        word = int(x.view(np.uint32 if small else np.uint64))
+        e = (word >> mantissa) & ((1 << exponent) - 1)
+        if e == (1 << exponent) - 1:
+            raise VerificationError("VR-OUTPUT nonfinite source")
+        n = (word & ((1 << mantissa) - 1)) + ((1 << mantissa) if e else 0)
+        if word >> (width - 1):
+            n = -n
+        power = max(e, 1) - ((1 << (exponent - 1)) - 1) - mantissa
+        q = Fraction(n << max(power, 0), denominator << max(-power, 0))
+    else:
+        q = Fraction(int(x), denominator)
+    return {
+        "op": "literal",
+        "value": {"numerator": q.numerator, "denominator": q.denominator},
+    }
+
+
+def _bind_row(
+    expr: dict[str, Any],
+    cols: dict[str, Column],
+    i: int,
+    local: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Close one source row before any rewrite. Respect map and zipWith scope."""
+    op = expr["op"]
+    if op in ("scalarInput", "vectorInput") and expr["binding"] not in local:
+        col = cols.get(expr["binding"])
+        if col is None or (op == "scalarInput") != (col.axis is None):
+            raise VerificationError("VR-OUTPUT wrong source binding")
+        if col.axis is None:
+            return _literal(col.values[i], col.denominator)
+        if tuple(expr["axis"]) != col.axis:
+            raise VerificationError("VR-OUTPUT different coordinate order")
+        return {
+            "op": "tabulate",
+            "axis": col.axis,
+            "cells": [_literal(x, col.denominator) for x in col.values[i]],
+        }
+    result = expr.copy()
+    for name, value in expr.items():
+        if name == "cells":
+            result[name] = [_bind_row(cell, cols, i, local) for cell in value]
+        elif isinstance(value, dict) and "op" in value:
+            bound = local
+            if name == "body":
+                bound = local.union(("x", "y") if op == "zipWith" else ("x",))
+            result[name] = _bind_row(value, cols, i, bound)
+    return result
+
+
+def checked_run(
+    expression: tree.Node,
+    bindings: dict[str, Column],
+    output: str,
+    *,
+    binary: Path,
+    expected: FileIdentity,
+    rows: int | None = None,
+) -> _Array:
+    """Run one binary output and recheck every word against the original rows.
+
+    The caller supplies the authenticated columns and checker identity. This
+    lower-level entry makes no claim about authorization or device execution.
+    """
+    if output not in ("binary32", "binary64"):
+        raise ValueError("expected binary output")
+    width = 32 if output == "binary32" else 64
+    if type(bindings) is not dict or any(
+        type(v) is not Column for v in bindings.values()
+    ):
+        raise ValueError("invalid bindings")
+    cols = {name: _snapshot(col) for name, col in bindings.items()}
+    count = (
+        rows
+        if rows is not None
+        else (len(next(iter(cols.values())).values) if cols else 1)
+    )
+    original = _SCHEMA.validate_python(sharing._data(expression), strict=True)
+    source = original.model_dump(mode="json")
+    # The reference has a private snapshot. The kernel receives its own copy.
+    answer = prepare(original, cols, output, rows=count).run()
+    kind = np.float32 if width == 32 else np.float64
+    if (
+        type(answer) is not np.ndarray
+        or answer.dtype != kind
+        or answer.shape != (count,)
+    ):
+        raise VerificationError("VR-OUTPUT incomplete native result")
+    result = answer.copy()
+    words = result.view(np.uint32 if width == 32 else np.uint64)
+    for first in range(0, count, 64):
+        fields = []
+        answers = []
+        for i in range(first, min(count, first + 64)):
+            closed = _bind_row(source, cols, i)
+            document = [{"version": 2, "expression": closed}, [], None]
+            fields.append((str(i), (width, (False, document))))
+            answers.append((str(i), (int(words[i]), None)))
+        # Single-kernel audit. The Lean interpreter independently evaluates
+        # each original document. Only the managed route owns two executions.
+        checker.confirm("VR-WORDS", binary, expected, (fields, answers))
+    return result

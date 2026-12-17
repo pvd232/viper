@@ -551,7 +551,7 @@ private def m__portable_batch : Module :=
 private def m__portable_checker : Module :=
   ⟨"_portable_checker.py", [
 
-  ], ["_run", "replay", "evaluate", "evaluate_scalar", "evaluate_exact"]⟩
+  ], ["_run", "replay", "evaluate", "evaluate_scalar", "evaluate_exact", "confirm"]⟩
 
 private def m__portable_columns : Module :=
   ⟨"_portable_columns.py", [
@@ -582,7 +582,7 @@ private def m__portable_columns : Module :=
       ⟨"d", .value, (.name "_Term"), (some "1")⟩
     ], []⟩,
     ⟨"_Builder", .implementation, [], [], ["__init__", "node", "leaf", "require", "mul", "add", "normalize", "combine", "_combine", "power", "vector", "dot", "reduce", "lower"]⟩
-  ], ["_snapshot", "_integers", "_bound", "_order", "_operation", "_pack_reductions", "_kernel", "_limit", "_integer", "_check", "_round32", "_rounded", "_retry_rows", "_short_product", "_quotient", "_literal_shift", "_planes64", "_native", "_direct", "_finish", "_circuit", "_canonical", "_positive", "_specialized", "_emit", "prepare"]⟩
+  ], ["_snapshot", "_integers", "_bound", "_order", "_operation", "_pack_reductions", "_kernel", "_limit", "_integer", "_check", "_round32", "_rounded", "_retry_rows", "_short_product", "_quotient", "_literal_shift", "_planes64", "_native", "_direct", "_finish", "_circuit", "_canonical", "_positive", "_specialized", "_emit", "prepare", "_literal", "_bind_row", "checked_run"]⟩
 
 private def m__portable_energy : Module :=
   ⟨"_portable_energy.py", [
@@ -628,6 +628,7 @@ private def m__portable_execution : Module :=
     ⟨"Record", .evidence, ["ProtocolModel"], [
       ⟨"plan", .definition, (.name "Plan"), (some "Field(description='Original metric definition and input identities.')")⟩,
       ⟨"measurement", .evidence, (.name "_Execution"), (some "Field(description='Ordered uses and result from the measurement calculation.')")⟩,
+      ⟨"numerical", .value, (.either (.name "independent.Audit") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
       ⟨"verification", .evidence, (.name "_Execution"), (some "Field(description='Ordered uses and result from the independent calculation.')")⟩
     ], []⟩
   ], ["fingerprint", "run_worker", "_dispatch", "check_bindings", "check_original", "execute", "compute_verified", "receipt_identity", "_read_record", "load", "audit"]⟩
@@ -716,6 +717,11 @@ private def m__portable_gram : Module :=
       ⟨"batch", .behavior, (.name "radix.Batch"), none⟩
     ], ["evaluate"]⟩
   ], ["_norm", "_native", "_summary", "_pair_total", "_layouts", "_cost", "_compile", "_panel", "_fixed", "_immutable", "_planes", "_match", "_eligible", "prepare", "prepare_bank", "_full", "_words", "prepare_mean", "prepare_dots", "prepare_ordered"]⟩
+
+private def m__portable_independent : Module :=
+  ⟨"_portable_independent.py", [
+
+  ], ["block", "_times", "_sum", "_step", "_decision", "audit", "packet"]⟩
 
 private def m__portable_moments : Module :=
   ⟨"_portable_moments.py", [
@@ -975,7 +981,7 @@ private def m__portable_rational_replay : Module :=
       ⟨"measurement", .value, (.name "_Reply"), none⟩,
       ⟨"verification", .value, (.name "_Reply"), none⟩
     ], []⟩
-  ], ["_calculate", "run_worker", "_dispatch", "_bind", "_audit", "execute", "receipt_identity", "load", "audit"]⟩
+  ], ["_output", "_calculate", "run_worker", "_dispatch", "_bind", "_audit", "execute", "receipt_identity", "load", "audit"]⟩
 
 private def m__portable_resident : Module :=
   ⟨"_portable_resident.py", [
@@ -1254,7 +1260,7 @@ private def m__portable_trace : Module :=
       ⟨"roots", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "Index")]), (.name "...")]), (some "Field(min_length=1, description='Requested field names and their producing nodes.')")⟩,
       ⟨"visits", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "Index"), (.name "Index"), (.name "Index")]), (.name "...")]), (some "Field(min_length=1, description='Actual tile, slot and node for every computation.')")⟩
     ], []⟩
-  ], ["_selection", "_physical", "scope", "_operation", "_describe", "calculate", "encode_result", "digest", "check"]⟩
+  ], ["_selection", "_physical", "scope", "_operation", "_describe", "calculate", "encode_result", "digest", "_check_factor", "reconstruct", "check"]⟩
 
 private def m__portable_tree : Module :=
   ⟨"_portable_tree.py", [
@@ -3899,6 +3905,7 @@ def library : List Module := [
   m__portable_execution,
   m__portable_expression,
   m__portable_gram,
+  m__portable_independent,
   m__portable_moments,
   m__portable_numpy,
   m__portable_plan,

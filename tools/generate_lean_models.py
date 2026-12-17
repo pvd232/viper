@@ -386,7 +386,6 @@ Producer = TypeVar("Producer")
 '''
         if record == "Result":
             output += """
-
     @model_validator(mode="after")
     def validate_recording(self) -> Result[Producer, Fields]:
         if isinstance(self.producer, Recording) and self.producer.evidence is not None:

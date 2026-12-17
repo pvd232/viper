@@ -155,9 +155,13 @@ executes on CPU.
 ## Reproduce
 
 Use an activated checkout with Lean 4.37.0. The [CPU verification record](../../evidence/portable-compiler/W1-PB-15/20261217-b89460ee/verification.md)
-includes the column tests, kernel replay and executable hashes.
+includes the column tests, kernel replay and executable hashes. Save the
+example above as `distance.py` and run these commands from the repository root.
 
 ```bash
 (cd lean && lake build Portable.Certification.Admission Portable.Certification.Fallback verifyPortableOutput && lake -q lean VerifyAxioms.lean)
-python -m pytest -q tests/test_portable_{metric_api,numpy_frontend,torch_frontend,jax_frontend,frontend_parity,routing,source_validation,correspondence,capture}.py
+python distance.py
 ```
+
+The broader frontend regression suite runs with
+`python -m pytest -q tests/test_portable_{metric_api,numpy_frontend,torch_frontend,jax_frontend,frontend_parity,routing,source_validation,correspondence,capture}.py`.
