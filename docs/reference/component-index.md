@@ -72,6 +72,8 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [Portable/Cosine.lean](../../lean/Portable/Cosine.lean) | Check a cosine using integer dot products and squared lengths. Handle zero vectors and prove the loop agrees with the formula. |
 | [Portable.lean](../../lean/Portable.lean) | Check each cosine against the two rows selected by ID. Prove that splitting the comparisons preserves the verdict. |
 | [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define which operations return a vector and which return a number. Combine them to express squared distance and restart separation. |
+| [Portable/Certification/ColumnPlans.lean](../../lean/Portable/Certification/ColumnPlans.lean) | Prove scoped column identities, bounded digit products and the interval selection rule. |
+| [Portable/Certification/Screen.lean](../../lean/Portable/Certification/Screen.lean) | Check binary32 moment packets and prove enclosure, global nearest-even rounding and stability. |
 | [Portable/Certification/Batch.lean](../../lean/Portable/Certification/Batch.lean) | Prove whole-batch acceptance and rejection against the ordered single-call reports. |
 | [Portable/Certification/Scheduling.lean](../../lean/Portable/Certification/Scheduling.lean) | Prove global discovery, exact schedule coverage and atomic failure. |
 | [Portable/Certification/Replay.lean](../../lean/Portable/Certification/Replay.lean) | Check worker graph reconstruction and the original ordered computations. |
@@ -94,6 +96,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [GenerateSchema.lean](../../lean/GenerateSchema.lean) | Read the observation fields and the arguments of each expression operation and write their descriptions as JSON. |
 | [VerifyAxioms.lean](../../lean/VerifyAxioms.lean) | Fail the build if a listed theorem depends on an unapproved axiom, even through another theorem. |
 | [VerifyPortableOutput.lean](../../lean/VerifyPortableOutput.lean) | Run the fixed example, evaluate a worker’s request or verify a separate report. |
+| [VerifyScreen.lean](../../lean/VerifyScreen.lean) | Accept only a complete certified moment packet on standard input. |
 
 ## Python package
 
@@ -246,6 +249,9 @@ using operations that Lean can evaluate.
 | [_occurrence.py](../../src/viper/_occurrence.py) | Describe the Python record for one call using the fields generated from Lean. |
 | [portable.py](../../src/viper/portable.py) | Build formulas from named inputs, means, vector differences, dot products and arithmetic on single numbers. |
 | [_portable_execution.py](../../src/viper/_portable_execution.py) | Run two independent calculations. Verify who ran them, which rows they used and every answer before saving and again on reload. |
+| [_portable_columns.py](../../src/viper/_portable_columns.py) | Prepare immutable typed columns, preserve domain checks and select a numerical route. |
+| [_portable_moments.py](../../src/viper/_portable_moments.py) | Evaluate digit reductions and refine ambiguous binary32 distances and variances. |
+| [_portable_screen.py](../../src/viper/_portable_screen.py) | Bind screened and refined words to immutable sources and replay their exact trace through Lean. |
 | [_portable_batch.py](../../src/viper/_portable_batch.py) | Authenticate each call and replay the complete ordered response before returning a batch. |
 | [_portable_sharing.py](../../src/viper/_portable_sharing.py) | Build and check a shared graph while retaining the original authenticated uses. |
 | [_portable_scheduling.py](../../src/viper/_portable_scheduling.py) | Schedule original calls and suppress every field of each failed batch. |
@@ -420,6 +426,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Reject two identical wrong scores and a correct cosine calculated from the wrong row. |
 | [test_portable_expression.py](../../tests/test_portable_expression.py) | Check the formulas that Python builds, saves and reads. Reject reversed columns, unknown operations, repeated positions and invalid fractions. |
 | [PortableExamples.lean](../../tests/PortableExamples.lean) | Compare the six formulas from Python with the original Lean definitions. Detect swapped arguments even when the scores agree. |
+| [test_portable_columns.py](../../tests/test_portable_columns.py) | Compare prepared arithmetic with exact answers and test strict domains, axes and reuse. |
 | [test_portable_batch.py](../../tests/test_portable_batch.py) | Check ordered batch replies, incompatible calls and atomic rejection. |
 | [test_portable_uses.py](../../tests/test_portable_uses.py) | Rebuild use paths and exercise rejection of missing or moved occurrences. |
 | [test_portable_sharing_reference.py](../../tests/test_portable_sharing_reference.py) | Compare shared execution with independently derived values and projections. |

@@ -39,3 +39,7 @@ roots = [
   "CheckCoordinates", "CheckExpansions", "CheckGeometry", "CheckMapping", "CheckRational",
   "CheckReductions", "CheckSelection", "CheckSeries", "CheckTreeSchema",
 ]
+
+[[lean_exe]]
+name = "verifyScreen"
+root = "VerifyScreen"

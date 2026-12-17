@@ -17,6 +17,7 @@ def main() -> None:
             continue
         if relative.as_posix() in {
             "Main.lean",
+            "VerifyScreen.lean",
             "VerifyPortableOutput.lean",
             "VerifyAxioms.lean",
             "GenerateSchema.lean",
@@ -25,7 +26,7 @@ def main() -> None:
         modules.append(".".join(relative.with_suffix("").parts))
 
     subprocess.run(
-        ["lake", "build", "probe", "verifyPortableOutput", *modules],
+        ["lake", "build", "probe", "verifyPortableOutput", "verifyScreen", *modules],
         cwd=LEAN,
         check=True,
     )

@@ -16,6 +16,7 @@ from typing import Any, TypeAlias
 import numpy as np
 from pydantic import TypeAdapter
 
+from . import _portable_moments as moments
 from . import _portable_radix as radix
 from . import _portable_sharing as sharing
 from . import _portable_tree as tree
@@ -93,7 +94,9 @@ def _snapshot(c: Column) -> Column:
         if not np.isfinite(a).all():
             raise ValueError("nonfinite operand")
         # Exact rational inputs forget the sign of an input zero.
-        a[a == 0] = 0
+        # Compare encodings so floating denormal modes cannot erase a subnormal.
+        words = a.view(np.uint32 if a.dtype == np.float32 else np.uint64)
+        words[words == (1 << (8 * a.itemsize - 1))] = 0
     a.setflags(write=False)
     return Column(a, c.denominator, c.axis)
 
@@ -759,6 +762,149 @@ def _circuit(b: _Builder, q: _Ratio, rows: int, output: str) -> Program | None:
     )
 
 
+def _canonical(node: tree.Node) -> tree.Node:
+    # Match complete local bodies. General maps, external variables and
+    # unequal axes stay in the interpreter. Only total leaves are duplicated.
+    if (
+        isinstance(node, tree.Power)
+        and node.exponent == 2
+        and isinstance(node.base, ScalarInput)
+    ):
+        return tree.Binary(op="mul", left=node.base, right=node.base)
+    if not isinstance(node, tree.Reduce) or node.op != "sum":
+        return node
+    s = node.source
+    if (
+        isinstance(s, tree.Map)
+        and isinstance(s.source, tree.Coordinates)
+        and isinstance(s.source.vector, tree.VectorInput)
+        and isinstance(s.body, tree.Power)
+        and s.body.exponent == 2
+        and isinstance(s.body.base, ScalarInput)
+        and s.body.base.binding == "x"
+    ):
+        return tree.Binary(op="dot", left=s.source.vector, right=s.source.vector)
+    if (
+        isinstance(s, tree.ZipWith)
+        and isinstance(s.left, tree.Coordinates)
+        and isinstance(s.right, tree.Coordinates)
+        and isinstance(s.left.vector, tree.VectorInput)
+        and isinstance(s.right.vector, tree.VectorInput)
+        and s.left.vector.axis == s.right.vector.axis
+        and isinstance(s.body, tree.Binary)
+        and s.body.op == "mul"
+        and isinstance(s.body.left, ScalarInput)
+        and s.body.left.binding == "x"
+        and isinstance(s.body.right, ScalarInput)
+        and s.body.right.binding == "y"
+    ):
+        return tree.Binary(op="dot", left=s.left.vector, right=s.right.vector)
+    return node
+
+
+def _positive(b: _Builder, expr: _Term) -> bool:
+    # Prove positivity on the immutable snapshot, after all domain guards.
+    known: dict[_Node, bool] = {}
+    for v in _order((expr,)):
+        if v.op == "read":
+            known[v] = bool(np.all(b.data[v] > 0))
+        else:
+            known[v] = v.op in ("mul", "add") and all(
+                a > 0 if isinstance(a, int) else known[a] for a in v.args
+            )
+    return expr > 0 if isinstance(expr, int) else known[expr]
+
+
+def _specialized(
+    node: tree.Node, cols: dict[str, Column], output: str
+) -> Program | None:
+    if output not in ("binary32", "binary64"):
+        return None
+    kind = np.float32 if output == "binary32" else np.float64
+    if (
+        isinstance(node, tree.Power)
+        and node.exponent == -1
+        and isinstance(node.base, ScalarInput)
+    ):
+        v = cols[node.base.binding]
+        if v.axis is not None or v.denominator != 1 or v.values.dtype != kind:
+            return None
+        if np.any(v.values == 0):
+            raise ZeroDivisionError("undefined rational expression")
+
+        def reciprocal() -> _Array:
+            try:
+                with np.errstate(over="raise", under="ignore"):
+                    return np.divide(kind(1), v.values)
+            except FloatingPointError as error:
+                raise OverflowError("reciprocal overflow") from error
+
+        return Program(output, "direct-reciprocal", ("div",), 1, reciprocal)
+
+    leaves: tuple[tree.Node, ...]
+    if isinstance(node, tree.Binary) and node.op == "squaredDistance":
+        leaves = (node.left, node.right)
+    elif (
+        isinstance(node, tree.Reduce)
+        and node.op in ("mean", "populationVariance")
+        and isinstance(node.source, tree.Coordinates)
+    ):
+        leaves = (node.source.vector,)
+    elif isinstance(node, tree.Coordinate):
+        leaves = (node.vector,)
+    else:
+        return None
+    arrays: list[_Array] = []
+    axis = None
+    for leaf in leaves:
+        if not isinstance(leaf, tree.VectorInput):
+            return None
+        col = cols[leaf.binding]
+        if col.axis != leaf.axis or (axis is not None and leaf.axis != axis):
+            raise ValueError("unaligned vectors")
+        if col.values.dtype != kind or col.denominator != 1:
+            return None
+        axis = leaf.axis
+        arrays.append(col.values)
+    if not axis:
+        return None
+    if isinstance(node, tree.Coordinate):
+        j = axis.index(node.name)
+        return Program(
+            output, "coordinate-copy", (node.op,), 0, lambda: arrays[0][:, j].copy()
+        )
+    width = len(axis)
+    if (
+        isinstance(node, tree.Reduce)
+        and node.op == "mean"
+        and width <= 1 << 20
+        and width & (width - 1) == 0
+    ):
+        # Under this guard every nonzero sum and scaled mean stays normal.
+        # Scaling by the exact power of two then commutes with final rounding.
+        a = np.abs(arrays[0])
+        if float(a.max()) <= 2.0**70 and not np.any((a != 0) & (a < 2.0**-70)):
+            total = _native(tree.Reduce(op="sum", source=node.source), cols, output)
+            if total is not None:
+
+                def average() -> _Array:
+                    z = total.run()
+                    assert isinstance(z, np.ndarray)
+                    z *= kind(1 / width)
+                    return z
+
+                return Program(output, "scaled-native-sum", (node.op,), 0, average)
+
+    def finish(num: _Array, den: int) -> _Array:
+        return _rounded(Exact(num, den), kind)
+
+    selected = moments.plan(node.op, arrays, finish)
+    if selected is None:
+        return None
+    route, run = selected
+    return Program(output, route, (node.op,), 0, run)
+
+
 def _emit(b: _Builder, q: _Ratio, size: int, output: str, arg: Any) -> Program:
     """Select the narrowest safe machine operations for this output."""
     if output == "above":
@@ -781,6 +927,7 @@ def _emit(b: _Builder, q: _Ratio, size: int, output: str, arg: Any) -> Program:
             screened = _circuit(b, q, size, output)
             if screened is not None:
                 return screened
+    positive = output == "exact" and not isinstance(q.d, int) and _positive(b, q.d)
     kernel = _kernel(b.data, roots, dtype, size)
     direct = dtype in (np.float32, np.float64)
 
@@ -799,7 +946,7 @@ def _emit(b: _Builder, q: _Ratio, size: int, output: str, arg: Any) -> Program:
             ):
                 np.add(z, 0, out=z)
             return z
-        if isinstance(d, np.ndarray):
+        if isinstance(d, np.ndarray) and not positive:
             n = np.where(d < 0, -n, n)
             d = np.abs(d)
         v = Exact(n, d)
@@ -812,7 +959,9 @@ def _emit(b: _Builder, q: _Ratio, size: int, output: str, arg: Any) -> Program:
         np.int64: "int64",
         object: "integer",
     }[dtype]
-    return Program(output, route, ops, len(b.guards), run)
+    return Program(
+        output, ("positive-" + route) if positive else route, ops, len(b.guards), run
+    )
 
 
 def prepare(
@@ -860,7 +1009,12 @@ def prepare(
     node = _SCHEMA.validate_python(sharing._data(expression), strict=True)
     if not sharing.same(node, expression):
         raise ValueError("invalid expression")
-    single = _direct(node, cols, output) or _native(node, cols, output)
+    node = _canonical(node)
+    single = (
+        _direct(node, cols, output)
+        or _native(node, cols, output)
+        or _specialized(node, cols, output)
+    )
     if single is not None:
         return single
     builder = _Builder(cols)
