@@ -10,9 +10,9 @@ from numpy.typing import NDArray
 
 from . import _portable_sharing as cs
 from ._portable_planning import Decision, Guard, Prices, Program, choose
+from ._portable_wide import LIMIT, Dot, plan_dot
 from .evidence import VerificationError
 
-_LIMIT = (1 << 63) - 1
 _Row = tuple[int, ...]
 _Value = _Row | NDArray[np.int64] | Fraction
 
@@ -25,6 +25,7 @@ class Prepared:
     denominator: int
     int64: bool
     evaluate: Callable[[], Fraction]
+    dots: tuple[Dot, ...]
 
 
 def _sources(program: Program) -> tuple[dict[int, _Row], int]:
@@ -51,22 +52,29 @@ def _sources(program: Program) -> tuple[dict[int, _Row], int]:
     return reduced, denominator // common
 
 
-def _fits(program: Program, rows: dict[int, _Row]) -> bool:
+def _plans(program: Program, rows: dict[int, _Row]) -> dict[int, Dot] | None:
     """Bound every intermediate in Python integers before any narrow operation."""
+    dots = {}
     bounds = {i: max(map(abs, v), default=0) for i, v in rows.items()}
-    if any(b > _LIMIT for b in bounds.values()):
-        return False
+    if any(b > LIMIT for b in bounds.values()):
+        return None
     for i, step in enumerate(program.nodes):
         if isinstance(step, Guard) or step.op.tag not in ("vsub", "dot"):
             continue
         a, b = (bounds[k] for k in step.children)
         if step.op.tag == "vsub":
             bounds[i] = a + b
-            if bounds[i] > _LIMIT:
-                return False
-        elif len(step.op.axis or ()) * a * b > _LIMIT:
-            return False
-    return True
+            if bounds[i] > LIMIT:
+                return None
+        else:
+            width = len(step.op.axis or ())
+            if width * a * b <= LIMIT:
+                continue
+            dot = plan_dot(width, a, b)
+            if dot is None:
+                return None
+            dots[i] = dot
+    return dots
 
 
 def _freeze(row: _Row) -> NDArray[np.int64]:
@@ -92,13 +100,15 @@ def prepare(request: cs.Request) -> Prepared:
         ):
             raise VerificationError("VR-PLAN unsupported prepared operation")
     rows, denominator = _sources(program)
-    narrow = _fits(program, rows)
+    plans = _plans(program, rows)
+    dots = plans or {}
+    narrow = plans is not None and not dots
     scale = denominator * denominator
     root = program.roots[0][1]
     # Each guard follows its checked dependencies in topological order.
     initial: list[_Value] = [()] * len(program.nodes)
     for i, row in rows.items():
-        initial[i] = _freeze(row) if narrow else row
+        initial[i] = _freeze(row) if plans is not None else row
     frozen = tuple(initial)
     steps = tuple((i, s) for i, s in enumerate(program.nodes) if i not in rows)
 
@@ -122,7 +132,11 @@ def prepare(request: cs.Request) -> Prepared:
             if isinstance(a, Fraction) and isinstance(b, Fraction):
                 values[i] = a + b if tag == "add" else a - b
             elif isinstance(a, np.ndarray) and isinstance(b, np.ndarray):
-                values[i] = a - b if tag == "vsub" else Fraction(int(a @ b), scale)
+                values[i] = (
+                    a - b
+                    if tag == "vsub"
+                    else Fraction(dots[i].run(a, b) if i in dots else int(a @ b), scale)
+                )
             elif isinstance(a, tuple) and isinstance(b, tuple):
                 pairs = zip(a, b, strict=True)
                 if tag == "vsub":
@@ -136,4 +150,4 @@ def prepare(request: cs.Request) -> Prepared:
             raise VerificationError("VR-PLAN expected an exact scalar")
         return answer
 
-    return Prepared(decision, denominator, narrow, evaluate)
+    return Prepared(decision, denominator, narrow, evaluate, tuple(dots.values()))

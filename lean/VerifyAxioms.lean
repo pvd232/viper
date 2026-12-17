@@ -1,3 +1,4 @@
+import Portable.Certification.Wide
 import Portable.Certification.Prepared
 import Portable.Certification.Cost
 import Portable.Certification.Bilinear
@@ -36,6 +37,11 @@ run_cmd do
     ``Portable.Certification.Planning.factor_right_correct,
     ``Portable.Certification.Planning.first_error,
     ``Portable.Certification.Planning.scaled_correct,
+    ``Portable.Certification.Prepared.dot_residue,
+    ``Portable.Certification.Prepared.product_error,
+    ``Portable.Certification.Prepared.recover_dot,
+    ``Portable.Certification.Prepared.wide_exact,
+    ``Portable.Certification.Prepared.block_iff,
     ``Portable.Certification.Prepared.sub_exact,
     ``Portable.Certification.Prepared.dot_exact,
     ``Portable.Certification.Prepared.restore_scale,
