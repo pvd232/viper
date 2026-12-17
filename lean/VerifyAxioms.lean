@@ -1,3 +1,4 @@
+import Ontology.Replay
 import Ontology.Inventory
 import Ontology.Relations
 import Ontology.Wire
@@ -50,6 +51,11 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Ontology.Replay.ordered,
+    ``Ontology.Replay.recover_words,
+    ``Ontology.Replay.words_injective,
+    ``Ontology.Replay.pinned_replay,
+    ``Ontology.Replay.unique_result,
     ``Ontology.Relations.unique_names,
     ``Ontology.Relations.emitted,
     ``Ontology.Mapping.exchange_twice,

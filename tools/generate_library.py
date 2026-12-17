@@ -1,8 +1,9 @@
 """Link Lean declarations with Python operations and check the checked-in package.
 
-Use --emit DIR to build an importable package or --write to refresh changed
-declarations. Functions, validators, decorators and native kernels are host
-implementations. Their bodies are deliberately outside the declaration proof.
+Use --emit DIR to build an importable tree, --wheel DIR to package it,
+or --write to refresh the checked-in projection and SQL vocabulary.
+Functions, validators, decorators and native kernels are host implementations.
+Their bodies are outside the declaration proof.
 """
 
 from __future__ import annotations
@@ -10,14 +11,18 @@ from __future__ import annotations
 import argparse
 import ast
 import collections
+import csv
 import io
 import json
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tarfile
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src/viper"
@@ -123,7 +128,9 @@ def index(modules: list[Module], schema: Schema) -> str:
     return "\n".join([*lines, "}", "# fmt: on", ""])
 
 
-def crosswalk(baseline: str, modules: list[Module], renames: list[Rename]) -> None:
+def crosswalk(
+    baseline: str, modules: list[Module], renames: list[Rename], table: Path | None
+) -> None:
     """Require a unique destination with every original field in its original order."""
     source = subprocess.check_output(
         ["git", "archive", baseline, "src/viper"], cwd=ROOT
@@ -131,7 +138,7 @@ def crosswalk(baseline: str, modules: list[Module], renames: list[Rename]) -> No
     targets = {
         (path, c[0]): [f[0] for f in c[4]] for path, _, cs in modules for c in cs
     }
-    seen = set()
+    seen: dict[tuple[str, str], tuple[str, list[str]]] = {}
     count = 0
     with tarfile.open(fileobj=io.BytesIO(source)) as archive:
         for item in archive:
@@ -153,20 +160,96 @@ def crosswalk(baseline: str, modules: list[Module], renames: list[Rename]) -> No
                         name = tuple(a)
                 if name in seen or name not in targets:
                     raise ValueError(f"missing or ambiguous destination: {name}")
-                seen.add(name)
                 fields = [
                     ast.unparse(f.target)
                     for f in node.body
                     if isinstance(f, ast.AnnAssign)
                 ]
+                seen[name] = (node.name, fields)
                 count += len(fields)
                 if fields != [key for key in targets[name] if key in fields]:
                     raise ValueError(f"missing or reordered fields: {name}")
+    if table:
+        with table.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle, lineterminator="\n")
+            writer.writerow(
+                [
+                    "module",
+                    "original",
+                    "current",
+                    "concept",
+                    "original fields",
+                    "ordered field roles",
+                    "host methods",
+                ]
+            )
+            for path, _, cs in modules:
+                for name, concept, _, methods, attributes in cs:
+                    previous, names = seen.get((path, name), ("", []))
+                    writer.writerow(
+                        [
+                            path,
+                            previous,
+                            name,
+                            concept,
+                            " ".join(names),
+                            " ".join(f"{key}={role}" for key, role, _, _ in attributes),
+                            " ".join(methods),
+                        ]
+                    )
     print(
         json.dumps(
             {"baseline": baseline, "mapped_classes": len(seen), "mapped_fields": count}
         )
     )
+
+
+def emit(output: Path, generated: dict[str, str]) -> None:
+    """Install a fresh import tree including every native kernel source."""
+    destination = output / "viper"
+    if destination.exists():
+        raise ValueError("choose a fresh output directory")
+    destination.mkdir(parents=True)
+    for path, content in generated.items():
+        target = destination / path
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_text(content)
+    for p in [PACKAGE / "py.typed", *PACKAGE.glob("*.c")]:
+        shutil.copyfile(p, destination / p.name)
+
+
+def build(wheel: Path, generated: dict[str, str]) -> None:
+    """Build in isolation from the emitted package and compare all shipped bytes."""
+    with TemporaryDirectory() as staging:
+        root = Path(staging)
+        emit(root / "src", generated)
+        for file in ("setup.py", "pyproject.toml", "LICENSE", "README.md"):
+            shutil.copyfile(ROOT / file, root / file)
+        subprocess.run(
+            [sys.executable, "-m", "build", "--wheel", "--no-isolation"],
+            cwd=root,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        (distribution,) = (root / "dist").glob("*.whl")
+        expected = {
+            p.relative_to(root / "src").as_posix(): p.read_bytes()
+            for p in (root / "src/viper").rglob("*")
+            if p.is_file()
+        }
+        with ZipFile(distribution) as package:
+            installed = {
+                n: package.read(n) for n in package.namelist() if n.startswith("viper/")
+            }
+        if installed != expected:
+            raise ValueError("wheel contents differ from the emitted tree")
+        wheel.mkdir(parents=True, exist_ok=True)
+        with (
+            distribution.open("rb") as source,
+            (wheel / distribution.name).open("xb") as target,
+        ):
+            shutil.copyfileobj(source, target)
+        print(wheel / distribution.name)
 
 
 def generate(
@@ -176,6 +259,8 @@ def generate(
     output: Path | None,
     write: bool,
     baseline: str | None,
+    table: Path | None,
+    wheel: Path | None,
 ) -> None:
     """Check every Python module, including modules without classes."""
     actual = {p.relative_to(PACKAGE).as_posix() for p in PACKAGE.rglob("*.py")} - {
@@ -185,7 +270,7 @@ def generate(
     if actual != paths or len(modules) != len(paths):
         raise ValueError(f"module inventory: {actual ^ paths}")
     if baseline:
-        crosswalk(baseline, modules, renames)
+        crosswalk(baseline, modules, renames, table)
     generated = {INDEX: index(modules, schema)}
     stale = []
     for m in modules:
@@ -201,16 +286,7 @@ def generate(
     ):
         stale.append(INDEX)
     if output:
-        destination = output / "viper"
-        if destination.exists():
-            raise ValueError("choose a fresh output directory")
-        destination.mkdir(parents=True)
-        for path, content in generated.items():
-            target = destination / path
-            target.parent.mkdir(exist_ok=True, parents=True)
-            target.write_text(content)
-        for p in [PACKAGE / "py.typed", *PACKAGE.glob("*.c")]:
-            shutil.copyfile(p, destination / p.name)
+        emit(output, generated)
     if write:
         for path in stale:
             if path != INDEX:
@@ -220,6 +296,8 @@ def generate(
         (PACKAGE / INDEX).write_text(generated[INDEX])
     elif stale and output is None:
         raise ValueError(f"stale Python declarations: {stale}")
+    if wheel:
+        build(wheel, generated)
     counts = collections.Counter(c[1] for m in modules for c in m[2])
     print(
         json.dumps(
@@ -244,8 +322,14 @@ def main() -> None:
     parser.add_argument(
         "--baseline", help="Compare every class and field against a Git revision."
     )
+    parser.add_argument(
+        "--wheel", type=Path, help="Build and verify a wheel in this directory."
+    )
+    parser.add_argument("--table", type=Path, help="Export the class crosswalk as CSV.")
     args = parser.parse_args()
-    generate(*library(), args.emit, args.write, args.baseline)
+    if args.table and not args.baseline:
+        parser.error("--table requires --baseline")
+    generate(*library(), args.emit, args.write, args.baseline, args.table, args.wheel)
 
 
 if __name__ == "__main__":
