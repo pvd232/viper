@@ -1,0 +1,182 @@
+"""Exact offline comparison of ordered proof trees. No requests are sampled."""
+
+import json
+from functools import cache
+from pathlib import Path
+from viper import _portable_bank as auth
+
+
+# A nonnegative integer is a leaf index. Pairs denote ordered branches.
+def fixed(i, j):
+    if j - i == 1:
+        return i
+    m = i + (1 << ((j - i - 1).bit_length() - 1))
+    return fixed(i, m), fixed(m, j)
+
+
+def count(tree, mask):
+    """Independent top-down proof count. A missing child contributes one."""
+    if isinstance(tree, int):
+        return int(not (mask >> tree) & 1)
+    l, r = tree
+    return (
+        (count(l, mask) if covered(l, mask) else 1)
+        + (count(r, mask) if covered(r, mask) else 1)
+        if covered(tree, mask)
+        else 1
+    )
+
+
+def covered(tree, mask):
+    if isinstance(tree, int):
+        return (mask >> tree) & 1
+    return covered(tree[0], mask) or covered(tree[1], mask)
+
+
+def cost(tree, qs):
+    return sum(count(tree, q) for q in qs)
+
+
+def best(n, queries):
+    """Minimize total hashes for any nonempty trace of subsets in a fixed key order."""
+    # A query contributes a bit to the coverage of every leaf that it reads.
+    seen = [sum(1 << i for i, q in enumerate(queries) if q >> j & 1) for j in range(n)]
+    dp = {}
+    splits = {}
+    for i in reversed(range(n)):
+        hit = seen[i]
+        dp[i, i + 1] = len(queries) - hit.bit_count()
+        for j in range(i + 2, n + 1):
+            hit |= seen[j - 1]
+            empty = len(queries) - hit.bit_count()
+            # If this whole interval is absent, both children charged one.
+            # Replace those two opaque hashes with a single parent digest.
+            dp[i, j], splits[i, j] = min(
+                (dp[i, m] + dp[m, j] - empty, m) for m in range(i + 1, j)
+            )
+
+    def build(i, j):
+        if j - i == 1:
+            return i
+        m = splits[i, j]
+        return build(i, m), build(m, j)
+
+    t = build(0, n)
+    assert cost(t, queries) == dp[0, n]
+    return dp[0, n], t
+
+
+@cache
+def all_trees(i, j):
+    if j - i == 1:
+        return (i,)
+    return tuple(
+        (l, r)
+        for m in range(i + 1, j)
+        for l in all_trees(i, m)
+        for r in all_trees(m, j)
+    )
+
+
+@cache
+def frontier(n):
+    """Exact Pareto costs for uniform singleton vs uniform nonempty prefix queries."""
+    if n == 1:
+        return ((0, 0),)
+    pairs = set()
+    for m in range(1, n):
+        for a, b in frontier(m):
+            for c, d in frontier(n - m):
+                # All n singletons gain one edge. Only the first m prefixes
+                # need a hidden right subtree. A full left child costs zero.
+                pairs.add((a + c + n, b + d + m))
+    out = []
+    for x, y in sorted(pairs):
+        if not out or y < out[-1][1]:
+            out.append((x, y))
+    return tuple(out)
+
+
+def queries(n):
+    return [1 << i for i in range(n)], [(1 << i) - 1 for i in range(1, n + 1)]
+
+
+def solve(n):
+    single, prefix = queries(n)
+    tree = fixed(0, n)
+    old = [cost(tree, single), cost(tree, prefix)]
+    a, t = best(n, single)
+    b, _ = best(n, prefix)
+    c, mixed = best(n, single + prefix)
+    h = (n - 1).bit_length()
+    assert a == n * (h + 1) - (1 << h) and b == n - 1
+    assert max(count(tree, q) for q in single) == h
+    assert cost(tree, [(1 << n) - 1]) == 0
+    return dict(
+        n=n,
+        previous=old,
+        best_singletons=a,
+        best_prefixes=b,
+        best_equal_mixture=c,
+        optimal_equal_split=[cost(mixed, single), cost(mixed, prefix)],
+        worst_singleton=h,
+        uniform_tree=t,
+        mixed_tree=mixed,
+    )
+
+
+tested = 0
+for n in range(1, 9):
+    trees = all_trees(0, n)
+    single, prefix = queries(n)
+    for qs in [
+        single,
+        prefix,
+        single + prefix,
+        list(range(1 << n)),
+        [0, 1, 1, (1 << n) - 1, ((1 << n) - 1) // 3],
+    ]:
+        assert best(n, qs)[0] == min(cost(t, qs) for t in trees)
+    attainable = {(cost(t, single), cost(t, prefix)) for t in trees}
+    assert set(frontier(n)) == {
+        (a, b)
+        for a, b in attainable
+        if not any((x < a and y <= b) or (x <= a and y < b) for x, y in attainable)
+    }
+    tested += len(trees)
+panels = [solve(n) for n in [19, 128]]
+pareto = frontier(19)
+assert min(a + b for a, b in pareto) == panels[0]["best_equal_mixture"]
+for p in panels:
+    print({k: v for k, v in p.items() if not k.endswith("tree")})
+print("Ordered trees exhaustively checked", tested, "frontier", pareto)
+# Record the actual child ranges once for each size.
+# The interval frontier predicted from those child ranges is then compared
+# with the independent optimizer's exact solution for singleton requests.
+
+for p in panels:
+    n = p["n"]
+    received = {}
+    auth._fold(n, {i: bytes(32) for i in range(n)}, lambda i, j: b"", received)
+
+    def build(i, j):
+        if j - i == 1:
+            return i
+        m = next(
+            k for k in range(i + 1, j) if (i, k) in received and (k, j) in received
+        )
+        return build(i, m), build(m, j)
+
+    t = build(0, n)
+    assert t == p["uniform_tree"]
+    p["implemented"] = [cost(t, qs) for qs in queries(n)]
+    print(n, "actual tree costs", p["implemented"])
+assert tuple(panels[0]["implemented"]) == pareto[0]
+
+Path("layouts.json").write_text(
+    json.dumps(
+        dict(panels=panels, frontier19=pareto, checked_trees=tested),
+        separators=(",", ":"),
+    )
+    + "\n"
+)

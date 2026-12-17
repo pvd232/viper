@@ -1,0 +1,127 @@
+"""Isolate the floor for a closed, authorized panel and a separately trusted dense pin."""
+
+import json, sys
+from hashlib import sha256
+from operator import itemgetter
+from pathlib import Path
+from time import perf_counter_ns as clock
+from statistics import median
+from fractions import Fraction
+import numpy as np
+from tests.test_portable_gram import _bank
+from viper import _portable_bank as auth, _portable_gram as gram
+
+rng = np.random.default_rng(241717)
+x = rng.standard_normal((19, 2000)).astype("<f4")
+pairs = [(i, j) for i in range(19) for j in range(i + 1, 19)]
+r = _bank(x, pairs)
+c = r.calls[0]
+pin = c.pin.pin
+root, give = auth.issue(c.pin, c.artifact)
+qs = tuple(q for _, q in c.bindings)
+packet = give(qs)
+assert packet == x.tobytes()
+d = auth.Demand(c.ordinal, pin, root, c.fields, c.bindings)
+
+
+def prepare():
+    return gram.prepare_bank(r.scope, (d,), r.batches, (packet,))
+
+
+plan = prepare()
+
+
+def compute():
+    return tuple(v for _, v in plan.evaluate())
+
+
+exact = compute()
+s = max(float(t).as_integer_ratio()[1] for t in x.flat)
+z = [[int(float(t) * s) for t in row] for row in x]
+assert exact == tuple(
+    Fraction(sum(a * b for a, b in zip(z[i], z[j], strict=True)), s * s)
+    for i, j in pairs
+)
+
+
+# A prechecked, source-ordered, all-rows pin with a known label type.
+# This control tests only raw consistency, with neither decoding nor a new root.
+def consistent(buf):
+    labels = np.asarray([q.keys[0] for q in qs], dtype="<i4")
+    return (
+        len(buf) == 4 * pin.shape[0] * pin.shape[1]
+        and sha256(labels.tobytes()).hexdigest() == pin.labels_sha256
+        and sha256(buf).hexdigest() == pin.values_sha256
+    )
+
+
+assert consistent(packet)
+assert not consistent(packet[:-1] + bytes([packet[-1] ^ 1]))
+ii, jj = np.asarray(pairs, dtype=np.intp).T.copy()
+xx = x.astype("f8")
+
+
+def numpy_panel():
+    return tuple((xx @ xx.T)[ii, jj].tolist())
+
+
+floats = numpy_panel()
+# One worker, a fixed authorized output universe and varying downstream projections.
+# Nothing is shared across workers. No new input is admitted on this query path.
+order = [tuple(map(int, row)) for row in rng.integers(0, len(pairs), (512, 18))]
+assert len(set(order)) == len(order)
+
+
+def route(table, ids):
+    if any(type(i) is not int or not 0 <= i < len(table) for i in ids):
+        raise ValueError("invalid panel position")
+    return itemgetter(*ids)(table)
+
+
+for ids in order:
+    assert route(exact, ids) == tuple(exact[j] for j in ids)
+for i in (True, -1, 171, 0.0):
+    try:
+        route(exact, (0, i))
+    except ValueError:
+        continue
+    raise AssertionError(i)
+
+
+def measure(fn, inner, trials=9):
+    times = []
+    for _ in range(trials):
+        start = clock()
+        for _ in range(inner):
+            fn()
+        times.append(round((clock() - start) / inner))
+    return times
+
+
+def stream(table):
+    for ids in order:
+        route(table, ids)
+
+
+def distribution(table):
+    return [round(t / len(order)) for t in measure(lambda: stream(table), 3)]
+
+
+stats = {
+    "pin_only": measure(lambda: consistent(packet), 100),
+    "open": measure(lambda: auth.verify(pin, root, qs, packet), 5),
+    "prepare": measure(prepare, 1, 5),
+    "compute": measure(compute, 40),
+    "numpy_panel": measure(numpy_panel, 40),
+    "lookup": distribution(exact),
+    "numpy_lookup": distribution(floats),
+}
+summary = dict(
+    digest=sha256(str(exact).encode()).hexdigest(),
+    queries=len(order),
+    slots=len(pairs),
+    width=len(order[0]),
+    times=stats,
+)
+print("Median us", {k: median(v) / 1e3 for k, v in stats.items()}, flush=True)
+Path(sys.argv[1]).write_text(json.dumps(summary, separators=(",", ":")) + "\n")

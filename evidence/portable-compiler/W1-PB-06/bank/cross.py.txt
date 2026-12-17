@@ -1,0 +1,56 @@
+"""Exercise a checked Mac tensor proof in a separate Linux interpreter."""
+
+from hashlib import sha256
+import json, sys
+from pathlib import Path
+from viper import _portable_bank as bank
+from viper._portable_projection import Pin, Selection
+from viper.evidence import VerificationError
+
+qs = tuple(Selection(restart=1, keys=(key,)) for key in (13, 15, 13))
+if sys.argv[1] == "issue":
+    from tests._sharing_cases import CHECKER
+    from tests.test_portable_projection import _fixture
+    from viper._portable_projection import BoundPin, project
+
+    pin, raw = _fixture(CHECKER)
+    bound = BoundPin(pin, CHECKER)
+    root, disclose = bank.issue(bound, raw)
+    digest = sha256(project(bound, raw, qs).to_bytes()).hexdigest()
+    Path("authority.json").write_text(
+        json.dumps(
+            {
+                "pin": pin.model_dump(mode="json"),
+                "root": root.hex(),
+                "reference": digest,
+            }
+        )
+        + "\n"
+    )
+    Path("packet.hex").write_text(disclose(qs).hex() + "\n")
+elif sys.argv[1] == "verify":
+    a = json.loads(Path("authority.json").read_text())
+    pin = Pin.model_validate_json(json.dumps(a["pin"]))
+    root = bytes.fromhex(a["root"])
+    packet = bytes.fromhex(Path("packet.hex").read_text())
+    opened = bank.verify(pin, root, qs, packet)
+    assert sha256(opened.to_bytes()).hexdigest() == a["reference"]
+    assert [[m.column for m in group] for group in opened.groups] == [
+        [0, 2],
+        [1],
+        [0, 2],
+    ]
+    try:
+        bank.verify(pin, root, qs, packet[:-1] + bytes([packet[-1] ^ 1]))
+    except VerificationError:
+        print(
+            "Accepted",
+            len(packet),
+            "bytes from Mac. Projection",
+            a["reference"],
+            "matched. Rejected corruption.",
+        )
+    else:
+        raise RuntimeError("accepted corruption")
+else:
+    raise ValueError("use issue or verify")
