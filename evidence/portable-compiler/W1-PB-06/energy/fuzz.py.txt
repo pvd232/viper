@@ -1,0 +1,62 @@
+"""Exact, shape-independent integer checks for both accelerators and fallback."""
+
+from collections import Counter
+from random import Random
+import hashlib
+import numpy as np
+from viper import _portable_energy as energy
+from viper import _portable_gram as gram
+
+rng = Random(312815)
+wins = Counter()
+digest = hashlib.sha256()
+assert energy._LIB
+for t in range(640):
+    bits = rng.choice(
+        [1, 8, 16, 20, 24, 27, 28, 30, 31, 32, 38, 40, 45, 50, 55, 60, 61, 62]
+    )
+    n = rng.choice([1, 3, 7, 16, 47, 64, 103, 307, 4095])
+    data = np.asarray(
+        [rng.randrange(-(1 << bits), 1 << bits) for _ in range(n)], np.int64
+    )
+    if t % 3 == 0:
+        # Random exponents, with significant bits preserved exactly.
+        data <<= rng.randrange(0, 63 - bits)
+    if t % 7 == 0:
+        data = data[::-1]
+    exact = sum(v * v for v in data.tolist())
+    for p in [(0, 0), (1, 4), (8, 99)]:
+        plan = energy.prepare(data, *p)
+        if plan:
+            assert plan.run() == exact
+            assert plan.batch * plan.digit**2 < 2**64 and exact <= plan.bound < 2**128
+            wins[plan.mode] += 1
+            digest.update(f"{plan.mode} {exact}\n".encode())
+        else:
+            limit = max(map(abs, data.tolist()))
+            assert limit >= 1 << 62 or n * limit**2 >= 1 << 128
+            wins["declined"] += 1
+for t in range(160):
+    n = rng.randrange(2, 13)
+    w = rng.choice([1, 3, 17, 43, 125, 517])
+    bits = rng.choice([13, 29, 38, 46, 49, 60, 62, 65, 126, 278])
+    rows = tuple(
+        tuple(rng.randrange(-(1 << bits), 1 << bits) for _ in range(w))
+        for _ in range(n)
+    )
+    pairs = [
+        (i, j) if rng.randrange(2) else (j, i)
+        for i in range(n)
+        for j in range(i + 1, n)
+    ]
+    rng.shuffle(pairs)
+    if t % 2:
+        pairs.extend([(0, 0), pairs[0]])
+    target = sum(
+        sum(a * b for a, b in zip(rows[i], rows[j], strict=True)) for i, j in pairs
+    )
+    _, _, run = gram._compile(rows, tuple(pairs))
+    assert run.total() == target == sum(run())
+    digest.update(f"{target}\n".encode())
+    wins["panel-accelerated" if run.energies else "panel-original"] += 1
+print(sum(wins.values()), dict(wins), digest.hexdigest())

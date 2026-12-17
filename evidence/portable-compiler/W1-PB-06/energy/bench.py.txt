@@ -1,0 +1,149 @@
+"""Measure one all-pairs mean on a prepared bank, with independently prepared reductions."""
+
+import hashlib, importlib.util, json, platform, random, sys
+from fractions import Fraction
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns as clock
+import numpy as np
+from viper import _portable_gram as gram
+
+spec = importlib.util.spec_from_file_location("viper._before_energy", "previous.py")
+old = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = old
+spec.loader.exec_module(old)
+
+
+from viper import _portable_energy as energy
+import subprocess
+
+
+def measure(methods):
+    order = list(methods)
+    rng = random.Random(7112026)
+    times = {k: [] for k in order}
+    for i in range(-3, 21):
+        rng.shuffle(order)
+        for key in order:
+            f = methods[key]
+            t = clock()
+            for _ in range(8):
+                f()
+            elapsed = clock() - t
+            if i >= 0:
+                times[key].append(elapsed)
+    return times
+
+
+def sweep(n, w=2000):
+    a = np.random.default_rng(241717).standard_normal((n, w)).astype("<f4")
+    x = a.astype("f8")
+    d = max(float(t).as_integer_ratio()[1] for t in x.flat)
+    z = (x * d).astype("i8")
+    rows = tuple(map(tuple, z.tolist()))
+    pairs = tuple((i, j) for i in range(n) for j in range(i + 1, n))
+    count = len(pairs)
+    divisor = count * d * d
+    starts = []
+    for module in [old, gram]:
+        t = clock()
+        _, _, k = module._compile(rows, pairs)
+        starts.append(clock() - t)
+        if module is old:
+            prior = k
+    assert k.energies
+    bank, aggregate = k.energies
+    # Independent integer squares and the applied reference.
+    direct = sum(v * v for row in rows for v in row)
+    combined = sum(sum(col) ** 2 for col in zip(*rows, strict=True))
+    assert (combined - direct) % 2 == 0
+    target = (combined - direct) // 2
+    assert bank.run() == direct and aggregate.run() == combined
+    assert prior.total() == k.total() == target
+    if n in (19, 128):
+        assert (
+            sum(
+                sum(i * j for i, j in zip(rows[l], rows[r], strict=True))
+                for l, r in pairs
+            )
+            == target
+        )
+    # All operands and sums are retained. Every product is recomputed.
+    t = clock()
+    flat = x.ravel()
+    y = x.sum(axis=0)
+    starts.append(clock() - t)
+    f32 = a.ravel()
+    y32 = a.sum(axis=0)
+    alt = energy.difference(z.sum(axis=0, dtype=np.int64), z, 0, 0)
+    assert alt is not None
+    _, forced, delta = alt
+    assert forced.mode == "fused" and forced.run() == direct
+    buf = np.empty_like(flat)
+    methods = {
+        "old": lambda: Fraction(prior.total(), divisor),
+        "separate": lambda: Fraction((aggregate.run() - bank.run()) // 2, divisor),
+        "exact": lambda: Fraction(k.total(), divisor),
+        "fused": lambda: Fraction(delta() // 2, divisor),
+        "numpy64": lambda: (y @ y - flat @ flat) / (2 * count),
+        "numpy32": lambda: (y32 @ y32 - f32 @ f32) / (2 * count),
+        "einsum64": lambda: (
+            (np.einsum("i,i->", y, y) - np.einsum("i,i->", flat, flat)) / (2 * count)
+        ),
+        "copy": lambda: np.copyto(buf, flat),
+    }
+    for name in ("old", "exact", "separate", "fused"):
+        assert methods[name]() == Fraction(target, divisor)
+    rounded = {name: float(f()).hex() for name, f in methods.items() if name != "copy"}
+    raw = measure(methods)
+    med = {key: round(median(v) / 8000, 4) for key, v in raw.items()}
+    print(n, bank.mode, aggregate.mode, med, flush=True)
+
+    def plan(p):
+        return [p.mode, p.count, p.batch, p.digit, p.bound, p.costs]
+
+    return dict(
+        n=n,
+        w=w,
+        count=count,
+        answer=str(Fraction(target, divisor)),
+        rounded=rounded,
+        scale=d,
+        plans=[plan(bank), plan(aggregate)],
+        costs=k.reduction_costs,
+        prep_ns=starts,
+        median_us=med,
+        groups_ns=raw,
+    )
+
+
+def general():
+    # Dense full-width integer inputs have no binary32 mantissa assumption.
+    rng = np.random.default_rng(6319)
+    checks = []
+    for shape, bits in [
+        ((10007,), 18),
+        ((31, 173), 46),
+        ((4, 17, 83), 50),
+        ((97, 521), 28),
+        ((37, 13), 58),
+    ]:
+        x = rng.integers(-(1 << bits), 1 << bits, shape, dtype=np.int64)
+        expected = sum(v * v for v in x.ravel().tolist())
+        p = energy.prepare(x, 1, 4)
+        assert p and p.run() == expected
+        checks.append([shape, bits, p.mode, str(expected)])
+    return checks
+
+
+assert energy._LIB
+data = dict(
+    machine=platform.machine(),
+    python=platform.python_version(),
+    numpy=np.__version__,
+    compiler=subprocess.check_output(["clang", "--version"], text=True).splitlines()[0],
+    previous=hashlib.sha256(Path("previous.py").read_bytes()).hexdigest(),
+    independent=general(),
+    results=[sweep(n) for n in (19, 64, 96, 112, 113, 128, 160, 192, 256, 512)],
+)
+Path(sys.argv[1]).write_text(json.dumps(data, separators=(",", ":")) + "\n")

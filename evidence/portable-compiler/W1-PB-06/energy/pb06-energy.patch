@@ -1,0 +1,623 @@
+diff --git a/lean/Portable/Certification/Energy.lean b/lean/Portable/Certification/Energy.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..6f26f14f63435abf98e1e8734c0a9f6f3dbca930
+--- /dev/null
++++ b/lean/Portable/Certification/Energy.lean
+@@ -0,0 +1,76 @@
++import Portable.Certification.Adaptive
++
++/-! Exact quadratic reductions on integer values, independent of layout. -/
++namespace Portable.Certification.Prepared
++
++/-- Squaring may discard a sign, even when coordinates are permuted. -/
++theorem magnitude_energy (xs : List Int) :
++    (xs.map fun x => (x.natAbs : Int) * x.natAbs).sum =
++      (xs.map fun x => x*x).sum := by
++  induction xs with
++  | nil => simp
++  | cons x xs ih =>
++    simp only [List.map_cons, List.sum_cons, ih]
++    rcases Int.natAbs_eq x with h | h <;> grind
++
++/-- Grouping any disjoint cover by scale preserves every squared term. -/
++theorem scaled_energy (xs : List Int) (groups : List (Int × List Int))
++    (cover : xs.Perm (groups.flatMap fun g => g.2.map fun x => g.1*x)) :
++    (xs.map fun x => x*x).sum =
++      (groups.map fun g => g.1*g.1*(g.2.map fun x => x*x).sum).sum := by
++  have same (as' bs : List Int) (h : as'.Perm bs) : as'.sum = bs.sum := by
++    induction h with
++    | nil => rfl
++    | cons x p ih => simp only [List.sum_cons]; omega
++    | swap => simp only [List.sum_cons]; omega
++    | trans _ _ a b => exact a.trans b
++  rw [same _ _ (cover.map (fun x => x*x))]
++  clear cover
++  induction groups with
++  | nil => simp
++  | cons g rest ih =>
++    have scale (s : Int) (ys : List Int) :
++        ((ys.map fun y => s*y).map fun x => x*x).sum =
++          s*s*(ys.map fun y => y*y).sum := by
++      induction ys with
++      | nil => simp
++      | cons y ys h =>
++        simp only [List.map_cons, List.sum_cons]
++        grind
++    rw [List.flatMap_cons, List.map_append, List.sum_append, ih, scale]
++    rfl
++
++/-- One pass can accumulate the two squares and the mixed term independently. -/
++theorem fused_energy (ps : List (Int × Int)) (b : Int) :
++    (ps.map fun p => (b*p.1+p.2)*(b*p.1+p.2)).sum =
++      b*b*(ps.map fun p => p.1*p.1).sum +
++      2*b*(ps.map fun p => p.1*p.2).sum + (ps.map fun p => p.2*p.2).sum := by
++  induction ps with
++  | nil => simp
++  | cons p rest ih =>
++    simp only [List.map_cons, List.sum_cons]
++    grind
++
++/-- A guard on the maximum covers every partial sum in any order.
++Use 64 bits for each group and 128 bits for the reconstruction. -/
++theorem energy_bound (ps : List (Nat × Nat)) (m n bits : Nat)
++    (small : ∀ p ∈ ps, p.1 ≤ m ∧ p.2 ≤ m)
++    (count : ps.length ≤ n) (guard : n*(m*m) < 2^bits) :
++    (ps.map fun p => p.1*p.2).sum < 2^bits := by
++  apply Nat.lt_of_le_of_lt _ guard
++  apply Nat.le_trans _ (Nat.mul_le_mul_right (m*m) count)
++  clear count guard
++  induction ps with
++  | nil => simp
++  | cons p rest ih =>
++    obtain ⟨a,b⟩ := small p (by simp)
++    have tail := ih (fun q h => small q (by simp [h]))
++    rw [List.map_cons, List.sum_cons, List.length_cons, Nat.succ_mul, Nat.add_comm _ (m*m)]
++    exact Nat.add_le_add (Nat.mul_le_mul a b) tail
++
++/-- The host reconstructs the exact integer from two output limbs. -/
++theorem energy_limbs (x : Nat) (safe : x < 2^128) :
++    x / 2^64 < 2^64 ∧ x / 2^64 * 2^64 + x % 2^64 = x := by
++  omega
++
++end Portable.Certification.Prepared
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index 0c37f6491f60749a951f098fd484907be5722401..bdfaaef0a9659ad78f7b708b12c701186c058497 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Energy
+ import Portable.Certification.Adaptive
+ import Portable.Certification.Moments
+ import Portable.Certification.Gram
+@@ -36,6 +37,11 @@ open Lean in
+ run_cmd do
+   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+   let claims := #[
++    ``Portable.Certification.Prepared.magnitude_energy,
++    ``Portable.Certification.Prepared.scaled_energy,
++    ``Portable.Certification.Prepared.fused_energy,
++    ``Portable.Certification.Prepared.energy_bound,
++    ``Portable.Certification.Prepared.energy_limbs,
+     ``Portable.Certification.Prepared.digit_step,
+     ``Portable.Certification.Prepared.digit_product,
+     ``Portable.Certification.Prepared.digit_norm,
+diff --git a/src/viper/_portable_energy.c b/src/viper/_portable_energy.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..397b7c74405ef044426d93d727b69df58d0421e8
+--- /dev/null
++++ b/src/viper/_portable_energy.c
+@@ -0,0 +1,73 @@
++/* Each batch fits in U64 and the unscaled sum of squares fits in U128.
++   Python checks both bounds on the same inputs before making a plan. */
++typedef unsigned int U32;
++typedef unsigned long long U64;
++typedef unsigned __int128 U128;
++_Static_assert(sizeof(U32) == 4 && sizeof(U64) == 8, "unsupported widths");
++
++static void emit(U128 value, U64 *out) {
++    out[0] = (U64)value;
++    out[1] = (U64)(value >> 64);
++}
++
++/* Group equal powers of two. Restore the squared scale after accumulation. */
++static void squares(const U32 *restrict x, const U64 *restrict ends,
++             const unsigned char *restrict shifts, U64 groups, U64 batch,
++             U64 *restrict out) {
++    U128 total = 0;
++    U64 start = 0;
++    for (U64 g = 0; g < groups; ++g) {
++        while (start < ends[g]) {
++            U64 stop = start + batch;
++            if (stop > ends[g]) stop = ends[g];
++            U64 sum = 0;
++            for (U64 j = start; j < stop; ++j) {
++                U64 a = x[j];
++                sum += a * a;
++            }
++            total += (U128)sum << (2 * shifts[g]);
++            start = stop;
++        }
++    }
++    emit(total, out);
++}
++
++/* Read each limb once and accumulate all three products in the same loop. */
++static void quadratic(const U32 *restrict high, const U32 *restrict low,
++               U64 count, U64 batch, U64 shift, U64 *restrict out) {
++    U128 total = 0;
++    for (U64 start = 0; start < count; start += batch) {
++        U64 stop = start + batch;
++        if (stop > count) stop = count;
++        U64 hh = 0, hl = 0, ll = 0;
++        for (U64 j = start; j < stop; ++j) {
++            U64 a = high[j], b = low[j];
++            hh += a * a;
++            hl += a * b;
++            ll += b * b;
++        }
++        total += ((U128)hh << (2 * shift)) + ((U128)hl << (shift + 1)) + ll;
++    }
++    emit(total, out);
++}
++
++/* A zero shift identifies the grouped layout. A split uses 1..31 bits. */
++typedef struct {
++    const U32 *first;
++    const void *second;
++    const unsigned char *scales;
++    U64 count, batch, shift;
++} Job;
++
++static void evaluate(const Job *job, U64 *out) {
++    if (job->shift)
++        quadratic(job->first, job->second, job->count, job->batch, job->shift, out);
++    else
++        squares(job->first, job->second, job->scales, job->count, job->batch, out);
++}
++
++/* Return independent unsigned results. The host performs signed subtraction. */
++void energies(const Job *a, const Job *b, U64 *out) {
++    evaluate(a, out);
++    if (b) evaluate(b, out + 2);
++}
+diff --git a/src/viper/_portable_energy.py b/src/viper/_portable_energy.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e15ab2a22b4e6f725f8484244af405488a54a63c
+--- /dev/null
++++ b/src/viper/_portable_energy.py
+@@ -0,0 +1,201 @@
++"""Prepare exact sums of squares for integer operands of any shape."""
++
++import ctypes as ct
++import hashlib
++import platform
++import subprocess
++import sys
++from collections.abc import Callable
++from dataclasses import dataclass
++from pathlib import Path
++from tempfile import TemporaryDirectory
++
++import numpy as np
++from numpy.typing import NDArray
++
++_SOURCE = Path(__file__).with_suffix(".c")
++_U64 = (1 << 64) - 1
++_Result = ct.c_uint64 * 2
++
++
++class _Job(ct.Structure):
++    """Hold the native arguments and retain every array backing a pointer."""
++
++    _fields_ = [
++        ("first", ct.c_void_p),
++        ("second", ct.c_void_p),
++        ("scales", ct.c_void_p),
++        ("count", ct.c_uint64),
++        ("batch", ct.c_uint64),
++        ("shift", ct.c_uint64),
++    ]
++    owners: tuple[ct.c_void_p, ...]
++
++
++def _target() -> tuple[Path, list[str]] | None:
++    """Keep optional machine code in the checkout's ignored build directory."""
++    if not _SOURCE.is_file() or sys.platform not in ("darwin", "linux"):
++        return None
++    flags = ["-O3", "-std=c11", "-fPIC"]
++    machine = platform.machine()
++    if sys.platform == "darwin":
++        flags += ["-dynamiclib"]
++    else:
++        flags += ["-ffreestanding", "-nostdlib", "-shared", "-fuse-ld=lld"]
++        cpu = Path("/proc/cpuinfo")
++        if machine == "x86_64" and cpu.is_file() and "avx2" in cpu.read_text().split():
++            flags += ["-mavx2"]
++    key = hashlib.sha256(_SOURCE.read_bytes() + repr(flags).encode()).hexdigest()
++    root = _SOURCE.parents[2] / "build" / "portable-energy"
++    return root / f"{sys.platform}-{machine}-{key}.so", flags
++
++
++def _build() -> None:
++    """Explicit build only. Ordinary imports never invoke the compiler."""
++    target = _target()
++    if target is None:
++        raise RuntimeError("This host has no local energy build target")
++    path, flags = target
++    path.parent.mkdir(parents=True, exist_ok=True)
++    with TemporaryDirectory(dir=path.parent) as directory:
++        tmp = Path(directory) / "energy.so"
++        subprocess.run(["clang", *flags, str(_SOURCE), "-o", str(tmp)], check=True)
++        tmp.replace(path)
++    print(path)
++
++
++def _load() -> ct.CDLL | None:
++    """An absent accelerator leaves the existing exact evaluator in place."""
++    target = _target()
++    if target is None or not target[0].is_file():
++        return None
++    lib = ct.CDLL(str(target[0]))
++    lib.energies.argtypes = [
++        ct.POINTER(_Job),
++        ct.POINTER(_Job),
++        ct.POINTER(ct.c_uint64),
++    ]
++    lib.energies.restype = None
++    return lib
++
++
++_LIB = _load() if __name__ != "__main__" else None
++
++
++@dataclass(frozen=True, slots=True)
++class Energy:
++    """Keep the selected layout, safety bounds and immutable operands."""
++
++    mode: str
++    count: int
++    batch: int
++    digit: int
++    bound: int
++    costs: tuple[tuple[str, int], ...]
++    run: Callable[[], int]
++
++
++def _ptr(values: NDArray) -> ct.c_void_p:
++    """Own an aligned, contiguous copy for the lifetime of the native pointer."""
++    frozen = np.frombuffer(values.tobytes(), dtype=values.dtype)
++    if not frozen.flags.aligned:
++        frozen = frozen.copy()
++    return frozen.ctypes.data_as(ct.c_void_p)
++
++
++def prepare(values: NDArray[np.int64], native: int, fold: int) -> Energy | None:
++    """Prepare an independent sum of squares without exposing native pointers."""
++    item = _plan(values, native, fold)
++    return item[0] if item else None
++
++
++def _plan(
++    values: NDArray[np.int64], native: int, fold: int
++) -> tuple[Energy, _Job] | None:
++    """Price a single scaled limb and a fused two-limb expansion independently."""
++    if any(type(v) is not int or v < 0 for v in (native, fold)):
++        raise ValueError("prices must be nonnegative integers")
++    lib = _LIB
++    if lib is None or type(values) is not np.ndarray or values.dtype != np.int64:
++        return None
++    n = values.size
++    peak = max(-int(values.min(initial=0)), int(values.max(initial=0)))
++    bound = n * peak * peak
++    if not n or peak >= 1 << 62 or bound >= 1 << 128:
++        return None
++    # Squaring erases the sign. A balanced split bounds both unsigned limbs.
++    z = np.abs(values).reshape(-1)
++    k = max(1, (peak.bit_length() + 1) // 2)
++    digit = (1 << k) - 1
++    batch = min(n, _U64 // (digit * digit))
++    costs = [("fused", 5 * n * native + fold * ((n + batch - 1) // batch))]
++
++    # The lowest set bit is a power of two, exactly representable in binary64.
++    # Zero can use any scale. Keep zero in the unshifted group.
++    shifts = (np.frexp(z & -z)[1].clip(min=1) - 1).astype(np.uint8)
++    odd = z >> shifts
++    top = max(1, int(odd.max()))
++    compact = None
++    if top < 1 << 32:
++        limit = min(n, _U64 // (top * top))
++        counts = np.bincount(shifts)
++        groups = np.flatnonzero(counts)
++        lengths = counts[groups]
++        chunks = sum((v + limit - 1) // limit for v in lengths.tolist())
++        compact = limit, lengths, groups
++        costs.append(("compact", 2 * n * native + fold * chunks))
++
++    mode = min(costs, key=lambda t: t[1])[0]
++    if mode == "compact":
++        assert compact is not None
++        limit, lengths, groups = compact
++        digit, batch = top, limit
++        order = shifts.argsort(kind="stable")
++        operands = (
++            _ptr(odd[order].astype(np.uint32)),
++            _ptr(np.cumsum(lengths, dtype=np.uint64)),
++            _ptr(groups.astype(np.uint8)),
++        )
++        job = _Job(*operands, len(groups), batch, 0)
++    else:
++        operands = (
++            _ptr((z >> k).astype(np.uint32)),
++            _ptr((z & digit).astype(np.uint32)),
++        )
++        job = _Job(*operands, None, n, batch, k)
++
++    # ctypes copies addresses into a structure. Keep the original owners alive.
++    job.owners = operands
++    evaluate = lib.energies
++
++    def run() -> int:
++        out = _Result()
++        evaluate(job, None, out)
++        return (out[1] << 64) + out[0]
++
++    return Energy(mode, n, batch, digit, bound, tuple(costs), run), job
++
++
++def difference(
++    left: NDArray[np.int64], right: NDArray[np.int64], native: int, fold: int
++) -> tuple[Energy, Energy, Callable[[], int]] | None:
++    """Evaluate two exact energies in one call and subtract in signed integers."""
++    if _LIB is None:
++        return None
++    lhs, rhs = _plan(left, native, fold), _plan(right, native, fold)
++    if lhs is None or rhs is None:
++        return None
++    evaluate = _LIB.energies
++    result = ct.c_uint64 * 4
++    a, b = lhs[1], rhs[1]
++
++    def run() -> int:
++        out = result()
++        evaluate(a, b, out)
++        return ((out[1] - out[3]) << 64) + out[0] - out[2]
++
++    return lhs[0], rhs[0], run
++
++
++if __name__ == "__main__":
++    _build()
+diff --git a/src/viper/_portable_gram.py b/src/viper/_portable_gram.py
+index f479efbebcc6bf538d0f7ef7189efb8f63324eed..c9c0bc7a3f9ac808bb545d808742c2ba95c61aca 100644
+--- a/src/viper/_portable_gram.py
++++ b/src/viper/_portable_gram.py
+@@ -8,6 +8,7 @@ from math import isqrt
+ import numpy as np
+ from numpy.typing import NDArray
+ 
++from . import _portable_energy as energy
+ from . import _portable_sharing as cs
+ from ._portable_prepared import source_rows
+ from ._portable_wide import LIMIT
+@@ -96,6 +97,8 @@ class _Kernel:
+     stream: Callable[[], Iterator[int]]
+     total: Callable[[], int]
+     decision: Decision | None = None
++    energies: tuple[energy.Energy, energy.Energy] | None = None
++    reduction_costs: tuple[int, int] | None = None
+ 
+     def __call__(self) -> tuple[int, ...]:
+         """Materialize only when the caller requests the individual numerators."""
+@@ -274,15 +277,11 @@ def _pair_total(
+ _Group = tuple[int, _Integers, _Packed]
+ 
+ 
+-def _layouts(rows: _Rows, demand: int) -> Iterator[tuple[str, tuple[_Group, ...]]]:
++def _layouts(z: _Integers | None) -> Iterator[tuple[str, tuple[_Group, ...]]]:
+     """Enumerate exact alternatives before consulting any prices."""
+     yield "integer", ()
+-    if 4 * demand < len(rows) ** 2:
++    if z is None:
+         return
+-    peak = max((abs(v) for row in rows for v in row), default=0)
+-    if peak >= 1 << 62:
+-        return
+-    z = np.asarray(rows, dtype=np.int64)
+     packed = _native(z)
+     if packed is not None:
+         yield "split" if packed[1] else "direct", ((0, z, packed),)
+@@ -352,15 +351,68 @@ def _cost(blocks: tuple[Block, ...], n: int, width: int, count: int, p: Prices)
+ def _compile(
+     rows: _Rows, pairs: _Pairs, prices: Prices = Prices()
+ ) -> tuple[int | None, int | None, _Kernel]:
+-    """Dispatch the first minimum and release the losing operands."""
++    """Price linear reductions separately from materializing ordered entries."""
+     n = len(rows)
+     demand = len({(min(i, j), max(i, j)) for i, j in pairs})
+-    options = tuple(_layouts(rows, demand))
+     complete = (
+         len(pairs) == n * (n - 1) // 2
+         and demand == len(pairs)
+         and all(i != j for i, j in pairs)
+     )
++    z = None
++    if (
++        4 * demand >= n * n
++        and max((abs(v) for row in rows for v in row), default=0) < 1 << 62
++    ):
++        z = np.asarray(rows, dtype=np.int64)
++    k, bound, base = _panel(rows, pairs, complete, z, prices)
++    if not complete or z is None or not z.size or base.decision is None:
++        return k, bound, base
++
++    # A single aggregate may require more precision than the bank.
++    if n * int(np.abs(z).max()) > LIMIT:
++        return k, bound, base
++    pair = energy.difference(
++        z.sum(axis=0, dtype=np.int64), z, prices.native, prices.gather
++    )
++    if pair is None:
++        return k, bound, base
++    combined, bank, delta = pair
++
++    blocks = base.decision.layouts[base.decision.winner][1]
++    # For p planes the diagonal has p*(p+1)/2 distinct products.
++    old = (
++        sum(
++            prices.native * n * b.width * (b.planes + b.planes * (b.planes + 1) // 2)
++            + prices.launch * (1 + int(b.planes > 1))
++            + prices.integer * b.width * b.wide_total
++            for b in blocks
++        )
++        if blocks
++        else prices.integer * z.size
++    )
++    new = prices.launch + sum(min(v for _, v in a.costs) for a in (bank, combined))
++    costs = (old, new)
++
++    def total() -> int:
++        # Every unordered pair occurs twice in the square of the column sum.
++        return delta() // 2
++
++    if old <= new:
++        return k, bound, replace(base, reduction_costs=costs)
++    return (
++        k,
++        bound,
++        replace(base, total=total, energies=(bank, combined), reduction_costs=costs),
++    )
++
++
++def _panel(
++    rows: _Rows, pairs: _Pairs, complete: bool, z: _Integers | None, prices: Prices
++) -> tuple[int | None, int | None, _Kernel]:
++    """Select the ordered panel independently of the sum of its entries."""
++    n = len(rows)
++    options = tuple(_layouts(z))
+     summaries = tuple(
+         tuple(_summary(z, pack) if complete else None for _, z, pack in groups)
+         for _, groups in options
+diff --git a/tests/test_portable_gram.py b/tests/test_portable_gram.py
+index 04eb6b29a4e08a9199a26091d5dd75f5905a0d8b..dc0bb2a13d684fc0ddf6d19ba85f9c41a2a16d13 100644
+--- a/tests/test_portable_gram.py
++++ b/tests/test_portable_gram.py
+@@ -1,5 +1,6 @@
+ """Check exact Gram lowering, strict admission, ordering and integer overflow."""
+ 
++from concurrent.futures import ThreadPoolExecutor
+ from dataclasses import replace
+ from fractions import Fraction
+ 
+@@ -8,6 +9,7 @@ import pytest
+ 
+ from tests import _sharing_cases
+ from tests._sharing_cases import SCOPE, call, pair, repeated
++from viper import _portable_energy as energy
+ from viper import _portable_gram as gram
+ from viper import _portable_sharing as cs
+ from viper import portable as p
+@@ -329,3 +331,104 @@ def test_adaptive_wide_total():
+     assert run.total() == len(pairs) * 2**52 == sum(run())
+     d = run.decision
+     assert d is not None and d.layouts[d.winner][1][0].wide_total
++
++
++def test_energy_general():
++    """Cross-check independent shapes, signs, batch tails, and arbitrary bit widths."""
++    if energy._LIB is None:
++        pytest.skip("optional energy kernel is absent")
++    rng = np.random.default_rng(97531)
++    cases = [
++        np.zeros((7, 3, 5), dtype=np.int64),
++        np.array([-(1 << 31), (1 << 31) - 1, -(1 << 45)], dtype=np.int64),
++        np.full(17, (1 << 61) + 1, dtype=np.int64),
++        np.full(65538, (1 << 24) - 1, dtype=np.int64),
++    ]
++    for bits in (8, 24, 32, 41, 49, 55):
++        a = rng.integers(-(1 << bits), 1 << bits, (9, 73), dtype=np.int64)
++        cases.extend((a, a[::-2, ::3], a.T))
++    modes = set()
++    for data in cases:
++        expected = sum(int(v) ** 2 for v in data.flat)
++        for native, fold in ((1, 4), (0, 0), (1, 10**8)):
++            plan = energy.prepare(data, native, fold)
++            assert plan is not None
++            modes.add(plan.mode)
++            assert plan.run() == expected
++            assert plan.batch * plan.digit**2 < 1 << 64
++            assert expected <= plan.bound < 1 << 128
++            assert min(plan.costs, key=lambda t: t[1])[0] == plan.mode
++    assert modes == {"compact", "fused"}
++
++
++def test_energy_guards():
++    """Refuse a narrowing cast or an accumulator without a sufficient bound."""
++    for a in (
++        np.array([], dtype=np.int64),
++        np.array([-(1 << 63)], dtype=np.int64),
++        np.array([1 << 62], dtype=np.int64),
++        np.full(64, 1 << 61, dtype=np.int64),
++        np.array([2.5]),
++    ):
++        assert energy.prepare(a, 1, 4) is None
++
++
++def test_energy_frozen():
++    """The prepared operands survive mutation and concurrent evaluations."""
++    if energy._LIB is None:
++        pytest.skip("optional energy kernel is absent")
++    data = np.arange(-30001, 30000, dtype=np.int64)
++    expected = sum(v * v for v in data.tolist())
++    plan = energy.prepare(data, 1, 4)
++    assert plan is not None
++    data.fill(0)
++    with ThreadPoolExecutor(4) as pool:
++        assert list(pool.map(lambda _: plan.run(), range(24))) == [expected] * 24
++
++
++def test_energy_dispatch(monkeypatch):
++    """Keep failures, repeated outputs and the unaccelerated route observable."""
++    rng = np.random.default_rng(314159)
++    a = rng.integers(-(2**23), 2**23, (11, 317), dtype=np.int64)
++    a <<= rng.integers(0, 16, size=a.shape, dtype=np.int64)
++    rows = tuple(map(tuple, a.tolist()))
++    full = tuple((j, i) for i in range(11) for j in range(i + 1, 11))
++    for pairs in (full, full[:-1] + (full[0],), full[:-1] + ((2, 2),), full[:2]):
++        _, _, run = gram._compile(rows, pairs)
++        exact = tuple(
++            sum(x * y for x, y in zip(rows[i], rows[j], strict=True)) for i, j in pairs
++        )
++        assert run() == exact and run.total() == sum(exact)
++        if pairs == full and energy._LIB is not None:
++            assert run.energies is not None
++            assert tuple(e.mode for e in run.energies) == ("compact", "fused")
++            assert (
++                run.reduction_costs and run.reduction_costs[1] < run.reduction_costs[0]
++            )
++        else:
++            assert run.energies is None
++        with monkeypatch.context() as m:
++            m.setattr(energy, "_LIB", None)
++            _, _, reference = gram._compile(rows, pairs)
++            assert reference.energies is None
++            assert reference.total() == sum(exact)
++    # A zero-price tie retains the original reduction.
++    _, _, tied = gram._compile(rows, full, gram.Prices(0, 0, 0, 0, 0, 0))
++    assert tied.reduction_costs == (0, 0) and tied.energies is None
++
++
++def test_energy_difference():
++    """Pair unrelated shapes, retain signs, and propagate an ineligible operand."""
++    a = np.array([-1, 2, 3], dtype=np.int64)
++    b = np.full((17, 19), (1 << 40) + 3, dtype=np.int64)
++    bad = np.full(64, 1 << 61, dtype=np.int64)
++    assert energy.difference(a, bad, 1, 4) is None
++    if energy._LIB is None:
++        pytest.skip("optional energy kernel is absent")
++    pair = energy.difference(a, b, 1, 4)
++    assert pair is not None
++    left, right, delta = pair
++    expected = 14 - 17 * 19 * ((1 << 40) + 3) ** 2
++    a.fill(0)
++    b.fill(0)
++    assert delta() == expected == left.run() - right.run()
