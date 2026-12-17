@@ -3483,7 +3483,9 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
         ),
         path=attempt.stored_at.path,
     )
-    changed = attempt.model_copy(update={"stored_at": hf_location})
+    changed = type(attempt).model_validate(
+        {**attempt.model_dump(), "stored_at": hf_location}
+    )
     record = record.model_copy(update={"attempts": (first, changed)})
     raw = serialize_document(record)
     (local,) = ArtifactStore(root).resolved_files({"selected/run.yaml": raw})
@@ -3679,7 +3681,7 @@ def test_republication_preserves_files_and_follows_new_references(
             for member in copy.source_files
         )
         observed = sorted(
-            (call.args[0].commit, call.args[0].path)
+            (call.args[0].snapshot.commit, call.args[0].path)
             for call in downloads.call_args_list
             if call.args[0].path.startswith("files/")
         )
