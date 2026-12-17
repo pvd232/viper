@@ -1,9 +1,12 @@
-import Portable.Certification.Screen
+import Portable.Certification.DeviceBounds
 
-/-- Only a successful check emits the protocol token. No floating arithmetic. -/
-def main : IO UInt32 := do
+/-- Check device enclosures before retry and final words before release. -/
+def main (args : List String) : IO UInt32 := do
   let packet ← (← IO.getStdin).readBinToEnd
-  if Portable.Certification.Screen.verify packet then
+  if args == ["--proposal"] && Portable.Certification.Screen.proposal packet then
+    IO.println "bounds"
+    return 0
+  if args.isEmpty && Portable.Certification.Screen.verify packet then
     IO.println "VSC2"
     return 0
   return 1

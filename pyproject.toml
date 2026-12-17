@@ -128,7 +128,7 @@ where = ["src"]
 include = ["viper*"]
 
 [tool.setuptools.package-data]
-viper = ["py.typed", "_portable_energy.c", "_portable_radix.c", "_packed_words.c"]
+viper = ["py.typed", "_portable_energy.c", "_portable_radix.c", "_portable_moments.cu", "_packed_words.c"]
 
 [tool.pyrefly]
 project-includes = ["setup.py", "src/viper", "tests", "tools"]

@@ -6,6 +6,7 @@ shared nonempty axis. A declined plan falls through to the rational compiler.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from fractions import Fraction
 from typing import TypeAlias
@@ -233,6 +234,45 @@ def _screen(op: str, raw: list[_Array], finish: _Round) -> _Plan:
         return witness.release(lo, hi, low, screened)
 
     return "screen32-refine", evaluate
+
+
+def device_plan(
+    op: str, raw: list[_Array], finish: _Round, device: screen.Device
+) -> _Plan:
+    """Perform a checked GPU attempt and refine only inconclusive rows."""
+    if op not in ("squaredDistance", "populationVariance") or not screen.available():
+        raise ValueError("CUDA moment checker or operation unavailable")
+    rows, width = raw[0].shape
+    if not (
+        0 < width <= 1 << 20
+        and 0 < rows <= 1 << 20
+        and rows * width * len(raw) <= 1 << 28
+    ):
+        raise ValueError("unsupported CUDA batch")
+    witness = screen.Witness(op, raw)
+    if device.launch is None and not device.allow_cpu:
+        raise ArithmeticError("no authorized moment backend")
+
+    def evaluate() -> _Array:
+        owner = uuid.uuid4().hex
+        if device.launch is None:
+            lo = hi = np.zeros(rows, np.float64)
+            words = np.zeros(rows, np.float32)
+            screened = np.zeros(rows, np.bool_)
+        else:
+            execution = device.attempt(owner, "cuda-screen", tuple(range(rows)))
+            lo, hi, words, screened = witness.propose(device.launch, execution)
+        at = np.flatnonzero(~screened)
+        if at.size:
+            if not device.allow_cpu:
+                raise ArithmeticError("exact CPU refinement unauthorized")
+            device.attempt(owner, "exact-cpu", tuple(map(int, at)))
+            words[at] = _refine(op, [a[at] for a in witness.arrays], finish)
+        return witness.release(lo, hi, words, screened)
+
+    return (
+        "cuda-screen32" if device.launch is not None else "exact-host-miss"
+    ), evaluate
 
 
 def plan(op: str, raw: list[_Array], finish: _Round) -> _Plan | None:

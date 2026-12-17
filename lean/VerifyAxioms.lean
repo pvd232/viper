@@ -1,3 +1,4 @@
+import Portable.Certification.DeviceBounds
 import Portable.Certification.Admission
 import Portable.Certification.Source
 import Portable.Certification.Fallback
@@ -162,6 +163,8 @@ run_cmd do
     ``Portable.Certification.Screen.global_nearest,
     ``Portable.Certification.Screen.unique,
     ``Portable.Certification.Screen.trace_sound,
+    ``Portable.Certification.Screen.bounds_sound,
+    ``Portable.Certification.Screen.proposal_sound,
     ``Portable.Certification.Screen.row_sound,
     ``Portable.Certification.Screen.variance_value,
     ``Portable.Certification.Screen.distance_value,
@@ -586,6 +589,8 @@ run_cmd do
     ``Portable.Certification.Screen.global_nearest,
     ``Portable.Certification.Screen.unique,
     ``Portable.Certification.Screen.trace_sound,
+    ``Portable.Certification.Screen.bounds_sound,
+    ``Portable.Certification.Screen.proposal_sound,
     ``Portable.Certification.Screen.row_sound,
     ``Portable.Certification.Screen.variance_value,
     ``Portable.Certification.Screen.distance_value,

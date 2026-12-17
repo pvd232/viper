@@ -19,6 +19,7 @@ from pydantic import TypeAdapter
 
 from . import _portable_moments as moments
 from . import _portable_radix as radix
+from . import _portable_screen as screen
 from . import _portable_sharing as sharing
 from . import _portable_tree as tree
 from ._portable_scalar import Constant, ScalarInput
@@ -1297,7 +1298,10 @@ def _positive(b: _Builder, expr: _Term) -> bool:
 
 
 def _specialized(
-    node: tree.Node, cols: dict[str, Column], output: str
+    node: tree.Node,
+    cols: dict[str, Column],
+    output: str,
+    device: screen.Device | None = None,
 ) -> Program | None:
     if output not in ("binary32", "binary64"):
         return None
@@ -1379,7 +1383,11 @@ def _specialized(
     def finish(num: _Array, den: int) -> _Array:
         return _rounded(Exact(num, den), kind)
 
-    selected = moments.plan(node.op, arrays, finish)
+    selected = (
+        moments.plan(node.op, arrays, finish)
+        if device is None
+        else moments.device_plan(node.op, arrays, finish, device)
+    )
     if selected is None:
         return None
     route, run = selected
@@ -1452,6 +1460,7 @@ def prepare(
     arg: Fraction | int | None = None,
     *,
     rows: int | None = None,
+    device: screen.Device | None = None,
 ) -> Program:
     """Compile one typed expression over immutable independent binding rows."""
     if type(bindings) is not dict or any(
@@ -1491,6 +1500,17 @@ def prepare(
     if not sharing.same(node, expression):
         raise ValueError("invalid expression")
     node = _canonical(node)
+    if device is not None:
+        if (
+            type(device) is not screen.Device
+            or output != "binary32"
+            or node.op not in ("squaredDistance", "populationVariance")
+        ):
+            raise ValueError("unsupported CUDA request")
+        chosen = _specialized(node, cols, output, device)
+        if chosen is None:
+            raise ValueError("unsupported CUDA operands")
+        return chosen
     single = (
         _direct(node, cols, output)
         or _short_product(node, cols, output)
