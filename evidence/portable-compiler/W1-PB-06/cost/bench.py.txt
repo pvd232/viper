@@ -1,0 +1,45 @@
+"""Time the checked CPU scheduler including selection, after source admission."""
+
+from dataclasses import replace
+from statistics import median
+from time import perf_counter_ns
+
+from tests._sharing_cases import SCOPE, call
+from viper import _portable_scheduling as sc
+from viper import _portable_sharing as cs
+from viper import portable as p
+
+n = 2000
+axis = tuple(f"c{i}" for i in range(n))
+rows = tuple(
+    tuple(((i * k + k) % 127 - 63) / 128 for i in range(n)) for k in range(1, 7)
+)
+a, c, b, d = (p.input(role, axis) for role in "acbd")
+half = p.Rational(numerator=1, denominator=2)
+same = p.add(p.dot(a, c), p.dot(b, d))
+cross = p.add(p.dot(a, d), p.dot(b, c))
+gap = p.scale(half, p.sub(same, cross))
+bindings = [("a", (4,)), ("c", (9,)), ("b", (7,)), ("d", (16,))]
+sample = call(9, [("gap", gap)], bindings, axis=axis, rows=rows)
+request = cs.Request(SCOPE, (sample,), ("A",))
+auto = sc.schedule(request)
+plans = (replace(auto, factors=()), auto)
+expected = cs.evaluate(request, auto.graph)
+for plan in plans:
+    assert sc.execute(request, plan).fields == expected
+
+times = ([], [])
+for i in range(10):
+    for route in (0, 1) if i % 2 == 0 else (1, 0):
+        start = perf_counter_ns()
+        result = sc._execute_checked(plans[route], request.batches, ())
+        times[route].append((perf_counter_ns() - start) / 1e6)
+        assert result.fields == expected and not result.failed
+        if result.decision:
+            assert result.decision.winner != 0
+
+print(f"width={n} pairs=10 gap={expected[0][1]}")
+for mode, elapsed in zip(("reference", "auto"), times, strict=True):
+    print(mode, "milliseconds", *(round(t, 3) for t in elapsed))
+ref, chosen = map(median, times)
+print(f"median ms reference={ref:.3f} automatic={chosen:.3f} ratio={ref / chosen:.3f}")

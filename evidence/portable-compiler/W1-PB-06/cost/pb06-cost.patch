@@ -1,0 +1,443 @@
+diff --git a/lean/Portable/Certification/Cost.lean b/lean/Portable/Certification/Cost.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..820b2c4aed08a6abea8692ff96f524b0680030b0
+--- /dev/null
++++ b/lean/Portable/Certification/Cost.lean
+@@ -0,0 +1,53 @@
++import Std
++
++/-! The candidate list is fixed before any price is consulted. -/
++namespace Portable.Certification.Planning
++
++variable {α : Type} (price : α → Nat)
++
++/-- A reference head makes the search nonempty. Earlier entries win ties. -/
++def cheapest (head : α) : List α → α
++  | [] => head
++  | x :: xs =>
++    let best := cheapest x xs
++    if price head ≤ price best then head else best
++
++/-- The winner came from the list, every earlier entry costs strictly more,
++and no later entry costs less. This also covers repeated equal prices. -/
++theorem first_minimum (head : α) (rest : List α) :
++    let winner := cheapest price head rest
++    ∃ before after : List α, head :: rest = before ++ winner :: after ∧
++      (∀ x ∈ before, price winner < price x) ∧
++      (∀ x ∈ after, price winner ≤ price x) := by
++  induction rest generalizing head with
++  | nil => exact ⟨[], [], rfl, by simp, by simp⟩
++  | cons x xs ih =>
++    obtain ⟨pre, post, split, earlier, later⟩ := ih x
++    simp only [cheapest]
++    split
++    · rename_i h
++      refine ⟨[], x :: xs, rfl, by simp, ?_⟩
++      intro y hy
++      rw [split] at hy
++      rcases List.mem_append.mp hy with hp | hp
++      · exact Nat.le_trans h (Nat.le_of_lt (earlier y hp))
++      rcases List.mem_cons.mp hp with rfl | ht
++      · exact h
++      · exact Nat.le_trans h (later y ht)
++    · rename_i h
++      refine ⟨head :: pre, post, congrArg (List.cons head) split, ?_, later⟩
++      intro y hy
++      rcases List.mem_cons.mp hy with rfl | ht
++      · exact Nat.lt_of_not_ge h
++      · exact earlier y ht
++
++/-- Any semantic obligation proved for every candidate survives repricing. -/
++theorem selection_preserves (valid : α → Prop) (head : α) (rest : List α)
++    (checked : ∀ x ∈ head :: rest, valid x) :
++    valid (cheapest price head rest) := by
++  obtain ⟨pre, post, split, _, _⟩ := first_minimum price head rest
++  apply checked
++  rw [split]
++  exact List.mem_append_right _ (by simp)
++
++end Portable.Certification.Planning
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index 07ead27f2774ebe5157b8b86a3d0e01240d210af..1bd67016ef14da99fd9234452df93ac6cdde9f05 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Cost
+ import Portable.Certification.Bilinear
+ import Portable.Certification.Reductions
+ import Portable.Certification.Selection
+@@ -34,6 +35,8 @@ run_cmd do
+     ``Portable.Certification.Planning.factor_right_correct,
+     ``Portable.Certification.Planning.first_error,
+     ``Portable.Certification.Planning.scaled_correct,
++    ``Portable.Certification.Planning.first_minimum,
++    ``Portable.Certification.Planning.selection_preserves,
+     ``Portable.Certification.Rational.power_iff,
+     ``Portable.Certification.Rational.mean_iff,
+     ``Portable.Certification.Rational.meanRows_iff,
+diff --git a/src/viper/_portable_planning.py b/src/viper/_portable_planning.py
+index eb41c95dbe90a3fe2e5c88a948756ea4047d97b7..4175dc7b050d776c70941cb369b33a91220d9c88 100644
+--- a/src/viper/_portable_planning.py
++++ b/src/viper/_portable_planning.py
+@@ -2,6 +2,7 @@
+ 
+ from dataclasses import dataclass
+ from fractions import Fraction
++from itertools import chain, combinations, islice
+ 
+ from ._portable_sharing import Address, Graph, Node, Op, same
+ from .evidence import VerificationError
+@@ -88,6 +89,14 @@ class Program:
+     roots: tuple[tuple[Address, int], ...]
+ 
+ 
++@dataclass(frozen=True, slots=True)
++class Candidate:
++    """Pair a reachable derivation with the program it actually constructs."""
++
++    factors: tuple[Factor, ...]
++    program: Program
++
++
+ def lower(graph: Graph, factors: tuple[Factor, ...] = ()) -> Program:
+     """Rebuild only demanded work from a checked graph and verified proposals."""
+     if type(factors) is not tuple or (factors and not graph.sharing):
+@@ -108,6 +117,14 @@ def lower(graph: Graph, factors: tuple[Factor, ...] = ()) -> Program:
+             raise VerificationError("VR-PLAN invalid or repeated derivation")
+         chosen[f.node] = legal[f.node]
+ 
++    option = _build(graph, chosen)
++    if len(option.factors) != len(chosen):
++        raise VerificationError("VR-PLAN unreachable rewrite")
++    return option.program
++
++
++def _build(graph: Graph, chosen: dict[int, Factor]) -> Candidate:
++    """Lower discovered rules and report only those reached from a root."""
+     nodes: list[Node | Guard] = []
+     ids: dict[Node | Guard, int] = {}
+     mapped: dict[int, int] = {}
+@@ -144,6 +161,95 @@ def lower(graph: Graph, factors: tuple[Factor, ...] = ()) -> Program:
+ 
+     # A replaced parent can hide a child unless another field still needs it.
+     roots = tuple((address, visit(i)) for address, i in graph.roots)
+-    if chosen.keys() - mapped.keys():
+-        raise VerificationError("VR-PLAN unreachable rewrite")
+-    return Program(tuple(nodes), roots)
++    used = tuple(rule for i, rule in chosen.items() if i in mapped)
++    return Candidate(used, Program(tuple(nodes), roots))
++
++
++# Bound the number of graphs built independently of coefficients and prices.
++MAX_TRIALS = 32
++
++
++def candidates(graph: Graph) -> tuple[Candidate, ...]:
++    """Try the reference, all reachable rewrites, then subsets by size."""
++    reference = Candidate((), Program(graph.nodes, graph.roots))
++    rules = discover_factors(graph) if graph.sharing else ()
++    if not rules:
++        return (reference,)
++
++    # The combined trial also covers large groups of independent matches.
++    subsets = (s for n in range(1, len(rules)) for s in combinations(rules, n))
++    trials = chain((rules,), islice(subsets, MAX_TRIALS - 2))
++    unique: dict[tuple[Factor, ...], Candidate] = {(): reference}
++    for trial in trials:
++        option = _build(graph, {f.node: f for f in trial})
++        unique.setdefault(option.factors, option)
++    return tuple(unique.values())
++
++
++@dataclass(frozen=True, slots=True)
++class Prices:
++    """Integer work units per dot coordinate, difference coordinate and scalar."""
++
++    dot: int = 2
++    vsub: int = 1
++    scalar: int = 1
++
++    def __post_init__(self) -> None:
++        """Exclude negative weights, floating point values and boolean aliases."""
++        if any(type(x) is not int or x < 0 for x in (self.dot, self.vsub, self.scalar)):
++            raise VerificationError("VR-PLAN invalid prices")
++
++    def work(self, step: Node | Guard) -> int:
++        """Charge the lowered arithmetic and one read per source element."""
++        if isinstance(step, Guard):
++            return 0
++        op = step.op
++        width = len(op.axis or ())
++        if op.tag == "dot":
++            return width * self.dot
++        if op.tag == "vsub":
++            return width * self.vsub
++        if op.tag in ("add", "sub", "scale"):
++            return self.scalar
++        if op.source and op.tag in ("input", "mean"):
++            reads = width * len(op.source.members)
++            # A mean adds each element starting from zero, then divides once.
++            return reads if op.tag == "input" else reads + (reads + width) * self.scalar
++        raise VerificationError("VR-PLAN unpriced operation")
++
++
++def _cost(program: Program, prices: Prices, epochs: tuple[int, ...]) -> int:
++    """Count each shared operation once between successive cache flushes."""
++    if not epochs:
++        return sum(prices.work(node) for node in program.nodes)
++
++    # A bit per cache lifetime. Union counts overlapping demands only once.
++    masks = [0] * len(program.nodes)
++    for address, root in program.roots:
++        masks[root] |= 1 << epochs[address.call]
++    total = 0
++    for i in reversed(range(len(program.nodes))):
++        step = program.nodes[i]
++        total += masks[i].bit_count() * prices.work(step)
++        for child in step.children:
++            masks[child] |= masks[i]
++    return total
++
++
++@dataclass(frozen=True, slots=True)
++class Decision:
++    """Retain the checked alternatives and their ordered scores for replay."""
++
++    options: tuple[Candidate, ...]
++    costs: tuple[int, ...]
++    winner: int
++
++
++def choose(graph: Graph, prices: Prices, epochs: tuple[int, ...] = ()) -> Decision:
++    """Freeze eligibility first. The earliest minimum wins, reference first."""
++    options = candidates(graph)
++    if type(prices) is not Prices:
++        raise VerificationError("VR-PLAN invalid cost profile")
++    costs = tuple(_cost(option.program, prices, epochs) for option in options)
++    winner = min(range(len(costs)), key=costs.__getitem__)
++    return Decision(options, costs, winner)
+diff --git a/src/viper/_portable_scheduling.py b/src/viper/_portable_scheduling.py
+index 189bc958981a37c5d9afc0d884d9868c5cc5f8d8..5f893d5318c26a85a9aea8d785c9e700028c505b 100644
+--- a/src/viper/_portable_scheduling.py
++++ b/src/viper/_portable_scheduling.py
+@@ -6,7 +6,7 @@ from dataclasses import dataclass
+ from fractions import Fraction
+ 
+ from . import _portable_sharing as cs
+-from ._portable_planning import Factor, Guard, lower
++from ._portable_planning import Decision, Factor, Guard, Prices, choose, lower
+ from .evidence import VerificationError
+ 
+ 
+@@ -27,7 +27,9 @@ class Schedule:
+ 
+     graph: cs.Graph
+     tiles: tuple[Tile, ...]
+-    factors: tuple[Factor, ...] = ()  # Empty selects the reference graph.
++    # None selects automatically. An empty tuple forces the reference.
++    factors: tuple[Factor, ...] | None = None
++    prices: Prices = Prices()
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -48,6 +50,7 @@ class Result:
+     failed: tuple[str, ...]
+     attempts: tuple[Attempt, ...]
+     evictions: tuple[tuple[int, tuple[int, ...]], ...]
++    decision: Decision | None = None
+ 
+ 
+ def _compatible(request: cs.Request) -> None:
+@@ -151,7 +154,8 @@ def execute(
+ 
+ def execute_single(graph: cs.Graph) -> Result:
+     """Give a reconstructed single-call graph the same scheduler and fresh cache."""
+-    return _execute_checked(Schedule(graph, ((Slot(0, 0),),)), ("single",), ())
++    # The existing worker trace still uses original node IDs.
++    return _execute_checked(Schedule(graph, ((Slot(0, 0),),), ()), ("single",), ())
+ 
+ 
+ def _execute_checked(
+@@ -164,7 +168,23 @@ def _execute_checked(
+         or len(set(flush_after)) != len(flush_after)
+     ):
+         raise VerificationError("VR-TILE invalid eviction boundary")
+-    graph = lower(plan.graph, plan.factors)
++    decision = None
++    if plan.factors is None:
++        epochs: list[int] = []
++        if flush_after:
++            # Tiles can run out of caller order. Assign each call its cache lifetime.
++            epochs = [0] * len(batches)
++            epoch = 0
++            for t, tile in enumerate(plan.tiles):
++                for slot in tile:
++                    if slot is not None:
++                        epochs[slot.call] = epoch
++                if t in flush_after:
++                    epoch += 1
++        decision = choose(plan.graph, plan.prices, tuple(epochs))
++        graph = decision.options[decision.winner].program
++    else:
++        graph = lower(plan.graph, plan.factors)
+     consumers: list[set[str]] = [set() for _ in graph.nodes]
+     roots: list[list[tuple[cs.Address, int]]] = [[] for _ in batches]
+     for address, node in graph.roots:
+@@ -229,7 +249,7 @@ def _execute_checked(
+             cache.clear()
+     fields = tuple((a, staged[a]) for a, _ in graph.roots if a.batch not in failed)
+     rejected = tuple(b for b in dict.fromkeys(batches) if b in failed)
+-    return Result(fields, rejected, tuple(attempts), tuple(evictions))
++    return Result(fields, rejected, tuple(attempts), tuple(evictions), decision)
+ 
+ 
+ def check_replies(
+@@ -243,4 +263,6 @@ def check_replies(
+     """Replay an exact CPU result and reject altered fields, traces or failures."""
+     expected = execute(request, plan, sharing=sharing, flush_after=flush_after)
+     if not cs.same(result, expected):
++        if type(result) is Result and not cs.same(result.decision, expected.decision):
++            raise VerificationError("VR-PLAN changed alternatives, costs or winner")
+         raise VerificationError("VR-TILE result differs from checked execution")
+diff --git a/tests/test_portable_planning.py b/tests/test_portable_planning.py
+index 51b91fb6c7840a05fb31ec8da6402bf5250ec7c0..59fc34f4253da650f1033898ef83901295017c2b 100644
+--- a/tests/test_portable_planning.py
++++ b/tests/test_portable_planning.py
+@@ -10,7 +10,7 @@ from tests._sharing_cases import AX, SCOPE, call
+ from viper import _portable_scheduling as sc
+ from viper import _portable_sharing as sharing
+ from viper import portable as p
+-from viper._portable_planning import Guard, discover_factors, lower
++from viper._portable_planning import Guard, Prices, choose, discover_factors, lower
+ from viper.evidence import VerificationError
+ 
+ _setup = _sharing_cases.sharing_environment
+@@ -113,7 +113,7 @@ def _contrast(width=1):
+ def test_executed_products(width, monkeypatch):
+     """Count real dot calls. Forcing the scalar rewrite can add a fifth dot."""
+     request = _contrast(width)
+-    original = sc.schedule(request)
++    original = replace(sc.schedule(request), factors=())
+     alternative = replace(original, factors=discover_factors(original.graph))
+     expected = sharing.evaluate(request, original.graph)
+     assert tuple(v for _, v in expected) == (16, 40, 0, 4, 4, 20, 4)[:width]
+@@ -131,6 +131,7 @@ def test_executed_products(width, monkeypatch):
+         result = sc.execute(request, plan)
+         assert not result.failed and result.fields == expected
+         assert calls.count("dot") == dots
++        assert plan.factors is not None
+         program = lower(plan.graph, plan.factors)
+         steps = [program.nodes[a.node] for a in result.attempts]
+         assert [s.op.tag for s in steps if isinstance(s, sharing.Node)] == calls
+@@ -232,3 +233,111 @@ def test_shared_rewrite_failure(monkeypatch):
+     result = sc.execute(request, plan, flush_after=(0,))
+     assert visits == 3 and result.failed == ("A", "B")
+     assert result.fields == (expected[2],)
++
++
++@pytest.mark.parametrize(
++    ("width", "costs", "dots"), [(1, (29, 17), 1), (5, (29, 33), 4), (7, (29, 37), 4)]
++)
++def test_automatic_dispatch(width, costs, dots, monkeypatch):
++    """Measure the chosen program at the actual arithmetic boundary."""
++    request = _contrast(width)
++    plan = sc.schedule(request)
++    expected = sharing.evaluate(request, plan.graph)
++    calls = []
++    compute = sharing.compute
++
++    def observe(op, args):
++        calls.append(op.tag)
++        return compute(op, args)
++
++    monkeypatch.setattr(sharing, "compute", observe)
++    result = sc.execute(request, plan)
++    assert result.fields == expected and not result.failed
++    assert calls.count("dot") == dots
++    decision = result.decision
++    assert decision and decision.costs == costs
++    assert decision.winner == costs.index(min(costs))
++    sc.check_replies(request, plan, result)
++
++
++def test_cost_changes_legality():
++    """Reject changed eligibility or a nonminimal winner, even for equal answers."""
++    request = _contrast()
++    plan = sc.schedule(request)
++    run = sc.execute(request, plan)
++    normal = run.decision
++    assert normal and normal.winner == 1
++    for price, score in ((4, 29), (5, 33)):
++        other = sc.execute(request, replace(plan, prices=Prices(vsub=price)))
++        assert other.fields == run.fields
++        d = other.decision
++        assert d and d.options == normal.options
++        assert d.costs == (29, score) and d.winner == 0
++
++    original, alternative = normal.options
++    (rule,) = alternative.factors
++    forged = replace(alternative, factors=(replace(rule, multiplier=Fraction(9)),))
++    for bad in (
++        replace(normal, options=(original, forged)),
++        replace(normal, options=(alternative,), costs=(17,), winner=0),
++        replace(normal, costs=(0, 17)),
++        replace(normal, winner=0),
++    ):
++        with pytest.raises(VerificationError, match="VR-PLAN"):
++            sc.check_replies(request, plan, replace(run, decision=bad))
++    with pytest.raises(VerificationError, match="VR-PLAN"):
++        Prices(dot=-1)
++
++
++def test_premature_rounding():
++    """Both averages round to the same binary64 value. The exact gap survives."""
++    request = _contrast(7)
++    (sample,) = request.calls
++    rows = ((2**53, 1), (2**53, 0), (1, 1), (1, 1), (0, 0), (-1, 3))
++    bindings = [(name, sel.keys) for name, sel in sample.bindings]
++    fields = [(f.name, f.expression) for f in sample.fields]
++    fresh = call(9, fields, bindings, rows=rows)
++    for width in (1, 7):
++        item = replace(fresh, fields=fresh.fields[:width])
++        current = replace(request, calls=(item,))
++        plan = sc.schedule(current)
++        result = sc.execute(current, plan)
++        assert result.fields == sharing.evaluate(current, plan.graph)
++        address, gap = result.fields[0]
++        assert gap == Fraction(1, 2)
++        if width == 7:
++            assert float(result.fields[-2][1]) == float(result.fields[-1][1]) == 2**52
++        wrong = ((address, Fraction(0)), *result.fields[1:])
++        with pytest.raises(VerificationError, match="VR-TILE"):
++            sc.check_replies(current, plan, replace(result, fields=wrong))
++
++
++def test_reprice_eviction():
++    """One shared gap costs twice as much across a cache flush."""
++    request = _contrast()
++    (a,) = request.calls
++    request = replace(request, calls=(a, replace(a, ordinal=2)), batches=("A", "B"))
++    plan = sc.schedule(request, order=(1, 0))
++    resident = sc.execute(request, plan)
++    flushed = sc.execute(request, plan, flush_after=(0,))
++    assert resident.fields == flushed.fields
++    assert resident.decision and resident.decision.costs == (29, 17)
++    assert flushed.decision and flushed.decision.costs == (58, 34)
++    assert len(flushed.attempts) == 2 * len(resident.attempts)
++
++
++def test_fallback_and_nested_search():
++    """Keep squared distance intact and search inside an unfamiliar outer sum."""
++    x, y, z = (p.input(n, AX) for n in "xyz")
++    delta = p.vsub(x, y)
++    distance = p.dot(delta, delta)
++    base = _graph("xy", [("distance", distance)], [4, 7])
++    assert len(choose(base, Prices()).options) == 1
++    gap = p.sub(p.dot(x, z), p.dot(y, z))
++    total = p.add(distance, gap)
++    g = _graph("xyz", [("risk", total)], [4, 7, 9])
++    decision = choose(g, Prices())
++    assert decision.winner == 1
++    # The difference already exists for distance. Reuse it in the new dot.
++    steps = decision.options[1].program.nodes
++    assert sum(isinstance(s, sharing.Node) and s.op.tag == "vsub" for s in steps) == 1
