@@ -981,7 +981,7 @@ private def m__portable_rational_replay : Module :=
       ⟨"measurement", .value, (.name "_Reply"), none⟩,
       ⟨"verification", .value, (.name "_Reply"), none⟩
     ], []⟩
-  ], ["_output", "_calculate", "run_worker", "_dispatch", "_bind", "_audit", "execute", "receipt_identity", "load", "audit"]⟩
+  ], ["_reply_tape", "_calculate", "run_worker", "_dispatch", "_bind", "_audit", "execute", "receipt_identity", "load", "audit"]⟩
 
 private def m__portable_resident : Module :=
   ⟨"_portable_resident.py", [
@@ -1260,7 +1260,7 @@ private def m__portable_trace : Module :=
       ⟨"roots", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "Index")]), (.name "...")]), (some "Field(min_length=1, description='Requested field names and their producing nodes.')")⟩,
       ⟨"visits", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "Index"), (.name "Index"), (.name "Index")]), (.name "...")]), (some "Field(min_length=1, description='Actual tile, slot and node for every computation.')")⟩
     ], []⟩
-  ], ["_selection", "_physical", "scope", "_operation", "_describe", "calculate", "encode_result", "digest", "_check_factor", "reconstruct", "check"]⟩
+  ], ["_selection", "_physical", "scope", "_operation", "_describe", "calculate", "encode_result", "digest", "_check_factor", "inventory_packet", "reconstruct", "check"]⟩
 
 private def m__portable_tree : Module :=
   ⟨"_portable_tree.py", [
