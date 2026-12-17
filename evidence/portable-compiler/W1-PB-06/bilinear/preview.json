@@ -1,0 +1,36 @@
+{
+  "block": "W1-PB-06",
+  "requirement": "GPU-03",
+  "status": "proof preview",
+  "package_sha256": "e5bc445782b172f90362192e3292e5c337d8ed20ae52c82fa616b94fa88048bd",
+  "implementation_base": "d0f8d65c218ee934f456ae89473902d6856c06e3",
+  "controller_commit": "e3ac9674addf6a70675d52e8ed03535e7d7dad20",
+  "lean": "4.37.0",
+  "patch_sha256": "cacc15496c515e70ed7b26808e7ef3d5ae115715785f191f73950721cc373b90",
+  "commands": [
+    "lake build Portable.Certification.Bilinear",
+    "lake env leanchecker -v Portable.Certification.Bilinear",
+    "lake env lean VerifyAxioms.lean"
+  ],
+  "results": {
+    "macOS": "passed",
+    "Linux": "passed after building missing imports"
+  },
+  "deferred_contract_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_force_all_legal_plans",
+      "tests/test_portable_planning.py::test_wrong_multiplier",
+      "tests/test_portable_planning.py::test_wrong_field_order",
+      "tests/test_portable_planning.py::test_premature_rounding",
+      "tests/test_portable_planning.py::test_template_only_dispatch",
+      "tests/test_portable_planning.py::test_hidden_domain_failure_in_dead_code",
+      "tests/test_portable_planning.py::test_forged_rewrite_derivation",
+      "tests/test_portable_planning.py::test_cost_changes_legality"
+    ],
+    "VR-V2": [
+      "tests/test_portable_rational_replay.py::test_nested_formula_shares",
+      "tests/test_portable_rational_replay.py::test_hidden_failure",
+      "tests/test_portable_rational_replay.py::test_stale_v2_binding"
+    ]
+  }
+}

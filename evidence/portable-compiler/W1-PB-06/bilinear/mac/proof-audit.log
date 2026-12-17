@@ -1,0 +1,4 @@
+'Portable.Certification.Planning.factor_left_correct' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Portable.Certification.Planning.factor_right_correct' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Portable.Certification.Planning.first_error' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Portable.Certification.Planning.scaled_correct' depends on axioms: [propext, Classical.choice, Quot.sound]
