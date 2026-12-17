@@ -475,6 +475,73 @@ def _result(saved: MetricEvidence) -> tuple[o.Execution, o.MetricResult]:
     )
 
 
+_summary_payload = TypeAdapter(tuple[ResolvedFileRef, Statistics])
+
+
+def publish_summary(records: o.Records, saved: MetricEvidence) -> o.ArtifactRef:
+    """Retain exact fields locally. The issued call holds the selection."""
+    if not isinstance(saved.calculation, Statistics):
+        raise VerificationError("expected a summary")
+    producer, logical = _result(saved)
+    records.start(producer)
+    ref = records.complete(logical)
+    records.attach(
+        "portable",
+        ref,
+        o.Data(
+            format="viper/summary-evidence/1",
+            content=_summary_payload.dump_json((saved.checker, saved.calculation)),
+        ),
+    )
+    return ref
+
+
+def summary_evidence(
+    records: o.Records, ref: o.ArtifactRef
+) -> tuple[MetricEvidence, o.ArtifactRef]:
+    """Join a summary to its plan and evidence in the local catalog."""
+    if ref.selector:
+        raise VerificationError("expected a whole summary")
+    logical = records.read(ref, o.MetricResult)
+    producer = records.read(o.ArtifactRef(digest=logical.producer.digest), o.Execution)
+    app = records.read(logical.producer, o.Application)
+    if len(app.arguments) != 1 or app.arguments[0][0] != "request":
+        raise VerificationError("invalid summary arguments")
+    request = records.read(app.arguments[0][1], o.Data)
+    approval = records.lookup("authorization", producer.assignment.digest)
+    target = records.lookup("portable", ref.digest)
+    if approval is None or target is None:
+        raise VerificationError("unregistered summary")
+    auth = records.read(approval, o.Data)
+    data = records.read(target, o.Data)
+    if (
+        request.format != "viper/portable-summary/1"
+        or auth.format != "viper/portable-authorization/1"
+        or data.format != "viper/summary-evidence/1"
+    ):
+        raise VerificationError("expected summary evidence")
+    authorization = Authorization.model_validate_json(auth.content)
+    checker, stats = _summary_payload.validate_json(data.content)
+    saved = MetricEvidence(
+        schema_version=3,
+        path=result_path(authorization.origin),
+        authorization=authorization,
+        calculation=stats,
+        source=SummaryPlan.model_validate_json(request.content),
+        checker=checker,
+    )
+    if (
+        _result(saved) != (producer, logical)
+        or records.lookup("result", producer.assignment.digest) != ref
+        or records.lookup("execution", producer.assignment.digest)
+        != o.reference(producer)
+        or canonical_json_bytes(authorization) != auth.content
+        or _summary_payload.dump_json((checker, stats)) != data.content
+    ):
+        raise VerificationError("substituted summary or producer")
+    return saved, target
+
+
 def _publish(
     store: ArtifactStore,
     saved: MetricEvidence,
@@ -521,12 +588,24 @@ def evidence(ref: o.ArtifactRef) -> MetricEvidence:
         if target is None:
             raise VerificationError("missing metric evidence")
         location = records.read(target, o.Data)
+        if location.format == "viper/summary-evidence/1":
+            return summary_evidence(records, ref)[0]
         if location.format != "viper/portable-evidence/1":
             raise VerificationError("unexpected metric evidence")
     saved = load(_locator.validate_json(location.content))
     if _result(saved)[1] != result:
         raise VerificationError("substituted measurement or producer")
     return saved
+
+
+def exact(ref: o.ArtifactRef) -> Fraction | None:
+    """Select an exact field, preserving an undefined statistic for an empty group."""
+    if len(ref.selector) != 1 or not isinstance(ref.selector[0], str):
+        raise VerificationError("expected one named field")
+    fields = evidence(o.ArtifactRef(digest=ref.digest)).exact
+    if ref.selector[0] not in fields:
+        raise VerificationError("unknown metric field")
+    return fields[ref.selector[0]]
 
 
 def value(ref: o.ArtifactRef) -> float:

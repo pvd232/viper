@@ -6,9 +6,9 @@ import secrets
 from contextlib import ExitStack
 from fractions import Fraction
 from pathlib import Path
-from typing import Literal, Self, TypeVar
+from typing import Literal, TypeVar
 
-from pydantic import Field, TypeAdapter, model_validator
+from pydantic import Field
 
 from . import _portable_run as run
 from . import diagnostics
@@ -19,7 +19,6 @@ from ._portable_summary import (
     Classification,
     Diagnostic,
     Observation,
-    Statistics,
     SummaryField,
     SummaryPlan,
     summarize,
@@ -31,54 +30,38 @@ from .references import FileIdentity, ResolvedFileRef
 from .storage import ArtifactStore
 
 
-class Finding(ProtocolModel):
-    """Keep one group's membership and verified result available offline."""
-
-    selection: SummaryPlan
-    summary_id: o.ArtifactRef
-    statistics: Statistics
-
-
 class DiagnosticResult(ProtocolModel):
-    """Retain the policy and the groups in order of first occurrence."""
+    """Preserve the whole summary references in first-occurrence order."""
 
-    findings: tuple[Finding, ...] = Field(min_length=1)
+    summaries: tuple[o.ArtifactRef, ...] = Field(min_length=1)
+
+    def selections(self) -> tuple[SummaryPlan, ...]:
+        """Resolve the authorized selection behind each group from the local catalog."""
+        with o.Catalog(ArtifactStore().registry).transaction() as records:
+            return _groups(records, self.summaries)[0]
 
     @property
     def diagnostic(self) -> Diagnostic:
         """Return the question shared by all groups."""
-        return self.findings[0].selection.diagnostic
-
-    @model_validator(mode="after")
-    def check_groups(self) -> Self:
-        """Require one question and one finding per group."""
-        if any(f.selection.diagnostic != self.diagnostic for f in self.findings) or len(
-            {f.selection.group for f in self.findings}
-        ) != len(self.findings):
-            raise VerificationError("mixed or repeated diagnostic groups")
-        return self
-
-
-class Cell(ProtocolModel):
-    """One table value or plot coordinate, including its complete lookup key."""
-
-    diagnostic_id: o.ArtifactRef
-    group: NonEmptyStr
-    summary_id: o.ArtifactRef
-    value: Fraction | None
+        return self.selections()[0].diagnostic
 
 
 View = Literal["table", "figure"]
+Projection = tuple[tuple[o.ArtifactRef, ...], ...]
 
 
 class Report(ProtocolModel):
-    """Project one verified field from each group of the selected saved findings."""
+    """Select one exact field from each group of the ordered diagnostics."""
 
     title: NonEmptyStr
     kind: View
     field: SummaryField
     diagnostics: tuple[o.ArtifactRef, ...] = Field(min_length=1)
-    cells: tuple[Cell, ...] = Field(min_length=1)
+
+    def project(self) -> Projection:
+        """Preserve diagnostic and group positions, including repeated uses."""
+        with ExitStack() as stack:
+            return _Session(stack, verify=False).project(self.diagnostics, self.field)
 
     @classmethod
     def save(
@@ -89,90 +72,83 @@ class Report(ProtocolModel):
         field: SummaryField,
         diagnostics: tuple[o.ArtifactRef, ...],
     ) -> o.ArtifactRef:
-        """Compose a view using saved diagnostic records alone."""
-        with ExitStack() as stack:
-            session = _Session(stack, verify=False)
-            return _publish(
-                cls(
-                    title=title,
-                    kind=kind,
-                    field=field,
-                    diagnostics=diagnostics,
-                    cells=session.project(diagnostics, field),
-                )
-            )
+        """Compose a view using saved diagnostics alone."""
+        if field not in ("mean", "reversal_fraction"):
+            raise VerificationError("expected a verified summary field")
+        report = cls(title=title, kind=kind, field=field, diagnostics=diagnostics)
+        report.project()
+        with o.Catalog(ArtifactStore().registry).transaction(write=True) as records:
+            request = records.publish(_request(report))
+            return _publish(records, "report", (("request", request),), diagnostics)
 
 
 Result = MetricEvidence | DiagnosticResult | Report
-_documents = TypeAdapter(DiagnosticResult | Report)
+Bindings = tuple[tuple[str, o.ArtifactRef], ...]
+Purpose = Literal["diagnostic", "report"]
 
 
-def _projection(
-    document: DiagnosticResult | Report,
-) -> tuple[o.Definition, o.Data, o.Data]:
-    """Separate the requested view and its ordered operands from rendered cells."""
-    if isinstance(document, Report):
-        purpose = "report"
-        request = document.model_dump_json(exclude={"cells"}).encode()
-        names = tuple(f"diagnostic_{i}" for i in range(len(document.diagnostics)))
-    else:
-        purpose = "diagnostic"
-        request = document.model_dump_json(
-            include={"findings": {"__all__": {"selection"}}}
-        ).encode()
-        names = tuple(f"group_{i}" for i in range(len(document.findings)))
-    definition = o.Definition(
+def _groups(
+    records: o.Records, summaries: tuple[o.ArtifactRef, ...]
+) -> tuple[tuple[SummaryPlan, ...], Bindings]:
+    """Bind each original computation and exact payload separately from its output."""
+    selections: list[SummaryPlan] = []
+    groups: set[str] = set()
+    arguments: list[tuple[str, o.ArtifactRef]] = []
+    for i, ref in enumerate(summaries):
+        saved, evidence = run.summary_evidence(records, ref)
+        plan = saved.source
+        if not isinstance(plan, SummaryPlan):
+            raise VerificationError("expected a summary")
+        if (
+            selections and plan.diagnostic != selections[0].diagnostic
+        ) or plan.group in groups:
+            raise VerificationError("mixed or repeated diagnostic groups")
+        groups.add(plan.group)
+        selections.append(plan)
+        arguments.append((f"producer_{i}", records.read(ref, o.MetricResult).producer))
+        arguments.append((f"evidence_{i}", evidence))
+    return tuple(selections), tuple(arguments)
+
+
+def _request(report: Report) -> o.Data:
+    """Commit to the authored view, including repeated input positions."""
+    return o.Data(format="viper/report-request/2", content=canonical_json_bytes(report))
+
+
+def _definition(purpose: Purpose, arguments: Bindings, count: int) -> o.Definition:
+    """Fix the ordered input and output roles for this publication."""
+    name = "group" if purpose == "diagnostic" else "diagnostic"
+    return o.Definition(
         purpose=purpose,
         implementation=FileIdentity.from_bytes(
-            f"viper/portable-{purpose}/1".encode()
+            f"viper/portable-{purpose}/2".encode()
         ).sha256,
-        inputs=("request",),
-        outputs=("document", *names),
-    )
-    return (
-        definition,
-        o.Data(format=f"viper/{purpose}-request/1", content=request),
-        o.Data(format=f"viper/{purpose}/1", content=canonical_json_bytes(document)),
+        inputs=tuple(k for k, _ in arguments),
+        outputs=tuple(f"{name}_{i}" for i in range(count)),
     )
 
 
-def _links(document: DiagnosticResult | Report) -> tuple[o.ArtifactRef, ...]:
-    links = (
-        document.diagnostics
-        if isinstance(document, Report)
-        else tuple(f.summary_id for f in document.findings)
+def _publish(
+    records: o.Records,
+    purpose: Purpose,
+    arguments: Bindings,
+    links: tuple[o.ArtifactRef, ...],
+) -> o.ArtifactRef:
+    """Commit all ordered uses under one independently issued application."""
+    definition = _definition(purpose, arguments, len(links))
+    app = o.Application(definition=records.publish(definition), arguments=arguments)
+    assignment = records.issue(o.Assignment(scope=secrets.token_hex(16), calls=(app,)))
+    execution = records.start(
+        o.Execution(assignment=assignment, starts=(secrets.token_hex(16),))
     )
-    return links
-
-
-def _publish(document: DiagnosticResult | Report) -> o.ArtifactRef:
-    """Keep each use and its producing result, including repeated selections."""
-    definition, request, data = _projection(document)
-    with o.Catalog(ArtifactStore().registry).transaction(write=True) as records:
-        operation = records.publish(definition)
-        app = o.Application(
-            definition=operation, arguments=(("request", records.publish(request)),)
-        )
-        assignment = records.issue(
-            o.Assignment(scope=secrets.token_hex(16), calls=(app,))
-        )
-        execution = records.start(
-            o.Execution(assignment=assignment, starts=(secrets.token_hex(16),))
-        )
-        fields = tuple(
-            zip(
-                definition.outputs,
-                (records.publish(data), *_links(document)),
-                strict=True,
-            )
-        )
-        return records.complete(
-            o.ReferenceResult(producer=execution.select(0), fields=fields)
-        )
+    fields = tuple(zip(definition.outputs, links, strict=True))
+    return records.complete(
+        o.ReferenceResult(producer=execution.select(0), fields=fields)
+    )
 
 
 def _document(ref: o.ArtifactRef) -> DiagnosticResult | Report | None:
-    """Admit the exact producer, input projection, ordered uses and payload."""
+    """Admit only the exact ordered outputs and commitments of an issued call."""
     if ref.selector:
         raise VerificationError("expected whole scientific result")
     try:
@@ -183,18 +159,30 @@ def _document(ref: o.ArtifactRef) -> DiagnosticResult | Report | None:
             if not isinstance(result, o.ReferenceResult) or not result.fields:
                 raise VerificationError("unexpected scientific result type")
             app = records.read(result.producer, o.Application)
-            data = records.read(result.fields[0][1], o.Data)
-            document = _documents.validate_json(data.content)
-            definition, request, expected = _projection(document)
+            purpose = records.read(app.definition, o.Definition).purpose
+            links = tuple(v for _, v in result.fields)
+            document: DiagnosticResult | Report
+            if purpose == "diagnostic":
+                document = DiagnosticResult(summaries=links)
+                _, arguments = _groups(records, links)
+            elif purpose == "report" and len(app.arguments) == 1:
+                data = records.read(app.arguments[0][1], o.Data)
+                document = Report.model_validate_json(data.content)
+                arguments = (("request", o.reference(_request(document))),)
+                if document.diagnostics != links:
+                    raise VerificationError("different report lineage")
+            else:
+                raise VerificationError("unexpected scientific result type")
+            definition = _definition(purpose, arguments, len(links))
             if (
-                data != expected
-                or app.definition != o.reference(definition)
-                or app.arguments != (("request", o.reference(request)),)
+                app.definition != o.reference(definition)
+                or app.arguments != arguments
                 or tuple(k for k, _ in result.fields) != definition.outputs
-                or tuple(v for _, v in result.fields[1:]) != _links(document)
             ):
-                raise VerificationError("substituted scientific result")
+                raise VerificationError("substituted scientific result or selection")
             return document
+    except VerificationError:
+        raise
     except (o.PublicationError, StorageRegistryError, ValueError) as exc:
         raise VerificationError("unregistered scientific result") from exc
 
@@ -250,16 +238,10 @@ class _Session:
     def check(self, result: Result) -> None:
         """Rebuild each claim from authenticated dependencies, including exclusions."""
         if isinstance(result, Report):
-            if self.project(result.diagnostics, result.field) != result.cells:
-                raise VerificationError("different report values or lineage")
+            self.project(result.diagnostics, result.field)
         elif isinstance(result, DiagnosticResult):
-            for finding in result.findings:
-                saved = self.read(finding.summary_id, MetricEvidence)
-                if (
-                    saved.source != finding.selection
-                    or saved.calculation != finding.statistics
-                ):
-                    raise VerificationError("different diagnostic summary or selection")
+            for ref in result.summaries:
+                self.read(ref, MetricEvidence)
         elif isinstance(result.source, SummaryPlan):
             plan = result.source
             bound, rows = self.bind(
@@ -307,23 +289,15 @@ class _Session:
 
     def project(
         self, refs: tuple[o.ArtifactRef, ...], field: SummaryField
-    ) -> tuple[Cell, ...]:
-        """Forbid calculations and preserve the identity of every displayed value."""
-        if field not in ("mean", "reversal_fraction"):
-            raise VerificationError("expected a verified summary field")
-        cells = []
-        for ref in refs:
-            diagnostic = self.read(ref, DiagnosticResult)
-            for finding in diagnostic.findings:
-                cells.append(
-                    Cell(
-                        diagnostic_id=ref,
-                        group=finding.selection.group,
-                        summary_id=finding.summary_id,
-                        value=finding.statistics.exact[field],
-                    )
-                )
-        return tuple(cells)
+    ) -> Projection:
+        """Extend each summary reference in original order."""
+        return tuple(
+            tuple(
+                summary.select(field)
+                for summary in self.read(ref, DiagnosticResult).summaries
+            )
+            for ref in refs
+        )
 
 
 def diagnose(
@@ -350,8 +324,7 @@ def diagnose(
         else:
             checker = session.read(first, MetricEvidence, leaf=True).checker
         binary = session.binary(checker)
-        pending: dict[str, bytes] = {}
-        verified: list[tuple[str, SummaryPlan, Statistics, MetricEvidence]] = []
+        verified: list[MetricEvidence] = []
         store = ArtifactStore()
         for group, members in groups.items():
             selection, rows = session.bind(policy, group, tuple(members), checker)
@@ -368,21 +341,14 @@ def diagnose(
                 source=selection,
                 checker=checker,
             )
-            if path in pending:
-                raise VerificationError("repeated summary owner")
-            pending[path] = canonical_json_bytes(metric)
-            verified.append((path, selection, stats, metric))
-        # A bad final group must leave no published prefix.
-        refs = ArtifactStore().write(pending)
-        findings = tuple(
-            Finding(
-                selection=plan,
-                summary_id=run._publish(store, saved, refs[path]),
-                statistics=stats,
-            )
-            for path, plan, stats, saved in verified
-        )
-        return _publish(DiagnosticResult(findings=findings))
+            verified.append(metric)
+        # All summary outcomes and the diagnostic commit or roll back together.
+        with o.Catalog(store.registry).transaction(write=True) as records:
+            refs = tuple(run.publish_summary(records, saved) for saved in verified)
+            plans, arguments = _groups(records, refs)
+            if plans != tuple(saved.source for saved in verified):
+                raise VerificationError("different diagnostic selection")
+            return _publish(records, "diagnostic", arguments, refs)
 
 
 def load(result_id: o.ArtifactRef) -> DiagnosticResult | Report | o.MetricResult:

@@ -36,7 +36,7 @@ root = "VerifyPortableOutput"
 [[lean_lib]]
 name = "CheckReaders"
 roots = [
-  "CheckCoordinates", "CheckExpansions", "CheckGeometry", "CheckMapping", "CheckRational",
+  "CheckCore", "CheckCoordinates", "CheckExpansions", "CheckGeometry", "CheckMapping", "CheckRational",
   "CheckReductions", "CheckSelection", "CheckSeries", "CheckTreeSchema",
 ]
 

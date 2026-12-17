@@ -113,10 +113,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_resident.Dot': ('implementation', (('behavior', 'name'), ('behavior', 'left'), ('behavior', 'right'))),  # noqa: E501
     'viper._portable_resident.Shared': ('implementation', (('behavior', 'numerators'), ('behavior', 'denominator'))),  # noqa: E501
     'viper._portable_resident.Program': ('definition', (('definition', 'values'), ('definition', 'evaluate'), ('definition', 'shared'), ('definition', 'project'))),  # noqa: E501
-    'viper._portable_results.Finding': ('evidence', (('evidence', 'selection'), ('evidence', 'summary_id'), ('evidence', 'statistics'))),  # noqa: E501
-    'viper._portable_results.DiagnosticResult': ('result', (('fields', 'findings'),)),  # noqa: E501
-    'viper._portable_results.Cell': ('view', (('fields', 'diagnostic_id'), ('fields', 'group'), ('fields', 'summary_id'), ('fields', 'value'))),  # noqa: E501
-    'viper._portable_results.Report': ('view', (('fields', 'title'), ('context', 'kind'), ('selector', 'field'), ('fields', 'diagnostics'), ('fields', 'cells'))),  # noqa: E501
+    'viper._portable_results.DiagnosticResult': ('result', (('fields', 'summaries'),)),  # noqa: E501
+    'viper._portable_results.Report': ('view', (('fields', 'title'), ('context', 'kind'), ('selector', 'field'), ('fields', 'diagnostics'))),  # noqa: E501
     'viper._portable_results._Session': ('implementation', ()),  # noqa: E501
     'viper._portable_run.MetricEvidence': ('evidence', (('context', 'schema_version'), ('storage', 'path'), ('evidence', 'authorization'), ('evidence', 'calculation'), ('source', 'source'), ('evidence', 'checker'))),  # noqa: E501
     'viper._portable_scalar_inputs.SourceBinding': ('application', (('arguments', 'name'), ('arguments', 'selection'))),  # noqa: E501
@@ -580,6 +578,7 @@ PRODUCTS = frozenset((
     'viper._offload.PublicationStatus',
     'viper._offload._Location',
     'viper._ontology.Application',
+    'viper._ontology.ArtifactRef',
     'viper._ontology.Assignment',
     'viper._ontology.Definition',
     'viper._ontology.Execution',
@@ -616,8 +615,6 @@ PRODUCTS = frozenset((
     'viper._portable_resident.Dot',
     'viper._portable_resident.Program',
     'viper._portable_resident.Shared',
-    'viper._portable_results.Cell',
-    'viper._portable_results.Finding',
     'viper._portable_scalar_inputs.Binding',
     'viper._portable_scalar_inputs.GeometryBinding',
     'viper._portable_scalar_inputs.IndexedBinding',

@@ -152,7 +152,7 @@ One call to a metric produces one `MetricResult`. A metric can return a single s
 | `Metric` | Define the mathematical quantity and requested fields. | Four products, two averages and their difference. |
 | `MetricResult` | Bind one application to its inputs, ordered values and evidence. | One comparison of programs 13 and 9 across restarts r and s. |
 | `Diagnostic` | Specify a question, subjects, comparisons, grouping, validity policy and interpretation. | How often do the programs exchange identities across restarts? |
-| `DiagnosticResult` | Retain the selected observation references, exclusions, summary references and findings. | Which comparisons reversed, with references to the mean separation and reversal fraction. |
+| `DiagnosticResult` | Keep ordered summary references. Each summary resolves its selection and exact statistics. | Which comparisons reversed, with references to the mean separation and reversal fraction. |
 | `Report` | Present and interpret one or more diagnostic results. | A heatmap and a table can use the same diagnostic result. |
 
 Two diagnostics can select fields from the same stored metric result without another evaluation. Each reference keeps the producing measurement address. A diagnostic records its own grouping and selection separately. Multiple reports can in turn reuse one diagnostic result.
@@ -176,16 +176,18 @@ question = portable.Diagnostic(
     interpretation="A negative gap indicates a reversal.",
 )
 row = portable.Observation(subject="2/3", group="13/15", metric_id=result_id)
-finding_id = question.save((row,))
+diagnostic_id = question.save((row,))
 table_id = portable.Report.save(
     title="Reversals", kind="table", field="reversal_fraction",
-    diagnostics=(finding_id,),
+    diagnostics=(diagnostic_id,),
 )
 table = portable.load(table_id)
+assert isinstance(table, portable.Report)
+rate = portable.exact(table.project()[0][0])
 replayed = portable.audit(table_id)
 ```
 
-`load` authenticates one artifact. A report stores a table or figure projection with the exact value, diagnostic, group, summary ID and field for every cell or mark. Rendering belongs to the application. Use `audit` to follow every saved dependency, including excluded measurements, and replay the numerical checks. Each invocation checks shared inputs once. The caller supplies the authorized subject-to-ID map and the scientific grouping rule. The BAMI adapter independently compares that inventory against each saved selection.
+`load` authenticates one artifact. A report records the title, kind, field and ordered diagnostic references. The first index in `project()` selects a diagnostic occurrence and the second selects a group. Repeated uses retain their original positions. `portable.exact` reads a rational value or `None` for an undefined statistic from the local catalog. Rendering belongs to the application. Use `audit` to follow every saved dependency, including excluded measurements, and replay the numerical checks. Each invocation checks shared inputs once. The caller supplies the authorized subject-to-ID map and the scientific grouping rule. The BAMI adapter independently compares that inventory against each saved selection.
 
 Use `portable.evidence(result_id).scalar(name)` for exact comparisons. For empty groups, `summary.fields` retains two `None` values and scalar access raises an error. When all attempted measurements failed, retain a reason for every missing input. VIPER pins the installed checker for that diagnostic.
 

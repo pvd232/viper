@@ -15,6 +15,8 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("_portable_results.py", "Finding"), ("_ontology.py", "ArtifactRef"), .registered_context, "An ordered summary reference resolves the issued plan and exact statistics"),
+  (("_portable_results.py", "Cell"), ("_ontology.py", "ArtifactRef"), .group_address_derived, "Select the field at the original diagnostic and group positions"),
   (("api.py", "KnowledgeSearchRequest"), ("api.py", "Search"), .role_required, "Search[KnowledgeQuery]"),
   (("_portable_gram.py", "Decision"), ("_portable_planning.py", "Decision"), .shared_input, "Ordered alternatives with block layouts"),
   (("_portable_radix.py", "Decision"), ("_portable_planning.py", "Decision"), .shared_input, "Ordered alternatives with radix layouts"),

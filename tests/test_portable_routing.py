@@ -1,14 +1,19 @@
 """Test bindings at issuance, start, publication and authenticated reload."""
 
+import csv
 import importlib
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
 from viper import ontology as o
-from viper._projections import PROJECTIONS
+from viper._portable_planning import Decision
+from viper._projections import PRODUCTS, PROJECTIONS, WIRE_SHAPES
 from viper._storage_registry import StorageRegistry
+from viper.api import REQUEST_REGISTRY, ExecutionRequest
 
 
 def _issue(c: o.Catalog, *, scope: str = "call", stamp: str = "c") -> o.ArtifactRef:
@@ -197,10 +202,6 @@ def test_independent_observation(tmp_path: Path) -> None:
 
 def test_the_lean_product_inventory_has_no_nominal_index() -> None:
     """Every audited passive adapter admits an anonymous in-memory projection."""
-    import csv
-
-    from viper._projections import PRODUCTS, WIRE_SHAPES
-
     source = Path(__file__).parents[1] / "docs/reference/reopened-audit.csv"
     with source.open(newline="", encoding="utf-8") as file:
         rows = list(csv.DictReader(file))
@@ -210,6 +211,13 @@ def test_the_lean_product_inventory_has_no_nominal_index() -> None:
         for r in rows
         if r["passive sources"]
     } == PRODUCTS
+    for name in ("Finding", "Cell"):
+        assert [
+            (r["module"], r["current"])
+            for r in rows
+            if name in r["passive sources"].split()
+        ] == [("_ontology.py", "ArtifactRef")]
+        assert not hasattr(importlib.import_module("viper._portable_results"), name)
     for key in sorted(PRODUCTS):
         module, _, name = key.rpartition(".")
         adapter = getattr(importlib.import_module(module), name)
@@ -232,8 +240,6 @@ def test_projection_keeps_the_interpretation() -> None:
 
 def test_operation_owns_the_path_interpretation() -> None:
     """The transport can forget which operation requested the path."""
-    from viper.api import REQUEST_REGISTRY, ExecutionRequest
-
     payload = {"path": "plan.yaml", "timeout_seconds": 1.25}
     expected = ExecutionRequest.model_validate(payload)
     for op in ("run", "retry", "execute_stage", "execute_benchmark"):
@@ -246,10 +252,6 @@ def test_operation_owns_the_path_interpretation() -> None:
 
 def test_planner_tie_preserves_the_reported_position() -> None:
     """The same value twice still has two possible execution positions."""
-    from dataclasses import replace
-
-    from viper._portable_planning import Decision
-
     tie = Decision.choose((7, 7), (3, 3))
     alternate = replace(tie, winner=1)
     assert tie.winner == 0 and tie.selected == alternate.selected == 7
@@ -265,8 +267,6 @@ def test_planner_tie_preserves_the_reported_position() -> None:
 @pytest.mark.parametrize("payload", ("metric", "verification", "references"))
 def test_publication_matrix(tmp_path: Path, purpose: str, payload: str) -> None:
     """Exercise every cell of the admission matrix against the real store."""
-    from typing import Any
-
     catalog = o.Catalog(StorageRegistry(tmp_path))
     with catalog.transaction(write=True) as records:
         datum = records.publish(o.Data(format="bytes", content=b"fixed"))

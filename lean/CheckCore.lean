@@ -26,6 +26,9 @@ run_cmd do
     ``Ontology.Erasure.operation_required,
     ``Ontology.Erasure.shared_decision,
     ``Ontology.Erasure.winner_required,
+    ``Ontology.Erasure.finding_erasure,
+    ``Ontology.Erasure.cell_erasure,
+    ``Ontology.Erasure.position_required,
     ``Ontology.Erasure.anonymous_product,
     ``Ontology.Erasure.adapter_coverage,
   ]

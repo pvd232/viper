@@ -130,10 +130,12 @@ def test_order_and_decisions(data):
     saved = policy().save((row(tiny, "a"), row(zero, "b"), row(other, "c")))
     finding = portable.audit(saved)
     assert isinstance(finding, portable.DiagnosticResult)
-    group = finding.findings[0]
-    assert group.statistics.ties == 2
-    assert group.statistics.reversal_fraction == Fraction(1, 3)
-    assert [decision for _, decision in group.selection.members] == [
+    group = portable.evidence(finding.summaries[0])
+    assert isinstance(group.source, SummaryPlan)
+    assert isinstance(group.calculation, Statistics)
+    assert group.calculation.ties == 2
+    assert group.calculation.reversal_fraction == Fraction(1, 3)
+    assert [decision for _, decision in group.source.members] == [
         "reversal",
         "tie",
         "tie",
@@ -153,28 +155,30 @@ def test_summary_evidence(data):
     )
     saved = portable.load(ref)
     assert isinstance(saved, portable.DiagnosticResult)
-    group, excluded = saved.findings
-    logical = portable.audit(group.summary_id)
+    group, excluded = saved.summaries
+    selected, held_out = saved.selections()
+    logical = portable.audit(group)
     assert isinstance(logical, portable.MetricResult)
-    assert isinstance(group.summary_id, ontology.ArtifactRef)
-    metric = portable.evidence(group.summary_id)
+    assert isinstance(group, ontology.ArtifactRef)
+    metric = portable.evidence(group)
     assert isinstance(metric, portable.MetricEvidence)
-    assert isinstance(metric.source, SummaryPlan) and metric.source == group.selection
+    assert isinstance(metric.source, SummaryPlan) and metric.source == selected
     assert metric.exact["mean"] == 1 + Fraction(3, 2**54)
     assert metric["mean"] == 1.0000000000000002
-    assert portable.value(group.summary_id.select("reversal_fraction")) == 0
-    assert group.statistics.denominator == 2
+    assert portable.value(group.select("reversal_fraction")) == 0
+    assert isinstance(metric.calculation, Statistics)
+    assert metric.calculation.denominator == 2
     assert [row.metric_id for row, _ in metric.source.members] == [left, right]
-    empty_result = portable.audit(excluded.summary_id)
+    empty_result = portable.audit(excluded)
     assert isinstance(empty_result, portable.MetricResult)
     assert empty_result.fields == (("mean", None), ("reversal_fraction", None))
-    assert isinstance(excluded.summary_id, ontology.ArtifactRef)
-    empty = portable.evidence(excluded.summary_id)
+    assert isinstance(excluded, ontology.ArtifactRef)
+    empty = portable.evidence(excluded)
     assert isinstance(empty, portable.MetricEvidence)
     assert isinstance(empty.calculation, Statistics)
     assert empty.calculation.denominator == 0
     assert empty.fields == {"mean": None, "reversal_fraction": None}
-    assert [row.exclusion for row, _ in excluded.selection.members] == [
+    assert [row.exclusion for row, _ in held_out.members] == [
         "held out",
         "missing fit",
     ]
@@ -189,8 +193,8 @@ def test_failed_group(tmp_path: Path, checker: Path, monkeypatch):
     ref = policy().save((row(None, "x", "all", "missing fit"),))
     result = portable.audit(ref)
     assert isinstance(result, portable.DiagnosticResult)
-    assert result.findings[0].statistics.mean is None
-    assert result.findings[0].statistics.reversal_fraction is None
+    assert portable.exact(result.summaries[0].select("mean")) is None
+    assert portable.exact(result.summaries[0].select("reversal_fraction")) is None
     with pytest.raises(ValueError, match="requires a measurement"):
         row(None, "x")
 
@@ -209,6 +213,7 @@ def _offline(root, diagnostic_id):
         patch.object(_portable_results, "diagnose", stop),
         patch.object(_portable_results, "summarize", stop),
         patch.object(ArtifactStore, "resolve", stop),
+        patch.object(ArtifactStore, "read", stop),
     ):
         ids = []
         for kind in ("table", "figure"):
@@ -220,7 +225,8 @@ def _offline(root, diagnostic_id):
             )
             report = portable.load(ref)
             assert isinstance(report, portable.Report)
-            assert report.cells[0].diagnostic_id == diagnostic_id
+            assert report.diagnostics == (diagnostic_id,)
+            assert portable.exact(report.project()[0][0]) == Fraction(1, 2)
             ids.append(ref)
         return ids
 
@@ -243,7 +249,9 @@ def test_recursive_report(data, monkeypatch):
         table, figure = pool.submit(_offline, Path.cwd(), first).result(timeout=90)
     t, f = portable.load(table), portable.load(figure)
     assert isinstance(t, portable.Report) and isinstance(f, portable.Report)
-    assert t.cells == f.cells and t.cells[0].value == Fraction(1, 2)
+    assert t.project() == f.project() and portable.exact(t.project()[0][0]) == Fraction(
+        1, 2
+    )
     both = portable.Report.save(
         title="Both",
         kind="table",
@@ -255,7 +263,10 @@ def test_recursive_report(data, monkeypatch):
     ) as check:
         report = portable.audit(both)
         assert isinstance(report, portable.Report)
-        assert [c.value for c in report.cells] == [Fraction(1, 2), 0]
+        assert [portable.exact(c) for group in report.project() for c in group] == [
+            Fraction(1, 2),
+            0,
+        ]
         assert check.call_count == 2
         assert portable.audit(both) == report
         assert check.call_count == 4
@@ -274,10 +285,13 @@ def test_reject_substitution(data):
     assert isinstance(a, portable.DiagnosticResult) and isinstance(
         b, portable.DiagnosticResult
     )
-    one, two = a.findings[0], b.findings[0]
-    assert one.statistics == two.statistics
-    forged = one.model_copy(update={"summary_id": two.summary_id})
-    bad = _portable_results._publish(portable.DiagnosticResult(findings=(forged,)))
+    one, two = a.summaries[0], b.summaries[0]
+    assert portable.evidence(one).calculation == portable.evidence(two).calculation
+    catalog = ontology.Catalog(ArtifactStore().registry)
+    with catalog.transaction(write=True) as records:
+        original = records.read(first, ontology.ReferenceResult)
+        app = records.read(original.producer, ontology.Application)
+        bad = _portable_results._publish(records, "diagnostic", app.arguments, (two,))
     with pytest.raises(VerificationError, match="selection"):
         portable.audit(bad)
     ref = portable.Report.save(
@@ -285,11 +299,15 @@ def test_reject_substitution(data):
     )
     report = portable.load(ref)
     assert isinstance(report, portable.Report)
-    for update in ({"summary_id": two.summary_id}, {"value": Fraction(1)}):
-        cell = report.cells[0].model_copy(update=update)
-        bad = _portable_results._publish(report.model_copy(update={"cells": (cell,)}))
-        with pytest.raises(VerificationError, match="lineage"):
-            portable.audit(bad)
+    with catalog.transaction(write=True) as records:
+        original = records.read(ref, ontology.ReferenceResult)
+        app = records.read(original.producer, ontology.Application)
+        bad = _portable_results._publish(records, "report", app.arguments, (second,))
+    with pytest.raises(VerificationError, match="lineage"):
+        portable.audit(bad)
+    for cls, old in ((report, "cells"), (a, "findings")):
+        with pytest.raises(ValueError, match="Extra inputs"):
+            type(cls).model_validate({**cls.model_dump(), old: (1,)})
     with pytest.raises(VerificationError, match="type"):
         portable.Report.save(
             title="Bad", kind="figure", field="mean", diagnostics=(zero,)
@@ -304,7 +322,7 @@ def test_reject_substitution(data):
             policy().save((row(other, "first", "ok"), row(zero, "a"), row(zero, "b")))
         write.assert_not_called()
     with pytest.raises(VerificationError, match="original measurement"):
-        policy().save((row(one.summary_id, "a"),))
+        policy().save((row(one, "a"),))
     with pytest.raises(VerificationError, match="unregistered"):
         portable.load(first.model_copy(update={"digest": "f" * 64}))
 
@@ -354,9 +372,9 @@ def test_bad_denominator(data):
     ref = policy().save((row(tiny, "x"), row(zero, "y", "pair", "held out")))
     result = portable.load(ref)
     assert isinstance(result, portable.DiagnosticResult)
-    group = result.findings[0]
-    assert isinstance(group.summary_id, ontology.ArtifactRef)
-    saved = portable.evidence(group.summary_id)
+    group = result.summaries[0]
+    assert isinstance(group, ontology.ArtifactRef)
+    saved = portable.evidence(group)
     assert isinstance(saved, portable.MetricEvidence)
     document = saved.model_dump(mode="json")
     document["calculation"]["denominator"] = 2
@@ -401,3 +419,59 @@ def test_repeated_audit(data):
             assert records.read(verdict.producer, ontology.Application).arguments[
                 0
             ] == ("subject", ref)
+
+
+def test_exact_projection_and_repeated_diagnostic(data):
+    """Two uses of one result have separate slots even when their targets agree."""
+    _, _, (_, _, left, right, _) = data
+    ref = policy().save(
+        (
+            row(left, "l"),
+            row(right, "r"),
+            row(None, "missing", "empty", "no input"),
+        )
+    )
+    with patch.object(ArtifactStore, "read", side_effect=AssertionError("file read")):
+        report_id = portable.Report.save(
+            title="Repeated", kind="table", field="mean", diagnostics=(ref, ref)
+        )
+        report = portable.load(report_id)
+        assert isinstance(report, portable.Report)
+        groups = report.project()
+        assert len(groups) == 2 and groups[0] == groups[1]
+        mean, missing = groups[0]
+        assert portable.exact(mean) == 1 + Fraction(3, 2**54)
+        assert portable.exact(mean) != Fraction(portable.value(mean))
+        assert portable.exact(missing) is None
+        with ontology.Catalog(ArtifactStore().registry).transaction() as records:
+            a = report_id.select("diagnostic_0")
+            b = report_id.select("diagnostic_1")
+            assert a != b and records.resolve(a) == records.resolve(b) == ref
+            assert records.resolve(ref.select("group_0")).select("mean") == mean
+        for bad in (
+            ref,
+            mean.select("mean"),
+            ontology.ArtifactRef(digest=mean.digest).select("missing"),
+        ):
+            with pytest.raises(VerificationError):
+                portable.exact(bad)
+        assert set(report.model_dump()) == {"diagnostics", "field", "kind", "title"}
+
+
+def test_group_obligations(data):
+    """A diagnostic has one question and at most one summary per group."""
+    _, _, (_, zero, _, _, other) = data
+    a = portable.load(policy().save((row(zero, "z"),)))
+    b = portable.load(
+        policy()
+        .model_copy(update={"group_by": "restart"})
+        .save((row(other, "x", "other"),))
+    )
+    assert isinstance(a, portable.DiagnosticResult) and isinstance(
+        b, portable.DiagnosticResult
+    )
+    for second in (a, b):
+        with pytest.raises(VerificationError, match="mixed or repeated"):
+            portable.DiagnosticResult(
+                summaries=a.summaries + second.summaries
+            ).selections()

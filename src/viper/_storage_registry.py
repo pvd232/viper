@@ -31,6 +31,7 @@ from .artifact_values import (
     StageArtifactRef,
     artifact_members,
 )
+from .evidence import VerificationError
 from .references import (
     FileIdentity,
     GcsFileRef,
@@ -169,6 +170,9 @@ class StorageRegistry:
                     cnx.execute(stmt)
             yield cnx
             cnx.commit()
+        except VerificationError:
+            # A rejected claim leaves the registry intact. Preserve its precise cause.
+            raise
         except (OSError, ValueError, TypeError, sqlite3.Error, YAMLError) as error:
             raise StorageRegistryError("storage registry is invalid") from error
         finally:

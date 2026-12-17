@@ -47,7 +47,7 @@ _offload.py,Operation,value,Operation,open,"Test deletion against callers of id,
 _offload.py,PublicationJob,execution,PublicationJob,open,"Test deletion against callers of inventory, status, attempts, ready_at, copies, error"
 _offload.py,PublicationSession,execution,,open,"Test deletion against callers of __init__, hold, _remember, has_verified_copies, admit, record_path, record_terminal, note_result, refs, close, _has_backed_selections"
 _offload.py,_PublicationWait,implementation,,open,"Test deletion against callers of __init__, pause"
-_ontology.py,ArtifactRef,reference,,wire distinction witnessed,Resolve the selected output
+_ontology.py,ArtifactRef,reference,Finding Cell,wire distinction witnessed,Resolve the selected output
 _ontology.py,Definition,definition,Definition,wire distinction witnessed,Admit a missing score
 _ontology.py,Application,application,Application,wire distinction witnessed,Resolve the left operand
 _ontology.py,Assignment,authorization,Assignment,wire distinction witnessed,Admit a reply for grant A
@@ -102,10 +102,8 @@ _portable_radix.py,Batch,implementation,,open,"Test deletion against callers of 
 _portable_resident.py,Dot,implementation,Dot,open,"Test deletion against callers of name, left, right"
 _portable_resident.py,Shared,implementation,Shared,open,"Test deletion against callers of numerators, denominator"
 _portable_resident.py,Program,definition,Program,open,"Test deletion against callers of values, evaluate, shared, project"
-_portable_results.py,Finding,evidence,Finding,open,"Test deletion against callers of selection, summary_id, statistics"
-_portable_results.py,DiagnosticResult,result,,open,"Test deletion against callers of diagnostic, check_groups"
-_portable_results.py,Cell,view,Cell,open,"Test deletion against callers of diagnostic_id, group, summary_id, value"
-_portable_results.py,Report,view,,open,Test deletion against callers of save
+_portable_results.py,DiagnosticResult,result,,open,"Test deletion against callers of selections, diagnostic"
+_portable_results.py,Report,view,,open,"Test deletion against callers of project, save"
 _portable_results.py,_Session,implementation,,open,"Test deletion against callers of __init__, binary, read, check, bind, project"
 _portable_run.py,MetricEvidence,evidence,,open,"Test deletion against callers of check_evidence, fields, exact, scalar, __getitem__"
 _portable_scalar_inputs.py,SourceBinding,application,SourceBinding,open,"Test deletion against callers of name, selection"

@@ -20,6 +20,8 @@ def owner (key : Qualified) : Qualified :=
 fixed, named operation can supply the interpretation of its payload. -/
 def direct (source : Layout) : List String :=
   match source.1 with
+  | ("_portable_results.py", "Finding") | ("_portable_results.py", "Cell") =>
+    ["digest", "selector"]
   | ("_portable_gram.py", "Decision") => ["options", "costs", "winner"]
   | ("api.py", "ExecuteStageRequest") | ("api.py", "RunRequest")
   | ("api.py", "ExecuteBenchmarkRequest") => ["path", "root", "timeout_seconds"]

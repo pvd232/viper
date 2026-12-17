@@ -93,4 +93,38 @@ theorem adapter_coverage (sources : List Passive.Layout) (q : Qualified) :
     q ∈ adapters sources ↔ ∃ s ∈ sources, Passive.owner s.1 = q := by
   simp [adapters]
 
+
+/-- An admitted summary recovers the selection and the exact evidence.
+The reference also retains which execution produced equal evidence. -/
+theorem finding_erasure {X Plan Stats : Type} (ref : X → Wire.ArtifactRef)
+    (plan : X → Plan) (stats : X → Stats)
+    (resolve : Wire.ArtifactRef → Option (Plan × Stats))
+    (valid : ∀ x, resolve (ref x) = some (plan x, stats x)) :
+    Minimal (fun x => (ref x, plan x, stats x)) ref := by
+  constructor
+  · intro x y eq
+    apply Prod.ext eq
+    apply Option.some.inj
+    exact (valid x).symm.trans ((congrArg resolve eq).trans (valid y))
+  · intro x y eq
+    exact congrArg Prod.fst eq
+
+def projectFields (refs : List (List Wire.ArtifactRef)) (field : String) :=
+  refs.map (fun row => row.map (fun ref => Ontology.Minimal.select ref field))
+
+/-- The diagnostic and group positions select the original occurrence,
+even when two diagnostics in the same report have equal references. -/
+theorem cell_erasure (refs : List (List Wire.ArtifactRef)) (field : String)
+    (i j : Nat) (row : List Wire.ArtifactRef) (ref : Wire.ArtifactRef)
+    (hi : refs[i]? = some row) (hj : row[j]? = some ref) :
+    ((projectFields refs field)[i]?.bind fun r => r[j]?) =
+      some (Ontology.Minimal.select ref field) := by
+  simp [projectFields, hi, hj]
+
+theorem position_required (ref : Wire.ArtifactRef) :
+    ¬ Sufficient (fun i : Fin 2 => (i, ref)) (fun _ => ref) := by
+  intro h
+  have eq : (0 : Fin 2) = 1 := congrArg Prod.fst (h 0 1 rfl)
+  exact (by decide : (0 : Fin 2) ≠ 1) eq
+
 end Ontology.Erasure
