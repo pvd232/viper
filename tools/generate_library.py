@@ -40,7 +40,14 @@ def library() -> tuple[list[Module], Schema, list[Rename]]:
     """Evaluate the checked Lean inventory and reject drift before linking."""
     cwd = ROOT / "lean"
     subprocess.run(
-        ["lake", "-q", "build", "Ontology.Inventory", "Ontology.Relations"],
+        [
+            "lake",
+            "-q",
+            "build",
+            "Ontology.Inventory",
+            "Ontology.Relations",
+            "Ontology.Migration",
+        ],
         cwd=cwd,
         check=True,
     )
@@ -139,6 +146,8 @@ def crosswalk(
         (path, c[0]): [f[0] for f in c[4]] for path, _, cs in modules for c in cs
     }
     seen: dict[tuple[str, str], tuple[str, list[str]]] = {}
+    original: list[tuple[tuple[str, str], list[str]]] = []
+    classes: list[ast.ClassDef] = []
     count = 0
     with tarfile.open(fileobj=io.BytesIO(source)) as archive:
         for item in archive:
@@ -165,10 +174,20 @@ def crosswalk(
                     for f in node.body
                     if isinstance(f, ast.AnnAssign)
                 ]
+                original.append(((path, node.name), fields))
+                classes.append(node)
                 seen[name] = (node.name, fields)
                 count += len(fields)
                 if fields != [key for key in targets[name] if key in fields]:
                     raise ValueError(f"missing or reordered fields: {name}")
+    # Independently check the unmodified Git declarations against Lean's actual
+    # library. No Python translation or destination list enters this check.
+    subprocess.run(
+        ["lake", "env", "lean", "--run", "GenerateLibrary.lean", "--check-migration"],
+        cwd=ROOT / "lean",
+        input=json.dumps(original).encode(),
+        check=True,
+    )
     if table:
         with table.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle, lineterminator="\n")
@@ -199,9 +218,38 @@ def crosswalk(
                     )
     print(
         json.dumps(
-            {"baseline": baseline, "mapped_classes": len(seen), "mapped_fields": count}
+            {
+                "baseline": baseline,
+                "mapped_classes": len(seen),
+                "mapped_fields": count,
+                **model_counts(classes),
+            }
         )
     )
+
+
+def model_counts(classes: list[ast.ClassDef]) -> dict[str, int]:
+    """Count nominal model declarations without executing the legacy checkout."""
+    bases = {"BaseModel", "RootModel", "BaseSettings"}
+
+    def model(node: ast.ClassDef) -> bool:
+        return any(
+            ast.unparse(b).split("[", 1)[0].rsplit(".", 1)[-1] in bases
+            for b in node.bases
+        )
+
+    while True:
+        added = {n.name for n in classes if model(n)} - bases
+        if not added:
+            break
+        bases.update(added)
+    models = [n for n in classes if model(n)]
+    return {
+        "model_classes": len(models),
+        "model_annotations": sum(
+            isinstance(f, ast.AnnAssign) for n in models for f in n.body
+        ),
+    }
 
 
 def emit(output: Path, generated: dict[str, str]) -> None:
@@ -261,6 +309,7 @@ def generate(
     baseline: str | None,
     table: Path | None,
     wheel: Path | None,
+    verify_history: bool,
 ) -> None:
     """Check every Python module, including modules without classes."""
     actual = {p.relative_to(PACKAGE).as_posix() for p in PACKAGE.rglob("*.py")} - {
@@ -271,6 +320,19 @@ def generate(
         raise ValueError(f"module inventory: {actual ^ paths}")
     if baseline:
         crosswalk(baseline, modules, renames, table)
+    if verify_history:
+        for ref, filename in (
+            ("e3ac9674addf6a70675d52e8ed03535e7d7dad20", "ontology-legacy.csv"),
+            ("1b7d8c064ba88cdeff22fee61791e48c4dc4737b", "ontology-map.csv"),
+        ):
+            with TemporaryDirectory() as temp:
+                export = Path(temp) / filename
+                crosswalk(ref, modules, renames, export)
+                if (
+                    export.read_bytes()
+                    != (ROOT / "docs/reference" / filename).read_bytes()
+                ):
+                    raise ValueError(f"stale migration table: {filename}")
     generated = {INDEX: index(modules, schema)}
     stale = []
     for m in modules:
@@ -326,10 +388,23 @@ def main() -> None:
         "--wheel", type=Path, help="Build and verify a wheel in this directory."
     )
     parser.add_argument("--table", type=Path, help="Export the class crosswalk as CSV.")
+    parser.add_argument(
+        "--verify-history",
+        action="store_true",
+        help="Check both committed crosswalks against their Git trees.",
+    )
     args = parser.parse_args()
     if args.table and not args.baseline:
         parser.error("--table requires --baseline")
-    generate(*library(), args.emit, args.write, args.baseline, args.table, args.wheel)
+    generate(
+        *library(),
+        args.emit,
+        args.write,
+        args.baseline,
+        args.table,
+        args.wheel,
+        args.verify_history,
+    )
 
 
 if __name__ == "__main__":

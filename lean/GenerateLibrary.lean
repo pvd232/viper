@@ -1,9 +1,17 @@
 import Ontology.Inventory
+import Ontology.Migration
 import Ontology.Relations
 open Ontology.Mapping Ontology.Mapping.Library
 
 /-- Reject an ambiguous module or field before linking host code. -/
-def main : IO UInt32 := do
+def main (args : List String) : IO UInt32 := do
+  if args == ["--check-migration"] then
+    let input ← (← IO.getStdin).readToEnd
+    let original : List Layout ← IO.ofExcept (Lean.Json.parse input >>= Lean.fromJson?)
+    unless covers original (layouts library) do
+      IO.eprintln "incomplete or ambiguous migration"
+      return 1
+    return 0
   unless check library do
     IO.eprintln "invalid library declaration"
     return 1

@@ -1,3 +1,4 @@
+import Ontology.Migration
 import Ontology.Replay
 import Ontology.Inventory
 import Ontology.Relations
@@ -61,6 +62,9 @@ run_cmd do
     ``Ontology.Mapping.exchange_twice,
     ``Ontology.Mapping.recover_name,
     ``Ontology.Mapping.distinct_names,
+    ``Ontology.Mapping.covers_iff,
+    ``Ontology.Mapping.total,
+    ``Ontology.Mapping.restore,
     ``Ontology.Mapping.checked,
     ``Ontology.Mapping.module_names,
     ``Ontology.Mapping.class_names,
