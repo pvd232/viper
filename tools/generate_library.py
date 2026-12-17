@@ -1,7 +1,7 @@
 """Link Lean declarations with Python operations and check the checked-in package.
 
 Use --emit DIR to build an importable tree, --wheel DIR to package it,
-or --write to refresh the checked-in projection and SQL vocabulary.
+or --write to refresh data declarations, specializations and the projection index.
 Functions, validators, decorators and native kernels are host implementations.
 Their bodies are outside the declaration proof.
 """
@@ -20,6 +20,7 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import textwrap
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -39,6 +40,19 @@ Reduction = tuple[Qualified, Qualified, str, str]
 Bindings = dict[Qualified, str]
 REFERENCE = ROOT / "docs/reference"
 CROSSWALK = REFERENCE / "ontology-reduction.csv"
+
+
+AUDIT = REFERENCE / "passive-audit.csv"
+
+
+def audited() -> list[dict[str, str]]:
+    """Pin the field-only population from 759a41ec independently of the new output."""
+    if hashlib.sha256(AUDIT.read_bytes()).hexdigest() != (
+        "83126d190f6eb4bd52f7a2ed865d811ff356bbda977befc4f2377a035b1373f6"
+    ):
+        raise ValueError("changed passive audit")
+    with AUDIT.open(newline="", encoding="utf-8") as file:
+        return list(csv.DictReader(file))
 
 
 def baseline() -> list[dict[str, str]]:
@@ -85,6 +99,18 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("api.py", "PreflightSuccess"): (
+                    "derived",
+                    "Inherit checks. Read readiness from failures.",
+                ),
+                ("api.py", "StatusSuccess"): (
+                    "derived",
+                    "Inherit the redacted journal fields and state projections.",
+                ),
+                ("inspection.py", "AttemptJournalStatus"): (
+                    "derived",
+                    "Use path. The state determines termination and successors.",
+                ),
                 ("knowledge.py", "DiagnosticSignature"): (
                     "derived",
                     "Field selection supplies the metric name and resolves the value",
@@ -124,18 +150,26 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction]]:
             "build",
             "Ontology.Inventory",
             "Ontology.Relations",
-            "Ontology.Reduction",
+            "Ontology.Passive",
             "Ontology.Correspondence",
         ],
         cwd=cwd,
         check=True,
     )
+    audit = audited()
+    payload = [
+        [(r["module"], r["current"]) for r in baseline()],
+        [((r["module"], r["source"]), r["columns"].split()) for r in audit],
+    ]
     stream = subprocess.check_output(
         ["lake", "env", "lean", "--run", "GenerateLibrary.lean"],
         cwd=cwd,
-        input=json.dumps([(r["module"], r["current"]) for r in baseline()]).encode(),
+        input=json.dumps(payload).encode(),
     )
-    aliases, reductions, header, *modules = stream.splitlines()
+    decisions, aliases, reductions, header, *modules = stream.splitlines()
+    for row, (owner, _) in zip(audit, json.loads(decisions), strict=True):
+        if owner != [row["module"], row["owner"]]:
+            raise ValueError(f"unexpected target for {row['source']}: {owner}")
     entries = json.loads(aliases)
     bindings = {tuple(k): v for k, v in entries}
     if len(bindings) != len(entries):
@@ -213,6 +247,118 @@ def link(module: Module, source: str, bindings: Bindings) -> str:
     out = ast.unparse(ast.fix_missing_locations(tree)) + "\n"
     compile(out, path, "exec")
     return out
+
+
+def materialize(
+    source: str,
+    emitted: str,
+    owners: set[str],
+    aliases: set[str],
+) -> str:
+    """Install only Lean-owned data bodies and specializations.
+
+    Leave native validators, methods, decorators and module imports in place.
+    A difference outside this boundary must be reconciled by its author.
+    """
+    before, after = ast.parse(source), ast.parse(emitted)
+    lines = source.splitlines(keepends=True)
+    edits: list[tuple[int, int, str]] = []
+
+    def replace(old: ast.stmt, new: ast.stmt) -> None:
+        if old.end_lineno is None:
+            raise ValueError("missing source span")
+        indent = " " * old.col_offset
+        text = textwrap.indent(ast.unparse(new), indent)
+        edits.append((old.lineno - 1, old.end_lineno, text + "\n"))
+
+    def classes(tree: ast.Module) -> list[ast.ClassDef]:
+        return sorted(
+            (item for item in ast.walk(tree) if isinstance(item, ast.ClassDef)),
+            key=lambda c: c.lineno,
+        )
+
+    for left, right in zip(classes(before), classes(after), strict=True):
+        if left.name not in owners or ast.dump(left) == ast.dump(right):
+            continue
+        if left.name != right.name or _functions(left) or left.keywords:
+            raise ValueError(f"unexpected host behavior in {left.name}")
+        if any(
+            not (
+                isinstance(member, (ast.AnnAssign, ast.Pass))
+                or (
+                    i == 0
+                    and isinstance(member, ast.Expr)
+                    and isinstance(member.value, ast.Constant)
+                    and isinstance(member.value.value, str)
+                )
+            )
+            for i, member in enumerate(left.body)
+        ):
+            raise ValueError(f"unexpected host statements in {left.name}")
+        # A decorator has a separate span in the original source.
+        right.decorator_list = []
+        replace(left, right)
+    for original, generated in zip(before.body, after.body, strict=True):
+        if (
+            isinstance(original, ast.Assign)
+            and len(original.targets) == 1
+            and isinstance(original.targets[0], ast.Name)
+            and original.targets[0].id in aliases
+            and ast.dump(original) != ast.dump(generated)
+        ):
+            replace(original, generated)
+    for start, end, change in sorted(edits, reverse=True):
+        lines[start:end] = [change]
+    result = "".join(lines)
+    if ast.dump(ast.parse(result)) != ast.dump(ast.parse(emitted)):
+        raise ValueError(
+            "review changes outside passive declarations before installation"
+        )
+    return result
+
+
+def verify_generation(
+    module: Module,
+    emitted: str,
+    bindings: Bindings,
+    owners: set[str],
+) -> None:
+    """Erase the audited data and regenerate it from Lean in memory.
+
+    A matching snapshot alone could conceal a generator that simply copied
+    the input. Leave imports, docstrings, decorators and host code in place.
+    Erase every audited base and field as well as every registered alias.
+    """
+    path = module[0]
+    aliases = {name for file, name in bindings if file == path}
+    if not owners and not aliases:
+        return
+    tree = ast.parse(emitted)
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name in owners:
+            if node.name in found or ast.get_docstring(node) is None:
+                raise ValueError(
+                    f"{path}.{node.name}: ambiguous or undocumented carrier"
+                )
+            found.add(node.name)
+            node.bases = []
+            node.body = [
+                item for item in node.body if not isinstance(item, ast.AnnAssign)
+            ]
+    if found != owners:
+        raise ValueError(f"{path}: missing audited carriers {owners - found}")
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+            name = statement.targets[0]
+            if isinstance(name, ast.Name) and name.id in aliases:
+                statement.value = ast.Constant(None)
+    empty = ast.unparse(tree) + "\n"
+    regenerated = link(module, empty, bindings)
+    if ast.dump(ast.parse(regenerated)) != ast.dump(ast.parse(emitted)):
+        raise ValueError(f"{path}: generation depends on handwritten fields")
+    # Also exercise the source writer, whose edit boundary is narrower.
+    materialize(empty, regenerated, owners, aliases)
 
 
 def index(modules: list[Module], schema: Schema) -> str:
@@ -364,12 +510,21 @@ def generate(
         raise ValueError("stale ontology reduction table")
     generated = {INDEX: index(modules, schema)}
     stale = []
+    owners: dict[str, set[str]] = collections.defaultdict(set)
+    for row in audited():
+        owners[row["module"]].add(row["owner"])
+    refresh: dict[str, str] = {}
     for m in modules:
         path = m[0]
         source = (PACKAGE / path).read_text()
         out = link(m, source, bindings)
+        verify_generation(m, out, bindings, owners[path])
         if ast.dump(ast.parse(out)) != ast.dump(ast.parse(source)):
             stale.append(path)
+            if write:
+                refresh[path] = materialize(
+                    source, out, owners[path], {n for p, n in bindings if p == path}
+                )
         generated[path] = out
     if (
         not (PACKAGE / INDEX).exists()
@@ -379,11 +534,9 @@ def generate(
     if output:
         emit(output, generated)
     if write:
-        for path in stale:
-            if path != INDEX:
-                raise ValueError(
-                    f"{path}: review the emitted declaration diff before installation"
-                )
+        # All modules have passed their structural checks before the first write.
+        for path, text in refresh.items():
+            (PACKAGE / path).write_text(text)
         (PACKAGE / INDEX).write_text(generated[INDEX])
         CROSSWALK.write_text(table)
     elif stale and output is None:
@@ -396,6 +549,9 @@ def generate(
     print(
         json.dumps(
             dict(
+                audited_declarations=len(audited()),
+                regenerated_carriers=sum(map(len, owners.values())),
+                regenerated_aliases=len(bindings),
                 modules=len(paths),
                 classes=sum(counts.values()),
                 fields=sum(len(c[4]) for m in modules for c in m[2]),

@@ -1215,10 +1215,6 @@ private def m_api : Module :=
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"query", .arguments, (.name "_Query"), (some "Field(default_factory=dict, validate_default=True)")⟩
     ], []⟩,
-    ⟨"SearchResult", .result, ["SuccessModel", "Generic[_Op, _Payload]"], [
-      ⟨"operation", .definition, (.name "_Op"), none⟩,
-      ⟨"page", .fields, (.name "_Payload"), none⟩
-    ], []⟩,
     ⟨"StageValidation", .result, ["SuccessModel", "Generic[_Op]"], [
       ⟨"operation", .definition, (.name "_Op"), none⟩,
       ⟨"path", .storage, (.name "Path"), none⟩,
@@ -1240,11 +1236,9 @@ private def m_api : Module :=
       ⟨"run_spec", .arguments, (.name "Path"), none⟩,
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩
     ], []⟩,
-    ⟨"PreflightSuccess", .result, ["SuccessModel"], [
+    ⟨"PreflightSuccess", .result, ["PreflightReport", "SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'preflight'")]), (some "'preflight'")⟩,
-      ⟨"run_id", .producer, (.either (.name "RunId") (.name "None")), none⟩,
-      ⟨"ready", .fields, (.name "bool"), none⟩,
-      ⟨"checks", .fields, (.specialize "tuple" [(.name "PreflightCheck"), (.name "...")]), none⟩
+      ⟨"run_id", .producer, (.either (.name "RunId") (.name "None")), none⟩
     ], []⟩,
     ⟨"StageInputSelection", .selector, ["APIModel"], [
       ⟨"name", .selector, (.name "InputName"), none⟩,
@@ -1315,24 +1309,16 @@ private def m_api : Module :=
       ⟨"left_root", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"right_root", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩
     ], []⟩,
-    ⟨"PlanDiffSuccess", .result, ["PlanDiff", "SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'plan_diff'")]), (some "'plan_diff'")⟩
+    ⟨"ComparisonSuccess", .result, ["Comparison", "SuccessModel", "Generic[_Op]"], [
+      ⟨"operation", .definition, (.name "_Op"), none⟩
     ], []⟩,
     ⟨"StatusRequest", .application, ["APIModel"], [
       ⟨"path", .storage, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Path to the attempt journal.')")⟩,
       ⟨"run_id", .producer, (.either (.name "RunId") (.name "None")), (some "Field(default=None, description='Run whose latest attempt journal is requested.')")⟩,
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩
     ], ["validate_selection"]⟩,
-    ⟨"StatusSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'status'")]), (some "'status'")⟩,
-      ⟨"path", .storage, (.name "Path"), none⟩,
-      ⟨"entry_count", .fields, (.name "int"), none⟩,
-      ⟨"state", .fields, (.either (.name "AttemptState") (.name "None")), none⟩,
-      ⟨"event", .fields, (.either (.name "str") (.name "None")), none⟩,
-      ⟨"recorded_at", .fields, (.either (.name "datetime") (.name "None")), none⟩,
-      ⟨"details", .fields, (.specialize "dict" [(.name "str"), (.name "Any")]), none⟩,
-      ⟨"next_states", .fields, (.specialize "tuple" [(.name "AttemptState"), (.name "...")]), none⟩,
-      ⟨"terminal", .fields, (.name "bool"), none⟩
+    ⟨"StatusSuccess", .result, ["AttemptJournalStatus", "SuccessModel"], [
+      ⟨"operation", .definition, (.specialize "Literal" [(.name "'status'")]), (some "'status'")⟩
     ], []⟩,
     ⟨"PublicationRequest", .application, ["APIModel"], [
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
@@ -1360,9 +1346,6 @@ private def m_api : Module :=
       ⟨"right_root", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1)")⟩
     ], []⟩,
-    ⟨"CompareRunsSuccess", .result, ["PlanDiff", "SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'compare_runs'")]), (some "'compare_runs'")⟩
-    ], []⟩,
     ⟨"VerifyBenchmarkSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'verify_benchmark'")]), (some "'verify_benchmark'")⟩,
       ⟨"benchmark_id", .fields, (.name "str"), none⟩,
@@ -1381,10 +1364,6 @@ private def m_api : Module :=
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'get_schema'")]), (some "'get_schema'")⟩,
       ⟨"name", .selector, (.name "str"), none⟩,
       ⟨"json_schema", .fields, (.specialize "dict" [(.name "str"), (.name "Any")]), none⟩
-    ], []⟩,
-    ⟨"EnvDoctorSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'env_doctor'")]), (some "'env_doctor'")⟩,
-      ⟨"diagnosis", .fields, (.name "PythonEnvironmentDiagnosis"), none⟩
     ], []⟩,
     ⟨"CapabilitiesSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'get_capabilities'")]), (some "'get_capabilities'")⟩,
@@ -1470,10 +1449,6 @@ private def m_api : Module :=
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"record", .arguments, (.name "KnowledgeRecordEnvelope"), none⟩
     ], []⟩,
-    ⟨"PublishKnowledgeSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'publish_knowledge'")]), (some "'publish_knowledge'")⟩,
-      ⟨"publication", .fields, (.name "KnowledgePublicationResult"), none⟩
-    ], []⟩
   ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "export_run", "_policy", "_verify_document", "verify_run", "lineage", "compare_runs", "verify_benchmark", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_refresh", "catalog_sync", "search_runs", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "_operation_request_model", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
 
 private def m_artifact_loaders : Module :=
@@ -2452,28 +2427,25 @@ private def m_inputs : Module :=
 private def m_inspection : Module :=
   ⟨"inspection.py", [
     ⟨"InspectionError", .failure, ["RuntimeError"], [], []⟩,
-    ⟨"PlanChange", .view, ["BaseModel"], [
+    ⟨"Change", .view, ["BaseModel"], [
       ⟨"path", .storage, (.name "str"), none⟩,
       ⟨"kind", .context, (.specialize "Literal" [(.name "'added'"), (.name "'removed'"), (.name "'changed'")]), none⟩,
       ⟨"left", .fields, (.name "Any"), (some "None")⟩,
       ⟨"right", .fields, (.name "Any"), (some "None")⟩
     ], []⟩,
-    ⟨"PlanDiff", .view, ["BaseModel"], [
+    ⟨"Comparison", .view, ["BaseModel"], [
       ⟨"left_run_id", .fields, (.name "RunId"), none⟩,
       ⟨"right_run_id", .fields, (.name "RunId"), none⟩,
-      ⟨"identical", .fields, (.name "bool"), none⟩,
-      ⟨"changes", .fields, (.specialize "tuple" [(.name "PlanChange"), (.name "...")]), none⟩
-    ], []⟩,
+      ⟨"changes", .fields, (.specialize "tuple" [(.name "Change"), (.name "...")]), none⟩
+    ], ["identical"]⟩,
     ⟨"AttemptJournalStatus", .view, ["BaseModel"], [
-      ⟨"journal", .fields, (.name "Path"), none⟩,
+      ⟨"path", .storage, (.name "Path"), none⟩,
       ⟨"entry_count", .fields, (.name "int"), none⟩,
       ⟨"state", .fields, (.either (.name "AttemptState") (.name "None")), none⟩,
       ⟨"event", .fields, (.either (.name "str") (.name "None")), none⟩,
       ⟨"recorded_at", .fields, (.either (.name "datetime") (.name "None")), none⟩,
-      ⟨"details", .fields, (.specialize "dict" [(.name "str"), (.name "Any")]), none⟩,
-      ⟨"next_states", .fields, (.specialize "tuple" [(.name "AttemptState"), (.name "...")]), none⟩,
-      ⟨"terminal", .fields, (.name "bool"), none⟩
-    ], []⟩,
+      ⟨"details", .fields, (.specialize "dict" [(.name "str"), (.name "Any")]), none⟩
+    ], ["next_states", "terminal"]⟩,
     ⟨"LineageNode", .provenance, ["BaseModel"], [
       ⟨"node_id", .evidence, (.name "str"), none⟩,
       ⟨"kind", .context, (.specialize "Literal" [(.name "'stage'"), (.name "'input'"), (.name "'artifact'"), (.name "'promoted_selection'"), (.name "'source_run'")]), none⟩,
@@ -3206,33 +3178,19 @@ private def m_runtime : Module :=
       ⟨"python_version", .definition, (.name "NonEmptyStr"), none⟩,
       ⟨"distributions", .definition, (.specialize "tuple" [(.name "PythonDistributionSpec"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], ["validate_distribution_order"]⟩,
-    ⟨"GCEEnvSpec", .definition, ["ProtocolModel"], [
+    ⟨"GCEEnvironment", .definition, ["ProtocolModel", "Generic[_Lock]"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'gce'")]), (some "'gce'")⟩,
       ⟨"provisioning", .definition, (.name "GCEProvisioningRef"), none⟩,
       ⟨"machine_type", .definition, (.name "NonEmptyStr"), none⟩,
       ⟨"compute", .definition, (.name "ComputeSpec"), none⟩,
-      ⟨"lockfile", .definition, (.name "GitFileRef"), none⟩,
+      ⟨"lockfile", .definition, (.name "_Lock"), none⟩,
       ⟨"python_env", .definition, (.name "PythonEnvSpec"), none⟩
     ], []⟩,
-    ⟨"ResolvedGCEEnv", .policy, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'gce'")]), (some "'gce'")⟩,
-      ⟨"provisioning", .constraints, (.name "GCEProvisioningRef"), none⟩,
-      ⟨"machine_type", .constraints, (.name "NonEmptyStr"), none⟩,
-      ⟨"compute", .constraints, (.name "ComputeSpec"), none⟩,
-      ⟨"lockfile", .constraints, (.name "ResolvedGitFileRef"), none⟩,
-      ⟨"python_env", .constraints, (.name "PythonEnvSpec"), none⟩
-    ], []⟩,
-    ⟨"LocalEnvSpec", .definition, ["ProtocolModel"], [
+    ⟨"LocalEnvironment", .definition, ["ProtocolModel", "Generic[_Lock]"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'local'")]), (some "'local'")⟩,
       ⟨"compute", .definition, (.name "ComputeSpec"), (some "Field(default_factory=CPUComputeSpec)")⟩,
-      ⟨"lockfile", .definition, (.name "GitFileRef"), none⟩,
+      ⟨"lockfile", .definition, (.name "_Lock"), none⟩,
       ⟨"python_env", .definition, (.name "PythonEnvSpec"), none⟩
-    ], []⟩,
-    ⟨"ResolvedLocalEnv", .policy, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'local'")]), (some "'local'")⟩,
-      ⟨"compute", .constraints, (.name "ComputeSpec"), (some "Field(default_factory=CPUComputeSpec)")⟩,
-      ⟨"lockfile", .constraints, (.name "ResolvedGitFileRef"), none⟩,
-      ⟨"python_env", .constraints, (.name "PythonEnvSpec"), none⟩
     ], []⟩,
     ⟨"TorchCUDAControls", .policy, ["ProtocolModel"], [
       ⟨"linalg_library", .constraints, (.name "NonEmptyStr"), none⟩,

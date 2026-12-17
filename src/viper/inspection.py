@@ -26,7 +26,7 @@ class InspectionError(RuntimeError):
     """Report an unreadable or internally inconsistent frozen plan."""
 
 
-class PlanChange(BaseModel):
+class Change(BaseModel):
     """Describe one added, removed, or changed value between two plans."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -37,15 +37,19 @@ class PlanChange(BaseModel):
     right: Any = None
 
 
-class PlanDiff(BaseModel):
-    """Return the complete ordered difference between two frozen plans."""
+class Comparison(BaseModel):
+    """Return the complete ordered difference between two plans or verified runs."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     left_run_id: RunId
     right_run_id: RunId
-    identical: bool
-    changes: tuple[PlanChange, ...]
+    changes: tuple[Change, ...]
+
+    @property
+    def identical(self) -> bool:
+        """Equality follows from the complete ordered comparison."""
+        return not self.changes
 
 
 class AttemptJournalStatus(BaseModel):
@@ -53,14 +57,24 @@ class AttemptJournalStatus(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    journal: Path
+    path: Path
     entry_count: int
     state: AttemptState | None
     event: str | None
     recorded_at: datetime | None
     details: dict[str, Any]
-    next_states: tuple[AttemptState, ...]
-    terminal: bool
+
+    @property
+    def next_states(self) -> tuple[AttemptState, ...]:
+        """Read the transition table for the recorded state."""
+        if self.state is None:
+            return ("allocated",)
+        return ATTEMPT_STATE_TRANSITIONS[self.state]
+
+    @property
+    def terminal(self) -> bool:
+        """A terminal state closes this attempt."""
+        return self.state == "terminal"
 
 
 class LineageNode(BaseModel):
@@ -148,23 +162,21 @@ def _flatten(value: Any, path: str = "") -> dict[str, Any]:
 def _compare_leaves(
     left_document: dict[str, Any],
     right_document: dict[str, Any],
-) -> tuple[PlanChange, ...]:
+) -> tuple[Change, ...]:
     """Compare the flattened documents in stable path order."""
     left = _flatten(left_document)
     right = _flatten(right_document)
-    changes: list[PlanChange] = []
+    changes: list[Change] = []
     for path in sorted(left.keys() | right.keys()):
         left_value = left.get(path, _MISSING)
         right_value = right.get(path, _MISSING)
         if left_value is _MISSING:
-            changes.append(PlanChange(path=path, kind="added", right=right_value))
+            changes.append(Change(path=path, kind="added", right=right_value))
         elif right_value is _MISSING:
-            changes.append(PlanChange(path=path, kind="removed", left=left_value))
+            changes.append(Change(path=path, kind="removed", left=left_value))
         elif left_value != right_value:
             changes.append(
-                PlanChange(
-                    path=path, kind="changed", left=left_value, right=right_value
-                )
+                Change(path=path, kind="changed", left=left_value, right=right_value)
             )
     return tuple(changes)
 
@@ -175,7 +187,7 @@ def plan_diff(
     *,
     left_root: Path | None = None,
     right_root: Path | None = None,
-) -> PlanDiff:
+) -> Comparison:
     """Compare two complete frozen plans and return every changed JSON leaf."""
     if left_root is None:
         left_root, left_run_spec = resolve_execution_path(left_run_spec)
@@ -184,10 +196,9 @@ def plan_diff(
     left_run, left_document = _load_plan(left_root, left_root / left_run_spec)
     right_run, right_document = _load_plan(right_root, right_root / right_run_spec)
     changes = _compare_leaves(left_document, right_document)
-    return PlanDiff(
+    return Comparison(
         left_run_id=left_run.run_id,
         right_run_id=right_run.run_id,
-        identical=not changes,
         changes=changes,
     )
 
@@ -199,25 +210,21 @@ def attempt_status(journal_path: Path) -> AttemptJournalStatus:
     entries = DurableJournal(journal_path).read()
     if not entries:
         return AttemptJournalStatus(
-            journal=journal_path,
+            path=journal_path,
             entry_count=0,
             state=None,
             event=None,
             recorded_at=None,
             details={},
-            next_states=("allocated",),
-            terminal=False,
         )
     latest = entries[-1]
     return AttemptJournalStatus(
-        journal=journal_path,
+        path=journal_path,
         entry_count=len(entries),
         state=latest.state,
         event=latest.event,
         recorded_at=latest.recorded_at,
         details=latest.details,
-        next_states=ATTEMPT_STATE_TRANSITIONS[latest.state],
-        terminal=latest.state == "terminal",
     )
 
 
@@ -271,16 +278,15 @@ def _verified_run_document(verified: VerifiedRunResult) -> dict[str, Any]:
 def compare_runs(
     left: VerifiedRunResult,
     right: VerifiedRunResult,
-) -> PlanDiff:
+) -> Comparison:
     """Compare every connected value in two verified terminal runs."""
     changes = _compare_leaves(
         _verified_run_document(left),
         _verified_run_document(right),
     )
-    return PlanDiff(
+    return Comparison(
         left_run_id=left.plan.run.run_id,
         right_run_id=right.plan.run.run_id,
-        identical=not changes,
         changes=changes,
     )
 
@@ -396,8 +402,8 @@ __all__ = [
     "InspectionError",
     "LineageEdge",
     "LineageNode",
-    "PlanChange",
-    "PlanDiff",
+    "Change",
+    "Comparison",
     "RunLineage",
     "attempt_status",
     "compare_runs",

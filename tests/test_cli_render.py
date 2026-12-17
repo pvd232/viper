@@ -395,10 +395,10 @@ def test_human_receipt_contains_stage_and_observed_time(tmp_path: Path) -> None:
             event="stage execution started",
             recorded_at="2026-12-14T11:36:41Z",
             details={"stage_id": "load"},
-            next_states=("publishing_stage",),
-            terminal=False,
         )
     )
+    assert status.next_states == ("publishing_stage", "terminal")
+    assert not status.terminal
     shown = render_execution(status)
     assert (
         "11:36:41 UTC" in shown

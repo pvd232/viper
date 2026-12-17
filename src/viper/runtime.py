@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast, overload
+from typing import Annotated, Any, Generic, Literal, TypeVar, cast, overload
 
 import numpy as np
 from pydantic import Field, model_validator
@@ -432,44 +432,35 @@ class PythonEnvSpec(ProtocolModel):
         return self
 
 
-class GCEEnvSpec(ProtocolModel):
+_Lock = TypeVar("_Lock", GitFileRef, ResolvedGitFileRef)
+
+
+class GCEEnvironment(ProtocolModel, Generic[_Lock]):
     """Declare the requested Google Compute Engine env."""
 
     kind: Literal["gce"] = "gce"
     provisioning: GCEProvisioningRef
     machine_type: NonEmptyStr
     compute: ComputeSpec
-    lockfile: GitFileRef
+    lockfile: _Lock
     python_env: PythonEnvSpec
 
 
-class ResolvedGCEEnv(ProtocolModel):
-    """Record the env realized for one stage execution."""
-
-    kind: Literal["gce"] = "gce"
-    provisioning: GCEProvisioningRef
-    machine_type: NonEmptyStr
-    compute: ComputeSpec
-    lockfile: ResolvedGitFileRef
-    python_env: PythonEnvSpec
+GCEEnvSpec = GCEEnvironment[GitFileRef]
+ResolvedGCEEnv = GCEEnvironment[ResolvedGitFileRef]
 
 
-class LocalEnvSpec(ProtocolModel):
+class LocalEnvironment(ProtocolModel, Generic[_Lock]):
     """Declare a local development env fixed by one lockfile."""
 
     kind: Literal["local"] = "local"
     compute: ComputeSpec = Field(default_factory=CPUComputeSpec)
-    lockfile: GitFileRef
+    lockfile: _Lock
     python_env: PythonEnvSpec
 
 
-class ResolvedLocalEnv(ProtocolModel):
-    """Record the local development env used by one stage."""
-
-    kind: Literal["local"] = "local"
-    compute: ComputeSpec = Field(default_factory=CPUComputeSpec)
-    lockfile: ResolvedGitFileRef
-    python_env: PythonEnvSpec
+LocalEnvSpec = LocalEnvironment[GitFileRef]
+ResolvedLocalEnv = LocalEnvironment[ResolvedGitFileRef]
 
 
 EnvSpec = Annotated[

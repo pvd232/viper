@@ -1,6 +1,6 @@
 import Ontology.Correspondence
 import Ontology.Inventory
-import Ontology.Reduction
+import Ontology.Passive
 import Ontology.Relations
 open Ontology.Mapping Ontology.Mapping.Library
 
@@ -11,9 +11,13 @@ def main : IO UInt32 := do
     return 1
   let raw ← (← IO.getStdin).getLine
   let .ok json := Lean.Json.parse raw | throw (IO.userError "expected baseline names")
-  let .ok baseline := Lean.fromJson? (α := List Qualified) json
+  let .ok (baseline, observations) :=
+      Lean.fromJson? (α := List Qualified × List Ontology.Passive.Layout) json
     | throw (IO.userError "invalid baseline")
   let emitted := manifest library
+  unless Ontology.Passive.accepts observations (Ontology.Passive.layouts library) do
+    throw (IO.userError "an audited observation has no matching ordered layout")
+  IO.println (Lean.toJson (observations.map Ontology.Passive.target)).compress
   unless baseline.length == 624 && Ontology.Reduction.covers baseline emitted do
     throw (IO.userError "incomplete reduction or retired class in the runtime")
   unless Ontology.Reduction.closed baseline emitted do

@@ -116,7 +116,7 @@ def test_stdio_discovery_and_calls_use_the_server_workspace(
             assert status.structured_content["state"] == "allocated"
             assert status.structured_content["path"] == str(root / "attempt.jsonl")
             search = await client.call_tool("search_runs", {"query": {"limit": 2}})
-            assert search.structured_content["page"]["items"] == []
+            assert search.structured_content["result"]["items"] == []
             for name, arguments in (
                 ("get_schema", {"name": "MissingSchema"}),
                 ("get_schema", {}),
@@ -384,7 +384,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 assert not published.is_error, published.structured_content
                 assert published.structured_content is not None
                 reference = ResolvedFileRef.model_validate(
-                    published.structured_content["publication"]["record"]
+                    published.structured_content["result"]["record"]
                 )
                 vector = KnowledgeVector(
                     view=view,
@@ -417,7 +417,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 )
                 assert not result.is_error, result.structured_content
                 assert result.structured_content is not None
-                matches = result.structured_content["page"]["items"]
+                matches = result.structured_content["result"]["items"]
                 assert len(matches) == 3
                 returned = JournalAssertion.model_validate(
                     matches[0]["source"]["record"]["value"]
@@ -449,7 +449,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 )
                 assert not filtered.is_error, filtered.structured_content
                 assert filtered.structured_content is not None
-                assert filtered.structured_content["page"]["items"] == []
+                assert filtered.structured_content["result"]["items"] == []
                 query["assertion_statuses"] = ["proposed"]
                 query["view_version"] = "different-encoder-runtime"
                 incompatible = await client.call_tool(
@@ -457,7 +457,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 )
                 assert not incompatible.is_error, incompatible.structured_content
                 assert incompatible.structured_content is not None
-                assert incompatible.structured_content["page"]["items"] == []
+                assert incompatible.structured_content["result"]["items"] == []
 
     anyio.run(exercise)
 
@@ -585,7 +585,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 )
                 assert not assertions.is_error, assertions.structured_content
                 assert assertions.structured_content is not None
-                items = assertions.structured_content["page"]["items"]
+                items = assertions.structured_content["result"]["items"]
                 assert len(items) == 1
                 assertion = JournalAssertion.model_validate(items[0]["record"]["value"])
                 assert assertion.text.encode("utf-8") == passages[0].text.encode(
@@ -616,7 +616,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 )
                 assert not found.is_error, found.structured_content
                 assert found.structured_content is not None
-                matches = found.structured_content["page"]["items"]
+                matches = found.structured_content["result"]["items"]
                 assert len(matches) == 1
                 reference = matches[0]["vector"]
                 location = LocalFileRef.model_validate(reference["stored_at"])
@@ -678,7 +678,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     "search_knowledge", {"query": {"kind": "assertions"}}
                 )
                 assert still_original.structured_content is not None
-                assert len(still_original.structured_content["page"]["items"]) == 1
+                assert len(still_original.structured_content["result"]["items"]) == 1
 
                 edited_raw = journal_raw.replace(b"finite loss", b"finite final loss")
                 journal_path.write_bytes(edited_raw)
@@ -712,7 +712,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 assert all_notes.structured_content is not None
                 assert {
                     item["record"]["value"]["text"]
-                    for item in all_notes.structured_content["page"]["items"]
+                    for item in all_notes.structured_content["result"]["items"]
                 } == {passages[0].text, parse_journal(edited_raw)[0].text}
                 assert model.read_bytes() == model_before_publication
                 assert catalog(root=root).runs() == before_rows
@@ -770,7 +770,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                         },
                     )
                     assert not found.is_error
-                    assert len(found.structured_content["page"]["items"]) == 1
+                    assert len(found.structured_content["result"]["items"]) == 1
                 before_failure = index.knowledge.assertions()
                 invalid_manifest = dict(manifest)
                 invalid_manifest["sha256"] = "0" * 64

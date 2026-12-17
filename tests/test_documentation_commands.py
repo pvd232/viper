@@ -180,7 +180,7 @@ def test_documented_discovery_commands_execute(
                 assert response["name"] == command[-1]
                 assert response["json_schema"]
             if response.get("operation") == "search_knowledge":
-                assert response["page"]["items"] == []
+                assert response["result"]["items"] == []
     assert (root / ".viper/catalog.sqlite3").is_file()
 
 
@@ -212,7 +212,7 @@ def test_documented_run_commands_execute(
             if response["operation"] == "verify_run":
                 assert response["run_id"] == result.run_id
             elif response["operation"] == "preflight":
-                assert response["ready"]
+                assert all(c["status"] != "failure" for c in response["checks"])
             elif response["operation"] == "artifact_policy":
                 preference = next(
                     value.removeprefix("--")
@@ -280,19 +280,21 @@ def test_documented_json_requests_use_real_mcp_handlers(
         payload = response.structured_content
         assert payload is not None
         if operation == "search_runs":
-            assert [item["run_id"] for item in payload["page"]["items"]] == [run.run_id]
+            assert [item["run_id"] for item in payload["result"]["items"]] == [
+                run.run_id
+            ]
         elif operation == "search_artifacts":
-            assert [item["artifact_name"] for item in payload["page"]["items"]] == [
+            assert [item["artifact_name"] for item in payload["result"]["items"]] == [
                 "model"
             ]
         elif operation == "status":
-            assert payload["terminal"]
+            assert payload["state"] == "terminal"
             journal_path = Path(payload["path"])
             assert journal_path.is_relative_to(root)
             assert run.run_id in journal_path.parts
             assert journal_path.is_file()
         else:
-            assert payload["page"]["items"] == []
+            assert payload["result"]["items"] == []
 
 
 @pytest.mark.documentation(("docs/reference/agents.md", "json", (0,)))

@@ -196,7 +196,7 @@ api.py,ValidateRunSpecRequest,,api.py,PathRequest,application,path=storage,share
 api.py,ValidateRunSpecSuccess,operation path run_id stage_ids,api.py,ValidateRunSpecSuccess,result,operation=definition path=storage run_id=producer stage_ids=fields,identity,
 api.py,_OptionalSourceTrust,trusted_source_repositories,api.py,_OptionalSourceTrust,value,trusted_source_repositories=value,identity,
 api.py,PreflightRequest,run_spec root,api.py,PreflightRequest,application,run_spec=arguments root=storage,identity,
-api.py,PreflightSuccess,operation run_id ready checks,api.py,PreflightSuccess,result,operation=definition run_id=producer ready=fields checks=fields,identity,
+api.py,PreflightSuccess,operation run_id ready checks,api.py,PreflightSuccess,result,operation=definition run_id=producer,derived,Inherit checks. Read readiness from failures.
 api.py,StageInputSelection,name run_path stage_id artifact_name,api.py,StageInputSelection,selector,name=selector run_path=selector stage_id=producer artifact_name=selector,identity,
 api.py,FreezeStagePlanRequest,stage_spec root inputs output,api.py,FreezeStagePlanRequest,application,stage_spec=arguments root=storage inputs=arguments output=arguments,identity,
 api.py,FreezeStagePlanSuccess,operation run_id stage_spec run_spec reference publication_path,api.py,FreezeStagePlanSuccess,result,operation=definition run_id=producer stage_spec=fields run_spec=fields reference=fields publication_path=fields,identity,
@@ -212,9 +212,9 @@ api.py,ExecuteBenchmarkSuccess,operation result result_path publication_path,api
 api.py,ExportRunRequest,resolved_run output root trusted_source_repositories,api.py,ExportRunRequest,application,resolved_run=arguments output=arguments root=storage trusted_source_repositories=arguments,identity,
 api.py,ExportRunSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['export_run'], RunExportResult]"
 api.py,PlanDiffRequest,left_run_spec right_run_spec left_root right_root,api.py,PlanDiffRequest,application,left_run_spec=arguments right_run_spec=arguments left_root=arguments right_root=arguments,identity,
-api.py,PlanDiffSuccess,operation,api.py,PlanDiffSuccess,result,operation=definition,identity,
+api.py,PlanDiffSuccess,operation,api.py,ComparisonSuccess,result,operation=definition,role_required,ComparisonSuccess[Literal['plan_diff']]
 api.py,StatusRequest,path run_id root,api.py,StatusRequest,application,path=storage run_id=producer root=storage,identity,
-api.py,StatusSuccess,operation path entry_count state event recorded_at details next_states terminal,api.py,StatusSuccess,result,operation=definition path=storage entry_count=fields state=fields event=fields recorded_at=fields details=fields next_states=fields terminal=fields,identity,
+api.py,StatusSuccess,operation path entry_count state event recorded_at details next_states terminal,api.py,StatusSuccess,result,operation=definition,derived,Inherit the redacted journal fields and state projections.
 api.py,PublicationRequest,root operation_path,api.py,PublicationRequest,application,root=storage operation_path=arguments,identity,
 api.py,PublicationStatusSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['publication_status'], PublicationStatus]"
 api.py,RetryPublicationSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['retry_publication'], PublicationStatus]"
@@ -224,7 +224,7 @@ api.py,VerifyRunSuccess,operation run_id run_status successful_attempt_id stage_
 api.py,LineageRequest,,api.py,VerificationRequest,application,root=storage trusted_source_repositories=arguments,shared_input,VerificationRequest
 api.py,LineageSuccess,operation,api.py,LineageSuccess,result,operation=definition,identity,
 api.py,CompareRunsRequest,left_path right_path left_root right_root trusted_source_repositories,api.py,CompareRunsRequest,application,left_path=arguments right_path=arguments left_root=arguments right_root=arguments trusted_source_repositories=arguments,identity,
-api.py,CompareRunsSuccess,operation,api.py,CompareRunsSuccess,result,operation=definition,identity,
+api.py,CompareRunsSuccess,operation,api.py,ComparisonSuccess,result,operation=definition,role_required,ComparisonSuccess[Literal['compare_runs']]
 api.py,VerifyBenchmarkRequest,,api.py,VerificationRequest,application,root=storage trusted_source_repositories=arguments,shared_input,VerificationRequest
 api.py,VerifyBenchmarkSuccess,operation benchmark_id run_id benchmark_status confirmation_attempt_id,api.py,VerifyBenchmarkSuccess,result,operation=definition benchmark_id=fields run_id=producer benchmark_status=fields confirmation_attempt_id=fields,identity,
 api.py,VerifyPointerRequest,,api.py,VerificationRequest,application,root=storage trusted_source_repositories=arguments,shared_input,VerificationRequest
@@ -232,7 +232,7 @@ api.py,VerifyPointerSuccess,operation file_count,api.py,VerifyPointerSuccess,res
 api.py,SchemaRequest,name,api.py,SchemaRequest,application,name=arguments,identity,
 api.py,SchemaSuccess,operation name json_schema,api.py,SchemaSuccess,result,operation=definition name=selector json_schema=fields,identity,
 api.py,EnvDoctorRequest,,api.py,APIModel,representation,,shared_input,APIModel
-api.py,EnvDoctorSuccess,operation diagnosis,api.py,EnvDoctorSuccess,result,operation=definition diagnosis=fields,identity,
+api.py,EnvDoctorSuccess,operation diagnosis,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['env_doctor'], PythonEnvironmentDiagnosis]"
 api.py,CapabilitiesRequest,,api.py,APIModel,representation,,shared_input,APIModel
 api.py,CapabilitiesSuccess,operation protocol_version operations schemas execution_backends stage_kinds authoring_vocabulary,api.py,CapabilitiesSuccess,result,operation=definition protocol_version=fields operations=fields schemas=fields execution_backends=fields stage_kinds=fields authoring_vocabulary=fields,identity,
 api.py,InitWorkspaceRequest,path package,api.py,InitWorkspaceRequest,application,path=storage package=arguments,identity,
@@ -252,21 +252,21 @@ api.py,CatalogRefreshSuccess,operation result,api.py,Response,result,operation=d
 api.py,CatalogSyncRequest,root trusted_source_repositories,api.py,CatalogSyncRequest,application,root=storage trusted_source_repositories=arguments,identity,
 api.py,CatalogSyncSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['catalog_sync'], CatalogRefreshResult]"
 api.py,SearchRunsRequest,root query,api.py,Search,application,root=storage query=arguments,shared_input,Search[RunQuery]
-api.py,SearchRunsSuccess,operation page,api.py,SearchResult,result,operation=definition page=fields,role_required,"SearchResult[Literal['search_runs'], CatalogPage[CatalogRun]]"
+api.py,SearchRunsSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_runs'], CatalogPage[CatalogRun]]"
 api.py,SearchArtifactsRequest,root query,api.py,Search,application,root=storage query=arguments,shared_input,Search[ArtifactQuery]
-api.py,SearchArtifactsSuccess,operation page,api.py,SearchResult,result,operation=definition page=fields,role_required,"SearchResult[Literal['search_artifacts'], CatalogPage[CatalogArtifact]]"
+api.py,SearchArtifactsSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_artifacts'], CatalogPage[CatalogArtifact]]"
 api.py,SearchMeasurementsRequest,root query,api.py,Search,application,root=storage query=arguments,shared_input,Search[MeasurementQuery]
-api.py,SearchMeasurementsSuccess,operation page,api.py,SearchResult,result,operation=definition page=fields,role_required,"SearchResult[Literal['search_measurements'], CatalogPage[CatalogMeasurement]]"
+api.py,SearchMeasurementsSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_measurements'], CatalogPage[CatalogMeasurement]]"
 api.py,SearchBenchmarksRequest,root query,api.py,Search,application,root=storage query=arguments,shared_input,Search[BenchmarkQuery]
-api.py,SearchBenchmarksSuccess,operation page,api.py,SearchResult,result,operation=definition page=fields,role_required,"SearchResult[Literal['search_benchmarks'], CatalogPage[CatalogBenchmark]]"
+api.py,SearchBenchmarksSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_benchmarks'], CatalogPage[CatalogBenchmark]]"
 api.py,KnowledgeRefreshRequest,root heads,api.py,KnowledgeRefreshRequest,application,root=storage heads=arguments,identity,
 api.py,PublishRunJournalRequest,root resolved_run trusted_source_repositories,api.py,PublishRunJournalRequest,application,root=storage resolved_run=arguments trusted_source_repositories=arguments,identity,
 api.py,PublishRunJournalSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['publish_run_journal'], JournalPublicationResult]"
 api.py,KnowledgeRefreshSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['knowledge_refresh'], CatalogRefreshResult]"
 api.py,KnowledgeSearchRequest,root query,api.py,KnowledgeSearchRequest,application,root=storage query=arguments,identity,
-api.py,KnowledgeSearchSuccess,operation page,api.py,SearchResult,result,operation=definition page=fields,role_required,"SearchResult[Literal['search_knowledge'], CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch]]"
+api.py,KnowledgeSearchSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_knowledge'], CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch]]"
 api.py,PublishKnowledgeRequest,root record,api.py,PublishKnowledgeRequest,application,root=storage record=arguments,identity,
-api.py,PublishKnowledgeSuccess,operation publication,api.py,PublishKnowledgeSuccess,result,operation=definition publication=fields,identity,
+api.py,PublishKnowledgeSuccess,operation publication,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['publish_knowledge'], KnowledgePublicationResult]"
 artifact_loaders.py,ArtifactLoaderError,,artifact_loaders.py,ArtifactLoaderError,failure,,identity,
 artifact_loaders.py,ArtifactLoaderWorkerContext,workspace_root loader loader_path artifact_name members run result_path,artifact_loaders.py,ArtifactLoaderWorkerContext,execution,workspace_root=context loader=context loader_path=context artifact_name=context members=context run=producer result_path=context,identity,
 artifact_loaders.py,ArtifactValidationResult,guarantee,artifact_loaders.py,ArtifactValidationResult,verification,guarantee=evidence,identity,
@@ -422,11 +422,11 @@ inputs.py,DownloadSourceNode,node_id kind,inputs.py,DownloadSourceNode,provenanc
 inputs.py,DownloadSourceEdge,source target relation,inputs.py,DownloadSourceEdge,provenance,source=source target=evidence relation=evidence,identity,
 inputs.py,DownloadSourceClosureReceipt,schema_version roots nodes edges,inputs.py,DownloadSourceClosureReceipt,provenance,schema_version=context roots=evidence nodes=evidence edges=evidence,identity,
 inspection.py,InspectionError,,inspection.py,InspectionError,failure,,identity,
-inspection.py,PlanChange,path kind left right,inspection.py,PlanChange,view,path=storage kind=context left=fields right=fields,identity,
-inspection.py,PlanDiff,left_run_id right_run_id identical changes,inspection.py,PlanDiff,view,left_run_id=fields right_run_id=fields identical=fields changes=fields,identity,
-inspection.py,RunChange,,inspection.py,PlanChange,view,path=storage kind=context left=fields right=fields,derived,"Same path, kind and compared values"
-inspection.py,RunComparison,changes,inspection.py,PlanDiff,view,left_run_id=fields right_run_id=fields identical=fields changes=fields,derived,Same two run identifiers and ordered changes
-inspection.py,AttemptJournalStatus,journal entry_count state event recorded_at details next_states terminal,inspection.py,AttemptJournalStatus,view,journal=fields entry_count=fields state=fields event=fields recorded_at=fields details=fields next_states=fields terminal=fields,identity,
+inspection.py,PlanChange,path kind left right,inspection.py,Change,view,path=storage kind=context left=fields right=fields,derived,One changed leaf in a plan or a verified run
+inspection.py,PlanDiff,left_run_id right_run_id identical changes,inspection.py,Comparison,view,left_run_id=fields right_run_id=fields changes=fields,derived,Read identical from emptiness of the ordered changes
+inspection.py,RunChange,,inspection.py,Change,view,path=storage kind=context left=fields right=fields,derived,"Same path, kind and compared values"
+inspection.py,RunComparison,changes,inspection.py,Comparison,view,left_run_id=fields right_run_id=fields changes=fields,derived,Same two run identifiers and ordered changes
+inspection.py,AttemptJournalStatus,journal entry_count state event recorded_at details next_states terminal,inspection.py,AttemptJournalStatus,view,path=storage entry_count=fields state=fields event=fields recorded_at=fields details=fields,derived,Use path. The state determines termination and successors.
 inspection.py,LineageNode,node_id kind data_role path reuse_key_sha256,inspection.py,LineageNode,provenance,node_id=evidence kind=context data_role=evidence path=storage reuse_key_sha256=evidence,identity,
 inspection.py,LineageEdge,source target relation,inspection.py,LineageEdge,provenance,source=source target=evidence relation=evidence,identity,
 inspection.py,RunLineage,run_id nodes edges,inspection.py,RunLineage,provenance,run_id=producer nodes=evidence edges=evidence,identity,
@@ -563,10 +563,10 @@ runtime.py,JaxReproducibilitySpec,framework deterministic_algorithms matmul_prec
 runtime.py,ExecutionPolicyRef,mode version,runs.py,RunPlan,definition,schema_version=context run_id=producer experiment_id=definition variant_id=definition replicate_id=definition benchmark_id=definition seed=definition source=source env=definition reproducibility=definition execution_policy=definition stages=definition estimator=definition,derived,execution_policy uses the active ExecutionMode
 runtime.py,GeneratorInitializationReceipt,family seed name device_index state_sha256 jax_implementation,runtime.py,GeneratorInitializationReceipt,evidence,family=evidence seed=evidence name=evidence device_index=evidence state_sha256=evidence jax_implementation=evidence,identity,
 runtime.py,PythonEnvSpec,python_version distributions,runtime.py,PythonEnvSpec,definition,python_version=definition distributions=definition,identity,
-runtime.py,GCEEnvSpec,kind provisioning machine_type compute lockfile python_env,runtime.py,GCEEnvSpec,definition,kind=context provisioning=definition machine_type=definition compute=definition lockfile=definition python_env=definition,identity,
-runtime.py,ResolvedGCEEnv,kind provisioning machine_type compute lockfile python_env,runtime.py,ResolvedGCEEnv,policy,kind=context provisioning=constraints machine_type=constraints compute=constraints lockfile=constraints python_env=constraints,identity,
-runtime.py,LocalEnvSpec,kind compute lockfile python_env,runtime.py,LocalEnvSpec,definition,kind=context compute=definition lockfile=definition python_env=definition,identity,
-runtime.py,ResolvedLocalEnv,kind compute lockfile python_env,runtime.py,ResolvedLocalEnv,policy,kind=context compute=constraints lockfile=constraints python_env=constraints,identity,
+runtime.py,GCEEnvSpec,kind provisioning machine_type compute lockfile python_env,runtime.py,GCEEnvironment,definition,kind=context provisioning=definition machine_type=definition compute=definition lockfile=definition python_env=definition,role_required,GCEEnvironment[GitFileRef]
+runtime.py,ResolvedGCEEnv,kind provisioning machine_type compute lockfile python_env,runtime.py,GCEEnvironment,definition,kind=context provisioning=definition machine_type=definition compute=definition lockfile=definition python_env=definition,role_required,GCEEnvironment[ResolvedGitFileRef]
+runtime.py,LocalEnvSpec,kind compute lockfile python_env,runtime.py,LocalEnvironment,definition,kind=context compute=definition lockfile=definition python_env=definition,role_required,LocalEnvironment[GitFileRef]
+runtime.py,ResolvedLocalEnv,kind compute lockfile python_env,runtime.py,LocalEnvironment,definition,kind=context compute=definition lockfile=definition python_env=definition,role_required,LocalEnvironment[ResolvedGitFileRef]
 runtime.py,TorchCUDAControls,linalg_library blas_library nvidia_tf32_override torch_allow_tf32_cublas_override,runtime.py,TorchCUDAControls,policy,linalg_library=constraints blas_library=constraints nvidia_tf32_override=constraints torch_allow_tf32_cublas_override=constraints,identity,
 runtime.py,RuntimeControlsReceipt,backend cuda deterministic_algorithms deterministic_warn_only cudnn_deterministic cudnn_benchmark cudnn_allow_tf32 float32_matmul_precision torch_intraop_threads torch_interop_threads autocast_enabled autocast_dtype,runtime.py,RuntimeControlsReceipt,evidence,backend=evidence cuda=evidence deterministic_algorithms=evidence deterministic_warn_only=evidence cudnn_deterministic=evidence cudnn_benchmark=evidence cudnn_allow_tf32=evidence float32_matmul_precision=evidence torch_intraop_threads=evidence torch_interop_threads=evidence autocast_enabled=evidence autocast_dtype=evidence,identity,
 runtime.py,NumPyRuntimeControlsReceipt,framework backend,runtime.py,NumPyRuntimeControlsReceipt,evidence,framework=evidence backend=evidence,identity,

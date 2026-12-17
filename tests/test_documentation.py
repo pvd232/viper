@@ -28,6 +28,7 @@ from viper import _subprocess as subprocess
 from viper.api import (
     OPERATIONS,
     REQUEST_REGISTRY,
+    SCHEMA_REGISTRY,
     OperationName,
     operation_success_model,
 )
@@ -198,8 +199,8 @@ def test_api_operation_table_matches_python_and_cli_surfaces() -> None:
         flags=re.MULTILINE,
     )
     for operation, request, success, _ in rows:
-        assert request == REQUEST_REGISTRY[operation].__name__
-        assert success == operation_success_model(operation).__name__
+        assert SCHEMA_REGISTRY[request] is REQUEST_REGISTRY[operation]
+        assert SCHEMA_REGISTRY[success] is operation_success_model(operation)
     documented = {op: cli for op, _, _, cli in rows}
 
     expected = {

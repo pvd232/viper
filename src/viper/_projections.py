@@ -187,13 +187,12 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.api.SuccessModel': ('representation', (('value', 'status'), ('definition', 'operation'), ('value', 'warnings'))),  # noqa: E501
     'viper.api.Response': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
     'viper.api.Search': ('application', (('storage', 'root'), ('arguments', 'query'))),  # noqa: E501
-    'viper.api.SearchResult': ('result', (('definition', 'operation'), ('fields', 'page'))),  # noqa: E501
     'viper.api.StageValidation': ('result', (('definition', 'operation'), ('storage', 'path'), ('fields', 'stage_kind'))),  # noqa: E501
     'viper.api.PathRequest': ('application', (('storage', 'path'),)),  # noqa: E501
     'viper.api.ValidateRunSpecSuccess': ('result', (('definition', 'operation'), ('storage', 'path'), ('producer', 'run_id'), ('fields', 'stage_ids'))),  # noqa: E501
     'viper.api._OptionalSourceTrust': ('value', (('value', 'trusted_source_repositories'),)),  # noqa: E501
     'viper.api.PreflightRequest': ('application', (('arguments', 'run_spec'), ('storage', 'root'))),  # noqa: E501
-    'viper.api.PreflightSuccess': ('result', (('definition', 'operation'), ('producer', 'run_id'), ('fields', 'ready'), ('fields', 'checks'))),  # noqa: E501
+    'viper.api.PreflightSuccess': ('result', (('definition', 'operation'), ('producer', 'run_id'))),  # noqa: E501
     'viper.api.StageInputSelection': ('selector', (('selector', 'name'), ('selector', 'run_path'), ('producer', 'stage_id'), ('selector', 'artifact_name'))),  # noqa: E501
     'viper.api.FreezeStagePlanRequest': ('application', (('arguments', 'stage_spec'), ('storage', 'root'), ('arguments', 'inputs'), ('arguments', 'output'))),  # noqa: E501
     'viper.api.FreezeStagePlanSuccess': ('result', (('definition', 'operation'), ('producer', 'run_id'), ('fields', 'stage_spec'), ('fields', 'run_spec'), ('fields', 'reference'), ('fields', 'publication_path'))),  # noqa: E501
@@ -206,20 +205,18 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.api.ExecuteBenchmarkSuccess': ('result', (('definition', 'operation'), ('fields', 'result'), ('fields', 'result_path'), ('fields', 'publication_path'))),  # noqa: E501
     'viper.api.ExportRunRequest': ('application', (('arguments', 'resolved_run'), ('arguments', 'output'), ('storage', 'root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
     'viper.api.PlanDiffRequest': ('application', (('arguments', 'left_run_spec'), ('arguments', 'right_run_spec'), ('arguments', 'left_root'), ('arguments', 'right_root'))),  # noqa: E501
-    'viper.api.PlanDiffSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
+    'viper.api.ComparisonSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
     'viper.api.StatusRequest': ('application', (('storage', 'path'), ('producer', 'run_id'), ('storage', 'root'))),  # noqa: E501
-    'viper.api.StatusSuccess': ('result', (('definition', 'operation'), ('storage', 'path'), ('fields', 'entry_count'), ('fields', 'state'), ('fields', 'event'), ('fields', 'recorded_at'), ('fields', 'details'), ('fields', 'next_states'), ('fields', 'terminal'))),  # noqa: E501
+    'viper.api.StatusSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
     'viper.api.PublicationRequest': ('application', (('storage', 'root'), ('arguments', 'operation_path'))),  # noqa: E501
     'viper.api.VerificationRequest': ('application', (('storage', 'root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
     'viper.api.VerifyRunSuccess': ('result', (('definition', 'operation'), ('producer', 'run_id'), ('fields', 'run_status'), ('fields', 'successful_attempt_id'), ('fields', 'stage_ids'), ('fields', 'measurement_count'))),  # noqa: E501
     'viper.api.LineageSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
     'viper.api.CompareRunsRequest': ('application', (('arguments', 'left_path'), ('arguments', 'right_path'), ('arguments', 'left_root'), ('arguments', 'right_root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
-    'viper.api.CompareRunsSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
     'viper.api.VerifyBenchmarkSuccess': ('result', (('definition', 'operation'), ('fields', 'benchmark_id'), ('producer', 'run_id'), ('fields', 'benchmark_status'), ('fields', 'confirmation_attempt_id'))),  # noqa: E501
     'viper.api.VerifyPointerSuccess': ('result', (('definition', 'operation'), ('fields', 'file_count'))),  # noqa: E501
     'viper.api.SchemaRequest': ('application', (('arguments', 'name'),)),  # noqa: E501
     'viper.api.SchemaSuccess': ('result', (('definition', 'operation'), ('selector', 'name'), ('fields', 'json_schema'))),  # noqa: E501
-    'viper.api.EnvDoctorSuccess': ('result', (('definition', 'operation'), ('fields', 'diagnosis'))),  # noqa: E501
     'viper.api.CapabilitiesSuccess': ('result', (('definition', 'operation'), ('fields', 'protocol_version'), ('fields', 'operations'), ('fields', 'schemas'), ('fields', 'execution_backends'), ('fields', 'stage_kinds'), ('fields', 'authoring_vocabulary'))),  # noqa: E501
     'viper.api.InitWorkspaceRequest': ('application', (('storage', 'path'), ('arguments', 'package'))),  # noqa: E501
     'viper.api.InitWorkspaceSuccess': ('result', (('definition', 'operation'), ('fields', 'repository_root'), ('storage', 'files'))),  # noqa: E501
@@ -236,7 +233,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.api.PublishRunJournalRequest': ('application', (('storage', 'root'), ('arguments', 'resolved_run'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
     'viper.api.KnowledgeSearchRequest': ('application', (('storage', 'root'), ('arguments', 'query'))),  # noqa: E501
     'viper.api.PublishKnowledgeRequest': ('application', (('storage', 'root'), ('arguments', 'record'))),  # noqa: E501
-    'viper.api.PublishKnowledgeSuccess': ('result', (('definition', 'operation'), ('fields', 'publication'))),  # noqa: E501
     'viper.artifact_loaders.ArtifactLoaderError': ('failure', ()),  # noqa: E501
     'viper.artifact_loaders.ArtifactLoaderWorkerContext': ('execution', (('context', 'workspace_root'), ('context', 'loader'), ('context', 'loader_path'), ('context', 'artifact_name'), ('context', 'members'), ('producer', 'run'), ('context', 'result_path'))),  # noqa: E501
     'viper.artifact_loaders.ArtifactValidationResult': ('verification', (('evidence', 'guarantee'),)),  # noqa: E501
@@ -388,9 +384,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.inputs.DownloadSourceEdge': ('provenance', (('source', 'source'), ('evidence', 'target'), ('evidence', 'relation'))),  # noqa: E501
     'viper.inputs.DownloadSourceClosureReceipt': ('provenance', (('context', 'schema_version'), ('evidence', 'roots'), ('evidence', 'nodes'), ('evidence', 'edges'))),  # noqa: E501
     'viper.inspection.InspectionError': ('failure', ()),  # noqa: E501
-    'viper.inspection.PlanChange': ('view', (('storage', 'path'), ('context', 'kind'), ('fields', 'left'), ('fields', 'right'))),  # noqa: E501
-    'viper.inspection.PlanDiff': ('view', (('fields', 'left_run_id'), ('fields', 'right_run_id'), ('fields', 'identical'), ('fields', 'changes'))),  # noqa: E501
-    'viper.inspection.AttemptJournalStatus': ('view', (('fields', 'journal'), ('fields', 'entry_count'), ('fields', 'state'), ('fields', 'event'), ('fields', 'recorded_at'), ('fields', 'details'), ('fields', 'next_states'), ('fields', 'terminal'))),  # noqa: E501
+    'viper.inspection.Change': ('view', (('storage', 'path'), ('context', 'kind'), ('fields', 'left'), ('fields', 'right'))),  # noqa: E501
+    'viper.inspection.Comparison': ('view', (('fields', 'left_run_id'), ('fields', 'right_run_id'), ('fields', 'changes'))),  # noqa: E501
+    'viper.inspection.AttemptJournalStatus': ('view', (('storage', 'path'), ('fields', 'entry_count'), ('fields', 'state'), ('fields', 'event'), ('fields', 'recorded_at'), ('fields', 'details'))),  # noqa: E501
     'viper.inspection.LineageNode': ('provenance', (('evidence', 'node_id'), ('context', 'kind'), ('evidence', 'data_role'), ('storage', 'path'), ('evidence', 'reuse_key_sha256'))),  # noqa: E501
     'viper.inspection.LineageEdge': ('provenance', (('source', 'source'), ('evidence', 'target'), ('evidence', 'relation'))),  # noqa: E501
     'viper.inspection.RunLineage': ('provenance', (('producer', 'run_id'), ('evidence', 'nodes'), ('evidence', 'edges'))),  # noqa: E501
@@ -510,10 +506,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runtime.JaxReproducibilitySpec': ('policy', (('constraints', 'framework'), ('constraints', 'deterministic_algorithms'), ('constraints', 'matmul_precision'), ('constraints', 'enable_x64'), ('constraints', 'threefry_partitionable'), ('constraints', 'threads'), ('constraints', 'numpy_randomness'), ('constraints', 'jax_keys'))),  # noqa: E501
     'viper.runtime.GeneratorInitializationReceipt': ('evidence', (('evidence', 'family'), ('evidence', 'seed'), ('evidence', 'name'), ('evidence', 'device_index'), ('evidence', 'state_sha256'), ('evidence', 'jax_implementation'))),  # noqa: E501
     'viper.runtime.PythonEnvSpec': ('definition', (('definition', 'python_version'), ('definition', 'distributions'))),  # noqa: E501
-    'viper.runtime.GCEEnvSpec': ('definition', (('context', 'kind'), ('definition', 'provisioning'), ('definition', 'machine_type'), ('definition', 'compute'), ('definition', 'lockfile'), ('definition', 'python_env'))),  # noqa: E501
-    'viper.runtime.ResolvedGCEEnv': ('policy', (('context', 'kind'), ('constraints', 'provisioning'), ('constraints', 'machine_type'), ('constraints', 'compute'), ('constraints', 'lockfile'), ('constraints', 'python_env'))),  # noqa: E501
-    'viper.runtime.LocalEnvSpec': ('definition', (('context', 'kind'), ('definition', 'compute'), ('definition', 'lockfile'), ('definition', 'python_env'))),  # noqa: E501
-    'viper.runtime.ResolvedLocalEnv': ('policy', (('context', 'kind'), ('constraints', 'compute'), ('constraints', 'lockfile'), ('constraints', 'python_env'))),  # noqa: E501
+    'viper.runtime.GCEEnvironment': ('definition', (('context', 'kind'), ('definition', 'provisioning'), ('definition', 'machine_type'), ('definition', 'compute'), ('definition', 'lockfile'), ('definition', 'python_env'))),  # noqa: E501
+    'viper.runtime.LocalEnvironment': ('definition', (('context', 'kind'), ('definition', 'compute'), ('definition', 'lockfile'), ('definition', 'python_env'))),  # noqa: E501
     'viper.runtime.TorchCUDAControls': ('policy', (('constraints', 'linalg_library'), ('constraints', 'blas_library'), ('constraints', 'nvidia_tf32_override'), ('constraints', 'torch_allow_tf32_cublas_override'))),  # noqa: E501
     'viper.runtime.RuntimeControlsReceipt': ('evidence', (('evidence', 'backend'), ('evidence', 'cuda'), ('evidence', 'deterministic_algorithms'), ('evidence', 'deterministic_warn_only'), ('evidence', 'cudnn_deterministic'), ('evidence', 'cudnn_benchmark'), ('evidence', 'cudnn_allow_tf32'), ('evidence', 'float32_matmul_precision'), ('evidence', 'torch_intraop_threads'), ('evidence', 'torch_interop_threads'), ('evidence', 'autocast_enabled'), ('evidence', 'autocast_dtype'))),  # noqa: E501
     'viper.runtime.NumPyRuntimeControlsReceipt': ('evidence', (('evidence', 'framework'), ('evidence', 'backend'))),  # noqa: E501

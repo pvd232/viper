@@ -1,3 +1,4 @@
+import Ontology.Passive
 import Ontology.Correspondence
 import Ontology.Reduction
 import Ontology.Replay
@@ -53,6 +54,18 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Ontology.Passive.coverage,
+    ``Ontology.Passive.readiness_minimal,
+    ``Ontology.Passive.status_minimal,
+    ``Ontology.Derived.projection_minimal,
+    ``Ontology.Derived.omit_iff,
+    ``Ontology.Derived.comparison_minimal,
+    ``Ontology.Derived.equalRuns_iff,
+    ``Ontology.Derived.response_minimal,
+    ``Ontology.Derived.recover_environment,
+    ``Ontology.Derived.environment_minimal,
+    ``Ontology.Derived.lock_required,
+    ``Ontology.Derived.present_iff,
     ``Ontology.Replay.ordered,
     ``Ontology.Replay.recover_words,
     ``Ontology.Replay.words_injective,

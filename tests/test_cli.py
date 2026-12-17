@@ -21,8 +21,8 @@ from viper.api import (
     REQUEST_REGISTRY,
     ArtifactQuery,
     FreezeStagePlanRequest,
+    Response,
     Search,
-    SearchResult,
     ViperFailure,
     dispatch,
     result_json_bytes,
@@ -73,8 +73,8 @@ def test_env_doctor_reports_active_interpreter(
     assert status == 0
     assert result["status"] == "ok"
     assert result["operation"] == "env_doctor"
-    assert result["diagnosis"]["healthy"] is True
-    assert result["diagnosis"]["interpreter"] == str(tmp_path / "bin/python")
+    assert result["result"]["healthy"] is True
+    assert result["result"]["interpreter"] == str(tmp_path / "bin/python")
 
 
 def test_env_doctor_fails_with_duplicate_distribution_evidence(
@@ -221,7 +221,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(process.stderr, b"")
         result = json.loads(process.stdout)
         self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["ready"], False)
+        self.assertIn("failure", [check["status"] for check in result["checks"]])
 
     def test_execute_benchmark_command_routes_to_application(self) -> None:
         """Return one typed document failure for missing benchmark inputs."""
@@ -261,7 +261,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0)
         result = json.loads(process.stdout)
         self.assertEqual(result["state"], "allocated")
-        self.assertEqual(result["next_states"], ["preflighting", "terminal"])
+        self.assertNotIn("next_states", result)
 
     def test_init_command_generates_project(self) -> None:
         """Infer the package from the directory and accept an explicit override."""
@@ -598,9 +598,9 @@ def test_completion_dates_follow_immutable_records_across_run_pages(
             "completed_at": datetime(2026, 1, 2, tzinfo=UTC),
         }
     )
-    result = SearchResult[Literal["search_artifacts"], CatalogPage[CatalogArtifact]](
+    result = Response[Literal["search_artifacts"], CatalogPage[CatalogArtifact]](
         operation="search_artifacts",
-        page=CatalogPage[CatalogArtifact](
+        result=CatalogPage[CatalogArtifact](
             items=(
                 item,
                 item.model_copy(update={"run": second.run}),
@@ -613,9 +613,9 @@ def test_completion_dates_follow_immutable_records_across_run_pages(
         assert operation == "search_runs"
         cursor = payload["query"].get("cursor")
         cursors.append(cursor)
-        return SearchResult[Literal["search_runs"], CatalogPage[CatalogRun]](
+        return Response[Literal["search_runs"], CatalogPage[CatalogRun]](
             operation="search_runs",
-            page=CatalogPage[CatalogRun](
+            result=CatalogPage[CatalogRun](
                 items=(first,) if cursor is None else (second,),
                 next_cursor="next" if cursor is None else None,
             ),

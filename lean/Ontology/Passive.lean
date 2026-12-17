@@ -1,0 +1,68 @@
+import Ontology.Reduction
+import Ontology.Derived
+
+/-! Transport records are observed at their declared slots. Check the old
+ordered observations against the actual declarations used for Python.
+A field inherited from a carrier is distinct from a column computed on read. -/
+namespace Ontology.Passive
+
+open Mapping
+
+abbrev Layout := Qualified × List String
+
+/-- The 259-source audit starts after the first round of reductions.
+SearchResult was introduced during that round. -/
+def owner (key : Qualified) : Qualified :=
+  if key == ("api.py", "SearchResult") then ("api.py", "Response")
+  else Reduction.destination key
+
+/-- A single-payload response is distinguished by its operation. Only a
+fixed, named operation can supply the interpretation of its payload. -/
+def direct (source : Layout) : List String :=
+  match source.1 with
+  | ("api.py", "SearchResult") => ["operation", "result"]
+  | ("api.py", "EnvDoctorSuccess") => ["operation", "result"]
+  | ("api.py", "PublishKnowledgeSuccess") => ["operation", "result"]
+  | ("api.py", "PreflightSuccess") => ["operation", "run_id"]
+  | ("api.py", "StatusSuccess") => ["operation"]
+  | _ => source.2
+
+def layouts (modules : List Module) : List Layout :=
+  modules.flatMap fun m => m.declarations.map fun d =>
+    ((m.path, d.name), fields d)
+
+def target (source : Layout) : Layout := (owner source.1, direct source)
+
+def inherited : List Layout := [
+  (("preflight.py", "PreflightReport"), ["run_id", "checks"]),
+  (("inspection.py", "AttemptJournalStatus"),
+    ["path", "entry_count", "state", "event", "recorded_at", "details"]),
+  (("inspection.py", "Comparison"), ["left_run_id", "right_run_id", "changes"])
+]
+
+def accepts (sources emitted : List Layout) : Bool :=
+  sources.length == 259 && decide (sources.map Prod.fst).Nodup &&
+    (sources.map target ++ inherited).all (fun x => emitted.contains x)
+
+/-- Every original row maps to a real declaration with exactly the
+required ordered columns. The source list also has unique qualified names. -/
+theorem coverage (sources emitted : List Layout)
+    (ok : accepts sources emitted = true) :
+    sources.length = 259 ∧ (sources.map Prod.fst).Nodup ∧
+      (∀ s ∈ sources, target s ∈ emitted) ∧ (∀ d ∈ inherited, d ∈ emitted) := by
+  simpa [accepts, List.all_eq_true, and_assoc] using ok
+
+/-- The authoritative checks determine readiness. Storing the answer as
+an independent input would admit inconsistent states. -/
+theorem readiness_minimal {Check : Type} (failed : Check → Bool) :
+    Minimal.Minimal (fun checks : List Check =>
+      (checks, checks.all fun c => !(failed c))) id :=
+  Minimal.derived _
+
+/-- A pinned transition table and state determine all allowed continuations. -/
+theorem status_minimal {State : Type} (terminal : State → Bool)
+    (next : State → List State) :
+    Minimal.Minimal (fun s => (s, terminal s, next s)) id :=
+  Minimal.derived _
+
+end Ontology.Passive

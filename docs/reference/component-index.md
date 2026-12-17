@@ -490,10 +490,12 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 | [GenerateLibrary.lean](../../lean/GenerateLibrary.lean) | Export the library declarations for Python generation. |
 | [Ontology.lean](../../lean/Ontology.lean) | Prove typed selection, publication, replay and observation laws. |
 | [Correspondence.lean](../../lean/Ontology/Correspondence.lean) | Classify each original formal type and relate it to the generated storage schema. |
+| [Derived.lean](../../lean/Ontology/Derived.lean) | Prove omission, environment recovery and ordered report resolution. |
 | [Inventory.lean](../../lean/Ontology/Inventory.lean) | Check the distinct module, class and field names in the full library. |
 | [Library.lean](../../lean/Ontology/Library.lean) | Specify the modules, class layouts, field roles and operations of the Python package. |
 | [Mapping.lean](../../lean/Ontology/Mapping.lean) | Prove projection recovery and distinguish declarations across modules. |
 | [Minimal.lean](../../lean/Ontology/Minimal.lean) | Derive minimum representations relative to observable queries and exhibit necessary distinctions. |
+| [Passive.lean](../../lean/Ontology/Passive.lean) | Verify every audited layout against the Python declarations emitted by Lean. |
 | [Reduction.lean](../../lean/Ontology/Reduction.lean) | Check total coverage, unique rules and removal of superseded classes. |
 | [Relations.lean](../../lean/Ontology/Relations.lean) | Define registry and catalog relations and certify their names. |
 | [Replay.lean](../../lean/Ontology/Replay.lean) | Bind an ordered binary64 result to its issued reference and verified worker traces. |

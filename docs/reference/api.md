@@ -7,6 +7,13 @@ VIPER provides two ways to use Python:
 
 Import each public object from the module that defines it.
 
+Protocol 3 places a search page, environment diagnosis or knowledge publication
+in `result`. The operation chooses the payload type. Python properties derive
+`identical` from the ordered changes, `ready` from the checks, and `terminal`
+and `next_states` from the recorded attempt state. JSON carries their inputs.
+The [schema audit](../explanation/lean-ontology.md#field-only-declarations)
+explains the reductions and the generation checks.
+
 ## Author and execute an experiment
 
 From a workspace with a committed `uv.lock`, this example reuses the complete
@@ -686,26 +693,26 @@ operation or payload. The table gives the model names from the live registry.
 
 | Operation | Request | Success | CLI |
 | --- | --- | --- | --- |
-| `validate_stage` | `PathRequest` | `StageValidation[Literal['validate_stage']]` | `validate-stage` |
-| `validate_resolved_stage` | `PathRequest` | `StageValidation[Literal['validate_resolved_stage']]` | `validate-resolved-stage` |
+| `validate_stage` | `PathRequest` | `ValidateStageSuccess` | `validate-stage` |
+| `validate_resolved_stage` | `PathRequest` | `ValidateResolvedStageSuccess` | `validate-resolved-stage` |
 | `validate_run_spec` | `PathRequest` | `ValidateRunSpecSuccess` | `validate-run` |
 | `preflight` | `PreflightRequest` | `PreflightSuccess` | `preflight` |
 | `freeze_stage_plan` | `FreezeStagePlanRequest` | `FreezeStagePlanSuccess` | `freeze-stage-plan` |
-| `execute_stage` | `ExecuteStageRequest` | `RunCompletion[Literal['execute_stage']]` | `stage` |
-| `run` | `RunRequest` | `RunCompletion[Literal['run']]` | `run` |
-| `run_many` | `RunManyRequest` | `Response[Literal['run_many'], ExperimentExecutionResult]` | `run-many` |
+| `execute_stage` | `ExecuteStageRequest` | `ExecuteStageSuccess` | `stage` |
+| `run` | `RunRequest` | `RunSuccess` | `run` |
+| `run_many` | `RunManyRequest` | `RunManySuccess` | `run-many` |
 | `retry` | `RunRequest` | `RetrySuccess` | `retry` |
 | `execute_benchmark` | `ExecuteBenchmarkRequest` | `ExecuteBenchmarkSuccess` | `execute-benchmark` |
-| `export_run` | `ExportRunRequest` | `Response[Literal['export_run'], RunExportResult]` | `export-run` |
+| `export_run` | `ExportRunRequest` | `ExportRunSuccess` | `export-run` |
 | `env_doctor` | `APIModel` | `EnvDoctorSuccess` | `env doctor` |
-| `restore` | `RestoreRequest` | `Response[Literal['restore'], RestoreResult]` | `restore` |
+| `restore` | `RestoreRequest` | `RestoreSuccess` | `restore` |
 | `artifact_policy` | `ArtifactPolicyRequest` | `ArtifactPolicySuccess` | `artifact-policy` |
-| `artifact_status` | `ArtifactStatusRequest` | `Response[Literal['artifact_status'], Union[ArtifactStorageStatus, CatalogPage[ArtifactStorageStatus]]]` | `artifact-status` |
+| `artifact_status` | `ArtifactStatusRequest` | `ArtifactStatusSuccess` | `artifact-status` |
 | `plan_diff` | `PlanDiffRequest` | `PlanDiffSuccess` | `plan-diff` |
 | `lineage` | `VerificationRequest` | `LineageSuccess` | `lineage` |
 | `status` | `StatusRequest` | `StatusSuccess` | `status` |
-| `publication_status` | `PublicationRequest` | `Response[Literal['publication_status'], PublicationStatus]` | `publication-status` |
-| `retry_publication` | `PublicationRequest` | `Response[Literal['retry_publication'], PublicationStatus]` | `retry-publication` |
+| `publication_status` | `PublicationRequest` | `PublicationStatusSuccess` | `publication-status` |
+| `retry_publication` | `PublicationRequest` | `RetryPublicationSuccess` | `retry-publication` |
 | `compare_runs` | `CompareRunsRequest` | `CompareRunsSuccess` | `compare-runs` |
 | `verify_run` | `VerificationRequest` | `VerifyRunSuccess` | `verify-run` |
 | `verify_benchmark` | `VerificationRequest` | `VerifyBenchmarkSuccess` | `verify-benchmark` |
@@ -713,15 +720,15 @@ operation or payload. The table gives the model names from the live registry.
 | `get_schema` | `SchemaRequest` | `SchemaSuccess` | `schema` |
 | `get_capabilities` | `APIModel` | `CapabilitiesSuccess` | `capabilities` |
 | `init_workspace` | `InitWorkspaceRequest` | `InitWorkspaceSuccess` | `init` |
-| `catalog_refresh` | `CatalogRefreshRequest` | `Response[Literal['catalog_refresh'], CatalogRefreshResult]` | `catalog-refresh` |
-| `catalog_sync` | `CatalogSyncRequest` | `Response[Literal['catalog_sync'], CatalogRefreshResult]` | `catalog-sync` |
-| `search_runs` | `Search[RunQuery]` | `SearchResult[Literal['search_runs'], CatalogPage[CatalogRun]]` | `search-runs` |
-| `search_artifacts` | `Search[ArtifactQuery]` | `SearchResult[Literal['search_artifacts'], CatalogPage[CatalogArtifact]]` | `search-artifacts` |
-| `search_measurements` | `Search[MeasurementQuery]` | `SearchResult[Literal['search_measurements'], CatalogPage[CatalogMeasurement]]` | `search-measurements` |
-| `search_benchmarks` | `Search[BenchmarkQuery]` | `SearchResult[Literal['search_benchmarks'], CatalogPage[CatalogBenchmark]]` | `search-benchmarks` |
-| `knowledge_refresh` | `KnowledgeRefreshRequest` | `Response[Literal['knowledge_refresh'], CatalogRefreshResult]` | `knowledge refresh` |
-| `publish_run_journal` | `PublishRunJournalRequest` | `Response[Literal['publish_run_journal'], JournalPublicationResult]` | `knowledge journal` |
-| `search_knowledge` | `KnowledgeSearchRequest` | `SearchResult[Literal['search_knowledge'], Union[CatalogPage[CatalogKnowledgeRecord], CatalogPage[SimilarityMatch]]]` | `knowledge search` |
+| `catalog_refresh` | `CatalogRefreshRequest` | `CatalogRefreshSuccess` | `catalog-refresh` |
+| `catalog_sync` | `CatalogSyncRequest` | `CatalogSyncSuccess` | `catalog-sync` |
+| `search_runs` | `SearchRunsRequest` | `SearchRunsSuccess` | `search-runs` |
+| `search_artifacts` | `SearchArtifactsRequest` | `SearchArtifactsSuccess` | `search-artifacts` |
+| `search_measurements` | `SearchMeasurementsRequest` | `SearchMeasurementsSuccess` | `search-measurements` |
+| `search_benchmarks` | `SearchBenchmarksRequest` | `SearchBenchmarksSuccess` | `search-benchmarks` |
+| `knowledge_refresh` | `KnowledgeRefreshRequest` | `KnowledgeRefreshSuccess` | `knowledge refresh` |
+| `publish_run_journal` | `PublishRunJournalRequest` | `PublishRunJournalSuccess` | `knowledge journal` |
+| `search_knowledge` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search` |
 | `publish_knowledge` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish` |
 
 Python callers may invoke an operation directly or send untyped input through

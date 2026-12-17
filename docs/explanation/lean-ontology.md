@@ -88,21 +88,19 @@ The [current reduction](../reference/ontology-reduction.csv) lists every
 declaration in that last revision, its ordered fields, its destination and
 the rule used. These historical inventories are build inputs only.
 
-| Population | Original | Expanded | Before reduction | Current |
-| --- | ---: | ---: | ---: | ---: |
-| Python classes including local declarations | 574 | 612 | 624 | 562 |
-| Direct annotations across all classes | 1,865 | 2,007 | 2,036 | 1,929 |
-| Pydantic model declarations | 432 | 442 | 451 | 390 |
-| Direct annotations on models, including private attributes | 1,643 | 1,679 | 1,708 | 1,606 |
-| Registry and catalog tables | 19 | 19 | 21 | 21 |
+| Population | Original | Expanded | Before reduction | Minimal branch | Derived branch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python classes including local declarations | 574 | 612 | 624 | 562 | 556 |
+| Direct annotations across all classes | 1,865 | 2,007 | 2,036 | 1,929 | 1,899 |
+| Registry and catalog tables | 19 | 19 | 21 | 21 | 21 |
 
 [Reduction.lean](../../lean/Ontology/Reduction.lean) checks that every original
 declaration has one destination, that each retired declaration has gone and that
 its replacement exists. The converse check, `exact_inventory`, rejects
 any emitted class outside the image of the reduction. The 624 source
-declarations contribute 561 distinct primary destinations. A native measurement
+declarations contribute 555 distinct primary destinations. A native measurement
 also contributes the `Recording` context of its shared `Result`, bringing the
-total to 562. The reduction also specifies typed document slots and result
+total to 556. The reduction also specifies typed document slots and result
 specializations. The [library](../../lean/Ontology/Library.lean) gives each
 class a concept and each field an ordered role. The [SQL inventory](../reference/ontology-schema.csv)
 tracks the original tables. Two further tables store canonical owners and
@@ -112,6 +110,72 @@ These proofs establish minimality relative to the chosen observations.
 Choosing those observations and assigning each production operation to a
 rule requires semantic review. The class count also includes error classes,
 adapters and implementations. It has no theoretical lower bound in this model.
+
+## Field-only declarations
+
+The [audit](../reference/passive-audit.csv) covers the complete population at
+`759a41ec`. A declaration qualifies when its body, after removing a docstring,
+contains one or more annotated assignments and nothing else. This includes
+generic classes, local records, constants and host types. These 259 declarations
+are a subset of the 562 classes on that branch. Each row names the source,
+its direct fields in order, an observation, a destination and a reason.
+
+[Derived.lean](../../lean/Ontology/Derived.lean) gives the test for omission.
+Fix the admitted inputs and every observation available to a consumer. A field
+can be omitted exactly when any two admitted records agreeing on what remains
+also agree on that field. Apply the test to each claim of redundancy. For
+example, the empty list of changes determines equality only when comparison is
+complete. A partial comparison must expose its scope before using that rule.
+
+[Passive.lean](../../lean/Ontology/Passive.lean) checks 259 unique qualified
+source names, direct ordered destination fields, and three inherited layouts.
+The linker verifies each destination against the checked declarations and
+generates data fields, defaults, bases and type specializations. To refresh
+the editable copy after changing a field in Lean, run
+`python tools/generate_library.py --write`, then
+`python tools/generate_library.py`. The writer limits source replacement to
+audited data declarations and named aliases. A mixed class with methods
+requires a reviewed source edit. A fresh import tree comes from `--emit DIR`.
+
+### Equal field names
+
+Eleven groups share a direct field sequence in the input inventory. Comparing
+the accepted domains, inherited fields and default behavior explains the decisions.
+
+| Group | Distinguishing observation or reduction |
+| --- | --- |
+| Two binary expression nodes | The scalar grammar accepts add and subtract. The collection grammar also accepts products, division, dot products and squared distance. |
+| Search and knowledge search | A catalog query can default to an empty filter. Knowledge search requires an explicit query. |
+| Path request and snapshot member | The member inherits file size and digest and requires a relative path. |
+| Plan diff, run comparison and lineage | The two comparisons share ordered changes. A lineage carries graph nodes and edges. |
+| Verification and catalog sync | Verification inherits the document path and requires a nonempty repository set. Sync accepts an empty set. |
+| Local run and local input | A workspace run path and a repository-relative input have different roots and discriminators. |
+| Journal encoder file and stage dependency | The encoder permits an empty file. The stage requires positive size and a Python path. |
+| CPU compute and local storage | The constant tags select different unions and carry no instance identity. |
+| Two GCE environments | Specialize a single layout by the requested or resolved lock evidence. |
+| Two local environments | Apply the same lock distinction to the smaller local settings. |
+| Build and diagnostic applications | The discriminator determines which configuration validates. Both share the computation application base. |
+
+### API changes
+
+Protocol 3 gives single-payload responses a `result` field and publishes
+stable operation schema names. Compare plans or runs through the shared
+`Comparison` and `Change` records. In Python, equality, preflight readiness,
+termination and next states are properties. Wire consumers derive them from
+ordered changes, checks and the pinned attempt transition table. The status
+path is `path`. The protocol rejects redundant answers in incoming payloads.
+
+### A BAMI citation
+
+For a restart pair, a metric publishes seven named binary64 outcomes. The
+diagnostic retains an ordered reference to each occurrence. A reversal cites
+the original position and the selected `same_minus_swapped` value. The report
+resolves each citation against the producing result. `present_iff` preserves
+the authored order, multiplicity and every source-value pair. The BAMI
+reversal view further requires a unique position per reversal. Independent
+executions receive fresh owners. Parity checks their links first, then compares
+the ordered report after replacing owner references by matched positions.
+The two numerical streams must agree byte for byte.
 
 ## Build and proof boundary
 

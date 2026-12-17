@@ -15,6 +15,16 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("inspection.py", "PlanChange"), ("inspection.py", "Change"), .derived, "One changed leaf in a plan or a verified run"),
+  (("inspection.py", "PlanDiff"), ("inspection.py", "Comparison"), .derived, "Read identical from emptiness of the ordered changes"),
+  (("api.py", "PlanDiffSuccess"), ("api.py", "ComparisonSuccess"), .role_required, "ComparisonSuccess[Literal['plan_diff']]"),
+  (("api.py", "CompareRunsSuccess"), ("api.py", "ComparisonSuccess"), .role_required, "ComparisonSuccess[Literal['compare_runs']]"),
+  (("api.py", "EnvDoctorSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['env_doctor'], PythonEnvironmentDiagnosis]"),
+  (("api.py", "PublishKnowledgeSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['publish_knowledge'], KnowledgePublicationResult]"),
+  (("runtime.py", "GCEEnvSpec"), ("runtime.py", "GCEEnvironment"), .role_required, "GCEEnvironment[GitFileRef]"),
+  (("runtime.py", "ResolvedGCEEnv"), ("runtime.py", "GCEEnvironment"), .role_required, "GCEEnvironment[ResolvedGitFileRef]"),
+  (("runtime.py", "LocalEnvSpec"), ("runtime.py", "LocalEnvironment"), .role_required, "LocalEnvironment[GitFileRef]"),
+  (("runtime.py", "ResolvedLocalEnv"), ("runtime.py", "LocalEnvironment"), .role_required, "LocalEnvironment[ResolvedGitFileRef]"),
   (("knowledge.py", "DiagnosticComponent"), ("_ontology.py", "ArtifactRef"), .citation_minimal, "Select the named metric on its original occurrence"),
   (("_diagnostic.py", "Observation"), ("_occurrence.py", "ObservationModel"), .derived, "ObservationModel[Outcome]"),
   (("_diagnostic.py", "FieldValue"), ("_occurrence.py", "ObservationModel"), .derived, "Worker execution and original observation"),
@@ -54,22 +64,22 @@ def changes : List Reduction := [
   (("api.py", "CatalogRefreshSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['catalog_refresh'], CatalogRefreshResult]"),
   (("api.py", "CatalogSyncSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['catalog_sync'], CatalogRefreshResult]"),
   (("api.py", "SearchRunsRequest"), ("api.py", "Search"), .shared_input, "Search[RunQuery]"),
-  (("api.py", "SearchRunsSuccess"), ("api.py", "SearchResult"), .role_required, "SearchResult[Literal['search_runs'], CatalogPage[CatalogRun]]"),
+  (("api.py", "SearchRunsSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['search_runs'], CatalogPage[CatalogRun]]"),
   (("api.py", "SearchArtifactsRequest"), ("api.py", "Search"), .shared_input, "Search[ArtifactQuery]"),
-  (("api.py", "SearchArtifactsSuccess"), ("api.py", "SearchResult"), .role_required, "SearchResult[Literal['search_artifacts'], CatalogPage[CatalogArtifact]]"),
+  (("api.py", "SearchArtifactsSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['search_artifacts'], CatalogPage[CatalogArtifact]]"),
   (("api.py", "SearchMeasurementsRequest"), ("api.py", "Search"), .shared_input, "Search[MeasurementQuery]"),
-  (("api.py", "SearchMeasurementsSuccess"), ("api.py", "SearchResult"), .role_required, "SearchResult[Literal['search_measurements'], CatalogPage[CatalogMeasurement]]"),
+  (("api.py", "SearchMeasurementsSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['search_measurements'], CatalogPage[CatalogMeasurement]]"),
   (("api.py", "SearchBenchmarksRequest"), ("api.py", "Search"), .shared_input, "Search[BenchmarkQuery]"),
-  (("api.py", "SearchBenchmarksSuccess"), ("api.py", "SearchResult"), .role_required, "SearchResult[Literal['search_benchmarks'], CatalogPage[CatalogBenchmark]]"),
+  (("api.py", "SearchBenchmarksSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['search_benchmarks'], CatalogPage[CatalogBenchmark]]"),
   (("api.py", "PublishRunJournalSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['publish_run_journal'], JournalPublicationResult]"),
   (("api.py", "KnowledgeRefreshSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['knowledge_refresh'], CatalogRefreshResult]"),
-  (("api.py", "KnowledgeSearchSuccess"), ("api.py", "SearchResult"), .role_required, "SearchResult[Literal['search_knowledge'], CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch]]"),
+  (("api.py", "KnowledgeSearchSuccess"), ("api.py", "Response"), .role_required, "Response[Literal['search_knowledge'], CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch]]"),
   (("catalog.py", "RunPage"), ("catalog.py", "CatalogPage"), .derived, "CatalogRun"),
   (("catalog.py", "ArtifactPage"), ("catalog.py", "CatalogPage"), .derived, "CatalogArtifact"),
   (("catalog.py", "MeasurementPage"), ("catalog.py", "CatalogPage"), .derived, "CatalogMeasurement"),
   (("catalog.py", "BenchmarkPage"), ("catalog.py", "CatalogPage"), .derived, "CatalogBenchmark"),
-  (("inspection.py", "RunChange"), ("inspection.py", "PlanChange"), .derived, "Same path, kind and compared values"),
-  (("inspection.py", "RunComparison"), ("inspection.py", "PlanDiff"), .derived, "Same two run identifiers and ordered changes"),
+  (("inspection.py", "RunChange"), ("inspection.py", "Change"), .derived, "Same path, kind and compared values"),
+  (("inspection.py", "RunComparison"), ("inspection.py", "Comparison"), .derived, "Same two run identifiers and ordered changes"),
   (("knowledge.py", "KnowledgePage"), ("catalog.py", "CatalogPage"), .derived, "CatalogKnowledgeRecord"),
   (("knowledge.py", "SimilarityPage"), ("catalog.py", "CatalogPage"), .derived, "SimilarityMatch"),
   (("metrics.py", "MeasurementAddress"), ("_ontology.py", "ArtifactRef"), .citation_minimal, "Registered producer and original selector"),
@@ -163,7 +173,16 @@ def roles : List Wire.DocumentKind :=
 theorem exhaustive (r : Wire.DocumentKind) : r ∈ roles := by
   cases r <;> decide
 
+/-- Only typed applications have an additional public binding. A shared
+argument like PathRequest has a single public spelling. -/
+def specializations : List (Qualified × Term) :=
+  changes.filterMap fun (source, _, _, expression) =>
+    if (source.1 == "api.py" || source.1 == "runtime.py") && expression.contains '[' then
+      some (source, .name expression)
+    else none
+
 def bindings : List (Qualified × Term) :=
+  specializations ++
   (roles.map fun k =>
     (slot k, .specialize "Document" [.specialize "Literal" [.name (Lean.toJson k).compress]])) ++
   [(("_diagnostic.py","Observation"), .specialize "ObservationModel" [.name "Outcome"]),

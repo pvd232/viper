@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Generic, Literal, Self, TypeVar, get_type_hints
 
@@ -73,15 +72,15 @@ from .execution.results import (
 )
 from .ids import InputName, OutputName, RunId, StageId
 from .inspection import (
+    AttemptJournalStatus,
+    Comparison,
     InspectionError,
-    PlanDiff,
     RunLineage,
 )
 from .inspection import attempt_status as inspect_attempt_status
 from .inspection import compare_runs as compare_verified_runs
 from .inspection import lineage as build_lineage
 from .inspection import plan_diff as compare_frozen_plans
-from .journal import AttemptState
 from .journals import JournalPublicationResult
 from .journals import publish_run_journal as publish_saved_journal
 from .knowledge import (
@@ -95,7 +94,7 @@ from .knowledge import (
     SimilarityQuery,
 )
 from .knowledge import knowledge as open_knowledge
-from .preflight import PreflightCheck, preflight_plan
+from .preflight import PreflightReport, preflight_plan
 from .references import (
     PlanFile,
     ResolvedFileRef,
@@ -295,13 +294,6 @@ class Search(APIModel, Generic[_Query]):
     query: _Query = Field(default_factory=dict, validate_default=True)
 
 
-class SearchResult(SuccessModel, Generic[_Op, _Payload]):
-    """Bind a query operation to its page of results."""
-
-    operation: _Op
-    page: _Payload
-
-
 class StageValidation(SuccessModel, Generic[_Op]):
     """Return the stage kind at the supplied path."""
 
@@ -341,13 +333,11 @@ class PreflightRequest(_OptionalSourceTrust):
     root: Path | None = None
 
 
-class PreflightSuccess(SuccessModel):
+class PreflightSuccess(PreflightReport, SuccessModel):
     """Return every applicable check and the resulting readiness decision."""
 
     operation: Literal["preflight"] = "preflight"  # pyright: ignore[reportIncompatibleVariableOverride]
     run_id: RunId | None
-    ready: bool
-    checks: tuple[PreflightCheck, ...]
 
 
 class StageInputSelection(APIModel):
@@ -489,10 +479,10 @@ class PlanDiffRequest(APIModel):
     right_root: Path | None = None
 
 
-class PlanDiffSuccess(PlanDiff, SuccessModel):
-    """Return every leaf value that differs between two frozen plans."""
+class ComparisonSuccess(Comparison, SuccessModel, Generic[_Op]):
+    """The operation distinguishes a plan comparison from a verified run comparison."""
 
-    operation: Literal["plan_diff"] = "plan_diff"  # pyright: ignore[reportIncompatibleVariableOverride]
+    operation: _Op
 
 
 class StatusRequest(APIModel):
@@ -512,18 +502,10 @@ class StatusRequest(APIModel):
         return self
 
 
-class StatusSuccess(SuccessModel):
+class StatusSuccess(AttemptJournalStatus, SuccessModel):
     """Return the latest durable attempt state and its valid successors."""
 
     operation: Literal["status"] = "status"  # pyright: ignore[reportIncompatibleVariableOverride]
-    path: Path
-    entry_count: int
-    state: AttemptState | None
-    event: str | None
-    recorded_at: datetime | None
-    details: dict[str, Any]
-    next_states: tuple[AttemptState, ...]
-    terminal: bool
 
 
 class PublicationRequest(APIModel):
@@ -569,12 +551,6 @@ class CompareRunsRequest(APIModel):
     trusted_source_repositories: frozenset[str] = Field(min_length=1)
 
 
-class CompareRunsSuccess(PlanDiff, SuccessModel):
-    """Return every connected-evidence difference between two verified runs."""
-
-    operation: Literal["compare_runs"] = "compare_runs"  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
 class VerifyBenchmarkSuccess(SuccessModel):
     """Summarize one verified benchmark result."""
 
@@ -604,13 +580,6 @@ class SchemaSuccess(SuccessModel):
     operation: Literal["get_schema"] = "get_schema"  # pyright: ignore[reportIncompatibleVariableOverride]
     name: str
     json_schema: dict[str, Any]
-
-
-class EnvDoctorSuccess(SuccessModel):
-    """Return one healthy active Python-environment diagnosis."""
-
-    operation: Literal["env_doctor"] = "env_doctor"  # pyright: ignore[reportIncompatibleVariableOverride]
-    diagnosis: PythonEnvironmentDiagnosis
 
 
 class CapabilitiesSuccess(SuccessModel):
@@ -801,11 +770,50 @@ class PublishKnowledgeRequest(APIModel):
     record: KnowledgeRecordEnvelope
 
 
-class PublishKnowledgeSuccess(SuccessModel):
-    """Return immutable record and manifest references."""
-
-    operation: Literal["publish_knowledge"] = "publish_knowledge"
-    publication: KnowledgePublicationResult
+# Public type specializations emitted from Ontology.Reduction.
+ArtifactStatusSuccess = Response[
+    Literal["artifact_status"],
+    ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
+]
+CatalogRefreshSuccess = Response[Literal["catalog_refresh"], CatalogRefreshResult]
+CatalogSyncSuccess = Response[Literal["catalog_sync"], CatalogRefreshResult]
+CompareRunsSuccess = ComparisonSuccess[Literal["compare_runs"]]
+EnvDoctorSuccess = Response[Literal["env_doctor"], PythonEnvironmentDiagnosis]
+ExecuteStageSuccess = RunCompletion[Literal["execute_stage"]]
+ExportRunSuccess = Response[Literal["export_run"], RunExportResult]
+KnowledgeRefreshSuccess = Response[Literal["knowledge_refresh"], CatalogRefreshResult]
+KnowledgeSearchSuccess = Response[
+    Literal["search_knowledge"],
+    CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch],
+]
+PlanDiffSuccess = ComparisonSuccess[Literal["plan_diff"]]
+PublicationStatusSuccess = Response[Literal["publication_status"], PublicationStatus]
+PublishKnowledgeSuccess = Response[
+    Literal["publish_knowledge"], KnowledgePublicationResult
+]
+PublishRunJournalSuccess = Response[
+    Literal["publish_run_journal"], JournalPublicationResult
+]
+RestoreSuccess = Response[Literal["restore"], RestoreResult]
+RetryPublicationSuccess = Response[Literal["retry_publication"], PublicationStatus]
+RunManySuccess = Response[Literal["run_many"], ExperimentExecutionResult]
+RunSuccess = RunCompletion[Literal["run"]]
+SearchArtifactsRequest = Search[ArtifactQuery]
+SearchArtifactsSuccess = Response[
+    Literal["search_artifacts"], CatalogPage[CatalogArtifact]
+]
+SearchBenchmarksRequest = Search[BenchmarkQuery]
+SearchBenchmarksSuccess = Response[
+    Literal["search_benchmarks"], CatalogPage[CatalogBenchmark]
+]
+SearchMeasurementsRequest = Search[MeasurementQuery]
+SearchMeasurementsSuccess = Response[
+    Literal["search_measurements"], CatalogPage[CatalogMeasurement]
+]
+SearchRunsRequest = Search[RunQuery]
+SearchRunsSuccess = Response[Literal["search_runs"], CatalogPage[CatalogRun]]
+ValidateResolvedStageSuccess = StageValidation[Literal["validate_resolved_stage"]]
+ValidateStageSuccess = StageValidation[Literal["validate_stage"]]
 
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
@@ -930,22 +938,22 @@ def _local_fetcher(
     return RunFetcher(repository_root, ArtifactStore(repository_root), repository)
 
 
-def validate_stage(request: PathRequest) -> StageValidation[Literal["validate_stage"]]:
+def validate_stage(request: PathRequest) -> ValidateStageSuccess:
     """Validate one authored stage document."""
     with _errors("validate_stage", path=request.path):
         stage = load_stage_spec(request.path)
-    return StageValidation[Literal["validate_stage"]](
+    return ValidateStageSuccess(
         operation="validate_stage", path=request.path, stage_kind=stage.kind
     )
 
 
 def validate_resolved_stage(
     request: PathRequest,
-) -> StageValidation[Literal["validate_resolved_stage"]]:
+) -> ValidateResolvedStageSuccess:
     """Validate a stage result record at the schema boundary."""
     with _errors("validate_resolved_stage", path=request.path):
         stage = load_resolved_stage(request.path)
-    return StageValidation[Literal["validate_resolved_stage"]](
+    return ValidateResolvedStageSuccess(
         operation="validate_resolved_stage", path=request.path, stage_kind=stage.kind
     )
 
@@ -977,7 +985,6 @@ def preflight(request: PreflightRequest) -> PreflightSuccess:
     )
     return PreflightSuccess(
         run_id=report.run_id,
-        ready=report.ready,
         checks=report.checks,
     )
 
@@ -1028,7 +1035,7 @@ def freeze_stage_plan(request: FreezeStagePlanRequest) -> FreezeStagePlanSuccess
 
 def execute_stage(
     request: ExecuteStageRequest,
-) -> RunCompletion[Literal["execute_stage"]]:
+) -> ExecuteStageSuccess:
     """Execute a saved stage through the complete run lifecycle."""
     path = (
         request.stage_spec
@@ -1043,7 +1050,7 @@ def execute_stage(
             timeout_seconds=request.timeout_seconds,
             trusted_source_repositories=request.trusted_source_repositories,
         )
-    return RunCompletion[Literal["execute_stage"]]._from_execution(
+    return ExecuteStageSuccess._from_execution(
         result,
         operation="execute_stage",
         resolved_attempt=result.path.parent
@@ -1185,7 +1192,7 @@ def _execute_run_request(
         )
 
 
-def run_request(request: RunRequest) -> RunCompletion[Literal["run"]]:
+def run_request(request: RunRequest) -> RunSuccess:
     """Execute, publish, and verify one complete run on the active host.
 
     Execute a committed run_spec on the server host and wait for its terminal
@@ -1195,7 +1202,7 @@ def run_request(request: RunRequest) -> RunCompletion[Literal["run"]]:
     """
     repository_root = _root(request.root or request.run_spec.absolute(), "run")
     result = _execute_run_request(repository_root, request, "run")
-    return RunCompletion[Literal["run"]]._from_execution(
+    return RunSuccess._from_execution(
         result,
         operation="run",
         resolved_attempt=(
@@ -1268,7 +1275,7 @@ def plan_diff(request: PlanDiffRequest) -> PlanDiffSuccess:
             left_root=left_root,
             right_root=right_root,
         )
-    return PlanDiffSuccess.model_validate(result, from_attributes=True)
+    return PlanDiffSuccess(operation="plan_diff", **result.model_dump())
 
 
 def status(request: StatusRequest) -> StatusSuccess:
@@ -1323,7 +1330,6 @@ def status(request: StatusRequest) -> StatusSuccess:
     with _errors("status", path=path):
         result = inspect_attempt_status(path)
     return StatusSuccess(
-        path=result.journal,
         details=_redact_public_value(result.details),
         **result.model_dump(include=set(StatusSuccess.model_fields) - {"details"}),
     )
@@ -1363,7 +1369,7 @@ def _public_publication_status(result: PublicationStatus) -> PublicationStatus:
 
 def publication_status(
     request: PublicationRequest,
-) -> Response[Literal["publication_status"], PublicationStatus]:
+) -> PublicationStatusSuccess:
     """Inspect a publication_path returned by execution.
 
     Returns immediately with pending, failed or complete, job counts and safe error
@@ -1375,14 +1381,12 @@ def publication_status(
     # Provider errors may contain endpoint or credential material. The original
     # record remains available to the workspace owner for investigation.
     result = _public_publication_status(result)
-    return Response[Literal["publication_status"], PublicationStatus](
-        operation="publication_status", result=result
-    )
+    return PublicationStatusSuccess(operation="publication_status", result=result)
 
 
 def retry_publication(
     request: PublicationRequest,
-) -> Response[Literal["retry_publication"], PublicationStatus]:
+) -> RetryPublicationSuccess:
     """Resume failed uploads for the existing publication operation.
 
     Inspect publication_status first. Use execute authorization; the original
@@ -1392,14 +1396,12 @@ def retry_publication(
     with _errors("retry_publication", operation_path=path):
         result = recover_publication(path)
     result = _public_publication_status(result)
-    return Response[Literal["retry_publication"], PublicationStatus](
-        operation="retry_publication", result=result
-    )
+    return RetryPublicationSuccess(operation="retry_publication", result=result)
 
 
 def export_run(
     request: ExportRunRequest,
-) -> Response[Literal["export_run"], RunExportResult]:
+) -> ExportRunSuccess:
     """Export one verified terminal run to a portable evidence bundle."""
     repository_root = _root(
         request.root or request.resolved_run.absolute(), "export_run"
@@ -1418,9 +1420,7 @@ def export_run(
             root=repository_root,
             trusted_source_repositories=request.trusted_source_repositories,
         )
-    return Response[Literal["export_run"], RunExportResult](
-        operation="export_run", result=result
-    )
+    return ExportRunSuccess(operation="export_run", result=result)
 
 
 def _policy(repositories: frozenset[str]) -> VerificationPolicy:
@@ -1519,7 +1519,7 @@ def compare_runs(
             )
         )
     result = compare_verified_runs(left, right)
-    return CompareRunsSuccess.model_validate(result, from_attributes=True)
+    return CompareRunsSuccess(operation="compare_runs", **result.model_dump())
 
 
 def verify_benchmark(
@@ -1583,14 +1583,14 @@ def env_doctor(request: APIModel) -> EnvDoctorSuccess:
             message="active Python environment violates strict requirements",
             details={"diagnosis": diagnosis.model_dump(mode="json")},
         )
-    return EnvDoctorSuccess(diagnosis=diagnosis)
+    return EnvDoctorSuccess(operation="env_doctor", result=diagnosis)
 
 
 def get_capabilities(request: APIModel) -> CapabilitiesSuccess:
     """Return installed operations and available execution backends."""
     del request
     return CapabilitiesSuccess(
-        protocol_version=2,
+        protocol_version=3,
         operations=OPERATIONS,
         schemas=tuple(sorted(SCHEMA_REGISTRY)),
         execution_backends=("trusted_local",),
@@ -1615,7 +1615,7 @@ Handler = Callable[[Any], SuccessModel]
 
 def restore_artifacts(
     request: RestoreRequest,
-) -> Response[Literal["restore"], RestoreResult]:
+) -> RestoreSuccess:
     """Restore selected verified artifacts from a saved run.
 
     Specify stage_id and artifact_name, and an optional output destination.
@@ -1646,9 +1646,7 @@ def restore_artifacts(
             artifacts=request.artifacts,
             output=request.output,
         )
-    return Response[Literal["restore"], RestoreResult](
-        operation="restore", result=result
-    )
+    return RestoreSuccess(operation="restore", result=result)
 
 
 def _indexed_artifact(
@@ -1731,10 +1729,7 @@ def artifact_policy(request: ArtifactPolicyRequest) -> ArtifactPolicySuccess:
 
 def artifact_status(
     request: ArtifactStatusRequest,
-) -> Response[
-    Literal["artifact_status"],
-    ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
-]:
+) -> ArtifactStatusSuccess:
     """Observe exact or filtered catalog selections without reading payloads."""
     root = _root(request.root, "artifact_status")
     result: ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus]
@@ -1751,15 +1746,12 @@ def artifact_status(
         result = CatalogPage[ArtifactStorageStatus](
             items=observations, next_cursor=page.next_cursor
         )
-    return Response[
-        Literal["artifact_status"],
-        ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
-    ](operation="artifact_status", result=result)
+    return ArtifactStatusSuccess(operation="artifact_status", result=result)
 
 
 def run_many(
     request: RunManyRequest,
-) -> Response[Literal["run_many"], ExperimentExecutionResult]:
+) -> RunManySuccess:
     """Execute committed run_specs with bounded max_concurrency.
 
     Inspect every result.runs entry, including failed and skipped runs.
@@ -1777,9 +1769,7 @@ def run_many(
             stop_on_failure=request.stop_on_failure,
             trusted_source_repositories=request.trusted_source_repositories,
         )
-    return Response[Literal["run_many"], ExperimentExecutionResult](
-        operation="run_many", result=result
-    )
+    return RunManySuccess(operation="run_many", result=result)
 
 
 def _catalog_run_source(
@@ -1804,7 +1794,7 @@ def catalog_refresh(
     request: CatalogRefreshRequest,
     *,
     fetcher: StorageFetcher | None = None,
-) -> Response[Literal["catalog_refresh"], CatalogRefreshResult]:
+) -> CatalogRefreshSuccess:
     """Verify selected terminal runs and atomically rebuild the local catalog."""
     paths = (*request.run_paths, *request.benchmark_paths)
     repository_root = _root(
@@ -1842,98 +1832,91 @@ def catalog_refresh(
             benchmarks=tuple(benchmarks),
             knowledge_fetcher=knowledge_fetcher,
         )
-    return Response[Literal["catalog_refresh"], CatalogRefreshResult](
-        operation="catalog_refresh", result=result
-    )
+    return CatalogRefreshSuccess(operation="catalog_refresh", result=result)
 
 
 def catalog_sync(
     request: CatalogSyncRequest,
-) -> Response[Literal["catalog_sync"], CatalogRefreshResult]:
+) -> CatalogSyncSuccess:
     """Verify new cloud results and add them to the local catalog."""
     with _errors("catalog_sync"):
         root = _root(request.root, "catalog_sync")
         result = catalog(root=root).sync(
             trusted_source_repositories=request.trusted_source_repositories
         )
-    return Response[Literal["catalog_sync"], CatalogRefreshResult](
-        operation="catalog_sync", result=result
-    )
+    return CatalogSyncSuccess(operation="catalog_sync", result=result)
 
 
 def search_runs(
-    request: Search[RunQuery],
-) -> SearchResult[Literal["search_runs"], CatalogPage[CatalogRun]]:
+    request: SearchRunsRequest,
+) -> SearchRunsSuccess:
     """Find indexed runs by exact experiment, variant and status.
 
     Results are oldest first by completion time and run identity; follow pages for
     the latest matching run.
     """
     repository_root = _root(request.root, "search_runs")
-    return SearchResult[Literal["search_runs"], CatalogPage[CatalogRun]](
-        operation="search_runs", page=catalog(root=repository_root).runs(request.query)
+    return SearchRunsSuccess(
+        operation="search_runs",
+        result=catalog(root=repository_root).runs(request.query),
     )
 
 
 def search_artifacts(
-    request: Search[ArtifactQuery],
-) -> SearchResult[Literal["search_artifacts"], CatalogPage[CatalogArtifact]]:
+    request: SearchArtifactsRequest,
+) -> SearchArtifactsSuccess:
     """Find artifact references by experiment, variant, stage, name, role or digest.
 
     Match each row's run identity to the chosen run.
     """
     repository_root = _root(request.root, "search_artifacts")
-    return SearchResult[Literal["search_artifacts"], CatalogPage[CatalogArtifact]](
+    return SearchArtifactsSuccess(
         operation="search_artifacts",
-        page=catalog(root=repository_root).artifacts(request.query),
+        result=catalog(root=repository_root).artifacts(request.query),
     )
 
 
 def search_measurements(
-    request: Search[MeasurementQuery],
-) -> SearchResult[Literal["search_measurements"], CatalogPage[CatalogMeasurement]]:
+    request: SearchMeasurementsRequest,
+) -> SearchMeasurementsSuccess:
     """Read indexed scalar measurements and original references.
 
     Filter by run_ids, stage_ids or metric_ids. Reuse preserves the original
     measurement occurrence.
     """
     repository_root = _root(request.root, "search_measurements")
-    return SearchResult[
-        Literal["search_measurements"], CatalogPage[CatalogMeasurement]
-    ](
+    return SearchMeasurementsSuccess(
         operation="search_measurements",
-        page=catalog(root=repository_root).measurements(request.query),
+        result=catalog(root=repository_root).measurements(request.query),
     )
 
 
 def search_benchmarks(
-    request: Search[BenchmarkQuery],
-) -> SearchResult[Literal["search_benchmarks"], CatalogPage[CatalogBenchmark]]:
+    request: SearchBenchmarksRequest,
+) -> SearchBenchmarksSuccess:
     """Find indexed verified benchmark results and their candidate run references.
 
     Inspect status and metric evidence.
     """
     repository_root = _root(request.root, "search_benchmarks")
-    return SearchResult[Literal["search_benchmarks"], CatalogPage[CatalogBenchmark]](
+    return SearchBenchmarksSuccess(
         operation="search_benchmarks",
-        page=catalog(root=repository_root).benchmarks(request.query),
+        result=catalog(root=repository_root).benchmarks(request.query),
     )
 
 
 def knowledge_refresh(
     request: KnowledgeRefreshRequest,
-) -> Response[Literal["knowledge_refresh"], CatalogRefreshResult]:
+) -> KnowledgeRefreshSuccess:
     """Refresh knowledge from manifest heads while retaining execution indexes."""
     repository_root = _root(request.root, "knowledge_refresh")
     result = catalog(root=repository_root).refresh_knowledge(request.heads)
-    return Response[Literal["knowledge_refresh"], CatalogRefreshResult](
-        operation="knowledge_refresh", result=result
-    )
+    return KnowledgeRefreshSuccess(operation="knowledge_refresh", result=result)
 
 
 def publish_run_journal(
     request: PublishRunJournalRequest,
-) -> Response[Literal["publish_run_journal"], JournalPublicationResult]:
+) -> PublishRunJournalSuccess:
     """Parse and encode the journal of a saved run."""
     root = _root(request.root or request.resolved_run.absolute(), "publish_run_journal")
     result = publish_saved_journal(
@@ -1943,31 +1926,24 @@ def publish_run_journal(
         root=root,
         trusted_source_repositories=request.trusted_source_repositories,
     )
-    return Response[Literal["publish_run_journal"], JournalPublicationResult](
-        operation="publish_run_journal", result=result
-    )
+    return PublishRunJournalSuccess(operation="publish_run_journal", result=result)
 
 
 def search_knowledge(
     request: KnowledgeSearchRequest,
-) -> SearchResult[
-    Literal["search_knowledge"],
-    CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch],
-]:
+) -> KnowledgeSearchSuccess:
     """Query the catalog with one typed knowledge filter."""
     root = _root(request.root, "search_knowledge")
     page = getattr(catalog(root=root).knowledge, request.query.kind)(request.query)
-    return SearchResult[
-        Literal["search_knowledge"],
-        CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch],
-    ](operation="search_knowledge", page=page)
+    return KnowledgeSearchSuccess(operation="search_knowledge", result=page)
 
 
 def publish_knowledge(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
     """Publish one immutable typed knowledge record."""
     root = _root(request.root, "publish_knowledge")
     return PublishKnowledgeSuccess(
-        publication=open_knowledge(root=root).publish(request.record.value)
+        operation="publish_knowledge",
+        result=open_knowledge(root=root).publish(request.record.value),
     )
 
 
@@ -2044,11 +2020,23 @@ def operation_success_model(operation: OperationName) -> type[SuccessModel]:
     return result
 
 
-SCHEMA_REGISTRY: dict[str, Any] = {
-    model.__name__: model
+_MODELS = {
+    model
     for operation, request in REQUEST_REGISTRY.items()
     for model in (request, operation_success_model(operation))
 }
+# Pydantic also installs parameterized types with implementation-specific names.
+# Only declared public identifiers belong in the researcher-facing protocol.
+SCHEMA_REGISTRY: dict[str, Any] = {
+    name: model
+    for name, model in tuple(globals().items())
+    if name.isidentifier()
+    and not name.startswith("_")
+    and isinstance(model, type)
+    and model in _MODELS
+}
+if len(SCHEMA_REGISTRY) != len(_MODELS) or set(SCHEMA_REGISTRY.values()) != _MODELS:
+    raise RuntimeError("each operation model requires one public schema name")
 SCHEMA_REGISTRY.update(
     {
         "ArtifactPointer": ArtifactPointer,
@@ -2168,11 +2156,7 @@ __all__ = sorted(
         "RestoreRequestReference",
         "dispatch",
         "result_json_bytes",
-        *(model.__name__.split("[")[0] for model in REQUEST_REGISTRY.values()),
-        *(
-            operation_success_model(operation).__name__.split("[")[0]
-            for operation in OPERATIONS
-        ),
+        *(name for name, model in SCHEMA_REGISTRY.items() if model in _MODELS),
         *(
             handler.__name__
             for handler in HANDLER_REGISTRY.values()

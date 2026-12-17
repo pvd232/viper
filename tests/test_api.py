@@ -69,7 +69,7 @@ from viper.execution.results import (
     ExperimentRunResult,
     RunExecutionResult,
 )
-from viper.inspection import PlanChange
+from viper.inspection import Change
 from viper.journal import DurableJournal
 from viper.knowledge import (
     CatalogKnowledgeRecord,
@@ -208,62 +208,62 @@ def test_compare_runs_summary_filters_noise_and_preserves_artifact_changes() -> 
     result = CompareRunsSuccess(
         left_run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
         right_run_id="01BRZ3NDEKTSV4RRFFQ69G5FAV",
-        identical=False,
+        operation="compare_runs",
         changes=(
-            PlanChange(
+            Change(
                 path="benchmark_spec.benchmark_id",
                 kind="added",
                 right="cluster64_hopfield",
             ),
-            PlanChange(
+            Change(
                 path="experiment_spec.experiment_id",
                 kind="changed",
                 left="experiment_v10",
                 right="experiment_v17",
             ),
-            PlanChange(
+            Change(
                 path="run_spec.stages[0].spec.path",
                 kind="changed",
                 left="experiments/a/runs/base/stages/build/spec.yaml",
                 right="experiments/b/runs/base/stages/build/spec.yaml",
             ),
-            PlanChange(
+            Change(
                 path="run_spec.stages[1].spec.path",
                 kind="changed",
                 left="experiments/a/runs/base/stages/train/spec.yaml",
                 right="experiments/b/runs/base/stages/train/spec.yaml",
             ),
-            PlanChange(
+            Change(
                 path="resolved_stages.train.application.sha256",
                 kind="changed",
                 left="e" * 64,
                 right="f" * 64,
             ),
-            PlanChange(
+            Change(
                 path="resolved_stages.train.completed_at",
                 kind="changed",
                 left="2026-09-21T01:00:00Z",
                 right="2026-09-21T02:00:00Z",
             ),
-            PlanChange(
+            Change(
                 path="stage_specs.build.config.cluster_dimensions",
                 kind="changed",
                 left=None,
                 right=64,
             ),
-            PlanChange(
+            Change(
                 path="resolved_stages.train.completion.source.stored_at.commit",
                 kind="changed",
                 left="a" * 40,
                 right="b" * 40,
             ),
-            PlanChange(
+            Change(
                 path="resolved_stages.train.artifacts.model.file.sha256",
                 kind="changed",
                 left="c" * 64,
                 right="d" * 64,
             ),
-            PlanChange(
+            Change(
                 path="measurements[0].value",
                 kind="changed",
                 left=0.57,
@@ -405,9 +405,9 @@ def test_knowledge_operations_match_python_cli_and_mcp(
         {"query": query},
     )
 
-    assert published["publication"]["record"]["sha256"]
-    assert cli_result["page"] == python_result.page.model_dump(mode="json")
-    assert mcp_result.structured_content["page"] == cli_result["page"]
+    assert published["result"]["record"]["sha256"]
+    assert cli_result["result"] == python_result.result.model_dump(mode="json")
+    assert mcp_result.structured_content["result"] == cli_result["result"]
     read_tools = {tool.name for tool in tool_registry("read")}
     execute_tools = {tool.name for tool in tool_registry("execute")}
     assert "search_knowledge" in read_tools
@@ -1137,7 +1137,7 @@ def test_knowledge_query_routes_to_the_selected_catalog_method(
             knowledge=SimpleNamespace(**{request.query.kind: search})
         ),
     )
-    assert search_knowledge(request).page == page
+    assert search_knowledge(request).result == page
     assert calls == [request.query]
 
 
