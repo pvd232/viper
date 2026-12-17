@@ -1,0 +1,344 @@
+"""Register immutable owners and resolve their ordered selections.
+
+The workspace registry is the trust boundary. A successful lookup authenticates
+the stored record. Numerical verification requires independent evidence.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, TypeVar
+
+from ._ontology import (
+    Application,
+    ArtifactRef,
+    Assignment,
+    Data,
+    Definition,
+    Execution,
+    History,
+    MetricResult,
+    ReferenceResult,
+    Result,
+    Verdict,
+    VerificationResult,
+)
+from ._schema import ProtocolModel
+from ._storage_registry import StorageRegistry
+
+__all__ = [
+    "Application",
+    "ArtifactRef",
+    "Assignment",
+    "Catalog",
+    "Data",
+    "Definition",
+    "Execution",
+    "History",
+    "MetricResult",
+    "PublicationError",
+    "Records",
+    "ReferenceResult",
+    "Result",
+    "Verdict",
+    "VerificationResult",
+    "reference",
+]
+
+# Tags are independent of Python module names and the physical store.
+_TAGS: dict[str, type[ProtocolModel]] = {
+    "definition": Definition,
+    "assignment": Assignment,
+    "execution": Execution,
+    "data": Data,
+    "metric": MetricResult,
+    "references": ReferenceResult,
+    "verification": VerificationResult,
+    "history": History,
+}
+_KINDS = {model: tag for tag, model in _TAGS.items()}
+_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS records (
+        digest TEXT PRIMARY KEY NOT NULL, document BLOB NOT NULL
+    ) WITHOUT ROWID""",
+    """CREATE TABLE IF NOT EXISTS bindings (
+        relation TEXT NOT NULL, owner TEXT NOT NULL, position INTEGER NOT NULL,
+        digest TEXT NOT NULL REFERENCES records(digest),
+        PRIMARY KEY (relation, owner, position)
+    ) WITHOUT ROWID""",
+)
+_A = TypeVar("_A")
+
+
+class PublicationError(RuntimeError):
+    """An owner, producer, payload or selector failed authentication."""
+
+
+def _digest(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _encode(value: ProtocolModel) -> bytes:
+    tag = _KINDS.get(type(value))
+    if tag is None:
+        raise PublicationError("unknown record type")
+    return json.dumps(
+        ["viper", 1, tag, value.model_dump(mode="json", warnings="error")],
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+
+def _decode(raw: bytes) -> ProtocolModel:
+    try:
+        magic, version, tag, obj = json.loads(raw)
+        if (magic, version) != ("viper", 1):
+            raise PublicationError("unknown protocol version")
+        record = _TAGS[tag].model_validate_json(json.dumps(obj), strict=True)
+        if _encode(record) != raw:
+            raise PublicationError("noncanonical record")
+        return record
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PublicationError("malformed record") from exc
+
+
+def reference(value: ProtocolModel) -> ArtifactRef:
+    """Compute a candidate address. Only registry lookup proves publication."""
+    return ArtifactRef(digest=_digest(_encode(value)))
+
+
+def _check(ok: bool, reason: str) -> None:
+    if not ok:
+        raise PublicationError(reason)
+
+
+def _unique(names: tuple[str, ...]) -> bool:
+    return len(set(names)) == len(names)
+
+
+class Catalog:
+    """Use the existing VIPER storage registry for immutable record bindings."""
+
+    def __init__(self, registry: StorageRegistry):
+        """Bind to the caller's workspace, including its observation-only policy."""
+        self._registry = registry
+
+    @contextmanager
+    def transaction(self, *, write: bool = False) -> Iterator[Records]:
+        """Commit the whole publication or roll back every staged record."""
+        with self._registry._transaction(write=write) as connection:
+            if write:
+                for statement in _SCHEMA:
+                    connection.execute(statement)
+            yield Records(connection)
+
+
+class Records:
+    """Resolve one consistent catalog snapshot, caching decoded owners locally."""
+
+    def __init__(self, connection: sqlite3.Connection):
+        """Retain only this transaction's authenticated owners."""
+        self._db = connection
+        self._cache: dict[str, ProtocolModel] = {}
+
+    def lookup(
+        self, relation: str, owner: str, position: int = 0
+    ) -> ArtifactRef | None:
+        """Recover an issuance, start, history or final result after interruption."""
+        row = self._db.execute(
+            "SELECT digest FROM bindings WHERE relation=? AND owner=? AND position=?",
+            (relation, owner, position),
+        ).fetchone()
+        return ArtifactRef(digest=row[0]) if row else None
+
+    def _register(
+        self, record: ProtocolModel, *keys: tuple[str, str, int]
+    ) -> ArtifactRef:
+        raw = _encode(record)
+        ref = ArtifactRef(digest=_digest(raw))
+        decoded = _decode(raw)
+        _check(decoded == record, "record changed during encoding")
+        for relation, owner, position in keys:
+            bound = self.lookup(relation, owner, position)
+            _check(bound is None or bound == ref, f"conflicting {relation} binding")
+        current = self._db.execute(
+            "SELECT document FROM records WHERE digest=?", (ref.digest,)
+        ).fetchone()
+        if current is None:
+            self._db.execute("INSERT INTO records VALUES (?,?)", (ref.digest, raw))
+        else:
+            _check(current[0] == raw, "digest collision")
+        self._db.executemany(
+            "INSERT OR IGNORE INTO bindings VALUES (?,?,?,?)",
+            [(*key, ref.digest) for key in keys],
+        )
+        self._cache[ref.digest] = decoded
+        return ref
+
+    def _owner(self, digest: str) -> ProtocolModel:
+        if digest not in self._cache:
+            row = self._db.execute(
+                "SELECT document FROM records WHERE digest=?", (digest,)
+            ).fetchone()
+            if row is None or _digest(row[0]) != digest:
+                raise PublicationError("unknown or changed owner")
+            self._cache[digest] = _decode(row[0])
+        return self._cache[digest]
+
+    def resolve(self, ref: ArtifactRef) -> Any:
+        """Select a value without implicitly following an embedded reference."""
+        value: Any = self._owner(ref.digest)
+        for step in ref.selector:
+            if isinstance(step, int):
+                if isinstance(value, Execution):
+                    value = self.read(value.assignment, Assignment)
+                if isinstance(value, Assignment):
+                    rows = value.calls
+                elif isinstance(value, History):
+                    rows = value.observations
+                else:
+                    raise PublicationError("expected a sequence owner")
+                if not 0 <= step < len(rows):
+                    raise PublicationError("position outside source")
+                value = rows[step]
+            elif isinstance(value, (MetricResult, ReferenceResult)):
+                try:
+                    value = dict(value.fields)[step]
+                except KeyError as exc:
+                    raise PublicationError("undeclared field") from exc
+            else:
+                raise PublicationError("unexpected selector for this source")
+        return value
+
+    def read(
+        self,
+        ref: ArtifactRef,
+        expected: type[_A],
+        *,
+        producer: ArtifactRef | None = None,
+    ) -> _A:
+        """Require the expected type and, for replay, the original producing call."""
+        value = self.resolve(ref)
+        if not isinstance(value, expected):
+            raise PublicationError("unexpected selected type")
+        if producer is not None and (
+            not isinstance(value, Result) or value.producer != producer
+        ):
+            raise PublicationError("substituted producer")
+        return value
+
+    def publish(self, record: Data | Definition) -> ArtifactRef:
+        """Register independent data or a computation with an ordered signature."""
+        if isinstance(record, Definition):
+            _check(
+                bool(record.outputs)
+                and _unique(record.inputs)
+                and _unique(record.outputs)
+                and _unique(record.nullable)
+                and set(record.nullable) <= set(record.outputs)
+                and (not record.nullable or record.purpose == "metric"),
+                "invalid signature",
+            )
+            if record.purpose == "verification":
+                _check(
+                    record.inputs == ("subject", "scope", "evidence")
+                    and record.outputs == ("verdict",),
+                    "invalid verifier signature",
+                )
+        elif not isinstance(record, Data):
+            raise PublicationError("use the owning publication operation")
+        return self._register(record)
+
+    def issue(self, request: Assignment) -> ArtifactRef:
+        """Authorize a fixed sequence and reject attempts to rebind its scope."""
+        _check(bool(request.calls), "empty assignment")
+        for call in request.calls:
+            definition = self.read(call.definition, Definition)
+            _check(
+                tuple(k for k, _ in call.arguments) == definition.inputs,
+                "argument order or membership",
+            )
+            for _, ref in call.arguments:
+                self.resolve(ref)
+        return self._register(request, ("assignment", request.scope, 0))
+
+    def start(self, execution: Execution) -> ArtifactRef:
+        """Record globally distinct worker identities for one issued request."""
+        request = self.read(execution.assignment, Assignment)
+        _check(
+            self.lookup("assignment", request.scope) == execution.assignment,
+            "unissued request",
+        )
+        _check(bool(execution.starts) and _unique(execution.starts), "start identity")
+        return self._register(
+            execution,
+            ("execution", execution.assignment.digest, 0),
+            *(("worker", token, 0) for token in execution.starts),
+        )
+
+    def _validate(self, result: Result) -> tuple[str, int]:
+        ref = result.producer
+        _check(
+            len(ref.selector) == 1 and type(ref.selector[0]) is int,
+            "expected an execution position",
+        )
+        execution = self.read(ArtifactRef(digest=ref.digest), Execution)
+        _check(
+            self.lookup("execution", execution.assignment.digest)
+            == ArtifactRef(digest=ref.digest),
+            "unregistered execution",
+        )
+        call = self.read(ref, Application)
+        definition = self.read(call.definition, Definition)
+        if isinstance(result, VerificationResult):
+            _check(definition.purpose == "verification", "wrong verifier")
+        else:
+            if isinstance(result, MetricResult):
+                _check(definition.purpose == "metric", "wrong metric")
+                for name, bits in result.fields:
+                    _check(
+                        (name in definition.nullable)
+                        if bits is None
+                        else (bits >> 52) & 2047 != 2047,
+                        "invalid binary64",
+                    )
+            elif isinstance(result, ReferenceResult):
+                _check(
+                    definition.purpose in ("stage", "diagnostic", "report"),
+                    "wrong reference-producing computation",
+                )
+                for _, target in result.fields:
+                    self.resolve(target)
+            else:
+                raise PublicationError("unknown result specialization")
+            _check(
+                tuple(k for k, _ in result.fields) == definition.outputs,
+                "output order or membership",
+            )
+        return execution.assignment.digest, int(ref.selector[0])
+
+    def complete(self, result: Result) -> ArtifactRef:
+        """Publish exactly one immutable outcome per issued position."""
+        owner, i = self._validate(result)
+        return self._register(result, ("result", owner, i))
+
+    def seal(self, history: History) -> ArtifactRef:
+        """Preserve positions without publishing a separate owner for each row."""
+        positions = [self._validate(row) for row in history.observations]
+        _check(
+            positions == [(history.scope, i) for i in range(len(positions))],
+            "history position or scope changed",
+        )
+        request = self.read(ArtifactRef(digest=history.scope), Assignment)
+        _check(len(request.calls) == len(positions), "partial history")
+        return self._register(
+            history,
+            ("history", history.scope, 0),
+            *(("result", owner, i) for owner, i in positions),
+        )

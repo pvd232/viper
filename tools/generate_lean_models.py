@@ -320,6 +320,89 @@ EXPRESSION_VERSION = {version}'''
     )
 
 
+def _ontology(
+    records: list[tuple[str, list[tuple[str, str]]]],
+    tags: list[tuple[str, list[str]]],
+) -> str:
+    """Lower Lean wire structures, preserving field order and closed sums."""
+    types = {
+        "Path": "Selector = ()",
+        "Digest": "SHA256",
+        "String": "NonEmptyStr",
+        "Names": "tuple[NonEmptyStr, ...]",
+        "Calls": "tuple[Application, ...]",
+        "Binary": "bytes",
+        "Bindings": "tuple[tuple[NonEmptyStr, ArtifactRef], ...]",
+        "Observations": "tuple[MetricResult, ...]",
+        "Fields": "Fields",
+    }
+    args = {"ArtifactRef": ", Generic[S, T]", "Result": ", Generic[Producer, Fields]"}
+    doc = {
+        "ArtifactRef": "Select an occurrence within one immutable record.",
+        "Definition": "Bind behavior to an ordered signature.",
+        "Application": "Bind named argument references to a frozen definition.",
+        "Assignment": "Preserve the order of calls issued together.",
+        "Execution": "Bind a request to its independent worker starts.",
+        "Data": "Retain opaque bytes under their declared interpretation.",
+        "Verdict": "Record a completed check and its reason.",
+        "Result": "Index an ordered outcome by its producing call.",
+        "History": "Seal a stream once, retaining original observation positions.",
+    }
+    output = f'''"""{HEADER} Ontology.Wire."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Generic, Literal, TypeVar
+
+from pydantic import ConfigDict, Field, StrictStr
+
+from ._portable_types import Binary64
+from ._schema import SHA256, NonEmptyStr, ProtocolModel
+
+S = TypeVar("S")
+T = TypeVar("T")
+Fields = TypeVar("Fields")
+Position = Annotated[int, Field(strict=True, ge=0)]
+Name = Annotated[StrictStr, Field(min_length=1)]
+Selector = tuple[Name | Position, ...]
+'''
+    for tag, members in tags:
+        output += f"{tag} = Literal[{', '.join(map(json.dumps, members))}]\n"
+        types[tag] = tag
+    for record, fields in records:
+        output += f"\n\nclass {record}(ProtocolModel{args.get(record, '')}):\n"
+        output += f'    """{doc[record]}"""\n\n'
+        if record == "Data":
+            output += (
+                '    model_config = ConfigDict(ser_json_bytes="base64", '
+                'val_json_bytes="base64")\n\n'
+            )
+        for name, kind in fields:
+            extra = " = ()" if name == "nullable" else ""
+            annotation = "Producer" if name == "producer" else types[kind]
+            output += f"    {name}: {annotation}{extra}\n"
+        types[record] = record
+        if record == "ArtifactRef":
+            output += '''
+    def select(self, step: str | int) -> ArtifactRef[S, Any]:
+        """Extend a path while keeping the first source digest."""
+        return ArtifactRef(digest=self.digest, selector=(*self.selector, step))
+
+
+Producer = TypeVar("Producer", bound=ArtifactRef)
+'''
+        if record == "Result":
+            output += '''
+
+MetricFields = tuple[tuple[NonEmptyStr, Binary64 | None], ...]
+MetricResult = Result[ArtifactRef, MetricFields]
+ReferenceFields = tuple[tuple[NonEmptyStr, ArtifactRef], ...]
+ReferenceResult = Result[ArtifactRef, ReferenceFields]
+VerificationResult = Result[ArtifactRef, Verdict]
+'''
+    return output
+
+
 def main() -> None:
     """Compare generated files by default. Write them only on explicit request."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -332,6 +415,7 @@ def main() -> None:
             "-q",
             "build",
             "Occurrence",
+            "Ontology.Wire",
             "Portable.Expression",
             "Portable.Rational",
             "Portable.ExpressionTree",
@@ -350,6 +434,7 @@ def main() -> None:
     scalar = data["scalar"]
     tree = data["tree"]
     outputs = {
+        PACKAGE / "_ontology.py": _ontology(**data["ontology"]),
         PACKAGE / "_portable_tree.py": _tree(
             tree["operations"], tree["version"], scalar["operations"]
         ),

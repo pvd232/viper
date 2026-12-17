@@ -24,6 +24,7 @@ from ._metric_signature import (
     check_assignments,
     derive,
 )
+from ._ontology import MetricResult  # noqa: F401
 from ._schema import (
     ProtocolModel,
 )

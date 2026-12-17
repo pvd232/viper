@@ -1,3 +1,4 @@
+import Ontology.Wire
 import Ontology
 import Portable.Certification.Radix
 import Portable.Certification.PackedDiagnostic
@@ -47,6 +48,13 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Ontology.Wire.admit_iff,
+    ``Ontology.Wire.field_order,
+    ``Ontology.Wire.field_unique,
+    ``Ontology.Wire.bind_iff,
+    ``Ontology.Wire.bind_once,
+    ``Ontology.Wire.canonical_iff,
+
     ``Ontology.address_eq_iff,
     ``Ontology.resolve_reference,
     ``Ontology.collision_rejected,

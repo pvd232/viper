@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from ._ontology import ArtifactRef  # noqa: F401
 from ._schema import (
     SHA256,
     AbsolutePath,

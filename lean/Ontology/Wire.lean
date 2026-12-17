@@ -1,0 +1,129 @@
+import Ontology
+
+/-! Concrete record vocabulary for the canonical v1 encoder.
+The host reader checks each path against the decoded source before use. -/
+namespace Ontology.Wire
+
+inductive Segment where
+  | name (value : String)
+  | position (value : Nat)
+  deriving DecidableEq
+
+abbrev Path := List Segment
+
+structure ArtifactRef where
+  digest : Digest
+  selector : Path
+  deriving DecidableEq
+
+abbrev Names := List String
+abbrev Bindings := List (String × ArtifactRef)
+abbrev Words := List (String × Option (BitVec 64))
+abbrev Binary := ByteArray
+
+inductive Purpose where
+  | metric | stage | verification | diagnostic | report
+  deriving DecidableEq
+
+structure Definition where
+  purpose : Purpose
+  implementation : Digest
+  inputs : Names
+  outputs : Names
+  nullable : Names
+
+structure Application where
+  definition : ArtifactRef
+  arguments : Bindings
+
+abbrev Calls := List Application
+structure Assignment where
+  scope : String
+  calls : Calls
+
+structure Execution where
+  assignment : ArtifactRef
+  starts : Names
+
+structure Data where
+  format : String
+  content : Binary
+
+inductive Decision where
+  | passed | failed | inconclusive
+  deriving DecidableEq
+
+structure Verdict where
+  decision : Decision
+  reason : String
+
+structure Result (Fields : Type) where
+  producer : ArtifactRef
+  fields : Fields
+
+abbrev Observations := List (Result Words)
+structure History where
+  scope : String
+  observations : Observations
+
+/-- The erased wire value acquires its index only after checking its producer. -/
+def Admitted {F : Type} (valid : ArtifactRef → F → Prop) :=
+  Ontology.Result ArtifactRef (fun p => { x : F // valid p x })
+
+def admit {F : Type} (valid : ArtifactRef → F → Prop)
+    [∀ p x, Decidable (valid p x)] (r : Result F) : Option (Admitted valid) :=
+  if ok : valid r.producer r.fields then some ⟨r.producer, r.fields, ok⟩ else none
+
+theorem admit_iff {F : Type} (valid : ArtifactRef → F → Prop)
+    [∀ p x, Decidable (valid p x)] (r : Result F) :
+    (admit valid r).isSome = true ↔ valid r.producer r.fields := by
+  unfold admit
+  split <;> simp_all <;> rfl
+
+def validMetric (d : Definition) (fields : Words) : Prop :=
+  d.purpose = .metric ∧ d.outputs ≠ [] ∧ d.outputs.Nodup ∧
+  fields.map Prod.fst = d.outputs ∧
+  ∀ name, (name, none) ∈ fields → name ∈ d.nullable
+
+theorem field_order (d : Definition) (fields : Words) (h : validMetric d fields)
+    (i : Nat) : fields[i]?.map Prod.fst = d.outputs[i]? := by
+  rw [← h.2.2.2.1, List.getElem?_map]
+
+theorem field_unique (d : Definition) (fields : Words) (h : validMetric d fields) :
+    (fields.map Prod.fst).Nodup := h.2.2.2.1.symm ▸ h.2.2.1
+
+/-- One write per issued position. Retrying the same publication is idempotent. -/
+def bind (existing : Option Digest) (candidate : Digest) : Option Digest :=
+  match existing with
+  | none => some candidate
+  | some prior => if prior = candidate then some prior else none
+
+theorem bind_iff (old : Option Digest) (value : Digest) :
+    bind old value = some value ↔ old = none ∨ old = some value := by
+  cases old <;> simp [bind] <;> split <;> simp_all
+
+theorem bind_once (a b : Digest) :
+    bind (bind none a) b = some b ↔ a = b := by simp [bind_iff, show bind none a = some a by rfl]
+
+/-- Accept precisely the canonical spelling of a successful parse. -/
+def canonical {A : Type} (encode : A → ByteArray) (parse : ByteArray → Option A)
+    (roundtrip : ∀ a, parse (encode a) = some a) : Representation A ByteArray where
+  encode := encode
+  decode b := (parse b).filter fun a => encode a == b
+  roundtrip := by intro a; simp [roundtrip]
+  canonical := by
+    intro b a
+    cases h : parse b with
+    | none => simp
+    | some x =>
+      simp
+
+theorem canonical_iff {A : Type} (encode : A → ByteArray) (parse : ByteArray → Option A)
+    (law : ∀ a, parse (encode a) = some a) (bytes : ByteArray) (a : A) :
+    (canonical encode parse law).decode bytes = some a ↔ encode a = bytes := by
+  constructor
+  · exact (canonical encode parse law).canonical bytes a
+  · rintro rfl
+    exact (canonical encode parse law).roundtrip a
+
+end Ontology.Wire

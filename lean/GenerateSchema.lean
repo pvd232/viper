@@ -1,3 +1,4 @@
+import Ontology.Wire
 import Lean.Elab.Term
 import Lean.Data.Json
 import Occurrence
@@ -28,6 +29,24 @@ private def observation : MetaM Json := do
       | throwError "unsupported observation field {field} of type {type}"
     return toJson (field.toString, typeName.toString)
   return .arr fields
+
+/-- Read closed wire aliases and the one generic result binder. -/
+private def ontology : MetaM Json := do
+  let records := #[``Ontology.Wire.ArtifactRef, ``Ontology.Wire.Definition,
+    ``Ontology.Wire.Application, ``Ontology.Wire.Assignment, ``Ontology.Wire.Execution,
+    ``Ontology.Wire.Data, ``Ontology.Wire.Verdict, ``Ontology.Wire.Result, ``Ontology.Wire.History]
+  let rows ← records.mapM fun name => do
+    let fields ← getStructureFields (← getEnv) name |>.mapM fun field => do
+      let info ← getConstInfo (name ++ field)
+      forallTelescope info.type fun _ ty => do
+        let binder ← if ty.isFVar then pure (← ty.fvarId!.getDecl).userName.getString!
+          else if ty.isConst then pure ty.constName!.getString!
+          else throwError "unsupported ontology expression {ty}"
+        return (field.toString, binder)
+    return (name.getString!, fields)
+  let tags ← #[``Ontology.Wire.Purpose, ``Ontology.Wire.Decision].mapM fun name => do
+    return (name.getString!, (← getConstInfoInduct name).ctors.map Name.getString!)
+  return Json.mkObj [("records", toJson rows), ("tags", toJson tags)]
 
 /-- Recognize the two indices of Expr. A vector must use the declared axis
 itself, including when it occurs under another vector operation. -/
@@ -109,6 +128,7 @@ elab "reflectedSchemas" : term => do
   let layers ← getConstInfoInduct ``Portable.Rational.Tree.Layer
   let nodes ← liftMetaM (layers.ctors.mapM operation)
   let schemas := Json.mkObj [
+    ("ontology", ← liftMetaM ontology),
     ("tree", Json.mkObj [("version", toJson 2), ("operations", toJson nodes)]),
     ("scalar", Json.mkObj [("version", toJson 2), ("operations", toJson scalarOps)]),
     ("observation", ← observation),
