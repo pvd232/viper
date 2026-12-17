@@ -1,3 +1,4 @@
+import Portable.Certification.Adaptive
 import Portable.Certification.Moments
 import Portable.Certification.Gram
 import Portable.Certification.Wide
@@ -35,6 +36,10 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Prepared.digit_step,
+    ``Portable.Certification.Prepared.digit_product,
+    ``Portable.Certification.Prepared.digit_norm,
+    ``Portable.Certification.Prepared.grouped_dot,
     ``Portable.Certification.Prepared.sum_planes,
     ``Portable.Certification.Prepared.plane_safe,
     ``Portable.Certification.Prepared.pair_identity,

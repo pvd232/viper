@@ -241,3 +241,91 @@ def test_complete_pair_statistics():
     data = np.array([[2**40, 3], [-(2**40), 5], [2**39, -1]], dtype="<f4")
     bank = _check_moments(_bank(data, [(2, 1), (0, 2), (1, 0)]))
     assert bank.shift and bank.mean() == bank.moments().mean()
+
+
+def _adaptive_rows():
+    """Make full-width high and low planes unsafe, with one odd coordinate."""
+    v = (9 << 45) + (10 << 20)
+    return tuple(
+        tuple((-1) ** (i + j) * (v + int(i == j == 0)) for j in range(128))
+        for i in range(4)
+    )
+
+
+def test_adaptive_prices():
+    """Reprice the same inventory and verify every pair for every winner."""
+    rows = _adaptive_rows()
+    full = ((3, 0), (0, 1), (0, 2), (2, 1), (3, 1), (2, 3))
+    for pairs in (full, full[:-1] + ((1, 0), (2, 2), (0, 1))):
+        target = tuple(
+            sum(a * b for a, b in zip(rows[i], rows[j], strict=True)) for i, j in pairs
+        )
+        inventory = None
+        for name, price in [
+            ("columns", gram.Prices(regroup=0)),
+            ("tiles", gram.Prices()),
+            ("radix", gram.Prices(launch=10**12)),
+            ("integer", gram.Prices(0, 0, 0, 0, 0, 0)),
+        ]:
+            _, _, run = gram._compile(rows, pairs, price)
+            d = run.decision
+            assert d is not None
+            assert d.winner == d.costs.index(min(d.costs))
+            assert d.layouts[d.winner][0] == name
+            if inventory is None:
+                inventory = d.layouts
+            assert d.layouts == inventory
+            assert all(b.bound <= 2**53 for _, bs in inventory for b in bs)
+            assert run() == target and run.total() == sum(target)
+
+
+@pytest.mark.parametrize("price", [-1, 0.5, True])
+def test_adaptive_price_domain(price):
+    """Reject prices outside the nonnegative integer model."""
+    with pytest.raises(ValueError):
+        gram.Prices(gather=price)
+
+
+def test_adaptive_cliff():
+    """Keep the seeded 128-row panel native when one coordinate needs four bits."""
+    data = np.random.default_rng(241717).standard_normal((128, 2000)).astype("<f4")
+    z = (data.astype("f8") * 2**44).astype("i8")
+    assert np.argwhere(z % 16).tolist() == [[112, 272]]
+    pairs = tuple((i, j) for i in range(128) for j in range(i + 1, 128))
+    rows = tuple(map(tuple, z.tolist()))
+    _, bound, run = gram._compile(rows, pairs)
+    assert bound is not None and bound <= 2**53
+    d = run.decision
+    assert d is not None
+    name, groups = d.layouts[d.winner]
+    assert name == "tiles"
+    assert [b.width for b in groups] == [1000, 1000]
+    groups = dict(d.layouts)["columns"]
+    assert [(b.width, b.removed) for b in groups] == [(1999, 4), (1, 0)]
+    result = run()
+    assert run.total() == sum(result)
+    for entry in ((0, 1), (0, 112), (112, 127), (126, 127)):
+        i, j = entry
+        assert result[pairs.index(entry)] == sum(
+            a * b for a, b in zip(rows[i], rows[j], strict=True)
+        )
+
+
+def test_adaptive_variance():
+    """Reconstruct each dot before squaring, including both cross terms."""
+    data = np.full((4, 128), (9 << 45) + (1 << 25), dtype="<f4")
+    data[0, 0] = 1
+    data[1, 1::2] *= -1
+    bank = _check_moments(_bank(data, [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]))
+    d = bank.numerators.decision
+    assert d is not None and d.layouts[d.winner][0] in ("columns", "tiles")
+
+
+def test_adaptive_wide_total():
+    """A large column sum may require a wider energy than the source rows."""
+    rows = ((2**26,),) * 48
+    pairs = tuple((i, j) for i in range(48) for j in range(i + 1, 48))
+    _, _, run = gram._compile(rows, pairs)
+    assert run.total() == len(pairs) * 2**52 == sum(run())
+    d = run.decision
+    assert d is not None and d.layouts[d.winner][1][0].wide_total

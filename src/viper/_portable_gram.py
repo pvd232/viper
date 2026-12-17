@@ -1,7 +1,7 @@
 """Prepare exact CPU Gram evaluations for authenticated direct dot requests."""
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import isqrt
 
@@ -16,6 +16,52 @@ _EXACT = 1 << 53
 _Integers = NDArray[np.int64]
 _Rows = tuple[tuple[int, ...], ...]
 _Pairs = tuple[tuple[int, int], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Prices:
+    """Relative work units for one ordered panel, independent of legality."""
+
+    integer: int = 128
+    native: int = 1
+    gather: int = 4
+    plane: int = 192
+    launch: int = 4096
+    regroup: int = 1
+
+    def __post_init__(self) -> None:
+        """Require the natural-number prices used by the proof."""
+        for v in (
+            self.integer,
+            self.native,
+            self.gather,
+            self.plane,
+            self.launch,
+            self.regroup,
+        ):
+            if type(v) is not int or v < 0:
+                raise ValueError("prices must be nonnegative integers")
+
+
+@dataclass(frozen=True, slots=True)
+class Block:
+    """Describe a coordinate group without retaining its operands."""
+
+    width: int
+    removed: int
+    shift: int
+    planes: int
+    bound: int
+    wide_total: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """Keep checked layouts and scores in their original tie-breaking order."""
+
+    layouts: tuple[tuple[str, tuple[Block, ...]], ...]
+    costs: tuple[int, ...]
+    winner: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +95,7 @@ class _Kernel:
 
     stream: Callable[[], Iterator[int]]
     total: Callable[[], int]
+    decision: Decision | None = None
 
     def __call__(self) -> tuple[int, ...]:
         """Materialize only when the caller requests the individual numerators."""
@@ -106,12 +153,9 @@ def _norm(x: _Integers, peak: int) -> int:
     return max(sum(v * v for v in row.tolist()) for row in x)
 
 
-def _pack(rows: _Rows) -> tuple[_Integers, int, int] | None:
+def _native(z: _Integers) -> tuple[_Integers, int, int] | None:
     """Try one exact plane, then two centered planes with a common radix."""
-    peak = max((abs(v) for row in rows for v in row), default=0)
-    if peak >= 1 << 62:
-        return None
-    z = np.asarray(rows, dtype=np.int64)
+    peak = int(np.abs(z).max(initial=0))
     bound = _norm(z, peak)
     if bound <= _EXACT:
         return z, 0, bound
@@ -134,35 +178,28 @@ def _pack(rows: _Rows) -> tuple[_Integers, int, int] | None:
     return None
 
 
-def _pair_total(
-    rows: _Rows,
-    pairs: _Pairs,
-    demand: int,
-    x: NDArray[np.float64] | None,
-    k: int,
-    bound: int,
-) -> Callable[[], int] | None:
-    """For the complete graph, replace all pair products by row energies."""
-    n = len(rows)
+_Packed = tuple[_Integers, int, int]
+
+
+_Summary = tuple[tuple[int, ...], NDArray[np.float64 | np.int64] | None]
+
+
+def _summary(z: _Integers, packed: _Packed) -> _Summary:
+    """Price and execute the same guarded column sum for a complete panel."""
+    x, k, bound = packed
+    n = len(z)
+    if n * int(np.abs(z).max(initial=0)) <= LIMIT:
+        s = z.sum(axis=0, dtype=np.int64)
+        combined = tuple(s.tolist())
+    else:
+        combined = tuple(sum(col) for col in zip(*z.tolist(), strict=True))
+        return combined, None
     if (
-        len(pairs) != n * (n - 1) // 2
-        or demand != len(pairs)
-        or any(i == j for i, j in pairs)
+        len(x) > 2 * n
+        or n * bound > LIMIT
+        or max(map(abs, combined), default=0) >= 1 << 62
     ):
-        return None
-
-    # Prepare just the column sum. The row energies are computed on every call.
-    combined = tuple(sum(column) for column in zip(*rows, strict=True))
-
-    def integer_total() -> int:
-        # Keep linear work even if the bank has no safe machine representation.
-        whole = sum(v * v for v in combined)
-        diagonal = sum(v * v for row in rows for v in row)
-        return (whole - diagonal) // 2
-
-    if x is None or n * bound > LIMIT or max(map(abs, combined), default=0) >= 1 << 62:
-        return integer_total
-    s = np.asarray(combined, dtype=np.int64)
+        return combined, None
     if k:
         high = (s + (1 << (k - 1))) >> k
         parts = np.stack((high, s - (high << k)))
@@ -172,9 +209,52 @@ def _pair_total(
     # Widen just this small product. Keep the bank in its original format.
     energy = _norm(parts, int(np.abs(parts).max(initial=0)))
     if energy > LIMIT:
-        return integer_total
+        return combined, None
     dtype = np.float64 if energy <= _EXACT else np.int64
     y = np.frombuffer(parts.astype(dtype).tobytes(), dtype=dtype).reshape(parts.shape)
+    return combined, y
+
+
+def _pair_total(
+    rows: _Rows,
+    complete: bool,
+    summary: _Summary | None,
+    x: NDArray[np.float64] | None,
+    k: int,
+    bound: int,
+) -> Callable[[], int] | None:
+    """For the complete graph, replace all pair products by row energies."""
+    n = len(rows)
+    if not complete:
+        return None
+    if x is None:
+        sums = tuple(sum(column) for column in zip(*rows, strict=True))
+
+        def integer_total() -> int:
+            whole = sum(v * v for v in sums)
+            diagonal = sum(v * v for row in rows for v in row)
+            return (whole - diagonal) // 2
+
+        return integer_total
+
+    assert summary is not None
+    combined, y = summary
+
+    # Each plane dot is bounded. Combine cross terms in Python integers.
+    def many_total() -> int:
+        chunks = x.reshape(len(x) // n, n, x.shape[1])[::-1]
+        diagonal = 0
+        for i, a in enumerate(chunks):
+            for j, b in enumerate(chunks[: i + 1]):
+                terms = (a[:, None, :] @ b[:, :, None]).astype(np.int64).reshape(-1)
+                subtotal = (
+                    int(terms.sum()) if n * bound <= LIMIT else sum(terms.tolist())
+                )
+                diagonal += subtotal << ((i + j) * k + int(i != j))
+        return (sum(v * v for v in combined) - diagonal) // 2
+
+    if y is None:
+        return many_total
 
     def total() -> int:
         # Subtract diagonal energies to leave two copies of each unordered pair.
@@ -191,11 +271,156 @@ def _pair_total(
     return total
 
 
-def _compile(rows: _Rows, pairs: _Pairs) -> tuple[int | None, int | None, _Kernel]:
-    """Use dense storage only for a dense set of requested unordered pairs."""
-    size = len(rows)
+_Group = tuple[int, _Integers, _Packed]
+
+
+def _layouts(rows: _Rows, demand: int) -> Iterator[tuple[str, tuple[_Group, ...]]]:
+    """Enumerate exact alternatives before consulting any prices."""
+    yield "integer", ()
+    if 4 * demand < len(rows) ** 2:
+        return
+    peak = max((abs(v) for row in rows for v in row), default=0)
+    if peak >= 1 << 62:
+        return
+    z = np.asarray(rows, dtype=np.int64)
+    packed = _native(z)
+    if packed is not None:
+        yield "split" if packed[1] else "direct", ((0, z, packed),)
+        return
+
+    # A set low bit anywhere in a column limits its lossless right shift.
+    masks = np.bitwise_or.reduce(z, axis=0).tolist()
+    orders = [(v & -v).bit_length() - 1 if v else 62 for v in masks]
+    levels = sorted(set(orders))
+    if len(levels) > 1:
+        cut = levels[1]
+        keep = np.asarray(orders) >= cut
+        bulk = np.ascontiguousarray(z[:, keep] >> cut)
+        tail = np.ascontiguousarray(z[:, ~keep])
+        a, b = _native(bulk), _native(tail)
+        if a is not None and b is not None:
+            yield "columns", ((cut, bulk, a), (0, tail, b))
+
+    # Shorter dots reduce the norm budget needed by each plane.
+    width = z.shape[1]
+    for count in (2, 4, 8):
+        if count > width:
+            break
+        tiles: list[_Group] = []
+        for tile in np.array_split(z, count, axis=1):
+            block = np.ascontiguousarray(tile)
+            packed = _native(block)
+            if packed is None:
+                break
+            tiles.append((0, block, packed))
+        else:
+            yield "tiles", tuple(tiles)
+            break
+
+    # Centered digits fit this bound for any signs or accumulation order.
+    k = isqrt(_EXACT // width).bit_length()
+    if k < 2:
+        return
+    half = 1 << (k - 1)
+    q = z
+    digits = []
+    while int(np.abs(q).max()) > half:
+        high = (q + half) >> k
+        digits.append(q - (high << k))
+        q = high
+    digits.append(q)
+    planes = np.concatenate(digits[::-1])
+    yield "radix", ((0, z, (planes, k, width * half * half)),)
+
+
+def _cost(blocks: tuple[Block, ...], n: int, width: int, count: int, p: Prices) -> int:
+    """Charge for the Gram products, requested gathers and extra setup."""
+    if not blocks:
+        return p.integer * count * width
+    return (
+        sum(
+            b.planes**2 * (p.native * n * n * b.width + p.gather * count)
+            for b in blocks
+        )
+        + p.plane * (sum(b.planes for b in blocks) - 1)
+        + p.launch * (len(blocks) - 1)
+        + (p.regroup * width if any(b.removed for b in blocks) else 0)
+        + p.integer * sum(b.width for b in blocks if b.wide_total)
+    )
+
+
+def _compile(
+    rows: _Rows, pairs: _Pairs, prices: Prices = Prices()
+) -> tuple[int | None, int | None, _Kernel]:
+    """Dispatch the first minimum and release the losing operands."""
+    n = len(rows)
     demand = len({(min(i, j), max(i, j)) for i, j in pairs})
-    packed = _pack(rows) if 4 * demand >= size * size else None
+    options = tuple(_layouts(rows, demand))
+    complete = (
+        len(pairs) == n * (n - 1) // 2
+        and demand == len(pairs)
+        and all(i != j for i, j in pairs)
+    )
+    summaries = tuple(
+        tuple(_summary(z, pack) if complete else None for _, z, pack in groups)
+        for _, groups in options
+    )
+    layouts = tuple(
+        (
+            name,
+            tuple(
+                Block(z.shape[1], e, k, len(x) // n, b, s is not None and s[1] is None)
+                for (e, z, (x, k, b)), s in zip(groups, aux, strict=True)
+            ),
+        )
+        for (name, groups), aux in zip(options, summaries, strict=True)
+    )
+    costs = tuple(_cost(bs, n, len(rows[0]), len(pairs), prices) for _, bs in layouts)
+    winner = costs.index(min(costs))
+    choice = Decision(layouts, costs, winner)
+    groups = options[winner][1]
+    selected = summaries[winner]
+    if len(groups) <= 1:
+        packed = groups[0][2] if groups else None
+        k, bound, kernel = _fixed(
+            rows, pairs, complete, packed, selected[0] if selected else None
+        )
+        return k, bound, replace(kernel, decision=choice)
+
+    # Each dot uses the scale twice. Combine groups before any nonlinear step.
+    parts = tuple(
+        (2 * e, _fixed(rows, pairs, complete, packed, s)[2])
+        for (e, _, packed), s in zip(groups, selected, strict=True)
+    )
+
+    def stream() -> Iterator[int]:
+        if len(parts) == 2:
+            (s, left), (t, right) = parts
+            for a, b in zip(left.stream(), right.stream(), strict=True):
+                yield (a << s) + (b << t)
+            return
+        for values in zip(*(f.stream() for _, f in parts), strict=True):
+            yield sum(v << s for v, (s, _) in zip(values, parts, strict=True))
+
+    def total() -> int:
+        return sum(f.total() << s for s, f in parts)
+
+    return (
+        None,
+        max(b.bound for b in layouts[winner][1]),
+        _Kernel(stream, total, choice),
+    )
+
+
+def _fixed(
+    rows: _Rows,
+    pairs: _Pairs,
+    complete: bool,
+    packed: _Packed | None,
+    summary: _Summary | None,
+) -> tuple[int | None, int | None, _Kernel]:
+    """Bind a previously checked group to its executable kernel."""
+    size = len(rows)
     if packed is None:
 
         def scalar() -> Iterator[int]:
@@ -204,7 +429,7 @@ def _compile(rows: _Rows, pairs: _Pairs) -> tuple[int | None, int | None, _Kerne
                 for i, j in pairs
             )
 
-        linear = _pair_total(rows, pairs, demand, None, 0, 0)
+        linear = _pair_total(rows, complete, summary, None, 0, 0)
         return None, None, _Kernel(scalar, linear or (lambda: sum(scalar())))
 
     z, k, bound = packed
@@ -213,6 +438,24 @@ def _compile(rows: _Rows, pairs: _Pairs) -> tuple[int | None, int | None, _Kerne
     # Flat gather indices preserve order, repetitions, reversals and diagonals.
     width = len(z)
     base = np.array([i * width + j for i, j in pairs], dtype=np.intp)
+    if width > 2 * size:
+        # Multiply all digit planes once, then gather only requested positions.
+        levels = width // size
+        terms = tuple(
+            (size * (i * width + j), (2 * levels - 2 - i - j) * k)
+            for i in range(levels)
+            for j in range(levels)
+        )
+        indices = base + np.array([t for t, _ in terms], dtype=np.intp)[:, None]
+
+        def many_stream() -> Iterator[int]:
+            values = (x @ x.T).take(indices).astype(np.int64).tolist()
+            for group in zip(*values, strict=True):
+                yield sum(v << s for v, (_, s) in zip(group, terms, strict=True))
+
+        linear = _pair_total(rows, complete, summary, x, k, bound)
+        return k, bound, _Kernel(many_stream, linear or (lambda: sum(many_stream())))
+
     offsets = (0, size, size * width, size * (width + 1)) if k else (0,)
     take = base + np.array(offsets, dtype=np.intp)[:, None]
 
@@ -243,11 +486,11 @@ def _compile(rows: _Rows, pairs: _Pairs) -> tuple[int | None, int | None, _Kerne
         a, b, c, d = sums
         return (a << (2 * k)) + ((b + c) << k) + d
 
-    complete = _pair_total(rows, pairs, demand, x, k, bound)
-    return k, bound, _Kernel(stream, complete or total)
+    linear = _pair_total(rows, complete, summary, x, k, bound)
+    return k, bound, _Kernel(stream, linear or total)
 
 
-def prepare(request: cs.Request) -> Gram | None:
+def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
     """Authenticate first. Leave other expressions to the ordinary evaluator."""
     graph = cs.discover(request)
     if any(
@@ -267,5 +510,5 @@ def prepare(request: cs.Request) -> Gram | None:
     for _, root in graph.roots:
         a, b = graph.nodes[root].children
         pairs.append((index[a], index[b]))
-    k, bound, run = _compile(tuple(sources.values()), tuple(pairs))
+    k, bound, run = _compile(tuple(sources.values()), tuple(pairs), prices)
     return Gram(tuple(addr for addr, _ in graph.roots), denominator**2, k, bound, run)
