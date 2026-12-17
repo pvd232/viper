@@ -514,13 +514,8 @@ private def m__portable_expression : Module :=
       ⟨"left", .definition, (.name "VectorExpr"), (some "Field(description='First operand.')")⟩,
       ⟨"right", .definition, (.name "VectorExpr"), (some "Field(description='Second operand.')")⟩
     ], ["_aligned"]⟩,
-    ⟨"Add", .definition, ["Expression"], [
-      ⟨"op", .definition, (.specialize "Literal" [(.name "'add'")]), (some "Field(default='add', description='Node tag.')")⟩,
-      ⟨"left", .definition, (.name "ScalarExpr"), (some "Field(description='First operand.')")⟩,
-      ⟨"right", .definition, (.name "ScalarExpr"), (some "Field(description='Second operand.')")⟩
-    ], []⟩,
-    ⟨"Sub", .definition, ["Expression"], [
-      ⟨"op", .definition, (.specialize "Literal" [(.name "'sub'")]), (some "Field(default='sub', description='Node tag.')")⟩,
+    ⟨"Binary", .definition, ["Expression"], [
+      ⟨"op", .definition, (.specialize "Literal" [(.name "'add'"), (.name "'sub'")]), (some "Field(description='Node tag.')")⟩,
       ⟨"left", .definition, (.name "ScalarExpr"), (some "Field(description='First operand.')")⟩,
       ⟨"right", .definition, (.name "ScalarExpr"), (some "Field(description='Second operand.')")⟩
     ], []⟩,
@@ -791,38 +786,6 @@ private def m__portable_run : Module :=
     ], ["check_evidence", "fields", "exact", "scalar", "__getitem__"]⟩
   ], ["result_path", "_matches", "decode_result", "_read_dependency", "execute", "measure", "_execute", "for_origin", "for_attempt", "_match_output", "_from_pointer", "load", "installed_checker", "_trusted_checker", "trusted_binary", "replay", "_request", "_issue", "_plan", "_result", "_publish", "cite", "read_result", "evidence", "value", "retain_check"]⟩
 
-private def m__portable_scalar : Module :=
-  ⟨"_portable_scalar.py", [
-    ⟨"Constant", .definition, ["Expression"], [
-      ⟨"op", .definition, (.specialize "Literal" [(.name "'literal'")]), (some "Field(default='literal', description='Node tag.')")⟩,
-      ⟨"value", .definition, (.name "Rational"), (some "Field(description='Exact rational constant.')")⟩
-    ], []⟩,
-    ⟨"ScalarInput", .definition, ["Expression"], [
-      ⟨"op", .definition, (.specialize "Literal" [(.name "'scalarInput'")]), (some "Field(default='scalarInput', description='Node tag.')")⟩,
-      ⟨"binding", .definition, (.name "NonEmptyStr"), (some "Field(description='Name of the scalar in the verified input environment.')")⟩
-    ], []⟩,
-    ⟨"Add", .definition, ["Expression"], [
-      ⟨"op", .definition, (.specialize "Literal" [(.name "'add'")]), (some "Field(default='add', description='Node tag.')")⟩,
-      ⟨"left", .definition, (.name "ScalarExpr"), (some "Field(description='First operand.')")⟩,
-      ⟨"right", .definition, (.name "ScalarExpr"), (some "Field(description='Second operand.')")⟩
-    ], []⟩,
-    ⟨"Sub", .definition, ["Expression"], [
-      ⟨"op", .definition, (.specialize "Literal" [(.name "'sub'")]), (some "Field(default='sub', description='Node tag.')")⟩,
-      ⟨"left", .definition, (.name "ScalarExpr"), (some "Field(description='First operand.')")⟩,
-      ⟨"right", .definition, (.name "ScalarExpr"), (some "Field(description='Second operand.')")⟩
-    ], []⟩,
-    ⟨"Mul", .definition, ["Expression"], [
-      ⟨"op", .definition, (.specialize "Literal" [(.name "'mul'")]), (some "Field(default='mul', description='Node tag.')")⟩,
-      ⟨"left", .definition, (.name "ScalarExpr"), (some "Field(description='First operand.')")⟩,
-      ⟨"right", .definition, (.name "ScalarExpr"), (some "Field(description='Second operand.')")⟩
-    ], []⟩,
-    ⟨"Div", .definition, ["Expression"], [
-      ⟨"op", .definition, (.specialize "Literal" [(.name "'div'")]), (some "Field(default='div', description='Node tag.')")⟩,
-      ⟨"left", .definition, (.name "ScalarExpr"), (some "Field(description='First operand.')")⟩,
-      ⟨"right", .definition, (.name "ScalarExpr"), (some "Field(description='Second operand.')")⟩
-    ], []⟩
-  ], []⟩
-
 private def m__portable_scalar_inputs : Module :=
   ⟨"_portable_scalar_inputs.py", [
     ⟨"SourceBinding", .application, ["ProtocolModel"], [
@@ -853,16 +816,11 @@ private def m__portable_scalar_inputs : Module :=
       ⟨"positions", .arguments, (.specialize "tuple" [(.name "Natural"), (.name "...")]), (some "Field(description='Distinct authorized source columns in request order.')")⟩,
       ⟨"reduction", .arguments, (.name "_Reduction"), (some "Field(description='Exact coordinatewise operation on the selected rows.')")⟩
     ], []⟩,
-    ⟨"_Plan", .definition, ["ProtocolModel"], [
+    ⟨"ExpressionPlan", .definition, ["ProtocolModel"], [
       ⟨"version", .context, (.specialize "Literal" [(.name "2")]), (some "Field(description='Scalar language version.')")⟩,
       ⟨"bindings", .arguments, (.specialize "tuple" [(.either (.either (.either (.either (.name "GeometryBinding") (.name "ReducedBinding")) (.name "IndexedBinding")) (.name "SourceBinding")) (.name "Binding")), (.name "...")]), (some "Field(description='One entry per name in first-use order.')")⟩,
       ⟨"source", .source, (.either (.name "Pin") (.name "None")), (some "Field(description='Producer identity, absent for constants.')")⟩,
-      ⟨"checker", .evidence, (.name "FileIdentity"), (some "Field(description='Executable approved for this plan.')")⟩
-    ], []⟩,
-    ⟨"ScalarPlan", .definition, ["_Plan"], [
-      ⟨"expression", .definition, (.name "ScalarExpr"), (some "Field(description='Original formula before rewriting.')")⟩
-    ], []⟩,
-    ⟨"ExpressionPlan", .definition, ["_Plan"], [
+      ⟨"checker", .evidence, (.name "FileIdentity"), (some "Field(description='Executable approved for this plan.')")⟩,
       ⟨"expression", .definition, (.name "Node"), none⟩
     ], []⟩
   ], ["_selections", "_binding_fields", "evaluate"]⟩
@@ -1006,6 +964,14 @@ private def m__portable_trace : Module :=
 
 private def m__portable_tree : Module :=
   ⟨"_portable_tree.py", [
+    ⟨"Constant", .definition, ["Expression"], [
+      ⟨"op", .definition, (.specialize "Literal" [(.name "'literal'")]), (some "Field(default='literal', description='Node tag.')")⟩,
+      ⟨"value", .definition, (.name "Rational"), (some "Field(description='Exact rational constant.')")⟩
+    ], []⟩,
+    ⟨"ScalarInput", .definition, ["Expression"], [
+      ⟨"op", .definition, (.specialize "Literal" [(.name "'scalarInput'")]), (some "Field(default='scalarInput', description='Node tag.')")⟩,
+      ⟨"binding", .definition, (.name "NonEmptyStr"), (some "Field(description='Name of the scalar in the verified input environment.')")⟩
+    ], []⟩,
     ⟨"Binary", .definition, ["Expression"], [
       ⟨"op", .definition, (.specialize "Literal" [(.name "'add'"), (.name "'sub'"), (.name "'mul'"), (.name "'div'"), (.name "'dot'"), (.name "'squaredDistance'")]), (some "Field(description='Node tag.')")⟩,
       ⟨"left", .definition, (.name "Node"), (some "Field(description='First operand.')")⟩,
@@ -1661,7 +1627,7 @@ private def m_authoring : Module :=
       ⟨"source", .source, (.name "GitSource"), none⟩,
       ⟨"env", .definition, (.name "EnvSpec"), none⟩,
       ⟨"reproducibility", .definition, (.name "RuntimeSpec"), none⟩,
-      ⟨"execution_policy", .definition, (.name "ExecutionPolicyRef"), (some "Field(description='Policy selected during authoring')")⟩
+      ⟨"execution_policy", .definition, (.name "ExecutionMode"), (some "Field(description='Policy selected during authoring')")⟩
     ], []⟩,
     ⟨"FrozenPlanFiles", .value, ["BaseModel"], [
       ⟨"run", .producer, (.name "RunPlan"), (some "Field(description='Compiled run specification saved by freezing.')")⟩,
@@ -2600,7 +2566,7 @@ private def m_knowledge : Module :=
       ⟨"kind", .context, (.name "JournalEvidenceKind"), none⟩,
       ⟨"reference", .fields, (.name "ResolvedFileRef"), none⟩,
       ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩
-    ], []⟩,
+    ], ["require_occurrence"]⟩,
     ⟨"JournalSource", .view, ["ProtocolModel"], [
       ⟨"document", .fields, (.name "ResolvedFileRef"), (some "Field(description='Retained original UTF-8 Markdown revision.')")⟩,
       ⟨"byte_start", .fields, (.name "int"), (some "Field(ge=0, description='Inclusive byte offset of the exact passage.')")⟩,
@@ -2725,13 +2691,6 @@ private def m_knowledge : Module :=
       ⟨"source", .source, (.name "CatalogKnowledgeRecord"), none⟩,
       ⟨"vector", .fields, (.name "ResolvedFileRef"), none⟩,
       ⟨"distance", .fields, (.name "float"), (some "Field(ge=0.0, allow_inf_nan=False)")⟩
-    ], []⟩,
-    ⟨"KnowledgePage", .view, ["BaseModel"], [
-      ⟨"items", .fields, (.specialize "tuple" [(.name "CatalogKnowledgeRecord"), (.name "...")]), none⟩,
-      ⟨"next_cursor", .fields, (.either (.name "str") (.name "None")), (some "None")⟩
-    ], []⟩,
-    ⟨"SimilarityPage", .view, ["BaseModel"], [
-      ⟨"items", .fields, (.specialize "tuple" [(.name "SimilarityMatch"), (.name "...")]), none⟩
     ], []⟩,
     ⟨"KnowledgeStore", .implementation, [], [], ["__init__", "_previous", "publish"]⟩
   ], ["diagnostic_component_sha256", "knowledge"]⟩
@@ -3043,14 +3002,13 @@ private def m_reuse : Module :=
       ⟨"files", .storage, (.specialize "tuple" [(.name "ReuseFileIdentity"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], ["validate_members"]⟩,
     ⟨"StageReuseKey", .value, ["ProtocolModel"], [
-      ⟨"schema_version", .context, (.specialize "Literal" [(.name "5")]), (some "5")⟩,
+      ⟨"schema_version", .context, (.specialize "Literal" [(.name "6")]), (some "6")⟩,
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
       ⟨"stage_sha256", .value, (.name "SHA256"), none⟩,
       ⟨"inputs", .arguments, (.specialize "tuple" [(.name "ReuseInputIdentity"), (.name "...")]), none⟩,
       ⟨"seed", .value, (.name "RNGSeed"), none⟩,
       ⟨"env_sha256", .value, (.name "SHA256"), none⟩,
       ⟨"reproducibility_sha256", .value, (.name "SHA256"), none⟩,
-      ⟨"policy_version", .value, (.name "int"), (some "Field(default=1, ge=1, exclude_if=lambda version: version == 1)")⟩,
       ⟨"metric_sha256s", .value, (.specialize "tuple" [(.name "SHA256"), (.name "...")]), none⟩
     ], []⟩,
     ⟨"ReusedStageFile", .locator, ["ProtocolModel"], [
@@ -3143,7 +3101,7 @@ private def m_runs : Module :=
       ⟨"source", .source, (.name "GitSource"), none⟩,
       ⟨"env", .definition, (.name "EnvSpec"), none⟩,
       ⟨"reproducibility", .definition, (.name "RuntimeSpec"), none⟩,
-      ⟨"execution_policy", .definition, (.name "ExecutionPolicyRef"), (some "Field(description='Selected execution policy for the run')")⟩,
+      ⟨"execution_policy", .definition, (.name "ExecutionMode"), (some "Field(description='Selected execution policy for the run')")⟩,
       ⟨"stages", .definition, (.specialize "tuple" [(.name "RunStageRef"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"estimator", .definition, (.name "StageArtifactRef"), (some "Field(description='Selected model for a benchmarked run or terminal artifact for an unbenchmarked run.')")⟩
     ], ["validate_common_invariants"]⟩,
@@ -3242,10 +3200,6 @@ private def m_runtime : Module :=
       ⟨"threads", .constraints, (.name "int"), (some "Field(default=1, ge=1)")⟩,
       ⟨"numpy_randomness", .constraints, (.name "NumPyRandomnessSpec"), (some "Field(default_factory=lambda: NumPyRandomnessSpec(capture_legacy_global=True))")⟩,
       ⟨"jax_keys", .constraints, (.specialize "dict" [(.name "HumanId"), (.name "JaxPRNGImplementation")]), (some "Field(default_factory=dict, exclude_if=lambda value: not value)")⟩
-    ], []⟩,
-    ⟨"ExecutionPolicyRef", .authorization, ["ProtocolModel"], [
-      ⟨"mode", .context, (.specialize "Literal" [(.name "'reproducible'"), (.name "'relaxed'"), (.name "'custom'")]), (some "Field(description='Preset used to select settings, or custom for caller settings.')")⟩,
-      ⟨"version", .context, (.specialize "Literal" [(.name "1"), (.name "2")]), (some "Field(default=1, description='Version of the numerical startup policy.')")⟩
     ], []⟩,
     ⟨"GeneratorInitializationReceipt", .evidence, ["ProtocolModel"], [
       ⟨"family", .evidence, (.name "GeneratorFamily"), none⟩,
@@ -3397,7 +3351,7 @@ private def m_runtime : Module :=
       ⟨"jax_keys", .context, (.specialize "dict" [(.name "str"), (.name "JaxKey")]), none⟩,
       ⟨"generators", .context, (.specialize "tuple" [(.name "GeneratorInitializationReceipt"), (.name "...")]), none⟩
     ], []⟩
-  ], ["_preset_settings", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "validate_execution_policy", "observe_runtime_controls", "validate_execution_backend", "validate_execution_environment", "_gce_metadata", "_gce_provisioning_id", "_gce_resource_name", "observe_gce_provisioning", "_thread_variables", "process_environment", "child_process_environment", "_sha256", "_numpy_state_bytes", "_startup_environment", "diagnose_python_env", "observe_python_env", "apply_reproducibility", "observe_process_startup", "_numpy_build_dependency", "_instruction_features", "select_cuda_device", "_observe_execution", "observe_local_execution", "observe_gce_execution", "observe_execution", "autocast_context"]⟩
+  ], ["_preset_settings", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "validate_execution_policy", "observe_runtime_controls", "validate_execution_backend", "validate_execution_environment", "_gce_metadata", "_gce_provisioning_id", "_gce_resource_name", "observe_gce_provisioning", "process_environment", "child_process_environment", "_sha256", "_numpy_state_bytes", "_startup_environment", "diagnose_python_env", "observe_python_env", "apply_reproducibility", "observe_process_startup", "_numpy_build_dependency", "_instruction_features", "select_cuda_device", "_observe_execution", "observe_local_execution", "observe_gce_execution", "observe_execution", "autocast_context"]⟩
 
 private def m_serialization : Module :=
   ⟨"serialization.py", [
@@ -3663,7 +3617,6 @@ def library : List Module := [
   m__portable_results,
   m__portable_reuse,
   m__portable_run,
-  m__portable_scalar,
   m__portable_scalar_inputs,
   m__portable_scheduling,
   m__portable_sharing,

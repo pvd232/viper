@@ -1229,8 +1229,7 @@ def test_execution_policy_plan_defaults_to_reproducible() -> None:
         env=baseline.env,
     )
     assert selected.execution_policy is not None
-    assert selected.execution_policy.mode == "reproducible"
-    assert selected.execution_policy.version == 2
+    assert selected.execution_policy == "reproducible"
     assert isinstance(selected.reproducibility, ReproducibilitySpec)
     assert selected.reproducibility.determinism.deterministic_algorithms is True
     with pytest.raises(ValidationError):
@@ -1256,7 +1255,7 @@ def test_execution_policy_plan_relaxed_with_parallelism() -> None:
         parallelism=resources,
     )
     assert selected.execution_policy is not None
-    assert selected.execution_policy.mode == "relaxed"
+    assert selected.execution_policy == "relaxed"
     assert isinstance(selected.reproducibility, ReproducibilitySpec)
     assert selected.reproducibility.determinism.deterministic_algorithms is False
     assert selected.reproducibility.parallelism == resources
@@ -1279,7 +1278,7 @@ def test_execution_policy_plan_custom_is_detached() -> None:
     )
     settings.numpy_randomness.generators.clear()
     assert selected.execution_policy is not None
-    assert selected.execution_policy.mode == "custom"
+    assert selected.execution_policy == "custom"
     assert selected.reproducibility.numpy_randomness.generators == expected_generators
 
 
@@ -1299,14 +1298,17 @@ def test_policy_persistence_consistency(tmp_path: Path) -> None:
     for mode in ("reproducible", "relaxed"):
         policy, settings = resolve_execution_policy(mode)
         payload.update(
-            execution_policy=policy.model_dump(mode="json"),
+            execution_policy=policy,
             reproducibility=settings.model_dump(mode="json"),
         )
         restored = RunPlan.model_validate(payload)
-        assert restored.execution_policy.mode == mode
+        assert restored.execution_policy == mode
         assert restored.reproducibility == settings
 
     payload["execution_policy"] = {"mode": "reproducible", "version": 1}
+    with pytest.raises(ValidationError, match="execution_policy"):
+        RunPlan.model_validate(payload)
+    payload["execution_policy"] = "reproducible"
     with pytest.raises(ValidationError, match="saved numerical settings"):
         RunPlan.model_validate(payload)
 
@@ -1317,7 +1319,7 @@ def test_policy_persistence_replay(tmp_path: Path) -> None:
     policy, settings = resolve_execution_policy("relaxed")
     payload = compiled.run.model_dump(mode="json")
     payload.update(
-        execution_policy=policy.model_dump(mode="json"),
+        execution_policy=policy,
         reproducibility=settings.model_dump(mode="json"),
     )
     saved = serialize_document(RunPlan.model_validate(payload))

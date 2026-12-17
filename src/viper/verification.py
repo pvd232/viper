@@ -689,7 +689,6 @@ def _rebuilt_reuse_key(
             seed=plan.run.seed,
             env=stage.env or plan.run.env,
             reproducibility=plan.run.reproducibility,
-            policy_version=plan.run.execution_policy.version,
             metrics=metrics,
             lockfile=lockfile,
         )

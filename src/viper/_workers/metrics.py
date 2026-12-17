@@ -122,7 +122,6 @@ def main(argv: list[str] | None = None) -> int:
                 initialization=initialization,
                 reproducibility=context.run.reproducibility,
                 backend=effective_environment.compute.kind,
-                policy_version=context.run.execution_policy.version,
             )
             value = float(
                 callable_metric(

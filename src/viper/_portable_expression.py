@@ -66,18 +66,10 @@ class Dot(Expression):
         return self
 
 
-class Add(Expression):
-    """Add two scalar expressions."""
+class Binary(Expression):
+    """Apply a binary operation to two scalar expressions."""
 
-    op: Literal["add"] = Field(default="add", description="Node tag.")
-    left: ScalarExpr = Field(description="First operand.")
-    right: ScalarExpr = Field(description="Second operand.")
-
-
-class Sub(Expression):
-    """Subtract the right scalar from the left scalar."""
-
-    op: Literal["sub"] = Field(default="sub", description="Node tag.")
+    op: Literal["add", "sub"] = Field(description="Node tag.")
     left: ScalarExpr = Field(description="First operand.")
     right: ScalarExpr = Field(description="Second operand.")
 
@@ -91,11 +83,10 @@ class Scale(Expression):
 
 
 VectorExpr = Annotated[Input | Mean | VectorSub, Field(discriminator="op")]
-ScalarExpr = Annotated[Dot | Add | Sub | Scale, Field(discriminator="op")]
+ScalarExpr = Annotated[Dot | Binary | Scale, Field(discriminator="op")]
 
 # Resolve recursive annotations after defining both unions.
 VectorSub.model_rebuild()
 Dot.model_rebuild()
-Add.model_rebuild()
-Sub.model_rebuild()
+Binary.model_rebuild()
 Scale.model_rebuild()

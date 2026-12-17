@@ -73,16 +73,13 @@ class ReuseInputIdentity(ProtocolModel):
 class StageReuseKey(ProtocolModel):
     """Bind one versioned computation to its stage-scoped reuse selection."""
 
-    schema_version: Literal[5] = 5
+    schema_version: Literal[6] = 6
     stage_id: StageId
     stage_sha256: SHA256
     inputs: tuple[ReuseInputIdentity, ...]
     seed: RNGSeed
     env_sha256: SHA256
     reproducibility_sha256: SHA256
-    policy_version: int = Field(
-        default=1, ge=1, exclude_if=lambda version: version == 1
-    )
     metric_sha256s: tuple[SHA256, ...]
 
 

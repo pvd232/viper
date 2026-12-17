@@ -41,12 +41,11 @@ and version-3 split producer bindings.
 
 ## Numerical startup evidence
 
-New PyTorch plans use execution policy version 2. Each stage and independent
+The plan records its numerical mode and resolved settings. Each PyTorch stage and independent
 metric worker sets `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS`,
 `VECLIB_MAXIMUM_THREADS`, and `BLIS_NUM_THREADS` before Python starts. Verification
 compares the values read at invocation with the plan's `torch_intraop_threads`.
-Version 1 PyTorch plans retain their original OpenMP and MKL checks.
-The policy version distinguishes the two sets of results during stage reuse.
+Reuse keys use schema version 6 and reject prior startup contracts.
 
 For PyTorch CUDA workers, `startup.observed_controls.cuda` records the preferred
 linear algebra and BLAS libraries and the values of `NVIDIA_TF32_OVERRIDE` and

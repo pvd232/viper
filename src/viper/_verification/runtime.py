@@ -73,7 +73,6 @@ def verify_process_startup(
     startup: ProcessStartupReceipt,
     *,
     metric: bool = False,
-    policy_version: int = 2,
 ) -> None:
     """Verify all startup controls and generator multiplicities for one process."""
     subject = "metric worker" if metric else f"stage {stage_id!r}"
@@ -98,8 +97,7 @@ def verify_process_startup(
             )
         cuda_ordinal = int(recorded_cuda)
         if (
-            policy_version >= 2
-            and isinstance(startup.observed_controls, RuntimeControlsReceipt)
+            isinstance(startup.observed_controls, RuntimeControlsReceipt)
             and startup.observed_controls.cuda is None
         ):
             raise VerificationError(f"{subject} startup omitted CUDA controls")
@@ -108,7 +106,6 @@ def verify_process_startup(
         reproducibility,
         compute,
         cuda_ordinal=cuda_ordinal,
-        policy_version=policy_version,
     )
     if startup.env != expected_environment:
         raise VerificationError(f"{subject} startup env differs from the plan")

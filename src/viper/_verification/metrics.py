@@ -137,7 +137,6 @@ def _verify_metric_worker_runtime(
         compute,
         receipt.startup,
         metric=True,
-        policy_version=run.execution_policy.version,
     )
     effective_environment = stage.env or run.env
     if receipt.python_env != effective_environment.python_env:

@@ -86,12 +86,12 @@ from .journals import JournalPublicationResult
 from .journals import publish_run_journal as publish_saved_journal
 from .knowledge import (
     AssertionQuery,
+    CatalogKnowledgeRecord,
     DiagnosticQuery,
-    KnowledgePage,
     KnowledgePublicationResult,
     KnowledgeQuery,
     KnowledgeRecordEnvelope,
-    SimilarityPage,
+    SimilarityMatch,
     SimilarityQuery,
 )
 from .knowledge import knowledge as open_knowledge
@@ -1950,13 +1950,17 @@ def publish_run_journal(
 
 def search_knowledge(
     request: KnowledgeSearchRequest,
-) -> SearchResult[Literal["search_knowledge"], KnowledgePage | SimilarityPage]:
+) -> SearchResult[
+    Literal["search_knowledge"],
+    CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch],
+]:
     """Query the catalog with one typed knowledge filter."""
     root = _root(request.root, "search_knowledge")
     page = getattr(catalog(root=root).knowledge, request.query.kind)(request.query)
-    return SearchResult[Literal["search_knowledge"], KnowledgePage | SimilarityPage](
-        operation="search_knowledge", page=page
-    )
+    return SearchResult[
+        Literal["search_knowledge"],
+        CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch],
+    ](operation="search_knowledge", page=page)
 
 
 def publish_knowledge(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:

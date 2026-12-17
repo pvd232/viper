@@ -347,7 +347,6 @@ def execute_stage_process(
         run.seed,
         run.reproducibility,
         (stage_spec.env or run.env).compute,
-        policy_version=run.execution_policy.version,
     )
     runtime_root = root / ".viper" / "runtime"
     runtime_root.mkdir(parents=True, exist_ok=True)

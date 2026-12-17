@@ -59,7 +59,6 @@ from viper.runtime import (
     CPUComputeSpec,
     CUDABackendContext,
     CUDAComputeSpec,
-    ExecutionPolicyRef,
     LocalEnvSpec,
 )
 from viper.serialization import (
@@ -282,7 +281,7 @@ def _freeze_signal_plan(
                 source=source,
                 env=environment,
                 reproducibility=reproducibility(),
-                execution_policy=ExecutionPolicyRef(mode="custom"),
+                execution_policy="custom",
             ),
             root=root,
         )

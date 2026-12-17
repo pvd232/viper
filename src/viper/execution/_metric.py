@@ -99,7 +99,6 @@ def execute_metric_process(
         run.seed,
         run.reproducibility,
         (stage.env or run.env).compute,
-        policy_version=run.execution_policy.version,
     )
 
     runtime_root = root / ".viper" / "runtime"

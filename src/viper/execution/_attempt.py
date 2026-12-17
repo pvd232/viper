@@ -770,7 +770,6 @@ def execute_attempt(
                             seed=run.seed,
                             env=effective_environment,
                             reproducibility=run.reproducibility,
-                            policy_version=run.execution_policy.version,
                             metrics=metric_specs,
                             lockfile=resolved_lockfile,
                         )

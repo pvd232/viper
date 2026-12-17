@@ -101,6 +101,13 @@ class JournalEvidence(ProtocolModel):
     reference: ResolvedFileRef
     citation: ArtifactRef | None = Field(default=None, exclude_if=lambda x: x is None)
 
+    @model_validator(mode="after")
+    def require_occurrence(self) -> Self:
+        """A scalar citation must identify its original occurrence."""
+        if self.kind == "measurement" and self.citation is None:
+            raise ValueError("measurement evidence requires a citation")
+        return self
+
 
 class JournalSource(ProtocolModel):
     """Locate an exact UTF-8 passage within a retained Markdown revision."""
@@ -478,23 +485,6 @@ class SimilarityMatch(BaseModel):
     distance: float = Field(ge=0.0, allow_inf_nan=False)
 
 
-class KnowledgePage(BaseModel):
-    """Return one deterministic page of knowledge records."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    items: tuple[CatalogKnowledgeRecord, ...]
-    next_cursor: str | None = None
-
-
-class SimilarityPage(BaseModel):
-    """Return one bounded exact-distance result."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    items: tuple[SimilarityMatch, ...]
-
-
 class KnowledgeStore:
     """Publish knowledge records and one immutable manifest chain."""
 
@@ -609,7 +599,6 @@ __all__ = [
     "JournalEvidenceKind",
     "JournalVectorView",
     "KnowledgeManifest",
-    "KnowledgePage",
     "KnowledgeQuery",
     "KnowledgePublicationResult",
     "KnowledgeRecord",
@@ -618,7 +607,6 @@ __all__ = [
     "KnowledgeStore",
     "KnowledgeVector",
     "SimilarityMatch",
-    "SimilarityPage",
     "SimilarityQuery",
     "VectorViewId",
     "VectorViewSpec",

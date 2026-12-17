@@ -81,8 +81,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_expression.Mean': ('definition', (('definition', 'op'), ('definition', 'collection_name'), ('definition', 'axis'), ('definition', 'expected_positions'))),  # noqa: E501
     'viper._portable_expression.VectorSub': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
     'viper._portable_expression.Dot': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
-    'viper._portable_expression.Add': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
-    'viper._portable_expression.Sub': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
+    'viper._portable_expression.Binary': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
     'viper._portable_expression.Scale': ('definition', (('definition', 'op'), ('definition', 'factor'), ('definition', 'operand'))),  # noqa: E501
     'viper._portable_gram.Prices': ('implementation', (('behavior', 'integer'), ('behavior', 'native'), ('behavior', 'gather'), ('behavior', 'plane'), ('behavior', 'launch'), ('behavior', 'regroup'))),  # noqa: E501
     'viper._portable_gram.Block': ('implementation', (('behavior', 'width'), ('behavior', 'removed'), ('behavior', 'shift'), ('behavior', 'planes'), ('behavior', 'bound'), ('behavior', 'wide_total'))),  # noqa: E501
@@ -120,21 +119,13 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_results.Report': ('view', (('fields', 'title'), ('context', 'kind'), ('selector', 'field'), ('fields', 'diagnostics'), ('fields', 'cells'))),  # noqa: E501
     'viper._portable_results._Session': ('implementation', ()),  # noqa: E501
     'viper._portable_run.MetricEvidence': ('evidence', (('context', 'schema_version'), ('storage', 'path'), ('evidence', 'authorization'), ('evidence', 'calculation'), ('source', 'source'), ('evidence', 'checker'))),  # noqa: E501
-    'viper._portable_scalar.Constant': ('definition', (('definition', 'op'), ('definition', 'value'))),  # noqa: E501
-    'viper._portable_scalar.ScalarInput': ('definition', (('definition', 'op'), ('definition', 'binding'))),  # noqa: E501
-    'viper._portable_scalar.Add': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
-    'viper._portable_scalar.Sub': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
-    'viper._portable_scalar.Mul': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
-    'viper._portable_scalar.Div': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
     'viper._portable_scalar_inputs.SourceBinding': ('application', (('arguments', 'name'), ('arguments', 'selection'))),  # noqa: E501
     'viper._portable_scalar_inputs.Binding': ('application', (('arguments', 'name'), ('arguments', 'selection'), ('arguments', 'coordinate'))),  # noqa: E501
     'viper._portable_scalar_inputs.IndexedBinding': ('application', (('arguments', 'positions'), ('arguments', 'index'))),  # noqa: E501
     'viper._portable_scalar_inputs.VectorReduction': ('value', (('value', 'selection'), ('value', 'positions'), ('value', 'reduction'))),  # noqa: E501
     'viper._portable_scalar_inputs.GeometryBinding': ('application', (('arguments', 'name'), ('arguments', 'op'), ('arguments', 'left'), ('arguments', 'right'))),  # noqa: E501
     'viper._portable_scalar_inputs.ReducedBinding': ('application', (('arguments', 'positions'), ('arguments', 'reduction'))),  # noqa: E501
-    'viper._portable_scalar_inputs._Plan': ('definition', (('context', 'version'), ('arguments', 'bindings'), ('source', 'source'), ('evidence', 'checker'))),  # noqa: E501
-    'viper._portable_scalar_inputs.ScalarPlan': ('definition', (('definition', 'expression'),)),  # noqa: E501
-    'viper._portable_scalar_inputs.ExpressionPlan': ('definition', (('definition', 'expression'),)),  # noqa: E501
+    'viper._portable_scalar_inputs.ExpressionPlan': ('definition', (('context', 'version'), ('arguments', 'bindings'), ('source', 'source'), ('evidence', 'checker'), ('definition', 'expression'))),  # noqa: E501
     'viper._portable_scheduling.Slot': ('selector', (('selector', 'call'), ('selector', 'ordinal'))),  # noqa: E501
     'viper._portable_scheduling.Schedule': ('implementation', (('behavior', 'graph'), ('behavior', 'tiles'), ('behavior', 'factors'), ('behavior', 'prices'))),  # noqa: E501
     'viper._portable_scheduling.Attempt': ('execution', (('context', 'tile'), ('context', 'slot'), ('context', 'node'), ('context', 'error'))),  # noqa: E501
@@ -154,6 +145,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_summary.Statistics': ('evidence', (('evidence', 'denominator'), ('evidence', 'ties'), ('evidence', 'mean'), ('evidence', 'reversal_fraction'))),  # noqa: E501
     'viper._portable_trace.Operation': ('implementation', (('behavior', 'tag'), ('behavior', 'children'), ('behavior', 'axis'), ('behavior', 'rows'), ('behavior', 'factor'))),  # noqa: E501
     'viper._portable_trace.Trace': ('evidence', (('evidence', 'route'), ('evidence', 'authorization'), ('evidence', 'purpose'), ('producer', 'execution'), ('evidence', 'nodes'), ('evidence', 'uses'), ('evidence', 'roots'), ('evidence', 'visits'))),  # noqa: E501
+    'viper._portable_tree.Constant': ('definition', (('definition', 'op'), ('definition', 'value'))),  # noqa: E501
+    'viper._portable_tree.ScalarInput': ('definition', (('definition', 'op'), ('definition', 'binding'))),  # noqa: E501
     'viper._portable_tree.Binary': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
     'viper._portable_tree.Power': ('definition', (('definition', 'op'), ('definition', 'base'), ('definition', 'exponent'))),  # noqa: E501
     'viper._portable_tree.Select': ('definition', (('definition', 'op'), ('definition', 'binding'), ('definition', 'positions'))),  # noqa: E501
@@ -428,8 +421,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.knowledge.SimilarityQuery': ('application', (('context', 'kind'), ('arguments', 'view_id'), ('arguments', 'view_version'), ('arguments', 'values'), ('arguments', 'metric_ids'), ('arguments', 'assertion_statuses'), ('arguments', 'limit'))),  # noqa: E501
     'viper.knowledge.CatalogKnowledgeRecord': ('view', (('fields', 'reference'), ('fields', 'record'))),  # noqa: E501
     'viper.knowledge.SimilarityMatch': ('view', (('source', 'source'), ('fields', 'vector'), ('fields', 'distance'))),  # noqa: E501
-    'viper.knowledge.KnowledgePage': ('view', (('fields', 'items'), ('fields', 'next_cursor'))),  # noqa: E501
-    'viper.knowledge.SimilarityPage': ('view', (('fields', 'items'),)),  # noqa: E501
     'viper.knowledge.KnowledgeStore': ('implementation', ()),  # noqa: E501
     'viper.mcp.MCPAdapter': ('implementation', ()),  # noqa: E501
     'viper.metrics.FloatComparator': ('verification', (('evidence', 'mode'), ('constraints', 'tolerance'))),  # noqa: E501
@@ -490,7 +481,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.retention.RunFileEvictionError': ('failure', ()),  # noqa: E501
     'viper.reuse.ReuseFileIdentity': ('representation', (('value', 'relative_path'),)),  # noqa: E501
     'viper.reuse.ReuseInputIdentity': ('value', (('value', 'input_name'), ('value', 'data_role'), ('storage', 'files'))),  # noqa: E501
-    'viper.reuse.StageReuseKey': ('value', (('context', 'schema_version'), ('producer', 'stage_id'), ('value', 'stage_sha256'), ('arguments', 'inputs'), ('value', 'seed'), ('value', 'env_sha256'), ('value', 'reproducibility_sha256'), ('value', 'policy_version'), ('value', 'metric_sha256s'))),  # noqa: E501
+    'viper.reuse.StageReuseKey': ('value', (('context', 'schema_version'), ('producer', 'stage_id'), ('value', 'stage_sha256'), ('arguments', 'inputs'), ('value', 'seed'), ('value', 'env_sha256'), ('value', 'reproducibility_sha256'), ('value', 'metric_sha256s'))),  # noqa: E501
     'viper.reuse.ReusedStageFile': ('locator', (('selector', 'artifact_name'), ('source', 'source'), ('storage', 'target'))),  # noqa: E501
     'viper.reuse.ReusedMetricEvidence': ('provenance', (('definition', 'metric_id'), ('evidence', 'measurement'), ('evidence', 'verification'))),  # noqa: E501
     'viper.reuse.StageReuseReceipt': ('provenance', (('context', 'schema_version'), ('producer', 'stage_id'), ('selector', 'key'), ('evidence', 'source_run'), ('evidence', 'source_attempt'), ('evidence', 'source_stage'), ('storage', 'files'), ('evidence', 'metrics'), ('producer', 'completed_at'))),  # noqa: E501
@@ -518,7 +509,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runtime.ReproducibilitySpec': ('policy', (('constraints', 'determinism'), ('constraints', 'precision'), ('constraints', 'parallelism'), ('constraints', 'numpy_randomness'), ('constraints', 'jax_keys'), ('constraints', 'framework'))),  # noqa: E501
     'viper.runtime.NumPyReproducibilitySpec': ('policy', (('constraints', 'framework'), ('constraints', 'threads'), ('constraints', 'numpy_randomness'), ('constraints', 'jax_keys'))),  # noqa: E501
     'viper.runtime.JaxReproducibilitySpec': ('policy', (('constraints', 'framework'), ('constraints', 'deterministic_algorithms'), ('constraints', 'matmul_precision'), ('constraints', 'enable_x64'), ('constraints', 'threefry_partitionable'), ('constraints', 'threads'), ('constraints', 'numpy_randomness'), ('constraints', 'jax_keys'))),  # noqa: E501
-    'viper.runtime.ExecutionPolicyRef': ('authorization', (('context', 'mode'), ('context', 'version'))),  # noqa: E501
     'viper.runtime.GeneratorInitializationReceipt': ('evidence', (('evidence', 'family'), ('evidence', 'seed'), ('evidence', 'name'), ('evidence', 'device_index'), ('evidence', 'state_sha256'), ('evidence', 'jax_implementation'))),  # noqa: E501
     'viper.runtime.PythonEnvSpec': ('definition', (('definition', 'python_version'), ('definition', 'distributions'))),  # noqa: E501
     'viper.runtime.GCEEnvSpec': ('definition', (('context', 'kind'), ('definition', 'provisioning'), ('definition', 'machine_type'), ('definition', 'compute'), ('definition', 'lockfile'), ('definition', 'python_env'))),  # noqa: E501

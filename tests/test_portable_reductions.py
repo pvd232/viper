@@ -8,7 +8,7 @@ import pytest
 
 from tests import test_portable_rational as examples
 from tests.test_portable_verification import run_lean_reader
-from viper import _portable_scalar as scalar
+from viper import _portable_tree as tree
 from viper import _subprocess as subprocess
 
 
@@ -107,7 +107,7 @@ def test_ambiguous_literal_coordinate() -> None:
 def test_unsafe_simplification() -> None:
     """Neither a zero product nor a known length may hide division by zero."""
     zero = examples._constant(0)
-    bad = scalar.Div(left=examples._constant(1), right=zero)
+    bad = tree.Binary(op="div", left=examples._constant(1), right=zero)
     items = [examples._formula(zero), examples._formula(bad)]
     assert _run(dict(axis=None, items=items), dict(axis=None, items=items[::-1])) == [
         [None, None, None],
@@ -121,11 +121,11 @@ def _series(*values: Fraction, names: list[str] | None = None) -> dict[str, Any]
 
 
 def _mapping(
-    body: scalar.ScalarExpr,
+    body: tree.Node,
     left: dict[str, Any],
     right: dict[str, Any] | None = None,
     *,
-    arg: scalar.ScalarExpr | None = None,
+    arg: tree.Node | None = None,
     **inputs: int,
 ) -> dict[str, Any]:
     """Supply the strict argument separately from the deferred expression."""
@@ -140,7 +140,7 @@ def _mapping(
 
 def test_empty_map_invented_failure() -> None:
     """A division inside the body has zero applications on empty inputs."""
-    bad = scalar.Div(left=examples._constant(1), right=examples._constant(0))
+    bad = tree.Binary(op="div", left=examples._constant(1), right=examples._constant(0))
     empty = _series()
     zero = dict(names=None, items=[], count=[0, 1])
     assert _run(
@@ -154,15 +154,15 @@ def test_empty_map_invented_failure() -> None:
 def test_empty_map_unbound_capture() -> None:
     """Check missing and nonfinite captures, arity and malformed syntax early."""
     empty = _series()
-    missing = scalar.ScalarInput(binding="scale")
-    hidden = scalar.Mul(left=examples._constant(0), right=missing)
+    missing = tree.ScalarInput(binding="scale")
+    hidden = tree.Binary(op="mul", left=examples._constant(0), right=missing)
     malformed = _mapping(examples._constant(1), empty)
     malformed["body"]["expression"]["op"] = "unknown"
     cases = [
         _mapping(hidden, empty),
         _mapping(hidden, empty, empty),
         _mapping(hidden, empty, scale=0x7F800000),
-        _mapping(scalar.ScalarInput(binding="y"), empty),
+        _mapping(tree.ScalarInput(binding="y"), empty),
         malformed,
     ]
     assert _run(*cases, driver="CheckMapping.lean") == [None] * len(cases)
@@ -171,16 +171,21 @@ def test_empty_map_unbound_capture() -> None:
 def test_ignored_applied_failure() -> None:
     """A bad singleton, later divisor or ignored source invalidates count."""
     one = examples._constant(1)
-    bad = scalar.Div(left=one, right=examples._constant(0))
+    bad = tree.Binary(op="div", left=one, right=examples._constant(0))
     first = _series(Fraction(1))
     both = _series(Fraction(1), Fraction(0))
     ignored = dict(names=None, items=[examples._formula(bad)])
     assert (
         _run(
             _mapping(bad, first),
-            _mapping(scalar.Div(left=one, right=scalar.ScalarInput(binding="x")), both),
             _mapping(
-                scalar.Div(left=one, right=scalar.ScalarInput(binding="y")), both, both
+                tree.Binary(op="div", left=one, right=tree.ScalarInput(binding="x")),
+                both,
+            ),
+            _mapping(
+                tree.Binary(op="div", left=one, right=tree.ScalarInput(binding="y")),
+                both,
+                both,
             ),
             _mapping(one, first, ignored),
             driver="CheckMapping.lean",
@@ -194,13 +199,13 @@ def test_mapping_expansions() -> None:
     a, b = Fraction(2, 3), Fraction(-5, 7)
     names = ["west", "east"]
     xs, ys = _series(a, b, names=names), _series(b, a, names=names)
-    x, y = scalar.ScalarInput(binding="x"), scalar.ScalarInput(binding="y")
-    square = scalar.Mul(left=x, right=x)
-    shift = scalar.Add(left=scalar.ScalarInput(binding="k"), right=square)
-    scaled = scalar.Mul(left=scalar.ScalarInput(binding="scale"), right=shift)
+    x, y = tree.ScalarInput(binding="x"), tree.ScalarInput(binding="y")
+    square = tree.Binary(op="mul", left=x, right=x)
+    shift = tree.Binary(op="add", left=tree.ScalarInput(binding="k"), right=square)
+    scaled = tree.Binary(op="mul", left=tree.ScalarInput(binding="scale"), right=shift)
     assert _run(
         _mapping(scaled, xs, arg=examples._constant(1, 3), scale=0x3FC00000),
-        _mapping(scalar.Sub(left=x, right=y), xs, ys),
+        _mapping(tree.Binary(op="sub", left=x, right=y), xs, ys),
         driver="CheckMapping.lean",
     ) == [
         dict(
@@ -282,7 +287,7 @@ def test_coordinate_mean() -> None:
 def test_bad_domain() -> None:
     """Reject empty samples, undefined members and invalid power domains."""
     one, zero = examples._constant(1), examples._constant(0)
-    bad = examples._formula(scalar.Div(left=one, right=zero))
+    bad = examples._formula(tree.Binary(op="div", left=one, right=zero))
     sample = _sample(Fraction(1))
     sample["items"].append(bad)
     assert _run(
@@ -318,7 +323,9 @@ def test_geometry_domain() -> None:
     axis = ["west", "east"]
     zero = examples._constant(0)
     z = examples._formula(zero)
-    bad = examples._formula(scalar.Div(left=examples._constant(1), right=zero))
+    bad = examples._formula(
+        tree.Binary(op="div", left=examples._constant(1), right=zero)
+    )
     valid = dict(names=axis, cells=[z, z])
     invalid = [
         dict(names=axis[::-1], cells=[z, z]),

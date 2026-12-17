@@ -57,7 +57,7 @@ with autocast_context(settings, backend=backend):
         rejected = True
 verify_runtime_controls(startup.observed_controls, settings, backend)
 print(json.dumps({
-    "policy": policy.model_dump(mode="json"),
+    "policy": policy,
     "startup": startup.model_dump(mode="json"),
     "sha256": hashlib.sha256(result.cpu().numpy().tobytes()).hexdigest(),
     "unsupported_operation_rejected": rejected,
@@ -100,7 +100,7 @@ def test_policy_execution_and_repetition(
             timeout=120,
         )
         report = json.loads(completed.stdout)
-        assert report["policy"]["mode"] == mode
+        assert report["policy"] == mode
         assert report["unsupported_operation_rejected"] == (mode == "reproducible")
         controls = report["startup"]["observed_controls"]
         assert controls["backend"] == backend

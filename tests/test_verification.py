@@ -122,7 +122,6 @@ from viper.runtime import (
     CPUComputeSpec,
     CPUContext,
     ExecutionContext,
-    ExecutionPolicyRef,
     GCEEnvSpec,
     GCEHostContext,
     GCEProvisioningRef,
@@ -373,7 +372,7 @@ def run_spec(
         source=GitSource(repository=REPOSITORY, commit=GIT_COMMIT),
         env=environment(),
         reproducibility=reproducibility(),
-        execution_policy=ExecutionPolicyRef(mode="custom"),
+        execution_policy="custom",
         stages=tuple(stage_refs),
         estimator=StageArtifactRef(
             stage_id=estimator_stage,

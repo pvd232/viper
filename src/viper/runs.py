@@ -29,7 +29,7 @@ from .references import (
 )
 from .runtime import (
     EnvSpec,
-    ExecutionPolicyRef,
+    ExecutionMode,
     RuntimeSpec,
     validate_execution_policy,
 )
@@ -183,7 +183,7 @@ class RunPlan(ProtocolModel):
     source: GitSource
     env: EnvSpec
     reproducibility: RuntimeSpec
-    execution_policy: ExecutionPolicyRef = Field(
+    execution_policy: ExecutionMode = Field(
         description="Selected execution policy for the run",
     )
     stages: tuple[RunStageRef, ...] = Field(min_length=1)

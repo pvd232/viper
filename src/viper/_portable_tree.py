@@ -7,11 +7,26 @@ from typing import Annotated, Literal
 from pydantic import Field, StrictInt
 
 from ._occurrence import Natural
-from ._portable_scalar import Constant, ScalarInput
-from ._portable_types import Expression, NamedAxis
+from ._portable_types import Expression, NamedAxis, Rational
 from ._schema import NonEmptyStr
 
 EXPRESSION_VERSION = 2
+
+
+class Constant(Expression):
+    """Preserve a reduced rational value exactly."""
+
+    op: Literal["literal"] = Field(default="literal", description="Node tag.")
+    value: Rational = Field(description="Exact rational constant.")
+
+
+class ScalarInput(Expression):
+    """Select one authenticated scalar by name."""
+
+    op: Literal["scalarInput"] = Field(default="scalarInput", description="Node tag.")
+    binding: NonEmptyStr = Field(
+        description="Name of the scalar in the verified input environment."
+    )
 
 
 class Binary(Expression):

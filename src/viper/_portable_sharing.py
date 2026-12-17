@@ -143,7 +143,7 @@ def _children(x: Expr) -> tuple[Expr, ...]:
         return ()
     if isinstance(x, ex.Scale):
         return (x.operand,)
-    if isinstance(x, (ex.VectorSub, ex.Dot, ex.Add, ex.Sub)):
+    if isinstance(x, (ex.VectorSub, ex.Dot, ex.Binary)):
         return x.left, x.right
     raise VerificationError("VR-USE unknown or unsafe expression")
 
@@ -190,7 +190,7 @@ def _check_bindings(c: ProjectedCall | bank.Demand, p: Projection) -> None:
                 raise VerificationError("VR-MAP conflicting role declarations")
         elif isinstance(x, ex.Scale):
             pending.append(getattr(x, "operand", None))
-        elif isinstance(x, (ex.VectorSub, ex.Dot, ex.Add, ex.Sub)):
+        elif isinstance(x, (ex.VectorSub, ex.Dot, ex.Binary)):
             pending.extend((getattr(x, "right", None), getattr(x, "left", None)))
         else:
             complete = False
@@ -361,8 +361,7 @@ def _field_uses(
             ex.Mean,
             ex.VectorSub,
             ex.Dot,
-            ex.Add,
-            ex.Sub,
+            ex.Binary,
             ex.Scale,
         ):
             raise VerificationError("VR-USE unsupported expression")
@@ -630,7 +629,7 @@ def _reconstruct(
             ):
                 raise VerificationError("VR-GRAPH wrong root address")
             x = walk(a, (), g.roots[root][1])
-            if not isinstance(x, (ex.Add, ex.Sub, ex.Dot, ex.Scale)):
+            if not isinstance(x, (ex.Binary, ex.Dot, ex.Scale)):
                 raise VerificationError("VR-GRAPH wrong result type")
             rebuilt.append(Formula(name=a.name, expression=x))
             root += 1

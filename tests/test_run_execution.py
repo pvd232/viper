@@ -188,7 +188,6 @@ from viper.runs import (
 )
 from viper.runtime import (
     CUDAComputeSpec,
-    ExecutionPolicyRef,
     LocalEnvSpec,
     NumPyReproducibilitySpec,
     observe_gce_provisioning,
@@ -432,7 +431,7 @@ def freeze_protocol_plan(
         source=source,
         env=env,
         reproducibility=reproducibility(),
-        execution_policy=ExecutionPolicyRef(mode="custom"),
+        execution_policy="custom",
         stages=tuple(references),
         estimator=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
     )

@@ -37,8 +37,8 @@ _V1 = {
     "mean": ("Mean", "Average the selected vectors coordinate by coordinate."),
     "vsub": ("VectorSub", "Subtract the right vector from the left vector."),
     "dot": ("Dot", "Take the dot product of two aligned vectors."),
-    "add": ("Add", "Add two scalar expressions."),
-    "sub": ("Sub", "Subtract the right scalar from the left scalar."),
+    "add": ("Binary", "Apply a binary operation to two scalar expressions."),
+    "sub": ("Binary", "Apply a binary operation to two scalar expressions."),
     "scale": ("Scale", "Multiply a scalar expression by an exact rational."),
 }
 _SCALARS = {
@@ -46,8 +46,8 @@ _SCALARS = {
     "scalarInput": ("ScalarInput", "Select one authenticated scalar by name."),
     "add": _V1["add"],
     "sub": _V1["sub"],
-    "mul": ("Mul", "Multiply two defined scalar expressions."),
-    "div": ("Div", "Divide by a defined nonzero scalar."),
+    "mul": _V1["add"],
+    "div": _V1["add"],
 }
 _FIELDS = {
     "base": "Scalar to exponentiate.",
@@ -114,11 +114,14 @@ def _node(operation: _Operation, vocabulary: dict[str, tuple[str, str]]) -> str:
     """Emit one class and preserve the shared vector index when present."""
     op = operation["op"]
     name, description = vocabulary[op]
+    tags = [key for key, (model, _) in vocabulary.items() if model == name]
+    literal = ", ".join(map(json.dumps, tags))
+    default = f'default="{op}", ' if len(tags) == 1 else ""
     lines = [
         f"class {name}(Expression):",
         f'    """{description}"""',
         "",
-        f'    op: Literal["{op}"] = Field(default="{op}", description="Node tag.")',
+        _field(f"op: Literal[{literal}]", "Node tag.", default),
     ]
     for field, kind in operation["fields"]:
         key = re.sub(r"(?<!^)(?=[A-Z])", "_", field).lower()
@@ -156,6 +159,15 @@ def _expression(operations: list[_Operation], version: int) -> str:
     rebuild = []
     for operation in operations:
         name, _ = _V1[operation["op"]]
+        peers = [x for x in operations if _V1[x["op"]][0] == name]
+        if any(
+            (x["result"], x["fields"], x["sharedAxis"])
+            != (operation["result"], operation["fields"], operation["sharedAxis"])
+            for x in peers
+        ):
+            raise ValueError(f"incompatible indices in {name}")
+        if operation != peers[0]:
+            continue
         classes.append(_node(operation, _V1))
         by_shape[operation["result"]].append(name)
         if any(kind in by_shape for _, kind in operation["fields"]):
@@ -184,44 +196,7 @@ EXPRESSION_VERSION = {version}'''
     )
 
 
-def _scalars(operations: list[_Operation], version: int) -> str:
-    """Reflect the v2 scalar grammar separately so the v1 model stays identical."""
-    tags = [op["op"] for op in operations]
-    if version != 2 or len(tags) != len(set(tags)) or set(tags) != set(_SCALARS):
-        raise ValueError(f"unreviewed scalar constructors for v{version}: {tags}")
-    if any(op["result"] != "scalar" or op["sharedAxis"] for op in operations):
-        raise ValueError("unexpected scalar result shape")
-    imports = f'''"""{HEADER} Portable.Rational.Scalar."""
-
-from __future__ import annotations
-
-from typing import Annotated, Literal
-
-from pydantic import Field
-
-from ._portable_types import Expression, Rational
-from ._schema import NonEmptyStr
-
-EXPRESSION_VERSION = {version}'''
-    classes = [_node(op, _SCALARS) for op in operations]
-    names = [_SCALARS[tag][0] for tag in tags]
-    union = (
-        "ScalarExpr = Annotated[\n    "
-        + " | ".join(names)
-        + ', Field(discriminator="op")\n]'
-    )
-    rebuild = [
-        f"{_SCALARS[op['op']][0]}.model_rebuild()"
-        for op in operations
-        if any(kind == "scalar" for _, kind in op["fields"])
-    ]
-    return (
-        "\n\n\n".join([imports, *classes, union]) + "\n\n" + "\n".join(rebuild) + "\n"
-    )
-
-
-# Only the Python names, grouping and documentation live here. Lean supplies
-# the ordered fields. Constructors can share a class only if those fields agree.
+# Group constructors only when operand structure and result index agree.
 _TREE = {
     "Binary": (
         ("add", "sub", "mul", "div", "dot", "squaredDistance"),
@@ -275,6 +250,8 @@ def _tree(
     ):
         raise ValueError(f"unreviewed tree constructors for v{version}: {list(fields)}")
     scalar_fields = {op["op"]: op["fields"] for op in scalars}
+    if set(scalar_fields) != set(_SCALARS):
+        raise ValueError("unreviewed scalar operation")
     if any(fields[tag] != scalar_fields[tag] for tag in leaves):
         raise ValueError("incompatible scalar leaves")
 
@@ -287,12 +264,11 @@ from typing import Annotated, Literal
 from pydantic import Field, StrictInt
 
 from ._occurrence import Natural
-from ._portable_scalar import Constant, ScalarInput
-from ._portable_types import Expression, NamedAxis
+from ._portable_types import Expression, NamedAxis, Rational
 from ._schema import NonEmptyStr
 
 EXPRESSION_VERSION = {version}'''
-    classes = []
+    classes = [_node(op, _SCALARS) for op in scalars if op["op"] in leaves]
     rebuild = []
     for name, (tags, description) in _TREE.items():
         args = fields[tags[0]]
@@ -455,9 +431,6 @@ def main() -> None:
             tree, indent=2, sort_keys=True
         )
         + "\n",
-        PACKAGE / "_portable_scalar.py": _scalars(
-            scalar["operations"], scalar["version"]
-        ),
         ROOT / "tests/golden/portable_scalar_v2.json": json.dumps(
             scalar, indent=2, sort_keys=True
         )

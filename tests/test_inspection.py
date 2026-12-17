@@ -109,7 +109,7 @@ def _run(stage_raw: bytes, *, seed: int) -> RunPlan:
                     "path": "environment.yml",
                 },
             },
-            "execution_policy": {"mode": "custom"},
+            "execution_policy": "custom",
             "reproducibility": reproducibility().model_dump(mode="json"),
             "stages": [
                 {

@@ -230,11 +230,10 @@ def test_process_environment_hides_cuda_from_a_cpu_stage() -> None:
     }
 
 
-@pytest.mark.parametrize("version", [1, 2])
 def test_torch_thread_limits_follow_the_frozen_policy(
-    monkeypatch: pytest.MonkeyPatch, version: int
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Preserve legacy launch behavior and override inherited BLAS limits in v2."""
+    """Override inherited BLAS limits in each worker."""
     settings = _controls()
     settings = settings.model_copy(
         update={
@@ -244,11 +243,9 @@ def test_torch_thread_limits_follow_the_frozen_policy(
         }
     )
     monkeypatch.setenv("OPENBLAS_NUM_THREADS", "8")
-    env = runtime.child_process_environment(
-        7, settings, CPUComputeSpec(), policy_version=version
-    )
+    env = runtime.child_process_environment(7, settings, CPUComputeSpec())
     assert env["OMP_NUM_THREADS"] == env["MKL_NUM_THREADS"] == "3"
-    assert env["OPENBLAS_NUM_THREADS"] == ("8" if version == 1 else "3")
+    assert env["OPENBLAS_NUM_THREADS"] == "3"
 
 
 def test_cuda_preferences_and_tf32_observations(
@@ -435,14 +432,16 @@ print(startup.model_dump_json())
     )
     receipt = runtime.ProcessStartupReceipt.model_validate_json(completed.stdout)
     verify_process_startup("train", 7, controls, CPUComputeSpec(), receipt)
-    # The same historical receipt must fail when a current plan requires BLAS evidence.
-    legacy_env = process_environment(7, controls, CPUComputeSpec(), policy_version=1)
-    legacy = receipt.model_copy(update={"env": legacy_env})
-    verify_process_startup(
-        "train", 7, controls, CPUComputeSpec(), legacy, policy_version=1
-    )
+    incomplete = receipt.env.copy()
+    del incomplete["OPENBLAS_NUM_THREADS"]
     with pytest.raises(VerificationError, match="startup env differs"):
-        verify_process_startup("train", 7, controls, CPUComputeSpec(), legacy)
+        verify_process_startup(
+            "train",
+            7,
+            controls,
+            CPUComputeSpec(),
+            receipt.model_copy(update={"env": incomplete}),
+        )
 
     selected = next(item for item in receipt.generators if item.family == "jax_key")
     for changed, message in (

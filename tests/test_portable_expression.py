@@ -10,13 +10,12 @@ from tests._documentation import ROOT, python_blocks
 from viper import portable
 from viper._portable_expression import (
     EXPRESSION_VERSION,
-    Add,
+    Binary,
     Dot,
     Input,
     Mean,
     ScalarExpr,
     Scale,
-    Sub,
     VectorExpr,
     VectorSub,
 )
@@ -115,11 +114,13 @@ def test_restart_separation() -> None:
     b = Input(role="B", axis=AXIS)
     c = Input(role="C", axis=AXIS)
     d = Input(role="D", axis=AXIS)
-    corresponding = Add(left=Dot(left=a, right=c), right=Dot(left=b, right=d))
-    crossed = Add(left=Dot(left=a, right=d), right=Dot(left=b, right=c))
+    corresponding = Binary(
+        op="add", left=Dot(left=a, right=c), right=Dot(left=b, right=d)
+    )
+    crossed = Binary(op="add", left=Dot(left=a, right=d), right=Dot(left=b, right=c))
     score = Scale(
         factor=Rational(numerator=1, denominator=2),
-        operand=Sub(left=corresponding, right=crossed),
+        operand=Binary(op="sub", left=corresponding, right=crossed),
     )
     # Construct the same formula through the public Python API.
     actual = restart_separation(a, b, c, d)

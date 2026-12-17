@@ -363,7 +363,6 @@ def main(argv: list[str] | None = None) -> int:
                 initialization,
                 run.reproducibility,
                 effective_environment.compute.kind,
-                policy_version=run.execution_policy.version,
             )
             if stage.file_access == "declared":
                 measurement_paths = tuple(

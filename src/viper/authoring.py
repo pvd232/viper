@@ -142,7 +142,7 @@ from .runtime import (
     ComputeSpec,
     CPUComputeSpec,
     EnvSpec,
-    ExecutionPolicyRef,
+    ExecutionMode,
     LocalEnvSpec,
     ParallelismSpec,
     RuntimeSpec,
@@ -486,7 +486,7 @@ class RunPlanDraft(BaseModel):
     source: GitSource
     env: EnvSpec
     reproducibility: RuntimeSpec
-    execution_policy: ExecutionPolicyRef = Field(
+    execution_policy: ExecutionMode = Field(
         description="Policy selected during authoring",
     )
 

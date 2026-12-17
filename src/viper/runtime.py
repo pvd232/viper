@@ -24,6 +24,7 @@ from pydantic import Field, model_validator
 
 from . import _jax_runtime
 from ._framework import jax_module, torch_runtime
+from ._ontology import ExecutionMode
 from ._schema import (
     SHA256,
     NonEmptyStr,
@@ -243,18 +244,6 @@ class JaxReproducibilitySpec(ProtocolModel):
 RuntimeSpec = ReproducibilitySpec | NumPyReproducibilitySpec | JaxReproducibilitySpec
 
 
-class ExecutionPolicyRef(ProtocolModel):
-    """Identify the mode and version used to select execution settings."""
-
-    mode: Literal["reproducible", "relaxed", "custom"] = Field(
-        description="Preset used to select settings, or custom for caller settings."
-    )
-    version: Literal[1, 2] = Field(
-        default=1,
-        description="Version of the numerical startup policy.",
-    )
-
-
 def _preset_settings(
     mode: Literal["reproducible", "relaxed"], parallelism: ParallelismSpec
 ) -> ReproducibilitySpec:
@@ -289,7 +278,7 @@ def resolve_execution_policy(
     | ReproducibilitySpec = "reproducible",
     *,
     parallelism: ParallelismSpec | None = None,
-) -> tuple[ExecutionPolicyRef, ReproducibilitySpec]: ...
+) -> tuple[ExecutionMode, ReproducibilitySpec]: ...
 
 
 @overload
@@ -297,7 +286,7 @@ def resolve_execution_policy(
     selection: NumPyReproducibilitySpec,
     *,
     parallelism: ParallelismSpec | None = None,
-) -> tuple[ExecutionPolicyRef, NumPyReproducibilitySpec]: ...
+) -> tuple[ExecutionMode, NumPyReproducibilitySpec]: ...
 
 
 @overload
@@ -305,14 +294,14 @@ def resolve_execution_policy(
     selection: JaxReproducibilitySpec,
     *,
     parallelism: ParallelismSpec | None = None,
-) -> tuple[ExecutionPolicyRef, JaxReproducibilitySpec]: ...
+) -> tuple[ExecutionMode, JaxReproducibilitySpec]: ...
 
 
 def resolve_execution_policy(
     selection: Literal["reproducible", "relaxed"] | RuntimeSpec = "reproducible",
     *,
     parallelism: ParallelismSpec | None = None,
-) -> tuple[ExecutionPolicyRef, RuntimeSpec]:
+) -> tuple[ExecutionMode, RuntimeSpec]:
     """Return policy identity and validated settings for later runtime application.
 
     Explicit settings select custom, even when their values equal a preset.
@@ -336,10 +325,7 @@ def resolve_execution_policy(
         values = selection.model_dump()
         if isinstance(selection, ReproducibilitySpec):
             values["framework"] = "torch"
-        version = 2 if isinstance(selection, ReproducibilitySpec) else 1
-        return ExecutionPolicyRef(mode="custom", version=version), type(
-            selection
-        ).model_validate(values)
+        return "custom", type(selection).model_validate(values)
     if selection not in {"reproducible", "relaxed"}:
         raise ValueError("execution policy must be reproducible, relaxed, or a spec")
 
@@ -355,22 +341,18 @@ def resolve_execution_policy(
             dataloader=DataLoaderConfiguration(workers=0),
         )
     parallelism = ParallelismSpec.model_validate(parallelism.model_dump())
-    return ExecutionPolicyRef(mode=selection, version=2), _preset_settings(
-        selection, parallelism
-    )
+    return selection, _preset_settings(selection, parallelism)
 
 
-def validate_execution_policy(
-    policy: ExecutionPolicyRef, settings: RuntimeSpec
-) -> None:
+def validate_execution_policy(policy: ExecutionMode, settings: RuntimeSpec) -> None:
     """Reject a preset label whose saved numerical settings differ from that preset."""
-    if policy.mode == "custom":
+    if policy == "custom":
         return
     if not isinstance(settings, ReproducibilitySpec):
         raise ValueError(
             f"{settings.framework} execution requires explicit custom settings"
         )
-    expected = _preset_settings(policy.mode, settings.parallelism)
+    expected = _preset_settings(policy, settings.parallelism)
     if settings.model_dump(exclude={"parallelism", "framework"}) != expected.model_dump(
         exclude={"parallelism", "framework"}
     ):
@@ -934,22 +916,12 @@ _NATIVE_THREAD_VARIABLES: tuple[StartupVariable, ...] = (
 )
 
 
-def _thread_variables(
-    reproducibility: RuntimeSpec, policy_version: int
-) -> tuple[StartupVariable, ...]:
-    """Select the native thread limits governed by the frozen policy."""
-    if isinstance(reproducibility, ReproducibilitySpec) and policy_version == 1:
-        return ("OMP_NUM_THREADS", "MKL_NUM_THREADS")
-    return _NATIVE_THREAD_VARIABLES
-
-
 def process_environment(
     seed: RNGSeed,
     reproducibility: RuntimeSpec,
     compute: ComputeSpec,
     *,
     cuda_ordinal: int | None = None,
-    policy_version: int = 2,
 ) -> dict[StartupVariable, str]:
     """Return environment variables that must exist when Python starts."""
     values: dict[StartupVariable, str] = {"PYTHONHASHSEED": str(seed)}
@@ -967,7 +939,7 @@ def process_environment(
         workspace = reproducibility.determinism.cublas_workspace_config
         if workspace is not None:
             values["CUBLAS_WORKSPACE_CONFIG"] = workspace
-    for name in _thread_variables(reproducibility, policy_version):
+    for name in _NATIVE_THREAD_VARIABLES:
         values[name] = str(threads)
     if isinstance(compute, CUDAComputeSpec):
         if compute.count != 1:
@@ -984,8 +956,6 @@ def child_process_environment(
     seed: RNGSeed,
     reproducibility: RuntimeSpec,
     compute: ComputeSpec,
-    *,
-    policy_version: int = 2,
 ) -> dict[str, str]:
     """Prepare fresh startup controls and package precedence for a scientific child."""
     cuda_ordinal = (
@@ -1001,7 +971,6 @@ def child_process_environment(
             reproducibility,
             compute,
             cuda_ordinal=cuda_ordinal,
-            policy_version=policy_version,
         ).items()
     )
     env["PYTHONPATH"] = worker_python_path(env.get("PYTHONPATH"))
@@ -1022,15 +991,13 @@ def _numpy_state_bytes(generator: np.random.Generator) -> bytes:
     ).encode("utf-8")
 
 
-def _startup_environment(
-    reproducibility: RuntimeSpec, policy_version: int
-) -> dict[StartupVariable, str]:
+def _startup_environment(reproducibility: RuntimeSpec) -> dict[StartupVariable, str]:
     """Read the allowlisted startup variables from the active child process."""
     names: tuple[StartupVariable, ...] = (
         "CUBLAS_WORKSPACE_CONFIG",
         "CUDA_VISIBLE_DEVICES",
         "PYTHONHASHSEED",
-        *_thread_variables(reproducibility, policy_version),
+        *_NATIVE_THREAD_VARIABLES,
     )
     if isinstance(reproducibility, JaxReproducibilitySpec):
         names += _jax_runtime.STARTUP_VARIABLES
@@ -1170,8 +1137,6 @@ def observe_process_startup(
     initialization: RuntimeInitialization,
     reproducibility: RuntimeSpec,
     backend: Literal["cpu", "cuda"],
-    *,
-    policy_version: int = 2,
 ) -> ProcessStartupReceipt:
     """Construct startup evidence inside the context used to invoke user code ."""
     controls: ObservedRuntimeControls
@@ -1184,7 +1149,7 @@ def observe_process_startup(
     else:
         controls = torch_runtime().observe_controls(backend)
     return ProcessStartupReceipt(
-        env=_startup_environment(reproducibility, policy_version),
+        env=_startup_environment(reproducibility),
         reproducibility=reproducibility,
         generators=initialization.generators,
         observed_controls=controls,

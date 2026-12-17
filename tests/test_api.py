@@ -72,10 +72,10 @@ from viper.execution.results import (
 from viper.inspection import PlanChange
 from viper.journal import DurableJournal
 from viper.knowledge import (
+    CatalogKnowledgeRecord,
     JournalAssertion,
-    KnowledgePage,
     KnowledgeRecordEnvelope,
-    SimilarityPage,
+    SimilarityMatch,
 )
 from viper.mcp import (
     build_server,
@@ -1116,13 +1116,15 @@ def test_knowledge_query_routes_to_the_selected_catalog_method(
     """Pass each validated query to the catalog method named by its kind."""
     request = KnowledgeSearchRequest(root=tmp_path, query=query)
     page = (
-        SimilarityPage(items=())
+        CatalogPage[SimilarityMatch](items=())
         if request.query.kind == "similar"
-        else KnowledgePage(items=())
+        else CatalogPage[CatalogKnowledgeRecord](items=())
     )
     calls = []
 
-    def search(value: Any) -> KnowledgePage | SimilarityPage:
+    def search(
+        value: Any,
+    ) -> CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch]:
         """Observe the typed query reaching the selected method."""
         calls.append(value)
         return page

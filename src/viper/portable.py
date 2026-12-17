@@ -50,7 +50,7 @@ def add(
     right: _expr.ScalarExpr,
 ) -> _expr.ScalarExpr:
     """Build left + right. Both expressions must produce one number."""
-    return _expr.Add(left=left, right=right)
+    return _expr.Binary(op="add", left=left, right=right)
 
 
 def sub(
@@ -58,7 +58,7 @@ def sub(
     right: _expr.ScalarExpr,
 ) -> _expr.ScalarExpr:
     """Build left - right. Swapping the arguments reverses the sign."""
-    return _expr.Sub(left=left, right=right)
+    return _expr.Binary(op="sub", left=left, right=right)
 
 
 def scale(

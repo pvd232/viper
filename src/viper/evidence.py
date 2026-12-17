@@ -291,7 +291,6 @@ def build_stage_reuse_key(
     seed: RNGSeed,
     env: EnvSpec,
     reproducibility: RuntimeSpec,
-    policy_version: int = 1,
     metrics: Mapping[MetricId, MetricSpec],
     lockfile: FileIdentity | None,
 ) -> StageReuseKey:
@@ -307,7 +306,6 @@ def build_stage_reuse_key(
         seed=seed,
         env_sha256=reuse_digest(_normalized_environment(env, lockfile)),
         reproducibility_sha256=reuse_digest(reproducibility),
-        policy_version=policy_version,
         metric_sha256s=tuple(reuse_digest(metric) for metric in selected_metrics),
     )
 
@@ -382,7 +380,6 @@ def attempt_reuse_candidates(
                 seed=verified.plan.run.seed,
                 env=stage.env or verified.plan.run.env,
                 reproducibility=verified.plan.run.reproducibility,
-                policy_version=verified.plan.run.execution_policy.version,
                 metrics=metrics,
                 lockfile=completion.env.lockfile,
             )

@@ -47,11 +47,9 @@ from .knowledge import (
     DiagnosticSignature,
     JournalAssertion,
     KnowledgeManifest,
-    KnowledgePage,
     KnowledgeRecordEnvelope,
     KnowledgeVector,
     SimilarityMatch,
-    SimilarityPage,
     SimilarityQuery,
 )
 from .references import (
@@ -1216,7 +1214,9 @@ class KnowledgeCatalog:
             ).fetchall()
         return tuple(CatalogKnowledgeRecord.model_validate_json(row[0]) for row in rows)
 
-    def diagnostics(self, query: DiagnosticQuery = DiagnosticQuery()) -> KnowledgePage:
+    def diagnostics(
+        self, query: DiagnosticQuery = DiagnosticQuery()
+    ) -> CatalogPage[CatalogKnowledgeRecord]:
         """Return diagnostic signatures matching exact run and metric fields."""
         values = tuple(
             item
@@ -1230,9 +1230,11 @@ class KnowledgeCatalog:
                 <= {part.metric_id for part in item.record.value.components}
             )
         )
-        return _page(query, values, KnowledgePage)
+        return _page(query, values, CatalogPage[CatalogKnowledgeRecord])
 
-    def assertions(self, query: AssertionQuery = AssertionQuery()) -> KnowledgePage:
+    def assertions(
+        self, query: AssertionQuery = AssertionQuery()
+    ) -> CatalogPage[CatalogKnowledgeRecord]:
         """Return journal assertions matching exact review and evidence fields."""
         values = tuple(
             item
@@ -1246,9 +1248,9 @@ class KnowledgeCatalog:
                 <= {evidence.kind for evidence in item.record.value.evidence}
             )
         )
-        return _page(query, values, KnowledgePage)
+        return _page(query, values, CatalogPage[CatalogKnowledgeRecord])
 
-    def similar(self, query: SimilarityQuery) -> SimilarityPage:
+    def similar(self, query: SimilarityQuery) -> CatalogPage[SimilarityMatch]:
         """Rank vectors by exact cosine distance inside one declared view."""
         index = {document_digest(item.reference): item for item in self._records()}
         matches: list[SimilarityMatch] = []
@@ -1296,7 +1298,7 @@ class KnowledgeCatalog:
                 )
             )
         matches.sort(key=lambda item: (item.distance, document_digest(item.vector)))
-        return SimilarityPage(items=tuple(matches[: query.limit]))
+        return CatalogPage[SimilarityMatch](items=tuple(matches[: query.limit]))
 
 
 def catalog(*, root: Path | None = None) -> Catalog:

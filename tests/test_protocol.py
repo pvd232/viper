@@ -399,7 +399,7 @@ def run_payload() -> dict:
         },
         "env": environment(),
         "reproducibility": reproducibility(),
-        "execution_policy": {"mode": "custom", "version": 1},
+        "execution_policy": "custom",
         "stages": [
             {
                 "stage_id": "train",
@@ -1430,14 +1430,14 @@ def _bound_key_arguments() -> _BoundKeyArguments:
     }
 
 
-def test_torch_policy_versions_have_distinct_reuse_keys() -> None:
-    """Keep v1 cache entries readable and separate from v2 thread guarantees."""
-    args = _bound_key_arguments()
-    legacy = build_stage_reuse_key(**args, policy_version=1)
-    assert legacy == build_stage_reuse_key(**args)
-    current = build_stage_reuse_key(**args, policy_version=2)
-    assert "policy_version" not in legacy.model_dump()
-    assert stage_reuse_key_sha256(legacy) != stage_reuse_key_sha256(current)
+def test_reuse_key_excludes_retired_startup_protocol() -> None:
+    """Reject keys that could have omitted native BLAS controls."""
+    key = build_stage_reuse_key(**_bound_key_arguments())
+    assert key.schema_version == 6
+    with pytest.raises(ValidationError):
+        type(key).model_validate(dict(key.model_dump(), schema_version=5))
+    with pytest.raises(ValidationError):
+        type(key).model_validate(dict(key.model_dump(), policy_version=1))
 
 
 def test_bound_computation_identity_ignores_execution_identifiers() -> None:
@@ -1476,7 +1476,7 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
     moved_args["env"] = moved_env
     moved_args["lockfile"] = lockfile.model_copy(update={"stored_at": moved_lockfile})
     moved = build_stage_reuse_key(**moved_args)
-    assert moved.schema_version == 5
+    assert moved.schema_version == 6
     assert bound_computation_sha256(moved) == bound_computation_sha256(original)
     # Catalog reuse remains scoped to the stage name for receipt ownership.
     assert stage_reuse_key_sha256(moved) != stage_reuse_key_sha256(original)

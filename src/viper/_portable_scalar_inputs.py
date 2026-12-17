@@ -9,7 +9,6 @@ from . import _portable_checker as checker
 from ._cloud import canonical_json_bytes
 from ._occurrence import Natural
 from ._portable_projection import Pin, Selection, project
-from ._portable_scalar import ScalarExpr
 from ._portable_tree import Node
 from ._portable_types import Binary64
 from ._schema import NonEmptyStr, ProtocolModel
@@ -104,7 +103,7 @@ def _binding_fields(
     return pair
 
 
-class _Plan(ProtocolModel):
+class ExpressionPlan(ProtocolModel):
     """Bind the expression and its ordered selections to a trusted producer."""
 
     model_config = ConfigDict(strict=True)
@@ -115,20 +114,10 @@ class _Plan(ProtocolModel):
     source: Pin | None = Field(description="Producer identity, absent for constants.")
     checker: FileIdentity = Field(description="Executable approved for this plan.")
 
-
-class ScalarPlan(_Plan):
-    """Retain the original generated scalar constructors."""
-
-    expression: ScalarExpr = Field(description="Original formula before rewriting.")
-
-
-class ExpressionPlan(_Plan):
-    """Evaluate one recursive tree with a scalar report field."""
-
     expression: Node
 
 
-_request = TypeAdapter(ScalarPlan | ExpressionPlan)
+_request = TypeAdapter(ExpressionPlan)
 _answer = TypeAdapter(tuple[Binary64, StrictBool])
 
 

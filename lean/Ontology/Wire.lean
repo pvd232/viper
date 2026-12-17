@@ -21,6 +21,10 @@ abbrev Bindings := List (String × ArtifactRef)
 abbrev Words := List (String × Option (BitVec 64))
 abbrev Binary := ByteArray
 
+inductive ExecutionMode where
+  | reproducible | relaxed | custom
+  deriving DecidableEq
+
 inductive DocumentKind where
   | stage_invocation | artifact_pointer | run_spec | resolved_run | benchmark_spec | benchmark_result | attempt_journal | resolved_attempt | stage_reuse
   deriving DecidableEq

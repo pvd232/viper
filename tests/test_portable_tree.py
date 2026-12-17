@@ -16,7 +16,7 @@ from viper import _subprocess as subprocess
 from viper._cloud import canonical_json_bytes
 from viper._file_identity import identify_path
 from viper._portable_projection import Selection
-from viper._portable_scalar import Constant, ScalarInput
+from viper._portable_tree import Constant, ScalarInput
 from viper._portable_types import Rational
 from viper.evidence import VerificationError
 from viper.references import FileIdentity

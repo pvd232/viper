@@ -1117,7 +1117,7 @@ model = stage.artifacts["model"].file
 model_path = store.resolve(resolve_snapshot_file_ref(reference.snapshot, model))
 print(json.dumps({
     "run_id": run.run_id,
-    "policy": run.execution_policy.mode,
+    "policy": run.execution_policy,
     "controls": completion.startup.observed_controls.model_dump(),
     "model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
     "model_path": str(model_path),

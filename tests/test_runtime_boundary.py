@@ -124,8 +124,7 @@ def test_measurement_sink_writes_expected_record(tmp_path: Path) -> None:
 def test_execution_policy_reproducible_default() -> None:
     """Require deterministic operations and conservative default parallelism."""
     policy, settings = resolve_execution_policy()
-    assert policy.mode == "reproducible"
-    assert policy.version == 2
+    assert policy == "reproducible"
     assert settings.determinism.model_dump() == {
         "deterministic_algorithms": True,
         "deterministic_warn_only": False,
@@ -142,7 +141,7 @@ def test_execution_policy_relaxed_allows_nondeterminism() -> None:
     """Permit nondeterministic algorithms without reducing numerical precision."""
     _, strict = resolve_execution_policy()
     policy, relaxed = resolve_execution_policy("relaxed")
-    assert policy.mode == "relaxed"
+    assert policy == "relaxed"
     assert relaxed.determinism.model_dump() == {
         "deterministic_algorithms": False,
         "deterministic_warn_only": False,
@@ -169,7 +168,7 @@ def test_execution_policy_parallelism_is_independent(mode: str) -> None:
         dataloader=DataLoaderConfiguration(workers=2, prefetch_factor=2),
     )
     policy, settings = resolve_execution_policy(cast(Any, mode), parallelism=resources)
-    assert policy.mode == mode
+    assert policy == mode
     assert settings.parallelism == resources
     assert settings.parallelism is not resources
     assert settings.determinism.deterministic_algorithms == (mode == "reproducible")
@@ -180,7 +179,7 @@ def test_execution_policy_custom_preserves_and_copies_settings() -> None:
     _, settings = resolve_execution_policy()
     settings.numpy_randomness.generators["sampling"] = "PCG64"
     policy, copied = resolve_execution_policy(settings)
-    assert policy.mode == "custom"
+    assert policy == "custom"
     assert copied == settings
     settings.numpy_randomness.generators.clear()
     assert copied.numpy_randomness.generators == {"sampling": "PCG64"}

@@ -6,7 +6,7 @@ from typing import Any
 from tests import test_portable_rational as examples
 from tests.test_portable_reductions import _literal
 from tests.test_portable_verification import LEAN, run_lean_reader
-from viper import _portable_scalar as scalar
+from viper import _portable_tree as tree
 from viper import _subprocess as subprocess
 
 
@@ -18,7 +18,7 @@ def test_named_coordinates() -> None:
         check=True,
     )
     west, east = _literal(Fraction(2, 3)), _literal(Fraction(-5, 7))
-    bad = scalar.Div(left=examples._constant(1), right=examples._constant(0))
+    bad = tree.Binary(op="div", left=examples._constant(1), right=examples._constant(0))
     axis = ["west", "east"]
 
     def row(names: list[str], *cells: dict[str, Any]) -> dict[str, Any]:

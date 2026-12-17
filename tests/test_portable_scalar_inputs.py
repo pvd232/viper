@@ -6,8 +6,8 @@ from typing import Literal
 import pytest
 
 from tests import test_portable_projection as sources
-from viper import _portable_scalar as scalar
 from viper import _portable_scalar_inputs as inputs
+from viper import _portable_tree as tree
 from viper._cloud import canonical_json_bytes
 from viper._file_identity import identify_path
 from viper._portable_projection import Selection
@@ -21,13 +21,13 @@ checker = sources.checker
 def _ratio(binary: Path, key: int = 4, coordinate: str = "b", *, tensor: bool = False):
     """Request x/x from a matrix key or a restart label."""
     pin, data = sources._fixture(binary, tensor=tensor)
-    x = scalar.ScalarInput(binding="x")
+    x = tree.ScalarInput(binding="x")
     binding = inputs.Binding(
         name="x", selection=Selection(restart=0, keys=(key,)), coordinate=coordinate
     )
-    plan = inputs.ScalarPlan(
+    plan = inputs.ExpressionPlan(
         version=2,
-        expression=scalar.Div(left=x, right=x),
+        expression=tree.Binary(op="div", left=x, right=x),
         bindings=(binding,),
         source=pin,
         checker=pin.checker,
@@ -81,13 +81,14 @@ def test_asymmetric_scalar_inputs(checker: Path) -> None:
         denominator: inputs.Binding,
     ) -> tuple[int, bool]:
         """Evaluate one quotient using the authenticated source artifact."""
-        expression = scalar.Div(
-            left=scalar.ScalarInput(binding=numerator.name),
-            right=scalar.ScalarInput(binding=denominator.name),
+        expression = tree.Binary(
+            op="div",
+            left=tree.ScalarInput(binding=numerator.name),
+            right=tree.ScalarInput(binding=denominator.name),
         )
 
         # Bind each name exactly once, in first-use order.
-        plan = inputs.ScalarPlan(
+        plan = inputs.ExpressionPlan(
             version=2,
             expression=expression,
             bindings=(numerator, denominator),
@@ -105,7 +106,7 @@ def test_asymmetric_scalar_inputs(checker: Path) -> None:
 def test_equal_values_different_keys(checker: Path) -> None:
     """Keys 4 and 9 contain identical bits but only key 4 was authorized."""
     approved, data = _ratio(checker)
-    original = inputs.ScalarPlan.model_validate_json(approved)
+    original = inputs.ExpressionPlan.model_validate_json(approved)
     other = Selection(restart=0, keys=(9,))
     binding = original.bindings[0].model_copy(update={"selection": other})
     changed = canonical_json_bytes(original.model_copy(update={"bindings": (binding,)}))
@@ -146,9 +147,9 @@ def test_undefined_or_ambiguous(checker: Path, key, coordinate, tensor, reason):
 def test_no_source_for_literals(checker: Path) -> None:
     """A tiny negative constant rounds to negative zero and retains its sign."""
     value = Rational(numerator=-1, denominator=2**1076)
-    plan = inputs.ScalarPlan(
+    plan = inputs.ExpressionPlan(
         version=2,
-        expression=scalar.Constant(value=value),
+        expression=tree.Constant(value=value),
         bindings=(),
         source=None,
         checker=identify_path(checker)[0],
@@ -163,7 +164,7 @@ def test_no_source_for_literals(checker: Path) -> None:
 def test_binding_names(checker: Path, names: tuple[str, ...]) -> None:
     """Require exactly one binding for x even when x occurs twice."""
     wire, data = _ratio(checker)
-    plan = inputs.ScalarPlan.model_validate_json(wire)
+    plan = inputs.ExpressionPlan.model_validate_json(wire)
     bindings = tuple(plan.bindings[0].model_copy(update={"name": n}) for n in names)
     invalid = plan.model_copy(update={"bindings": bindings})
     with pytest.raises(VerificationError, match="invalid scalar bindings"):
@@ -172,16 +173,16 @@ def test_binding_names(checker: Path, names: tuple[str, ...]) -> None:
 
 def _indexed_plan(
     binary: Path, *, tensor: bool = True
-) -> tuple[inputs.ScalarPlan, bytes]:
+) -> tuple[inputs.ExpressionPlan, bytes]:
     """Authorize columns zero and two, then read column two first."""
     pin, data = sources._fixture(binary, tensor=tensor)
     group = sources.GROUP if tensor else Selection(restart=0, keys=(4, 12))
     binding = inputs.IndexedBinding(
         name="x", selection=group, coordinate="a", positions=(2, 0), index=0
     )
-    return inputs.ScalarPlan(
+    return inputs.ExpressionPlan(
         version=2,
-        expression=scalar.ScalarInput(binding="x"),
+        expression=tree.ScalarInput(binding="x"),
         bindings=(binding,),
         source=pin,
         checker=pin.checker,
@@ -201,7 +202,9 @@ def test_indexed_source(checker: Path, tensor: bool) -> None:
 
     # At local index one, column zero supplies the least positive binary32 value.
     y = x.model_copy(update={"name": "y", "coordinate": "b", "index": 1})
-    quotient = scalar.Div(left=plan.expression, right=scalar.ScalarInput(binding="y"))
+    quotient = tree.Binary(
+        op="div", left=plan.expression, right=tree.ScalarInput(binding="y")
+    )
     ratio = plan.model_copy(update={"bindings": (x, y), "expression": quotient})
     assert _evaluate(checker, canonical_json_bytes(ratio), data) == (
         0x4940000000000000,
@@ -278,12 +281,13 @@ def test_exact_vector_intermediate(checker: Path) -> None:
         positions=(2, 0, 1),
         reduction="mean",
     )
-    triple = scalar.Mul(
-        left=scalar.Constant(value=Rational(numerator=3, denominator=1)),
-        right=scalar.ScalarInput(binding="m"),
+    triple = tree.Binary(
+        op="mul",
+        left=tree.Constant(value=Rational(numerator=3, denominator=1)),
+        right=tree.ScalarInput(binding="m"),
     )
     # The indexed x is exactly one. Premature binary64 rounding leaves a residual.
-    residual = scalar.Sub(left=triple, right=plan.expression)
+    residual = tree.Binary(op="sub", left=triple, right=plan.expression)
     combined = plan.model_copy(
         update={"bindings": (center, *plan.bindings), "expression": residual}
     )
@@ -311,8 +315,8 @@ def test_invalid_vector_mean(checker: Path, positions, coordinate, reason):
         positions=positions,
         reduction="mean",
     )
-    zero = scalar.Constant(value=Rational(numerator=0, denominator=1))
-    term = scalar.Mul(left=zero, right=plan.expression)
+    zero = tree.Constant(value=Rational(numerator=0, denominator=1))
+    term = tree.Binary(op="mul", left=zero, right=plan.expression)
     bad = plan.model_copy(update={"bindings": (binding,), "expression": term})
     with pytest.raises(VerificationError, match=reason):
         _evaluate(checker, canonical_json_bytes(bad), data)
@@ -320,7 +324,7 @@ def test_invalid_vector_mean(checker: Path, positions, coordinate, reason):
 
 def _geometry_plan(
     binary: Path, *, tensor: bool, op: Literal["dot", "squaredDistance"]
-) -> tuple[inputs.ScalarPlan, bytes]:
+) -> tuple[inputs.ExpressionPlan, bytes]:
     """Compare the mean of two columns with a separately authorized vector."""
     plan, data = _indexed_plan(binary, tensor=tensor)
     x = plan.bindings[0]
@@ -353,8 +357,8 @@ def test_source_geometry(checker: Path, tensor: bool) -> None:
         False,
     )
     # Subtract 1/4 inside the formula, before the final binary64 observation.
-    quarter = scalar.Constant(value=Rational(numerator=1, denominator=4))
-    residual = scalar.Sub(left=gap.expression, right=quarter)
+    quarter = tree.Constant(value=Rational(numerator=1, denominator=4))
+    residual = tree.Binary(op="sub", left=gap.expression, right=quarter)
     wire = canonical_json_bytes(gap.model_copy(update={"expression": residual}))
     assert _evaluate(checker, wire, data) == (0x2D30000000000000, False)
 
@@ -371,9 +375,13 @@ def test_two_group_means(checker: Path) -> None:
     )
     # The difference is (1/6, -2^-149 / 6). Recover its small squared component.
     both = pair.model_copy(update={"right": all_rows})
-    scale = scalar.Constant(value=Rational(numerator=36, denominator=1))
-    one = scalar.Constant(value=Rational(numerator=1, denominator=1))
-    term = scalar.Sub(left=scalar.Mul(left=scale, right=plan.expression), right=one)
+    scale = tree.Constant(value=Rational(numerator=36, denominator=1))
+    one = tree.Constant(value=Rational(numerator=1, denominator=1))
+    term = tree.Binary(
+        op="sub",
+        left=tree.Binary(op="mul", left=scale, right=plan.expression),
+        right=one,
+    )
     mixed = plan.model_copy(update={"bindings": (both,), "expression": term})
     assert _evaluate(checker, canonical_json_bytes(mixed), data) == (
         0x2D50000000000000,
@@ -389,7 +397,9 @@ def test_geometry_group_order(checker: Path) -> None:
     row = pair.left.model_copy(update={"positions": (2,), "reduction": "sum"})
     geometry = pair.model_copy(update={"right": row})
     y = inputs.Binding(name="y", selection=pair.right.selection, coordinate="b")
-    term = scalar.Mul(left=plan.expression, right=scalar.ScalarInput(binding="y"))
+    term = tree.Binary(
+        op="mul", left=plan.expression, right=tree.ScalarInput(binding="y")
+    )
     mixed = plan.model_copy(update={"bindings": (geometry, y), "expression": term})
     # The dot product is 1/2 and the third group supplies 2^-149.
     assert _evaluate(checker, canonical_json_bytes(mixed), data) == (

@@ -39,8 +39,7 @@ _RECORDS = (
     ex.VectorSub,
     ex.Dot,
     ex.Scale,
-    ex.Add,
-    ex.Sub,
+    ex.Binary,
     Rational,
 )
 _PATH = type(Path())

@@ -30,6 +30,7 @@ DocumentKind = Literal[
     "resolved_attempt",
     "stage_reuse",
 ]
+ExecutionMode = Literal["reproducible", "relaxed", "custom"]
 
 
 class ArtifactRef(ProtocolModel, Generic[S, T]):

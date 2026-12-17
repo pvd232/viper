@@ -158,7 +158,6 @@ from viper.runtime import (
     CPUComputeSpec,
     CPUContext,
     ExecutionContext,
-    ExecutionPolicyRef,
     GCEHostContext,
     GCEProvisioningRef,
     NativeLibraryContext,
@@ -810,7 +809,7 @@ def make_run(
         ),
         env=environment(source_commit),
         reproducibility=reproducibility(),
-        execution_policy=ExecutionPolicyRef(mode="custom"),
+        execution_policy="custom",
         stages=tuple(stage_refs),
         estimator=StageArtifactRef(
             stage_id=estimator_stage_id,
@@ -3850,7 +3849,6 @@ def _policy_reused_evaluation(
             seed=run.seed,
             env=verified.plan.stages["evaluate"].env or run.env,
             reproducibility=run.reproducibility,
-            policy_version=run.execution_policy.version,
             metrics={
                 metric.metric_id: metric for metric in verified.plan.experiment.metrics
             },
