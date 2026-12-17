@@ -70,6 +70,7 @@ from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationError
 from .ids import RunId
 from .references import (
+    BenchmarkFile,
     CloudStageResultSnapshotRef,
     GcsFileRef,
     GcsStageResultSnapshotRef,
@@ -79,9 +80,8 @@ from .references import (
     HuggingFaceStageResultSnapshotRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
@@ -92,7 +92,7 @@ from .repository import PathError, find_root, resolve_path
 from .serialization import document_digest, synchronize_directory, write_synchronized
 
 _CloudSource = ViperCloud | Callable[[], ViperCloud]
-_Terminal = TypeVar("_Terminal", RunResultRef, ResolvedBenchmarkResultRef)
+_Terminal = TypeVar("_Terminal", RunFile, BenchmarkFile)
 
 
 class LocalStoreError(RuntimeError):

@@ -654,7 +654,7 @@ references require explicit selection. `resolve()` returns a verified local path
 and `limits=TransferLimits(...)`. Both types are defined in `viper.storage`.
 The policy's `hosts` tuple names the additional repositories. The limits supply
 `staging_bytes`, `cache_bytes`, and `connections`. This form accepts one source
-run or a tuple of source runs and returns a tuple of additional `RunResultRef`
+run or a tuple of source runs and returns a tuple of additional `RunFile`
 objects, ordered by host and then by source run, preserving each original byte
 count and SHA-256. Both forms use the same snapshot publisher and discovery
 records. `required_files` names exact files that discovery must reach.
@@ -692,32 +692,32 @@ operations.
 
 | Operation | Request | Success | CLI |
 | --- | --- | --- | --- |
-| `validate_stage` | `ValidateStageRequest` | `ValidateStageSuccess` | `validate-stage` |
-| `validate_resolved_stage` | `ValidateResolvedStageRequest` | `ValidateResolvedStageSuccess` | `validate-resolved-stage` |
-| `validate_run_spec` | `ValidateRunSpecRequest` | `ValidateRunSpecSuccess` | `validate-run` |
+| `validate_stage` | `PathRequest` | `ValidateStageSuccess` | `validate-stage` |
+| `validate_resolved_stage` | `PathRequest` | `ValidateResolvedStageSuccess` | `validate-resolved-stage` |
+| `validate_run_spec` | `PathRequest` | `ValidateRunSpecSuccess` | `validate-run` |
 | `preflight` | `PreflightRequest` | `PreflightSuccess` | `preflight` |
 | `freeze_stage_plan` | `FreezeStagePlanRequest` | `FreezeStagePlanSuccess` | `freeze-stage-plan` |
 | `execute_stage` | `ExecuteStageRequest` | `ExecuteStageSuccess` | `stage` |
 | `run` | `RunRequest` | `RunSuccess` | `run` |
 | `run_many` | `RunManyRequest` | `RunManySuccess` | `run-many` |
-| `retry` | `RetryRequest` | `RetrySuccess` | `retry` |
+| `retry` | `RunRequest` | `RetrySuccess` | `retry` |
 | `execute_benchmark` | `ExecuteBenchmarkRequest` | `ExecuteBenchmarkSuccess` | `execute-benchmark` |
 | `export_run` | `ExportRunRequest` | `ExportRunSuccess` | `export-run` |
-| `env_doctor` | `EnvDoctorRequest` | `EnvDoctorSuccess` | `env doctor` |
+| `env_doctor` | `APIModel` | `EnvDoctorSuccess` | `env doctor` |
 | `restore` | `RestoreRequest` | `RestoreSuccess` | `restore` |
 | `artifact_policy` | `ArtifactPolicyRequest` | `ArtifactPolicySuccess` | `artifact-policy` |
 | `artifact_status` | `ArtifactStatusRequest` | `ArtifactStatusSuccess` | `artifact-status` |
 | `plan_diff` | `PlanDiffRequest` | `PlanDiffSuccess` | `plan-diff` |
-| `lineage` | `LineageRequest` | `LineageSuccess` | `lineage` |
+| `lineage` | `VerificationRequest` | `LineageSuccess` | `lineage` |
 | `status` | `StatusRequest` | `StatusSuccess` | `status` |
 | `publication_status` | `PublicationRequest` | `PublicationStatusSuccess` | `publication-status` |
 | `retry_publication` | `PublicationRequest` | `RetryPublicationSuccess` | `retry-publication` |
 | `compare_runs` | `CompareRunsRequest` | `CompareRunsSuccess` | `compare-runs` |
-| `verify_run` | `VerifyRunRequest` | `VerifyRunSuccess` | `verify-run` |
-| `verify_benchmark` | `VerifyBenchmarkRequest` | `VerifyBenchmarkSuccess` | `verify-benchmark` |
-| `verify_pointer` | `VerifyPointerRequest` | `VerifyPointerSuccess` | `verify-pointer` |
+| `verify_run` | `VerificationRequest` | `VerifyRunSuccess` | `verify-run` |
+| `verify_benchmark` | `VerificationRequest` | `VerifyBenchmarkSuccess` | `verify-benchmark` |
+| `verify_pointer` | `VerificationRequest` | `VerifyPointerSuccess` | `verify-pointer` |
 | `get_schema` | `SchemaRequest` | `SchemaSuccess` | `schema` |
-| `get_capabilities` | `CapabilitiesRequest` | `CapabilitiesSuccess` | `capabilities` |
+| `get_capabilities` | `APIModel` | `CapabilitiesSuccess` | `capabilities` |
 | `init_workspace` | `InitWorkspaceRequest` | `InitWorkspaceSuccess` | `init` |
 | `catalog_refresh` | `CatalogRefreshRequest` | `CatalogRefreshSuccess` | `catalog-refresh` |
 | `catalog_sync` | `CatalogSyncRequest` | `CatalogSyncSuccess` | `catalog-sync` |
@@ -734,9 +734,9 @@ Python callers may invoke an operation directly or send untyped input through
 `dispatch()`:
 
 ```python
-from viper.api import ValidateStageRequest, dispatch, validate_stage
+from viper.api import PathRequest, dispatch, validate_stage
 
-result = validate_stage(ValidateStageRequest(path="stage/spec.yaml"))
+result = validate_stage(PathRequest(path="stage/spec.yaml"))
 discovery = dispatch("get_capabilities", {})
 ```
 

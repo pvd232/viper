@@ -37,9 +37,9 @@ from ..references import (
     resolve_snapshot_file_ref,
 )
 from ..reuse import (
-    ResolvedStageReuseRef,
     ReusedStageCompletion,
     ReusedStageFile,
+    ReuseFile,
     StageReuseCandidate,
     StageReuseKey,
     StageReuseReceipt,
@@ -249,9 +249,7 @@ def reuse_stage(
         {receipt_path: serialize_document(receipt)},
         destination=destination if current_session() is None else None,
     )[receipt_path]
-    receipt_reference = ResolvedStageReuseRef.model_validate(
-        published.model_dump(mode="json")
-    )
+    receipt_reference = ReuseFile.model_validate(published.model_dump(mode="json"))
     resolved = ComputationResult(
         kind=stage.kind,
         application=application,

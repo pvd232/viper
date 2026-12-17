@@ -2,20 +2,20 @@
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from typing import Literal
 from urllib.parse import quote
 
 from ._cloud import gcs_file_key
 from ._progress import size as _size
 from .api import (
-    ExecuteStageSuccess,
-    PublicationStatusSuccess,
-    RetryPublicationSuccess,
+    PublicationStatus,
+    Response,
     RetrySuccess,
-    RunSuccess,
+    RunCompletion,
     StatusSuccess,
 )
 from .artifacts import ArtifactStorageStatus
-from .catalog import ArtifactPage, CatalogPage
+from .catalog import CatalogArtifact, CatalogPage
 from .references import GcsFileRef, GitFileRef, HuggingFaceFileRef, ResolvedFileRef
 from .serialization import document_digest
 
@@ -74,7 +74,9 @@ def _table(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
     )
 
 
-def render_artifacts(page: ArtifactPage, completed_at: Mapping[str, datetime]) -> str:
+def render_artifacts(
+    page: CatalogPage[CatalogArtifact], completed_at: Mapping[str, datetime]
+) -> str:
     """Render one artifact page while preserving full run identifiers and cursor."""
     rows = []
     for item in page.items:
@@ -235,12 +237,12 @@ def render_artifact_status(
 
 
 ExecutionReceipt = (
-    RunSuccess
-    | ExecuteStageSuccess
+    RunCompletion[Literal["run"]]
+    | RunCompletion[Literal["execute_stage"]]
     | RetrySuccess
     | StatusSuccess
-    | PublicationStatusSuccess
-    | RetryPublicationSuccess
+    | Response[Literal["publication_status"], PublicationStatus]
+    | Response[Literal["retry_publication"], PublicationStatus]
 )
 
 
@@ -257,7 +259,7 @@ def render_execution(result: ExecutionReceipt) -> str:
         if stage:
             rows.append(("Stage", str(stage)))
         rows.extend([("Recorded", when), ("Journal", str(result.path))])
-    elif isinstance(result, (PublicationStatusSuccess, RetryPublicationSuccess)):
+    elif isinstance(result, Response):
         status = result.result
         rows = [
             ("Publication", status.status),

@@ -30,13 +30,13 @@ from ..benchmark import BenchmarkResult
 from ..cloud import PublicationTarget, ViperCloud
 from ..evidence import VerificationPolicy
 from ..references import (
+    BenchmarkFile,
     GitFileRef,
     GitSource,
     LocalStageResultSnapshotRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StorageModel,
     resolve_snapshot_file_ref,
@@ -93,7 +93,7 @@ def publish_exact_graph(
     journal: PublicationJournal,
     trusted_source_repositories: frozenset[str] = frozenset(),
     verify_only: bool = False,
-) -> tuple[tuple[SnapshotCopy, ...], tuple[RunResultRef, ...], int]:
+) -> tuple[tuple[SnapshotCopy, ...], tuple[RunFile, ...], int]:
     """Verify the source graph and every exact destination copy."""
     root = fetcher.repository_root
     store = fetcher.store
@@ -133,7 +133,7 @@ def publish_exact_graph(
             }
             space.check(sum(unique.values()))
         for reference in (*inventory.roots, *inventory.supporting_roots):
-            if isinstance(reference, RunResultRef):
+            if isinstance(reference, RunFile):
                 audit.verify_run_reference(reference)
         benchmarks = tuple(
             (location, document)
@@ -250,7 +250,7 @@ def publish_exact_graph(
     for copy in verified:
         _register_verified_copy(store, copy)
     published = tuple(
-        RunResultRef.model_validate(_copied_file(reference, copies).model_dump())
+        RunFile.model_validate(_copied_file(reference, copies).model_dump())
         for reference in inventory.roots
     )
     terminals = (
@@ -258,10 +258,10 @@ def publish_exact_graph(
         *(
             reference
             for reference in inventory.supporting_roots
-            if isinstance(reference, (RunResultRef, ResolvedBenchmarkResultRef))
+            if isinstance(reference, (RunFile, BenchmarkFile))
         ),
         *(
-            ResolvedBenchmarkResultRef.model_validate(used[location].model_dump())
+            BenchmarkFile.model_validate(used[location].model_dump())
             for location, _ in benchmarks
         ),
     )
@@ -337,9 +337,9 @@ def _copied_file(
 
 def promote_run_to_cloud(
     repository_root: Path,
-    source: Path | RunResultRef,
+    source: Path | RunFile,
     destination: ViperCloudDestination,
-) -> RunResultRef:
+) -> RunFile:
     """Copy a completed run and preserve its original provenance bytes."""
     root = repository_root.resolve(strict=True)
     reference = resolve_run_reference(source, root=root)

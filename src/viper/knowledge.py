@@ -25,9 +25,9 @@ from .ids import MetricId, StageId
 from .references import (
     ArtifactRef,
     LocalFileRef,
-    ResolvedArtifactPointerRef,
+    PointerFile,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
 )
 from .serialization import (
     document_digest,
@@ -66,7 +66,7 @@ class DiagnosticSignature(ProtocolModel):
     """Store a deterministic metric signature for one stage."""
 
     schema_version: Literal[1] = 1
-    run: RunResultRef
+    run: RunFile
     stage_id: StageId
     components: tuple[DiagnosticComponent, ...] = Field(min_length=1)
     component_sha256: SHA256
@@ -311,7 +311,7 @@ class JournalVectorView(ProtocolModel):
     kind: Literal["journal"] = "journal"
     view_id: VectorViewId
     version: NonEmptyStr
-    embedder: ResolvedArtifactPointerRef | JournalEncoderSpec = Field(
+    embedder: PointerFile | JournalEncoderSpec = Field(
         description="Immutable embedder artifact or pinned learned-encoder settings."
     )
     dimensions: int = Field(ge=1)
@@ -408,7 +408,7 @@ class DiagnosticQuery(BaseModel):
 
     kind: Literal["diagnostics"] = "diagnostics"
 
-    runs: tuple[RunResultRef, ...] = ()
+    runs: tuple[RunFile, ...] = ()
     stage_ids: tuple[StageId, ...] = ()
     metric_ids: tuple[MetricId, ...] = ()
     limit: int = Field(default=50, ge=1, le=500)

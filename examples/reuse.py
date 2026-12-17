@@ -52,12 +52,12 @@ if __name__ == "__main__":
         result = execution.run(draft)
         trusted = frozenset({str(draft.source.repository)})
         checked = api.verify_run(
-            api.VerifyRunRequest(
+            api.VerificationRequest(
                 root=root, path=result.path, trusted_source_repositories=trusted
             )
         )
         graph = api.lineage(
-            api.LineageRequest(
+            api.VerificationRequest(
                 root=root, path=result.path, trusted_source_repositories=trusted
             )
         )

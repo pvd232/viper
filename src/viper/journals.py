@@ -31,7 +31,7 @@ from .knowledge import (
     KnowledgeVector,
     knowledge,
 )
-from .references import ResolvedFileRef, RunResultRef
+from .references import ResolvedFileRef, RunFile
 from .repository import read_source, resolve_execution_path, resolve_path
 from .runs import RunResult
 from .serialization import document_digest, parse_yaml_bytes
@@ -254,7 +254,7 @@ def encode_journal(
 
 
 def publish_completed_journal(
-    root: Path, run: RunResultRef, verified: VerifiedRunResult
+    root: Path, run: RunFile, verified: VerifiedRunResult
 ) -> JournalPublicationResult:
     """Publish current experiment notes after the run's immutable closure.
 
@@ -398,14 +398,14 @@ def publish_run_journal(
     reference = ArtifactStore(root).resolved_files(
         {path.relative_to(root).as_posix(): raw}
     )[0]
-    run = RunResultRef(
+    run = RunFile.at(
         sha256=reference.sha256, bytes=reference.bytes, stored_at=reference.stored_at
     )
     return publish_completed_journal(root, run, verified)
 
 
 def capture_completed_journal(
-    root: Path, run: RunResultRef, verified: VerifiedRunResult
+    root: Path, run: RunFile, verified: VerifiedRunResult
 ) -> None:
     """Warn on journal failure and preserve the completed experiment's result."""
     try:

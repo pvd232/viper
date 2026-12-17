@@ -97,12 +97,12 @@ from viper.references import (
     GitSource,
     HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
-    ResolvedArtifactPointerRef,
+    InvocationFile,
+    PlanFile,
+    PointerFile,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    ResolvedStageInvocationRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
 )
@@ -111,8 +111,8 @@ from viper.reuse import ExecutedStageCompletion
 from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
-    AttemptJournalRef,
-    ResolvedAttemptRef,
+    AttemptFile,
+    JournalFile,
     RunAttempt,
     RunPlan,
     RunResult,
@@ -178,20 +178,20 @@ ATTEMPT_JOURNAL_RAW = (
 )
 
 
-def attempt_journal(attempt_id: int) -> AttemptJournalRef:
+def attempt_journal(attempt_id: int) -> JournalFile:
     """Build one exact synthetic journal reference for an attempt fixture."""
-    return AttemptJournalRef(
+    return JournalFile.at(
         sha256=sha256(ATTEMPT_JOURNAL_RAW),
         bytes=len(ATTEMPT_JOURNAL_RAW),
         stored_at=git_file(f"{RUN_ROOT}/attempts/{attempt_id}/journal.jsonl"),
     )
 
 
-def attempt_reference(attempt: RunAttempt) -> tuple[ResolvedAttemptRef, bytes]:
+def attempt_reference(attempt: RunAttempt) -> tuple[AttemptFile, bytes]:
     """Serialize one attempt and return its immutable fixture reference."""
     raw = yaml_bytes(attempt)
     return (
-        ResolvedAttemptRef(
+        AttemptFile.at(
             sha256=sha256(raw),
             bytes=len(raw),
             stored_at=HuggingFaceFileRef(
@@ -315,10 +315,10 @@ def resolved_git(raw: bytes, path: str) -> ResolvedGitFileRef:
     )
 
 
-def resolved_pointer(path: str) -> ResolvedArtifactPointerRef:
+def resolved_pointer(path: str) -> PointerFile:
     """Build one resolved artifact-pointer reference."""
     raw = b"pointer"
-    return ResolvedArtifactPointerRef(
+    return PointerFile.at(
         sha256=sha256(raw),
         bytes=len(raw),
         stored_at=artifact_pointer(path),
@@ -488,7 +488,7 @@ def invocation_evidence(
     inputs: dict[str, str],
     started_at: datetime,
     completed_at: datetime,
-) -> tuple[ResolvedStageInvocationRef, bytes]:
+) -> tuple[InvocationFile, bytes]:
     """Build one invocation receipt and its immutable reference."""
     inputs = {
         name: stored_input_path(
@@ -525,7 +525,7 @@ def invocation_evidence(
     )
     raw = yaml_bytes(receipt)
     path = f"{RUN_ROOT}/attempts/1/invocations/{stage_id}.yaml"
-    reference = ResolvedStageInvocationRef(
+    reference = InvocationFile.at(
         sha256=sha256(raw),
         bytes=len(raw),
         stored_at=HuggingFaceFileRef(
@@ -1159,7 +1159,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
         raw = yaml_bytes(run)
-        run_reference = RunPlanRef(
+        run_reference = PlanFile.at(
             sha256=sha256(raw),
             bytes=len(raw),
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -1202,7 +1202,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         )
         self.assertEqual(
             verify_run_spec(
-                RunPlanRef(sha256=sha256(raw), bytes=len(raw), stored_at=equivalent),
+                PlanFile.at(sha256=sha256(raw), bytes=len(raw), stored_at=equivalent),
                 fetcher=lambda _: raw,
             ),
             run,
@@ -1211,7 +1211,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             update={"repository": "https://github.com/example/other"}
         )
         record = RunResult.model_construct(
-            spec=RunPlanRef(
+            spec=PlanFile.at(
                 sha256=sha256(raw),
                 bytes=len(raw),
                 stored_at=location,
@@ -1226,7 +1226,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         build = build_spec()
         train = train_spec(future_prior=True)
         run, documents = run_spec([("build", build), ("train", train)])
-        run_reference = RunPlanRef(
+        run_reference = PlanFile.at(
             sha256="f" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -1257,7 +1257,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         first = train_spec()
         second = train_spec()
         run, documents = run_spec([("train", first), ("train_02", second)])
-        run_reference = RunPlanRef(
+        run_reference = PlanFile.at(
             sha256="f" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -1292,7 +1292,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         run, documents = run_spec(
             [("train", first), ("train_02", second), ("build", consumer)]
         )
-        run_reference = RunPlanRef(
+        run_reference = PlanFile.at(
             sha256="f" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -2370,7 +2370,7 @@ class StoredInputSelectionTests(unittest.TestCase):
         )
         spec = TrainApplication.model_validate(payload)
 
-        run_reference = RunResultRef(
+        run_reference = RunFile.at(
             sha256="3" * 64,
             bytes=100,
             stored_at=HuggingFaceFileRef(
@@ -2591,7 +2591,7 @@ def test_pointer_producer_reuses_structural_proof_without_payloads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Do not recursively reverify one immutable producer in the same execution."""
-    run_reference = RunResultRef.model_construct(
+    run_reference = RunFile.model_construct(
         sha256="d" * 64,
         bytes=1,
         stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
@@ -2644,7 +2644,7 @@ def test_pointer_producer_structure_skips_unselected_payloads(
     """Verify producer structure while leaving artifact bytes to the selector."""
     resolved_raw = b"resolved run"
     pointer = ArtifactPointer.model_construct(
-        run=RunResultRef.model_construct(
+        run=RunFile.model_construct(
             sha256=hashlib.sha256(resolved_raw).hexdigest(),
             bytes=len(resolved_raw),
             stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
@@ -2742,7 +2742,7 @@ def test_pointer_producer_rejects_active_run_cycle(
 ) -> None:
     """Reject a producer graph cycle before caching an incomplete proof."""
     pointer = ArtifactPointer.model_construct(
-        run=RunResultRef.model_construct(
+        run=RunFile.model_construct(
             sha256="d" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),

@@ -43,11 +43,11 @@ from ..references import (
     GcsFileRef,
     GitFileRef,
     GitSource,
+    InvocationFile,
     LocalFileRef,
+    PlanFile,
     ResolvedFileRef,
-    ResolvedStageInvocationRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
     resolve_snapshot_file_ref,
@@ -61,9 +61,9 @@ from ..reuse import (
 )
 from ..runs import (
     AttemptFailure,
+    AttemptFile,
     AttemptPurpose,
     AttemptStatus,
-    ResolvedAttemptRef,
     RunAttempt,
     RunPlan,
     RunResult,
@@ -134,7 +134,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _index_completed_run(
-    root: Path, reference: RunResultRef, verified: VerifiedRunResult
+    root: Path, reference: RunFile, verified: VerifiedRunResult
 ) -> None:
     """Index reusable stages after closure while preserving the saved run."""
     try:
@@ -154,12 +154,12 @@ def _index_completed_run(
 class _AttemptAllocation:
     """Retain the immutable selection made under the run lock."""
 
-    plan: RunPlanRef
+    plan: PlanFile
     stages: dict[StageId, StageApplicationUnion]
     previous_run: RunResult | None
-    previous_reference: RunResultRef | None
+    previous_reference: RunFile | None
     verified_previous: VerifiedRunResult | None
-    previous_attempts: tuple[ResolvedAttemptRef, ...]
+    previous_attempts: tuple[AttemptFile, ...]
     established_downloads: dict[StageId, DownloadResult]
     attempt_id: int
     workspace: AttemptWorkspace
@@ -179,7 +179,7 @@ def _allocate_attempt(
     fetcher: RunFetcher,
     origin: GitSource,
     policy: VerificationPolicy,
-    plan: RunPlanRef | None,
+    plan: PlanFile | None,
     trusted_source_repositories: frozenset[str],
 ) -> _AttemptAllocation:
     """Select exact history, admit its plan, and allocate under existing ownership."""
@@ -362,7 +362,7 @@ def execute_attempt(
     repository_root: Path,
     run_spec_path: Path,
     *,
-    plan: RunPlanRef | None = None,
+    plan: PlanFile | None = None,
     timeout_seconds: float | None = None,
     retry: bool = False,
     purpose: Literal["run"] = "run",
@@ -377,7 +377,7 @@ def execute_attempt(
     repository_root: Path,
     run_spec_path: Path,
     *,
-    plan: RunPlanRef | None = None,
+    plan: PlanFile | None = None,
     timeout_seconds: float | None = None,
     retry: bool = False,
     purpose: Literal["benchmark_confirmation"],
@@ -391,7 +391,7 @@ def execute_attempt(
     repository_root: Path,
     run_spec_path: Path,
     *,
-    plan: RunPlanRef | None = None,
+    plan: PlanFile | None = None,
     timeout_seconds: float | None = None,
     retry: bool = False,
     purpose: AttemptPurpose = "run",
@@ -466,7 +466,7 @@ def execute_attempt(
         workspace = allocation.workspace
         journal = allocation.journal
         attempt_started = journal.read()[0].recorded_at
-        invocation_refs: list[ResolvedStageInvocationRef] = []
+        invocation_refs: list[InvocationFile] = []
         completed: dict[StageId, StageResultRef] = {}
         completed_results: dict[StageId, StageResult] = {}
         loaded_stages: dict[StageId, StageApplication] = {}
@@ -492,7 +492,7 @@ def execute_attempt(
             receipt: StageInvocationReceipt,
             stdout: bytes,
             stderr: bytes,
-        ) -> ResolvedStageInvocationRef:
+        ) -> InvocationFile:
             """Publish one actual invocation after retaining its process logs."""
             capture_logs(stage_id, stdout, stderr)
             reference = publish_invocation_receipt(
@@ -506,7 +506,7 @@ def execute_attempt(
 
         def close_attempt(
             status: AttemptStatus, failure: AttemptFailure | None = None
-        ) -> tuple[RunAttempt, ResolvedAttemptRef]:
+        ) -> tuple[RunAttempt, AttemptFile]:
             """Publish all available evidence before writing the attempt record."""
             journal_ref, measurements, metric_receipts, logs = publish_attempt_files(
                 root,
@@ -540,9 +540,7 @@ def execute_attempt(
                 replace_existing=failure is not None,
             )
 
-        def terminal_record(
-            attempt: RunAttempt, reference: ResolvedAttemptRef
-        ) -> RunResult:
+        def terminal_record(attempt: RunAttempt, reference: AttemptFile) -> RunResult:
             """Build an ordinary terminal record and preserve benchmark candidates."""
             return RunResult(
                 spec=plan,

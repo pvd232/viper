@@ -31,8 +31,8 @@ from ..outputs import OutputSpec
 from ..references import (
     CallableRef,
     GitFileRef,
-    ResolvedArtifactPointerRef,
-    RunPlanRef,
+    PlanFile,
+    PointerFile,
     mismatch,
     same_git_repository,
     storage_file,
@@ -285,7 +285,7 @@ def _stage_input_roles(
 
 
 def verify_run_spec(
-    reference: RunPlanRef,
+    reference: PlanFile,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,
@@ -335,7 +335,7 @@ def verify_metric_signature(
 def verify_experiment_and_variant(
     run: RunPlan,
     *,
-    plan: RunPlanRef,
+    plan: PlanFile,
     records: storage.RecordResolver,
 ) -> tuple[ExperimentSpec, VariantSpec]:
     """Load and verify the experiment and variant selected by a run."""
@@ -423,7 +423,7 @@ def verify_experiment_and_variant(
 def verify_benchmark_spec(
     run: RunPlan,
     *,
-    plan: RunPlanRef,
+    plan: PlanFile,
     records: storage.RecordResolver,
 ) -> BenchmarkSpec | None:
     """Load the benchmark selected by a run, when one is selected."""
@@ -650,11 +650,9 @@ def verify_benchmark_inputs(eval: EvalApplication, benchmark: BenchmarkSpec) -> 
         raise VerificationError("eval metrics do not match the benchmark specification")
 
 
-def _benchmark_pointer_matches(
-    declared: StoredInputRef, expected: ResolvedArtifactPointerRef
-) -> bool:
+def _benchmark_pointer_matches(declared: StoredInputRef, expected: PointerFile) -> bool:
     """Check exact resolved pointer identity or the pinned legacy address."""
-    if isinstance(declared.pointer, ResolvedArtifactPointerRef):
+    if isinstance(declared.pointer, PointerFile):
         return declared.pointer == expected
     return pointer_location_matches(declared.pointer, expected.stored_at)
 
@@ -756,7 +754,7 @@ def verify_workspace_sources(
 
 def verify_stage_plan(
     run: RunPlan,
-    run_spec_reference: RunPlanRef,
+    run_spec_reference: PlanFile,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,
@@ -850,7 +848,7 @@ def verify_stage_plan(
 
 
 def verify_run_plan(
-    reference: RunPlanRef,
+    reference: PlanFile,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,

@@ -9,6 +9,7 @@ from contextlib import redirect_stdout
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -18,15 +19,15 @@ from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
 from viper.api import (
     REQUEST_REGISTRY,
+    ArtifactQuery,
     FreezeStagePlanRequest,
-    SearchArtifactsRequest,
-    SearchArtifactsSuccess,
-    SearchRunsSuccess,
+    Search,
+    SearchResult,
     ViperFailure,
     dispatch,
     result_json_bytes,
 )
-from viper.catalog import ArtifactPage, Catalog, RunPage
+from viper.catalog import Catalog, CatalogArtifact, CatalogPage, CatalogRun
 from viper.cli import (
     CLI_OPERATION_REGISTRY,
     CliParseError,
@@ -427,7 +428,7 @@ def test_artifact_filter_flags_share_the_typed_query() -> None:
     )
     operation, payload = _operation_and_payload(parsed)
     request = REQUEST_REGISTRY[operation].model_validate(payload)
-    assert isinstance(request, SearchArtifactsRequest)
+    assert isinstance(request, Search) and isinstance(request.query, ArtifactQuery)
     assert request.query.model_dump(exclude_defaults=True) == {
         "artifact_names": ("atlas", "cell_qc"),
         "stage_ids": ("prepare",),
@@ -597,13 +598,14 @@ def test_completion_dates_follow_immutable_records_across_run_pages(
             "completed_at": datetime(2026, 1, 2, tzinfo=UTC),
         }
     )
-    result = SearchArtifactsSuccess(
-        page=ArtifactPage(
+    result = SearchResult[Literal["search_artifacts"], CatalogPage[CatalogArtifact]](
+        operation="search_artifacts",
+        page=CatalogPage[CatalogArtifact](
             items=(
                 item,
                 item.model_copy(update={"run": second.run}),
             )
-        )
+        ),
     )
     cursors = []
 
@@ -611,11 +613,12 @@ def test_completion_dates_follow_immutable_records_across_run_pages(
         assert operation == "search_runs"
         cursor = payload["query"].get("cursor")
         cursors.append(cursor)
-        return SearchRunsSuccess(
-            page=RunPage(
+        return SearchResult[Literal["search_runs"], CatalogPage[CatalogRun]](
+            operation="search_runs",
+            page=CatalogPage[CatalogRun](
                 items=(first,) if cursor is None else (second,),
                 next_cursor="next" if cursor is None else None,
-            )
+            ),
         )
 
     monkeypatch.setattr(cli, "dispatch", paged)

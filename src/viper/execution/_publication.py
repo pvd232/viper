@@ -9,14 +9,14 @@ from .._offload import current_session
 from .._terminal import terminal_reference_path
 from ..journal import DurableJournal
 from ..references import (
+    BenchmarkFile,
     GcsFileRef,
     HuggingFaceFileRef,
-    ResolvedBenchmarkResultRef,
+    InvocationFile,
     ResolvedFileRef,
-    ResolvedStageInvocationRef,
-    RunResultRef,
+    RunFile,
 )
-from ..runs import AttemptJournalRef, ResolvedAttemptRef, RunAttempt
+from ..runs import AttemptFile, JournalFile, RunAttempt
 from ..serialization import (
     replace_synchronized,
     serialize_document,
@@ -29,7 +29,7 @@ from .errors import RunError
 
 def persist_terminal_reference(
     path: Path,
-    reference: RunResultRef | ResolvedBenchmarkResultRef,
+    reference: RunFile | BenchmarkFile,
     *,
     replace_existing: bool = False,
 ) -> Path | None:
@@ -57,7 +57,7 @@ def publish_attempt_files(
     measurement_paths: list[Path],
     metric_verification_paths: list[Path],
 ) -> tuple[
-    AttemptJournalRef,
+    JournalFile,
     tuple[ResolvedFileRef, ...],
     tuple[ResolvedFileRef, ...],
     tuple[ResolvedFileRef, ...],
@@ -73,7 +73,7 @@ def publish_attempt_files(
     )
     journal_file = references[journal_path]
     return (
-        AttemptJournalRef(
+        JournalFile.at(
             sha256=journal_file.sha256,
             bytes=journal_file.bytes,
             stored_at=journal_file.stored_at,
@@ -99,7 +99,7 @@ def write_attempt_document(
     destination: StorageDestination,
     *,
     replace_existing: bool = False,
-) -> ResolvedAttemptRef:
+) -> AttemptFile:
     """Publish one attempt document and return its immutable reference."""
     path = root / run_root / "attempts" / str(attempt.attempt_id) / "resolved.yaml"
     raw = serialize_document(attempt)
@@ -110,7 +110,7 @@ def write_attempt_document(
         {relative_path: raw},
         destination=destination if current_session() is None else None,
     )[relative_path]
-    return ResolvedAttemptRef(
+    return AttemptFile.at(
         sha256=reference.sha256,
         bytes=reference.bytes,
         stored_at=reference.stored_at,
@@ -122,13 +122,13 @@ def publish_invocation_receipt(
     destination: StorageDestination,
     path: str,
     receipt: StageInvocationReceipt,
-) -> ResolvedStageInvocationRef:
+) -> InvocationFile:
     """Save the stage invocation record in the corresponding run attempt directory."""
     raw = serialize_document(receipt)
     reference = ArtifactStore(root).write(
         {path: raw}, destination=destination if current_session() is None else None
     )[path]
-    return ResolvedStageInvocationRef(
+    return InvocationFile.at(
         sha256=reference.sha256,
         bytes=reference.bytes,
         stored_at=reference.stored_at,
@@ -144,7 +144,7 @@ def publish_terminal_result(
     *,
     succeeded: bool,
     replace_existing: bool,
-) -> RunResultRef:
+) -> RunFile:
     """Publish an ordinary run head, replacing provisional bytes only on failure."""
     replace_synchronized(terminal_path, raw)
     writer = write_synchronized if succeeded else replace_synchronized
@@ -154,7 +154,7 @@ def publish_terminal_result(
         {relative_path: raw},
         destination=destination if current_session() is None else None,
     )[relative_path]
-    reference = RunResultRef(
+    reference = RunFile.at(
         sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
     )
     persist_terminal_reference(

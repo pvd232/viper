@@ -368,7 +368,11 @@ Name = Annotated[StrictStr, Field(min_length=1)]
 Selector = tuple[Name | Position, ...]
 '''
     for tag, members in tags:
-        output += f"{tag} = Literal[{', '.join(map(json.dumps, members))}]\n"
+        keys = list(map(json.dumps, members))
+        line = f"{tag} = Literal[{', '.join(keys)}]"
+        if len(line) > 88:
+            line = f"{tag} = Literal[\n    " + ",\n    ".join(keys) + ",\n]"
+        output += line + "\n"
         types[tag] = tag
     for record, fields in records:
         output += f"\n\nclass {record}(ProtocolModel{args.get(record, '')}):\n"
@@ -390,17 +394,17 @@ Selector = tuple[Name | Position, ...]
         return ArtifactRef(digest=self.digest, selector=(*self.selector, step))
 
 
-Producer = TypeVar("Producer", bound=ArtifactRef)
+Producer = TypeVar("Producer")
 '''
         if record == "Result":
-            output += '''
+            output += """
 
 MetricFields = tuple[tuple[NonEmptyStr, Binary64 | None], ...]
 MetricResult = Result[ArtifactRef, MetricFields]
 ReferenceFields = tuple[tuple[NonEmptyStr, ArtifactRef], ...]
 ReferenceResult = Result[ArtifactRef, ReferenceFields]
 VerificationResult = Result[ArtifactRef, Verdict]
-'''
+"""
     return output
 
 

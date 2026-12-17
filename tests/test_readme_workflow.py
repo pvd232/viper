@@ -49,8 +49,8 @@ from viper.references import (
     GitFileRef,
     GitSource,
     LocalFileRef,
-    ResolvedArtifactPointerRef,
-    RunResultRef,
+    PointerFile,
+    RunFile,
     snapshot_for,
 )
 from viper.repository import (
@@ -116,7 +116,7 @@ def _successful_attempt(root: Path, run: Path) -> RunAttempt:
 def _lineage(root: Path, run: Path) -> api.LineageSuccess:
     """Read the verified reuse graph for one saved run."""
     return api.lineage(
-        api.LineageRequest(
+        api.VerificationRequest(
             root=root,
             path=run,
             trusted_source_repositories=frozenset({str(read_source(root).repository)}),
@@ -168,7 +168,7 @@ def _independent_stage(
             assert isinstance(draft, RunArtifactDraft)
             selected = spec.inputs[binding.name]
             assert isinstance(selected, StoredInputRef)
-            assert isinstance(selected.pointer, ResolvedArtifactPointerRef)
+            assert isinstance(selected.pointer, PointerFile)
             pointer = ArtifactPointer.model_validate(
                 parse_yaml_bytes(store.read(selected.pointer))
             )
@@ -585,7 +585,7 @@ def test_extended_examples_execute_complete_workflows(
         store = ArtifactStore(fresh, targets=targets, allow_foreign_local=False)
         relative = independent.reference.stored_at.path
         with RunFetcher(fresh, store, str(read_source(fresh).repository)) as fetcher:
-            recovered = store.discover_terminal(relative, RunResultRef)
+            recovered = store.discover_terminal(relative, RunFile)
             assert recovered == independent.reference
             assert recovered is not None
             result = RunResult.model_validate(parse_yaml_bytes(store.read(recovered)))
@@ -979,7 +979,7 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
     blocks = python_blocks(Path("docs/how-to/stages.md").read_text())
     exec(blocks[3], namespace)
     # Constructor inputs stand in for the earlier run; this check executes evaluation.
-    reference = RunResultRef(
+    reference = RunFile.at(
         sha256="a" * 64,
         bytes=1,
         stored_at=LocalFileRef(

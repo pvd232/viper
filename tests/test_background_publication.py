@@ -65,7 +65,7 @@ from viper.references import (
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    RunResultRef,
+    RunFile,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -360,7 +360,7 @@ def test_runtime_subclass_refs_are_saved_as_base_file_refs(tmp_path: Path) -> No
     base = resolve_snapshot_file_ref(
         record.inventory.source, record.inventory.source_files[0]
     )
-    run = RunResultRef(**base.model_dump())
+    run = RunFile(**base.model_dump())
     with session_scope(tmp_path) as session:
         session.hold(run)
         session.note_result(False)
@@ -810,7 +810,7 @@ def test_delayed_dependency_preserves_finalization_attempts(
         "experiments/probe/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
     )
     result = _snapshot(tmp_path, relative, b"terminal")
-    terminal = RunResultRef.model_validate(
+    terminal = RunFile.model_validate(
         resolve_snapshot_file_ref(
             result.inventory.source, result.inventory.source_files[0]
         ).model_dump()
@@ -865,7 +865,7 @@ def test_discovery_retries_preserve_verified_payloads(
         "experiments/probe/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
     )
     record = _snapshot(tmp_path, run_path, b"terminal")
-    ref = RunResultRef.model_validate(
+    ref = RunFile.model_validate(
         resolve_snapshot_file_ref(
             record.inventory.source, record.inventory.source_files[0]
         ).model_dump()

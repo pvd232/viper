@@ -16,11 +16,11 @@ from .._terminal import resolve_run_reference
 from ..authoring import RunPlanDraft, freeze_run_plan, freeze_stage_plan
 from ..cloud import ViperCloud
 from ..references import (
+    BenchmarkFile,
     GcsFileRef,
     HuggingFaceFileRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     StageResultRef,
 )
 from ..repository import resolve_execution_path, resolve_root
@@ -50,16 +50,16 @@ from .results import (
 
 @overload
 def promote_run_to_cloud(
-    source: Path | RunResultRef,
+    source: Path | RunFile,
     destination: ViperCloudDestination,
     *,
     root: Path | None = None,
-) -> RunResultRef: ...
+) -> RunFile: ...
 
 
 @overload
 def promote_run_to_cloud(
-    source: Path | RunResultRef | tuple[RunResultRef, ...],
+    source: Path | RunFile | tuple[RunFile, ...],
     destination: ViperCloudDestination,
     *,
     root: Path | None = None,
@@ -67,15 +67,15 @@ def promote_run_to_cloud(
     limits: TransferLimits,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
     supporting_roots: tuple[
-        RunResultRef | ResolvedBenchmarkResultRef | StageResultRef | ResolvedFileRef,
+        RunFile | BenchmarkFile | StageResultRef | ResolvedFileRef,
         ...,
     ] = (),
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> tuple[RunResultRef, ...]: ...
+) -> tuple[RunFile, ...]: ...
 
 
 def promote_run_to_cloud(
-    source: Path | RunResultRef | tuple[RunResultRef, ...],
+    source: Path | RunFile | tuple[RunFile, ...],
     destination: ViperCloudDestination,
     *,
     root: Path | None = None,
@@ -83,11 +83,11 @@ def promote_run_to_cloud(
     limits: TransferLimits | None = None,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
     supporting_roots: tuple[
-        RunResultRef | ResolvedBenchmarkResultRef | StageResultRef | ResolvedFileRef,
+        RunFile | BenchmarkFile | StageResultRef | ResolvedFileRef,
         ...,
     ] = (),
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> RunResultRef | tuple[RunResultRef, ...]:
+) -> RunFile | tuple[RunFile, ...]:
     """Publish exact saved run bytes and return their additional cloud references.
 
     The simple call publishes one local run through workspace settings.
@@ -171,7 +171,7 @@ def promote_run_to_cloud(
             for source_root, item in zip(
                 roots, result["destination_roots"], strict=True
             ):
-                copied = RunResultRef.model_validate(item)
+                copied = RunFile.model_validate(item)
                 location = copied.stored_at
                 if (
                     copied.snapshot_member() != source_root.snapshot_member()
@@ -193,7 +193,7 @@ def promote_run_to_cloud(
 
 
 def enroll(
-    reference: RunResultRef,
+    reference: RunFile,
     *,
     root: Path | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),

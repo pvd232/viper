@@ -26,7 +26,7 @@ from .outputs import OutputSpec
 from .references import (
     GitFileRef,
     GitSource,
-    RunPlanRef,
+    PlanFile,
     SnapshotFileRef,
     mismatch,
     same_git_repository,
@@ -223,9 +223,9 @@ def checked_plan_reference(
     raw: bytes,
     source: GitSource,
     *,
-    plan: RunPlanRef | None,
+    plan: PlanFile | None,
     fetcher: StorageFetcher,
-) -> RunPlanRef:
+) -> PlanFile:
     """Pin the canonical workspace plan and check its exact immutable bytes."""
     if not same_git_repository(source.repository, run.source.repository):
         raise WorkspaceError("Git origin differs from RunPlan.source.repository")
@@ -238,7 +238,7 @@ def checked_plan_reference(
         )
         plan = StorageRegistry(root).frozen_plan(expected)
         if plan is None:
-            plan = RunPlanRef(
+            plan = PlanFile.at(
                 sha256=member.sha256,
                 bytes=member.bytes,
                 stored_at=GitFileRef(
@@ -265,7 +265,7 @@ def checked_stage_document(reference: RunStageRef, raw: bytes) -> StageApplicati
 
 
 def checked_plan_stages(
-    root: Path, run: RunPlan, plan: RunPlanRef, *, fetcher: StorageFetcher
+    root: Path, run: RunPlan, plan: PlanFile, *, fetcher: StorageFetcher
 ) -> dict[StageId, StageApplicationUnion]:
     """Check each local stage against the selected immutable plan snapshot."""
     stages: dict[StageId, StageApplicationUnion] = {}

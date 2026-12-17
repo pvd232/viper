@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -46,16 +46,6 @@ class PlanDiff(BaseModel):
     right_run_id: RunId
     identical: bool
     changes: tuple[PlanChange, ...]
-
-
-class RunChange(PlanChange):
-    """Describe one changed value between two verified terminal runs."""
-
-
-class RunComparison(PlanDiff):
-    """Return the complete ordered difference between two verified runs."""
-
-    changes: tuple[RunChange, ...]
 
 
 class AttemptJournalStatus(BaseModel):
@@ -155,28 +145,26 @@ def _flatten(value: Any, path: str = "") -> dict[str, Any]:
     return {path: value}
 
 
-_Change = TypeVar("_Change", PlanChange, RunChange)
-
-
 def _compare_leaves(
     left_document: dict[str, Any],
     right_document: dict[str, Any],
-    change: type[_Change],
-) -> tuple[_Change, ...]:
+) -> tuple[PlanChange, ...]:
     """Compare the flattened documents in stable path order."""
     left = _flatten(left_document)
     right = _flatten(right_document)
-    changes: list[_Change] = []
+    changes: list[PlanChange] = []
     for path in sorted(left.keys() | right.keys()):
         left_value = left.get(path, _MISSING)
         right_value = right.get(path, _MISSING)
         if left_value is _MISSING:
-            changes.append(change(path=path, kind="added", right=right_value))
+            changes.append(PlanChange(path=path, kind="added", right=right_value))
         elif right_value is _MISSING:
-            changes.append(change(path=path, kind="removed", left=left_value))
+            changes.append(PlanChange(path=path, kind="removed", left=left_value))
         elif left_value != right_value:
             changes.append(
-                change(path=path, kind="changed", left=left_value, right=right_value)
+                PlanChange(
+                    path=path, kind="changed", left=left_value, right=right_value
+                )
             )
     return tuple(changes)
 
@@ -195,7 +183,7 @@ def plan_diff(
         right_root, right_run_spec = resolve_execution_path(right_run_spec)
     left_run, left_document = _load_plan(left_root, left_root / left_run_spec)
     right_run, right_document = _load_plan(right_root, right_root / right_run_spec)
-    changes = _compare_leaves(left_document, right_document, PlanChange)
+    changes = _compare_leaves(left_document, right_document)
     return PlanDiff(
         left_run_id=left_run.run_id,
         right_run_id=right_run.run_id,
@@ -285,14 +273,13 @@ def _verified_run_document(verified: VerifiedRunResult) -> dict[str, Any]:
 def compare_runs(
     left: VerifiedRunResult,
     right: VerifiedRunResult,
-) -> RunComparison:
+) -> PlanDiff:
     """Compare every connected value in two verified terminal runs."""
     changes = _compare_leaves(
         _verified_run_document(left),
         _verified_run_document(right),
-        RunChange,
     )
-    return RunComparison(
+    return PlanDiff(
         left_run_id=left.plan.run.run_id,
         right_run_id=right.plan.run.run_id,
         identical=not changes,
@@ -413,8 +400,6 @@ __all__ = [
     "LineageNode",
     "PlanChange",
     "PlanDiff",
-    "RunChange",
-    "RunComparison",
     "RunLineage",
     "attempt_status",
     "compare_runs",

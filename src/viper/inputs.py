@@ -11,7 +11,7 @@ from .http import HttpRequestSpec
 from .ids import InputName, OutputName, RunId, StageId
 from .references import (
     ArtifactPointerRef,
-    ResolvedArtifactPointerRef,
+    PointerFile,
     SnapshotFileRef,
     StageResultRef,
     StorageModel,
@@ -43,7 +43,7 @@ class ResolvedExternalInputRef(ProtocolModel):
     data_role: DataRole
 
 
-PointerRef = ArtifactPointerRef | ResolvedArtifactPointerRef
+PointerRef = ArtifactPointerRef | PointerFile
 
 
 def validate_stored_input_path(path: RelPath) -> RelPath:
@@ -55,7 +55,7 @@ def validate_stored_input_path(path: RelPath) -> RelPath:
 
 def pointer_location(pointer: PointerRef) -> StorageModel:
     """Return the immutable storage location of one artifact pointer."""
-    if isinstance(pointer, ResolvedArtifactPointerRef):
+    if isinstance(pointer, PointerFile):
         return pointer.stored_at
     return pointer
 
@@ -120,7 +120,7 @@ class ResolvedProducerInputRef(ProtocolModel):
     kind: Literal["producer"] = "producer"
     producer: StageResultRef
     name: OutputName
-    pointer: ResolvedArtifactPointerRef | None = None
+    pointer: PointerFile | None = None
 
 
 class VerifiedDownloadSource(ProtocolModel):

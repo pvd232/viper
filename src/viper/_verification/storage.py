@@ -59,7 +59,7 @@ from ..references import (
 from ..repository import read_local_git_source
 from ..reuse import ReuseFileIdentity
 from ..roles import DataRole
-from ..runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
+from ..runs import AttemptFile, RunAttempt, RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes
 from ..storage import LocalStoreError, local_artifact_store
 from .paths import run_root
@@ -342,7 +342,7 @@ def read_resolved_file(
 
 
 def read_attempt_reference(
-    reference: ResolvedAttemptRef,
+    reference: AttemptFile,
     run: RunPlan,
     *,
     fetcher: StorageFetcher | None = None,

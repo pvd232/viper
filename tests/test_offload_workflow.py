@@ -61,9 +61,9 @@ from viper.references import (
     GitFileRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
     resolve_snapshot_file_ref,
@@ -109,7 +109,7 @@ def _result(root: Path, operation: Path) -> RunExecutionResult:
     """Supply a terminal result to tests of runner ownership."""
     return RunExecutionResult.model_construct(
         record=RunResult.model_construct(status="succeeded"),
-        reference=RunResultRef.model_construct(),
+        reference=RunFile.model_construct(),
         path=root / "resolved.yaml",
         journal_path=root / "journal.jsonl",
         latest_attempt=RunAttempt.model_construct(),
@@ -174,7 +174,7 @@ def test_failed_batch_does_not_authorize_cleanup(
     )
     monkeypatch.setattr(batch, "_load_run_spec", lambda root, path: (root / path, spec))
     monkeypatch.setattr(
-        batch, "_check_batch_plan", lambda *args: (RunPlanRef.model_construct(), {})
+        batch, "_check_batch_plan", lambda *args: (PlanFile.model_construct(), {})
     )
     monkeypatch.setattr(batch, "enroll_plan_inputs", lambda *args, **kwargs: None)
 
@@ -206,7 +206,7 @@ def test_queued_input_is_held_before_its_consumer_starts(
     admitted = []
     trusted = frozenset({"https://example.com/approved"})
     plans = tuple(
-        RunPlanRef.model_construct(sha256=identity.sha256) for identity in identities
+        PlanFile.model_construct(sha256=identity.sha256) for identity in identities
     )
     monkeypatch.setattr(
         batch,
@@ -382,7 +382,7 @@ def _reference_selection(
         result=RunResult.model_construct(successful_attempt_id=1),
         plan=VerifiedRunPlan(
             run=run,
-            reference=RunPlanRef.model_construct(),
+            reference=PlanFile.model_construct(),
             experiment=ExperimentSpec.model_construct(),
             variant=VariantSpec.model_construct(),
             benchmark=None,
@@ -393,7 +393,7 @@ def _reference_selection(
             "train": ComputationResult.model_construct(artifacts={"model": artifact})
         },
     )
-    run_reference = RunResultRef(
+    run_reference = RunFile.at(
         sha256="c" * 64,
         bytes=20,
         stored_at=LocalFileRef(
@@ -872,7 +872,7 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
     files[compiled.run_path] = serialize_document(changed_run)
     references = {ref.stored_at.path: ref for ref in store.resolved_files(files)}
     terminal = RunResult.model_construct(
-        spec=RunPlanRef.model_validate(references[compiled.run_path].model_dump())
+        spec=PlanFile.model_validate(references[compiled.run_path].model_dump())
     )
     if cache_unrelated_bytes:
         store.resolved_files({"unrelated/source.py": other})

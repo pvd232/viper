@@ -54,7 +54,7 @@ from ..references import (
     ViperCloudStageResultSnapshotRef,
     resolve_snapshot_file_ref,
 )
-from ..runs import ResolvedAttemptRef, ResolvedRun, RunAttempt, RunSpec
+from ..runs import AttemptFile, ResolvedRun, RunAttempt, RunSpec
 from ..serialization import document_digest, parse_yaml_bytes
 from ..storage import LocalStoreError, local_artifact_store, viper_cloud
 from .paths import run_root
@@ -345,7 +345,7 @@ def read_resolved_file(
 
 
 def read_attempt_reference(
-    reference: ResolvedAttemptRef,
+    reference: AttemptFile,
     run: RunSpec,
     *,
     fetcher: StorageFetcher | None = None,

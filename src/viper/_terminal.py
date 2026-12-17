@@ -18,13 +18,13 @@ from .benchmark import BenchmarkResult
 from .cloud import ViperCloud
 from .evidence import StorageFetcher, VerificationError
 from .references import (
+    BenchmarkFile,
     GcsFileRef,
     GcsStageResultSnapshotRef,
     HuggingFaceFileRef,
     LocalFileRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     snapshot_for,
     snapshot_location,
 )
@@ -51,9 +51,7 @@ def terminal_reference_path(path: Path) -> Path:
     return path.with_suffix(".ref.yaml")
 
 
-_TerminalReference = TypeVar(
-    "_TerminalReference", RunResultRef, ResolvedBenchmarkResultRef
-)
+_TerminalReference = TypeVar("_TerminalReference", RunFile, BenchmarkFile)
 
 
 def read_verified_bytes(fetcher: StorageFetcher, reference: ResolvedFileRef) -> bytes:
@@ -204,12 +202,12 @@ def _terminal_reader(root: Path, fetcher: RunFetcher | None) -> Iterator[RunFetc
 
 def read_local_run_terminal(
     root: Path, path: Path, *, fetcher: RunFetcher | None = None
-) -> tuple[RunResultRef, RunResult]:
+) -> tuple[RunFile, RunResult]:
     """Read a canonical saved run and recover its exact original reference."""
     root = root.resolve(strict=True)
     with _terminal_reader(root, fetcher) as reader:
         terminal = _terminal_path(root, path)
-        reference, raw = _terminal_bytes(root, terminal, RunResultRef, reader)
+        reference, raw = _terminal_bytes(root, terminal, RunFile, reader)
         result = RunResult.model_validate(parse_yaml_bytes(raw))
         if serialize_document(result) != raw:
             raise RestoreError("terminal run bytes are not canonical")
@@ -221,14 +219,12 @@ def read_local_run_terminal(
 
 def read_local_benchmark_terminal(
     root: Path, path: Path, *, fetcher: RunFetcher | None = None
-) -> tuple[ResolvedBenchmarkResultRef, BenchmarkResult]:
+) -> tuple[BenchmarkFile, BenchmarkResult]:
     """Read a canonical saved benchmark result and its original reference."""
     root = root.resolve(strict=True)
     with _terminal_reader(root, fetcher) as reader:
         selected = _terminal_path(root, path)
-        reference, raw = _terminal_bytes(
-            root, selected, ResolvedBenchmarkResultRef, reader
-        )
+        reference, raw = _terminal_bytes(root, selected, BenchmarkFile, reader)
         result = BenchmarkResult.model_validate(parse_yaml_bytes(raw))
         if serialize_document(result) != raw:
             raise RestoreError("benchmark result bytes are not canonical")
@@ -247,12 +243,12 @@ def read_local_benchmark_terminal(
 
 def resolve_benchmark_reference(
     root: Path, path: Path, *, fetcher: RunFetcher | None = None
-) -> ResolvedBenchmarkResultRef:
+) -> BenchmarkFile:
     """Recover the original reference of a saved benchmark result."""
     return read_local_benchmark_terminal(root, path, fetcher=fetcher)[0]
 
 
-def _cloud_run_reference(root: Path, uri: str) -> RunResultRef:
+def _cloud_run_reference(root: Path, uri: str) -> RunFile:
     """Resolve one cloud URI through its sealed manifest entry."""
     validate_viper_cloud_run_uri(uri)
     address = uri.removeprefix("viper://")
@@ -274,7 +270,7 @@ def _cloud_run_reference(root: Path, uri: str) -> RunResultRef:
     if len(files) != 1:
         raise RestoreError("Viper Cloud URI does not identify one terminal run")
     file = files[0]
-    return RunResultRef(
+    return RunFile.at(
         sha256=file.sha256,
         bytes=file.bytes,
         stored_at=snapshot_location(snapshot, file.path),
@@ -286,7 +282,7 @@ def resolve_run_reference(
     *,
     root: Path | None = None,
     fetcher: RunFetcher | None = None,
-) -> RunResultRef:
+) -> RunFile:
     """Find the immutable run reference for a path or cloud URI.
 
     The returned reference can connect artifacts from an existing run to a new
@@ -298,7 +294,7 @@ def resolve_run_reference(
         )
     else:
         root = storage_root(root)
-    if isinstance(selected, RunResultRef):
+    if isinstance(selected, RunFile):
         return selected
     if isinstance(selected, Path):
         return read_local_run_terminal(root, selected, fetcher=fetcher)[0]

@@ -83,11 +83,11 @@ from .metrics import (
 )
 from .outputs import OutputSpec
 from .references import (
+    BenchmarkFile,
     FileIdentity,
-    ResolvedBenchmarkResultRef,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
     storage_file,
@@ -100,7 +100,7 @@ from .reuse import (
     StageReuseReceipt,
 )
 from .roles import DataRole
-from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
+from .runs import AttemptFile, RunAttempt, RunPlan, RunResult
 from .serialization import (
     document_digest,
     load_stage_document,
@@ -209,7 +209,7 @@ def verify_download_source_closure(
         raise VerificationError("download source closure inputs differ from the stage")
 
     records = records or RecordResolver(fetcher)
-    contexts: dict[tuple[RunResultRef, ResolvedAttemptRef], _StageContext] = {}
+    contexts: dict[tuple[RunFile, AttemptFile], _StageContext] = {}
     proof = _ProofWalk[
         tuple[str, int, StageResultRef, str], tuple[VerifiedDownloadSource, ...]
     ]("download source graph contains a cycle")
@@ -251,10 +251,10 @@ def verify_download_source_closure(
         )
 
     def selected_context(
-        run_result_ref: RunResultRef,
+        run_result_ref: RunFile,
         selected_stage_id: StageId,
         *,
-        attempt_reference: ResolvedAttemptRef | None = None,
+        attempt_reference: AttemptFile | None = None,
     ) -> _StageContext:
         """Resolve only the selected attempt; its stages are loaded on demand."""
         run_result = records.resolve(
@@ -699,7 +699,7 @@ def _rebuilt_reuse_key(
 def verify_stage_reuse(
     receipt: StageReuseReceipt,
     *,
-    source_reference: RunResultRef,
+    source_reference: RunFile,
     source: VerifiedRunResult,
     source_inputs: Sequence[ReuseInputIdentity],
     target_plan: VerifiedRunPlan,
@@ -928,7 +928,7 @@ class _VerifiedProducerCache(Protocol):
 
     def read_verified_producer(
         self,
-        reference: RunResultRef,
+        reference: RunFile,
         policy: VerificationPolicy,
     ) -> VerifiedProducerRun | None:
         """Return cached producer evidence when available."""
@@ -936,7 +936,7 @@ class _VerifiedProducerCache(Protocol):
 
     def remember_verified_producer(
         self,
-        reference: RunResultRef,
+        reference: RunFile,
         policy: VerificationPolicy,
         producer: VerifiedProducerRun,
     ) -> None:
@@ -973,16 +973,16 @@ class VerificationSession:
         self.records = records
         self.fetcher = records.fetcher
         self.cache = _verified_producer_cache(self.fetcher)
-        self.structural_proofs = _ProofWalk[RunResultRef, VerifiedProducerRun](
+        self.structural_proofs = _ProofWalk[RunFile, VerifiedProducerRun](
             "cycle in stored producer relationships"
         )
-        self.execution_proofs = _ProofWalk[RunResultRef, VerifiedRunResult](
+        self.execution_proofs = _ProofWalk[RunFile, VerifiedRunResult](
             "stage reuse sources form a cycle"
         )
 
-        self.benchmark_proofs = _ProofWalk[
-            ResolvedBenchmarkResultRef, VerifiedBenchmarkResult
-        ]("cycle in benchmark proof dependencies")
+        self.benchmark_proofs = _ProofWalk[BenchmarkFile, VerifiedBenchmarkResult](
+            "cycle in benchmark proof dependencies"
+        )
 
     def verify_benchmark(self, result: BenchmarkResult) -> VerifiedBenchmarkResult:
         """Verify the candidate and its independent confirmation in one audit."""
@@ -995,7 +995,7 @@ class VerificationSession:
         )
 
     def verify_benchmark_reference(
-        self, reference: ResolvedBenchmarkResultRef
+        self, reference: BenchmarkFile
     ) -> VerifiedBenchmarkResult:
         """Establish the complete benchmark proof once per exact reference."""
         return self.benchmark_proofs.walk(
@@ -1010,7 +1010,7 @@ class VerificationSession:
             cycle_key=reference.sha256,
         )
 
-    def verify_plan(self, reference: RunPlanRef) -> VerifiedRunPlan:
+    def verify_plan(self, reference: PlanFile) -> VerifiedRunPlan:
         """Verify the source-bound plan before or after its execution."""
         return verify_run_plan(reference, fetcher=self.fetcher, records=self.records)
 
@@ -1018,7 +1018,7 @@ class VerificationSession:
         """Verify a complete run, including the scientific evidence."""
         return _verify_run_result(run_result, session=self)
 
-    def verify_run_reference(self, run_result_ref: RunResultRef) -> VerifiedRunResult:
+    def verify_run_reference(self, run_result_ref: RunFile) -> VerifiedRunResult:
         """Recursively verify the historical source of a reused computation."""
         return self.execution_proofs.walk(
             run_result_ref,
@@ -1033,7 +1033,7 @@ class VerificationSession:
             cycle_key=run_result_ref.sha256,
         )
 
-    def verify_producer(self, reference: RunResultRef) -> VerifiedProducerRun:
+    def verify_producer(self, reference: RunFile) -> VerifiedProducerRun:
         """Recursively verify the structural proof required by stored inputs."""
         return self.structural_proofs.walk(
             reference,
@@ -1041,7 +1041,7 @@ class VerificationSession:
             cycle_key=reference.sha256,
         )
 
-    def _prove_producer(self, reference: RunResultRef) -> VerifiedProducerRun:
+    def _prove_producer(self, reference: RunFile) -> VerifiedProducerRun:
         """Reuse or establish a structural proof under this session's policy."""
         if self.cache is not None:
             cached = self.cache.read_verified_producer(reference, self.policy)
@@ -1054,7 +1054,7 @@ class VerificationSession:
 
 
 def _verify_pointer_producer_structure(
-    reference: RunResultRef,
+    reference: RunFile,
     *,
     session: VerificationSession,
 ) -> VerifiedProducerRun:

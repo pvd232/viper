@@ -56,10 +56,10 @@ from .knowledge import (
 )
 from .metrics import MeasurementAddress
 from .references import (
+    BenchmarkFile,
     LocalFileRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
     mismatch,
@@ -90,7 +90,7 @@ class CatalogRun(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: RunResultRef
+    run: RunFile
     run_id: RunId
     experiment_id: ExperimentId
     variant_id: VariantId
@@ -118,7 +118,7 @@ class CatalogArtifact(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: RunResultRef
+    run: RunFile
     run_id: RunId
     stage_id: StageId
     artifact_name: ArtifactName
@@ -133,7 +133,7 @@ class CatalogMeasurement(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: RunResultRef
+    run: RunFile
     measurement: ResolvedFileRef
     citation: o.ArtifactRef | None = Field(default=None, exclude_if=lambda x: x is None)
     run_id: RunId
@@ -164,8 +164,8 @@ class CatalogBenchmark(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    result: ResolvedBenchmarkResultRef
-    run: RunResultRef
+    result: BenchmarkFile
+    run: RunFile
     benchmark_id: BenchmarkId
     status: CatalogBenchmarkStatus
     metrics: tuple[BenchmarkMetricResult, ...] = Field(min_length=1)
@@ -245,22 +245,6 @@ class CatalogPage(BaseModel, Generic[ItemT]):
     next_cursor: str | None = None
 
 
-class RunPage(CatalogPage[CatalogRun]):
-    """Return one page of verified runs."""
-
-
-class ArtifactPage(CatalogPage[CatalogArtifact]):
-    """Return one page of verified artifacts."""
-
-
-class MeasurementPage(CatalogPage[CatalogMeasurement]):
-    """Return one page of verified measurements."""
-
-
-class BenchmarkPage(CatalogPage[CatalogBenchmark]):
-    """Return one page of verified benchmark results."""
-
-
 class CatalogRefreshResult(BaseModel):
     """Report the sources accepted or rejected by a catalog update."""
 
@@ -278,13 +262,13 @@ class CatalogRefreshResult(BaseModel):
 class CatalogRunSource:
     """Pair one immutable terminal reference with its verified contents."""
 
-    reference: RunResultRef
+    reference: RunFile
     verified: VerifiedRunResult
     reuse_candidates: tuple[StageReuseCandidate, ...] = ()
 
     @classmethod
     def from_verified(
-        cls, reference: RunResultRef, verified: VerifiedRunResult
+        cls, reference: RunFile, verified: VerifiedRunResult
     ) -> CatalogRunSource:
         """Collect reuse candidates from independently verified run evidence."""
         return cls(reference, verified, catalog_reuse_candidates(reference, verified))
@@ -294,7 +278,7 @@ class CatalogRunSource:
 class CatalogBenchmarkSource:
     """Pair one immutable benchmark reference with its verified contents."""
 
-    reference: ResolvedBenchmarkResultRef
+    reference: BenchmarkFile
     verified: VerifiedBenchmarkResult
 
 
@@ -577,7 +561,7 @@ def _catalog_writer(path: Path) -> Iterator[sqlite3.Connection]:
 
 def _record_source(
     connection: sqlite3.Connection,
-    reference: RunResultRef | ResolvedBenchmarkResultRef,
+    reference: RunFile | BenchmarkFile,
     error: str | None,
     *,
     incremental: bool,
@@ -596,7 +580,7 @@ def _record_source(
                 "measurements",
                 "stage_reuse_keys",
             )
-            if isinstance(reference, RunResultRef)
+            if isinstance(reference, RunFile)
             else ("benchmarks",)
         )
         for table in ("sources", *tables):
@@ -608,7 +592,7 @@ def _record_source(
     return key if error is None else None
 
 
-def _has_run(connection: sqlite3.Connection, reference: RunResultRef) -> bool:
+def _has_run(connection: sqlite3.Connection, reference: RunFile) -> bool:
     """Check whether the exact candidate run is indexed in this transaction."""
     return (
         connection.execute(
@@ -914,7 +898,7 @@ class Catalog:
                 key = document_digest(reference)
                 if key in known:
                     continue
-                if isinstance(reference, RunResultRef):
+                if isinstance(reference, RunFile):
                     verified = session.verify_run_reference(reference)
                     if (
                         reference.stored_at.path
@@ -1061,7 +1045,7 @@ class Catalog:
             rejected=rejected,
         )
 
-    def runs(self, query: RunQuery = RunQuery()) -> RunPage:
+    def runs(self, query: RunQuery = RunQuery()) -> CatalogPage[CatalogRun]:
         """Return verified runs matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
             runs = _matching_runs(connection, query)
@@ -1086,9 +1070,11 @@ class Catalog:
                 document_digest(item.run),
             ),
         )
-        return _page(query, values, RunPage)
+        return _page(query, values, CatalogPage[CatalogRun])
 
-    def artifacts(self, query: ArtifactQuery = ArtifactQuery()) -> ArtifactPage:
+    def artifacts(
+        self, query: ArtifactQuery = ArtifactQuery()
+    ) -> CatalogPage[CatalogArtifact]:
         """Return verified artifacts matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
             runs = _matching_runs(connection, query)
@@ -1116,12 +1102,12 @@ class Catalog:
                 document_digest(item.run),
             ),
         )
-        return _page(query, values, ArtifactPage)
+        return _page(query, values, CatalogPage[CatalogArtifact])
 
     def measurements(
         self,
         query: MeasurementQuery = MeasurementQuery(),
-    ) -> MeasurementPage:
+    ) -> CatalogPage[CatalogMeasurement]:
         """Return verified measurements matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
             runs = _matching_runs(connection, query)
@@ -1151,9 +1137,11 @@ class Catalog:
                 item.ordinal,
             ),
         )
-        return _page(query, values, MeasurementPage)
+        return _page(query, values, CatalogPage[CatalogMeasurement])
 
-    def benchmarks(self, query: BenchmarkQuery = BenchmarkQuery()) -> BenchmarkPage:
+    def benchmarks(
+        self, query: BenchmarkQuery = BenchmarkQuery()
+    ) -> CatalogPage[CatalogBenchmark]:
         """Return verified benchmark results matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
             runs = _matching_runs(connection, query)
@@ -1180,9 +1168,9 @@ class Catalog:
                 document_digest(item.result),
             ),
         )
-        return _page(query, values, BenchmarkPage)
+        return _page(query, values, CatalogPage[CatalogBenchmark])
 
-    def lineage(self, run: RunResultRef) -> RunLineage:
+    def lineage(self, run: RunFile) -> RunLineage:
         """Return the stored lineage graph for one immutable run reference."""
         key = document_digest(run)
         with closing(connect_catalog_reader(self.path)) as connection:
@@ -1329,9 +1317,7 @@ def catalog(*, root: Path | None = None) -> Catalog:
 
 
 __all__ = [
-    "ArtifactPage",
     "ArtifactQuery",
-    "BenchmarkPage",
     "BenchmarkQuery",
     "Catalog",
     "CatalogArtifact",
@@ -1343,9 +1329,7 @@ __all__ = [
     "CatalogRun",
     "CatalogRunSource",
     "KnowledgeCatalog",
-    "MeasurementPage",
     "MeasurementQuery",
-    "RunPage",
     "RunQuery",
     "catalog",
 ]

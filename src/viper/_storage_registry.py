@@ -39,8 +39,8 @@ from .references import (
     HuggingFaceFileRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
@@ -288,7 +288,7 @@ class StorageRegistry:
                         refs.add(resolve_snapshot_file_ref(source, member))
             return refs
 
-    def register_frozen_plan(self, plan: RunPlanRef) -> None:
+    def register_frozen_plan(self, plan: PlanFile) -> None:
         """Record the original snapshot selected by successful plan freezing."""
         location = plan.stored_at
         if not isinstance(location, LocalFileRef):
@@ -317,7 +317,7 @@ class StorageRegistry:
                 (location.path, key),
             )
 
-    def frozen_plan(self, path: RelPath) -> RunPlanRef | None:
+    def frozen_plan(self, path: RelPath) -> PlanFile | None:
         """Read the explicitly registered original plan, never a backup copy."""
         if not self.path.exists():
             return None
@@ -352,7 +352,7 @@ class StorageRegistry:
                 raise StorageRegistryError("registered frozen plan is unavailable")
             for member in checked.source_files:
                 if member.path == path:
-                    return RunPlanRef.model_validate(
+                    return PlanFile.model_validate(
                         resolve_snapshot_file_ref(source, member).model_dump()
                     )
             raise StorageRegistryError(

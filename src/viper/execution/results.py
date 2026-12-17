@@ -12,11 +12,11 @@ from .._schema import SHA256, RelPath
 from ..benchmark import BenchmarkResult
 from ..ids import ReplicateId, RunId, StageId, VariantId
 from ..references import (
-    ResolvedBenchmarkResultRef,
-    RunResultRef,
+    BenchmarkFile,
+    RunFile,
     StageResultSnapshotRef,
 )
-from ..runs import ResolvedAttemptRef, RunAttempt, RunResult
+from ..runs import AttemptFile, RunAttempt, RunResult
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ class RunExecutionResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     record: RunResult = Field(description="Verified terminal record saved by the run.")
-    reference: RunResultRef = Field(
+    reference: RunFile = Field(
         description="Immutable reference to the saved terminal record."
     )
     path: Path = Field(description="Local path of the terminal record.")
@@ -171,7 +171,7 @@ class ConfirmationRunResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     attempt: RunAttempt = Field(description="Completed benchmark confirmation attempt.")
-    attempt_reference: ResolvedAttemptRef = Field(
+    attempt_reference: AttemptFile = Field(
         description="Immutable reference to the confirmation attempt."
     )
     attempt_path: Path = Field(description="Local path of the confirmation attempt.")
@@ -184,7 +184,7 @@ class BenchmarkExecutionResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     record: BenchmarkResult = Field(description="Verified benchmark comparison record.")
-    reference: ResolvedBenchmarkResultRef = Field(
+    reference: BenchmarkFile = Field(
         description="Immutable reference to the benchmark record."
     )
     path: Path = Field(description="Local path of the benchmark record.")

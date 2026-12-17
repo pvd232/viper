@@ -18,10 +18,11 @@ from ._schema import (
 from .artifact_values import StageArtifactRef
 from .ids import ExperimentId, ReplicateId, RunId, StageId, VariantId
 from .references import (
+    Document,
     GitSource,
+    InvocationFile,
+    PlanFile,
     ResolvedFileRef,
-    ResolvedStageInvocationRef,
-    RunPlanRef,
     StageResultRef,
     StorageModel,
     storage_file,
@@ -65,10 +66,7 @@ class AttemptFailure(ProtocolModel):
     occurred_at: AwareDatetime
 
 
-class AttemptJournalRef(ResolvedFileRef):
-    """Identify one immutable attempt journal."""
-
-    kind: Literal["attempt_journal"] = "attempt_journal"
+JournalFile = Document[Literal["attempt_journal"]]
 
 
 class RunAttempt(ProtocolModel):
@@ -83,8 +81,8 @@ class RunAttempt(ProtocolModel):
     completed_at: AwareDatetime
 
     resolved_stages: tuple[StageResultRef, ...]
-    invocations: tuple[ResolvedStageInvocationRef, ...]
-    journal: AttemptJournalRef
+    invocations: tuple[InvocationFile, ...]
+    journal: JournalFile
     measurement_files: tuple[ResolvedFileRef, ...]
     metric_verification_files: tuple[ResolvedFileRef, ...] = ()
     log_files: tuple[ResolvedFileRef, ...]
@@ -151,10 +149,7 @@ class RunAttempt(ProtocolModel):
         return self
 
 
-class ResolvedAttemptRef(ResolvedFileRef):
-    """Identify one canonical immutable RunAttempt document."""
-
-    kind: Literal["resolved_attempt"] = "resolved_attempt"
+AttemptFile = Document[Literal["resolved_attempt"]]
 
 
 class RunStageRef(ProtocolModel):
@@ -238,11 +233,11 @@ class RunResult(ProtocolModel):
 
     schema_version: Literal[2] = 2
 
-    spec: RunPlanRef
+    spec: PlanFile
 
     status: Literal["succeeded", "failed", "cancelled"]
 
-    attempts: tuple[ResolvedAttemptRef, ...] = Field(min_length=1)
+    attempts: tuple[AttemptFile, ...] = Field(min_length=1)
     successful_attempt_id: int | None
 
     completed_at: AwareDatetime

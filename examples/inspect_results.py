@@ -19,7 +19,7 @@ if __name__ == "__main__":
     left, right = runs
     trusted = frozenset({str(drafts[0].source.repository)})
     checked = api.verify_run(
-        api.VerifyRunRequest(
+        api.VerificationRequest(
             root=root, path=left.path, trusted_source_repositories=trusted
         )
     )
@@ -36,7 +36,7 @@ if __name__ == "__main__":
     )
     print(f"record differences: {len(comparison.changes)}")
     graph = api.lineage(
-        api.LineageRequest(
+        api.VerificationRequest(
             root=root, path=left.path, trusted_source_repositories=trusted
         )
     )

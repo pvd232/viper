@@ -25,7 +25,7 @@ from .http import resolve_http, validate_request_policy
 from .ids import InputName, StageId
 from .inputs import StoredInputRef, pointer_location
 from .metrics import validate_metric_definition
-from .references import ResolvedArtifactPointerRef, RunPlanRef
+from .references import PlanFile, PointerFile
 from .repository import read_source, require_source_history, resolve_execution_path
 from .runs import RunPlan
 from .runtime import (
@@ -135,7 +135,7 @@ def preflight_plan(
     run_spec_path: Path,
     *,
     root: Path | None = None,
-    plan: RunPlanRef | None = None,
+    plan: PlanFile | None = None,
     fetcher: StorageFetcher | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> PreflightReport:
@@ -231,7 +231,7 @@ def preflight_plan(
                     if not isinstance(input_ref, StoredInputRef):
                         continue
                     raw = fetcher(pointer_location(input_ref.pointer))
-                    if isinstance(input_ref.pointer, ResolvedArtifactPointerRef):
+                    if isinstance(input_ref.pointer, PointerFile):
                         raw = verify_resolved_file_bytes(input_ref.pointer, raw)
                     pointer = ArtifactPointer.model_validate(parse_yaml_bytes(raw))
                     producer = session.verify_producer(pointer.run)

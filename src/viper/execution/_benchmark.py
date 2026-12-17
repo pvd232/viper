@@ -27,8 +27,8 @@ from ..benchmark import (
 from ..catalog import Catalog, CatalogBenchmarkSource
 from ..evidence import VerificationPolicy
 from ..references import (
-    ResolvedBenchmarkResultRef,
-    ResolvedBenchmarkSpecRef,
+    BenchmarkFile,
+    BenchmarkSpecFile,
     git_repository_identity,
     same_git_repository,
     storage_file,
@@ -143,7 +143,7 @@ def benchmark(
         result_path = resolve_path(
             root, f"{expected_root}/benchmark.result.yaml", operation="write"
         )
-        benchmark_reference = ResolvedBenchmarkSpecRef(
+        benchmark_reference = BenchmarkSpecFile.at(
             sha256=hashlib.sha256(benchmark_raw).hexdigest(),
             bytes=len(benchmark_raw),
             stored_at=benchmark_location,
@@ -244,7 +244,7 @@ def benchmark(
             result_reference = ArtifactStore(root).write(
                 {result_relative_path: result_raw}
             )[result_relative_path]
-            reference = ResolvedBenchmarkResultRef(
+            reference = BenchmarkFile.at(
                 sha256=result_reference.sha256,
                 bytes=result_reference.bytes,
                 stored_at=result_reference.stored_at,

@@ -196,12 +196,11 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.api.ViperFailure': ('failure', (('value', 'status'), ('definition', 'operation'), ('producer', 'origin'), ('value', 'code'), ('value', 'message'), ('value', 'details'), ('value', 'warnings'))),  # noqa: E501
     'viper.api.ViperError': ('failure', ()),  # noqa: E501
     'viper.api.SuccessModel': ('representation', (('value', 'status'), ('definition', 'operation'), ('value', 'warnings'))),  # noqa: E501
+    'viper.api.Response': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
+    'viper.api.Search': ('application', (('storage', 'root'), ('arguments', 'query'))),  # noqa: E501
+    'viper.api.SearchResult': ('result', (('definition', 'operation'), ('fields', 'page'))),  # noqa: E501
+    'viper.api.StageValidation': ('result', (('definition', 'operation'), ('storage', 'path'), ('fields', 'stage_kind'))),  # noqa: E501
     'viper.api.PathRequest': ('application', (('storage', 'path'),)),  # noqa: E501
-    'viper.api.ValidateStageRequest': ('application', ()),  # noqa: E501
-    'viper.api.ValidateStageSuccess': ('result', (('definition', 'operation'), ('storage', 'path'), ('fields', 'stage_kind'))),  # noqa: E501
-    'viper.api.ValidateResolvedStageRequest': ('application', ()),  # noqa: E501
-    'viper.api.ValidateResolvedStageSuccess': ('result', (('definition', 'operation'), ('storage', 'path'), ('fields', 'stage_kind'))),  # noqa: E501
-    'viper.api.ValidateRunSpecRequest': ('application', ()),  # noqa: E501
     'viper.api.ValidateRunSpecSuccess': ('result', (('definition', 'operation'), ('storage', 'path'), ('producer', 'run_id'), ('fields', 'stage_ids'))),  # noqa: E501
     'viper.api._OptionalSourceTrust': ('value', (('value', 'trusted_source_repositories'),)),  # noqa: E501
     'viper.api.PreflightRequest': ('application', (('arguments', 'run_spec'), ('storage', 'root'))),  # noqa: E501
@@ -212,68 +211,41 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.api.ExecuteStageRequest': ('application', (('arguments', 'stage_spec'), ('storage', 'root'), ('arguments', 'timeout_seconds'))),  # noqa: E501
     'viper.api.RunRequest': ('application', (('arguments', 'run_spec'), ('storage', 'root'), ('arguments', 'timeout_seconds'))),  # noqa: E501
     'viper.api._RunCompletion': ('value', (('producer', 'run_id'), ('producer', 'attempt_id'), ('value', 'resolved_run'), ('value', 'journal'), ('value', 'reference'), ('value', 'publication_path'))),  # noqa: E501
-    'viper.api.RunSuccess': ('result', (('definition', 'operation'), ('fields', 'resolved_attempt'))),  # noqa: E501
-    'viper.api.ExecuteStageSuccess': ('result', (('definition', 'operation'), ('fields', 'resolved_attempt'))),  # noqa: E501
-    'viper.api.RetryRequest': ('application', ()),  # noqa: E501
+    'viper.api.RunCompletion': ('result', (('definition', 'operation'), ('fields', 'resolved_attempt'))),  # noqa: E501
     'viper.api.RetrySuccess': ('result', (('definition', 'operation'), ('producer', 'attempt_id'))),  # noqa: E501
     'viper.api.ExecuteBenchmarkRequest': ('application', (('arguments', 'resolved_run'), ('storage', 'root'), ('arguments', 'timeout_seconds'))),  # noqa: E501
     'viper.api.ExecuteBenchmarkSuccess': ('result', (('definition', 'operation'), ('fields', 'result'), ('fields', 'result_path'), ('fields', 'publication_path'))),  # noqa: E501
     'viper.api.ExportRunRequest': ('application', (('arguments', 'resolved_run'), ('arguments', 'output'), ('storage', 'root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
-    'viper.api.ExportRunSuccess': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
     'viper.api.PlanDiffRequest': ('application', (('arguments', 'left_run_spec'), ('arguments', 'right_run_spec'), ('arguments', 'left_root'), ('arguments', 'right_root'))),  # noqa: E501
     'viper.api.PlanDiffSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
     'viper.api.StatusRequest': ('application', (('storage', 'path'), ('producer', 'run_id'), ('storage', 'root'))),  # noqa: E501
     'viper.api.StatusSuccess': ('result', (('definition', 'operation'), ('storage', 'path'), ('fields', 'entry_count'), ('fields', 'state'), ('fields', 'event'), ('fields', 'recorded_at'), ('fields', 'details'), ('fields', 'next_states'), ('fields', 'terminal'))),  # noqa: E501
     'viper.api.PublicationRequest': ('application', (('storage', 'root'), ('arguments', 'operation_path'))),  # noqa: E501
-    'viper.api.PublicationStatusSuccess': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
-    'viper.api.RetryPublicationSuccess': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
     'viper.api.VerificationRequest': ('application', (('storage', 'root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
-    'viper.api.VerifyRunRequest': ('application', ()),  # noqa: E501
     'viper.api.VerifyRunSuccess': ('result', (('definition', 'operation'), ('producer', 'run_id'), ('fields', 'run_status'), ('fields', 'successful_attempt_id'), ('fields', 'stage_ids'), ('fields', 'measurement_count'))),  # noqa: E501
-    'viper.api.LineageRequest': ('application', ()),  # noqa: E501
     'viper.api.LineageSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
     'viper.api.CompareRunsRequest': ('application', (('arguments', 'left_path'), ('arguments', 'right_path'), ('arguments', 'left_root'), ('arguments', 'right_root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
     'viper.api.CompareRunsSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
-    'viper.api.VerifyBenchmarkRequest': ('application', ()),  # noqa: E501
     'viper.api.VerifyBenchmarkSuccess': ('result', (('definition', 'operation'), ('fields', 'benchmark_id'), ('producer', 'run_id'), ('fields', 'benchmark_status'), ('fields', 'confirmation_attempt_id'))),  # noqa: E501
-    'viper.api.VerifyPointerRequest': ('application', ()),  # noqa: E501
     'viper.api.VerifyPointerSuccess': ('result', (('definition', 'operation'), ('fields', 'file_count'))),  # noqa: E501
     'viper.api.SchemaRequest': ('application', (('arguments', 'name'),)),  # noqa: E501
     'viper.api.SchemaSuccess': ('result', (('definition', 'operation'), ('selector', 'name'), ('fields', 'json_schema'))),  # noqa: E501
-    'viper.api.EnvDoctorRequest': ('application', ()),  # noqa: E501
     'viper.api.EnvDoctorSuccess': ('result', (('definition', 'operation'), ('fields', 'diagnosis'))),  # noqa: E501
-    'viper.api.CapabilitiesRequest': ('application', ()),  # noqa: E501
     'viper.api.CapabilitiesSuccess': ('result', (('definition', 'operation'), ('fields', 'protocol_version'), ('fields', 'operations'), ('fields', 'schemas'), ('fields', 'execution_backends'), ('fields', 'stage_kinds'), ('fields', 'authoring_vocabulary'))),  # noqa: E501
     'viper.api.InitWorkspaceRequest': ('application', (('storage', 'path'), ('arguments', 'package'))),  # noqa: E501
     'viper.api.InitWorkspaceSuccess': ('result', (('definition', 'operation'), ('fields', 'repository_root'), ('storage', 'files'))),  # noqa: E501
     'viper.api.LocalRunPath': ('locator', (('context', 'kind'), ('storage', 'path'))),  # noqa: E501
     'viper.api.ViperCloudRunReference': ('locator', (('context', 'kind'), ('storage', 'uri'))),  # noqa: E501
     'viper.api.RestoreRequest': ('application', (('arguments', 'run_reference'), ('arguments', 'repository_root'), ('arguments', 'artifacts'), ('arguments', 'output'))),  # noqa: E501
-    'viper.api.RestoreSuccess': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
     'viper.api.ArtifactPolicyRequest': ('application', (('storage', 'path'), ('producer', 'run_id'), ('arguments', 'preference'), ('source', 'artifact'), ('storage', 'root'))),  # noqa: E501
     'viper.api.ArtifactPolicySuccess': ('result', (('definition', 'operation'), ('source', 'artifact'), ('fields', 'preference'))),  # noqa: E501
     'viper.api.ArtifactStatusRequest': ('application', (('producer', 'run_id'), ('source', 'artifact'), ('arguments', 'query'), ('storage', 'root'))),  # noqa: E501
-    'viper.api.ArtifactStatusSuccess': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
     'viper.api.RunManyRequest': ('application', (('arguments', 'run_specs'), ('storage', 'root'), ('arguments', 'max_concurrency'), ('arguments', 'timeout_seconds'), ('arguments', 'stop_on_failure'))),  # noqa: E501
-    'viper.api.RunManySuccess': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
     'viper.api.CatalogRefreshRequest': ('application', (('storage', 'root'), ('arguments', 'run_paths'), ('arguments', 'benchmark_paths'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
-    'viper.api.CatalogRefreshSuccess': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
     'viper.api.CatalogSyncRequest': ('application', (('storage', 'root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
-    'viper.api.CatalogSyncSuccess': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
-    'viper.api.SearchRunsRequest': ('application', (('storage', 'root'), ('arguments', 'query'))),  # noqa: E501
-    'viper.api.SearchRunsSuccess': ('result', (('definition', 'operation'), ('fields', 'page'))),  # noqa: E501
-    'viper.api.SearchArtifactsRequest': ('application', (('storage', 'root'), ('arguments', 'query'))),  # noqa: E501
-    'viper.api.SearchArtifactsSuccess': ('result', (('definition', 'operation'), ('fields', 'page'))),  # noqa: E501
-    'viper.api.SearchMeasurementsRequest': ('application', (('storage', 'root'), ('arguments', 'query'))),  # noqa: E501
-    'viper.api.SearchMeasurementsSuccess': ('result', (('definition', 'operation'), ('fields', 'page'))),  # noqa: E501
-    'viper.api.SearchBenchmarksRequest': ('application', (('storage', 'root'), ('arguments', 'query'))),  # noqa: E501
-    'viper.api.SearchBenchmarksSuccess': ('result', (('definition', 'operation'), ('fields', 'page'))),  # noqa: E501
     'viper.api.KnowledgeRefreshRequest': ('application', (('storage', 'root'), ('arguments', 'heads'))),  # noqa: E501
     'viper.api.PublishRunJournalRequest': ('application', (('storage', 'root'), ('arguments', 'resolved_run'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
-    'viper.api.PublishRunJournalSuccess': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
-    'viper.api.KnowledgeRefreshSuccess': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
     'viper.api.KnowledgeSearchRequest': ('application', (('storage', 'root'), ('arguments', 'query'))),  # noqa: E501
-    'viper.api.KnowledgeSearchSuccess': ('result', (('definition', 'operation'), ('fields', 'page'))),  # noqa: E501
     'viper.api.PublishKnowledgeRequest': ('application', (('storage', 'root'), ('arguments', 'record'))),  # noqa: E501
     'viper.api.PublishKnowledgeSuccess': ('result', (('definition', 'operation'), ('fields', 'publication'))),  # noqa: E501
     'viper.artifact_loaders.ArtifactLoaderError': ('failure', ()),  # noqa: E501
@@ -324,10 +296,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.catalog.MeasurementQuery': ('application', (('arguments', 'run_ids'), ('arguments', 'stage_ids'), ('arguments', 'metric_ids'), ('arguments', 'input_sha256'), ('arguments', 'env_sha256'), ('arguments', 'minimum'), ('arguments', 'maximum'), ('arguments', 'origins'))),  # noqa: E501
     'viper.catalog.BenchmarkQuery': ('application', (('arguments', 'benchmark_ids'), ('arguments', 'statuses'), ('arguments', 'metric_ids'), ('arguments', 'source_commit'), ('arguments', 'env_sha256'), ('arguments', 'input_sha256'), ('arguments', 'artifact_sha256'))),  # noqa: E501
     'viper.catalog.CatalogPage': ('view', (('fields', 'items'), ('fields', 'next_cursor'))),  # noqa: E501
-    'viper.catalog.RunPage': ('view', ()),  # noqa: E501
-    'viper.catalog.ArtifactPage': ('view', ()),  # noqa: E501
-    'viper.catalog.MeasurementPage': ('view', ()),  # noqa: E501
-    'viper.catalog.BenchmarkPage': ('view', ()),  # noqa: E501
     'viper.catalog.CatalogRefreshResult': ('result', (('fields', 'database'), ('source', 'sha256'), ('fields', 'accepted'), ('fields', 'rejected'))),  # noqa: E501
     'viper.catalog.CatalogRunSource': ('view', (('fields', 'reference'), ('fields', 'verified'), ('fields', 'reuse_candidates'))),  # noqa: E501
     'viper.catalog.CatalogBenchmarkSource': ('view', (('fields', 'reference'), ('fields', 'verified'))),  # noqa: E501
@@ -433,8 +401,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.inspection.InspectionError': ('failure', ()),  # noqa: E501
     'viper.inspection.PlanChange': ('view', (('storage', 'path'), ('context', 'kind'), ('fields', 'left'), ('fields', 'right'))),  # noqa: E501
     'viper.inspection.PlanDiff': ('view', (('fields', 'left_run_id'), ('fields', 'right_run_id'), ('fields', 'identical'), ('fields', 'changes'))),  # noqa: E501
-    'viper.inspection.RunChange': ('view', ()),  # noqa: E501
-    'viper.inspection.RunComparison': ('view', (('fields', 'changes'),)),  # noqa: E501
     'viper.inspection.AttemptJournalStatus': ('view', (('fields', 'journal'), ('fields', 'entry_count'), ('fields', 'state'), ('fields', 'event'), ('fields', 'recorded_at'), ('fields', 'details'), ('fields', 'next_states'), ('fields', 'terminal'))),  # noqa: E501
     'viper.inspection.LineageNode': ('provenance', (('evidence', 'node_id'), ('context', 'kind'), ('evidence', 'data_role'), ('storage', 'path'), ('evidence', 'reuse_key_sha256'))),  # noqa: E501
     'viper.inspection.LineageEdge': ('provenance', (('source', 'source'), ('evidence', 'target'), ('evidence', 'relation'))),  # noqa: E501
@@ -516,12 +482,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.references.SnapshotFileRef': ('locator', (('storage', 'path'),)),  # noqa: E501
     'viper.references.ResolvedGitFileRef': ('locator', (('storage', 'stored_at'),)),  # noqa: E501
     'viper.references.StageResultRef': ('reference', (('producer', 'stage_id'), ('source', 'snapshot'), ('source', 'resolved_spec'))),  # noqa: E501
-    'viper.references.ResolvedStageInvocationRef': ('reference', (('context', 'kind'),)),  # noqa: E501
-    'viper.references.ResolvedArtifactPointerRef': ('reference', (('context', 'kind'),)),  # noqa: E501
-    'viper.references.RunPlanRef': ('reference', (('context', 'kind'),)),  # noqa: E501
-    'viper.references.RunResultRef': ('reference', (('context', 'kind'),)),  # noqa: E501
-    'viper.references.ResolvedBenchmarkSpecRef': ('reference', (('context', 'kind'),)),  # noqa: E501
-    'viper.references.ResolvedBenchmarkResultRef': ('reference', (('context', 'kind'),)),  # noqa: E501
+    'viper.references.Document': ('locator', (('context', 'kind'),)),  # noqa: E501
     'viper.repository.InitError': ('failure', ()),  # noqa: E501
     'viper.repository.InitConflict': ('failure', ()),  # noqa: E501
     'viper.repository.RepositorySettings': ('policy', (('context', 'schema_version'),)),  # noqa: E501
@@ -541,15 +502,12 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.reuse.ReusedStageFile': ('locator', (('selector', 'artifact_name'), ('source', 'source'), ('storage', 'target'))),  # noqa: E501
     'viper.reuse.ReusedMetricEvidence': ('provenance', (('definition', 'metric_id'), ('evidence', 'measurement'), ('evidence', 'verification'))),  # noqa: E501
     'viper.reuse.StageReuseReceipt': ('provenance', (('context', 'schema_version'), ('producer', 'stage_id'), ('selector', 'key'), ('evidence', 'source_run'), ('evidence', 'source_attempt'), ('evidence', 'source_stage'), ('storage', 'files'), ('evidence', 'metrics'), ('producer', 'completed_at'))),  # noqa: E501
-    'viper.reuse.ResolvedStageReuseRef': ('reference', (('context', 'kind'),)),  # noqa: E501
     'viper.reuse.ExecutedStageCompletion': ('execution', (('context', 'kind'), ('source', 'source'), ('context', 'env'), ('context', 'execution_context'), ('context', 'startup'), ('producer', 'invocation'), ('context', 'command'))),  # noqa: E501
     'viper.reuse.ReusedStageCompletion': ('provenance', (('context', 'kind'), ('evidence', 'receipt'), ('evidence', 'lockfile'))),  # noqa: E501
     'viper.reuse.StageReuseCandidate': ('provenance', (('selector', 'key'), ('evidence', 'source_run'), ('evidence', 'source_attempt'), ('producer', 'attempt_id'), ('evidence', 'source_stage'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.roles.DataRole': ('value', ()),  # noqa: E501
     'viper.runs.AttemptFailure': ('failure', (('value', 'code'), ('producer', 'stage_id'), ('value', 'message'), ('value', 'occurred_at'))),  # noqa: E501
-    'viper.runs.AttemptJournalRef': ('reference', (('context', 'kind'),)),  # noqa: E501
     'viper.runs.RunAttempt': ('execution', (('context', 'schema_version'), ('producer', 'attempt_id'), ('context', 'purpose'), ('context', 'status'), ('producer', 'started_at'), ('producer', 'completed_at'), ('context', 'resolved_stages'), ('context', 'invocations'), ('context', 'journal'), ('context', 'measurement_files'), ('context', 'metric_verification_files'), ('context', 'log_files'), ('context', 'failure'))),  # noqa: E501
-    'viper.runs.ResolvedAttemptRef': ('reference', (('context', 'kind'),)),  # noqa: E501
     'viper.runs.RunStageRef': ('reference', (('producer', 'stage_id'), ('definition', 'spec'), ('source', 'sha256'), ('source', 'bytes'))),  # noqa: E501
     'viper.runs.RunPlan': ('definition', (('context', 'schema_version'), ('producer', 'run_id'), ('definition', 'experiment_id'), ('definition', 'variant_id'), ('definition', 'replicate_id'), ('definition', 'benchmark_id'), ('definition', 'seed'), ('source', 'source'), ('definition', 'env'), ('definition', 'reproducibility'), ('definition', 'execution_policy'), ('definition', 'stages'), ('definition', 'estimator'))),  # noqa: E501
     'viper.runs.RunResult': ('result', (('context', 'schema_version'), ('definition', 'spec'), ('fields', 'status'), ('evidence', 'attempts'), ('fields', 'successful_attempt_id'), ('producer', 'completed_at'))),  # noqa: E501

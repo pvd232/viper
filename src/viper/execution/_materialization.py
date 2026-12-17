@@ -53,11 +53,11 @@ from ..inputs import (
     ResolvedProducerInputRef,
 )
 from ..references import (
+    BenchmarkFile,
     GitFileRef,
-    ResolvedArtifactPointerRef,
-    ResolvedBenchmarkResultRef,
+    PointerFile,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
     resolve_snapshot_file_ref,
@@ -231,7 +231,7 @@ def resolve_inputs(
     captured: dict[InputName, SnapshotFileRef] = {}
     produced: dict[InputName, tuple[ResolvedFileRef, ...]] = {}
     identities: list[ReuseInputIdentity] = []
-    verified_runs: dict[RunResultRef, VerifiedProducerRun] = {}
+    verified_runs: dict[RunFile, VerifiedProducerRun] = {}
     eager = stage.file_access == "declared"
     for name, input_ref in stage.inputs.items():
         if input_ref.kind == "future":
@@ -279,12 +279,12 @@ def resolve_inputs(
             )
             continue
         else:
-            if isinstance(input_ref.pointer, ResolvedArtifactPointerRef):
+            if isinstance(input_ref.pointer, PointerFile):
                 pointer_raw = fetcher.read(input_ref.pointer)
                 resolved_pointer = input_ref.pointer
             else:
                 pointer_raw = fetcher(input_ref.pointer)
-                resolved_pointer = ResolvedArtifactPointerRef(
+                resolved_pointer = PointerFile.at(
                     sha256=hashlib.sha256(pointer_raw).hexdigest(),
                     bytes=len(pointer_raw),
                     stored_at=input_ref.pointer,
@@ -505,9 +505,9 @@ def capture_external_input(
 
 def bind_members(
     repository_root: Path | None,
-    reference: RunResultRef,
+    reference: RunFile,
     selection: StageArtifactRef | None,
-    benchmark_result: ResolvedBenchmarkResultRef | None,
+    benchmark_result: BenchmarkFile | None,
     trusted_source_repositories: frozenset[str],
 ) -> tuple[Path, str, dict[RelPath | None, ResolvedFileRef]]:
     """Bind the exact producer and inventory before opening selected files."""
@@ -549,10 +549,10 @@ def _open_object(
 
 def bind_artifact(
     repository_root: Path | None,
-    reference: RunResultRef,
+    reference: RunFile,
     selection: StageArtifactRef | None,
     *,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    benchmark_result: BenchmarkFile | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ArtifactObject:
     """Bind one immutable file or bundle to lazy, path-free access."""

@@ -15,7 +15,7 @@ from viper.execution._recovery import (
     reconcile_abandoned_attempts,
 )
 from viper.journal import DurableJournal, JournalEntry
-from viper.references import GitFileRef, RunPlanRef
+from viper.references import GitFileRef, PlanFile
 from viper.reuse import input_identity
 from viper.roles import DataRole
 from viper.storage import ArtifactStore, LocalStorageDestination
@@ -296,7 +296,7 @@ def test_abandoned_allocation_rejects_changed_evidence(
     run_root = f"experiments/demo/runs/baseline/{run_id}"
     workspace_root = tmp_path / ".viper/workspaces"
     repository = "https://github.com/example/project"
-    plan = RunPlanRef(
+    plan = PlanFile.at(
         sha256="a" * 64,
         bytes=1,
         stored_at=GitFileRef(

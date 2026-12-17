@@ -66,16 +66,16 @@ from viper.inputs import FutureInputRef, StoredInputRef
 from viper.metrics import FloatComparator
 from viper.outputs import OutputSpec
 from viper.references import (
+    BenchmarkFile,
+    BenchmarkSpecFile,
     LocalFileRef,
-    ResolvedArtifactPointerRef,
-    ResolvedBenchmarkResultRef,
-    ResolvedBenchmarkSpecRef,
+    PointerFile,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     StageResultSnapshotRef,
 )
 from viper.roles import DataRole
-from viper.runs import ResolvedAttemptRef, RunStageRef
+from viper.runs import AttemptFile, RunStageRef
 from viper.runtime import JaxReproducibilitySpec, NumPyReproducibilitySpec
 from viper.serialization import document_digest, serialize_document
 from viper.stages import DownloadApplication, EvalApplication
@@ -95,10 +95,10 @@ def _file(path: str) -> ResolvedFileRef:
     )
 
 
-def _pointer(path: str) -> ResolvedArtifactPointerRef:
+def _pointer(path: str) -> PointerFile:
     """Build one resolved benchmark-input pointer."""
     output_name = Path(path).name.removesuffix(".pointer.yaml")
-    return ResolvedArtifactPointerRef(
+    return PointerFile.at(
         sha256="a" * 64,
         bytes=1,
         stored_at=LocalFileRef(
@@ -207,9 +207,9 @@ def test_api_returns_the_verified_benchmark_result(
     )
     run_git(tmp_path, "init")
     result = BenchmarkResult.model_construct(
-        benchmark=ResolvedBenchmarkSpecRef.model_construct(),
-        run=RunResultRef.model_construct(),
-        confirmation=ResolvedAttemptRef.model_construct(),
+        benchmark=BenchmarkSpecFile.model_construct(),
+        run=RunFile.model_construct(),
+        confirmation=AttemptFile.model_construct(),
         artifacts=(),
         metrics=(),
         status="verified",
@@ -218,7 +218,7 @@ def test_api_returns_the_verified_benchmark_result(
     result_path = tmp_path / "benchmark.result.yaml"
     execution_result = BenchmarkExecutionResult(
         record=result,
-        reference=ResolvedBenchmarkResultRef.model_construct(),
+        reference=BenchmarkFile.model_construct(),
         path=result_path,
     )
     assert execution_result.status == result.status
@@ -568,7 +568,7 @@ def test_benchmark_plan_requires_exact_resolved_pointer(name: str) -> None:
     assert isinstance(stage, EvalApplication)
     declared = stage.inputs[name]
     assert isinstance(declared, StoredInputRef)
-    assert isinstance(declared.pointer, ResolvedArtifactPointerRef)
+    assert isinstance(declared.pointer, PointerFile)
     changed = declared.model_copy(
         update={"pointer": declared.pointer.model_copy(update={"sha256": "0" * 64})}
     )
@@ -608,7 +608,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     location = ArtifactStore(root).resolved_files(
         {benchmark.relative_to(root).as_posix(): benchmark_raw}
     )[0]
-    reference = ResolvedBenchmarkResultRef(
+    reference = BenchmarkFile.at(
         stored_at=location.stored_at, sha256=location.sha256, bytes=location.bytes
     )
     request = CatalogRefreshRequest(

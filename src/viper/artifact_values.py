@@ -24,9 +24,9 @@ from ._schema import (
 )
 from .ids import StageId
 from .references import (
+    BenchmarkFile,
     FileIdentity,
-    ResolvedBenchmarkResultRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
 )
 
@@ -42,9 +42,9 @@ class ArtifactPointer(ProtocolModel):
     """Identify one artifact in a completed run and its benchmark evidence."""
 
     schema_version: Literal[2] = 2
-    run: RunResultRef
+    run: RunFile
     artifact: StageArtifactRef
-    benchmark_result: ResolvedBenchmarkResultRef | None = None
+    benchmark_result: BenchmarkFile | None = None
 
 
 class ResolvedSingleFileArtifact(ProtocolModel):

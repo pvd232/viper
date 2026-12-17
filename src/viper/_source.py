@@ -34,7 +34,7 @@ from .references import (
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageModel,
@@ -105,7 +105,7 @@ class RunFetcher:
         self._verified_paths: dict[ResolvedFileRef, Path] = {}
         self._checked_files: VerifiedFiles = {}
         self._verified_producers: dict[
-            tuple[RunResultRef, VerificationPolicy],
+            tuple[RunFile, VerificationPolicy],
             VerifiedProducerRun,
         ] = {}
         self._prepare_cloud: Callable[[ViperCloud], None] | None = None
@@ -429,7 +429,7 @@ class RunFetcher:
 
     def read_verified_producer(
         self,
-        reference: RunResultRef,
+        reference: RunFile,
         policy: VerificationPolicy,
     ) -> VerifiedProducerRun | None:
         """Return a producer run already verified during this execution."""
@@ -438,7 +438,7 @@ class RunFetcher:
 
     def remember_verified_producer(
         self,
-        reference: RunResultRef,
+        reference: RunFile,
         policy: VerificationPolicy,
         producer: VerifiedProducerRun,
     ) -> None:

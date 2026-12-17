@@ -50,9 +50,9 @@ from viper.references import (
     GitFileRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
 )
@@ -66,7 +66,7 @@ from viper.reuse import (
     stage_reuse_key_sha256,
 )
 from viper.runs import (
-    ResolvedAttemptRef,
+    AttemptFile,
     RunPlan,
     RunResult,
 )
@@ -146,7 +146,7 @@ def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
     stage = load_stage_spec(root / RUN_ROOT / "stages/download/spec.yaml")
     resolved_run = RunResult.model_construct(
         schema_version=1,
-        spec=RunPlanRef(
+        spec=PlanFile.at(
             sha256="b" * 64,
             bytes=1,
             stored_at=GitFileRef.model_validate(
@@ -331,7 +331,7 @@ def test_compare_runs_reports_verified_evidence_changes(tmp_path: Path) -> None:
 def _catalog_source(verified: VerifiedRunResult) -> CatalogRunSource:
     """Bind the verified terminal document to its exact immutable reference."""
     raw = serialize_document(verified.result)
-    reference = RunResultRef(
+    reference = RunFile.at(
         sha256=hashlib.sha256(raw).hexdigest(),
         bytes=len(raw),
         stored_at=GitFileRef.model_validate(
@@ -737,7 +737,7 @@ def _reuse_receipt() -> StageReuseReceipt:
             reproducibility_sha256="f" * 64,
             metric_sha256s=(),
         ),
-        source_run=RunResultRef(
+        source_run=RunFile.at(
             sha256="1" * 64,
             bytes=1,
             stored_at=LocalFileRef(
@@ -746,7 +746,7 @@ def _reuse_receipt() -> StageReuseReceipt:
                 path=f"{RUN_ROOT}/resolved.yaml",
             ),
         ),
-        source_attempt=ResolvedAttemptRef(
+        source_attempt=AttemptFile.at(
             sha256="3" * 64,
             bytes=1,
             stored_at=LocalFileRef(
@@ -819,7 +819,7 @@ def test_catalog_returns_an_exact_stage_reuse_candidate(tmp_path: Path) -> None:
     candidate = StageReuseCandidate(
         key=key,
         source_run=source.reference,
-        source_attempt=ResolvedAttemptRef(
+        source_attempt=AttemptFile.at(
             sha256="d" * 64,
             bytes=1,
             stored_at=LocalFileRef(
@@ -895,7 +895,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     store = knowledge(root=tmp_path)
     created = datetime(2026, 1, 1, tzinfo=UTC)
-    run = RunResultRef(
+    run = RunFile.at(
         sha256="a" * 64,
         bytes=10,
         stored_at=LocalFileRef(

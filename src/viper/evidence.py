@@ -26,9 +26,9 @@ from .metrics import (
 from .references import (
     CallableRef,
     FileIdentity,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StorageModel,
     same_git_repository,
@@ -202,7 +202,7 @@ class VerifiedRunPlan:
     """The connected records constituting one verified run plan."""
 
     run: RunPlan
-    reference: RunPlanRef
+    reference: PlanFile
     experiment: ExperimentSpec
     variant: VariantSpec
     benchmark: BenchmarkSpec | None
@@ -346,7 +346,7 @@ def interrupted_recomputed_stage(
 
 
 def attempt_reuse_candidates(
-    source_run: RunResultRef,
+    source_run: RunFile,
     verified: VerifiedRunResult,
     attempt_id: int,
 ) -> tuple[StageReuseCandidate, ...]:
@@ -419,7 +419,7 @@ def attempt_reuse_candidates(
 
 
 def catalog_reuse_candidates(
-    source_run: RunResultRef,
+    source_run: RunFile,
     verified: VerifiedRunResult,
 ) -> tuple[StageReuseCandidate, ...]:
     """Build catalog candidates from one fully verified successful run."""

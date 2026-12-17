@@ -54,7 +54,7 @@ from viper.references import (
     HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     resolve_snapshot_file_ref,
     snapshot_location,
@@ -881,7 +881,7 @@ def test_additional_publication_uses_a_separate_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: str, provider: str
 ) -> None:
     """Pass the exact copy request to a child and validate the returned hosts."""
-    original = RunResultRef(
+    original = RunFile.at(
         stored_at=GcsFileRef(
             bucket="original",
             owner="owner",
@@ -909,7 +909,7 @@ def test_additional_publication_uses_a_separate_process(
             path="run.yaml",
         )
         host = GcsRepository(bucket="additional")
-    copied = RunResultRef(
+    copied = RunFile.at(
         stored_at=location, sha256=original.sha256, bytes=original.bytes
     )
     limits = TransferLimits(staging_bytes=2048, cache_bytes=1024, connections=2)

@@ -18,6 +18,17 @@ Name = Annotated[StrictStr, Field(min_length=1)]
 Selector = tuple[Name | Position, ...]
 Purpose = Literal["metric", "stage", "verification", "diagnostic", "report"]
 Decision = Literal["passed", "failed", "inconclusive"]
+DocumentKind = Literal[
+    "stage_invocation",
+    "artifact_pointer",
+    "run_spec",
+    "resolved_run",
+    "benchmark_spec",
+    "benchmark_result",
+    "attempt_journal",
+    "resolved_attempt",
+    "stage_reuse",
+]
 
 
 class ArtifactRef(ProtocolModel, Generic[S, T]):
@@ -31,7 +42,7 @@ class ArtifactRef(ProtocolModel, Generic[S, T]):
         return ArtifactRef(digest=self.digest, selector=(*self.selector, step))
 
 
-Producer = TypeVar("Producer", bound=ArtifactRef)
+Producer = TypeVar("Producer")
 
 
 class Definition(ProtocolModel):

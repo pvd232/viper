@@ -20,15 +20,15 @@ from .inputs import validate_stored_input_path
 from .metrics import MetricCriterionDraft, MetricDraft, metric_definition
 from .references import (
     ArtifactRef,
-    ResolvedArtifactPointerRef,
-    ResolvedBenchmarkResultRef,
-    ResolvedBenchmarkSpecRef,
+    BenchmarkFile,
+    BenchmarkSpecFile,
+    PointerFile,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     StageResultRef,
 )
 from .roles import DataRole
-from .runs import ResolvedAttemptRef
+from .runs import AttemptFile
 
 
 class MetricCriterion(ProtocolModel):
@@ -44,9 +44,9 @@ class RunArtifactDraft(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: RunResultRef
+    run: RunFile
     artifact: StageArtifactRef
-    benchmark_result: ResolvedBenchmarkResultRef | None = None
+    benchmark_result: BenchmarkFile | None = None
     path: RelPath
     data_role: DataRole
 
@@ -96,8 +96,8 @@ class BenchmarkSpec(ProtocolModel):
     schema_version: Literal[1] = 1
     benchmark_id: BenchmarkId
     eval_id: EvalId
-    test: ResolvedArtifactPointerRef
-    splits: dict[InputName, ResolvedArtifactPointerRef] = Field(min_length=1)
+    test: PointerFile
+    splits: dict[InputName, PointerFile] = Field(min_length=1)
     metric_ids: tuple[MetricId, ...] = Field(min_length=1)
     criteria: tuple[MetricCriterion, ...] = ()
     execution_count: Literal[2] = 2
@@ -172,9 +172,9 @@ class BenchmarkResult(ProtocolModel):
     """Record the independent confirmation and outcome of a benchmark."""
 
     schema_version: Literal[1] = 1
-    benchmark: ResolvedBenchmarkSpecRef
-    run: RunResultRef
-    confirmation: ResolvedAttemptRef
+    benchmark: BenchmarkSpecFile
+    run: RunFile
+    confirmation: AttemptFile
     artifacts: tuple[ArtifactComparisonReceipt, ...] = Field(min_length=2)
     metrics: tuple[BenchmarkMetricResult, ...] = Field(min_length=1)
     status: Literal["verified", "passed", "failed"]

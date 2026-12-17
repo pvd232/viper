@@ -45,7 +45,7 @@ from viper.randomness import (
     PCG64InternalState,
     PythonRNGState,
 )
-from viper.references import CallableRef, GitFileRef, RunResultRef, StorageModel
+from viper.references import CallableRef, GitFileRef, RunFile, StorageModel
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -582,7 +582,7 @@ from pathlib import Path
 
 from viper._source import RunFetcher
 from viper.execution import restore
-from viper.references import RunResultRef
+from viper.references import RunFile
 from viper.storage import import_publication_copies
 from viper.restoration import ArtifactRestoreSelector
 
@@ -606,7 +606,7 @@ if not output.exists():
     assert not (root / "hf").exists()
     import_publication_copies(settings["copies"], root=root)
     restored = restore(
-        RunResultRef.model_validate(settings["run"]), root=root,
+        RunFile.model_validate(settings["run"]), root=root,
         artifacts=(
             ArtifactRestoreSelector(stage_id="embed", artifact_name="embedding"),
         ),
@@ -660,7 +660,7 @@ def catalog_artifact(
     (reference,) = store.resolved_files(
         {f"runs/{run_id}/resolved.yaml": b"fixture run\n"}
     )
-    run = RunResultRef(
+    run = RunFile.at(
         sha256=reference.sha256, bytes=reference.bytes, stored_at=reference.stored_at
     )
     item = CatalogArtifact(

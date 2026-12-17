@@ -21,17 +21,19 @@ from ._progress import machine_output
 from .api import (
     OPERATIONS,
     APIModel,
-    ArtifactStatusSuccess,
+    ArtifactStorageStatus,
+    CatalogArtifact,
+    CatalogPage,
     CompareRunsSuccess,
     OperationName,
-    SearchArtifactsSuccess,
-    SearchRunsSuccess,
+    Response,
+    SearchResult,
     SuccessModel,
     ViperFailure,
     dispatch,
     result_json_bytes,
 )
-from .inspection import RunChange
+from .inspection import PlanChange
 from .serialization import document_digest
 
 RootArg = Literal["root", "left_root", "right_root"]
@@ -163,12 +165,12 @@ def _compare_runs_summary(result: CompareRunsSuccess) -> dict[str, Any]:
                     if stage:
                         order.setdefault(stage[1], int(match[1]))
 
-    def stage_id(change: RunChange) -> str:
+    def stage_id(change: PlanChange) -> str:
         """Find the stage named in a comparison path."""
         match = _STAGE.match(change.path)
         return match[1] if match else ""
 
-    def rank(change: RunChange) -> tuple[int, bool, str]:
+    def rank(change: PlanChange) -> tuple[int, bool, str]:
         """Sort stage changes in plan order, then prefer artifact digests."""
         return (
             order.get(stage_id(change), 9000) if stage_id(change) else 10000,
@@ -849,7 +851,7 @@ def _operation_and_payload(
 
 
 def _artifact_completion_times(
-    result: SearchArtifactsSuccess,
+    result: SearchResult[Literal["search_artifacts"], CatalogPage[CatalogArtifact]],
     root: Path | None,
 ) -> tuple[dict[str, datetime], tuple[str, ...]]:
     """Read completion times together for the artifact page's immutable run records."""
@@ -863,7 +865,9 @@ def _artifact_completion_times(
         response = dispatch("search_runs", {"root": root, "query": query})
         if isinstance(response, ViperFailure):
             return completed, (f"Completion times unavailable: {response.message}",)
-        assert isinstance(response, SearchRunsSuccess)
+        assert (
+            isinstance(response, SearchResult) and response.operation == "search_runs"
+        )
         for run in response.page.items:
             key = document_digest(run.run)
             if key in pending:
@@ -888,11 +892,17 @@ def _render(
     if json_output:
         sys.stdout.buffer.write(result_json_bytes(result))
     elif isinstance(
-        result, ExecutionReceipt | SearchArtifactsSuccess | ArtifactStatusSuccess
+        result,
+        ExecutionReceipt
+        | SearchResult[Literal["search_artifacts"], CatalogPage[CatalogArtifact]]
+        | Response[
+            Literal["artifact_status"],
+            ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
+        ],
     ):
-        if isinstance(result, SearchArtifactsSuccess):
+        if isinstance(result, SearchResult):
             print(render_artifacts(result.page, completion_times or {}))
-        elif isinstance(result, ArtifactStatusSuccess):
+        elif isinstance(result, Response) and result.operation == "artifact_status":
             print(render_artifact_status(result.result, show_paths=show_paths))
         else:
             print(render_execution(result))
@@ -955,7 +965,11 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(result, CompareRunsSuccess) and parsed.summary_output is not None:
         _write_json_sidecar(parsed.summary_output, _compare_runs_summary(result))
     completion_times = None
-    if isinstance(result, SearchArtifactsSuccess) and not parsed.json_output:
+    if (
+        isinstance(result, SearchResult)
+        and result.operation == "search_artifacts"
+        and not parsed.json_output
+    ):
         completion_times, warnings = _artifact_completion_times(
             result, payload.get("root")
         )

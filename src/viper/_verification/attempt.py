@@ -36,9 +36,9 @@ from ..references import (
     GcsFileRef,
     HuggingFaceFileRef,
     LocalFileRef,
-    ResolvedArtifactPointerRef,
+    PlanFile,
+    PointerFile,
     ResolvedFileRef,
-    RunPlanRef,
     StageResultRef,
     StageResultSnapshotRef,
     mismatch,
@@ -351,10 +351,7 @@ def verify_input_application(
             f"resolved input {name!r} pointer location must match "
             "the stage spec pointer location"
         )
-    if (
-        isinstance(declared.pointer, ResolvedArtifactPointerRef)
-        and pointer != declared.pointer
-    ):
+    if isinstance(declared.pointer, PointerFile) and pointer != declared.pointer:
         raise VerificationError(
             f"resolved input {name!r} pointer identity differs from the stage spec"
         )
@@ -454,7 +451,7 @@ def verify_attempt_stages(
     stage_specs: Mapping[StageId, StageApplication],
     *,
     require_complete: bool,
-    plan_reference: RunPlanRef,
+    plan_reference: PlanFile,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
     verify_payloads: bool = True,

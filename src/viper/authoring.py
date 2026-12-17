@@ -120,9 +120,9 @@ from .references import (
     GitFileRef,
     GitSource,
     LocalFileRef,
-    ResolvedArtifactPointerRef,
-    RunPlanRef,
-    RunResultRef,
+    PlanFile,
+    PointerFile,
+    RunFile,
     output_pointer_path,
 )
 from .repository import (
@@ -785,7 +785,7 @@ class FrozenPlanFiles(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     run: RunPlan = Field(description="Compiled run specification saved by freezing.")
-    reference: RunPlanRef = Field(
+    reference: PlanFile = Field(
         description="Immutable reference to the saved run specification."
     )
     files: tuple[Path, ...] = Field(
@@ -879,7 +879,7 @@ def _freeze_input(
         destination=selected_destination if current_session() is None else None,
     )[pointer_path]
     stored = StoredInputRef(
-        pointer=ResolvedArtifactPointerRef.model_validate(published.model_dump()),
+        pointer=PointerFile.model_validate(published.model_dump()),
         path=draft.path,
         data_role=draft.data_role,
     )
@@ -1065,7 +1065,7 @@ def _stage_inputs(
 
 
 def run_artifact(
-    run: Path | str | RunResultRef,
+    run: Path | str | RunFile,
     stage_id: StageId | None = None,
     artifact_name: OutputName | None = None,
     *,
@@ -1379,7 +1379,7 @@ def _compile_plan(
 
         def resolve_benchmark_input(
             value: RunArtifactDraft,
-        ) -> ResolvedArtifactPointerRef:
+        ) -> PointerFile:
             """Freeze one benchmark input as an exact completed-run pointer."""
             selected = _freeze_input(
                 repository_root,
@@ -1389,7 +1389,7 @@ def _compile_plan(
                 destination=destination,
             )
             if not isinstance(selected, StoredInputRef) or not isinstance(
-                selected.pointer, ResolvedArtifactPointerRef
+                selected.pointer, PointerFile
             ):
                 raise ValueError("benchmark inputs must select completed-run artifacts")
             return selected.pointer
@@ -1548,7 +1548,7 @@ def _save_compiled_plan(
     for path, raw in zip(paths, compiled.files.values(), strict=True):
         write_synchronized(path, raw)
     published = ArtifactStore(root).write(compiled.files)
-    reference = RunPlanRef.model_validate(published[compiled.run_path].model_dump())
+    reference = PlanFile.model_validate(published[compiled.run_path].model_dump())
     StorageRegistry(root).register_frozen_plan(reference)
     return FrozenPlanFiles(
         run=compiled.run,

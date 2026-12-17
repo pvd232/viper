@@ -27,9 +27,9 @@ from .execution._materialization import (
 )
 from .ids import StageId
 from .references import (
-    ResolvedBenchmarkResultRef,
+    BenchmarkFile,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     resolve_snapshot_file_ref,
 )
 from .repository import PathError, resolve_path
@@ -226,12 +226,12 @@ def artifact_storage_many(
 
 
 def artifact(
-    source: RunResultRef | CatalogArtifact | Path | str,
+    source: RunFile | CatalogArtifact | Path | str,
     stage_id: StageId | None = None,
     artifact_name: ArtifactName | None = None,
     *,
     root: Path | None = None,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    benchmark_result: BenchmarkFile | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ArtifactObject:
     """Open the declared estimator or a selected artifact from a saved run.
@@ -257,12 +257,12 @@ def artifact(
 
 
 def artifact_reference(
-    reference: RunResultRef,
+    reference: RunFile,
     selection: StageArtifactRef,
     *,
     root: Path | None = None,
     member: RelPath | None = None,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    benchmark_result: BenchmarkFile | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ResolvedFileRef:
     """Select the expected immutable file reference before accessing its payload."""
@@ -283,12 +283,12 @@ def artifact_reference(
 
 
 def artifact_path(
-    reference: RunResultRef,
+    reference: RunFile,
     selection: StageArtifactRef,
     *,
     root: Path | None = None,
     member: RelPath | None = None,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    benchmark_result: BenchmarkFile | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> Path:
     """Return the verified local path of a selected artifact or bundle member.

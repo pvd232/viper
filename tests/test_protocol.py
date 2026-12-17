@@ -45,7 +45,7 @@ from viper.references import (
     GitFileRef,
     GitSource,
     LocalFileRef,
-    ResolvedArtifactPointerRef,
+    PointerFile,
     ResolvedFileRef,
     ResolvedGitFileRef,
     SnapshotFileRef,
@@ -184,8 +184,8 @@ def test_file_reference_types_share_exact_byte_identity() -> None:
         commit=GIT_COMMIT,
         path=f".viper/pointers/{SHA_A}/download/data.pointer.yaml",
     )
-    for model in (ResolvedGitFileRef, ResolvedArtifactPointerRef):
-        reference = model(stored_at=pointer, sha256=SHA_B, bytes=7)
+    for model in (ResolvedGitFileRef, PointerFile):
+        reference = model.model_validate(dict(stored_at=pointer, sha256=SHA_B, bytes=7))
         assert type(reference.stored_at) is GitFileRef
         assert reference == model.model_validate_json(reference.model_dump_json())
 
@@ -1706,3 +1706,22 @@ def test_existing_git_reference_keeps_serialized_repository_identity() -> None:
     assert VerificationPolicy(
         frozenset({"git@github.com:owner/repo.git"})
     ).permits_source(reference.repository)
+
+
+def test_document_role_is_part_of_the_slot() -> None:
+    """Even byte-identical files in different roles must remain distinguishable."""
+    from viper.references import Document, PlanFile, RunFile  # noqa: PLC0415
+
+    raw = dict(
+        stored_at=GitFileRef(
+            repository=REPOSITORY, commit=GIT_COMMIT, path="plan.yaml"
+        ),
+        sha256=SHA_B,
+        bytes=7,
+    )
+    plan = PlanFile.model_validate(raw)
+    assert Document.model_validate(plan.model_dump()).kind == "run_spec"
+    with pytest.raises(ValueError):
+        RunFile.model_validate(plan.model_dump())
+    with pytest.raises(ValueError):
+        Document.model_validate(raw)

@@ -23,14 +23,14 @@ from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError, VerificationPolicy
 from viper.execution._offload_worker import drain_once
 from viper.references import (
+    BenchmarkFile,
     GcsStageResultSnapshotRef,
     GitFileRef,
     GitSource,
     LocalStageResultSnapshotRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    RunResultRef,
+    RunFile,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -474,8 +474,8 @@ def test_discovery_rejects_wrong_original_member(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("reference_type", "filename"),
     (
-        (RunResultRef, "resolved.yaml"),
-        (ResolvedBenchmarkResultRef, "benchmark.result.yaml"),
+        (RunFile, "resolved.yaml"),
+        (BenchmarkFile, "benchmark.result.yaml"),
     ),
 )
 @pytest.mark.parametrize("sidecar", (False, True))
@@ -540,7 +540,7 @@ def test_discovery_rejects_changed_record_and_ambiguous_path(tmp_path, monkeypat
     relative = (
         "experiments/probe/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
     )
-    ref = RunResultRef.model_validate(
+    ref = RunFile.model_validate(
         resolve_snapshot_file_ref(copy.source, copy.source_files[0]).model_dump()
     )
     ref = ref.model_copy(
@@ -549,14 +549,14 @@ def test_discovery_rejects_changed_record_and_ambiguous_path(tmp_path, monkeypat
     key = f"paths/{relative}/{document_digest(ref)}.json"
     provider.write_discovery(target.destination, key, canonical_json_bytes(ref))
     store = ArtifactStore(root, targets=(target,))
-    assert store.discover_terminal(relative, RunResultRef) == ref
+    assert store.discover_terminal(relative, RunFile) == ref
     other = ref.model_copy(update={"sha256": "f" * 64})
     other_key = f"paths/{relative}/{document_digest(other)}.json"
     provider.write_discovery(target.destination, other_key, canonical_json_bytes(other))
     with pytest.raises(ValueError, match="ambiguous"):
-        store.discover_terminal(relative, RunResultRef)
+        store.discover_terminal(relative, RunFile)
     provider.discovery[
         (target.destination.owner, target.destination.workspace, other_key)
     ] = canonical_json_bytes(ref)
     with pytest.raises(ViperCloudError, match="address"):
-        store.discover_terminal(relative, RunResultRef)
+        store.discover_terminal(relative, RunFile)

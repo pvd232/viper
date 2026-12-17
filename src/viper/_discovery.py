@@ -22,14 +22,14 @@ from ._schema import ProtocolModel, RelPath, validate_repo_rel_path
 from ._storage_registry import StorageRegistry
 from .cloud import PublicationTarget, ViperCloud
 from .references import (
+    BenchmarkFile,
     FileIdentity,
     GitFileRef,
     GitSource,
     LocalFileRef,
     LocalStageResultSnapshotRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
@@ -168,7 +168,7 @@ def register_discovery(
     registry: StorageRegistry,
     refs: Iterable[ResolvedFileRef],
     copies: Iterable[SnapshotCopy],
-    terminals: Iterable[RunResultRef | ResolvedBenchmarkResultRef],
+    terminals: Iterable[RunFile | BenchmarkFile],
     *,
     verify_only: bool = False,
     copies_registered: bool = False,
@@ -301,7 +301,7 @@ def register_discovery(
 
 def terminal_type(
     path: RelPath,
-) -> type[RunResultRef] | type[ResolvedBenchmarkResultRef] | None:
+) -> type[RunFile] | type[BenchmarkFile] | None:
     """Return the reference type for a canonical terminal path."""
     match = re.fullmatch(
         r"experiments/[a-z][a-z0-9_]*/runs/[a-z][a-z0-9_]*/"
@@ -310,7 +310,7 @@ def terminal_type(
     )
     if match is None:
         return None
-    return RunResultRef if match[1] == "resolved.yaml" else ResolvedBenchmarkResultRef
+    return RunFile if match[1] == "resolved.yaml" else BenchmarkFile
 
 
 _Record = TypeVar("_Record", bound=ProtocolModel)
@@ -354,9 +354,9 @@ def read_records(
 
 def terminal_records(
     clients: Iterable[tuple[PublicationTarget, ViperCloud]],
-) -> Iterator[RunResultRef | ResolvedBenchmarkResultRef]:
+) -> Iterator[RunFile | BenchmarkFile]:
     """List distinct run and benchmark references in the path index."""
-    seen: set[RunResultRef | ResolvedBenchmarkResultRef] = set()
+    seen: set[RunFile | BenchmarkFile] = set()
     for target, cloud in clients:
         for path in cloud.provider.iter_discovery(target.destination, "paths"):
             directory = path.rsplit("/", 1)[0]

@@ -48,6 +48,7 @@ from viper.execution.errors import RestoreError, RunError
 from viper.gcs import GcsProgressEvent
 from viper.ids import HumanId
 from viper.references import (
+    BenchmarkFile,
     CloudFileRef,
     CloudStageResultSnapshotRef,
     GcsFileRef,
@@ -56,10 +57,9 @@ from viper.references import (
     HuggingFaceFileRef,
     LocalFileRef,
     LocalStageResultSnapshotRef,
-    ResolvedBenchmarkResultRef,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
 )
 from viper.restoration import ArtifactRestoreSelector
@@ -158,7 +158,7 @@ def _save_terminal(root: Path, result: RunResult, plan_raw: bytes) -> Path:
         serialize_document(
             result.model_copy(
                 update={
-                    "spec": RunPlanRef(
+                    "spec": PlanFile.at(
                         sha256=plan_ref.sha256,
                         bytes=plan_ref.bytes,
                         stored_at=plan_ref.stored_at,
@@ -177,7 +177,7 @@ def test_resolve_run_reference_identifies_local_terminal_bytes(tmp_path: Path) -
     relative = terminal.relative_to(tmp_path).as_posix()
     (published,) = store.resolved_files({relative: terminal.read_bytes()})
     reference = execution.resolve_run_reference(terminal, root=tmp_path)
-    assert reference == RunResultRef(
+    assert reference == RunFile.at(
         sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
     )
     assert store.read(reference) == terminal.read_bytes()
@@ -211,7 +211,7 @@ def test_benchmark_requires_canonical_registered_original(tmp_path: Path) -> Non
     )
     benchmark = benchmark.model_copy(
         update={
-            "run": RunResultRef(
+            "run": RunFile.at(
                 sha256=run_ref.sha256, bytes=run_ref.bytes, stored_at=run_ref.stored_at
             )
         }
@@ -224,7 +224,7 @@ def test_benchmark_requires_canonical_registered_original(tmp_path: Path) -> Non
     (published,) = store.resolved_files(
         {canonical.relative_to(tmp_path).as_posix(): raw}
     )
-    expected = ResolvedBenchmarkResultRef(
+    expected = BenchmarkFile.at(
         sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
     )
     assert read_local_benchmark_terminal(tmp_path, canonical) == (expected, benchmark)
@@ -236,7 +236,7 @@ def test_benchmark_requires_canonical_registered_original(tmp_path: Path) -> Non
         read_local_benchmark_terminal(tmp_path, other)
 
 
-def _cloud_terminal(root: Path, terminal: Path) -> RunResultRef:
+def _cloud_terminal(root: Path, terminal: Path) -> RunFile:
     """Register one cloud original and its checked local materialization."""
     raw = terminal.read_bytes()
     member = SnapshotFileRef(
@@ -258,7 +258,7 @@ def _cloud_terminal(root: Path, terminal: Path) -> RunResultRef:
         )
     )
     store.registry.record_materialization(member, terminal, custody="external")
-    return RunResultRef(
+    return RunFile.at(
         sha256=member.sha256,
         bytes=member.bytes,
         stored_at=GcsFileRef(
@@ -319,7 +319,7 @@ def test_terminal_reference_rejects_an_unverified_replacement(tmp_path: Path) ->
     terminal = tmp_path / "runs/example/resolved.yaml"
     terminal.parent.mkdir(parents=True)
     terminal.write_bytes(b"status: failed\n")
-    failed = RunResultRef(
+    failed = RunFile.at(
         sha256=hashlib.sha256(terminal.read_bytes()).hexdigest(),
         bytes=terminal.stat().st_size,
         stored_at=GcsFileRef(

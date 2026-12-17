@@ -16,7 +16,7 @@ from .artifact_values import ArtifactPointer, StageArtifactRef
 from .catalog import CatalogArtifact
 from .evidence import VerificationPolicy, VerifiedProducerRun
 from .ids import StageId
-from .references import ResolvedBenchmarkResultRef, RunResultRef
+from .references import BenchmarkFile, RunFile
 from .repository import RootError, read_source, resolve_execution_path, resolve_root
 from .storage import ArtifactStore, workflow
 from .verification import VerificationSession
@@ -44,11 +44,11 @@ def select_artifact(
 
 @contextmanager
 def saved_artifact_selection(
-    source: RunResultRef | CatalogArtifact | Path | str,
+    source: RunFile | CatalogArtifact | Path | str,
     stage_id: StageId | None,
     artifact_name: ArtifactName | None,
     repository_root: Path | None,
-) -> Iterator[tuple[Path, RunResultRef, StageArtifactRef | None]]:
+) -> Iterator[tuple[Path, RunFile, StageArtifactRef | None]]:
     """Resolve one saved producer and selection in its storage workflow."""
     selection = None
     if isinstance(source, CatalogArtifact):
@@ -63,7 +63,7 @@ def saved_artifact_selection(
     elif stage_id is not None and artifact_name is not None:
         selection = StageArtifactRef(stage_id=stage_id, artifact_name=artifact_name)
 
-    if isinstance(source, RunResultRef):
+    if isinstance(source, RunFile):
         owner = current_session()
         root = resolve_root(
             owner.root
@@ -81,9 +81,9 @@ def saved_artifact_selection(
 
 def artifact_producer(
     root: Path,
-    reference: RunResultRef,
+    reference: RunFile,
     selection: StageArtifactRef | None,
-    benchmark_result: ResolvedBenchmarkResultRef | None,
+    benchmark_result: BenchmarkFile | None,
     trusted_source_repositories: frozenset[str],
 ) -> tuple[RunFetcher, VerificationPolicy, ArtifactPointer, VerifiedProducerRun]:
     """Verify the shared producer records and preserve the caller's source trust."""
@@ -113,7 +113,7 @@ def artifact_producer(
             benchmark_result = resolve_benchmark_reference(root, path, fetcher=fetcher)
         else:
             benchmark_result = fetcher.store.discover_terminal(
-                path.relative_to(root).as_posix(), ResolvedBenchmarkResultRef
+                path.relative_to(root).as_posix(), BenchmarkFile
             )
     pointer = ArtifactPointer(
         run=reference, artifact=selected, benchmark_result=benchmark_result

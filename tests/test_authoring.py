@@ -69,8 +69,8 @@ from viper.preflight import preflight_plan
 from viper.references import (
     GitSource,
     LocalFileRef,
-    RunPlanRef,
-    RunResultRef,
+    PlanFile,
+    RunFile,
 )
 from viper.repository import read_local_git_source, read_source
 from viper.resume import DataLoaderConfiguration
@@ -953,7 +953,7 @@ def test_freeze_rejects_commit_outside_checkout_history(tmp_path: Path) -> None:
         {run_path.relative_to(tmp_path).as_posix(): payload}
     )
     report = preflight_plan(
-        run_path, root=tmp_path, plan=RunPlanRef.model_validate(reference.model_dump())
+        run_path, root=tmp_path, plan=PlanFile.model_validate(reference.model_dump())
     )
     assert not report.ready
     assert any(
@@ -985,7 +985,7 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
         comparator=FloatComparator(),
     )
     prior = RunArtifactDraft(
-        run=RunResultRef(
+        run=RunFile.at(
             sha256="a" * 64,
             bytes=1,
             stored_at=LocalFileRef(
@@ -1048,7 +1048,7 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
     assert isinstance(training.spec, ComputationDraft)
     loss = training.spec.metrics[0]
     dataset = RunArtifactDraft(
-        run=RunResultRef.model_validate(
+        run=RunFile.model_validate(
             ArtifactStore(tmp_path)
             .resolved_files({"runs/data/resolved.yaml": b"resolved run"})[0]
             .model_dump(mode="python")

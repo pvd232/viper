@@ -44,7 +44,7 @@ private def ontology : MetaM Json := do
           else throwError "unsupported ontology expression {ty}"
         return (field.toString, binder)
     return (name.getString!, fields)
-  let tags ← #[``Ontology.Wire.Purpose, ``Ontology.Wire.Decision].mapM fun name => do
+  let tags ← #[``Ontology.Wire.Purpose, ``Ontology.Wire.Decision, ``Ontology.Wire.DocumentKind].mapM fun name => do
     return (name.getString!, (← getConstInfoInduct name).ctors.map Name.getString!)
   return Json.mkObj [("records", toJson rows), ("tags", toJson tags)]
 

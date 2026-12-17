@@ -5,7 +5,7 @@ from __future__ import annotations
 import builtins
 import hashlib
 import re
-from typing import Annotated, Literal, overload
+from typing import Annotated, Generic, Literal, Self, TypeVar, get_args, overload
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -17,7 +17,10 @@ from pydantic import (
     model_validator,
 )
 
-from ._ontology import ArtifactRef  # noqa: F401
+from ._ontology import (
+    ArtifactRef,  # noqa: F401
+    DocumentKind,
+)
 from ._schema import (
     SHA256,
     AbsolutePath,
@@ -345,46 +348,53 @@ class StageResultRef(ProtocolModel):
     resolved_spec: SnapshotFileRef
 
 
-class ResolvedStageInvocationRef(ResolvedFileRef):
-    """Identify one immutable stage-invocation receipt."""
-
-    kind: Literal["stage_invocation"] = "stage_invocation"
+_Role = TypeVar("_Role", bound=DocumentKind)
 
 
-class ResolvedArtifactPointerRef(ResolvedFileRef):
-    """Identify an exact verified artifact-pointer file."""
+class Document(ResolvedFileRef, Generic[_Role]):
+    """Locate a file with a role fixed by its protocol slot or carried on the wire."""
 
-    kind: Literal["artifact_pointer"] = "artifact_pointer"
+    kind: _Role
+
+    @classmethod
+    def at(cls, *, sha256: SHA256, bytes: int, stored_at: StorageRef) -> Self:
+        """Bind a storage location to the document role expected in this slot."""
+        return cls.model_validate(dict(sha256=sha256, bytes=bytes, stored_at=stored_at))
+
+    @model_validator(mode="before")
+    @classmethod
+    def bind_role(cls, data: object) -> object:
+        """A monomorphic slot determines the role of a newly published file."""
+        if isinstance(data, dict) and "kind" not in data:
+            roles = get_args(cls.model_fields["kind"].annotation)
+            if len(roles) == 1:
+                return dict(data, kind=roles[0])
+        return data
 
     @model_validator(mode="after")
-    def validate_pointer_path(self) -> ResolvedArtifactPointerRef:
-        """Enforce the pointer path for every storage backend."""
-        _validate_pointer_path(self.stored_at.path)
+    def check_path(self) -> Self:
+        """Enforce pointer paths independently of the storage backend."""
+        if self.kind == "artifact_pointer":
+            _validate_pointer_path(self.stored_at.path)
         return self
 
 
-class RunPlanRef(ResolvedFileRef):
-    """Identify the exact frozen plan governing one run."""
-
-    kind: Literal["run_spec"] = "run_spec"
+InvocationFile = Document[Literal["stage_invocation"]]
 
 
-class RunResultRef(ResolvedFileRef):
-    """Identify one terminal resolved-run document."""
-
-    kind: Literal["resolved_run"] = "resolved_run"
+PointerFile = Document[Literal["artifact_pointer"]]
 
 
-class ResolvedBenchmarkSpecRef(ResolvedFileRef):
-    """Identify the exact benchmark specification applied to a run."""
-
-    kind: Literal["benchmark_spec"] = "benchmark_spec"
+PlanFile = Document[Literal["run_spec"]]
 
 
-class ResolvedBenchmarkResultRef(ResolvedFileRef):
-    """Identify one completed benchmark result."""
+RunFile = Document[Literal["resolved_run"]]
 
-    kind: Literal["benchmark_result"] = "benchmark_result"
+
+BenchmarkSpecFile = Document[Literal["benchmark_spec"]]
+
+
+BenchmarkFile = Document[Literal["benchmark_result"]]
 
 
 __all__ = [
@@ -392,6 +402,7 @@ __all__ = [
     "CallableRef",
     "CloudFileRef",
     "CloudStageResultSnapshotRef",
+    "Document",
     "FileIdentity",
     "GcsFileRef",
     "GcsStageResultSnapshotRef",
@@ -401,14 +412,14 @@ __all__ = [
     "HuggingFaceStageResultSnapshotRef",
     "LocalFileRef",
     "LocalStageResultSnapshotRef",
-    "ResolvedArtifactPointerRef",
-    "ResolvedBenchmarkResultRef",
-    "ResolvedBenchmarkSpecRef",
+    "PointerFile",
+    "BenchmarkFile",
+    "BenchmarkSpecFile",
     "ResolvedFileRef",
     "ResolvedGitFileRef",
-    "RunResultRef",
-    "RunPlanRef",
-    "ResolvedStageInvocationRef",
+    "RunFile",
+    "PlanFile",
+    "InvocationFile",
     "StageResultRef",
     "SnapshotFileRef",
     "StageResultSnapshotRef",

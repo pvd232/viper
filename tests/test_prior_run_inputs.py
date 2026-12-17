@@ -14,18 +14,18 @@ from viper.inputs import StoredInputRef
 from viper.references import (
     GcsFileRef,
     LocalFileRef,
-    ResolvedArtifactPointerRef,
-    RunResultRef,
+    PointerFile,
+    RunFile,
 )
 from viper.roles import DataRole
 from viper.serialization import parse_yaml_bytes
 from viper.storage import ArtifactStore, ViperCloudDestination
 
 
-def _publish_run(root: Path, path: str, raw: bytes = b"resolved run") -> RunResultRef:
+def _publish_run(root: Path, path: str, raw: bytes = b"resolved run") -> RunFile:
     """Publish one terminal document and return its bound local reference."""
     reference = ArtifactStore(root).resolved_files({path: raw})[0]
-    return RunResultRef.model_validate(reference.model_dump(mode="python"))
+    return RunFile.model_validate(reference.model_dump(mode="python"))
 
 
 def test_prior_run_input_publishes_verified_pointer(tmp_path) -> None:
@@ -45,7 +45,7 @@ def test_prior_run_input_publishes_verified_pointer(tmp_path) -> None:
 
     assert isinstance(frozen, StoredInputRef)
     assert frozen.materialization == "attempt_workspace"
-    assert isinstance(frozen.pointer, ResolvedArtifactPointerRef)
+    assert isinstance(frozen.pointer, PointerFile)
     raw = ArtifactStore(tmp_path).read(frozen.pointer.stored_at)
     assert len(raw) == frozen.pointer.bytes
     assert hashlib.sha256(raw).hexdigest() == frozen.pointer.sha256
@@ -81,7 +81,7 @@ def test_prior_run_pointer_uses_the_selected_cloud_destination(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Publish a generated pointer directly to the bound cloud project."""
-    run = RunResultRef(
+    run = RunFile.at(
         sha256="a" * 64,
         bytes=10,
         stored_at=GcsFileRef(
@@ -112,7 +112,7 @@ def test_prior_run_pointer_uses_the_selected_cloud_destination(
 
     assert isinstance(frozen, StoredInputRef)
     pointer = frozen.pointer
-    assert isinstance(pointer, ResolvedArtifactPointerRef)
+    assert isinstance(pointer, PointerFile)
     assert isinstance(pointer.stored_at, GcsFileRef)
     assert pointer.stored_at.owner == destination.owner
     assert pointer.stored_at.workspace == destination.workspace
@@ -123,7 +123,7 @@ def test_cloud_pointer_rejects_a_local_producer(
 ) -> None:
     """Stop before publishing a pointer that cannot work off-machine."""
     draft = RunArtifactDraft(
-        run=RunResultRef(
+        run=RunFile.at(
             sha256="a" * 64,
             bytes=10,
             stored_at=LocalFileRef(
@@ -171,7 +171,7 @@ def test_local_pointer_accepts_a_run_from_another_workspace(
 
     assert isinstance(run.stored_at, LocalFileRef)
     assert isinstance(stored, StoredInputRef)
-    assert isinstance(stored.pointer, ResolvedArtifactPointerRef)
+    assert isinstance(stored.pointer, PointerFile)
     assert isinstance(stored.pointer.stored_at, LocalFileRef)
     assert (
         RunFetcher(

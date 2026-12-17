@@ -21,7 +21,7 @@ from tests._documentation import python_blocks
 from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
 from viper._offload import Operation, save_operation
-from viper.api import ArtifactStatusSuccess
+from viper.api import operation_success_model
 from viper.artifact_values import StageArtifactRef
 from viper.artifacts import artifact_path, artifact_storage
 from viper.catalog import catalog
@@ -40,7 +40,7 @@ from viper.mcp import (
     call_tool,
     tool_registry,
 )
-from viper.references import LocalFileRef, ResolvedFileRef, RunResultRef
+from viper.references import LocalFileRef, ResolvedFileRef, RunFile
 from viper.repository import RootError
 from viper.reuse import StageReuseCandidate
 from viper.serialization import document_digest, parse_yaml_bytes
@@ -570,7 +570,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
             assert result.structured_content["run_id"] == prepared["run_id"]
             resolved = Path(result.structured_content["resolved_run"])
             model = artifact_path(
-                RunResultRef.model_validate(result.structured_content["reference"]),
+                RunFile.model_validate(result.structured_content["reference"]),
                 StageArtifactRef(stage_id="train", artifact_name="model"),
                 root=root,
             )
@@ -792,7 +792,9 @@ def test_stdio_artifact_status_observes_configuration_only_workspace(
 ) -> None:
     """Validate an actual storage response against the advertised MCP output schema."""
     item = catalog_artifact(tmp_path, preference="keep", missing=True)
-    expected = ArtifactStatusSuccess(result=artifact_storage(item, root=tmp_path))
+    expected = operation_success_model("artifact_status").model_validate(
+        dict(operation="artifact_status", result=artifact_storage(item, root=tmp_path))
+    )
 
     async def exercise() -> None:
         server = StdioServerParameters(

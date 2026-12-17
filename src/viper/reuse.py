@@ -25,16 +25,17 @@ from .artifact_values import (
 )
 from .ids import InputName, MetricId, StageId
 from .references import (
+    Document,
     FileIdentity,
+    InvocationFile,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    ResolvedStageInvocationRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
 )
 from .roles import DataRole
-from .runs import ResolvedAttemptRef
+from .runs import AttemptFile
 from .runtime import (
     ExecutionContext,
     ProcessStartupReceipt,
@@ -116,18 +117,15 @@ class StageReuseReceipt(ProtocolModel):
     schema_version: Literal[1] = 1
     stage_id: StageId
     key: StageReuseKey
-    source_run: RunResultRef
-    source_attempt: ResolvedAttemptRef
+    source_run: RunFile
+    source_attempt: AttemptFile
     source_stage: StageResultRef
     files: tuple[ReusedStageFile, ...] = Field(min_length=1)
     metrics: tuple[ReusedMetricEvidence, ...]
     completed_at: AwareDatetime
 
 
-class ResolvedStageReuseRef(ResolvedFileRef):
-    """Identify one immutable stage-reuse receipt."""
-
-    kind: Literal["stage_reuse"] = "stage_reuse"
+ReuseFile = Document[Literal["stage_reuse"]]
 
 
 class ExecutedStageCompletion(ProtocolModel):
@@ -138,7 +136,7 @@ class ExecutedStageCompletion(ProtocolModel):
     env: ResolvedEnv
     execution_context: ExecutionContext
     startup: ProcessStartupReceipt
-    invocation: ResolvedStageInvocationRef
+    invocation: InvocationFile
     command: tuple[str, ...] = Field(min_length=1)
 
 
@@ -146,7 +144,7 @@ class ReusedStageCompletion(ProtocolModel):
     """Record that a workspace stage selected verified prior output."""
 
     kind: Literal["reused"] = "reused"
-    receipt: ResolvedStageReuseRef
+    receipt: ReuseFile
     lockfile: ResolvedGitFileRef
 
 
@@ -160,8 +158,8 @@ class StageReuseCandidate(ProtocolModel):
     """Retain one catalog candidate and every source reference needed to verify it."""
 
     key: StageReuseKey
-    source_run: RunResultRef
-    source_attempt: ResolvedAttemptRef
+    source_run: RunFile
+    source_attempt: AttemptFile
     attempt_id: int = Field(ge=1)
     source_stage: StageResultRef
     completed_at: AwareDatetime
@@ -247,7 +245,7 @@ def stage_reuse_key_sha256(key: StageReuseKey) -> SHA256:
 
 __all__ = [
     "ExecutedStageCompletion",
-    "ResolvedStageReuseRef",
+    "ReuseFile",
     "ReuseFileIdentity",
     "ReuseInputIdentity",
     "ReusedMetricEvidence",

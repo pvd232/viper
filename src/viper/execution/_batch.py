@@ -11,7 +11,7 @@ from .._storage_registry import StorageRegistryError
 from ..authoring import RunPlanDraft, freeze_run_plan
 from ..evidence import VerificationError
 from ..ids import StageId
-from ..references import RunPlanRef
+from ..references import PlanFile
 from ..repository import read_source
 from ..runs import RunPlan
 from ..serialization import parse_yaml_bytes
@@ -40,8 +40,8 @@ def _load_run_spec(root: Path, path: Path) -> tuple[Path, RunPlan]:
 
 
 def _check_batch_plan(
-    root: Path, path: Path, spec: RunPlan, plan: RunPlanRef | None
-) -> tuple[RunPlanRef, dict[StageId, StageApplicationUnion]]:
+    root: Path, path: Path, spec: RunPlan, plan: PlanFile | None
+) -> tuple[PlanFile, dict[StageId, StageApplicationUnion]]:
     """Pin immutable plan and stage bytes before admitting queued inputs."""
     origin = read_source(root)
     fetcher = RunFetcher(root, ArtifactStore(root), str(origin.repository))
@@ -116,7 +116,7 @@ def run_many(
 
         # Preserve the immutable store reference when freezing a draft. A path-only
         # request instead identifies a plan committed to Git.
-        inputs: list[tuple[Path, RunPlan, RunPlanRef | None]] = []
+        inputs: list[tuple[Path, RunPlan, PlanFile | None]] = []
         for item in run_spec_paths:
             if isinstance(item, RunPlanDraft):
                 frozen = freeze_run_plan(

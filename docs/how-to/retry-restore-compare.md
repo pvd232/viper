@@ -90,7 +90,7 @@ journal_path = Path("<JOURNAL_PATH>")
 trusted = frozenset({str(read_source(root).repository)})
 print(attempt_status(journal_path).state)
 graph = api.lineage(
-    api.LineageRequest(root=root, path=run_path, trusted_source_repositories=trusted)
+    api.VerificationRequest(root=root, path=run_path, trusted_source_repositories=trusted)
 )
 for edge in graph.edges:
     print(edge)

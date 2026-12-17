@@ -111,6 +111,8 @@ from viper.metrics import (
 from viper.outputs import OutputSpec
 from viper.references import (
     ArtifactPointerRef,
+    BenchmarkFile,
+    BenchmarkSpecFile,
     CallableRef,
     GcsFileRef,
     GcsStageResultSnapshotRef,
@@ -118,16 +120,14 @@ from viper.references import (
     GitSource,
     HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
+    InvocationFile,
     LocalFileRef,
     LocalStageResultSnapshotRef,
-    ResolvedArtifactPointerRef,
-    ResolvedBenchmarkResultRef,
-    ResolvedBenchmarkSpecRef,
+    PlanFile,
+    PointerFile,
     ResolvedFileRef,
     ResolvedGitFileRef,
-    ResolvedStageInvocationRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
     StageResultSnapshotRef,
@@ -135,18 +135,18 @@ from viper.references import (
 )
 from viper.reuse import (
     ExecutedStageCompletion,
-    ResolvedStageReuseRef,
     ReusedMetricEvidence,
     ReusedStageCompletion,
     ReusedStageFile,
+    ReuseFile,
     StageReuseKey,
     StageReuseReceipt,
 )
 from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
-    AttemptJournalRef,
-    ResolvedAttemptRef,
+    AttemptFile,
+    JournalFile,
     RunAttempt,
     RunPlan,
     RunResult,
@@ -503,7 +503,7 @@ def publish_invocation(
     completed_at: datetime,
     commit: str,
     attempt_id: int = 1,
-) -> ResolvedStageInvocationRef:
+) -> InvocationFile:
     """Publish one successful stage-invocation receipt."""
     input_paths = {
         name: stored_input_path(
@@ -553,7 +553,7 @@ def publish_invocation(
         f"{root}/attempts/{attempt_id}/invocations/{stage_id}.yaml",
     )
     store.put(location, raw)
-    return ResolvedStageInvocationRef(
+    return InvocationFile.at(
         sha256=sha256(raw),
         bytes=len(raw),
         stored_at=location,
@@ -582,7 +582,7 @@ def publish_attempt_journal(
     run_root_path: str,
     attempt_id: int,
     commit: str,
-) -> AttemptJournalRef:
+) -> JournalFile:
     """Publish one terminal attempt journal for a complete fixture chain."""
     raw = (
         b'{"sequence":1,"state":"allocated",'
@@ -597,7 +597,7 @@ def publish_attempt_journal(
         f"{run_root_path}/attempts/{attempt_id}/journal.jsonl",
     )
     store.put(location, raw)
-    return AttemptJournalRef(
+    return JournalFile.at(
         sha256=sha256(raw),
         bytes=len(raw),
         stored_at=location,
@@ -610,7 +610,7 @@ def publish_attempt(
     run_root_path: str,
     attempt: RunAttempt,
     commit: str,
-) -> ResolvedAttemptRef:
+) -> AttemptFile:
     """Publish one canonical attempt document and return its exact reference."""
     raw = yaml_bytes(attempt)
     location = hf_file(
@@ -618,14 +618,14 @@ def publish_attempt(
         f"{run_root_path}/attempts/{attempt.attempt_id}/resolved.yaml",
     )
     store.put(location, raw)
-    return ResolvedAttemptRef(
+    return AttemptFile.at(
         sha256=sha256(raw),
         bytes=len(raw),
         stored_at=location,
     )
 
 
-def fetch_attempt(store: DocumentStore, reference: ResolvedAttemptRef) -> RunAttempt:
+def fetch_attempt(store: DocumentStore, reference: AttemptFile) -> RunAttempt:
     """Load one attempt fixture through its immutable reference."""
     return RunAttempt.model_validate(yaml.safe_load(store.fetch(reference.stored_at)))
 
@@ -714,7 +714,7 @@ def add_plan_records(
     plan_commit: str,
     benchmark: BenchmarkSpec | None = None,
     plan_in_gcs: bool = False,
-) -> RunPlanRef:
+) -> PlanFile:
     """Publish the experiment, variant, metrics, stage specs, and run plan."""
     source_commit = run.source.commit
 
@@ -763,7 +763,7 @@ def add_plan_records(
     run_raw = yaml_bytes(run)
     run_location = location(run_path)
     store.put(run_location, run_raw)
-    return RunPlanRef(
+    return PlanFile.at(
         sha256=sha256(run_raw),
         bytes=len(run_raw),
         stored_at=run_location,
@@ -883,7 +883,7 @@ def resolved_pointer(
     source_commit: str,
     path: str,
     pointer: ArtifactPointer,
-) -> ResolvedArtifactPointerRef:
+) -> PointerFile:
     """Build one resolved promoted-artifact pointer reference."""
     raw = yaml_bytes(pointer)
     location = ArtifactPointerRef(
@@ -892,7 +892,7 @@ def resolved_pointer(
         path=path,
     )
     store.put(location, raw)
-    return ResolvedArtifactPointerRef(
+    return PointerFile.at(
         sha256=sha256(raw),
         bytes=len(raw),
         stored_at=location,
@@ -907,7 +907,7 @@ def publish_producer_run(
     forged_closure: bool = False,
     redirect: str | None = None,
     allow_cross_origin: bool = False,
-) -> tuple[RunResultRef, dict[str, Any]]:
+) -> tuple[RunFile, dict[str, Any]]:
     """Publish a complete upstream run for stored-input verification."""
     run_root = "experiments/source_data/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAA"
     training_dataset_raw = b"fixed training dataset bytes"
@@ -1237,7 +1237,7 @@ def publish_producer_run(
         f"{run_root}/resolved.yaml",
     )
     store.put(resolved_run_location, resolved_run_raw)
-    reference = RunResultRef(
+    reference = RunFile.at(
         sha256=sha256(resolved_run_raw),
         bytes=len(resolved_run_raw),
         stored_at=resolved_run_location,
@@ -1855,7 +1855,7 @@ def build_benchmark_fixture(
     candidate_results: dict[str, ComputationResult] = {}
     confirmed_results: dict[str, ComputationResult] = {}
     confirmations: dict[str, StageResultRef] = {}
-    invocations: list[ResolvedStageInvocationRef] = []
+    invocations: list[InvocationFile] = []
     for stage_id, commit, start_minute, end_minute in (
         ("build", "c" * 40, 1, 9),
         ("train", "d" * 40, 11, 29),
@@ -2007,7 +2007,7 @@ def build_benchmark_fixture(
     resolved_run_raw = serialize_document(resolved_run)
     resolved_run_location = hf_file("0" * 40, f"{run_root}/resolved.yaml")
     store.put(resolved_run_location, resolved_run_raw)
-    run_reference = RunResultRef(
+    run_reference = RunFile.at(
         sha256=sha256(resolved_run_raw),
         bytes=len(resolved_run_raw),
         stored_at=resolved_run_location,
@@ -2016,7 +2016,7 @@ def build_benchmark_fixture(
     benchmark_path = "benchmarks/toy_strict/spec.yaml"
     benchmark_location = git_file(MAIN_PLAN_COMMIT, benchmark_path)
     benchmark_raw = store.fetch(benchmark_location)
-    benchmark_reference = ResolvedBenchmarkSpecRef(
+    benchmark_reference = BenchmarkSpecFile.at(
         sha256=sha256(benchmark_raw),
         bytes=len(benchmark_raw),
         stored_at=benchmark_location,
@@ -2268,7 +2268,7 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
     """Follow stored provenance without rereading an intermediate payload."""
     store = DocumentStore()
     producer_run, records = publish_producer_run(store, download_rooted=True)
-    unrelated_attempt = ResolvedAttemptRef(
+    unrelated_attempt = AttemptFile.at(
         sha256="0" * 64,
         bytes=999,
         stored_at=hf_file(
@@ -2392,7 +2392,7 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         str(source_run_ref.stored_at.path),
     )
     store.put(failed_run_location, failed_run_raw)
-    failed_run_reference = RunResultRef(
+    failed_run_reference = RunFile.at(
         sha256=sha256(failed_run_raw),
         bytes=len(failed_run_raw),
         stored_at=failed_run_location,
@@ -2440,7 +2440,7 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         "experiments/reuse/runs/baseline/reuse/stages/train/reuse.yaml",
     )
     store.put(reuse_location, reuse_raw)
-    reuse_reference = ResolvedStageReuseRef(
+    reuse_reference = ReuseFile.at(
         sha256=sha256(reuse_raw),
         bytes=len(reuse_raw),
         stored_at=reuse_location,
@@ -3273,7 +3273,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         replacement = resolved_build.model_copy(
             update={
                 "completion": ReusedStageCompletion(
-                    receipt=ResolvedStageReuseRef(
+                    receipt=ReuseFile.at(
                         sha256="a" * 64,
                         bytes=1,
                         stored_at=hf_file("a" * 40, "reuse.yaml"),
@@ -3329,7 +3329,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         pointer = ArtifactPointer(
             run=copied_run,
             artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
-            benchmark_result=ResolvedBenchmarkResultRef(
+            benchmark_result=BenchmarkFile.at(
                 sha256=sha256(raw),
                 bytes=len(raw),
                 stored_at=benchmark_location,
@@ -3817,7 +3817,7 @@ def _policy_reused_evaluation(
     source_raw = yaml_bytes(source)
     source_run_location = hf_file(source_commit, f"{run_root}/resolved.yaml")
     store.put(source_run_location, source_raw)
-    source_run = RunResultRef(
+    source_run = RunFile.at(
         stored_at=source_run_location, sha256=sha256(source_raw), bytes=len(source_raw)
     )
     inputs = tuple(
@@ -3866,7 +3866,7 @@ def _policy_reused_evaluation(
     target = source_result.model_copy(
         update={
             "completion": ReusedStageCompletion(
-                receipt=ResolvedStageReuseRef(
+                receipt=ReuseFile.at(
                     stored_at=location, sha256=sha256(raw), bytes=len(raw)
                 ),
                 lockfile=source_completion.env.lockfile,
@@ -3934,9 +3934,7 @@ def test_benchmark_reference_rejects_later_corruption() -> None:
         ),
     )
     store.put(location, raw)
-    reference = ResolvedBenchmarkResultRef(
-        sha256=sha256(raw), bytes=len(raw), stored_at=location
-    )
+    reference = BenchmarkFile.at(sha256=sha256(raw), bytes=len(raw), stored_at=location)
     pointer = ArtifactPointer(
         run=result.run,
         artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
@@ -4340,7 +4338,7 @@ def test_bounded_producer_verifies_nested_stored_binding(change: str | None) -> 
     run_location = hf_file("e" * 40, f"{run_root_path}/resolved.yaml")
     store.put(run_location, run_raw)
     pointer = ArtifactPointer(
-        run=RunResultRef(
+        run=RunFile.at(
             stored_at=run_location, sha256=sha256(run_raw), bytes=len(run_raw)
         ),
         artifact=StageArtifactRef(stage_id="evaluate", artifact_name="predictions"),

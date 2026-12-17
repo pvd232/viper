@@ -269,8 +269,8 @@ private def m__graph : Module :=
     ⟨"_ReadBudget", .implementation, ["Protocol"], [], ["prepare_reader", "check"]⟩,
     ⟨"PromotionInventory", .evidence, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "1")]), (some "Field(default=1, description='Inventory format version.')")⟩,
-      ⟨"roots", .evidence, (.specialize "tuple" [(.name "RunResultRef"), (.name "...")]), (some "Field(min_length=1, description='Runs to publish.')")⟩,
-      ⟨"supporting_roots", .evidence, (.specialize "tuple" [(.specialize "SerializeAsAny" [(.either (.either (.either (.name "StageResultRef") (.name "ResolvedFileRef")) (.name "RunResultRef")) (.name "ResolvedBenchmarkResultRef"))]), (.name "...")]), (some "Field(default=(), description='Additional saved runs, stages, and source files.')")⟩,
+      ⟨"roots", .evidence, (.specialize "tuple" [(.name "RunFile"), (.name "...")]), (some "Field(min_length=1, description='Runs to publish.')")⟩,
+      ⟨"supporting_roots", .evidence, (.specialize "tuple" [(.specialize "SerializeAsAny" [(.either (.either (.either (.name "StageResultRef") (.name "ResolvedFileRef")) (.name "RunFile")) (.name "BenchmarkFile"))]), (.name "...")]), (some "Field(default=(), description='Additional saved runs, stages, and source files.')")⟩,
       ⟨"required_files", .evidence, (.specialize "dict" [(.name "str"), (.name "ResolvedFileRef")]), (some "Field(description='Expected files, keyed by their role in the application.')")⟩
     ], []⟩,
     ⟨"RunGraphReader", .implementation, [], [], ["__init__", "_record_file", "discover_snapshot", "discover_inventory", "read_document", "document_decoder", "discover_reference", "discover_snapshot_document", "discover_plan_document", "discover_plan_members", "discover_stage_reference", "discover_typed"]⟩
@@ -346,7 +346,7 @@ private def m__offload : Module :=
       ⟨"refs", .value, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "()")⟩,
       ⟨"locations", .value, (.specialize "tuple" [(.name "Location"), (.name "...")]), (some "()")⟩,
       ⟨"jobs", .value, (.specialize "tuple" [(.name "SHA256"), (.name "...")]), (some "()")⟩,
-      ⟨"terminals", .value, (.specialize "dict" [(.name "RelPath"), (.either (.name "RunResultRef") (.name "ResolvedBenchmarkResultRef"))]), (some "Field(default_factory=dict)")⟩,
+      ⟨"terminals", .value, (.specialize "dict" [(.name "RelPath"), (.either (.name "RunFile") (.name "BenchmarkFile"))]), (some "Field(default_factory=dict)")⟩,
       ⟨"published", .value, (.name "bool"), (some "False")⟩,
       ⟨"cleaned", .value, (.name "bool"), (some "False")⟩,
       ⟨"attempts", .evidence, (.name "int"), (some "0")⟩,
@@ -1260,22 +1260,26 @@ private def m_api : Module :=
       ⟨"operation", .definition, (.name "OperationName"), none⟩,
       ⟨"warnings", .value, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "()")⟩
     ], []⟩,
+    ⟨"Response", .result, ["SuccessModel", "Generic[_Op, _Payload]"], [
+      ⟨"operation", .definition, (.name "_Op"), none⟩,
+      ⟨"result", .fields, (.name "_Payload"), none⟩
+    ], []⟩,
+    ⟨"Search", .application, ["APIModel", "Generic[_Query]"], [
+      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
+      ⟨"query", .arguments, (.name "_Query"), (some "Field(default_factory=dict, validate_default=True)")⟩
+    ], []⟩,
+    ⟨"SearchResult", .result, ["SuccessModel", "Generic[_Op, _Payload]"], [
+      ⟨"operation", .definition, (.name "_Op"), none⟩,
+      ⟨"page", .fields, (.name "_Payload"), none⟩
+    ], []⟩,
+    ⟨"StageValidation", .result, ["SuccessModel", "Generic[_Op]"], [
+      ⟨"operation", .definition, (.name "_Op"), none⟩,
+      ⟨"path", .storage, (.name "Path"), none⟩,
+      ⟨"stage_kind", .fields, (.name "str"), none⟩
+    ], []⟩,
     ⟨"PathRequest", .application, ["APIModel"], [
       ⟨"path", .storage, (.name "Path"), none⟩
     ], []⟩,
-    ⟨"ValidateStageRequest", .application, ["PathRequest"], [], []⟩,
-    ⟨"ValidateStageSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'validate_stage'")]), (some "'validate_stage'")⟩,
-      ⟨"path", .storage, (.name "Path"), none⟩,
-      ⟨"stage_kind", .fields, (.name "str"), none⟩
-    ], []⟩,
-    ⟨"ValidateResolvedStageRequest", .application, ["PathRequest"], [], []⟩,
-    ⟨"ValidateResolvedStageSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'validate_resolved_stage'")]), (some "'validate_resolved_stage'")⟩,
-      ⟨"path", .storage, (.name "Path"), none⟩,
-      ⟨"stage_kind", .fields, (.name "str"), none⟩
-    ], []⟩,
-    ⟨"ValidateRunSpecRequest", .application, ["PathRequest"], [], []⟩,
     ⟨"ValidateRunSpecSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'validate_run_spec'")]), (some "'validate_run_spec'")⟩,
       ⟨"path", .storage, (.name "Path"), none⟩,
@@ -1312,7 +1316,7 @@ private def m_api : Module :=
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"stage_spec", .fields, (.name "Path"), none⟩,
       ⟨"run_spec", .fields, (.name "Path"), none⟩,
-      ⟨"reference", .fields, (.name "RunPlanRef"), none⟩,
+      ⟨"reference", .fields, (.name "PlanFile"), none⟩,
       ⟨"publication_path", .fields, (.either (.name "Path") (.name "None")), (some "None")⟩
     ], []⟩,
     ⟨"ExecuteStageRequest", .application, ["_OptionalSourceTrust"], [
@@ -1330,18 +1334,13 @@ private def m_api : Module :=
       ⟨"attempt_id", .producer, (.name "int"), (some "Field(ge=1)")⟩,
       ⟨"resolved_run", .value, (.name "Path"), none⟩,
       ⟨"journal", .value, (.name "Path"), none⟩,
-      ⟨"reference", .value, (.name "RunResultRef"), none⟩,
+      ⟨"reference", .value, (.name "RunFile"), none⟩,
       ⟨"publication_path", .value, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Background publication operation, when present.')")⟩
     ], ["_from_execution"]⟩,
-    ⟨"RunSuccess", .result, ["_RunCompletion"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'run'")]), (some "'run'")⟩,
+    ⟨"RunCompletion", .result, ["_RunCompletion", "Generic[_Op]"], [
+      ⟨"operation", .definition, (.name "_Op"), none⟩,
       ⟨"resolved_attempt", .fields, (.name "Path"), none⟩
     ], []⟩,
-    ⟨"ExecuteStageSuccess", .result, ["_RunCompletion"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'execute_stage'")]), (some "'execute_stage'")⟩,
-      ⟨"resolved_attempt", .fields, (.name "Path"), none⟩
-    ], []⟩,
-    ⟨"RetryRequest", .application, ["RunRequest"], [], []⟩,
     ⟨"RetrySuccess", .result, ["_RunCompletion"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'retry'")]), (some "'retry'")⟩,
       ⟨"attempt_id", .producer, (.name "int"), (some "Field(ge=2)")⟩
@@ -1362,10 +1361,6 @@ private def m_api : Module :=
       ⟨"output", .arguments, (.name "Path"), none⟩,
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1)")⟩
-    ], []⟩,
-    ⟨"ExportRunSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'export_run'")]), (some "'export_run'")⟩,
-      ⟨"result", .fields, (.name "RunExportResult"), none⟩
     ], []⟩,
     ⟨"PlanDiffRequest", .application, ["APIModel"], [
       ⟨"left_run_spec", .arguments, (.name "Path"), none⟩,
@@ -1396,19 +1391,10 @@ private def m_api : Module :=
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"operation_path", .arguments, (.name "Path"), (some "Field(description='Publication operation path returned by execution.')")⟩
     ], []⟩,
-    ⟨"PublicationStatusSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'publication_status'")]), (some "'publication_status'")⟩,
-      ⟨"result", .fields, (.name "PublicationStatus"), none⟩
-    ], []⟩,
-    ⟨"RetryPublicationSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'retry_publication'")]), (some "'retry_publication'")⟩,
-      ⟨"result", .fields, (.name "PublicationStatus"), none⟩
-    ], []⟩,
     ⟨"VerificationRequest", .application, ["PathRequest"], [
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1)")⟩
     ], []⟩,
-    ⟨"VerifyRunRequest", .application, ["VerificationRequest"], [], []⟩,
     ⟨"VerifyRunSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'verify_run'")]), (some "'verify_run'")⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
@@ -1417,7 +1403,6 @@ private def m_api : Module :=
       ⟨"stage_ids", .fields, (.specialize "tuple" [(.name "StageId"), (.name "...")]), none⟩,
       ⟨"measurement_count", .fields, (.name "int"), none⟩
     ], []⟩,
-    ⟨"LineageRequest", .application, ["VerificationRequest"], [], []⟩,
     ⟨"LineageSuccess", .result, ["RunLineage", "SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'lineage'")]), (some "'lineage'")⟩
     ], []⟩,
@@ -1428,10 +1413,9 @@ private def m_api : Module :=
       ⟨"right_root", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1)")⟩
     ], []⟩,
-    ⟨"CompareRunsSuccess", .result, ["RunComparison", "SuccessModel"], [
+    ⟨"CompareRunsSuccess", .result, ["PlanDiff", "SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'compare_runs'")]), (some "'compare_runs'")⟩
     ], []⟩,
-    ⟨"VerifyBenchmarkRequest", .application, ["VerificationRequest"], [], []⟩,
     ⟨"VerifyBenchmarkSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'verify_benchmark'")]), (some "'verify_benchmark'")⟩,
       ⟨"benchmark_id", .fields, (.name "str"), none⟩,
@@ -1439,7 +1423,6 @@ private def m_api : Module :=
       ⟨"benchmark_status", .fields, (.name "str"), none⟩,
       ⟨"confirmation_attempt_id", .fields, (.name "int"), none⟩
     ], []⟩,
-    ⟨"VerifyPointerRequest", .application, ["VerificationRequest"], [], []⟩,
     ⟨"VerifyPointerSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'verify_pointer'")]), (some "'verify_pointer'")⟩,
       ⟨"file_count", .fields, (.name "int"), none⟩
@@ -1452,12 +1435,10 @@ private def m_api : Module :=
       ⟨"name", .selector, (.name "str"), none⟩,
       ⟨"json_schema", .fields, (.specialize "dict" [(.name "str"), (.name "Any")]), none⟩
     ], []⟩,
-    ⟨"EnvDoctorRequest", .application, ["APIModel"], [], []⟩,
     ⟨"EnvDoctorSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'env_doctor'")]), (some "'env_doctor'")⟩,
       ⟨"diagnosis", .fields, (.name "PythonEnvironmentDiagnosis"), none⟩
     ], []⟩,
-    ⟨"CapabilitiesRequest", .application, ["APIModel"], [], []⟩,
     ⟨"CapabilitiesSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'get_capabilities'")]), (some "'get_capabilities'")⟩,
       ⟨"protocol_version", .fields, (.name "int"), none⟩,
@@ -1490,10 +1471,6 @@ private def m_api : Module :=
       ⟨"artifacts", .arguments, (.specialize "tuple" [(.name "ArtifactRestoreSelector"), (.name "...")]), (some "()")⟩,
       ⟨"output", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩
     ], []⟩,
-    ⟨"RestoreSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'restore'")]), (some "'restore'")⟩,
-      ⟨"result", .fields, (.name "RestoreResult"), none⟩
-    ], []⟩,
     ⟨"ArtifactPolicyRequest", .application, ["APIModel"], [
       ⟨"path", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"run_id", .producer, (.either (.name "RunId") (.name "None")), (some "None")⟩,
@@ -1512,10 +1489,6 @@ private def m_api : Module :=
       ⟨"query", .arguments, (.either (.name "ArtifactQuery") (.name "None")), (some "Field(default=None, description='Catalog filters and paging for matching artifacts.')")⟩,
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Inspection workspace, inferred from the current directory.')")⟩
     ], ["validate_selection"]⟩,
-    ⟨"ArtifactStatusSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'artifact_status'")]), (some "Field(default='artifact_status', description='Operation that produced these observations.')")⟩,
-      ⟨"result", .fields, (.either (.name "ArtifactStorageStatus") (.specialize "CatalogPage" [(.name "ArtifactStorageStatus")])), (some "Field(description='One artifact or a page of observations with a continuation cursor.')")⟩
-    ], []⟩,
     ⟨"RunManyRequest", .application, ["_OptionalSourceTrust"], [
       ⟨"run_specs", .arguments, (.specialize "tuple" [(.name "Path"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
@@ -1523,59 +1496,15 @@ private def m_api : Module :=
       ⟨"timeout_seconds", .arguments, (.either (.name "float") (.name "None")), (some "Field(default=None, gt=0)")⟩,
       ⟨"stop_on_failure", .arguments, (.name "bool"), (some "False")⟩
     ], []⟩,
-    ⟨"RunManySuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'run_many'")]), (some "'run_many'")⟩,
-      ⟨"result", .fields, (.name "ExperimentExecutionResult"), none⟩
-    ], []⟩,
     ⟨"CatalogRefreshRequest", .application, ["APIModel"], [
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"run_paths", .arguments, (.specialize "tuple" [(.name "Path"), (.name "...")]), none⟩,
       ⟨"benchmark_paths", .arguments, (.specialize "tuple" [(.name "Path"), (.name "...")]), (some "Field(default=(), description='Benchmark result files to index with their candidate runs.')")⟩,
       ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1)")⟩
     ], []⟩,
-    ⟨"CatalogRefreshSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'catalog_refresh'")]), (some "'catalog_refresh'")⟩,
-      ⟨"result", .fields, (.name "CatalogRefreshResult"), none⟩
-    ], []⟩,
     ⟨"CatalogSyncRequest", .application, ["APIModel"], [
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "frozenset()")⟩
-    ], []⟩,
-    ⟨"CatalogSyncSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'catalog_sync'")]), (some "'catalog_sync'")⟩,
-      ⟨"result", .fields, (.name "CatalogRefreshResult"), none⟩
-    ], []⟩,
-    ⟨"SearchRunsRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"query", .arguments, (.name "RunQuery"), (some "RunQuery()")⟩
-    ], []⟩,
-    ⟨"SearchRunsSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'search_runs'")]), (some "'search_runs'")⟩,
-      ⟨"page", .fields, (.name "RunPage"), none⟩
-    ], []⟩,
-    ⟨"SearchArtifactsRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"query", .arguments, (.name "ArtifactQuery"), (some "ArtifactQuery()")⟩
-    ], []⟩,
-    ⟨"SearchArtifactsSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'search_artifacts'")]), (some "'search_artifacts'")⟩,
-      ⟨"page", .fields, (.name "ArtifactPage"), none⟩
-    ], []⟩,
-    ⟨"SearchMeasurementsRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"query", .arguments, (.name "MeasurementQuery"), (some "MeasurementQuery()")⟩
-    ], []⟩,
-    ⟨"SearchMeasurementsSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'search_measurements'")]), (some "'search_measurements'")⟩,
-      ⟨"page", .fields, (.name "MeasurementPage"), none⟩
-    ], []⟩,
-    ⟨"SearchBenchmarksRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"query", .arguments, (.name "BenchmarkQuery"), (some "BenchmarkQuery()")⟩
-    ], []⟩,
-    ⟨"SearchBenchmarksSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'search_benchmarks'")]), (some "'search_benchmarks'")⟩,
-      ⟨"page", .fields, (.name "BenchmarkPage"), none⟩
     ], []⟩,
     ⟨"KnowledgeRefreshRequest", .application, ["APIModel"], [
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
@@ -1586,21 +1515,9 @@ private def m_api : Module :=
       ⟨"resolved_run", .arguments, (.name "Path"), (some "Field(description='Saved terminal result, absolute or relative to the workspace.')")⟩,
       ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1, description='Trusted repositories whose saved artifact loaders may run.')")⟩
     ], []⟩,
-    ⟨"PublishRunJournalSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'publish_run_journal'")]), (some "'publish_run_journal'")⟩,
-      ⟨"result", .fields, (.name "JournalPublicationResult"), (some "Field(description='Retained source and exact-source assertion/vector references.')")⟩
-    ], []⟩,
-    ⟨"KnowledgeRefreshSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'knowledge_refresh'")]), (some "'knowledge_refresh'")⟩,
-      ⟨"result", .fields, (.name "CatalogRefreshResult"), none⟩
-    ], []⟩,
     ⟨"KnowledgeSearchRequest", .application, ["APIModel"], [
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"query", .arguments, (.name "KnowledgeQuery"), none⟩
-    ], []⟩,
-    ⟨"KnowledgeSearchSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'search_knowledge'")]), (some "'search_knowledge'")⟩,
-      ⟨"page", .fields, (.either (.name "KnowledgePage") (.name "SimilarityPage")), none⟩
     ], []⟩,
     ⟨"PublishKnowledgeRequest", .application, ["APIModel"], [
       ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
@@ -1641,9 +1558,9 @@ private def m_artifact_values : Module :=
     ], []⟩,
     ⟨"ArtifactPointer", .reference, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "2")]), (some "2")⟩,
-      ⟨"run", .producer, (.name "RunResultRef"), none⟩,
+      ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"artifact", .source, (.name "StageArtifactRef"), none⟩,
-      ⟨"benchmark_result", .source, (.either (.name "ResolvedBenchmarkResultRef") (.name "None")), (some "None")⟩
+      ⟨"benchmark_result", .source, (.either (.name "BenchmarkFile") (.name "None")), (some "None")⟩
     ], []⟩,
     ⟨"ResolvedSingleFileArtifact", .evidence, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'file'")]), (some "'file'")⟩,
@@ -1767,7 +1684,7 @@ private def m_authoring : Module :=
     ], []⟩,
     ⟨"FrozenPlanFiles", .value, ["BaseModel"], [
       ⟨"run", .producer, (.name "RunPlan"), (some "Field(description='Compiled run specification saved by freezing.')")⟩,
-      ⟨"reference", .value, (.name "RunPlanRef"), (some "Field(description='Immutable reference to the saved run specification.')")⟩,
+      ⟨"reference", .value, (.name "PlanFile"), (some "Field(description='Immutable reference to the saved run specification.')")⟩,
       ⟨"files", .storage, (.specialize "tuple" [(.name "Path"), (.name "...")]), (some "Field(description='Local files materialized for the plan.')")⟩,
       ⟨"publication_path", .value, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Durable publication operation for the saved plan.')")⟩
     ], ["stage_path"]⟩,
@@ -1787,9 +1704,9 @@ private def m_benchmark : Module :=
       ⟨"threshold", .definition, (.name "float"), (some "Field(allow_inf_nan=False)")⟩
     ], []⟩,
     ⟨"RunArtifactDraft", .definition, ["BaseModel"], [
-      ⟨"run", .producer, (.name "RunResultRef"), none⟩,
+      ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"artifact", .source, (.name "StageArtifactRef"), none⟩,
-      ⟨"benchmark_result", .definition, (.either (.name "ResolvedBenchmarkResultRef") (.name "None")), (some "None")⟩,
+      ⟨"benchmark_result", .definition, (.either (.name "BenchmarkFile") (.name "None")), (some "None")⟩,
       ⟨"path", .storage, (.name "RelPath"), none⟩,
       ⟨"data_role", .definition, (.name "DataRole"), none⟩
     ], []⟩,
@@ -1806,8 +1723,8 @@ private def m_benchmark : Module :=
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "1")]), (some "1")⟩,
       ⟨"benchmark_id", .definition, (.name "BenchmarkId"), none⟩,
       ⟨"eval_id", .definition, (.name "EvalId"), none⟩,
-      ⟨"test", .definition, (.name "ResolvedArtifactPointerRef"), none⟩,
-      ⟨"splits", .definition, (.specialize "dict" [(.name "InputName"), (.name "ResolvedArtifactPointerRef")]), (some "Field(min_length=1)")⟩,
+      ⟨"test", .definition, (.name "PointerFile"), none⟩,
+      ⟨"splits", .definition, (.specialize "dict" [(.name "InputName"), (.name "PointerFile")]), (some "Field(min_length=1)")⟩,
       ⟨"metric_ids", .definition, (.specialize "tuple" [(.name "MetricId"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"criteria", .definition, (.specialize "tuple" [(.name "MetricCriterion"), (.name "...")]), (some "()")⟩,
       ⟨"execution_count", .definition, (.specialize "Literal" [(.name "2")]), (some "2")⟩
@@ -1839,9 +1756,9 @@ private def m_benchmark : Module :=
     ], []⟩,
     ⟨"BenchmarkResult", .result, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "1")]), (some "1")⟩,
-      ⟨"benchmark", .fields, (.name "ResolvedBenchmarkSpecRef"), none⟩,
-      ⟨"run", .producer, (.name "RunResultRef"), none⟩,
-      ⟨"confirmation", .fields, (.name "ResolvedAttemptRef"), none⟩,
+      ⟨"benchmark", .fields, (.name "BenchmarkSpecFile"), none⟩,
+      ⟨"run", .producer, (.name "RunFile"), none⟩,
+      ⟨"confirmation", .fields, (.name "AttemptFile"), none⟩,
       ⟨"artifacts", .fields, (.specialize "tuple" [(.name "ArtifactComparisonReceipt"), (.name "...")]), (some "Field(min_length=2)")⟩,
       ⟨"metrics", .fields, (.specialize "tuple" [(.name "BenchmarkMetricResult"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"status", .fields, (.specialize "Literal" [(.name "'verified'"), (.name "'passed'"), (.name "'failed'")]), none⟩,
@@ -1852,7 +1769,7 @@ private def m_benchmark : Module :=
 private def m_catalog : Module :=
   ⟨"catalog.py", [
     ⟨"CatalogRun", .view, ["BaseModel"], [
-      ⟨"run", .producer, (.name "RunResultRef"), none⟩,
+      ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"experiment_id", .fields, (.name "ExperimentId"), none⟩,
       ⟨"variant_id", .fields, (.name "VariantId"), none⟩,
@@ -1870,7 +1787,7 @@ private def m_catalog : Module :=
       ⟨"file", .storage, (.name "SnapshotFileRef"), none⟩
     ], []⟩,
     ⟨"CatalogArtifact", .view, ["BaseModel"], [
-      ⟨"run", .producer, (.name "RunResultRef"), none⟩,
+      ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
       ⟨"artifact_name", .selector, (.name "ArtifactName"), none⟩,
@@ -1880,7 +1797,7 @@ private def m_catalog : Module :=
       ⟨"citation", .source, (.either (.name "o.ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩
     ], []⟩,
     ⟨"CatalogMeasurement", .observation, ["BaseModel"], [
-      ⟨"run", .producer, (.name "RunResultRef"), none⟩,
+      ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"measurement", .evidence, (.name "ResolvedFileRef"), none⟩,
       ⟨"citation", .source, (.either (.name "o.ArtifactRef") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
@@ -1895,8 +1812,8 @@ private def m_catalog : Module :=
       ⟨"measured_at", .producer, (.name "AwareDatetime"), none⟩
     ], ["address"]⟩,
     ⟨"CatalogBenchmark", .view, ["BaseModel"], [
-      ⟨"result", .fields, (.name "ResolvedBenchmarkResultRef"), none⟩,
-      ⟨"run", .producer, (.name "RunResultRef"), none⟩,
+      ⟨"result", .fields, (.name "BenchmarkFile"), none⟩,
+      ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"benchmark_id", .fields, (.name "BenchmarkId"), none⟩,
       ⟨"status", .fields, (.name "CatalogBenchmarkStatus"), none⟩,
       ⟨"metrics", .fields, (.specialize "tuple" [(.name "BenchmarkMetricResult"), (.name "...")]), (some "Field(min_length=1)")⟩
@@ -1948,10 +1865,6 @@ private def m_catalog : Module :=
       ⟨"items", .fields, (.specialize "tuple" [(.name "ItemT"), (.name "...")]), none⟩,
       ⟨"next_cursor", .fields, (.either (.name "str") (.name "None")), (some "None")⟩
     ], []⟩,
-    ⟨"RunPage", .view, ["CatalogPage[CatalogRun]"], [], []⟩,
-    ⟨"ArtifactPage", .view, ["CatalogPage[CatalogArtifact]"], [], []⟩,
-    ⟨"MeasurementPage", .view, ["CatalogPage[CatalogMeasurement]"], [], []⟩,
-    ⟨"BenchmarkPage", .view, ["CatalogPage[CatalogBenchmark]"], [], []⟩,
     ⟨"CatalogRefreshResult", .result, ["BaseModel"], [
       ⟨"database", .fields, (.name "Path"), none⟩,
       ⟨"sha256", .source, (.name "SHA256"), (some "Field(description='Observed database bytes; concurrent writes can change the hash.')")⟩,
@@ -1959,12 +1872,12 @@ private def m_catalog : Module :=
       ⟨"rejected", .fields, (.name "int"), (some "Field(ge=0)")⟩
     ], []⟩,
     ⟨"CatalogRunSource", .view, [], [
-      ⟨"reference", .fields, (.name "RunResultRef"), none⟩,
+      ⟨"reference", .fields, (.name "RunFile"), none⟩,
       ⟨"verified", .fields, (.name "VerifiedRunResult"), none⟩,
       ⟨"reuse_candidates", .fields, (.specialize "tuple" [(.name "StageReuseCandidate"), (.name "...")]), (some "()")⟩
     ], ["from_verified"]⟩,
     ⟨"CatalogBenchmarkSource", .view, [], [
-      ⟨"reference", .fields, (.name "ResolvedBenchmarkResultRef"), none⟩,
+      ⟨"reference", .fields, (.name "BenchmarkFile"), none⟩,
       ⟨"verified", .fields, (.name "VerifiedBenchmarkResult"), none⟩
     ], []⟩,
     ⟨"_InvalidCatalog", .failure, ["sqlite3.DatabaseError"], [], []⟩,
@@ -2075,7 +1988,7 @@ private def m_evidence : Module :=
     ], []⟩,
     ⟨"VerifiedRunPlan", .evidence, [], [
       ⟨"run", .producer, (.name "RunPlan"), none⟩,
-      ⟨"reference", .evidence, (.name "RunPlanRef"), none⟩,
+      ⟨"reference", .evidence, (.name "PlanFile"), none⟩,
       ⟨"experiment", .evidence, (.name "ExperimentSpec"), none⟩,
       ⟨"variant", .evidence, (.name "VariantSpec"), none⟩,
       ⟨"benchmark", .evidence, (.either (.name "BenchmarkSpec") (.name "None")), none⟩,
@@ -2117,12 +2030,12 @@ private def m_execution____init__ : Module :=
 private def m_execution___attempt : Module :=
   ⟨"execution/_attempt.py", [
     ⟨"_AttemptAllocation", .authorization, [], [
-      ⟨"plan", .definition, (.name "RunPlanRef"), none⟩,
+      ⟨"plan", .definition, (.name "PlanFile"), none⟩,
       ⟨"stages", .context, (.specialize "dict" [(.name "StageId"), (.name "StageApplicationUnion")]), none⟩,
       ⟨"previous_run", .context, (.either (.name "RunResult") (.name "None")), none⟩,
-      ⟨"previous_reference", .context, (.either (.name "RunResultRef") (.name "None")), none⟩,
+      ⟨"previous_reference", .context, (.either (.name "RunFile") (.name "None")), none⟩,
       ⟨"verified_previous", .context, (.either (.name "VerifiedRunResult") (.name "None")), none⟩,
-      ⟨"previous_attempts", .context, (.specialize "tuple" [(.name "ResolvedAttemptRef"), (.name "...")]), none⟩,
+      ⟨"previous_attempts", .context, (.specialize "tuple" [(.name "AttemptFile"), (.name "...")]), none⟩,
       ⟨"established_downloads", .context, (.specialize "dict" [(.name "StageId"), (.name "DownloadResult")]), none⟩,
       ⟨"attempt_id", .producer, (.name "int"), none⟩,
       ⟨"workspace", .storage, (.name "AttemptWorkspace"), none⟩,
@@ -2227,7 +2140,7 @@ private def m_execution___recovery : Module :=
       ⟨"raw", .context, (.name "bytes"), none⟩,
       ⟨"entries", .context, (.specialize "tuple" [(.name "JournalEntry"), (.name "...")]), none⟩,
       ⟨"purpose", .context, (.name "AttemptPurpose"), none⟩,
-      ⟨"plan", .definition, (.name "RunPlanRef"), none⟩,
+      ⟨"plan", .definition, (.name "PlanFile"), none⟩,
       ⟨"attempt", .producer, (.either (.name "RunAttempt") (.name "None")), none⟩
     ], []⟩
   ], ["_allocation", "read_abandoned_attempts", "reconcile_abandoned_attempts"]⟩
@@ -2316,7 +2229,7 @@ private def m_execution__results : Module :=
     ], []⟩,
     ⟨"RunExecutionResult", .result, ["BaseModel"], [
       ⟨"record", .fields, (.name "RunResult"), (some "Field(description='Verified terminal record saved by the run.')")⟩,
-      ⟨"reference", .fields, (.name "RunResultRef"), (some "Field(description='Immutable reference to the saved terminal record.')")⟩,
+      ⟨"reference", .fields, (.name "RunFile"), (some "Field(description='Immutable reference to the saved terminal record.')")⟩,
       ⟨"path", .storage, (.name "Path"), (some "Field(description='Local path of the terminal record.')")⟩,
       ⟨"journal_path", .fields, (.name "Path"), (some "Field(description='Local journal for the completed attempt.')")⟩,
       ⟨"latest_attempt", .fields, (.name "RunAttempt"), (some "Field(description='Latest attempt recorded by this terminal run.')")⟩,
@@ -2348,13 +2261,13 @@ private def m_execution__results : Module :=
     ], []⟩,
     ⟨"ConfirmationRunResult", .result, ["BaseModel"], [
       ⟨"attempt", .producer, (.name "RunAttempt"), (some "Field(description='Completed benchmark confirmation attempt.')")⟩,
-      ⟨"attempt_reference", .fields, (.name "ResolvedAttemptRef"), (some "Field(description='Immutable reference to the confirmation attempt.')")⟩,
+      ⟨"attempt_reference", .fields, (.name "AttemptFile"), (some "Field(description='Immutable reference to the confirmation attempt.')")⟩,
       ⟨"attempt_path", .fields, (.name "Path"), (some "Field(description='Local path of the confirmation attempt.')")⟩,
       ⟨"journal_path", .fields, (.name "Path"), (some "Field(description='Journal of confirmation state changes.')")⟩
     ], []⟩,
     ⟨"BenchmarkExecutionResult", .result, ["BaseModel"], [
       ⟨"record", .fields, (.name "BenchmarkResult"), (some "Field(description='Verified benchmark comparison record.')")⟩,
-      ⟨"reference", .fields, (.name "ResolvedBenchmarkResultRef"), (some "Field(description='Immutable reference to the benchmark record.')")⟩,
+      ⟨"reference", .fields, (.name "BenchmarkFile"), (some "Field(description='Immutable reference to the benchmark record.')")⟩,
       ⟨"path", .storage, (.name "Path"), (some "Field(description='Local path of the benchmark record.')")⟩,
       ⟨"publication_path", .fields, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Durable publication operation, when cloud storage is configured.')")⟩
     ], ["status"]⟩,
@@ -2565,7 +2478,7 @@ private def m_inputs : Module :=
       ⟨"kind", .context, (.specialize "Literal" [(.name "'producer'")]), (some "'producer'")⟩,
       ⟨"producer", .producer, (.name "StageResultRef"), none⟩,
       ⟨"name", .selector, (.name "OutputName"), none⟩,
-      ⟨"pointer", .source, (.either (.name "ResolvedArtifactPointerRef") (.name "None")), (some "None")⟩
+      ⟨"pointer", .source, (.either (.name "PointerFile") (.name "None")), (some "None")⟩
     ], []⟩,
     ⟨"VerifiedDownloadSource", .evidence, ["ProtocolModel"], [
       ⟨"run_id", .producer, (.name "RunId"), (some "Field(description='Run that executed the root download stage.')")⟩,
@@ -2607,10 +2520,6 @@ private def m_inspection : Module :=
       ⟨"right_run_id", .fields, (.name "RunId"), none⟩,
       ⟨"identical", .fields, (.name "bool"), none⟩,
       ⟨"changes", .fields, (.specialize "tuple" [(.name "PlanChange"), (.name "...")]), none⟩
-    ], []⟩,
-    ⟨"RunChange", .view, ["PlanChange"], [], []⟩,
-    ⟨"RunComparison", .view, ["PlanDiff"], [
-      ⟨"changes", .fields, (.specialize "tuple" [(.name "RunChange"), (.name "...")]), none⟩
     ], []⟩,
     ⟨"AttemptJournalStatus", .view, ["BaseModel"], [
       ⟨"journal", .fields, (.name "Path"), none⟩,
@@ -2703,7 +2612,7 @@ private def m_knowledge : Module :=
     ], []⟩,
     ⟨"DiagnosticSignature", .signature, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "1")]), (some "1")⟩,
-      ⟨"run", .producer, (.name "RunResultRef"), none⟩,
+      ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
       ⟨"components", .constraints, (.specialize "tuple" [(.name "DiagnosticComponent"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"component_sha256", .constraints, (.name "SHA256"), none⟩,
@@ -2778,7 +2687,7 @@ private def m_knowledge : Module :=
       ⟨"kind", .context, (.specialize "Literal" [(.name "'journal'")]), (some "'journal'")⟩,
       ⟨"view_id", .fields, (.name "VectorViewId"), none⟩,
       ⟨"version", .context, (.name "NonEmptyStr"), none⟩,
-      ⟨"embedder", .fields, (.either (.name "ResolvedArtifactPointerRef") (.name "JournalEncoderSpec")), (some "Field(description='Immutable embedder artifact or pinned learned-encoder settings.')")⟩,
+      ⟨"embedder", .fields, (.either (.name "PointerFile") (.name "JournalEncoderSpec")), (some "Field(description='Immutable embedder artifact or pinned learned-encoder settings.')")⟩,
       ⟨"dimensions", .fields, (.name "int"), (some "Field(ge=1)")⟩,
       ⟨"distance", .fields, (.specialize "Literal" [(.name "'cosine'")]), (some "'cosine'")⟩
     ], []⟩,
@@ -2807,7 +2716,7 @@ private def m_knowledge : Module :=
     ], []⟩,
     ⟨"DiagnosticQuery", .application, ["BaseModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'diagnostics'")]), (some "'diagnostics'")⟩,
-      ⟨"runs", .arguments, (.specialize "tuple" [(.name "RunResultRef"), (.name "...")]), (some "()")⟩,
+      ⟨"runs", .arguments, (.specialize "tuple" [(.name "RunFile"), (.name "...")]), (some "()")⟩,
       ⟨"stage_ids", .arguments, (.specialize "tuple" [(.name "StageId"), (.name "...")]), (some "()")⟩,
       ⟨"metric_ids", .arguments, (.specialize "tuple" [(.name "MetricId"), (.name "...")]), (some "()")⟩,
       ⟨"limit", .arguments, (.name "int"), (some "Field(default=50, ge=1, le=500)")⟩,
@@ -3105,24 +3014,9 @@ private def m_references : Module :=
       ⟨"snapshot", .source, (.name "StageResultSnapshotRef"), none⟩,
       ⟨"resolved_spec", .source, (.name "SnapshotFileRef"), none⟩
     ], []⟩,
-    ⟨"ResolvedStageInvocationRef", .reference, ["ResolvedFileRef"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'stage_invocation'")]), (some "'stage_invocation'")⟩
-    ], []⟩,
-    ⟨"ResolvedArtifactPointerRef", .reference, ["ResolvedFileRef"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'artifact_pointer'")]), (some "'artifact_pointer'")⟩
-    ], ["validate_pointer_path"]⟩,
-    ⟨"RunPlanRef", .reference, ["ResolvedFileRef"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'run_spec'")]), (some "'run_spec'")⟩
-    ], []⟩,
-    ⟨"RunResultRef", .reference, ["ResolvedFileRef"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'resolved_run'")]), (some "'resolved_run'")⟩
-    ], []⟩,
-    ⟨"ResolvedBenchmarkSpecRef", .reference, ["ResolvedFileRef"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'benchmark_spec'")]), (some "'benchmark_spec'")⟩
-    ], []⟩,
-    ⟨"ResolvedBenchmarkResultRef", .reference, ["ResolvedFileRef"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'benchmark_result'")]), (some "'benchmark_result'")⟩
-    ], []⟩
+    ⟨"Document", .locator, ["ResolvedFileRef", "Generic[_Role]"], [
+      ⟨"kind", .context, (.name "_Role"), none⟩
+    ], ["at", "bind_role", "check_path"]⟩
   ], ["git_repository_identity", "same_git_repository", "_validate_pointer_path", "output_pointer_path", "mismatch", "storage_file", "snapshot_for", "snapshot_for", "snapshot_for", "snapshot_for", "snapshot_for", "snapshot_for", "snapshot_location", "snapshot_location", "snapshot_location", "resolve_snapshot_file_ref"]⟩
 
 private def m_repository : Module :=
@@ -3151,7 +3045,7 @@ private def m_restoration : Module :=
       ⟨"files", .storage, (.specialize "tuple" [(.name "RestoredFile"), (.name "...")]), (some "Field(min_length=1, description='Verified files belonging to the selected artifact.')")⟩
     ], []⟩,
     ⟨"RestoreResult", .result, ["ProtocolModel"], [
-      ⟨"run", .producer, (.name "RunResultRef"), (some "Field(description='Immutable terminal run followed during restore.')")⟩,
+      ⟨"run", .producer, (.name "RunFile"), (some "Field(description='Immutable terminal run followed during restore.')")⟩,
       ⟨"artifacts", .fields, (.specialize "tuple" [(.name "RestoredArtifact"), (.name "...")]), (some "Field(min_length=1, description='Artifacts restored from the successful attempt.')")⟩
     ], []⟩
   ], ["validate_viper_cloud_run_uri"]⟩
@@ -3217,15 +3111,12 @@ private def m_reuse : Module :=
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "1")]), (some "1")⟩,
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
       ⟨"key", .selector, (.name "StageReuseKey"), none⟩,
-      ⟨"source_run", .evidence, (.name "RunResultRef"), none⟩,
-      ⟨"source_attempt", .evidence, (.name "ResolvedAttemptRef"), none⟩,
+      ⟨"source_run", .evidence, (.name "RunFile"), none⟩,
+      ⟨"source_attempt", .evidence, (.name "AttemptFile"), none⟩,
       ⟨"source_stage", .evidence, (.name "StageResultRef"), none⟩,
       ⟨"files", .storage, (.specialize "tuple" [(.name "ReusedStageFile"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"metrics", .evidence, (.specialize "tuple" [(.name "ReusedMetricEvidence"), (.name "...")]), none⟩,
       ⟨"completed_at", .producer, (.name "AwareDatetime"), none⟩
-    ], []⟩,
-    ⟨"ResolvedStageReuseRef", .reference, ["ResolvedFileRef"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'stage_reuse'")]), (some "'stage_reuse'")⟩
     ], []⟩,
     ⟨"ExecutedStageCompletion", .execution, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'executed'")]), (some "'executed'")⟩,
@@ -3233,18 +3124,18 @@ private def m_reuse : Module :=
       ⟨"env", .context, (.name "ResolvedEnv"), none⟩,
       ⟨"execution_context", .context, (.name "ExecutionContext"), none⟩,
       ⟨"startup", .context, (.name "ProcessStartupReceipt"), none⟩,
-      ⟨"invocation", .producer, (.name "ResolvedStageInvocationRef"), none⟩,
+      ⟨"invocation", .producer, (.name "InvocationFile"), none⟩,
       ⟨"command", .context, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], []⟩,
     ⟨"ReusedStageCompletion", .provenance, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'reused'")]), (some "'reused'")⟩,
-      ⟨"receipt", .evidence, (.name "ResolvedStageReuseRef"), none⟩,
+      ⟨"receipt", .evidence, (.name "ReuseFile"), none⟩,
       ⟨"lockfile", .evidence, (.name "ResolvedGitFileRef"), none⟩
     ], []⟩,
     ⟨"StageReuseCandidate", .provenance, ["ProtocolModel"], [
       ⟨"key", .selector, (.name "StageReuseKey"), none⟩,
-      ⟨"source_run", .evidence, (.name "RunResultRef"), none⟩,
-      ⟨"source_attempt", .evidence, (.name "ResolvedAttemptRef"), none⟩,
+      ⟨"source_run", .evidence, (.name "RunFile"), none⟩,
+      ⟨"source_attempt", .evidence, (.name "AttemptFile"), none⟩,
       ⟨"attempt_id", .producer, (.name "int"), (some "Field(ge=1)")⟩,
       ⟨"source_stage", .evidence, (.name "StageResultRef"), none⟩,
       ⟨"completed_at", .producer, (.name "AwareDatetime"), none⟩
@@ -3264,9 +3155,6 @@ private def m_runs : Module :=
       ⟨"message", .value, (.name "NonEmptyStr"), none⟩,
       ⟨"occurred_at", .value, (.name "AwareDatetime"), none⟩
     ], []⟩,
-    ⟨"AttemptJournalRef", .reference, ["ResolvedFileRef"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'attempt_journal'")]), (some "'attempt_journal'")⟩
-    ], []⟩,
     ⟨"RunAttempt", .execution, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "2")]), (some "2")⟩,
       ⟨"attempt_id", .producer, (.name "int"), (some "Field(ge=1)")⟩,
@@ -3275,16 +3163,13 @@ private def m_runs : Module :=
       ⟨"started_at", .producer, (.name "AwareDatetime"), none⟩,
       ⟨"completed_at", .producer, (.name "AwareDatetime"), none⟩,
       ⟨"resolved_stages", .context, (.specialize "tuple" [(.name "StageResultRef"), (.name "...")]), none⟩,
-      ⟨"invocations", .context, (.specialize "tuple" [(.name "ResolvedStageInvocationRef"), (.name "...")]), none⟩,
-      ⟨"journal", .context, (.name "AttemptJournalRef"), none⟩,
+      ⟨"invocations", .context, (.specialize "tuple" [(.name "InvocationFile"), (.name "...")]), none⟩,
+      ⟨"journal", .context, (.name "JournalFile"), none⟩,
       ⟨"measurement_files", .context, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), none⟩,
       ⟨"metric_verification_files", .context, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "()")⟩,
       ⟨"log_files", .context, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), none⟩,
       ⟨"failure", .context, (.either (.name "AttemptFailure") (.name "None")), none⟩
     ], ["validate_common_invariants"]⟩,
-    ⟨"ResolvedAttemptRef", .reference, ["ResolvedFileRef"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'resolved_attempt'")]), (some "'resolved_attempt'")⟩
-    ], []⟩,
     ⟨"RunStageRef", .reference, ["ProtocolModel"], [
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
       ⟨"spec", .definition, (.name "RelPath"), none⟩,
@@ -3308,9 +3193,9 @@ private def m_runs : Module :=
     ], ["validate_common_invariants"]⟩,
     ⟨"RunResult", .result, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "2")]), (some "2")⟩,
-      ⟨"spec", .definition, (.name "RunPlanRef"), none⟩,
+      ⟨"spec", .definition, (.name "PlanFile"), none⟩,
       ⟨"status", .fields, (.specialize "Literal" [(.name "'succeeded'"), (.name "'failed'"), (.name "'cancelled'")]), none⟩,
-      ⟨"attempts", .evidence, (.specialize "tuple" [(.name "ResolvedAttemptRef"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"attempts", .evidence, (.specialize "tuple" [(.name "AttemptFile"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"successful_attempt_id", .fields, (.either (.name "int") (.name "None")), none⟩,
       ⟨"completed_at", .producer, (.name "AwareDatetime"), none⟩
     ], ["validate_common_invariants"]⟩

@@ -34,11 +34,11 @@ from ._storage_registry import StorageRegistry
 from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationPolicy
 from .references import (
+    BenchmarkFile,
     FileIdentity,
     GitSource,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     StageResultSnapshotRef,
     resolve_snapshot_file_ref,
     snapshot_for,
@@ -96,9 +96,7 @@ class Operation(ProtocolModel):
     refs: tuple[ResolvedFileRef, ...] = ()
     locations: tuple[Location, ...] = ()
     jobs: tuple[SHA256, ...] = ()
-    terminals: dict[RelPath, RunResultRef | ResolvedBenchmarkResultRef] = Field(
-        default_factory=dict
-    )
+    terminals: dict[RelPath, RunFile | BenchmarkFile] = Field(default_factory=dict)
     published: bool = False
     cleaned: bool = False
     attempts: int = 0
@@ -308,11 +306,11 @@ class PublicationSession:
         self.before_close: Callable[[], None] | None = None
         self._readers: dict[tuple[Path, str], WorkflowReaders] = {}
         self._refs: dict[str, ResolvedFileRef] = {}
-        self._terminals: dict[RelPath, RunResultRef | ResolvedBenchmarkResultRef] = {}
+        self._terminals: dict[RelPath, RunFile | BenchmarkFile] = {}
         self._locations: dict[str, Location] = {}
         self.verified_files: VerifiedFiles = {}
         self.enrolled_runs: dict[
-            tuple[RunResultRef, ResolvedBenchmarkResultRef | None, VerificationPolicy],
+            tuple[RunFile, BenchmarkFile | None, VerificationPolicy],
             tuple[StageResultSnapshotRef, ...],
         ] = {}
         try:
@@ -449,9 +447,7 @@ class PublicationSession:
             ):
                 self._remember(reference, location)
 
-    def record_terminal(
-        self, reference: RunResultRef | ResolvedBenchmarkResultRef
-    ) -> None:
+    def record_terminal(self, reference: RunFile | BenchmarkFile) -> None:
         """Record the final reference for a result path."""
         with self._mutex:
             self.hold(reference)
