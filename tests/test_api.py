@@ -72,10 +72,7 @@ from viper.mcp import (
     call_tool,
     tool_registry,
 )
-from viper.references import (
-    LocalFileRef,
-    RunFile,
-)
+from viper.references import LocalStageResultSnapshotRef, RunFile, StoredFile
 from viper.repository import InitConflict, RootError
 from viper.restoration import (
     RestoredArtifact,
@@ -330,9 +327,11 @@ def test_knowledge_operations_match_python_cli_and_mcp(
                         "sha256": "a" * 64,
                         "bytes": 10,
                         "stored_at": {
-                            "kind": "local",
-                            "workspace": str(tmp_path),
-                            "commit": "f" * 64,
+                            "snapshot": {
+                                "kind": "local",
+                                "workspace": str(tmp_path),
+                                "commit": "f" * 64,
+                            },
                             "path": "first.yaml",
                         },
                     },
@@ -510,9 +509,10 @@ def test_restore_result_matches_python_api_and_cli(
         run=RunFile.at(
             sha256="a" * 64,
             bytes=12,
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="b" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=Path("/workspace"), commit="b" * 64
+                ),
                 path="runs/example/resolved.yaml",
             ),
         ),
@@ -583,10 +583,15 @@ def test_restore_result_matches_python_api_and_cli(
             Path("model.bin"),
         ),
     ]
+    assert isinstance(expected.run.stored_at, StoredFile)
     local = expected.run.model_copy(
         update={
             "stored_at": expected.run.stored_at.model_copy(
-                update={"workspace": tmp_path}
+                update={
+                    "snapshot": expected.run.stored_at.snapshot.model_copy(
+                        update={"workspace": tmp_path}
+                    )
+                }
             )
         }
     )
@@ -827,7 +832,10 @@ def test_stage_api_matches_cli_and_mcp(
     reference = RunFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(workspace=root, commit="b" * 64, path="resolved.yaml"),
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=root, commit="b" * 64),
+            path="resolved.yaml",
+        ),
     )
     result = SimpleNamespace(
         run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -917,8 +925,9 @@ def test_run_api_uses_verified_execution_identity(
     reference = RunFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=tmp_path, commit="b" * 64, path="resolved.yaml"
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="b" * 64),
+            path="resolved.yaml",
         ),
     )
     result = SimpleNamespace(
@@ -1046,8 +1055,9 @@ def test_api_failed_run_retains_durable_recovery_handles(
     reference = RunFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=tmp_path, commit="b" * 64, path="resolved.yaml"
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="b" * 64),
+            path="resolved.yaml",
         ),
     )
     attempt = SimpleNamespace(

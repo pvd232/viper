@@ -33,7 +33,7 @@ from .api import (
     requires_git_root,
     result_json_bytes,
 )
-from .references import LocalFileRef, LocalStageResultSnapshotRef, snapshot_for
+from .references import LocalStageResultSnapshotRef, is_local_file
 from .repository import RootError, resolve_path, resolve_root
 from .storage import ArtifactStore
 
@@ -161,11 +161,13 @@ def _workspace_path(root: Path, path: Path) -> Path:
 
 def _check_references(root: Path, value: object, *, discover: bool) -> None:
     """Check original references within the startup workspace's storage scope."""
-    if isinstance(value, (LocalFileRef, LocalStageResultSnapshotRef)):
-        if value.workspace == root:
-            _workspace_path(root, root / value.store)
+    if is_local_file(value) or isinstance(value, LocalStageResultSnapshotRef):
+        source = (
+            value if isinstance(value, LocalStageResultSnapshotRef) else value.snapshot
+        )
+        if source.workspace == root:
+            _workspace_path(root, root / source.store)
             return
-        source = snapshot_for(value) if isinstance(value, LocalFileRef) else value
         try:
             record = StorageRegistry(root).snapshot(source)
             if record is None and discover:
@@ -173,7 +175,7 @@ def _check_references(root: Path, value: object, *, discover: bool) -> None:
         except (StorageRegistryError, ViperCloudError, OSError, ValueError) as exc:
             raise ValueError("local reference inventory is unavailable") from exc
         if record is None or (
-            isinstance(value, LocalFileRef)
+            is_local_file(value)
             and value.path
             not in {member.path for member in record.inventory.source_files}
         ):

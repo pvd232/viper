@@ -38,6 +38,7 @@ from viper.api import (
     catalog_refresh,
 )
 from viper.api import execute_benchmark as execute_benchmark_application
+from viper.artifact_values import StageArtifactRef
 from viper.benchmark import (
     ArtifactComparisonReceipt,
     BenchmarkResult,
@@ -60,18 +61,21 @@ from viper.evidence import (
 from viper.execution._benchmark import benchmark
 from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import BenchmarkExecutionResult, ConfirmationRunResult
-from viper.inputs import FutureInputRef, StoredInputRef
+from viper.inputs import StoredInputRef
 from viper.metrics import FloatComparator
 from viper.outputs import OutputSpec
 from viper.references import (
     ArtifactRef,
     BenchmarkFile,
     BenchmarkSpecFile,
-    LocalFileRef,
+    LocalStageResultSnapshotRef,
     PointerFile,
     ResolvedFileRef,
     RunFile,
     StageResultSnapshotRef,
+    StoredFile,
+    is_local_file,
+    snapshot_for,
 )
 from viper.roles import DataRole
 from viper.runs import AttemptFile, RunStageRef
@@ -86,9 +90,10 @@ def _file(path: str) -> ResolvedFileRef:
     return ResolvedFileRef(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit="b" * 64
+            ),
             path=path,
         ),
     )
@@ -100,9 +105,10 @@ def _pointer(path: str) -> PointerFile:
     return PointerFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit="b" * 64
+            ),
             path=f".viper/pointers/{'a' * 64}/benchmark/{output_name}.pointer.yaml",
         ),
     )
@@ -286,7 +292,7 @@ def test_benchmark_reuses_verified_execution(
 
     def fetch(location):
         """Read newly published local records and immutable fixture records."""
-        if isinstance(location, LocalFileRef):
+        if is_local_file(location):
             return ArtifactStore(tmp_path).read(location)
         return store.fetch(location)
 
@@ -506,8 +512,8 @@ def test_benchmark_rejects_live_download_even_when_pinned(
         "build": plan.stages["build"].model_copy(
             update={
                 "inputs": {
-                    "dataset": FutureInputRef(
-                        kind="future", producer_stage_id="acquire", name="dataset"
+                    "dataset": StageArtifactRef(
+                        stage_id="acquire", artifact_name="dataset"
                     )
                 }
             }
@@ -624,7 +630,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     local = ArtifactStore(root)
     member = snapshot_file(terminal.relative_to(root).as_posix(), raw)
     source = TypeAdapter(StageResultSnapshotRef).validate_python(
-        original.stored_at.model_dump(exclude={"path"})
+        snapshot_for(original.stored_at)
     )
     local.registry.register_snapshot(
         SnapshotSources(
@@ -639,7 +645,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
 
     def fetch(location):
         """Read local registered bytes or the fixture's immutable remote bytes."""
-        if isinstance(location, LocalFileRef):
+        if is_local_file(location):
             return local.read(location)
         return store.fetch(location)
 

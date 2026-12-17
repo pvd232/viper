@@ -55,22 +55,23 @@ from viper.references import (
     BenchmarkFile,
     CloudFileRef,
     CloudStageResultSnapshotRef,
-    GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
-    HuggingFaceFileRef,
-    LocalFileRef,
+    HuggingFaceStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
     PlanFile,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
+    StoredFile,
+    is_gcs_file,
+    is_huggingface_file,
+    is_local_file,
 )
 from viper.runs import RunPlan, RunResult
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.storage import (
     ArtifactStore,
-    LocalStorageDestination,
     LocalStoreError,
     PublicationSource,
     StorageConfigurationError,
@@ -91,9 +92,10 @@ def _restore_file(path: str) -> ResolvedFileRef:
     return ResolvedFileRef(
         sha256=hashlib.sha256(payload).hexdigest(),
         bytes=len(payload),
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="a" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit="a" * 64
+            ),
             path=path,
         ),
     )
@@ -102,7 +104,7 @@ def _restore_file(path: str) -> ResolvedFileRef:
 def _install_remote_bytes(
     monkeypatch: pytest.MonkeyPatch,
     payload: bytes,
-    fetches: list[HuggingFaceFileRef],
+    fetches: list[StoredFile[HuggingFaceStageResultSnapshotRef]],
     reference: ResolvedFileRef,
 ) -> None:
     """Route one complete immutable HF inventory through a fake cloud facade."""
@@ -117,7 +119,9 @@ def _install_remote_bytes(
 
         provider = Mock(spec=ViperCloudProvider)
 
-        def fetch(self, location: HuggingFaceFileRef) -> bytes:
+        def fetch(
+            self, location: StoredFile[HuggingFaceStageResultSnapshotRef]
+        ) -> bytes:
             """Return the selected payload and record its transport request."""
             fetches.append(location)
             return payload
@@ -130,7 +134,7 @@ def _install_remote_bytes(
 
         def fetch_to_path(self, selected: ResolvedFileRef, destination: Path) -> Path:
             """Verify bytes before satisfying the cloud path-transfer contract."""
-            assert isinstance(selected.stored_at, HuggingFaceFileRef)
+            assert is_huggingface_file(selected.stored_at)
             raw = verify_resolved_file_bytes(selected, self.fetch(selected.stored_at))
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(raw)
@@ -264,12 +268,14 @@ def _cloud_terminal(root: Path, terminal: Path) -> RunFile:
     return RunFile.at(
         sha256=member.sha256,
         bytes=member.bytes,
-        stored_at=GcsFileRef(
-            bucket=source.bucket,
-            prefix=source.prefix,
-            owner=source.owner,
-            workspace=source.workspace,
-            revision=source.revision,
+        stored_at=StoredFile(
+            snapshot=GcsStageResultSnapshotRef(
+                bucket=source.bucket,
+                prefix=source.prefix,
+                owner=source.owner,
+                workspace=source.workspace,
+                revision=source.revision,
+            ),
             path=member.path,
         ),
     )
@@ -290,9 +296,16 @@ def test_resolve_run_reference_rejects_stale_cloud_pointer(
     """Reject a pointer that names a different original cloud revision."""
     terminal = _saved_terminal(tmp_path)
     reference = _cloud_terminal(tmp_path, terminal)
+    assert isinstance(reference.stored_at, StoredFile)
     reference = reference.model_copy(
         update={
-            "stored_at": reference.stored_at.model_copy(update={"revision": "b" * 64})
+            "stored_at": reference.stored_at.model_copy(
+                update={
+                    "snapshot": reference.stored_at.snapshot.model_copy(
+                        update={"revision": "b" * 64}
+                    )
+                }
+            )
         }
     )
     persist_terminal_reference(terminal, reference)
@@ -325,20 +338,29 @@ def test_terminal_reference_rejects_an_unverified_replacement(tmp_path: Path) ->
     failed = RunFile.at(
         sha256=hashlib.sha256(terminal.read_bytes()).hexdigest(),
         bytes=terminal.stat().st_size,
-        stored_at=GcsFileRef(
-            bucket="test-bucket",
-            prefix="viper",
-            owner="machina",
-            workspace="models",
-            revision="a" * 64,
+        stored_at=StoredFile(
+            snapshot=GcsStageResultSnapshotRef(
+                bucket="test-bucket",
+                prefix="viper",
+                owner="machina",
+                workspace="models",
+                revision="a" * 64,
+            ),
             path="runs/example/resolved.yaml",
         ),
     )
     persist_terminal_reference(terminal, failed)
+    assert isinstance(failed.stored_at, StoredFile)
     succeeded = failed.model_copy(
         update={
             "sha256": "b" * 64,
-            "stored_at": failed.stored_at.model_copy(update={"revision": "c" * 64}),
+            "stored_at": failed.stored_at.model_copy(
+                update={
+                    "snapshot": failed.stored_at.snapshot.model_copy(
+                        update={"revision": "c" * 64}
+                    )
+                }
+            ),
         }
     )
 
@@ -468,10 +490,10 @@ def test_run_fetcher_checks_download_before_caching(
     reference = ResolvedFileRef(
         sha256=hashlib.sha256(original).hexdigest(),
         bytes=len(original),
-        stored_at=HuggingFaceFileRef(
-            repository="example/evidence",
-            repo_type="model",
-            commit="a" * 40,
+        stored_at=StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository="example/evidence", repo_type="model", commit="a" * 40
+            ),
             path="evidence.bin",
         ),
     )
@@ -506,8 +528,8 @@ def test_local_publication_preserves_revision(
     payloads = {"evidence.bin": b"evidence", "run.yaml": b"status: succeeded\n"}
     references = store.resolved_files(payloads)
     for reference in references:
-        assert isinstance(reference.stored_at, LocalFileRef)
-        assert reference.stored_at.commit == (
+        assert is_local_file(reference.stored_at)
+        assert reference.stored_at.snapshot.commit == (
             "6b3583517f00a98549be453449c91a372b034a870bd1616958e6a0fdc2e0b298"
         )
         assert store.read(reference.stored_at) == payloads[reference.stored_at.path]
@@ -571,9 +593,10 @@ def test_storage_publishes_and_retrieves_one_content_revision(
     assert first_commit == second_commit
     assert (
         store.read(
-            LocalFileRef(
-                workspace=store.repository_root,
-                commit=first_commit,
+            StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=store.repository_root, commit=first_commit
+                ),
                 path="experiments/example/artifacts/parameters.bin",
             )
         )
@@ -592,8 +615,13 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         self.uploads: dict[tuple[str, str, str, str], bytes] = {}
         self.sealed: dict[tuple[str, str, str], tuple[SnapshotFileRef, ...]] = {}
         self.upload_calls: list[tuple[str, str, str, str]] = []
-        self.copy_calls: list[tuple[GcsFileRef, GcsFileRef]] = []
-        self.fetch_to_path_calls: list[GcsFileRef] = []
+        self.copy_calls: list[
+            tuple[
+                StoredFile[GcsStageResultSnapshotRef],
+                StoredFile[GcsStageResultSnapshotRef],
+            ]
+        ] = []
+        self.fetch_to_path_calls: list[StoredFile[GcsStageResultSnapshotRef]] = []
         self.discovery: dict[tuple[str, str, str], bytes] = {}
         self.rejected_seals = rejected_seals
         self.seal_calls = 0
@@ -649,21 +677,35 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
     def copy(
         self,
         *,
-        source: GcsFileRef,
-        target: GcsFileRef,
+        source: StoredFile[GcsStageResultSnapshotRef],
+        target: StoredFile[GcsStageResultSnapshotRef],
         sha256: SHA256,
         bytes: int,
     ) -> None:
         """Reuse one sealed payload under a target revision and path."""
-        assert (source.owner, source.workspace, source.revision) in self.sealed
+        assert (
+            source.snapshot.owner,
+            source.snapshot.workspace,
+            source.snapshot.revision,
+        ) in self.sealed
         raw = self.uploads[
-            (source.owner, source.workspace, source.revision, source.path)
+            (
+                source.snapshot.owner,
+                source.snapshot.workspace,
+                source.snapshot.revision,
+                source.path,
+            )
         ]
         assert len(raw) == bytes
         assert hashlib.sha256(raw).hexdigest() == sha256
-        self.uploads[(target.owner, target.workspace, target.revision, target.path)] = (
-            raw
-        )
+        self.uploads[
+            (
+                target.snapshot.owner,
+                target.snapshot.workspace,
+                target.snapshot.revision,
+                target.path,
+            )
+        ] = raw
         self.copy_calls.append((source, target))
 
     def seal(
@@ -682,11 +724,20 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
 
     def fetch(self, location: CloudFileRef) -> bytes:
         """Read a file only when its revision is sealed."""
-        assert isinstance(location, GcsFileRef)
-        if (location.owner, location.workspace, location.revision) not in self.sealed:
+        assert is_gcs_file(location)
+        if (
+            location.snapshot.owner,
+            location.snapshot.workspace,
+            location.snapshot.revision,
+        ) not in self.sealed:
             raise FileNotFoundError("revision is not sealed")
         return self.uploads[
-            (location.owner, location.workspace, location.revision, location.path)
+            (
+                location.snapshot.owner,
+                location.snapshot.workspace,
+                location.snapshot.revision,
+                location.path,
+            )
         ]
 
     def fetch_to_path(
@@ -696,7 +747,7 @@ class InMemoryViperCloudProvider(ViperCloudProvider):
         destination: Path,
     ) -> Path:
         """Write one sealed in-memory file to the selected test path."""
-        assert isinstance(location, GcsFileRef)
+        assert is_gcs_file(location)
         assert identity.path == location.path
         self.fetch_to_path_calls.append(location)
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -811,7 +862,7 @@ def test_cloud_publication_is_atomic_and_retryable(
         destination=destination,
     )
     location = references["runs/example/journal.jsonl"].stored_at
-    assert isinstance(location, GcsFileRef)
+    assert is_gcs_file(location)
     assert client.fetch(location) == b'{"state":"terminal"}\n'
 
 
@@ -827,27 +878,29 @@ def test_cloud_fetcher_retrieves_the_selected_sealed_file(
         sha256=hashlib.sha256(raw).hexdigest(),
         bytes=len(raw),
     )
-    location = GcsFileRef(
-        bucket=client.bucket,
-        prefix=client.prefix,
-        owner="machina",
-        workspace="weekend_models",
-        revision=manifest_revision((member,)),
+    location = StoredFile(
+        snapshot=GcsStageResultSnapshotRef(
+            bucket=client.bucket,
+            prefix=client.prefix,
+            owner="machina",
+            workspace="weekend_models",
+            revision=manifest_revision((member,)),
+        ),
         path=member.path,
     )
     client.upload(
-        owner=location.owner,
-        workspace=location.workspace,
-        revision=location.revision,
+        owner=location.snapshot.owner,
+        workspace=location.snapshot.workspace,
+        revision=location.snapshot.revision,
         path=location.path,
         source=raw,
         sha256=member.sha256,
         bytes=member.bytes,
     )
     client.seal(
-        owner=location.owner,
-        workspace=location.workspace,
-        revision=location.revision,
+        owner=location.snapshot.owner,
+        workspace=location.snapshot.workspace,
+        revision=location.snapshot.revision,
         files=(member,),
     )
     fetcher = RunFetcher(
@@ -893,10 +946,10 @@ def test_storage_resolved_files_share_one_revision(tmp_path: Path) -> None:
 
     locations = tuple(reference.stored_at for reference in references)
     local_locations = tuple(
-        location for location in locations if isinstance(location, LocalFileRef)
+        location for location in locations if is_local_file(location)
     )
     assert len(local_locations) == len(locations)
-    commits = {location.commit for location in local_locations}
+    commits = {location.snapshot.commit for location in local_locations}
     assert len(commits) == 1
     assert all(store.read(reference.stored_at) for reference in references)
 
@@ -923,7 +976,7 @@ def test_storage_settings_parse_local_and_cloud_destinations(tmp_path: Path) -> 
     marker.write_text("[workspace]\nschema_version = 2\n", encoding="utf-8")
 
     local = load_storage_settings(tmp_path)
-    assert local == StorageSettings(destination=LocalStorageDestination())
+    assert local == StorageSettings(destination="local")
     assert StorageSettings.model_validate_json(local.model_dump_json()) == local
 
     marker.write_text(
@@ -946,7 +999,7 @@ def test_storage_settings_parse_local_and_cloud_destinations(tmp_path: Path) -> 
         encoding="utf-8",
     )
     configured_local = load_storage_settings(tmp_path)
-    assert configured_local.destination == LocalStorageDestination()
+    assert configured_local.destination == "local"
     assert configured_local.repository == GcsRepository(bucket="test-bucket")
 
     marker.write_text(
@@ -1001,7 +1054,7 @@ def test_local_publishers_share_destination_neutral_interface(
     artifact = tmp_path / "artifacts" / "model.bin"
     artifact.parent.mkdir()
     artifact.write_bytes(b"parameters")
-    destination = LocalStorageDestination()
+    destination = "local"
 
     snapshot, published_files = ArtifactStore(tmp_path).capture(
         {
@@ -1046,14 +1099,14 @@ def test_bind_run_destination_is_idempotent_and_rejects_change(
         "[workspace]\nschema_version = 2\n",
         encoding="utf-8",
     )
-    local = LocalStorageDestination()
+    local = "local"
 
     assert bind_run_destination(tmp_path, RUN_ID, local) == local
     assert bind_run_destination(tmp_path, RUN_ID, local) == local
     destination_path = (
         tmp_path / ".viper" / "workspaces" / RUN_ID / "storage-destination.json"
     )
-    assert destination_path.read_bytes() == b'{"kind":"local"}\n'
+    assert destination_path.read_bytes() == b'"local"\n'
 
     with pytest.raises(StorageConfigurationError, match="storage_destination_changed"):
         bind_run_destination(

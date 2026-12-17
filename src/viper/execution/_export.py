@@ -27,7 +27,6 @@ from ..references import (
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
-    StorageModel,
     StorageRef,
     snapshot_location,
 )
@@ -79,7 +78,7 @@ class _RecordingFetcher:
         self.snapshots: dict[str, tuple[str, ...]] = {}
         self.snapshot_paths: dict[str, tuple[RelPath, ...]] = {}
 
-    def __call__(self, location: StorageModel) -> bytes:
+    def __call__(self, location: StorageRef) -> bytes:
         """Retrieve and retain one payload by its complete storage locator."""
         source = location.model_dump(mode="json")
         key = _source_key(source)
@@ -193,7 +192,7 @@ class _BundleFetcher:
             snapshot.source_sha256: snapshot.members for snapshot in manifest.snapshots
         }
 
-    def __call__(self, location: StorageModel) -> bytes:
+    def __call__(self, location: StorageRef) -> bytes:
         """Read one bound object or reject the absent original location."""
         return self._read_local(location.model_dump(mode="json"))
 

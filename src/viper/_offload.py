@@ -75,16 +75,6 @@ class PublicationStatus(ProtocolModel):
     error: str | None = None
 
 
-class _Location(ProtocolModel):
-    """Select one observed local copy for later policy checks."""
-
-    reference: ResolvedFileRef
-    location: LocalSource
-
-
-Location = _Location
-
-
 class Operation(ProtocolModel):
     """Persist one workflow's collection boundary and publication outcome."""
 
@@ -94,7 +84,7 @@ class Operation(ProtocolModel):
     targets: tuple[PublicationTarget, ...]
     status: Literal["running", "succeeded", "failed"] = "running"
     refs: tuple[ResolvedFileRef, ...] = ()
-    locations: tuple[Location, ...] = ()
+    locations: tuple[tuple[ResolvedFileRef, LocalSource], ...] = ()
     jobs: tuple[SHA256, ...] = ()
     terminals: dict[RelPath, RunFile | BenchmarkFile] = Field(default_factory=dict)
     published: bool = False
@@ -307,7 +297,7 @@ class PublicationSession:
         self._readers: dict[tuple[Path, str], WorkflowReaders] = {}
         self._refs: dict[str, ResolvedFileRef] = {}
         self._terminals: dict[RelPath, RunFile | BenchmarkFile] = {}
-        self._locations: dict[str, Location] = {}
+        self._locations: dict[tuple[str, str], tuple[ResolvedFileRef, LocalSource]] = {}
         self.verified_files: VerifiedFiles = {}
         self.enrolled_runs: dict[
             tuple[RunFile, BenchmarkFile | None, VerificationPolicy],
@@ -360,8 +350,10 @@ class PublicationSession:
             bytes=reference.bytes,
             stored_at=reference.stored_at,
         )
-        selection = Location(reference=base, location=location)
-        self._locations[document_digest(selection)] = selection
+        self._locations[document_digest(base), document_digest(location)] = (
+            base,
+            location,
+        )
 
     def has_verified_copies(self, inventory: SnapshotInventory) -> bool:
         """Return whether every publication target has a verified snapshot copy."""
@@ -487,8 +479,8 @@ class PublicationSession:
                     }
                     refs.update(self._refs)
                     locations = {
-                        document_digest(selection): selection
-                        for selection in operation.locations
+                        (document_digest(ref), document_digest(source)): (ref, source)
+                        for ref, source in operation.locations
                     }
                     locations.update(self._locations)
                     operation = operation.model_copy(
@@ -516,8 +508,7 @@ class PublicationSession:
         """Avoid starting a drainer when local-only work has nothing to offload."""
         registry = StorageRegistry(self.root, self.store)
         seen = set()
-        for selected in self._locations.values():
-            reference = selected.reference
+        for reference, _ in self._locations.values():
             identity = (reference.sha256, reference.bytes)
             if identity in seen:
                 continue

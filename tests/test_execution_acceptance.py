@@ -9,7 +9,7 @@ import pytest
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper.execution._publication import publish_attempt_files
 from viper.journal import DurableJournal
-from viper.references import GcsFileRef
+from viper.references import is_gcs_file
 from viper.storage import ViperCloudDestination
 
 
@@ -47,6 +47,6 @@ def test_attempt_publishes_evidence_to_selected_destination(
         verifications[0].stored_at,
         logs[0].stored_at,
     )
-    assert all(isinstance(item, GcsFileRef) for item in stored)
+    assert all(is_gcs_file(item) for item in stored)
     assert (tmp_path / ".viper/store/registry.sqlite3").is_file()
     assert not (tmp_path / ".viper/store/objects").exists()

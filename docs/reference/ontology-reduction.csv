@@ -45,7 +45,7 @@ _occurrence.py,ObservationModel,ordinal field binding outcome,_occurrence.py,Obs
 _offload.py,PublicationError,,_offload.py,PublicationError,failure,,identity,
 _offload.py,PublicationRetryError,,_offload.py,PublicationRetryError,failure,,identity,
 _offload.py,PublicationStatus,operation_path status completed total error,_offload.py,PublicationStatus,view,operation_path=fields status=fields completed=fields total=fields error=fields,identity,
-_offload.py,_Location,reference location,_offload.py,_Location,locator,reference=storage location=storage,identity,
+_offload.py,_Location,reference location,_offload.py,Operation,value,id=value root=storage store=value targets=value status=value refs=value locations=value jobs=value terminals=value published=value cleaned=value attempts=evidence ready_at=value error=value,derived,Keep observed copies paired with the exact reference until cleanup
 _offload.py,Operation,id root store targets status refs locations jobs terminals published cleaned attempts ready_at error,_offload.py,Operation,value,id=value root=storage store=value targets=value status=value refs=value locations=value jobs=value terminals=value published=value cleaned=value attempts=evidence ready_at=value error=value,identity,
 _offload.py,PublicationJob,inventory status attempts ready_at copies error,_offload.py,PublicationJob,execution,inventory=source status=context attempts=evidence ready_at=context copies=storage error=context,identity,
 _offload.py,PublicationSession,,_offload.py,PublicationSession,execution,,identity,
@@ -168,7 +168,7 @@ _schema.py,ProtocolModel,,_schema.py,ProtocolModel,representation,,identity,
 _source.py,RunFetcher,,_source.py,RunFetcher,implementation,,identity,
 _storage_locks.py,PayloadLocks,,_storage_locks.py,PayloadLocks,implementation,,identity,
 _storage_locks.py,WorkflowReaders,,_storage_locks.py,WorkflowReaders,implementation,,identity,
-_storage_registry.py,_ArtifactVersion,source selection,_storage_registry.py,_ArtifactVersion,reference,source=source selection=selector,identity,
+_storage_registry.py,_ArtifactVersion,source selection,_storage_registry.py,StorageRegistry,implementation,,derived,Derive the retention index from snapshot address and typed selection at lookup
 _storage_registry.py,StorageRegistryError,,_storage_registry.py,StorageRegistryError,failure,,identity,
 _storage_registry.py,StorageRegistry,,_storage_registry.py,StorageRegistry,implementation,,identity,
 _subprocess.py,Popen,,_subprocess.py,Popen,implementation,,identity,
@@ -274,7 +274,7 @@ artifact_loaders.py,ArtifactLoaderWorkerResult,validation error,artifact_loaders
 artifact_values.py,StageArtifactRef,stage_id artifact_name,artifact_values.py,StageArtifactRef,reference,stage_id=producer artifact_name=selector,identity,
 artifact_values.py,ArtifactPointer,schema_version run artifact benchmark_result,artifact_values.py,ArtifactPointer,reference,schema_version=context run=producer artifact=source benchmark_result=source,identity,
 artifact_values.py,ResolvedSingleFileArtifact,kind relative_path file,artifact_values.py,ResolvedSingleFileArtifact,evidence,kind=context relative_path=evidence file=storage,identity,
-artifact_values.py,ResolvedBundleMember,relative_path file,artifact_values.py,ResolvedBundleMember,evidence,relative_path=evidence file=storage,identity,
+artifact_values.py,ResolvedBundleMember,relative_path file,artifact_values.py,ResolvedSingleFileArtifact,evidence,kind=context relative_path=evidence file=storage,derived,A bundle retains a nonempty ordered collection of distinct named files under its root
 artifact_values.py,ResolvedBundleArtifact,kind relative_path members,artifact_values.py,ResolvedBundleArtifact,evidence,kind=context relative_path=evidence members=evidence,identity,
 artifact_values.py,FileObject,identity _opener,artifact_values.py,FileObject,evidence,identity=source _opener=evidence,identity,
 artifacts.py,ArtifactLocalCopy,location state,artifacts.py,ArtifactLocalCopy,locator,location=storage state=storage,identity,
@@ -411,11 +411,11 @@ http.py,HttpDefinition,id config_type executables,http.py,HttpDefinition,definit
 http.py,HttpCallable,,http.py,HttpCallable,implementation,,identity,
 http.py,_BorrowedTransport,,http.py,_BorrowedTransport,implementation,,identity,
 huggingface.py,HuggingFaceProvider,,huggingface.py,HuggingFaceProvider,implementation,,identity,
-inputs.py,LocalSource,kind path,inputs.py,LocalSource,locator,kind=context path=storage,identity,
+inputs.py,LocalSource,kind path,inputs.py,ExternalInputRef,locator,kind=context source=source data_role=storage,derived,Use the validated repository path in the external input and its capture
 inputs.py,ExternalInputRef,kind source data_role,inputs.py,ExternalInputRef,locator,kind=context source=source data_role=storage,identity,
 inputs.py,ResolvedExternalInputRef,kind source file data_role,inputs.py,ResolvedExternalInputRef,locator,kind=context source=source file=storage data_role=storage,identity,
 inputs.py,StoredInputRef,kind pointer path data_role materialization,inputs.py,StoredInputRef,locator,kind=context pointer=storage path=storage data_role=storage materialization=storage,identity,
-inputs.py,FutureInputRef,kind producer_stage_id name,inputs.py,FutureInputRef,locator,kind=context producer_stage_id=storage name=selector,identity,
+inputs.py,FutureInputRef,kind producer_stage_id name,artifact_values.py,StageArtifactRef,reference,stage_id=producer artifact_name=selector,derived,Select the stage and output within the current run plan
 inputs.py,ResolvedProducerInputRef,kind producer name pointer,inputs.py,ResolvedProducerInputRef,reference,kind=context producer=producer name=selector pointer=source,identity,
 inputs.py,VerifiedDownloadSource,run_id attempt_id stage_id stage_receipt input_name request body,inputs.py,VerifiedDownloadSource,evidence,run_id=producer attempt_id=producer stage_id=producer stage_receipt=evidence input_name=evidence request=arguments body=evidence,identity,
 inputs.py,DownloadSourceNode,node_id kind,inputs.py,DownloadSourceNode,provenance,node_id=evidence kind=context,identity,
@@ -495,17 +495,17 @@ randomness.py,MainProcessRNGState,python numpy torch_cpu torch_cuda jax_keys,ran
 references.py,GitSource,kind repository commit,references.py,GitSource,locator,kind=context repository=storage commit=storage,identity,
 references.py,GitFileRef,path,references.py,GitFileRef,locator,path=storage,identity,
 references.py,ArtifactPointerRef,,references.py,Document,locator,kind=context,role_required,PointerFile with required digest and length
-references.py,HuggingFaceFileRef,kind repository commit path repo_type,references.py,HuggingFaceFileRef,locator,kind=context repository=storage commit=storage path=storage repo_type=storage,identity,
-references.py,LocalFileRef,kind workspace store commit path,references.py,LocalFileRef,locator,kind=context workspace=storage store=storage commit=storage path=storage,identity,
+references.py,HuggingFaceFileRef,kind repository commit path repo_type,references.py,StoredFile,locator,snapshot=storage path=selector,derived,Pair the pinned Hugging Face snapshot with the original member path
+references.py,LocalFileRef,kind workspace store commit path,references.py,StoredFile,locator,snapshot=storage path=selector,derived,Pair the pinned local snapshot with the original member path
 references.py,LocalStageResultSnapshotRef,kind workspace store commit,references.py,LocalStageResultSnapshotRef,locator,kind=context workspace=storage store=storage commit=storage,identity,
 references.py,HuggingFaceStageResultSnapshotRef,kind repository commit repo_type,references.py,HuggingFaceStageResultSnapshotRef,locator,kind=context repository=storage commit=storage repo_type=storage,identity,
-references.py,GcsFileRef,kind bucket prefix owner workspace revision path,references.py,GcsFileRef,locator,kind=context bucket=storage prefix=storage owner=producer workspace=storage revision=storage path=storage,identity,
+references.py,GcsFileRef,kind bucket prefix owner workspace revision path,references.py,StoredFile,locator,snapshot=storage path=selector,derived,Pair the pinned GCS snapshot with the original member path
 references.py,GcsStageResultSnapshotRef,kind bucket prefix owner workspace revision,references.py,GcsStageResultSnapshotRef,locator,kind=context bucket=storage prefix=storage owner=producer workspace=storage revision=storage,identity,
 references.py,FileIdentity,sha256 bytes,references.py,FileIdentity,representation,sha256=source bytes=value,identity,
 references.py,CallableRef,path symbol sha256 bytes,references.py,CallableRef,reference,path=storage symbol=source sha256=source bytes=source,identity,
 references.py,ResolvedFileRef,stored_at,references.py,ResolvedFileRef,locator,stored_at=storage,identity,
 references.py,SnapshotFileRef,path,references.py,SnapshotFileRef,locator,path=storage,identity,
-references.py,ResolvedGitFileRef,stored_at,references.py,ResolvedGitFileRef,locator,stored_at=storage,identity,
+references.py,ResolvedGitFileRef,stored_at,references.py,ResolvedFileRef,locator,stored_at=storage,derived,Specialize the verified file to GitFileRef at every Git-only boundary
 references.py,StageResultRef,stage_id snapshot resolved_spec,references.py,StageResultRef,reference,stage_id=producer snapshot=source resolved_spec=source,identity,
 references.py,ResolvedStageInvocationRef,kind,references.py,Document,locator,kind=context,role_required,InvocationFile
 references.py,ResolvedArtifactPointerRef,kind,references.py,Document,locator,kind=context,role_required,PointerFile
@@ -564,9 +564,9 @@ runtime.py,ExecutionPolicyRef,mode version,runs.py,RunPlan,definition,schema_ver
 runtime.py,GeneratorInitializationReceipt,family seed name device_index state_sha256 jax_implementation,runtime.py,GeneratorInitializationReceipt,evidence,family=evidence seed=evidence name=evidence device_index=evidence state_sha256=evidence jax_implementation=evidence,identity,
 runtime.py,PythonEnvSpec,python_version distributions,runtime.py,PythonEnvSpec,definition,python_version=definition distributions=definition,identity,
 runtime.py,GCEEnvSpec,kind provisioning machine_type compute lockfile python_env,runtime.py,GCEEnvironment,definition,kind=context provisioning=definition machine_type=definition compute=definition lockfile=definition python_env=definition,role_required,GCEEnvironment[GitFileRef]
-runtime.py,ResolvedGCEEnv,kind provisioning machine_type compute lockfile python_env,runtime.py,GCEEnvironment,definition,kind=context provisioning=definition machine_type=definition compute=definition lockfile=definition python_env=definition,role_required,GCEEnvironment[ResolvedGitFileRef]
+runtime.py,ResolvedGCEEnv,kind provisioning machine_type compute lockfile python_env,runtime.py,GCEEnvironment,definition,kind=context provisioning=definition machine_type=definition compute=definition lockfile=definition python_env=definition,role_required,GCEEnvironment[ResolvedFileRef[GitFileRef]]
 runtime.py,LocalEnvSpec,kind compute lockfile python_env,runtime.py,LocalEnvironment,definition,kind=context compute=definition lockfile=definition python_env=definition,role_required,LocalEnvironment[GitFileRef]
-runtime.py,ResolvedLocalEnv,kind compute lockfile python_env,runtime.py,LocalEnvironment,definition,kind=context compute=definition lockfile=definition python_env=definition,role_required,LocalEnvironment[ResolvedGitFileRef]
+runtime.py,ResolvedLocalEnv,kind compute lockfile python_env,runtime.py,LocalEnvironment,definition,kind=context compute=definition lockfile=definition python_env=definition,role_required,LocalEnvironment[ResolvedFileRef[GitFileRef]]
 runtime.py,TorchCUDAControls,linalg_library blas_library nvidia_tf32_override torch_allow_tf32_cublas_override,runtime.py,TorchCUDAControls,policy,linalg_library=constraints blas_library=constraints nvidia_tf32_override=constraints torch_allow_tf32_cublas_override=constraints,identity,
 runtime.py,RuntimeControlsReceipt,backend cuda deterministic_algorithms deterministic_warn_only cudnn_deterministic cudnn_benchmark cudnn_allow_tf32 float32_matmul_precision torch_intraop_threads torch_interop_threads autocast_enabled autocast_dtype,runtime.py,RuntimeControlsReceipt,evidence,backend=evidence cuda=evidence deterministic_algorithms=evidence deterministic_warn_only=evidence cudnn_deterministic=evidence cudnn_benchmark=evidence cudnn_allow_tf32=evidence float32_matmul_precision=evidence torch_intraop_threads=evidence torch_interop_threads=evidence autocast_enabled=evidence autocast_dtype=evidence,identity,
 runtime.py,NumPyRuntimeControlsReceipt,framework backend,runtime.py,ProcessStartupReceipt,execution,env=context observed_controls=context reproducibility=context generators=context,derived,Use the numpy alternative of observed controls and check the CPU independently
@@ -606,7 +606,7 @@ stages.py,StageDefinition,kind config_type,stages.py,StageDefinition,definition,
 stages.py,StageDefinitionError,,stages.py,StageDefinitionError,failure,,identity,
 storage.py,LocalStoreError,,storage.py,LocalStoreError,failure,,identity,
 storage.py,StorageConfigurationError,,storage.py,StorageConfigurationError,failure,,identity,
-storage.py,LocalStorageDestination,kind,storage.py,LocalStorageDestination,locator,kind=context,identity,
+storage.py,LocalStorageDestination,kind,storage.py,StorageSettings,policy,destination=storage repository=storage offload=constraints,derived,Use the local tag of the destination alternative
 storage.py,StorageSettings,destination repository offload,storage.py,StorageSettings,policy,destination=storage repository=storage offload=constraints,identity,
 storage.py,RunPromotionPolicy,hosts,storage.py,RunPromotionPolicy,policy,hosts=constraints,identity,
 storage.py,TransferLimits,staging_bytes cache_bytes connections,storage.py,TransferLimits,policy,staging_bytes=constraints cache_bytes=constraints connections=constraints,identity,

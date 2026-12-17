@@ -35,7 +35,7 @@ from .references import ResolvedFileRef, RunFile
 from .repository import read_source, resolve_execution_path, resolve_path
 from .runs import RunResult
 from .serialization import document_digest, parse_yaml_bytes
-from .storage import ArtifactStore, LocalStorageDestination, storage_root
+from .storage import ArtifactStore, storage_root
 from .verification import verify_run_result
 
 _LOGGER = logging.getLogger(__name__)
@@ -271,7 +271,7 @@ def publish_completed_journal(
     path = resolve_path(root, relative, operation="read")
     raw = path.read_bytes()
     passages = parse_journal(raw)
-    destination = LocalStorageDestination()
+    destination = "local"
     source_path = f"knowledge/journals/{hashlib.sha256(raw).hexdigest()}.md"
     source = ArtifactStore(root).write(
         {source_path: raw},

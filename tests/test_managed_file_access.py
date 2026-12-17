@@ -30,7 +30,12 @@ from viper.execution._stage import (
 )
 from viper.metrics import MetricDependency, MetricSpec, ResolvedMetricDependency
 from viper.outputs import OutputSpec
-from viper.references import FileIdentity, LocalFileRef, ResolvedFileRef
+from viper.references import (
+    FileIdentity,
+    LocalStageResultSnapshotRef,
+    ResolvedFileRef,
+    StoredFile,
+)
 from viper.reuse import ReuseFileIdentity, ReuseInputIdentity
 from viper.stages import StageApplication, StageContextBinding
 from viper.workspace import attempt_output_paths
@@ -200,7 +205,10 @@ def test_metric_child_holds_dependency_files_before_validation(
     reference = ResolvedFileRef(
         sha256=identity.sha256,
         bytes=identity.bytes,
-        stored_at=LocalFileRef(workspace=tmp_path, commit="a" * 64, path="predictions"),
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="a" * 64),
+            path="predictions",
+        ),
     )
     dependency = MetricDependency(source="artifact", name="result", data_role="test")
     store = ".viper/metric-store"

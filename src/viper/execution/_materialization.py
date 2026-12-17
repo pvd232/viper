@@ -233,21 +233,21 @@ def resolve_inputs(
     verified_runs: dict[RunFile, VerifiedProducerRun] = {}
     eager = stage.file_access == "declared"
     for name, input_ref in stage.inputs.items():
-        if input_ref.kind == "future":
-            producer = completed.get(input_ref.producer_stage_id)
+        if isinstance(input_ref, StageArtifactRef):
+            producer = completed.get(input_ref.stage_id)
             if producer is None:
                 raise RunError("future input producer has not completed")
-            producer_result = completed_results.get(input_ref.producer_stage_id)
+            producer_result = completed_results.get(input_ref.stage_id)
             if producer_result is None:
                 raise RunError("future input producer result is unavailable")
             resolved[name] = ResolvedProducerInputRef(
-                producer=producer, name=input_ref.name
+                producer=producer, name=input_ref.artifact_name
             )
             output_spec, artifact = bind_producer(
                 producer,
-                stage_specs[input_ref.producer_stage_id],
+                stage_specs[input_ref.stage_id],
                 producer_result,
-                input_ref.name,
+                input_ref.artifact_name,
             )
             materialized_path = output_spec.path
             data_role = output_spec.data_role
@@ -258,7 +258,7 @@ def resolve_inputs(
                 if eager
                 else None
             )
-        elif input_ref.kind == "external":
+        elif isinstance(input_ref, ExternalInputRef):
             resolved_input, captured_path = capture_external_input(
                 root,
                 workspace,
@@ -455,7 +455,7 @@ def capture_external_input(
     input_ref: ExternalInputRef,
 ) -> tuple[ResolvedExternalInputRef, Path]:
     """Copy one validated local source into attempt-owned custody."""
-    declared_source = root / input_ref.source.path
+    declared_source = root / input_ref.source
     if declared_source.is_symlink():
         raise RunError("input.local.capture: source must not be a symbolic link")
     try:
@@ -470,7 +470,7 @@ def capture_external_input(
         attempt_id=attempt_id,
         stage_id=stage_id,
         input_name=input_name,
-        source_path=input_ref.source.path,
+        source_path=input_ref.source,
     )
     target = root / captured_path
     if not target.resolve().is_relative_to(workspace.inputs.resolve()):
@@ -481,7 +481,7 @@ def capture_external_input(
     snapshot_path = captured_input_snapshot_path(
         stage_id=stage_id,
         input_name=input_name,
-        source_path=input_ref.source.path,
+        source_path=input_ref.source,
     )
     reference = snapshot_file(snapshot_path, raw)
     return (

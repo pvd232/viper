@@ -240,7 +240,7 @@ private def m__gcs_progress : Module :=
 private def m__git_proof : Module :=
   ⟨"_git_proof.py", [
     ⟨"GitFileProof", .evidence, ["ProtocolModel"], [
-      ⟨"reference", .evidence, (.name "ResolvedGitFileRef"), (some "Field(description='Original Git file identity.')")⟩,
+      ⟨"reference", .evidence, (.specialize "ResolvedFileRef" [(.name "GitFileRef")]), (some "Field(description='Original Git file identity.')")⟩,
       ⟨"commit_object", .evidence, (.name "str"), (some "Field(description='Raw Git commit object, encoded as hex.')")⟩,
       ⟨"tree_objects", .evidence, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "Field(min_length=1, description='Git directory objects in path order, encoded as hex.')")⟩
     ], ["_check_objects"]⟩
@@ -315,10 +315,6 @@ private def m__offload : Module :=
       ⟨"total", .fields, (.name "int"), (some "Field(ge=0)")⟩,
       ⟨"error", .fields, (.either (.name "str") (.name "None")), (some "None")⟩
     ], []⟩,
-    ⟨"_Location", .locator, ["ProtocolModel"], [
-      ⟨"reference", .storage, (.name "ResolvedFileRef"), none⟩,
-      ⟨"location", .storage, (.name "LocalSource"), none⟩
-    ], []⟩,
     ⟨"Operation", .value, ["ProtocolModel"], [
       ⟨"id", .value, (.name "str"), (some "Field(pattern='^[0-9a-f]{32}$')")⟩,
       ⟨"root", .storage, (.name "AbsolutePath"), none⟩,
@@ -326,7 +322,7 @@ private def m__offload : Module :=
       ⟨"targets", .value, (.specialize "tuple" [(.name "PublicationTarget"), (.name "...")]), none⟩,
       ⟨"status", .value, (.specialize "Literal" [(.name "'running'"), (.name "'succeeded'"), (.name "'failed'")]), (some "'running'")⟩,
       ⟨"refs", .value, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "()")⟩,
-      ⟨"locations", .value, (.specialize "tuple" [(.name "Location"), (.name "...")]), (some "()")⟩,
+      ⟨"locations", .value, (.specialize "tuple" [(.specialize "tuple" [(.name "ResolvedFileRef"), (.name "LocalSource")]), (.name "...")]), (some "()")⟩,
       ⟨"jobs", .value, (.specialize "tuple" [(.name "SHA256"), (.name "...")]), (some "()")⟩,
       ⟨"terminals", .value, (.specialize "dict" [(.name "RelPath"), (.either (.name "RunFile") (.name "BenchmarkFile"))]), (some "Field(default_factory=dict)")⟩,
       ⟨"published", .value, (.name "bool"), (some "False")⟩,
@@ -1019,10 +1015,6 @@ private def m__storage_locks : Module :=
 
 private def m__storage_registry : Module :=
   ⟨"_storage_registry.py", [
-    ⟨"_ArtifactVersion", .reference, ["ProtocolModel"], [
-      ⟨"source", .source, (.name "StageResultSnapshotRef"), (some "Field(description='Snapshot containing the artifact')")⟩,
-      ⟨"selection", .selector, (.name "_ArtifactSelection"), (some "Field(description='Stage and artifact name, or the path of one input file.')")⟩
-    ], []⟩,
     ⟨"StorageRegistryError", .failure, ["RuntimeError"], [], []⟩,
     ⟨"StorageRegistry", .implementation, [], [], ["__init__", "_transaction", "_location", "_inventory", "snapshot", "references_at", "register_frozen_plan", "frozen_plan", "_prepare", "_bind", "register_snapshot", "record_materialization", "register_artifact", "retire_materialization", "_retention", "retention", "artifact_policy", "set_retention", "artifact_files", "_artifact_files", "offload_permitted", "persist_backing", "register_backing", "_proof_bytes", "backings", "pin_source", "unpin_source", "source_is_pending", "binding", "register_verified_file", "register_git_file", "_register_file_proof", "git_file_proof", "git_file_proof_by_key", "file_backings", "locations"]⟩
   ], ["_artifact_key"]⟩
@@ -1276,20 +1268,16 @@ private def m_artifact_values : Module :=
       ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"artifact", .source, (.name "StageArtifactRef"), none⟩,
       ⟨"benchmark_result", .source, (.either (.name "BenchmarkFile") (.name "None")), (some "None")⟩
-    ], []⟩,
+    ], ["occurrence"]⟩,
     ⟨"ResolvedSingleFileArtifact", .evidence, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'file'")]), (some "'file'")⟩,
       ⟨"relative_path", .evidence, (.name "RelPath"), (some "Field(description='Workspace-relative path declared for artifact materialization.')")⟩,
       ⟨"file", .storage, (.name "SnapshotFileRef"), (some "Field(description='Immutable identity and storage path of the produced file.')")⟩
     ], []⟩,
-    ⟨"ResolvedBundleMember", .evidence, ["ProtocolModel"], [
-      ⟨"relative_path", .evidence, (.name "RelPath"), none⟩,
-      ⟨"file", .storage, (.name "SnapshotFileRef"), none⟩
-    ], []⟩,
     ⟨"ResolvedBundleArtifact", .evidence, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'bundle'")]), (some "'bundle'")⟩,
       ⟨"relative_path", .evidence, (.name "RelPath"), (some "Field(description='Workspace-relative root declared for bundle materialization.')")⟩,
-      ⟨"members", .evidence, (.specialize "tuple" [(.name "ResolvedBundleMember"), (.name "...")]), (some "Field(min_length=2, description='Ordered identities of the files beneath the output directory.')")⟩
+      ⟨"members", .evidence, (.specialize "tuple" [(.name "ResolvedSingleFileArtifact"), (.name "...")]), (some "Field(min_length=2, description='Ordered identities of the files beneath the output directory.')")⟩
     ], ["validate_member_paths"]⟩,
     ⟨"FileObject", .evidence, [], [
       ⟨"identity", .source, (.name "FileIdentity"), none⟩,
@@ -2141,18 +2129,14 @@ private def m_ids : Module :=
 
 private def m_inputs : Module :=
   ⟨"inputs.py", [
-    ⟨"LocalSource", .locator, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'local'")]), (some "'local'")⟩,
-      ⟨"path", .storage, (.name "RelPath"), none⟩
-    ], []⟩,
     ⟨"ExternalInputRef", .locator, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'external'")]), (some "'external'")⟩,
-      ⟨"source", .source, (.name "LocalSource"), none⟩,
+      ⟨"source", .source, (.name "RelPath"), none⟩,
       ⟨"data_role", .storage, (.name "DataRole"), none⟩
     ], []⟩,
     ⟨"ResolvedExternalInputRef", .locator, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'external'")]), (some "'external'")⟩,
-      ⟨"source", .source, (.name "LocalSource"), none⟩,
+      ⟨"source", .source, (.name "RelPath"), none⟩,
       ⟨"file", .storage, (.name "SnapshotFileRef"), none⟩,
       ⟨"data_role", .storage, (.name "DataRole"), none⟩
     ], []⟩,
@@ -2163,11 +2147,6 @@ private def m_inputs : Module :=
       ⟨"data_role", .storage, (.name "DataRole"), none⟩,
       ⟨"materialization", .storage, (.specialize "Literal" [(.name "'attempt_workspace'")]), (some "'attempt_workspace'")⟩
     ], ["validate_materialization_path"]⟩,
-    ⟨"FutureInputRef", .locator, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'future'")]), (some "'future'")⟩,
-      ⟨"producer_stage_id", .storage, (.name "StageId"), none⟩,
-      ⟨"name", .selector, (.name "OutputName"), none⟩
-    ], []⟩,
     ⟨"ResolvedProducerInputRef", .reference, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'producer'")]), (some "'producer'")⟩,
       ⟨"producer", .producer, (.name "StageResultRef"), none⟩,
@@ -2599,20 +2578,6 @@ private def m_references : Module :=
     ⟨"GitFileRef", .locator, ["GitSource"], [
       ⟨"path", .storage, (.name "RelPath"), none⟩
     ], []⟩,
-    ⟨"HuggingFaceFileRef", .locator, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'huggingface'")]), (some "'huggingface'")⟩,
-      ⟨"repository", .storage, (.name "NonEmptyStr"), none⟩,
-      ⟨"commit", .storage, (.name "GitCommit"), none⟩,
-      ⟨"path", .storage, (.name "RelPath"), none⟩,
-      ⟨"repo_type", .storage, (.specialize "Literal" [(.name "'model'"), (.name "'dataset'"), (.name "'space'")]), none⟩
-    ], []⟩,
-    ⟨"LocalFileRef", .locator, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'local'")]), (some "'local'")⟩,
-      ⟨"workspace", .storage, (.name "AbsolutePath"), (some "Field(description='Absolute root of the workspace that owns the local store.')")⟩,
-      ⟨"store", .storage, (.name "RelPath"), (some "'.viper/store'")⟩,
-      ⟨"commit", .storage, (.name "SHA256"), none⟩,
-      ⟨"path", .storage, (.name "RelPath"), none⟩
-    ], []⟩,
     ⟨"LocalStageResultSnapshotRef", .locator, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'local'")]), (some "Field(default='local', description='Select the repository-local storage backend.')")⟩,
       ⟨"workspace", .storage, (.name "AbsolutePath"), (some "Field(description='Absolute workspace directory beneath which store is located.')")⟩,
@@ -2625,15 +2590,6 @@ private def m_references : Module :=
       ⟨"commit", .storage, (.name "GitCommit"), (some "Field(description='Exact Git commit containing the saved file collection.')")⟩,
       ⟨"repo_type", .storage, (.specialize "Literal" [(.name "'model'"), (.name "'dataset'"), (.name "'space'")]), (some "Field(description='Hub repository category used with repository to locate the files.')")⟩
     ], []⟩,
-    ⟨"GcsFileRef", .locator, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'gcs'")]), (some "'gcs'")⟩,
-      ⟨"bucket", .storage, (.name "NonEmptyStr"), none⟩,
-      ⟨"prefix", .storage, (.name "RelPath"), (some "'viper'")⟩,
-      ⟨"owner", .producer, (.name "HumanId"), none⟩,
-      ⟨"workspace", .storage, (.name "HumanId"), none⟩,
-      ⟨"revision", .storage, (.name "SHA256"), none⟩,
-      ⟨"path", .storage, (.name "RelPath"), none⟩
-    ], []⟩,
     ⟨"GcsStageResultSnapshotRef", .locator, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'gcs'")]), (some "Field(default='gcs', description='Select the Google Cloud Storage backend.')")⟩,
       ⟨"bucket", .storage, (.name "NonEmptyStr"), (some "Field(description='GCS bucket containing the collection.')")⟩,
@@ -2641,6 +2597,10 @@ private def m_references : Module :=
       ⟨"owner", .producer, (.name "HumanId"), (some "Field(description='Owner namespace beneath prefix.')")⟩,
       ⟨"workspace", .storage, (.name "HumanId"), (some "Field(description='Logical workspace name beneath owner.')")⟩,
       ⟨"revision", .storage, (.name "SHA256"), (some "Field(description='Content-derived revision beneath owner/workspace.')")⟩
+    ], []⟩,
+    ⟨"StoredFile", .locator, ["ProtocolModel", "Generic[_Snapshot]"], [
+      ⟨"snapshot", .storage, (.name "_Snapshot"), none⟩,
+      ⟨"path", .selector, (.name "RelPath"), none⟩
     ], []⟩,
     ⟨"FileIdentity", .representation, ["ProtocolModel"], [
       ⟨"sha256", .source, (.name "SHA256"), (some "Field(description='SHA-256 digest of the file bytes.')")⟩,
@@ -2652,24 +2612,21 @@ private def m_references : Module :=
       ⟨"sha256", .source, (.name "SHA256"), none⟩,
       ⟨"bytes", .source, (.name "int"), (some "Field(gt=0)")⟩
     ], []⟩,
-    ⟨"ResolvedFileRef", .locator, ["FileIdentity"], [
-      ⟨"stored_at", .storage, (.name "StorageRef"), none⟩
+    ⟨"ResolvedFileRef", .locator, ["FileIdentity", "Generic[_Address]"], [
+      ⟨"stored_at", .storage, (.name "_Address"), none⟩
     ], ["snapshot_member"]⟩,
     ⟨"SnapshotFileRef", .locator, ["FileIdentity"], [
       ⟨"path", .storage, (.name "RelPath"), (some "Field(description='File path within the snapshot.')")⟩
-    ], []⟩,
-    ⟨"ResolvedGitFileRef", .locator, ["ResolvedFileRef"], [
-      ⟨"stored_at", .storage, (.name "GitFileRef"), none⟩
     ], []⟩,
     ⟨"StageResultRef", .reference, ["ProtocolModel"], [
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
       ⟨"snapshot", .source, (.name "StageResultSnapshotRef"), none⟩,
       ⟨"resolved_spec", .source, (.name "SnapshotFileRef"), none⟩
     ], []⟩,
-    ⟨"Document", .locator, ["ResolvedFileRef", "Generic[_Role]"], [
+    ⟨"Document", .locator, ["ResolvedFileRef[StorageRef]", "Generic[_Role]"], [
       ⟨"kind", .context, (.name "_Role"), none⟩
     ], ["at", "bind_role", "check_path"]⟩
-  ], ["git_repository_identity", "same_git_repository", "_validate_pointer_path", "output_pointer_path", "mismatch", "storage_file", "snapshot_for", "snapshot_for", "snapshot_for", "snapshot_for", "snapshot_for", "snapshot_for", "snapshot_location", "snapshot_location", "snapshot_location", "resolve_snapshot_file_ref"]⟩
+  ], ["git_repository_identity", "same_git_repository", "_validate_pointer_path", "output_pointer_path", "is_local_file", "is_cloud_file", "is_gcs_file", "is_huggingface_file", "mismatch", "storage_file", "snapshot_for", "snapshot_for", "snapshot_for", "snapshot_location", "snapshot_location", "snapshot_location", "resolve_snapshot_file_ref"]⟩
 
 private def m_repository : Module :=
   ⟨"repository.py", [
@@ -2766,7 +2723,7 @@ private def m_reuse : Module :=
     ], []⟩,
     ⟨"ExecutedStageCompletion", .execution, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'executed'")]), (some "'executed'")⟩,
-      ⟨"source", .source, (.name "ResolvedGitFileRef"), none⟩,
+      ⟨"source", .source, (.specialize "ResolvedFileRef" [(.name "GitFileRef")]), none⟩,
       ⟨"env", .context, (.name "ResolvedEnv"), none⟩,
       ⟨"execution_context", .context, (.name "ExecutionContext"), none⟩,
       ⟨"startup", .context, (.name "ProcessStartupReceipt"), none⟩,
@@ -2776,7 +2733,7 @@ private def m_reuse : Module :=
     ⟨"ReusedStageCompletion", .provenance, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'reused'")]), (some "'reused'")⟩,
       ⟨"receipt", .evidence, (.name "ReuseFile"), none⟩,
-      ⟨"lockfile", .evidence, (.name "ResolvedGitFileRef"), none⟩
+      ⟨"lockfile", .evidence, (.specialize "ResolvedFileRef" [(.name "GitFileRef")]), none⟩
     ], []⟩,
     ⟨"StageReuseCandidate", .provenance, ["ProtocolModel"], [
       ⟨"key", .selector, (.name "StageReuseKey"), none⟩,
@@ -3050,7 +3007,7 @@ private def m_serialization : Module :=
   ⟨"serialization.py", [
     ⟨"UniqueKeySafeLoader", .representation, ["yaml.SafeLoader"], [], []⟩,
     ⟨"_UniqueKeyCSafeLoader", .representation, ["yaml.CSafeLoader"], [], []⟩
-  ], ["_construct_unique_mapping", "load_stage_document", "synchronize_directory", "ensure_directory_synchronized", "synchronized_writer", "write_synchronized", "replace_synchronized", "serialize_document", "document_digest", "semantic_document_digest", "_mapping_digest", "unique_json_object", "parse_yaml_bytes", "_load_yaml", "load_stage_spec", "load_stage_result_document", "load_resolved_stage"]⟩
+  ], ["_construct_unique_mapping", "load_stage_document", "synchronize_directory", "ensure_directory_synchronized", "synchronized_writer", "write_synchronized", "replace_synchronized", "serialize_document", "document_digest", "semantic_document_digest", "mapping_digest", "unique_json_object", "parse_yaml_bytes", "_load_yaml", "load_stage_spec", "load_stage_result_document", "load_resolved_stage"]⟩
 
 private def m_stages : Module :=
   ⟨"stages.py", [
@@ -3175,11 +3132,8 @@ private def m_storage : Module :=
   ⟨"storage.py", [
     ⟨"LocalStoreError", .failure, ["RuntimeError"], [], []⟩,
     ⟨"StorageConfigurationError", .failure, ["ViperCloudError"], [], []⟩,
-    ⟨"LocalStorageDestination", .locator, ["ProtocolModel"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'local'")]), (some "Field(default='local', description='Discriminator selecting ROOT/.viper/store publication.')")⟩
-    ], []⟩,
     ⟨"StorageSettings", .policy, ["ProtocolModel"], [
-      ⟨"destination", .storage, (.name "StorageDestination"), (some "Field(default_factory=LocalStorageDestination, description='Destination used for every immutable publication in one run.')")⟩,
+      ⟨"destination", .storage, (.name "StorageDestination"), (some "Field(default='local', description='Destination used for every immutable publication in one run.')")⟩,
       ⟨"repository", .storage, (.either (.name "ViperCloudRepository") (.name "None")), (some "Field(default=None, description='Cloud repository used when destination selects ViperCloud.')")⟩,
       ⟨"offload", .constraints, (.name "bool"), (some "Field(default=False, strict=True, description='Automatically remove managed local copies after successful workflow completion, verified cloud backing, and completion of their readers.')")⟩
     ], ["require_matching_repository"]⟩,

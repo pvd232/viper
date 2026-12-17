@@ -39,7 +39,7 @@ from .randomness import (
     capture_jax_key,
     initialize_jax_keys,
 )
-from .references import GitFileRef, ResolvedGitFileRef
+from .references import GitFileRef, ResolvedFileRef
 from .resume import DataLoaderConfiguration
 from .worker import worker_python_path
 
@@ -398,7 +398,7 @@ class PythonEnvSpec(ProtocolModel):
         return self
 
 
-_Lock = TypeVar("_Lock", GitFileRef, ResolvedGitFileRef)
+_Lock = TypeVar("_Lock", GitFileRef, ResolvedFileRef[GitFileRef])
 
 
 class GCEEnvironment(ProtocolModel, Generic[_Lock]):
@@ -413,7 +413,7 @@ class GCEEnvironment(ProtocolModel, Generic[_Lock]):
 
 
 GCEEnvSpec = GCEEnvironment[GitFileRef]
-ResolvedGCEEnv = GCEEnvironment[ResolvedGitFileRef]
+ResolvedGCEEnv = GCEEnvironment[ResolvedFileRef[GitFileRef]]
 
 
 class LocalEnvironment(ProtocolModel, Generic[_Lock]):
@@ -426,7 +426,7 @@ class LocalEnvironment(ProtocolModel, Generic[_Lock]):
 
 
 LocalEnvSpec = LocalEnvironment[GitFileRef]
-ResolvedLocalEnv = LocalEnvironment[ResolvedGitFileRef]
+ResolvedLocalEnv = LocalEnvironment[ResolvedFileRef[GitFileRef]]
 
 
 EnvSpec = Annotated[

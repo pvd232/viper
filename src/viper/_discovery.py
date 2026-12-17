@@ -26,12 +26,12 @@ from .references import (
     FileIdentity,
     GitFileRef,
     GitSource,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    is_local_file,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -239,7 +239,7 @@ def register_discovery(
             record = registry.snapshot(source)
             known_inventories[source] = None if record is None else record.inventory
         inventory = known_inventories[source]
-        if isinstance(reference.stored_at, LocalFileRef) and inventory is None:
+        if is_local_file(reference.stored_at) and inventory is None:
             raise ViperCloudError("original snapshot inventory is unavailable")
         if inventory is not None and member not in inventory.source_files:
             raise ViperCloudError("reference differs from original inventory")
@@ -271,7 +271,7 @@ def register_discovery(
                 if files:
                     backing = files[0]
         if backing is None:
-            if terminal_refs and isinstance(reference.stored_at, LocalFileRef):
+            if terminal_refs and is_local_file(reference.stored_at):
                 raise MissingDiscoveryBacking(
                     reference, "result dependency has no verified cloud backing"
                 )

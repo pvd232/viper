@@ -9,10 +9,7 @@ from pydantic import ValidationError
 
 from viper._verification.attempt import _verify_effective_env
 from viper.evidence import VerificationError
-from viper.references import (
-    GitFileRef,
-    ResolvedGitFileRef,
-)
+from viper.references import GitFileRef, ResolvedFileRef
 from viper.runtime import (
     GCEEnvSpec,
     GCEHostContext,
@@ -151,7 +148,7 @@ def test_gce_environment_rejects_each_changed_identity() -> None:
         provisioning=provisioning,
         machine_type="g2-standard-12",
         compute="cpu",
-        lockfile=ResolvedGitFileRef(
+        lockfile=ResolvedFileRef[GitFileRef](
             sha256="0" * 64,
             bytes=4,
             stored_at=lockfile,

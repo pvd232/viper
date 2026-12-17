@@ -58,7 +58,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._offload.PublicationError': ('failure', ()),  # noqa: E501
     'viper._offload.PublicationRetryError': ('failure', ()),  # noqa: E501
     'viper._offload.PublicationStatus': ('view', (('fields', 'operation_path'), ('fields', 'status'), ('fields', 'completed'), ('fields', 'total'), ('fields', 'error'))),  # noqa: E501
-    'viper._offload._Location': ('locator', (('storage', 'reference'), ('storage', 'location'))),  # noqa: E501
     'viper._offload.Operation': ('value', (('value', 'id'), ('storage', 'root'), ('value', 'store'), ('value', 'targets'), ('value', 'status'), ('value', 'refs'), ('value', 'locations'), ('value', 'jobs'), ('value', 'terminals'), ('value', 'published'), ('value', 'cleaned'), ('evidence', 'attempts'), ('value', 'ready_at'), ('value', 'error'))),  # noqa: E501
     'viper._offload.PublicationJob': ('execution', (('source', 'inventory'), ('context', 'status'), ('evidence', 'attempts'), ('context', 'ready_at'), ('storage', 'copies'), ('context', 'error'))),  # noqa: E501
     'viper._offload.PublicationSession': ('execution', ()),  # noqa: E501
@@ -163,7 +162,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._source.RunFetcher': ('implementation', ()),  # noqa: E501
     'viper._storage_locks.PayloadLocks': ('implementation', ()),  # noqa: E501
     'viper._storage_locks.WorkflowReaders': ('implementation', ()),  # noqa: E501
-    'viper._storage_registry._ArtifactVersion': ('reference', (('source', 'source'), ('selector', 'selection'))),  # noqa: E501
     'viper._storage_registry.StorageRegistryError': ('failure', ()),  # noqa: E501
     'viper._storage_registry.StorageRegistry': ('implementation', ()),  # noqa: E501
     'viper._subprocess.Popen': ('implementation', ()),  # noqa: E501
@@ -204,7 +202,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.artifact_values.StageArtifactRef': ('reference', (('producer', 'stage_id'), ('selector', 'artifact_name'))),  # noqa: E501
     'viper.artifact_values.ArtifactPointer': ('reference', (('context', 'schema_version'), ('producer', 'run'), ('source', 'artifact'), ('source', 'benchmark_result'))),  # noqa: E501
     'viper.artifact_values.ResolvedSingleFileArtifact': ('evidence', (('context', 'kind'), ('evidence', 'relative_path'), ('storage', 'file'))),  # noqa: E501
-    'viper.artifact_values.ResolvedBundleMember': ('evidence', (('evidence', 'relative_path'), ('storage', 'file'))),  # noqa: E501
     'viper.artifact_values.ResolvedBundleArtifact': ('evidence', (('context', 'kind'), ('evidence', 'relative_path'), ('evidence', 'members'))),  # noqa: E501
     'viper.artifact_values.FileObject': ('evidence', (('source', 'identity'), ('evidence', '_opener'))),  # noqa: E501
     'viper.artifacts.ArtifactLocalCopy': ('locator', (('storage', 'location'), ('storage', 'state'))),  # noqa: E501
@@ -335,11 +332,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.http.HttpCallable': ('implementation', ()),  # noqa: E501
     'viper.http._BorrowedTransport': ('implementation', ()),  # noqa: E501
     'viper.huggingface.HuggingFaceProvider': ('implementation', ()),  # noqa: E501
-    'viper.inputs.LocalSource': ('locator', (('context', 'kind'), ('storage', 'path'))),  # noqa: E501
     'viper.inputs.ExternalInputRef': ('locator', (('context', 'kind'), ('source', 'source'), ('storage', 'data_role'))),  # noqa: E501
     'viper.inputs.ResolvedExternalInputRef': ('locator', (('context', 'kind'), ('source', 'source'), ('storage', 'file'), ('storage', 'data_role'))),  # noqa: E501
     'viper.inputs.StoredInputRef': ('locator', (('context', 'kind'), ('storage', 'pointer'), ('storage', 'path'), ('storage', 'data_role'), ('storage', 'materialization'))),  # noqa: E501
-    'viper.inputs.FutureInputRef': ('locator', (('context', 'kind'), ('storage', 'producer_stage_id'), ('selector', 'name'))),  # noqa: E501
     'viper.inputs.ResolvedProducerInputRef': ('reference', (('context', 'kind'), ('producer', 'producer'), ('selector', 'name'), ('source', 'pointer'))),  # noqa: E501
     'viper.inputs.VerifiedDownloadSource': ('evidence', (('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('evidence', 'stage_receipt'), ('evidence', 'input_name'), ('arguments', 'request'), ('evidence', 'body'))),  # noqa: E501
     'viper.inputs.DownloadSourceNode': ('provenance', (('evidence', 'node_id'), ('context', 'kind'))),  # noqa: E501
@@ -409,17 +404,14 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.randomness.MainProcessRNGState': ('value', (('value', 'python'), ('value', 'numpy_generators'), ('value', 'numpy_legacy'), ('value', 'torch_cpu'), ('value', 'torch_cuda'), ('value', 'jax_keys'))),  # noqa: E501
     'viper.references.GitSource': ('locator', (('context', 'kind'), ('storage', 'repository'), ('storage', 'commit'))),  # noqa: E501
     'viper.references.GitFileRef': ('locator', (('storage', 'path'),)),  # noqa: E501
-    'viper.references.HuggingFaceFileRef': ('locator', (('context', 'kind'), ('storage', 'repository'), ('storage', 'commit'), ('storage', 'path'), ('storage', 'repo_type'))),  # noqa: E501
-    'viper.references.LocalFileRef': ('locator', (('context', 'kind'), ('storage', 'workspace'), ('storage', 'store'), ('storage', 'commit'), ('storage', 'path'))),  # noqa: E501
     'viper.references.LocalStageResultSnapshotRef': ('locator', (('context', 'kind'), ('storage', 'workspace'), ('storage', 'store'), ('storage', 'commit'))),  # noqa: E501
     'viper.references.HuggingFaceStageResultSnapshotRef': ('locator', (('context', 'kind'), ('storage', 'repository'), ('storage', 'commit'), ('storage', 'repo_type'))),  # noqa: E501
-    'viper.references.GcsFileRef': ('locator', (('context', 'kind'), ('storage', 'bucket'), ('storage', 'prefix'), ('producer', 'owner'), ('storage', 'workspace'), ('storage', 'revision'), ('storage', 'path'))),  # noqa: E501
     'viper.references.GcsStageResultSnapshotRef': ('locator', (('context', 'kind'), ('storage', 'bucket'), ('storage', 'prefix'), ('producer', 'owner'), ('storage', 'workspace'), ('storage', 'revision'))),  # noqa: E501
+    'viper.references.StoredFile': ('locator', (('storage', 'snapshot'), ('selector', 'path'))),  # noqa: E501
     'viper.references.FileIdentity': ('representation', (('source', 'sha256'), ('value', 'bytes'))),  # noqa: E501
     'viper.references.CallableRef': ('reference', (('storage', 'path'), ('source', 'symbol'), ('source', 'sha256'), ('source', 'bytes'))),  # noqa: E501
     'viper.references.ResolvedFileRef': ('locator', (('storage', 'stored_at'),)),  # noqa: E501
     'viper.references.SnapshotFileRef': ('locator', (('storage', 'path'),)),  # noqa: E501
-    'viper.references.ResolvedGitFileRef': ('locator', (('storage', 'stored_at'),)),  # noqa: E501
     'viper.references.StageResultRef': ('reference', (('producer', 'stage_id'), ('source', 'snapshot'), ('source', 'resolved_spec'))),  # noqa: E501
     'viper.references.Document': ('locator', (('context', 'kind'),)),  # noqa: E501
     'viper.repository.InitError': ('failure', ()),  # noqa: E501
@@ -502,7 +494,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.stages.StageDefinitionError': ('failure', ()),  # noqa: E501
     'viper.storage.LocalStoreError': ('failure', ()),  # noqa: E501
     'viper.storage.StorageConfigurationError': ('failure', ()),  # noqa: E501
-    'viper.storage.LocalStorageDestination': ('locator', (('context', 'kind'),)),  # noqa: E501
     'viper.storage.StorageSettings': ('policy', (('storage', 'destination'), ('storage', 'repository'), ('constraints', 'offload'))),  # noqa: E501
     'viper.storage.RunPromotionPolicy': ('policy', (('constraints', 'hosts'),)),  # noqa: E501
     'viper.storage.TransferLimits': ('policy', (('constraints', 'staging_bytes'), ('constraints', 'cache_bytes'), ('constraints', 'connections'))),  # noqa: E501
@@ -536,7 +527,6 @@ PRODUCTS = frozenset((
     'viper._offload.Operation',
     'viper._offload.PublicationJob',
     'viper._offload.PublicationStatus',
-    'viper._offload._Location',
     'viper._ontology.Application',
     'viper._ontology.ArtifactRef',
     'viper._ontology.Assignment',
@@ -607,7 +597,7 @@ PRODUCTS = frozenset((
     'viper._portable_tree.Tabulate',
     'viper._portable_tree.VectorInput',
     'viper._portable_tree.ZipWith',
-    'viper._storage_registry._ArtifactVersion',
+    'viper._storage_registry.StorageRegistry',
     'viper.api.ArtifactPolicySuccess',
     'viper.api.CapabilitiesSuccess',
     'viper.api.ExecuteBenchmarkSuccess',
@@ -624,7 +614,6 @@ PRODUCTS = frozenset((
     'viper.api.VerifyRunSuccess',
     'viper.api.ViperCloudRunReference',
     'viper.artifact_values.ArtifactPointer',
-    'viper.artifact_values.ResolvedBundleMember',
     'viper.artifact_values.ResolvedSingleFileArtifact',
     'viper.artifact_values.StageArtifactRef',
     'viper.authoring.StageDraftOutputRef',
@@ -659,8 +648,6 @@ PRODUCTS = frozenset((
     'viper.inputs.DownloadSourceEdge',
     'viper.inputs.DownloadSourceNode',
     'viper.inputs.ExternalInputRef',
-    'viper.inputs.FutureInputRef',
-    'viper.inputs.LocalSource',
     'viper.inputs.ResolvedExternalInputRef',
     'viper.inputs.ResolvedProducerInputRef',
     'viper.journals.JournalEncodingResult',
@@ -681,15 +668,13 @@ PRODUCTS = frozenset((
     'viper.randomness.MainProcessRNGState',
     'viper.randomness.PCG64GeneratorState',
     'viper.references.CallableRef',
-    'viper.references.GcsFileRef',
     'viper.references.GcsStageResultSnapshotRef',
-    'viper.references.HuggingFaceFileRef',
     'viper.references.HuggingFaceStageResultSnapshotRef',
-    'viper.references.LocalFileRef',
     'viper.references.LocalStageResultSnapshotRef',
-    'viper.references.ResolvedGitFileRef',
+    'viper.references.ResolvedFileRef',
     'viper.references.SnapshotFileRef',
     'viper.references.StageResultRef',
+    'viper.references.StoredFile',
     'viper.repository.RepositorySettings',
     'viper.restoration.RestoreResult',
     'viper.restoration.RestoredArtifact',
@@ -736,8 +721,8 @@ PRODUCTS = frozenset((
     'viper.stages.StageDependencyRef',
     'viper.stages.StageImplementationRef',
     'viper.stages.StageResult',
-    'viper.storage.LocalStorageDestination',
     'viper.storage.RunPromotionPolicy',
+    'viper.storage.StorageSettings',
     'viper.storage.TransferLimits',
     'viper.test_impact.TestSelection',
     'viper.verification._StageContext',

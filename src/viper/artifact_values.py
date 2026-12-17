@@ -16,6 +16,7 @@ from pydantic import (
 )
 
 from ._file_identity import FileObservation, open_file  # noqa: F401
+from ._ontology import ArtifactRef
 from ._schema import (
     ArtifactName,
     ProtocolModel,
@@ -46,9 +47,20 @@ class ArtifactPointer(ProtocolModel):
     artifact: StageArtifactRef
     benchmark_result: BenchmarkFile | None = None
 
+    def occurrence(self) -> ArtifactRef:
+        """Project a pin and its original output. Authenticate the run before use.
+
+        The pin names a specific immutable run document across exact copies.
+        A separately encoded document needs its own authentication.
+        """
+        return ArtifactRef(
+            digest=self.run.sha256,
+            selector=(self.artifact.stage_id, self.artifact.artifact_name),
+        )
+
 
 class ResolvedSingleFileArtifact(ProtocolModel):
-    """Record the exact file representing one artifact."""
+    """Record a single file relative to its workspace or enclosing bundle."""
 
     kind: Literal["file"] = "file"
     relative_path: RelPath = Field(
@@ -57,13 +69,6 @@ class ResolvedSingleFileArtifact(ProtocolModel):
     file: SnapshotFileRef = Field(
         description="Immutable identity and storage path of the produced file."
     )
-
-
-class ResolvedBundleMember(ProtocolModel):
-    """Record one exact file beneath a bundle artifact's directory root."""
-
-    relative_path: RelPath
-    file: SnapshotFileRef
 
 
 def validate_member_paths(paths: tuple[RelPath, ...]) -> None:
@@ -87,7 +92,7 @@ class ResolvedBundleArtifact(ProtocolModel):
     relative_path: RelPath = Field(
         description="Workspace-relative root declared for bundle materialization."
     )
-    members: tuple[ResolvedBundleMember, ...] = Field(
+    members: tuple[ResolvedSingleFileArtifact, ...] = Field(
         min_length=2,
         description="Ordered identities of the files beneath the output directory.",
     )
@@ -176,7 +181,6 @@ __all__ = [
     "FileObject",
     "ResolvedArtifact",
     "ResolvedBundleArtifact",
-    "ResolvedBundleMember",
     "ResolvedSingleFileArtifact",
     "StageArtifactRef",
 ]

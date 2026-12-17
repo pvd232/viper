@@ -54,11 +54,11 @@ from .knowledge import (
 )
 from .references import (
     BenchmarkFile,
-    LocalFileRef,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    is_local_file,
     mismatch,
 )
 from .repository import RootError, read_source, resolve_path
@@ -662,7 +662,7 @@ def _knowledge_bytes(
     reference: ResolvedFileRef, fetcher: StorageFetcher | None
 ) -> bytes:
     """Read exact knowledge bytes using the caller's scoped resolver when supplied."""
-    if not isinstance(reference.stored_at, LocalFileRef):
+    if not is_local_file(reference.stored_at):
         raise ValueError("catalog knowledge refresh currently requires local files")
     if fetcher is not None:
         return read_resolved_file(reference, fetcher=fetcher)

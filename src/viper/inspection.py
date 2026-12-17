@@ -10,9 +10,10 @@ from pydantic import BaseModel, ConfigDict
 
 from ._measurement import display, observations
 from ._schema import SHA256
+from .artifact_values import StageArtifactRef
 from .evidence import VerifiedRunResult
 from .ids import RunId
-from .inputs import ExternalInputRef, FutureInputRef, StoredInputRef
+from .inputs import ExternalInputRef, StoredInputRef
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
 from .repository import PathError, resolve_execution_path, resolve_path
 from .reuse import stage_reuse_key_sha256
@@ -330,14 +331,14 @@ def lineage(verified: VerifiedRunResult) -> RunLineage:
         if isinstance(stage, ComputationApplication):
             for input_name, input_ref in sorted(stage.inputs.items()):
                 input_node = f"input:{stage_id}:{input_name}"
-                if isinstance(input_ref, FutureInputRef):
-                    producer_stage = verified.plan.stages[input_ref.producer_stage_id]
-                    producer_artifact = producer_stage.outputs[input_ref.name]
+                if isinstance(input_ref, StageArtifactRef):
+                    producer_stage = verified.plan.stages[input_ref.stage_id]
+                    producer_artifact = producer_stage.outputs[input_ref.artifact_name]
                     data_role = producer_artifact.data_role
                     input_path = producer_artifact.path
                 elif isinstance(input_ref, ExternalInputRef):
                     data_role = input_ref.data_role
-                    input_path = input_ref.source.path
+                    input_path = input_ref.source
                 else:
                     data_role = input_ref.data_role
                     input_path = input_ref.path
@@ -354,8 +355,8 @@ def lineage(verified: VerifiedRunResult) -> RunLineage:
                         relation="consumes",
                     )
                 )
-                if isinstance(input_ref, FutureInputRef):
-                    source = f"artifact:{input_ref.producer_stage_id}:{input_ref.name}"
+                if isinstance(input_ref, StageArtifactRef):
+                    source = f"artifact:{input_ref.stage_id}:{input_ref.artifact_name}"
                 elif isinstance(input_ref, StoredInputRef):
                     source = f"promoted:{stage_id}:{input_name}"
                     nodes[source] = LineageNode(

@@ -10,11 +10,10 @@ from .._terminal import terminal_reference_path
 from ..journal import DurableJournal
 from ..references import (
     BenchmarkFile,
-    GcsFileRef,
-    HuggingFaceFileRef,
     InvocationFile,
     ResolvedFileRef,
     RunFile,
+    is_cloud_file,
 )
 from ..runs import AttemptFile, JournalFile, RunAttempt
 from ..serialization import (
@@ -34,7 +33,7 @@ def persist_terminal_reference(
     replace_existing: bool = False,
 ) -> Path | None:
     """Save one cloud terminal pointer beside its local terminal document."""
-    if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
+    if not is_cloud_file(reference.stored_at):
         return None
     sidecar = terminal_reference_path(path)
     raw = serialize_document(reference)

@@ -29,7 +29,6 @@ from viper.references import (
     GitSource,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     RunFile,
     resolve_snapshot_file_ref,
     snapshot_for,
@@ -207,7 +206,7 @@ def test_git_discovery_recovers_payload_when_proof_survives(tmp_path, monkeypatc
     location = GitFileRef(
         repository="https://example.com/source.git", commit=commit, path=path
     )
-    reference = ResolvedGitFileRef(
+    reference = ResolvedFileRef[GitFileRef](
         stored_at=location, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
     )
     proof = capture_git_file_proof(
@@ -312,7 +311,7 @@ def test_git_index_selects_exact_envelope_among_equal_bytes(
         commit=_git_origin(tmp_path / "origin", {"loader.py": raw}),
         path="loader.py",
     )
-    reference = ResolvedGitFileRef(
+    reference = ResolvedFileRef[GitFileRef](
         stored_at=location, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
     )
     proof = capture_git_file_proof(
@@ -374,7 +373,7 @@ def test_git_discovery_prefers_complete_backup_and_skips_stale_envelope(
         commit=_git_origin(origin, {"loader.py": raw}),
         path="loader.py",
     )
-    reference = ResolvedGitFileRef(
+    reference = ResolvedFileRef[GitFileRef](
         stored_at=location, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
     )
     proof = capture_git_file_proof(

@@ -18,11 +18,12 @@ from viper.artifacts import (
 )
 from viper.catalog import CatalogPage
 from viper.references import (
-    GcsFileRef,
+    GcsStageResultSnapshotRef,
     GitFileRef,
-    HuggingFaceFileRef,
-    LocalFileRef,
+    HuggingFaceStageResultSnapshotRef,
+    LocalStageResultSnapshotRef,
     ResolvedFileRef,
+    StoredFile,
 )
 
 
@@ -75,15 +76,22 @@ def test_status_shows_absolute_local_and_distinct_physical_gcs_locations(
     observed_status: ArtifactStorageStatus, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Use the observing workspace and each backing's own physical object path."""
-    first = GcsFileRef(
-        bucket="bucket",
-        prefix="archive/viper",
-        owner="owner",
-        workspace="workspace",
-        revision="a" * 64,
+    first = StoredFile(
+        snapshot=GcsStageResultSnapshotRef(
+            bucket="bucket",
+            prefix="archive/viper",
+            owner="owner",
+            workspace="workspace",
+            revision="a" * 64,
+        ),
         path="copies/shared.bin",
     )
-    second = first.model_copy(update={"revision": "b" * 64, "path": "mirrors/same.bin"})
+    second = first.model_copy(
+        update={
+            "snapshot": first.snapshot.model_copy(update={"revision": "b" * 64}),
+            "path": "mirrors/same.bin",
+        }
+    )
     status = _backings(observed_status, first, second)
 
     def forbidden(*args: object, **kwargs: object) -> NoReturn:
@@ -130,10 +138,10 @@ def test_status_shows_pinned_huggingface_file_urls(
     observed_status, repo_type, prefix
 ) -> None:
     """Include the Hub category, commit, sealed files directory, and URL escaping."""
-    reference = HuggingFaceFileRef(
-        repository="owner/repository",
-        repo_type=repo_type,
-        commit="c" * 40,
+    reference = StoredFile(
+        snapshot=HuggingFaceStageResultSnapshotRef(
+            repository="owner/repository", repo_type=repo_type, commit="c" * 40
+        ),
         path="data/my atlas.h5ad",
     )
     rendered = render_artifact_status(
@@ -152,10 +160,12 @@ def test_status_preserves_git_and_local_snapshot_coordinates(observed_status) ->
         commit="d" * 40,
         path="data/payload.bin",
     )
-    local = LocalFileRef(
-        workspace=observed_status.workspace / "origin",
-        store="store",
-        commit="e" * 64,
+    local = StoredFile(
+        snapshot=LocalStageResultSnapshotRef(
+            workspace=observed_status.workspace / "origin",
+            store="store",
+            commit="e" * 64,
+        ),
         path="logical/member.bin",
     )
     rendered = render_artifact_status(
@@ -166,7 +176,7 @@ def test_status_preserves_git_and_local_snapshot_coordinates(observed_status) ->
         in rendered
     )
     assert (
-        f"local store: {local.workspace}/store (snapshot {'e' * 64}; "
+        f"local store: {local.snapshot.workspace}/store (snapshot {'e' * 64}; "
         "member logical/member.bin)" in rendered
     )
 
@@ -229,12 +239,14 @@ def test_status_preserves_literal_paths_and_dollar_signs(
             )
         }
     )
-    remote = GcsFileRef(
-        bucket="bucket",
-        prefix="archive/viper",
-        owner="owner",
-        workspace="workspace",
-        revision="a" * 64,
+    remote = StoredFile(
+        snapshot=GcsStageResultSnapshotRef(
+            bucket="bucket",
+            prefix="archive/viper",
+            owner="owner",
+            workspace="workspace",
+            revision="a" * 64,
+        ),
         path=path,
     )
     status = _backings(status, remote)

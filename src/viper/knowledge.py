@@ -23,10 +23,10 @@ from ._storage_locks import file_lock
 from .ids import MetricId, StageId
 from .references import (
     ArtifactRef,
-    LocalFileRef,
     PointerFile,
     ResolvedFileRef,
     RunFile,
+    is_local_file,
 )
 from .serialization import (
     document_digest,
@@ -513,7 +513,7 @@ class KnowledgeStore:
         if isinstance(value, JournalAssertion):
             if value.source is not None:
                 reference = value.source.document
-                if not isinstance(reference.stored_at, LocalFileRef):
+                if not is_local_file(reference.stored_at):
                     raise ValueError("journal source verification requires local files")
                 raw = local_artifact_store(reference.stored_at).read(reference)
                 passage = raw[value.source.byte_start : value.source.byte_end]
@@ -522,7 +522,7 @@ class KnowledgeStore:
                         "journal source passage differs from assertion text"
                     )
         elif isinstance(value, KnowledgeVector):
-            if not isinstance(value.source.stored_at, LocalFileRef):
+            if not is_local_file(value.source.stored_at):
                 raise ValueError(
                     "knowledge verification currently requires local files"
                 )

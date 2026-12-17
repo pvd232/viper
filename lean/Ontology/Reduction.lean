@@ -17,6 +17,16 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("references.py", "LocalFileRef"), ("references.py", "StoredFile"), .derived, "Pair the pinned local snapshot with the original member path"),
+  (("references.py", "HuggingFaceFileRef"), ("references.py", "StoredFile"), .derived, "Pair the pinned Hugging Face snapshot with the original member path"),
+  (("references.py", "GcsFileRef"), ("references.py", "StoredFile"), .derived, "Pair the pinned GCS snapshot with the original member path"),
+  (("references.py", "ResolvedGitFileRef"), ("references.py", "ResolvedFileRef"), .derived, "Specialize the verified file to GitFileRef at every Git-only boundary"),
+  (("artifact_values.py", "ResolvedBundleMember"), ("artifact_values.py", "ResolvedSingleFileArtifact"), .derived, "A bundle retains a nonempty ordered collection of distinct named files under its root"),
+  (("inputs.py", "LocalSource"), ("inputs.py", "ExternalInputRef"), .derived, "Use the validated repository path in the external input and its capture"),
+  (("inputs.py", "FutureInputRef"), ("artifact_values.py", "StageArtifactRef"), .derived, "Select the stage and output within the current run plan"),
+  (("storage.py", "LocalStorageDestination"), ("storage.py", "StorageSettings"), .derived, "Use the local tag of the destination alternative"),
+  (("_offload.py", "_Location"), ("_offload.py", "Operation"), .derived, "Keep observed copies paired with the exact reference until cleanup"),
+  (("_storage_registry.py", "_ArtifactVersion"), ("_storage_registry.py", "StorageRegistry"), .derived, "Derive the retention index from snapshot address and typed selection at lookup"),
   (("execution/_reuse.py", "ReuseStageResult"), ("stages.py", "ComputationResult"), .derived,
     "Return the existing resolved result and its authenticated StageResultRef after capture"),
   (("runtime.py", "PythonDistributionSpec"), ("runtime.py", "PythonEnvSpec"), .derived, "Store the sorted unique name and version pairs directly"),
@@ -104,9 +114,9 @@ def changes : List Reduction := [
   (("inspection.py", "PlanChange"), ("inspection.py", "Change"), .derived, "One changed leaf in a plan or a verified run"),
   (("inspection.py", "PlanDiff"), ("inspection.py", "Comparison"), .derived, "Read identical from emptiness of the ordered changes"),
   (("runtime.py", "GCEEnvSpec"), ("runtime.py", "GCEEnvironment"), .role_required, "GCEEnvironment[GitFileRef]"),
-  (("runtime.py", "ResolvedGCEEnv"), ("runtime.py", "GCEEnvironment"), .role_required, "GCEEnvironment[ResolvedGitFileRef]"),
+  (("runtime.py", "ResolvedGCEEnv"), ("runtime.py", "GCEEnvironment"), .role_required, "GCEEnvironment[ResolvedFileRef[GitFileRef]]"),
   (("runtime.py", "LocalEnvSpec"), ("runtime.py", "LocalEnvironment"), .role_required, "LocalEnvironment[GitFileRef]"),
-  (("runtime.py", "ResolvedLocalEnv"), ("runtime.py", "LocalEnvironment"), .role_required, "LocalEnvironment[ResolvedGitFileRef]"),
+  (("runtime.py", "ResolvedLocalEnv"), ("runtime.py", "LocalEnvironment"), .role_required, "LocalEnvironment[ResolvedFileRef[GitFileRef]]"),
   (("knowledge.py", "DiagnosticComponent"), ("_ontology.py", "ArtifactRef"), .citation_minimal, "Select the named metric on its original occurrence"),
   (("_diagnostic.py", "Observation"), ("_occurrence.py", "ObservationModel"), .derived, "ObservationModel[Outcome]"),
   (("_diagnostic.py", "FieldValue"), ("_occurrence.py", "ObservationModel"), .derived, "Worker execution and original observation"),
@@ -180,7 +190,9 @@ theorem retired (baseline emitted : List Qualified) (ok : covers baseline emitte
 /-- A native measurement factors into a producer context and the common
 result. Other declarations each contribute one primary layout. -/
 def layouts (source : Qualified) : List Qualified :=
-  if source == ("execution/_reuse.py", "ReuseStageResult") then
+  if source == ("inputs.py", "LocalSource") then
+    [destination source, ("inputs.py", "ResolvedExternalInputRef")]
+  else if source == ("execution/_reuse.py", "ReuseStageResult") then
     [destination source, ("references.py", "StageResultRef")]
   else if source == ("runtime.py", "CPUComputeSpec") then
     [destination source, ("runtime.py", "GCEEnvironment")]

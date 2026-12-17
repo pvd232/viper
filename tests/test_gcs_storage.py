@@ -35,9 +35,9 @@ from viper.gcs import (
     GcsProvider,
 )
 from viper.references import (
-    GcsFileRef,
     GcsStageResultSnapshotRef,
     SnapshotFileRef,
+    StoredFile,
     resolve_snapshot_file_ref,
     snapshot_location,
 )
@@ -652,12 +652,14 @@ def test_rejects_changed_or_missing_cloud_object(tmp_path: Path) -> None:
         )
     with pytest.raises(ViperCloudError, match="no requested file"):
         client.fetch(
-            GcsFileRef(
-                bucket="mantra-fixture",
-                prefix="viper",
-                owner="machina",
-                workspace="mantra",
-                revision=revision,
+            StoredFile(
+                snapshot=GcsStageResultSnapshotRef(
+                    bucket="mantra-fixture",
+                    prefix="viper",
+                    owner="machina",
+                    workspace="mantra",
+                    revision=revision,
+                ),
                 path="missing.bin",
             )
         )

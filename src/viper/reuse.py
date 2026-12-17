@@ -27,9 +27,9 @@ from .ids import InputName, MetricId, StageId
 from .references import (
     Document,
     FileIdentity,
+    GitFileRef,
     InvocationFile,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultRef,
@@ -128,7 +128,7 @@ class ExecutedStageCompletion(ProtocolModel):
     """Record evidence created by an actual workspace stage process."""
 
     kind: Literal["executed"] = "executed"
-    source: ResolvedGitFileRef
+    source: ResolvedFileRef[GitFileRef]
     env: ResolvedEnv
     execution_context: ExecutionContext
     startup: ProcessStartupReceipt
@@ -141,7 +141,7 @@ class ReusedStageCompletion(ProtocolModel):
 
     kind: Literal["reused"] = "reused"
     receipt: ReuseFile
-    lockfile: ResolvedGitFileRef
+    lockfile: ResolvedFileRef[GitFileRef]
 
 
 StageCompletion = Annotated[

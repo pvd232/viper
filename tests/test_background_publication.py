@@ -64,7 +64,6 @@ from viper.references import (
     GitFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     RunFile,
     resolve_snapshot_file_ref,
     snapshot_for,
@@ -635,7 +634,8 @@ def test_worker_restores_remote_snapshot_members_and_keeps_their_cleanup_selecti
     assert copies[0].source_files == files
     assert (
         sum(
-            ref.workspace == target.destination.workspace and ref.path == "weights.bin"
+            ref.snapshot.workspace == target.destination.workspace
+            and ref.path == "weights.bin"
             for ref in provider.fetch_to_path_calls
         )
         == 1
@@ -783,7 +783,7 @@ def test_delayed_dependency_preserves_finalization_attempts(
             commit=_git_origin(origin, {"loader.py": raw}),
             path="loader.py",
         )
-        dependency = ResolvedGitFileRef(
+        dependency = ResolvedFileRef[GitFileRef](
             stored_at=location,
             sha256=source_file(origin, location.path, raw).sha256,
             bytes=len(raw),

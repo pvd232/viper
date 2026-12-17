@@ -69,9 +69,10 @@ from viper.outputs import output
 from viper.preflight import preflight_plan
 from viper.references import (
     GitSource,
-    LocalFileRef,
+    LocalStageResultSnapshotRef,
     PlanFile,
     RunFile,
+    StoredFile,
 )
 from viper.repository import read_local_git_source, read_source
 from viper.resume import DataLoaderConfiguration
@@ -987,9 +988,10 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
         run=RunFile.at(
             sha256="a" * 64,
             bytes=1,
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="b" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=Path("/workspace"), commit="b" * 64
+                ),
                 path="runs/prior/resolved.yaml",
             ),
         ),

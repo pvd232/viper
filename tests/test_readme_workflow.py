@@ -54,9 +54,11 @@ from viper.metrics import (
 from viper.references import (
     GitFileRef,
     GitSource,
-    LocalFileRef,
+    LocalStageResultSnapshotRef,
     PointerFile,
     RunFile,
+    StoredFile,
+    is_local_file,
     snapshot_for,
 )
 from viper.repository import (
@@ -756,7 +758,7 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
         local_result = execution.run(plan(experiment=module.study))
     finally:
         (root / "viper.toml").write_text(configuration)
-    assert isinstance(local_result.reference.stored_at, LocalFileRef)
+    assert is_local_file(local_result.reference.stored_at)
     monkeypatch.setattr("builtins.input", lambda prompt: str(local_result.path))
     promotion: dict[str, Any] = {}
     exec(compile(programs[6], "promote_run.py", "exec"), promotion)
@@ -986,9 +988,10 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
     reference = RunFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit="b" * 64
+            ),
             path="runs/data/resolved.yaml",
         ),
     )

@@ -49,7 +49,6 @@ from viper.artifact_values import (
     ArtifactPointer,
     ResolvedArtifact,
     ResolvedBundleArtifact,
-    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
 )
@@ -86,8 +85,6 @@ from viper.inputs import (
     DownloadSourceEdge,
     DownloadSourceNode,
     ExternalInputRef,
-    FutureInputRef,
-    LocalSource,
     ResolvedExternalInputRef,
     ResolvedProducerInputRef,
     StoredInputRef,
@@ -115,24 +112,23 @@ from viper.references import (
     BenchmarkFile,
     BenchmarkSpecFile,
     CallableRef,
-    GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
     GitSource,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
     InvocationFile,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     PlanFile,
     PointerFile,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultRef,
     StageResultSnapshotRef,
-    StorageModel,
+    StorageRef,
+    StoredFile,
+    is_gcs_file,
+    snapshot_for,
 )
 from viper.reuse import (
     ExecutedStageCompletion,
@@ -277,38 +273,38 @@ class DocumentStore:
         self.documents: dict[tuple[str, str, str, str, str], bytes] = {}
 
     @staticmethod
-    def key(location: StorageModel) -> tuple[str, str, str, str, str]:
+    def key(location: StorageRef) -> tuple[str, str, str, str, str]:
         """Return the immutable storage identity used as the document key."""
-        if isinstance(location, LocalFileRef):
+        snapshot = snapshot_for(location)
+        if isinstance(snapshot, LocalStageResultSnapshotRef):
             return (
-                location.kind,
-                str(location.store),
-                location.commit,
-                str(location.path),
+                snapshot.kind,
+                str(snapshot.store),
+                snapshot.commit,
+                location.path,
                 "",
             )
-        if isinstance(location, GcsFileRef):
+        if isinstance(snapshot, GcsStageResultSnapshotRef):
             return (
-                location.kind,
-                f"{location.owner}/{location.workspace}",
-                location.revision,
-                str(location.path),
+                snapshot.kind,
+                f"{snapshot.owner}/{snapshot.workspace}",
+                snapshot.revision,
+                location.path,
                 "",
             )
-        repo_type = getattr(location, "repo_type", "")
         return (
-            location.kind,
-            str(location.repository),
-            location.commit,
-            str(location.path),
-            repo_type,
+            snapshot.kind,
+            str(snapshot.repository),
+            snapshot.commit,
+            location.path,
+            getattr(snapshot, "repo_type", ""),
         )
 
-    def put(self, location: StorageModel, raw: bytes) -> None:
+    def put(self, location: StorageRef, raw: bytes) -> None:
         """Store exact bytes at one immutable location."""
         self.documents[self.key(location)] = raw
 
-    def fetch(self, location: StorageModel) -> bytes:
+    def fetch(self, location: StorageRef) -> bytes:
         """Retrieve exact bytes from one immutable location."""
         return self.documents[self.key(location)]
 
@@ -344,13 +340,13 @@ def git_file(commit: str, path: str) -> GitFileRef:
     )
 
 
-def hf_file(commit: str, path: str) -> HuggingFaceFileRef:
+def hf_file(commit: str, path: str) -> StoredFile[HuggingFaceStageResultSnapshotRef]:
     """Build one immutable Hugging Face file reference."""
-    return HuggingFaceFileRef(
-        repository=ARTIFACT_REPOSITORY,
-        commit=commit,
+    return StoredFile(
+        snapshot=HuggingFaceStageResultSnapshotRef(
+            repository=ARTIFACT_REPOSITORY, commit=commit, repo_type="dataset"
+        ),
         path=path,
-        repo_type="dataset",
     )
 
 
@@ -563,11 +559,11 @@ def add_source_file(
     source_commit: str,
     path: str,
     raw: bytes,
-) -> ResolvedGitFileRef:
+) -> ResolvedFileRef[GitFileRef]:
     """Publish one source file into the in-memory store."""
     location = git_file(source_commit, path)
     store.put(location, raw)
-    return ResolvedGitFileRef(
+    return ResolvedFileRef[GitFileRef](
         sha256=sha256(raw),
         bytes=len(raw),
         stored_at=location,
@@ -717,13 +713,15 @@ def add_plan_records(
     """Publish the experiment, variant, metrics, stage specs, and run plan."""
     source_commit = run.source.commit
 
-    def location(path: str) -> StorageModel:
+    def location(path: str) -> StorageRef:
         if plan_in_gcs:
-            return GcsFileRef(
-                bucket="test-bucket",
-                owner="owner",
-                workspace="runs",
-                revision="a" * 64,
+            return StoredFile(
+                snapshot=GcsStageResultSnapshotRef(
+                    bucket="test-bucket",
+                    owner="owner",
+                    workspace="runs",
+                    revision="a" * 64,
+                ),
                 path=path,
             )
         return git_file(plan_commit, path)
@@ -846,7 +844,7 @@ def add_bundle_artifact(
         path = f"{root}/{member_path}"
         store.put(hf_file(snapshot_commit, path), raw)
         resolved_members.append(
-            ResolvedBundleMember(
+            ResolvedSingleFileArtifact(
                 relative_path=member_path,
                 file=SnapshotFileRef(path=path, sha256=sha256(raw), bytes=len(raw)),
             )
@@ -970,10 +968,9 @@ def publish_producer_run(
         ),
         config_type=config_type_ref("train"),
         inputs={
-            "training_dataset": FutureInputRef(
-                kind="future",
-                producer_stage_id="download",
-                name="dataset",
+            "training_dataset": StageArtifactRef(
+                stage_id="download",
+                artifact_name="dataset",
             )
         },
         input_roots="download" if download_rooted else "any",
@@ -1259,7 +1256,7 @@ def build_complete_fixture(
 ) -> tuple[
     RunResult,
     DocumentStore,
-    HuggingFaceFileRef,
+    StoredFile[HuggingFaceStageResultSnapshotRef],
 ]:
     """Publish one complete valid provenance chain and return its roots."""
     store = DocumentStore()
@@ -1315,7 +1312,7 @@ def build_complete_fixture(
 
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
     run_root = f"experiments/model_eval/runs/baseline/{run_id}"
-    external_source = LocalSource(path="inputs/raw/benchmark-training.bin")
+    external_source = "inputs/raw/benchmark-training.bin"
     build = BuildApplication(
         file_access="declared"
         if benchmark_enabled and unrestricted_stage != "build"
@@ -1365,10 +1362,9 @@ def build_complete_fixture(
         ),
         config_type=config_type_ref("train"),
         inputs={
-            "prior": FutureInputRef(
-                kind="future",
-                producer_stage_id="build",
-                name="prior",
+            "prior": StageArtifactRef(
+                stage_id="build",
+                artifact_name="prior",
             )
         },
         config=config.TrainConfig.model_validate(
@@ -1409,10 +1405,9 @@ def build_complete_fixture(
         ),
         split_inputs=("test_split",),
         inputs={
-            "model": FutureInputRef(
-                kind="future",
-                producer_stage_id="train",
-                name=TrainKeys.MODEL,
+            "model": StageArtifactRef(
+                stage_id="train",
+                artifact_name=TrainKeys.MODEL,
             ),
             "test": StoredInputRef(
                 kind="stored",
@@ -1555,7 +1550,7 @@ def build_complete_fixture(
     )
     if external_training is not None:
         captured = captured_input_snapshot_path(
-            stage_id="build", input_name="dataset", source_path=external_source.path
+            stage_id="build", input_name="dataset", source_path=external_source
         )
         store.put(hf_file(build_commit, captured), external_training)
         build_binding = ResolvedExternalInputRef(
@@ -1578,7 +1573,7 @@ def build_complete_fixture(
                 attempt_id=1,
                 stage_id="build",
                 input_name="dataset",
-                source_path=external_source.path,
+                source_path=external_source,
             )
             if external_training is not None
             else "inputs/datasets/toy/current.bin"
@@ -1873,13 +1868,13 @@ def build_benchmark_fixture(
         input_paths = {}
         for name, declared in stage.inputs.items():
             binding = inputs[name]
-            if isinstance(declared, FutureInputRef):
+            if isinstance(declared, StageArtifactRef):
                 assert isinstance(binding, ResolvedProducerInputRef)
                 inputs[name] = binding.model_copy(
-                    update={"producer": confirmations[declared.producer_stage_id]}
+                    update={"producer": confirmations[declared.stage_id]}
                 )
                 input_paths[name] = str(
-                    specs[declared.producer_stage_id].outputs[declared.name].path
+                    specs[declared.stage_id].outputs[declared.artifact_name].path
                 )
             elif isinstance(binding, ResolvedExternalInputRef):
                 if confirmation_training is not None:
@@ -1899,7 +1894,7 @@ def build_benchmark_fixture(
                     attempt_id=2,
                     stage_id=stage_id,
                     input_name=name,
-                    source_path=binding.source.path,
+                    source_path=binding.source,
                 )
             else:
                 assert isinstance(declared, StoredInputRef)
@@ -2246,13 +2241,13 @@ def test_download_source_closure_rejects_external_input() -> None:
     stage = TrainApplication.model_construct(
         inputs={
             "training_dataset": ExternalInputRef(
-                source=LocalSource(path="inputs/raw/dataset.bin"),
+                source="inputs/raw/dataset.bin",
                 data_role=DataRole.TRAIN,
             )
         }
     )
     resolved = ResolvedExternalInputRef(
-        source=LocalSource(path="inputs/raw/dataset.bin"),
+        source="inputs/raw/dataset.bin",
         file=SnapshotFileRef(path="inputs/raw/dataset.bin", sha256="a" * 64, bytes=1),
         data_role=DataRole.TRAIN,
     )
@@ -2318,7 +2313,7 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
     )
     fetched_paths: list[str] = []
 
-    def observe_fetch(location: StorageModel) -> bytes:
+    def observe_fetch(location: StorageRef) -> bytes:
         fetched_paths.append(str(location.path))
         return store.fetch(location)
 
@@ -2475,9 +2470,9 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
     )
     consumer_spec = BuildApplication.model_construct(
         inputs={
-            "model": FutureInputRef(
-                producer_stage_id="train",
-                name=TrainKeys.MODEL,
+            "model": StageArtifactRef(
+                stage_id="train",
+                artifact_name=TrainKeys.MODEL,
             )
         }
     )
@@ -2525,18 +2520,18 @@ def test_download_source_closure_rejects_future_cycle() -> None:
     stage_b_ref = template_stage_ref.model_copy(update={"stage_id": "stage_b"})
     stage_a = BuildApplication.model_construct(
         inputs={
-            "source": FutureInputRef(
-                producer_stage_id="stage_b",
-                name="out",
+            "source": StageArtifactRef(
+                stage_id="stage_b",
+                artifact_name="out",
             )
         },
         outputs={"out": template_output},
     )
     stage_b = BuildApplication.model_construct(
         inputs={
-            "source": FutureInputRef(
-                producer_stage_id="stage_a",
-                name="out",
+            "source": StageArtifactRef(
+                stage_id="stage_a",
+                artifact_name="out",
             )
         },
         outputs={"out": template_output},
@@ -2555,9 +2550,9 @@ def test_download_source_closure_rejects_future_cycle() -> None:
     )
     consumer = BuildApplication.model_construct(
         inputs={
-            "source": FutureInputRef(
-                producer_stage_id="stage_a",
-                name="out",
+            "source": StageArtifactRef(
+                stage_id="stage_a",
+                artifact_name="out",
             )
         },
     )
@@ -2602,7 +2597,7 @@ def test_download_source_closure_visits_shared_ancestry_once(
         stage_ref = references["train"].model_copy(update={"stage_id": stage_id})
         spec = BuildApplication.model_construct(
             inputs={
-                name: FutureInputRef(producer_stage_id=previous, name=output_name)
+                name: StageArtifactRef(stage_id=previous, artifact_name=output_name)
                 for name in ("left", "right")
             },
             outputs={"out": specs["train"].outputs[TrainKeys.MODEL]},
@@ -2625,7 +2620,7 @@ def test_download_source_closure_visits_shared_ancestry_once(
         )
         previous, output_name = stage_id, "out"
     consumer = BuildApplication.model_construct(
-        inputs={"source": FutureInputRef(producer_stage_id=previous, name="out")}
+        inputs={"source": StageArtifactRef(stage_id=previous, artifact_name="out")}
     )
     visited = 0
     node_type = verification.DownloadSourceNode
@@ -2665,12 +2660,12 @@ def test_external_input_identity_survives_execution() -> None:
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
     attempt_id = 1
     stage_id = "train"
-    source = LocalSource(path="inputs/raw/original.bin")
+    source = "inputs/raw/original.bin"
     declared = ExternalInputRef(source=source, data_role=DataRole.TRAIN)
     captured_path = captured_input_snapshot_path(
         stage_id=stage_id,
         input_name="dataset",
-        source_path=source.path,
+        source_path=source,
     )
     raw = b"dataset"
     captured = SnapshotFileRef(
@@ -2714,12 +2709,12 @@ def test_external_input_identity_rejects_tampering() -> None:
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
     attempt_id = 1
     stage_id = "train"
-    source = LocalSource(path="inputs/raw/dataset.bin")
+    source = "inputs/raw/dataset.bin"
     declared = ExternalInputRef(source=source, data_role=DataRole.TRAIN)
     captured_path = captured_input_snapshot_path(
         stage_id=stage_id,
         input_name="dataset",
-        source_path=source.path,
+        source_path=source,
     )
     captured = SnapshotFileRef(
         path=captured_path,
@@ -2772,7 +2767,7 @@ def test_worker_startup_derives_attempt_owned_external_input_path(
         config_type=config_type_ref("train"),
         inputs={
             "dataset": ExternalInputRef(
-                source=LocalSource(path="inputs/raw/dataset.bin"),
+                source="inputs/raw/dataset.bin",
                 data_role=DataRole.TRAIN,
             )
         },
@@ -3107,10 +3102,9 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         measurement = attempt.measurement_files[0]
         reused_snapshot_measurement = measurement.model_copy(
             update={
-                "stored_at": measurement.stored_at.model_copy(
-                    update={
-                        "commit": snapshot_revision(attempt.resolved_stages[0].snapshot)
-                    }
+                "stored_at": hf_file(
+                    snapshot_revision(attempt.resolved_stages[0].snapshot),
+                    measurement.stored_at.path,
                 )
             }
         )
@@ -3208,9 +3202,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
     def test_strict_benchmark_rejects_a_plan_mismatch(self) -> None:
         """Reject a benchmark specification selected from another plan revision."""
         result, _, store = build_benchmark_fixture()
-        changed_location = result.benchmark.stored_at.model_copy(
-            update={"commit": "9" * 40}
-        )
+        changed_location = hf_file("9" * 40, result.benchmark.stored_at.path)
         store.put(changed_location, store.fetch(result.benchmark.stored_at))
         changed_result = result.model_copy(
             update={
@@ -3675,9 +3667,10 @@ def test_knowledge_records_preserve_immutable_evidence(tmp_path: Path) -> None:
     run = ResolvedFileRef(
         sha256="a" * 64,
         bytes=10,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit="b" * 64
+            ),
             path="runs/final.yaml",
         ),
     )
@@ -4062,7 +4055,7 @@ def test_computation_result_rejects_wrong_application(change: str) -> None:
     elif change == "size":
         forged = reference.model_copy(update={"bytes": reference.bytes + 1})
     elif change == "location":
-        location = reference.stored_at.model_copy(update={"commit": "9" * 40})
+        location = hf_file("9" * 40, reference.stored_at.path)
         store.put(location, store.fetch(reference.stored_at))
         forged = reference.model_copy(update={"stored_at": location})
     else:
@@ -4156,21 +4149,22 @@ def test_download_source_closure_shares_two_producer_branches() -> None:
 def test_mixed_storage_verification_requires_reachable_attempt(tmp_path: Path) -> None:
     """Reject missing evidence, not the combination of local and cloud addresses."""
     run, store, _ = build_complete_fixture(plan_in_gcs=True)
-    assert isinstance(run.spec.stored_at, GcsFileRef)
+    assert is_gcs_file(run.spec.stored_at)
     assert len(run.attempts) == 1
     original = run.attempts[0]
     local = original.model_copy(
         update={
-            "stored_at": LocalFileRef(
-                workspace=tmp_path,
-                commit="b" * 64,
+            "stored_at": StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=tmp_path, commit="b" * 64
+                ),
                 path=original.stored_at.path,
             )
         }
     )
     mixed = run.model_copy(update={"attempts": (local,)})
 
-    def fetch(location: StorageModel) -> bytes:
+    def fetch(location: StorageRef) -> bytes:
         """Require the exact attempt to be reachable through its binding."""
         if location == local.stored_at and store.key(location) not in store.documents:
             raise VerificationError("attempt evidence unavailable")
@@ -4346,7 +4340,7 @@ def test_bounded_producer_verifies_nested_stored_binding(change: str | None) -> 
     )
     reads: dict[tuple[str, str, str, str, str], int] = {}
 
-    def fetch(location: StorageModel) -> bytes:
+    def fetch(location: StorageRef) -> bytes:
         key = store.key(location)
         reads[key] = reads.get(key, 0) + 1
         assert location != unrelated_payload

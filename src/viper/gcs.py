@@ -46,9 +46,10 @@ from .ids import HumanId
 from .references import (
     CloudFileRef,
     CloudStageResultSnapshotRef,
-    GcsFileRef,
     GcsStageResultSnapshotRef,
     SnapshotFileRef,
+    StoredFile,
+    is_gcs_file,
 )
 
 GCS_OPERATION_TIMEOUT_SECONDS: int = 300
@@ -472,35 +473,45 @@ class GcsProvider(ViperCloudProvider):
             revision=revision,
         )
 
-    def _member(self, location: GcsFileRef) -> SnapshotFileRef:
+    def _member(
+        self, location: StoredFile[GcsStageResultSnapshotRef]
+    ) -> SnapshotFileRef:
         """Look up a sealed object's expected identity."""
         for member in self._load_manifest(
-            location.owner, location.workspace, location.revision
+            location.snapshot.owner,
+            location.snapshot.workspace,
+            location.snapshot.revision,
         ).files:
             if member.path == location.path:
                 return member
         raise ViperCloudError("GCS sealed revision has no requested file")
 
     def _event(
-        self, phase: GcsProgressPhase, location: GcsFileRef, identity: SnapshotFileRef
+        self,
+        phase: GcsProgressPhase,
+        location: StoredFile[GcsStageResultSnapshotRef],
+        identity: SnapshotFileRef,
     ) -> None:
         """Report progress against the same immutable file identity."""
         self._emit_progress(
             phase,
             key=self._file_key(
-                location.owner, location.workspace, location.revision, location.path
+                location.snapshot.owner,
+                location.snapshot.workspace,
+                location.snapshot.revision,
+                location.path,
             ),
-            owner=location.owner,
-            workspace=location.workspace,
-            revision=location.revision,
+            owner=location.snapshot.owner,
+            workspace=location.snapshot.workspace,
+            revision=location.snapshot.revision,
             path=location.path,
             bytes=identity.bytes,
         )
 
     def fetch(self, location: CloudFileRef) -> bytes:
         """Restore one sealed file through the same bounded download path."""
-        if not isinstance(location, GcsFileRef):
-            raise TypeError("GcsProvider requires a GcsFileRef")
+        if not is_gcs_file(location):
+            raise TypeError("GcsProvider requires a GCS member")
         identity = self._member(location)
         self._event("fetch_start", location, identity)
         with tempfile.TemporaryDirectory(
@@ -516,8 +527,8 @@ class GcsProvider(ViperCloudProvider):
         self, location: CloudFileRef, identity: SnapshotFileRef, destination: Path
     ) -> Path:
         """Stream one sealed GCS file to a verified local path."""
-        if not isinstance(location, GcsFileRef):
-            raise TypeError("GcsProvider requires a GcsFileRef")
+        if not is_gcs_file(location):
+            raise TypeError("GcsProvider requires a GCS member")
         if identity != self._member(location):
             raise ViperCloudError("GCS file differs from its resolved reference")
         with restore_path(self.root, destination) as (target, temporary):
@@ -527,11 +538,17 @@ class GcsProvider(ViperCloudProvider):
         return target
 
     def _download(
-        self, location: GcsFileRef, identity: SnapshotFileRef, destination: Path
+        self,
+        location: StoredFile[GcsStageResultSnapshotRef],
+        identity: SnapshotFileRef,
+        destination: Path,
     ) -> None:
         """Download and check the sealed file exactly once."""
         key = self._file_key(
-            location.owner, location.workspace, location.revision, location.path
+            location.snapshot.owner,
+            location.snapshot.workspace,
+            location.snapshot.revision,
+            location.path,
         )
         if identity.bytes < self.sliced_fetch_min_bytes:
             self._download_python_to_path(key=key, destination=destination)
@@ -592,13 +609,19 @@ class GcsProvider(ViperCloudProvider):
 
     def file_version(self, reference: CloudFileRef) -> str | None:
         """Read the current object generation without downloading its contents."""
-        if not isinstance(reference, GcsFileRef):
-            raise TypeError("GcsProvider requires a GcsFileRef")
-        if (reference.bucket, reference.prefix) != (self.bucket_name, self.prefix):
+        if not is_gcs_file(reference):
+            raise TypeError("GcsProvider requires a GCS member")
+        if (reference.snapshot.bucket, reference.snapshot.prefix) != (
+            self.bucket_name,
+            self.prefix,
+        ):
             raise ViperCloudError("GCS file belongs to another repository")
         blob = self.bucket.blob(
             self._file_key(
-                reference.owner, reference.workspace, reference.revision, reference.path
+                reference.snapshot.owner,
+                reference.snapshot.workspace,
+                reference.snapshot.revision,
+                reference.path,
             )
         )
         try:
@@ -611,13 +634,16 @@ class GcsProvider(ViperCloudProvider):
 
     def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> str:
         """Verify the file and return its immutable GCS generation."""
-        if not isinstance(reference, GcsFileRef):
-            raise TypeError("GcsProvider requires a GcsFileRef")
+        if not is_gcs_file(reference):
+            raise TypeError("GcsProvider requires a GCS member")
         if identity != self._member(reference):
             raise ViperCloudError("GCS file differs from its sealed manifest")
         blob = self.bucket.blob(
             self._file_key(
-                reference.owner, reference.workspace, reference.revision, reference.path
+                reference.snapshot.owner,
+                reference.snapshot.workspace,
+                reference.snapshot.revision,
+                reference.path,
             )
         )
         self._event("verify_start", reference, identity)

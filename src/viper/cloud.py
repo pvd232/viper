@@ -26,12 +26,12 @@ from ._schema import SHA256, ProtocolModel, RelPath
 from .references import (
     CloudFileRef,
     CloudStageResultSnapshotRef,
-    GcsFileRef,
     GcsStageResultSnapshotRef,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
+    StoredFile,
+    is_cloud_file,
     resolve_snapshot_file_ref,
     snapshot_location,
 )
@@ -137,11 +137,11 @@ class ViperCloud:
     @staticmethod
     def _repository_for(reference: CloudReference) -> ViperCloudRepository:
         """Return the repository named in the cloud reference."""
-        if isinstance(reference, (GcsFileRef, GcsStageResultSnapshotRef)):
+        if isinstance(reference, StoredFile):
+            reference = reference.snapshot
+        if isinstance(reference, GcsStageResultSnapshotRef):
             return GcsRepository(bucket=reference.bucket, prefix=reference.prefix)
-        if isinstance(
-            reference, (HuggingFaceFileRef, HuggingFaceStageResultSnapshotRef)
-        ):
+        if isinstance(reference, HuggingFaceStageResultSnapshotRef):
             return HuggingFaceRepository(
                 repository=reference.repository, repo_type=reference.repo_type
             )
@@ -186,10 +186,7 @@ class ViperCloud:
     def fetch_to_path(self, reference: ResolvedFileRef, destination: Path) -> Path:
         """Materialize a verified reference at one local workspace path."""
         location = reference.stored_at
-        if not isinstance(
-            location,
-            (GcsFileRef, HuggingFaceFileRef),
-        ):
+        if not is_cloud_file(location):
             raise TypeError("resolved file is not cloud-backed")
         service = self._service_for(location)
         return service.provider.fetch_to_path(
@@ -209,10 +206,7 @@ class ViperCloud:
     def verify_file(self, reference: ResolvedFileRef) -> str | None:
         """Verify a cloud file against its original artifact identity."""
         location = reference.stored_at
-        if not isinstance(
-            location,
-            (GcsFileRef, HuggingFaceFileRef),
-        ):
+        if not is_cloud_file(location):
             raise TypeError("resolved file is not cloud-backed")
         service = self._service_for(location)
         return service.provider.verify_file(location, reference.snapshot_member())

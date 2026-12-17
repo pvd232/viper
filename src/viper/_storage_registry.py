@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, TypeAdapter
+from pydantic import TypeAdapter
 from yaml import YAMLError
 
 from ._cloud import (
@@ -24,7 +24,7 @@ from ._cloud import (
 )
 from ._git_proof import GitFileProof, verify_git_file_proof
 from ._projections import PUBLICATION, RETENTION, STORAGE
-from ._schema import SHA256, ProtocolModel, RelPath
+from ._schema import SHA256, RelPath
 from .artifact_values import (
     FileObservation,
     ResolvedArtifact,
@@ -34,16 +34,15 @@ from .artifact_values import (
 from .evidence import VerificationError
 from .references import (
     FileIdentity,
-    GcsFileRef,
     GitFileRef,
     GitSource,
-    HuggingFaceFileRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     PlanFile,
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    is_cloud_file,
+    is_local_file,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -51,6 +50,7 @@ from .repository import resolve_path
 from .serialization import (
     document_digest,
     ensure_directory_synchronized,
+    mapping_digest,
     parse_yaml_bytes,
     write_synchronized,
 )
@@ -61,23 +61,23 @@ _ArtifactSelection = StageArtifactRef | RelPath
 _RETENTION_ADAPTER = TypeAdapter(RetentionPreference)
 
 
-class _ArtifactVersion(ProtocolModel):
-    """Identify an artifact by its snapshot and selected output or input."""
-
-    source: StageResultSnapshotRef = Field(
-        description="Snapshot containing the artifact"
-    )
-    selection: _ArtifactSelection = Field(
-        description="Stage and artifact name, or the path of one input file."
-    )
-
-
 def _artifact_key(
     source: StageResultSnapshotRef,
     selection: _ArtifactSelection,
 ) -> SHA256:
-    """Compute the key for an artifact within its snapshot."""
-    return document_digest(_ArtifactVersion(source=source, selection=selection))
+    """Scope retention to a physical snapshot and its original member.
+
+    Independent copies have independent retention policies. The input path
+    and stage output alternatives occupy disjoint JSON types.
+    """
+    return mapping_digest(
+        {
+            "source": source.model_dump(mode="json"),
+            "selection": selection
+            if isinstance(selection, str)
+            else selection.model_dump(mode="json"),
+        }
+    )
 
 
 class StorageRegistryError(RuntimeError):
@@ -295,7 +295,7 @@ class StorageRegistry:
     def register_frozen_plan(self, plan: PlanFile) -> None:
         """Record the original snapshot selected by successful plan freezing."""
         location = plan.stored_at
-        if not isinstance(location, LocalFileRef):
+        if not is_local_file(location):
             raise StorageRegistryError(
                 "frozen plan must have an original local snapshot"
             )
@@ -882,7 +882,7 @@ class StorageRegistry:
         The proof establishes availability for the selected file only. Verify the
         other snapshot members separately.
         """
-        if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
+        if not is_cloud_file(reference.stored_at):
             raise StorageRegistryError(
                 "verified file needs a self-describing cloud address"
             )
@@ -999,7 +999,7 @@ class StorageRegistry:
             if (
                 reference.sha256 != identity.sha256
                 or reference.bytes != identity.bytes
-                or not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef))
+                or not is_cloud_file(reference.stored_at)
             ):
                 raise StorageRegistryError(
                     "saved cloud file proof has another identity"

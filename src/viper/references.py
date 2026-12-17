@@ -5,14 +5,22 @@ from __future__ import annotations
 import builtins
 import hashlib
 import re
-from typing import Annotated, Generic, Literal, Self, TypeVar, get_args, overload
+from typing import (
+    Annotated,
+    Generic,
+    Literal,
+    Self,
+    TypeGuard,
+    TypeVar,
+    get_args,
+    overload,
+)
 from urllib.parse import urlsplit
 
 from pydantic import (
     ConfigDict,
     Field,
     HttpUrl,
-    TypeAdapter,
     field_validator,
     model_validator,
 )
@@ -146,32 +154,6 @@ def output_pointer_path(
     return path
 
 
-class HuggingFaceFileRef(ProtocolModel):
-    """A file stored at an exact Hugging Face repository revision."""
-
-    kind: Literal["huggingface"] = "huggingface"
-    repository: NonEmptyStr
-    commit: GitCommit
-    path: RelPath
-    repo_type: Literal["model", "dataset", "space"]
-
-
-class LocalFileRef(ProtocolModel):
-    """Identify one file within a local snapshot.
-
-    workspace, store and commit keep the original snapshot address.
-    path selects a file; Viper finds its current local location.
-    """
-
-    kind: Literal["local"] = "local"
-    workspace: AbsolutePath = Field(
-        description="Absolute root of the workspace that owns the local store."
-    )
-    store: RelPath = ".viper/store"
-    commit: SHA256
-    path: RelPath
-
-
 class LocalStageResultSnapshotRef(ProtocolModel):
     """Identify a fixed collection of files in a local Viper store.
 
@@ -197,7 +179,7 @@ class HuggingFaceStageResultSnapshotRef(ProtocolModel):
     """Reference to a saved file collection at one Hugging Face repository commit.
 
     ``repository`` and ``repo_type`` select the repository; ``commit`` fixes its
-    version. A ``HuggingFaceFileRef`` adds a repository-relative ``path`` to select
+    version. A ``StoredFile`` adds a repository-relative ``path`` to select
     one file. The revision manifest lists the collection's members.
     """
 
@@ -213,23 +195,11 @@ class HuggingFaceStageResultSnapshotRef(ProtocolModel):
     )
 
 
-class GcsFileRef(ProtocolModel):
-    """A file in one sealed Google Cloud Storage revision."""
-
-    kind: Literal["gcs"] = "gcs"
-    bucket: NonEmptyStr
-    prefix: RelPath = "viper"
-    owner: HumanId
-    workspace: HumanId
-    revision: SHA256
-    path: RelPath
-
-
 class GcsStageResultSnapshotRef(ProtocolModel):
     """Reference to a saved file collection in Google Cloud Storage.
 
     Files live under ``gs://{bucket}/{prefix}/{owner}/{workspace}/{revision}/``.
-    A ``GcsFileRef`` adds ``path`` beneath that prefix to select one object.
+    A ``StoredFile`` adds ``path`` beneath that prefix to select one object.
     """
 
     kind: Literal["gcs"] = Field(
@@ -253,16 +223,51 @@ StageResultSnapshotRef = Annotated[
     Field(discriminator="kind"),
 ]
 
-CloudFileRef = GcsFileRef | HuggingFaceFileRef
 CloudStageResultSnapshotRef = (
     GcsStageResultSnapshotRef | HuggingFaceStageResultSnapshotRef
 )
-StorageModel = GitFileRef | GcsFileRef | HuggingFaceFileRef | LocalFileRef
+_Snapshot = TypeVar("_Snapshot", bound=StageResultSnapshotRef, covariant=True)
 
-StorageRef = Annotated[
-    StorageModel,
-    Field(discriminator="kind"),
-]
+
+class StoredFile(ProtocolModel, Generic[_Snapshot]):
+    """Select a relative path within a pinned storage snapshot."""
+
+    snapshot: _Snapshot
+    path: RelPath
+
+
+CloudFileRef = StoredFile[CloudStageResultSnapshotRef]
+StorageRef = GitFileRef | StoredFile[StageResultSnapshotRef]
+
+
+def is_local_file(value: object) -> TypeGuard[StoredFile[LocalStageResultSnapshotRef]]:
+    """Identify a path within a local immutable store."""
+    return isinstance(value, StoredFile) and isinstance(
+        value.snapshot, LocalStageResultSnapshotRef
+    )
+
+
+def is_cloud_file(value: object) -> TypeGuard[CloudFileRef]:
+    """Require an actual cloud snapshot and an explicit member path."""
+    return isinstance(value, StoredFile) and isinstance(
+        value.snapshot, CloudStageResultSnapshotRef
+    )
+
+
+def is_gcs_file(value: object) -> TypeGuard[StoredFile[GcsStageResultSnapshotRef]]:
+    """Identify one object in a sealed GCS revision."""
+    return isinstance(value, StoredFile) and isinstance(
+        value.snapshot, GcsStageResultSnapshotRef
+    )
+
+
+def is_huggingface_file(
+    value: object,
+) -> TypeGuard[StoredFile[HuggingFaceStageResultSnapshotRef]]:
+    """Identify one Hub member at an exact repository commit."""
+    return isinstance(value, StoredFile) and isinstance(
+        value.snapshot, HuggingFaceStageResultSnapshotRef
+    )
 
 
 def mismatch(
@@ -302,10 +307,13 @@ class CallableRef(ProtocolModel):
     bytes: int = Field(gt=0)
 
 
-class ResolvedFileRef(FileIdentity):
+_Address = TypeVar("_Address", bound=StorageRef, default=StorageRef, covariant=True)
+
+
+class ResolvedFileRef(FileIdentity, Generic[_Address]):
     """Identify exact file bytes and the reference used to retrieve them."""
 
-    stored_at: StorageRef
+    stored_at: _Address
 
     def snapshot_member(self) -> SnapshotFileRef:
         """Return this file's exact identity at its original member path."""
@@ -324,12 +332,6 @@ class SnapshotFileRef(FileIdentity):
     path: RelPath = Field(description="File path within the snapshot.")
 
 
-class ResolvedGitFileRef(ResolvedFileRef):
-    """Identify an exact file stored at an immutable Git revision."""
-
-    stored_at: GitFileRef  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
 class StageResultRef(ProtocolModel):
     """Binds one completed stage to its immutable stage-result snapshot."""
 
@@ -341,7 +343,7 @@ class StageResultRef(ProtocolModel):
 _Role = TypeVar("_Role", bound=DocumentKind)
 
 
-class Document(ResolvedFileRef, Generic[_Role]):
+class Document(ResolvedFileRef[StorageRef], Generic[_Role]):
     """Locate a file with a role fixed by its protocol slot or carried on the wire."""
 
     kind: _Role
@@ -393,74 +395,60 @@ __all__ = [
     "CloudStageResultSnapshotRef",
     "Document",
     "FileIdentity",
-    "GcsFileRef",
     "GcsStageResultSnapshotRef",
     "GitFileRef",
     "GitSource",
-    "HuggingFaceFileRef",
     "HuggingFaceStageResultSnapshotRef",
-    "LocalFileRef",
     "LocalStageResultSnapshotRef",
     "PointerFile",
     "BenchmarkFile",
     "BenchmarkSpecFile",
     "ResolvedFileRef",
-    "ResolvedGitFileRef",
     "RunFile",
     "PlanFile",
     "InvocationFile",
     "StageResultRef",
     "SnapshotFileRef",
     "StageResultSnapshotRef",
-    "StorageModel",
+    "StoredFile",
     "StorageRef",
     "storage_file",
 ]
 
 
-def storage_file(location: StorageModel, path: RelPath) -> StorageModel:
+def storage_file(location: StorageRef, path: RelPath) -> StorageRef:
     """Address another file in the same immutable revision."""
-    values = location.model_dump()
-    values["path"] = path
-    return type(location).model_validate(values)
-
-
-_SNAPSHOT = TypeAdapter(StageResultSnapshotRef | GitSource)
-_STORAGE = TypeAdapter(StorageRef)
+    return snapshot_location(snapshot_for(location), path)
 
 
 @overload
 def snapshot_for(location: GitFileRef) -> GitSource: ...
 @overload
-def snapshot_for(location: LocalFileRef) -> LocalStageResultSnapshotRef: ...
-@overload
-def snapshot_for(location: CloudFileRef) -> CloudStageResultSnapshotRef: ...
-@overload
-def snapshot_for(location: LocalFileRef | CloudFileRef) -> StageResultSnapshotRef: ...
-@overload
-def snapshot_for(location: StorageModel) -> StageResultSnapshotRef | GitSource: ...
+def snapshot_for(location: StoredFile[_Snapshot]) -> _Snapshot: ...
 
 
-def snapshot_for(location: StorageModel) -> StageResultSnapshotRef | GitSource:
-    """Return the original snapshot address shared by its file members."""
-    return _SNAPSHOT.validate_python(location.model_dump(exclude={"path"}))
+def snapshot_for(location: StorageRef) -> StageResultSnapshotRef | GitSource:
+    """Return the pinned address, independent of the member path."""
+    if isinstance(location, GitFileRef):
+        return GitSource(repository=location.repository, commit=location.commit)
+    return location.snapshot
 
 
 @overload
-def snapshot_location(
-    snapshot: CloudStageResultSnapshotRef, path: RelPath
-) -> CloudFileRef: ...
+def snapshot_location(snapshot: GitSource, path: RelPath) -> GitFileRef: ...
 @overload
-def snapshot_location(
-    snapshot: StageResultSnapshotRef | GitSource, path: RelPath
-) -> StorageModel: ...
+def snapshot_location(snapshot: _Snapshot, path: RelPath) -> StoredFile[_Snapshot]: ...
 
 
 def snapshot_location(
     snapshot: StageResultSnapshotRef | GitSource, path: RelPath
-) -> StorageModel:
-    """Construct the exact physical coordinate of a file in a snapshot."""
-    return _STORAGE.validate_python({**snapshot.model_dump(), "path": path})
+) -> StorageRef:
+    """Select a member without extending or changing the snapshot."""
+    if isinstance(snapshot, GitSource):
+        return GitFileRef(
+            repository=snapshot.repository, commit=snapshot.commit, path=path
+        )
+    return StoredFile(snapshot=snapshot, path=path)
 
 
 def resolve_snapshot_file_ref(

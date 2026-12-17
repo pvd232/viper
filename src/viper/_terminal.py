@@ -19,12 +19,12 @@ from .cloud import ViperCloud
 from .evidence import StorageFetcher, VerificationError
 from .references import (
     BenchmarkFile,
-    GcsFileRef,
     GcsStageResultSnapshotRef,
-    HuggingFaceFileRef,
-    LocalFileRef,
+    LocalStageResultSnapshotRef,
     ResolvedFileRef,
     RunFile,
+    StoredFile,
+    is_cloud_file,
     snapshot_for,
     snapshot_location,
 )
@@ -90,7 +90,7 @@ def _terminal_reference(
         reference = reference_type.model_validate(
             parse_yaml_bytes(sidecar.read_bytes())
         )
-        if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
+        if not is_cloud_file(reference.stored_at):
             raise RestoreError(
                 "stored terminal reference differs from terminal identity"
             )
@@ -98,10 +98,12 @@ def _terminal_reference(
         reference = reference_type(
             sha256=member.sha256,
             bytes=member.bytes,
-            stored_at=LocalFileRef(
-                workspace=root,
-                store=fetcher.store.store,
-                commit=content_revision((member,)),
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=root,
+                    store=fetcher.store.store,
+                    commit=content_revision((member,)),
+                ),
                 path=relative,
             ),
         )
@@ -120,7 +122,7 @@ def _terminal_reference(
     ):
         raise RestoreError("stored terminal reference differs from terminal identity")
     location = reference.stored_at
-    if not isinstance(location, (GcsFileRef, HuggingFaceFileRef, LocalFileRef)):
+    if not isinstance(location, StoredFile):
         raise RestoreError("stored terminal reference differs from terminal identity")
     source = snapshot_for(location)
     try:

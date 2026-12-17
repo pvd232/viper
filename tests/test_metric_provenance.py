@@ -35,6 +35,11 @@ from viper.metrics import (
     invoke_metric,
     recorded_value,
 )
+from viper.references import (
+    LocalStageResultSnapshotRef,
+    StoredFile,
+    is_huggingface_file,
+)
 from viper.reuse import input_identity
 from viper.roles import DataRole
 from viper.runs import AttemptFailure
@@ -128,9 +133,14 @@ def test_metric_receipt_rejects_same_byte_occurrence(path: str | None) -> None:
     )
     dependency = receipt.production.dependencies[0]
     original = dependency.files[0]
-    assert isinstance(original.stored_at, references.HuggingFaceFileRef)
+    assert is_huggingface_file(original.stored_at)
     copied_location = original.stored_at.model_copy(
-        update={"commit": "0" * 40, "path": path or original.stored_at.path}
+        update={
+            "snapshot": original.stored_at.snapshot.model_copy(
+                update={"commit": "0" * 40}
+            ),
+            "path": path or original.stored_at.path,
+        }
     )
     copied_bytes = store.fetch(original.stored_at)
     store.put(copied_location, copied_bytes)
@@ -174,11 +184,11 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
     receipt = MetricVerificationReceipt.model_validate(yaml.safe_load(receipt_raw))
     original = receipt.production.dependencies[0].files[0]
     location = original.stored_at
-    assert isinstance(location, references.HuggingFaceFileRef)
+    assert is_huggingface_file(location)
     snapshot = references.HuggingFaceStageResultSnapshotRef(
-        repository=location.repository,
-        repo_type=location.repo_type,
-        commit=location.commit,
+        repository=location.snapshot.repository,
+        repo_type=location.snapshot.repo_type,
+        commit=location.snapshot.commit,
     )
     members = {
         path: documents.fetch(location.model_copy(update={"path": path}))
@@ -193,13 +203,13 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
     class BackedDocuments(DocumentStore):
         """Use the ordinary store for the now-unavailable original snapshot."""
 
-        def fetch(self, location: references.StorageModel) -> bytes:
+        def fetch(self, location: references.StorageRef) -> bytes:
             """Read the original coordinate through verified backing storage."""
             if (
-                isinstance(location, references.HuggingFaceFileRef)
-                and location.repository == snapshot.repository
-                and location.repo_type == snapshot.repo_type
-                and location.commit == snapshot.commit
+                is_huggingface_file(location)
+                and location.snapshot.repository == snapshot.repository
+                and location.snapshot.repo_type == snapshot.repo_type
+                and location.snapshot.commit == snapshot.commit
             ):
                 return local.read(location)
             return super().fetch(location)
@@ -332,9 +342,10 @@ def test_metric_dependencies_reuse_snapshot_references() -> None:
         {},
     )
 
-    assert resolved[0].files[0].stored_at == references.LocalFileRef(
-        workspace=Path("/workspace"),
-        commit="b" * 64,
+    assert resolved[0].files[0].stored_at == StoredFile(
+        snapshot=LocalStageResultSnapshotRef(
+            workspace=Path("/workspace"), commit="b" * 64
+        ),
         path=file.path,
     )
 

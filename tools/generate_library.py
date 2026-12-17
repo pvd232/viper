@@ -249,6 +249,32 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             and row["source"] == "ReuseStageResult"
         ):
             row["module"], row["owner"] = "stages.py", "ComputationResult"
+        replacement = {
+            ("references.py", "LocalFileRef"): ("references.py", "StoredFile"),
+            ("references.py", "HuggingFaceFileRef"): ("references.py", "StoredFile"),
+            ("references.py", "GcsFileRef"): ("references.py", "StoredFile"),
+            ("references.py", "ResolvedGitFileRef"): (
+                "references.py",
+                "ResolvedFileRef",
+            ),
+            ("artifact_values.py", "ResolvedBundleMember"): (
+                "artifact_values.py",
+                "ResolvedSingleFileArtifact",
+            ),
+            ("inputs.py", "LocalSource"): ("inputs.py", "ExternalInputRef"),
+            ("inputs.py", "FutureInputRef"): ("artifact_values.py", "StageArtifactRef"),
+            ("storage.py", "LocalStorageDestination"): (
+                "storage.py",
+                "StorageSettings",
+            ),
+            ("_offload.py", "_Location"): ("_offload.py", "Operation"),
+            ("_storage_registry.py", "_ArtifactVersion"): (
+                "_storage_registry.py",
+                "StorageRegistry",
+            ),
+        }.get((row["module"], row["source"]))
+        if replacement:
+            row["module"], row["owner"] = replacement
         if row["module"] == "api.py":
             if row["source"].endswith("Request") or row["source"] in (
                 "_OptionalSourceTrust",

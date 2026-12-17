@@ -40,16 +40,11 @@ from viper.mcp import (
     call_tool,
     tool_registry,
 )
-from viper.references import LocalFileRef, ResolvedFileRef, RunFile
+from viper.references import ResolvedFileRef, RunFile, StoredFile, is_local_file
 from viper.repository import RootError
 from viper.reuse import StageReuseCandidate
 from viper.serialization import document_digest, parse_yaml_bytes
-from viper.storage import (
-    ArtifactStore,
-    LocalStorageDestination,
-    local_artifact_store,
-    workflow,
-)
+from viper.storage import ArtifactStore, local_artifact_store, workflow
 
 
 @pytest.mark.documentation(("docs/reference/agents.md", "python", (0,)))
@@ -342,7 +337,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
         dimensions=encoded.encoder.dimensions,
     )
     document = ArtifactStore(root).write(
-        {"knowledge/semantic-fixture.md": raw}, destination=LocalStorageDestination()
+        {"knowledge/semantic-fixture.md": raw}, destination="local"
     )["knowledge/semantic-fixture.md"]
     catalog(root=root).refresh()
     created_at = datetime(2026, 1, 1, tzinfo=UTC)
@@ -430,9 +425,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 assert [item["distance"] for item in matches] == sorted(
                     item["distance"] for item in matches
                 )
-                location = LocalFileRef.model_validate(
-                    matches[0]["vector"]["stored_at"]
-                )
+                location = StoredFile.model_validate(matches[0]["vector"]["stored_at"])
                 retained = KnowledgeRecordEnvelope.model_validate(
                     parse_yaml_bytes(local_artifact_store(location).read(location))
                 ).value
@@ -594,7 +587,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 assert assertion.status == "proposed"
                 assert assertion.source is not None
                 document = assertion.source.document
-                assert isinstance(document.stored_at, LocalFileRef)
+                assert is_local_file(document.stored_at)
                 retained = local_artifact_store(document.stored_at).read(
                     document.stored_at
                 )
@@ -619,7 +612,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 matches = found.structured_content["result"]["items"]
                 assert len(matches) == 1
                 reference = matches[0]["vector"]
-                location = LocalFileRef.model_validate(reference["stored_at"])
+                location = StoredFile.model_validate(reference["stored_at"])
                 vector_raw = local_artifact_store(location).read(location)
                 vector = KnowledgeRecordEnvelope.model_validate(
                     parse_yaml_bytes(vector_raw)

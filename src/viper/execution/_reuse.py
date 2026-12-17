@@ -15,7 +15,6 @@ from .._verification.storage import RecordResolver, read_snapshot_file
 from ..artifact_values import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
-    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
 )
 from ..catalog import Catalog
@@ -28,8 +27,8 @@ from ..evidence import (
 from ..ids import InputName
 from ..inputs import DownloadSourceClosureReceipt, ResolvedInputRef
 from ..references import (
+    GitFileRef,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     SnapshotFileRef,
     StageResultRef,
     resolve_snapshot_file_ref,
@@ -95,7 +94,7 @@ def _remap_artifacts(
                 update={"path": f"{target_spec.path}/{member.relative_path}"}
             )
             members.append(
-                ResolvedBundleMember(
+                ResolvedSingleFileArtifact(
                     relative_path=member.relative_path,
                     file=target_file,
                 )
@@ -132,7 +131,7 @@ def reuse_stage(
     policy: VerificationPolicy,
     store: ArtifactStore,
     destination: StorageDestination,
-    lockfile: ResolvedGitFileRef,
+    lockfile: ResolvedFileRef[GitFileRef],
     download_source_closure: DownloadSourceClosureReceipt | None = None,
     candidate: StageReuseCandidate | None = None,
     verified_source: VerifiedRunResult | None = None,

@@ -31,7 +31,7 @@ from viper.references import (
     GitFileRef,
     HuggingFaceStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
-    StorageModel,
+    StorageRef,
 )
 from viper.serialization import parse_yaml_bytes
 from viper.verification import verify_run_result
@@ -47,7 +47,7 @@ def test_export_traversal_reads_benchmark_pointers_before_root_attempt() -> None
         def __init__(self) -> None:
             self.paths: list[str] = []
 
-        def __call__(self, location: StorageModel) -> bytes:
+        def __call__(self, location: StorageRef) -> bytes:
             self.paths.append(str(location.path))
             return store.fetch(location)
 

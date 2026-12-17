@@ -21,13 +21,11 @@ from tests.fixtures import (
     stage_implementation_ref,
 )
 from viper import artifact_loaders, config
-from viper.artifact_values import ResolvedBundleArtifact
+from viper.artifact_values import ResolvedBundleArtifact, StageArtifactRef
 from viper.evidence import VerificationPolicy, build_stage_reuse_key
 from viper.experiments import VariantSpec, stage_config_sha256
 from viper.inputs import (
     ExternalInputRef,
-    FutureInputRef,
-    LocalSource,
     ResolvedExternalInputRef,
     StoredInputRef,
 )
@@ -43,11 +41,11 @@ from viper.references import (
     FileIdentity,
     GitFileRef,
     GitSource,
-    LocalFileRef,
+    LocalStageResultSnapshotRef,
     PointerFile,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     SnapshotFileRef,
+    StoredFile,
 )
 from viper.reuse import (
     ReusedStageFile,
@@ -150,9 +148,10 @@ def test_file_reference_types_share_exact_byte_identity() -> None:
     resolved = ResolvedFileRef(
         sha256=SHA_A,
         bytes=7,
-        stored_at=LocalFileRef(
-            workspace=Path("/tmp/workspace"),
-            commit=SHA_A,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/tmp/workspace"), commit=SHA_A
+            ),
             path="objects/value.bin",
         ),
     )
@@ -183,7 +182,7 @@ def test_file_reference_types_share_exact_byte_identity() -> None:
         commit=GIT_COMMIT,
         path=f".viper/pointers/{SHA_A}/download/data.pointer.yaml",
     )
-    for model in (ResolvedGitFileRef, PointerFile):
+    for model in (ResolvedFileRef[GitFileRef], PointerFile):
         reference = model.model_validate(dict(stored_at=pointer, sha256=SHA_B, bytes=7))
         assert type(reference.stored_at) is GitFileRef
         assert reference == model.model_validate_json(reference.model_dump_json())
@@ -204,7 +203,7 @@ def test_local_file_reference_requires_workspace() -> None:
     payload.pop("workspace")
 
     with pytest.raises(ValidationError):
-        LocalFileRef.model_validate(payload)
+        StoredFile.model_validate(payload)
 
 
 def test_knowledge_vectors_preserve_view_identity() -> None:
@@ -219,9 +218,10 @@ def test_knowledge_vectors_preserve_view_identity() -> None:
     source = ResolvedFileRef(
         sha256=SHA_A,
         bytes=10,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit=SHA_B,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit=SHA_B
+            ),
             path="knowledge/signature.yaml",
         ),
     )
@@ -492,11 +492,13 @@ class RunPlanTests(unittest.TestCase):
     def test_attempt_file_storage_locations_are_unique(self) -> None:
         """Verify that attempt file storage locations are unique."""
         location = {
-            "kind": "huggingface",
-            "repository": "example/viper-runs",
-            "commit": GIT_COMMIT,
+            "snapshot": {
+                "kind": "huggingface",
+                "repository": "example/viper-runs",
+                "commit": GIT_COMMIT,
+                "repo_type": "dataset",
+            },
             "path": f"{RUN_ROOT}/logs/1.train.stdout.log",
-            "repo_type": "dataset",
         }
         payload = {
             "attempt_id": 1,
@@ -742,23 +744,21 @@ class TrainingCheckpointTests(unittest.TestCase):
         payload["inputs"].update(
             {
                 "model": {
-                    "kind": "future",
-                    "producer_stage_id": "train_01",
-                    "name": TrainKeys.MODEL,
+                    "stage_id": "train_01",
+                    "artifact_name": TrainKeys.MODEL,
                 },
                 "resume_state": {
-                    "kind": "future",
-                    "producer_stage_id": "train_01",
-                    "name": TrainKeys.RESUME_STATE,
+                    "stage_id": "train_01",
+                    "artifact_name": TrainKeys.RESUME_STATE,
                 },
             }
         )
 
         spec = TrainApplication.model_validate(payload)
         checkpoint = spec.inputs["model"]
-        assert isinstance(checkpoint, FutureInputRef)
+        assert isinstance(checkpoint, StageArtifactRef)
         self.assertEqual(
-            checkpoint.producer_stage_id,
+            checkpoint.stage_id,
             "train_01",
         )
 
@@ -766,9 +766,8 @@ class TrainingCheckpointTests(unittest.TestCase):
         """Verify that checkpoint inputs must occur together."""
         payload = train_payload()
         payload["inputs"]["model"] = {
-            "kind": "future",
-            "producer_stage_id": "train_01",
-            "name": TrainKeys.MODEL,
+            "stage_id": "train_01",
+            "artifact_name": TrainKeys.MODEL,
         }
 
         with self.assertRaisesRegex(ValidationError, "declared together"):
@@ -780,14 +779,12 @@ class TrainingCheckpointTests(unittest.TestCase):
         payload["inputs"].update(
             {
                 "model": {
-                    "kind": "future",
-                    "producer_stage_id": "train_01",
-                    "name": TrainKeys.MODEL,
+                    "stage_id": "train_01",
+                    "artifact_name": TrainKeys.MODEL,
                 },
                 "resume_state": {
-                    "kind": "future",
-                    "producer_stage_id": "train_02",
-                    "name": TrainKeys.RESUME_STATE,
+                    "stage_id": "train_02",
+                    "artifact_name": TrainKeys.RESUME_STATE,
                 },
             }
         )
@@ -835,9 +832,8 @@ class EvaluationTests(unittest.TestCase):
                 "split_inputs": ["perturbation_split"],
                 "inputs": {
                     "model": {
-                        "kind": "future",
-                        "producer_stage_id": "train",
-                        "name": TrainKeys.MODEL,
+                        "stage_id": "train",
+                        "artifact_name": TrainKeys.MODEL,
                     },
                     "test": stored_input(
                         "inputs/datasets/replogle_test/dataset.h5ad",
@@ -882,9 +878,8 @@ class EvaluationTests(unittest.TestCase):
             "split_inputs": ["test_split"],
             "inputs": {
                 "model": {
-                    "kind": "future",
-                    "producer_stage_id": "train",
-                    "name": TrainKeys.MODEL,
+                    "stage_id": "train",
+                    "artifact_name": TrainKeys.MODEL,
                 },
                 "test": stored_input(
                     "inputs/datasets/test/data.bin",
@@ -988,7 +983,7 @@ class EvaluationTests(unittest.TestCase):
             DataRole.TEST,
         )
         payload["inputs"]["model"] = ExternalInputRef(
-            source=LocalSource(path="inputs/raw/parameters.safetensors"),
+            source="inputs/raw/parameters.safetensors",
             data_role=DataRole.TRAIN,
         ).model_dump(mode="json")
         EvaluateSpec.model_validate(payload)
@@ -1221,7 +1216,7 @@ class YAMLLoadingTests(unittest.TestCase):
 def test_external_inputs_are_local_only() -> None:
     """Keep external roots local and same-run selection artifact-named."""
     declared = ExternalInputRef(
-        source=LocalSource(path="inputs/raw/dataset.bin"),
+        source="inputs/raw/dataset.bin",
         data_role=DataRole.TRAIN,
     )
     resolved = ResolvedExternalInputRef(
@@ -1233,15 +1228,15 @@ def test_external_inputs_are_local_only() -> None:
         ),
         data_role=declared.data_role,
     )
-    future = FutureInputRef(producer_stage_id="download", name="dataset")
+    future = StageArtifactRef(stage_id="download", artifact_name="dataset")
 
     assert "path" not in ExternalInputRef.model_fields
     assert resolved.source == declared.source
     assert resolved.file.path.endswith("/inputs/train/dataset.bin")
-    assert future.name == "dataset"
-    assert "producer_artifact" not in FutureInputRef.model_fields
+    assert future.artifact_name == "dataset"
+    assert "producer_artifact" not in StageArtifactRef.model_fields
 
-    with pytest.raises(ValidationError, match="local"):
+    with pytest.raises(ValidationError, match="source"):
         ExternalInputRef.model_validate(
             {
                 "kind": "external",
@@ -1402,7 +1397,7 @@ class _BoundKeyArguments(TypedDict):
     env: GCEEnvironmentSpec
     reproducibility: ReproducibilitySpec
     metrics: dict[str, MetricSpec]
-    lockfile: ResolvedGitFileRef | None
+    lockfile: ResolvedFileRef[GitFileRef] | None
 
 
 def _bound_key_arguments() -> _BoundKeyArguments:
@@ -1424,7 +1419,9 @@ def _bound_key_arguments() -> _BoundKeyArguments:
         "env": env,
         "reproducibility": ReproducibilitySpec.model_validate(reproducibility()),
         "metrics": {metric.metric_id: metric},
-        "lockfile": ResolvedGitFileRef(sha256=SHA_A, bytes=7, stored_at=env.lockfile),
+        "lockfile": ResolvedFileRef[GitFileRef](
+            sha256=SHA_A, bytes=7, stored_at=env.lockfile
+        ),
     }
 
 
@@ -1456,9 +1453,8 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
         )
     stage["reuse"] = "never"
     stage["inputs"]["training_dataset"] = {
-        "kind": "future",
-        "producer_stage_id": "other_producer",
-        "name": "dataset",
+        "stage_id": "other_producer",
+        "artifact_name": "dataset",
     }
     stage["input_roots"] = "download"
     lockfile = args["lockfile"]

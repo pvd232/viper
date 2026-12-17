@@ -12,10 +12,13 @@ from viper.artifact_values import ArtifactPointer, StageArtifactRef
 from viper.authoring import RunArtifactDraft, _freeze_input
 from viper.inputs import StoredInputRef
 from viper.references import (
-    GcsFileRef,
-    LocalFileRef,
+    GcsStageResultSnapshotRef,
+    LocalStageResultSnapshotRef,
     PointerFile,
     RunFile,
+    StoredFile,
+    is_gcs_file,
+    is_local_file,
 )
 from viper.roles import DataRole
 from viper.serialization import parse_yaml_bytes
@@ -84,12 +87,14 @@ def test_prior_run_pointer_uses_the_selected_cloud_destination(
     run = RunFile.at(
         sha256="a" * 64,
         bytes=10,
-        stored_at=GcsFileRef(
-            bucket="test-bucket",
-            prefix="viper",
-            owner="machina",
-            workspace="source_models",
-            revision="b" * 64,
+        stored_at=StoredFile(
+            snapshot=GcsStageResultSnapshotRef(
+                bucket="test-bucket",
+                prefix="viper",
+                owner="machina",
+                workspace="source_models",
+                revision="b" * 64,
+            ),
             path="experiments/source/runs/base/run/resolved.yaml",
         ),
     )
@@ -113,9 +118,9 @@ def test_prior_run_pointer_uses_the_selected_cloud_destination(
     assert isinstance(frozen, StoredInputRef)
     pointer = frozen.pointer
     assert isinstance(pointer, PointerFile)
-    assert isinstance(pointer.stored_at, GcsFileRef)
-    assert pointer.stored_at.owner == destination.owner
-    assert pointer.stored_at.workspace == destination.workspace
+    assert is_gcs_file(pointer.stored_at)
+    assert pointer.stored_at.snapshot.owner == destination.owner
+    assert pointer.stored_at.snapshot.workspace == destination.workspace
 
 
 def test_cloud_pointer_rejects_a_local_producer(
@@ -126,9 +131,10 @@ def test_cloud_pointer_rejects_a_local_producer(
         run=RunFile.at(
             sha256="a" * 64,
             bytes=10,
-            stored_at=LocalFileRef(
-                workspace=tmp_path,
-                commit="b" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=tmp_path, commit="b" * 64
+                ),
                 path="experiments/source/runs/base/run/resolved.yaml",
             ),
         ),
@@ -169,10 +175,10 @@ def test_local_pointer_accepts_a_run_from_another_workspace(
 
     stored = _freeze_input(consumer, {}, draft)
 
-    assert isinstance(run.stored_at, LocalFileRef)
+    assert is_local_file(run.stored_at)
     assert isinstance(stored, StoredInputRef)
     assert isinstance(stored.pointer, PointerFile)
-    assert isinstance(stored.pointer.stored_at, LocalFileRef)
+    assert is_local_file(stored.pointer.stored_at)
     assert (
         RunFetcher(
             consumer,
@@ -181,7 +187,7 @@ def test_local_pointer_accepts_a_run_from_another_workspace(
         )(run.stored_at)
         == b"resolved run"
     )
-    assert stored.pointer.stored_at.workspace == consumer
+    assert stored.pointer.stored_at.snapshot.workspace == consumer
     pointer_raw = ArtifactStore(consumer).read(stored.pointer.stored_at)
     assert ArtifactPointer.model_validate(parse_yaml_bytes(pointer_raw)).run == run
     monkeypatch.chdir(consumer)
@@ -195,9 +201,17 @@ def test_local_pointer_rejects_a_missing_producer_revision(tmp_path) -> None:
     producer.mkdir()
     consumer.mkdir()
     run = _publish_run(producer, "runs/source/resolved.yaml")
-    assert isinstance(run.stored_at, LocalFileRef)
+    assert is_local_file(run.stored_at)
     run = run.model_copy(
-        update={"stored_at": run.stored_at.model_copy(update={"commit": "0" * 64})}
+        update={
+            "stored_at": run.stored_at.model_copy(
+                update={
+                    "snapshot": run.stored_at.snapshot.model_copy(
+                        update={"commit": "0" * 64}
+                    )
+                }
+            )
+        }
     )
     draft = RunArtifactDraft(
         run=run,

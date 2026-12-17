@@ -7,7 +7,11 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..artifact_values import ResolvedSingleFileArtifact, artifact_members
+from ..artifact_values import (
+    ResolvedSingleFileArtifact,
+    StageArtifactRef,
+    artifact_members,
+)
 from ..evidence import (
     StorageFetcher,
     VerificationError,
@@ -23,7 +27,6 @@ from ..http import (
 from ..ids import InputName, OutputName, StageId
 from ..inputs import (
     ExternalInputRef,
-    FutureInputRef,
     InputRef,
     ResolvedExternalInputRef,
     ResolvedInputRef,
@@ -32,13 +35,11 @@ from ..inputs import (
 from ..journal import JournalEntry, parse_journal_bytes
 from ..metrics import RecordedMetric, is_recomputed_metric
 from ..references import (
-    GcsFileRef,
-    HuggingFaceFileRef,
-    LocalFileRef,
     PlanFile,
     ResolvedFileRef,
     StageResultRef,
     StageResultSnapshotRef,
+    StoredFile,
     mismatch,
     resolve_snapshot_file_ref,
     same_git_repository,
@@ -329,12 +330,12 @@ def verify_input_application(
         raise VerificationError(
             f"resolved input {name!r} kind must match the stage spec input"
         )
-    if isinstance(declared, FutureInputRef):
+    if isinstance(declared, StageArtifactRef):
         if resolved.pointer is not None:
             raise VerificationError(
                 f"future input {name!r} cannot retain a stored pointer"
             )
-        if resolved.name != declared.name:
+        if resolved.name != declared.artifact_name:
             raise VerificationError(
                 f"future input {name!r} selects a different producer output"
             )
@@ -488,15 +489,15 @@ def verify_attempt_stages(
         if isinstance(stage, ComputationApplication):
             assert isinstance(result, ComputationResult)
             for name, declared in stage.inputs.items():
-                if isinstance(declared, FutureInputRef):
+                if isinstance(declared, StageArtifactRef):
                     binding = result.inputs[name]
                     assert isinstance(binding, ResolvedProducerInputRef)
-                    producer = completed_refs.get(declared.producer_stage_id)
+                    producer = completed_refs.get(declared.stage_id)
                     if producer is None:
                         raise VerificationError(
                             "future input producer must name an earlier completed stage"
                         )
-                    verify_producer_binding(binding, producer, declared.name)
+                    verify_producer_binding(binding, producer, declared.artifact_name)
             if (
                 result.completion.kind == "reused"
                 and attempt.purpose == "benchmark_confirmation"
@@ -628,10 +629,7 @@ def verify_attempt_files(
     measurements: list[RecordedMetric] = []
     root = run_root(run)
     for reference in attempt.measurement_files:
-        if not isinstance(
-            reference.stored_at,
-            (HuggingFaceFileRef, LocalFileRef, GcsFileRef),
-        ):
+        if not isinstance(reference.stored_at, StoredFile):
             raise VerificationError(
                 "measurement files must use immutable artifact storage"
             )
@@ -720,10 +718,7 @@ def verify_attempt_files(
                     )
 
     for reference in attempt.log_files:
-        if not isinstance(
-            reference.stored_at,
-            (HuggingFaceFileRef, LocalFileRef, GcsFileRef),
-        ):
+        if not isinstance(reference.stored_at, StoredFile):
             raise VerificationError("log files must use immutable artifact storage")
         log_pattern = re.compile(
             rf"^{re.escape(root)}/attempts/{attempt.attempt_id}/logs/"
@@ -797,7 +792,7 @@ def verify_external_inputs(
         expected_path = captured_input_snapshot_path(
             stage_id=stage_id,
             input_name=input_name,
-            source_path=planned_input.source.path,
+            source_path=planned_input.source,
         )
         if resolved_input.file.path != expected_path:
             raise VerificationError("input.local.identity: path differs")
@@ -812,7 +807,7 @@ def verify_external_inputs(
         verified[input_name] = VerifiedArtifact(
             data_role=planned_input.data_role,
             artifact=ResolvedSingleFileArtifact(
-                relative_path=planned_input.source.path,
+                relative_path=planned_input.source,
                 file=resolved_input.file,
             ),
             files=(

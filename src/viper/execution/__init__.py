@@ -17,11 +17,11 @@ from ..authoring import RunPlanDraft, freeze_run_plan, freeze_stage_plan
 from ..cloud import ViperCloud
 from ..references import (
     BenchmarkFile,
-    GcsFileRef,
-    HuggingFaceFileRef,
     ResolvedFileRef,
     RunFile,
     StageResultRef,
+    is_cloud_file,
+    is_gcs_file,
 )
 from ..repository import resolve_execution_path, resolve_root
 from ..storage import (
@@ -175,13 +175,13 @@ def promote_run_to_cloud(
                 location = copied.stored_at
                 if (
                     copied.snapshot_member() != source_root.snapshot_member()
-                    or not isinstance(location, (GcsFileRef, HuggingFaceFileRef))
+                    or not is_cloud_file(location)
                     or ViperCloud._repository_for(location) != host
                     or (
-                        isinstance(location, GcsFileRef)
+                        is_gcs_file(location)
                         and (
-                            location.owner != destination.owner
-                            or location.workspace != destination.workspace
+                            location.snapshot.owner != destination.owner
+                            or location.snapshot.workspace != destination.workspace
                         )
                     )
                 ):

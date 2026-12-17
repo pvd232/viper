@@ -96,9 +96,7 @@ from .ids import (
 )
 from .inputs import (
     ExternalInputRef,
-    FutureInputRef,
     InputRef,
-    LocalSource,
     StoredInputRef,
 )
 from .metrics import (
@@ -119,10 +117,10 @@ from .references import (
     FileIdentity,
     GitFileRef,
     GitSource,
-    LocalFileRef,
     PlanFile,
     PointerFile,
     RunFile,
+    is_local_file,
     output_pointer_path,
 )
 from .repository import (
@@ -168,7 +166,6 @@ from .stages import (
 )
 from .storage import (
     ArtifactStore,
-    LocalStorageDestination,
     LocalStoreError,
     StorageDestination,
     ViperCloudDestination,
@@ -831,34 +828,31 @@ def _freeze_input(
     destination: StorageDestination | None = None,
 ) -> InputRef:
     """Compile one input draft into its frozen reference."""
-    selected_destination = destination or LocalStorageDestination()
+    selected_destination = destination or "local"
     cached = None if cache is None else cache.get(id(draft))
     if cached is not None:
         return cached
     if isinstance(draft, ExternalInputDraft):
         path = resolve_path(root, draft.path, operation="read")
         return ExternalInputRef(
-            source=LocalSource(path=path.relative_to(root).as_posix()),
+            source=path.relative_to(root).as_posix(),
             data_role=draft.data_role,
         )
     if isinstance(draft, StageDraftOutputRef):
         owners = [name for name, stage in stages.items() if stage is draft.producer]
         if len(owners) != 1:
             raise ValueError("stage artifact must have one producer in this plan")
-        return FutureInputRef(
-            producer_stage_id=owners[0],
-            name=draft.output_name,
+        return StageArtifactRef(
+            stage_id=owners[0],
+            artifact_name=draft.output_name,
         )
     if (
         isinstance(selected_destination, ViperCloudDestination)
-        and isinstance(
-            draft.run.stored_at,
-            LocalFileRef,
-        )
+        and is_local_file(draft.run.stored_at)
         and current_session() is None
     ):
         raise ValueError("storage_graph_unreachable")
-    if current_session() is None and isinstance(draft.run.stored_at, LocalFileRef):
+    if current_session() is None and is_local_file(draft.run.stored_at):
         try:
             local_artifact_store(draft.run.stored_at).read(draft.run)
         except (OSError, LocalStoreError, VerificationError) as error:
@@ -1621,7 +1615,7 @@ def freeze_stage_plan(
         {
             name: value
             for name, value in selected_stage.inputs.items()
-            if isinstance(value, FutureInputRef)
+            if isinstance(value, StageArtifactRef)
         }
         if isinstance(selected_stage, ComputationApplication)
         else {}
@@ -1685,7 +1679,7 @@ def freeze_stage_plan(
                 raise StageSelectionError(
                     "standalone inputs must select completed runs"
                 )
-            declaration = stages[dependency.producer_stage_id].outputs[dependency.name]
+            declaration = stages[dependency.stage_id].outputs[dependency.artifact_name]
             if draft.data_role != declaration.data_role:
                 raise StageSelectionError(
                     "input data role differs from the parent stage"

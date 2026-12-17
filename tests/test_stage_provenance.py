@@ -11,8 +11,9 @@ from viper._verification.attempt import (
     verify_producer_binding,
 )
 from viper._verification.plan import future_output
+from viper.artifact_values import StageArtifactRef
 from viper.evidence import VerificationError
-from viper.inputs import FutureInputRef, ResolvedProducerInputRef
+from viper.inputs import ResolvedProducerInputRef
 from viper.stages import ComputationResult
 from viper.verification import verify_run_result
 
@@ -83,12 +84,12 @@ def test_stage_provenance() -> None:
 
     def edge(i: int, binding: ResolvedProducerInputRef, name: str = "model") -> bool:
         earlier = {r.stage_id: r for r in attempt.resolved_stages[:i]}
-        declared = FutureInputRef(producer_stage_id="train", name=name)
+        declared = StageArtifactRef(stage_id="train", artifact_name=name)
         if future_output(declared, {k: plan.stages[k] for k in earlier}) is None:
             return False
         try:
             verify_input_application("model", declared, binding)
-            verify_producer_binding(binding, earlier["train"], declared.name)
+            verify_producer_binding(binding, earlier["train"], declared.artifact_name)
         except VerificationError:
             return False
         return True

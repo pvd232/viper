@@ -24,7 +24,7 @@ from .references import (
     PlanFile,
     ResolvedFileRef,
     StageResultRef,
-    StorageModel,
+    StorageRef,
     storage_file,
 )
 from .runtime import (
@@ -160,7 +160,7 @@ class RunStageRef(ProtocolModel):
     sha256: SHA256
     bytes: int = Field(ge=0)
 
-    def resolve(self, plan: StorageModel) -> ResolvedFileRef:
+    def resolve(self, plan: StorageRef) -> ResolvedFileRef:
         """Locate this application in the exact frozen plan snapshot."""
         return ResolvedFileRef(
             sha256=self.sha256,

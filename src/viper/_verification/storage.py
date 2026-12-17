@@ -40,18 +40,18 @@ from ..evidence import (
 )
 from ..outputs import OutputSpec
 from ..references import (
-    GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultRef,
     StageResultSnapshotRef,
-    StorageModel,
+    StorageRef,
+    StoredFile,
+    is_cloud_file,
+    is_local_file,
     mismatch,
     resolve_snapshot_file_ref,
     same_git_repository,
@@ -77,14 +77,14 @@ class RecordResolver:
     def __init__(self, fetcher: StorageFetcher | None) -> None:
         """Keep decoded records local to the current verification session."""
         self.fetcher = fetcher
-        self._raw: dict[StorageModel, bytes] = {}
+        self._raw: dict[StorageRef, bytes] = {}
         self._records: dict[
-            tuple[ResolvedFileRef | StageResultRef | StorageModel, object], object
+            tuple[ResolvedFileRef | StageResultRef | StorageRef, object], object
         ] = {}
 
     def resolve(
         self,
-        reference: ResolvedFileRef | StageResultRef | StorageModel,
+        reference: ResolvedFileRef | StageResultRef | StorageRef,
         decode: Callable[[object], _Record],
         error: str,
     ) -> _Record:
@@ -254,7 +254,7 @@ def fetch_git_file_bytes(
         return read_from_checkout(Path(directory))
 
 
-def fetch_local_file_bytes(location: LocalFileRef) -> bytes:
+def fetch_local_file_bytes(location: StoredFile[LocalStageResultSnapshotRef]) -> bytes:
     """Read one file from a repository-local immutable store revision."""
     try:
         return local_artifact_store(location).read(location)
@@ -264,20 +264,17 @@ def fetch_local_file_bytes(location: LocalFileRef) -> bytes:
         ) from error
 
 
-def fetch_storage_bytes(location: StorageModel) -> bytes:
+def fetch_storage_bytes(location: StorageRef) -> bytes:
     """Dispatch an immutable storage reference to its retrieval backend."""
     if isinstance(location, GitFileRef):
         return fetch_git_file_bytes(location)
-    if isinstance(
-        location,
-        (GcsFileRef, HuggingFaceFileRef),
-    ):
+    if is_cloud_file(location):
         try:
             cloud = ViperCloud.for_reference(Path.cwd(), location)
             return cloud.fetch(location)
         except (OSError, ValueError, RuntimeError) as exc:
             raise VerificationError("cloud file could not be retrieved") from exc
-    if isinstance(location, LocalFileRef):
+    if is_local_file(location):
         return fetch_local_file_bytes(location)
     raise TypeError(f"unsupported storage reference: {type(location).__name__}")
 

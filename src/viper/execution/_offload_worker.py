@@ -19,7 +19,6 @@ from .._cloud import (
 from .._discovery import MissingDiscoveryBacking, register_copy, register_discovery
 from .._git_proof import proof_member_path
 from .._offload import (
-    Location,
     Operation,
     PublicationJob,
     completed_copies,
@@ -94,7 +93,7 @@ def _sources(
     if record is None or record.inventory != inventory:
         raise ValueError("queued snapshot inventory is unavailable")
     result: dict[str, Path] = {}
-    restored: list[Location] = []
+    restored: list[tuple[ResolvedFileRef, LocalSource]] = []
     storage = ArtifactStore(
         operation.root,
         operation.store,
@@ -128,15 +127,15 @@ def _sources(
                 reference, resolved.relative_to(operation.root).as_posix()
             )
             if location is not None:
-                restored.append(Location(reference=reference, location=location))
+                restored.append((reference, location))
     if restored and document_digest(inventory.source) in operation.jobs:
         with operation_lock(path):
             current = load_operation(path)
             references = {
                 document_digest(reference): reference for reference in current.refs
             }
-            for item in restored:
-                references[document_digest(item.reference)] = item.reference
+            for reference, _ in restored:
+                references[document_digest(reference)] = reference
             save_operation(
                 path,
                 current.model_copy(

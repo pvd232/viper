@@ -14,6 +14,7 @@ from .._metric_signature import MetricSignature, check_source
 from .._modules import verify_artifact_loader_bytes
 from .._schema import RelPath, validate_disjoint_paths
 from ..artifact_loaders import ArtifactLoaderError
+from ..artifact_values import StageArtifactRef
 from ..benchmark import BenchmarkSpec
 from ..config import Config, ConfigTypeRef
 from ..evidence import StorageFetcher, VerificationError, VerifiedRunPlan
@@ -22,7 +23,6 @@ from ..http import WorkspaceHttpImplementationSpec
 from ..ids import InputName, StageId
 from ..inputs import (
     ExternalInputRef,
-    FutureInputRef,
     StoredInputRef,
 )
 from ..metrics import MetricSpec, is_recomputed_metric
@@ -243,14 +243,14 @@ def _verify_stage_data_roles(
 
 
 def future_output(
-    input_ref: FutureInputRef,
+    input_ref: StageArtifactRef,
     earlier_stages: Mapping[StageId, StageApplication],
 ) -> OutputSpec | None:
     """Select only a declared output of an earlier stage."""
-    producer = earlier_stages.get(input_ref.producer_stage_id)
-    if producer is None or input_ref.name not in producer.outputs.keys():
+    producer = earlier_stages.get(input_ref.stage_id)
+    if producer is None or input_ref.artifact_name not in producer.outputs.keys():
         return None
-    return producer.outputs[input_ref.name]
+    return producer.outputs[input_ref.artifact_name]
 
 
 def _stage_input_roles(
@@ -265,7 +265,7 @@ def _stage_input_roles(
             input_roles[input_name] = input_ref.data_role
             continue
 
-        producer = prior_stages.get(input_ref.producer_stage_id)
+        producer = prior_stages.get(input_ref.stage_id)
         if producer is None:
             raise VerificationError(
                 f"future input {input_name!r} of stage {stage_id!r} must select "
@@ -599,11 +599,11 @@ def verify_run_plan_relationships(
 
     eval = eval_stages[0]
     model_input = eval.inputs[keys.Eval.MODEL]
-    if not isinstance(model_input, FutureInputRef):
+    if not isinstance(model_input, StageArtifactRef):
         raise VerificationError("benchmark eval model must select the run estimator")
     if (
-        model_input.producer_stage_id != run.estimator.stage_id
-        or model_input.name != run.estimator.artifact_name
+        model_input.stage_id != run.estimator.stage_id
+        or model_input.artifact_name != run.estimator.artifact_name
     ):
         raise VerificationError("benchmark eval model must select the run estimator")
 
@@ -816,9 +816,9 @@ def verify_stage_plan(
                 },
             }
             for input_name, input_ref in spec.inputs.items():
-                if not isinstance(input_ref, FutureInputRef):
+                if not isinstance(input_ref, StageArtifactRef):
                     continue
-                if input_ref.producer_stage_id not in loaded_stages:
+                if input_ref.stage_id not in loaded_stages:
                     raise VerificationError(
                         f"future input {input_name!r} of stage {stage.stage_id!r} "
                         "must name an earlier stage"
@@ -827,7 +827,7 @@ def verify_stage_plan(
                 if producer_artifact is None:
                     raise VerificationError(
                         f"future input {input_name!r} of stage {stage.stage_id!r} "
-                        f"selects undeclared artifact {input_ref.name!r}"
+                        f"selects undeclared artifact {input_ref.artifact_name!r}"
                     )
                 materialized_paths[f"future input {input_name!r}"] = (
                     producer_artifact.path

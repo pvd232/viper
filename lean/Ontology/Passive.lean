@@ -21,6 +21,16 @@ def owner (key : Qualified) : Qualified :=
 fixed, named operation can supply the interpretation of its payload. -/
 def direct (source : Layout) : List String :=
   match source.1 with
+  | ("references.py", "LocalFileRef") => ["snapshot", "path"]
+  | ("references.py", "HuggingFaceFileRef") => ["snapshot", "path"]
+  | ("references.py", "GcsFileRef") => ["snapshot", "path"]
+  | ("references.py", "ResolvedGitFileRef") => ["stored_at"]
+  | ("artifact_values.py", "ResolvedBundleMember") => ["kind", "relative_path", "file"]
+  | ("inputs.py", "LocalSource") => ["kind", "source", "data_role"]
+  | ("inputs.py", "FutureInputRef") => ["stage_id", "artifact_name"]
+  | ("storage.py", "LocalStorageDestination") => ["destination", "repository", "offload"]
+  | ("_offload.py", "_Location") => ["id", "root", "store", "targets", "status", "refs", "locations", "jobs", "terminals", "published", "cleaned", "attempts", "ready_at", "error"]
+  | ("_storage_registry.py", "_ArtifactVersion") => []
   | ("execution/_reuse.py", "ReuseStageResult") =>
     ["kind", "completion", "inputs", "download_source_closure"]
   | ("execution/_stage.py", "StageProcessResult") =>

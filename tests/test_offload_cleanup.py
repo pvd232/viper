@@ -38,10 +38,12 @@ from viper.execution._promotion_journal import (
 )
 from viper.references import (
     GcsStageResultSnapshotRef,
+    GitFileRef,
     GitSource,
-    ResolvedGitFileRef,
+    ResolvedFileRef,
     SnapshotFileRef,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from viper.retention import RunFileEvictionError, cleanup_operation
 from viper.serialization import document_digest
@@ -129,7 +131,7 @@ class _CleanupCase:
                 "status": "succeeded" if succeeded else "failed",
                 "refs": (self.reference,),
                 "locations": tuple(
-                    {"reference": self.reference, "location": location}
+                    (self.reference, location)
                     for location in registered.locations["weights.bin"]
                 ),
                 "jobs": () if reuse_previous else (document_digest(self.source),),
@@ -411,10 +413,7 @@ def test_cleanup_preserves_a_registered_external_copy(
     )
     value = case.operation.model_dump(mode="json")
     value["locations"].append(
-        {
-            "reference": case.reference.model_dump(mode="json"),
-            "location": location.model_dump(mode="json"),
-        }
+        (case.reference.model_dump(mode="json"), location.model_dump(mode="json"))
     )
 
     assert case.cleanup(Operation.model_validate(value))
@@ -470,11 +469,11 @@ def test_verified_cloud_read_offloads_with_portable_file_proof(
     storage = ArtifactStore(root)
     path = storage.resolve(remote, cloud=cloud)
     cloud_source = GcsStageResultSnapshotRef.model_validate(
-        remote.stored_at.model_dump(exclude={"path"})
+        snapshot_for(remote.stored_at)
     )
     source: GcsStageResultSnapshotRef | GitSource = cloud_source
     reference = remote
-    git_reference: ResolvedGitFileRef | None = None
+    git_reference: ResolvedFileRef[GitFileRef] | None = None
     assert storage.registry.backings(cloud_source) == ()
     assert remote in storage.registry.file_backings(reference)
     if reference_kind == "git":
@@ -496,7 +495,9 @@ def test_verified_cloud_read_offloads_with_portable_file_proof(
             path="data/weights.bin", sha256=remote.sha256, bytes=remote.bytes
         )
         reference = resolve_snapshot_file_ref(source, member)
-        git_reference = ResolvedGitFileRef.model_validate(reference.model_dump())
+        git_reference = ResolvedFileRef[GitFileRef].model_validate(
+            reference.model_dump()
+        )
         proof = capture_git_file_proof(
             git_reference, lambda kind, oid: run_git(root, "cat-file", kind, oid)
         )
@@ -513,7 +514,7 @@ def test_verified_cloud_read_offloads_with_portable_file_proof(
             "published": True,
             "refs": (reference,),
             "locations": tuple(
-                {"reference": reference, "location": location}
+                (reference, location)
                 for location in record.locations[remote.stored_at.path]
             ),
         }
@@ -617,10 +618,7 @@ def test_cleanup_removes_both_selected_hardlinks_after_ctime_changes(
     operation = case.operation.model_copy(update={"locations": tuple()})
     document = operation.model_dump(mode="json")
     document["locations"] = [
-        {
-            "reference": case.reference.model_dump(mode="json"),
-            "location": location.model_dump(mode="json"),
-        }
+        (case.reference.model_dump(mode="json"), location.model_dump(mode="json"))
         for location in current.locations[case.member.path]
     ]
     operation = Operation.model_validate(document)
@@ -688,8 +686,7 @@ def test_worker_memoizes_mixed_keep_and_rechecks_changed_preference(cleanup_case
     assert registered is not None
     locations = [*case.operation.locations]
     locations.extend(
-        {"reference": reference, "location": location}
-        for location in registered.locations[member.path]
+        (reference, location) for location in registered.locations[member.path]
     )
     operation = Operation(
         id="b" * 32,

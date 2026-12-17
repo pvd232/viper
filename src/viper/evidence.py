@@ -30,7 +30,7 @@ from .references import (
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
-    StorageModel,
+    StorageRef,
     same_git_repository,
 )
 from .reuse import (
@@ -220,7 +220,7 @@ class VerifiedBenchmarkResult:
     confirmation_measurements: tuple[RecordedMetric, ...]
 
 
-StorageFetcher = Callable[[StorageModel], bytes]
+StorageFetcher = Callable[[StorageRef], bytes]
 
 
 def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:

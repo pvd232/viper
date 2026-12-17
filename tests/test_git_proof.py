@@ -19,7 +19,7 @@ from viper._git_proof import (
 from viper._offload import PublicationSession, current_session, load_job, load_operation
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError
-from viper.references import GitFileRef, ResolvedGitFileRef
+from viper.references import GitFileRef, ResolvedFileRef
 from viper.storage import ArtifactStore, workflow
 
 
@@ -43,7 +43,7 @@ def git_file_proof(
     (tmp_path / "src/code.py").write_bytes(raw)
     git("add", "src/code.py")
     git("commit", "-m", "source fixture")
-    reference = ResolvedGitFileRef(
+    reference = ResolvedFileRef[GitFileRef](
         stored_at=GitFileRef(
             repository="https://example.com/source.git",
             commit=git("rev-parse", "HEAD").decode().strip(),

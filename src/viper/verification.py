@@ -69,7 +69,6 @@ from .inputs import (
     DownloadSourceEdge,
     DownloadSourceNode,
     ExternalInputRef,
-    FutureInputRef,
     InputRef,
     ResolvedInputRef,
     ResolvedProducerInputRef,
@@ -496,8 +495,8 @@ def verify_download_source_closure(
             )
         verify_input_application(name, declared, binding)
         assert isinstance(binding, ResolvedProducerInputRef)
-        if isinstance(declared, FutureInputRef):
-            producer_id, output = declared.producer_stage_id, declared.name
+        if isinstance(declared, StageArtifactRef):
+            producer_id, output = declared.stage_id, declared.artifact_name
             relation: Literal["future", "selects"] = "future"
         else:
             pointer = _read_stored_pointer(
@@ -1337,12 +1336,19 @@ def verify_stored_input_selections(
         ):
             model_pointer = pointers[keys.Train.MODEL]
             state_pointer = pointers[keys.Train.RESUME_STATE]
-            if model_pointer.run != state_pointer.run:
+            # Both pointers pass independent producer verification. A copy can
+            # move to another store while retaining the same authenticated run.
+            model = model_pointer.occurrence()
+            state = state_pointer.occurrence()
+            if (
+                model.digest != state.digest
+                or model_pointer.run.bytes != state_pointer.run.bytes
+            ):
                 raise VerificationError(
                     f"stored checkpoint inputs of stage {stage_id!r} must select "
                     "one resolved run"
                 )
-            if model_pointer.artifact.stage_id != state_pointer.artifact.stage_id:
+            if model.selector[0] != state.selector[0]:
                 raise VerificationError(
                     f"stored checkpoint inputs of stage {stage_id!r} must select "
                     "one producer stage"
@@ -1408,15 +1414,15 @@ def _verify_producer_inputs(
                 continue
             binding = result.inputs[name]
             assert isinstance(binding, ResolvedProducerInputRef)
-            if isinstance(declared, FutureInputRef):
-                producer_id = declared.producer_stage_id
+            if isinstance(declared, StageArtifactRef):
+                producer_id = declared.stage_id
                 reference = completed[producer_id]
                 producer = resolved_stages[producer_id]
                 output, artifact = bind_producer(
                     reference,
                     stage_specs[producer_id],
                     producer,
-                    declared.name,
+                    declared.artifact_name,
                     binding=binding,
                 )
                 if not verify_payloads:
@@ -1569,8 +1575,8 @@ def _verify_benchmark_fixed_inputs(
         assert isinstance(original, ComputationResult)
         assert isinstance(replay, ComputationResult)
         for name, declared in stage.inputs.items():
-            if isinstance(declared, FutureInputRef) and not isinstance(
-                candidate.plan.stages[declared.producer_stage_id], DownloadApplication
+            if isinstance(declared, StageArtifactRef) and not isinstance(
+                candidate.plan.stages[declared.stage_id], DownloadApplication
             ):
                 continue
             if isinstance(declared, StoredInputRef) and (

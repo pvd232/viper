@@ -50,12 +50,14 @@ from viper.huggingface import (
     hub_http_module,
 )
 from viper.references import (
-    GcsFileRef,
-    HuggingFaceFileRef,
+    GcsStageResultSnapshotRef,
     HuggingFaceStageResultSnapshotRef,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
+    StoredFile,
+    is_gcs_file,
+    is_huggingface_file,
     resolve_snapshot_file_ref,
     snapshot_location,
 )
@@ -113,9 +115,9 @@ def test_hugging_face_repository_publishes_one_self_describing_reference(
     )
 
     reference = resolve_snapshot_file_ref(snapshot, identity)
-    assert isinstance(reference.stored_at, HuggingFaceFileRef)
-    assert reference.stored_at.repository == "machina/viper-artifacts"
-    assert reference.stored_at.commit == "a" * 40
+    assert is_huggingface_file(reference.stored_at)
+    assert reference.stored_at.snapshot.repository == "machina/viper-artifacts"
+    assert reference.stored_at.snapshot.commit == "a" * 40
     assert api.create_repo_calls == 1
     assert api.create_commit_calls == 1
     assert set(api.files) == {
@@ -361,7 +363,7 @@ def test_fresh_workspace_materializes_each_provider_reference(
         {"artifacts/model.bin": raw},
     )
     gcs_location = snapshot_location(gcs_snapshot, gcs_files[0].path)
-    assert isinstance(gcs_location, GcsFileRef)
+    assert is_gcs_file(gcs_location)
     gcs_reference = ResolvedFileRef(stored_at=gcs_location, **identity)
     gcs_cloud = ViperCloud(
         fresh,
@@ -395,11 +397,13 @@ def test_fresh_workspace_materializes_each_provider_reference(
         lambda location: manifest if location.path == "manifest.json" else remote_file,
     )
     hf_reference = ResolvedFileRef(
-        stored_at=HuggingFaceFileRef(
-            repository="machina/viper-artifacts",
-            commit="a" * 40,
+        stored_at=StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository="machina/viper-artifacts",
+                commit="a" * 40,
+                repo_type="dataset",
+            ),
             path="artifacts/model.bin",
-            repo_type="dataset",
         ),
         **identity,
     )
@@ -645,10 +649,10 @@ def test_native_hub_transport(
             api=huggingface_hub.HfApi(token=False),
         )
         provider.stream_files = True
-        location = HuggingFaceFileRef(
-            repository="owner/copies",
-            repo_type="dataset",
-            commit="a" * 40,
+        location = StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository="owner/copies", repo_type="dataset", commit="a" * 40
+            ),
             path="file",
         )
         identity = SnapshotFileRef(
@@ -693,10 +697,10 @@ def test_streamed_hub_file_checks_size_and_hash(
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     provider = HuggingFaceProvider(tmp_path, "owner/copies", "dataset")
     provider.stream_files = True
-    location = HuggingFaceFileRef(
-        repository="owner/copies",
-        repo_type="dataset",
-        commit="a" * 40,
+    location = StoredFile(
+        snapshot=HuggingFaceStageResultSnapshotRef(
+            repository="owner/copies", repo_type="dataset", commit="a" * 40
+        ),
         path="weights.bin",
     )
     identity = SnapshotFileRef(
@@ -827,10 +831,10 @@ def test_transfer_space_checks_capacity_and_preserves_source_files(
     (local,) = ArtifactStore(tmp_path).resolved_files({"original.bin": b"weights"})
     original = fetcher.path(local)
     remote = ResolvedFileRef(
-        stored_at=HuggingFaceFileRef(
-            repository="owner/copies",
-            repo_type="dataset",
-            commit="a" * 40,
+        stored_at=StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository="owner/copies", repo_type="dataset", commit="a" * 40
+            ),
             path="weights.bin",
         ),
         bytes=7,
@@ -882,30 +886,28 @@ def test_additional_publication_uses_a_separate_process(
 ) -> None:
     """Pass the exact copy request to a child and validate the returned hosts."""
     original = RunFile.at(
-        stored_at=GcsFileRef(
-            bucket="original",
-            owner="owner",
-            workspace="runs",
-            revision="a" * 64,
+        stored_at=StoredFile(
+            snapshot=GcsStageResultSnapshotRef(
+                bucket="original", owner="owner", workspace="runs", revision="a" * 64
+            ),
             path="run.yaml",
         ),
         sha256="b" * 64,
         bytes=8,
     )
     if provider == "huggingface":
-        location = HuggingFaceFileRef(
-            repository="owner/additional",
-            repo_type="dataset",
-            commit="c" * 40,
+        location = StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository="owner/additional", repo_type="dataset", commit="c" * 40
+            ),
             path="run.yaml",
         )
         host = HuggingFaceRepository(repository="owner/additional", repo_type="dataset")
     else:
-        location = GcsFileRef(
-            bucket="additional",
-            owner="owner",
-            workspace="runs",
-            revision="c" * 64,
+        location = StoredFile(
+            snapshot=GcsStageResultSnapshotRef(
+                bucket="additional", owner="owner", workspace="runs", revision="c" * 64
+            ),
             path="run.yaml",
         )
         host = GcsRepository(bucket="additional")

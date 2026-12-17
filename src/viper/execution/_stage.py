@@ -25,7 +25,6 @@ from ..artifact_values import (
     ObservedPath,
     ResolvedArtifact,
     ResolvedBundleArtifact,
-    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
     artifact_members,
 )
@@ -192,7 +191,7 @@ def _resolve_artifact(
             f"declared artifact bundle is missing: {declaration.path}"
         )
 
-    members: list[ResolvedBundleMember] = []
+    members: list[ResolvedSingleFileArtifact] = []
     for path in sorted(
         root.rglob("*"),
         key=lambda candidate: candidate.relative_to(root).as_posix(),
@@ -203,7 +202,7 @@ def _resolve_artifact(
             continue
         relative_member = path.relative_to(root).as_posix()
         members.append(
-            ResolvedBundleMember(
+            ResolvedSingleFileArtifact(
                 relative_path=relative_member,
                 file=_snapshot_file(
                     repository_root,

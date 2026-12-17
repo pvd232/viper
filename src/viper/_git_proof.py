@@ -11,7 +11,7 @@ from pydantic import Field, model_validator
 from ._schema import ProtocolModel, RelPath
 from ._verified_cache import verify_resolved_file_bytes
 from .evidence import VerificationError
-from .references import GitFileRef, ResolvedGitFileRef
+from .references import GitFileRef, ResolvedFileRef
 from .serialization import document_digest
 
 GIT_PROOF_PREFIX = ".viper/git-proofs/"
@@ -82,7 +82,9 @@ def _file_object_id(proof: GitFileProof) -> str:
 class GitFileProof(ProtocolModel):
     """Keep the Git commit and directory objects needed to check one file."""
 
-    reference: ResolvedGitFileRef = Field(description="Original Git file identity.")
+    reference: ResolvedFileRef[GitFileRef] = Field(
+        description="Original Git file identity."
+    )
     commit_object: str = Field(description="Raw Git commit object, encoded as hex.")
     tree_objects: tuple[str, ...] = Field(
         min_length=1, description="Git directory objects in path order, encoded as hex."
@@ -96,7 +98,7 @@ class GitFileProof(ProtocolModel):
 
 
 def capture_git_file_proof(
-    reference: ResolvedGitFileRef,
+    reference: ResolvedFileRef[GitFileRef],
     read_object: Callable[[str, str], bytes],
 ) -> GitFileProof:
     """Collect commit and directory objects; check the file bytes separately."""
@@ -125,7 +127,7 @@ def verify_git_file_proof(proof: GitFileProof, raw: bytes) -> None:
         raise VerificationError("Git file differs from the named commit and path")
 
 
-def proof_member_path(reference: ResolvedGitFileRef | GitFileRef) -> RelPath:
+def proof_member_path(reference: ResolvedFileRef[GitFileRef] | GitFileRef) -> RelPath:
     """Name the proof metadata carried beside source files in an existing snapshot."""
     location = reference if isinstance(reference, GitFileRef) else reference.stored_at
     return f"{GIT_PROOF_PREFIX}{document_digest(location)}.json"

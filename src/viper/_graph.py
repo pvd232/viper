@@ -40,7 +40,7 @@ from .references import (
     SnapshotFileRef,
     StageResultRef,
     StageResultSnapshotRef,
-    StorageModel,
+    StorageRef,
     resolve_snapshot_file_ref,
     same_git_repository,
     snapshot_for,
@@ -107,12 +107,12 @@ class RunGraphReader:
         self.fetcher = fetcher
         self.error_type = error_type
         self._read_budget: _ReadBudget | None = None
-        self.source_files: dict[StorageModel, tuple[int, str]] = {}
-        self.source_members: dict[StageResultSnapshotRef, tuple[StorageModel, ...]] = {}
+        self.source_files: dict[StorageRef, tuple[int, str]] = {}
+        self.source_members: dict[StageResultSnapshotRef, tuple[StorageRef, ...]] = {}
         self.documents: dict[SourceSnapshot, dict[str, BaseModel]] = {}
-        self._reading: list[StorageModel] = []
+        self._reading: list[StorageRef] = []
 
-    def _record_file(self, location: StorageModel, size: int, digest: str) -> None:
+    def _record_file(self, location: StorageRef, size: int, digest: str) -> None:
         """Record a file once and reject conflicting sizes or hashes."""
         previous = self.source_files.get(location)
         if previous is not None and previous != (size, digest):

@@ -27,6 +27,7 @@ from .artifact_values import (
     FileObject,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
+    StageArtifactRef,
 )
 from .config import (
     BuildConfig,
@@ -52,6 +53,7 @@ from .inputs import (
     DownloadSourceClosureReceipt,
     InputRef,
     ResolvedInputRef,
+    StoredInputRef,
 )
 from .metrics import MetricHandle, MetricObjectiveSpec
 from .outputs import OutputDraft, OutputSpec
@@ -314,7 +316,7 @@ class ComputationApplication(StageApplication):
                 **{
                     f"input {name!r}": ref.path
                     for name, ref in self.inputs.items()
-                    if ref.kind == "stored"
+                    if isinstance(ref, StoredInputRef)
                 },
             }
         )
@@ -375,9 +377,11 @@ class TrainApplication(ComputationApplication):
             raise ValueError("checkpoint inputs must be declared together")
         if model_input is None or state_input is None:
             return self
-        if model_input.kind != state_input.kind:
+        if type(model_input) is not type(state_input):
             raise ValueError("checkpoint inputs must use the same input kind")
-        if model_input.kind == "stored" and state_input.kind == "stored":
+        if isinstance(model_input, StoredInputRef) and isinstance(
+            state_input, StoredInputRef
+        ):
             if any(
                 value.data_role not in {DataRole.TRAIN, DataRole.TUNE}
                 for value in (model_input, state_input)
@@ -385,12 +389,14 @@ class TrainApplication(ComputationApplication):
                 raise ValueError(
                     "stored checkpoint inputs require training or tuning data"
                 )
-        if model_input.kind == "future" and state_input.kind == "future":
-            if model_input.producer_stage_id != state_input.producer_stage_id:
+        if isinstance(model_input, StageArtifactRef) and isinstance(
+            state_input, StageArtifactRef
+        ):
+            if model_input.stage_id != state_input.stage_id:
                 raise ValueError("checkpoint inputs must select one producer stage")
-            if model_input.name != keys.Train.MODEL:
+            if model_input.artifact_name != keys.Train.MODEL:
                 raise ValueError("model input must select model")
-            if state_input.name != keys.Train.RESUME_STATE:
+            if state_input.artifact_name != keys.Train.RESUME_STATE:
                 raise ValueError("resume_state input must select resume_state")
         return self
 
@@ -417,7 +423,7 @@ class EvalApplication(ComputationApplication):
         dataset = self.inputs.get(keys.Eval.TEST)
         if dataset is None:
             raise ValueError("eval requires a test input")
-        if dataset.kind != "stored":
+        if not isinstance(dataset, StoredInputRef):
             raise ValueError("test must be a stored input")
         if dataset.data_role not in {DataRole.TEST, DataRole.BENCHMARK}:
             raise ValueError("test has an invalid data role")
@@ -428,16 +434,16 @@ class EvalApplication(ComputationApplication):
             raise ValueError("eval split input is absent")
         for split_name in self.split_inputs:
             split_input = self.inputs[split_name]
-            if split_input.kind != "stored":
+            if not isinstance(split_input, StoredInputRef):
                 raise ValueError(f"eval split input {split_name!r} must be stored")
             if split_input.data_role != dataset.data_role:
                 raise ValueError(
                     f"eval split input {split_name!r} data_role must match test"
                 )
-        if model_input.kind == "future":
-            if model_input.name != keys.Train.MODEL:
+        if isinstance(model_input, StageArtifactRef):
+            if model_input.artifact_name != keys.Train.MODEL:
                 raise ValueError("same-run eval must consume model")
-        elif model_input.kind == "stored":
+        elif isinstance(model_input, StoredInputRef):
             if model_input.data_role not in {DataRole.TRAIN, DataRole.TUNE}:
                 raise ValueError(
                     "stored eval model data_role must be training or tuning"

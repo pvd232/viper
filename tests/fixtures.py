@@ -43,7 +43,7 @@ from viper.randomness import (
     PCG64GeneratorState,
     PythonRNGState,
 )
-from viper.references import CallableRef, GitFileRef, RunFile, StorageModel
+from viper.references import CallableRef, GitFileRef, RunFile, StorageRef
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -75,11 +75,11 @@ DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()
 class SyntheticSourceReader:
     """Supply test bytes in place of a real authenticated Git reader."""
 
-    def __init__(self, read: Callable[[StorageModel], bytes]) -> None:
+    def __init__(self, read: Callable[[StorageRef], bytes]) -> None:
         """Bind the synthetic source fixture."""
         self.read_source = read
 
-    def __call__(self, location: StorageModel) -> bytes:
+    def __call__(self, location: StorageRef) -> bytes:
         """Read fixture evidence."""
         return self.read_source(location)
 
@@ -491,8 +491,8 @@ class MemoryHub:
 
     def download(self, location: Any) -> Path:
         """Write the exact committed file into the test download cache."""
-        raw = self.commits[location.commit][location.path]
-        path = self.cache / location.commit / location.path
+        raw = self.commits[location.snapshot.commit][location.path]
+        path = self.cache / location.snapshot.commit / location.path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(raw)
         return path

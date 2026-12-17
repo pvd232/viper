@@ -81,7 +81,6 @@ from viper.experiments import (
 )
 from viper.ids import InputName
 from viper.inputs import (
-    FutureInputRef,
     InputRef,
     ResolvedProducerInputRef,
     StoredInputRef,
@@ -94,16 +93,16 @@ from viper.references import (
     CallableRef,
     GitFileRef,
     GitSource,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
     InvocationFile,
     PlanFile,
     PointerFile,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultRef,
+    StoredFile,
+    is_huggingface_file,
 )
 from viper.repository import RootError, read_local_git_source, read_source
 from viper.reuse import ExecutedStageCompletion
@@ -190,11 +189,13 @@ def attempt_reference(attempt: RunAttempt) -> tuple[AttemptFile, bytes]:
         AttemptFile.at(
             sha256=sha256(raw),
             bytes=len(raw),
-            stored_at=HuggingFaceFileRef(
-                repository=HF_REPOSITORY,
-                commit=SNAPSHOT_COMMIT,
+            stored_at=StoredFile(
+                snapshot=HuggingFaceStageResultSnapshotRef(
+                    repository=HF_REPOSITORY,
+                    commit=SNAPSHOT_COMMIT,
+                    repo_type="dataset",
+                ),
                 path=f"{RUN_ROOT}/attempts/{attempt.attempt_id}/resolved.yaml",
-                repo_type="dataset",
             ),
         ),
         raw,
@@ -304,9 +305,9 @@ def execution_context(seed: int = 42) -> ExecutionContext:
     )
 
 
-def resolved_git(raw: bytes, path: str) -> ResolvedGitFileRef:
+def resolved_git(raw: bytes, path: str) -> ResolvedFileRef[GitFileRef]:
     """Bind exact bytes to their immutable Git location."""
-    return ResolvedGitFileRef(
+    return ResolvedFileRef[GitFileRef](
         sha256=sha256(raw),
         bytes=len(raw),
         stored_at=git_file(path),
@@ -384,10 +385,9 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
     """Build a valid training-stage request."""
     inputs: dict[InputName, InputRef] = {}
     if future_prior:
-        inputs["prior"] = FutureInputRef(
-            kind="future",
-            producer_stage_id="build",
-            name="prior",
+        inputs["prior"] = StageArtifactRef(
+            stage_id="build",
+            artifact_name="prior",
         )
     else:
         inputs["training_dataset"] = StoredInputRef(
@@ -527,10 +527,10 @@ def invocation_evidence(
     reference = InvocationFile.at(
         sha256=sha256(raw),
         bytes=len(raw),
-        stored_at=HuggingFaceFileRef(
-            repository=HF_REPOSITORY,
-            commit=SNAPSHOT_COMMIT,
-            repo_type="dataset",
+        stored_at=StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository=HF_REPOSITORY, commit=SNAPSHOT_COMMIT, repo_type="dataset"
+            ),
             path=path,
         ),
     )
@@ -1124,12 +1124,11 @@ class FileVerificationTests(unittest.TestCase):
             "sha256": sha256(raw),
             "bytes": len(raw),
         }
-        seen: list[HuggingFaceFileRef] = []
+        seen: list[StoredFile[HuggingFaceStageResultSnapshotRef]] = []
 
         def fetcher(location: object) -> bytes:
             """Return fixture bytes for one storage location."""
-            self.assertIsInstance(location, HuggingFaceFileRef)
-            assert isinstance(location, HuggingFaceFileRef)
+            assert is_huggingface_file(location)
             seen.append(location)
             return raw
 
@@ -1140,7 +1139,7 @@ class FileVerificationTests(unittest.TestCase):
         )
 
         self.assertEqual(content, raw)
-        self.assertEqual(seen[0].commit, SNAPSHOT_COMMIT)
+        self.assertEqual(seen[0].snapshot.commit, SNAPSHOT_COMMIT)
 
 
 class RunAndStageVerificationTests(unittest.TestCase):
@@ -1270,14 +1269,12 @@ class RunAndStageVerificationTests(unittest.TestCase):
         consumer_payload = build_spec().model_dump(mode="python")
         consumer_payload["inputs"] = {
             "first_model": {
-                "kind": "future",
-                "producer_stage_id": "train",
-                "name": TrainKeys.MODEL,
+                "stage_id": "train",
+                "artifact_name": TrainKeys.MODEL,
             },
             "second_model": {
-                "kind": "future",
-                "producer_stage_id": "train_02",
-                "name": TrainKeys.MODEL,
+                "stage_id": "train_02",
+                "artifact_name": TrainKeys.MODEL,
             },
         }
         consumer = BuildApplication.model_validate(consumer_payload)
@@ -1492,14 +1489,14 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 ResolvedFileRef(
                     sha256=sha256(measurement_raw),
                     bytes=len(measurement_raw),
-                    stored_at=HuggingFaceFileRef(
-                        repository=HF_REPOSITORY,
-                        commit=SNAPSHOT_COMMIT,
-                        path=(
-                            f"{RUN_ROOT}/attempts/1/measurements/"
-                            "train.training_loss.jsonl"
+                    stored_at=StoredFile(
+                        snapshot=HuggingFaceStageResultSnapshotRef(
+                            repository=HF_REPOSITORY,
+                            commit=SNAPSHOT_COMMIT,
+                            repo_type="dataset",
                         ),
-                        repo_type="dataset",
+                        path=f"{RUN_ROOT}/attempts/1/measurements/"
+                        "train.training_loss.jsonl",
                     ),
                 ),
             ),
@@ -1507,11 +1504,13 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 ResolvedFileRef(
                     sha256=sha256(log_raw),
                     bytes=len(log_raw),
-                    stored_at=HuggingFaceFileRef(
-                        repository=HF_REPOSITORY,
-                        commit=SNAPSHOT_COMMIT,
+                    stored_at=StoredFile(
+                        snapshot=HuggingFaceStageResultSnapshotRef(
+                            repository=HF_REPOSITORY,
+                            commit=SNAPSHOT_COMMIT,
+                            repo_type="dataset",
+                        ),
                         path=f"{RUN_ROOT}/attempts/1/logs/train.stdout.log",
-                        repo_type="dataset",
                     ),
                 ),
             ),
@@ -1536,13 +1535,20 @@ class RunAndStageVerificationTests(unittest.TestCase):
             measurements[0].fields, (("training_loss", 4591870180066957722),)
         )
 
+        assert is_huggingface_file(attempt.log_files[0].stored_at)
         split_snapshot = attempt.model_copy(
             update={
                 "log_files": (
                     attempt.log_files[0].model_copy(
                         update={
                             "stored_at": attempt.log_files[0].stored_at.model_copy(
-                                update={"commit": "d" * 40}
+                                update={
+                                    "snapshot": attempt.log_files[
+                                        0
+                                    ].stored_at.snapshot.model_copy(
+                                        update={"commit": "d" * 40}
+                                    )
+                                }
                             )
                         }
                     ),
@@ -1579,11 +1585,13 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 ResolvedFileRef(
                     sha256=sha256(log_raw),
                     bytes=len(log_raw),
-                    stored_at=HuggingFaceFileRef(
-                        repository=HF_REPOSITORY,
-                        commit=SNAPSHOT_COMMIT,
+                    stored_at=StoredFile(
+                        snapshot=HuggingFaceStageResultSnapshotRef(
+                            repository=HF_REPOSITORY,
+                            commit=SNAPSHOT_COMMIT,
+                            repo_type="dataset",
+                        ),
                         path=f"{RUN_ROOT}/attempts/1/logs/train.stderr.log",
-                        repo_type="dataset",
                     ),
                 ),
             ),
@@ -2112,10 +2120,9 @@ class RunPlanRelationshipTests(unittest.TestCase):
             ),
             split_inputs=("perturbation_split",),
             inputs={
-                "model": FutureInputRef(
-                    kind="future",
-                    producer_stage_id="train",
-                    name=TrainKeys.MODEL,
+                "model": StageArtifactRef(
+                    stage_id="train",
+                    artifact_name=TrainKeys.MODEL,
                 ),
                 "test": StoredInputRef(
                     kind="stored",
@@ -2286,7 +2293,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
 
         other_train = train_spec().model_copy(update={"file_access": "declared"})
         wrong_evaluation_payload = evaluation.model_dump(mode="python")
-        wrong_evaluation_payload["inputs"]["model"]["producer_stage_id"] = "other_train"
+        wrong_evaluation_payload["inputs"]["model"]["stage_id"] = "other_train"
         wrong_evaluation = EvalApplication.model_validate(wrong_evaluation_payload)
         wrong_run, _ = run_spec(
             [
@@ -2373,11 +2380,11 @@ class StoredInputSelectionTests(unittest.TestCase):
         run_reference = RunFile.at(
             sha256="3" * 64,
             bytes=100,
-            stored_at=HuggingFaceFileRef(
-                repository=HF_REPOSITORY,
-                commit="4" * 40,
+            stored_at=StoredFile(
+                snapshot=HuggingFaceStageResultSnapshotRef(
+                    repository=HF_REPOSITORY, commit="4" * 40, repo_type="dataset"
+                ),
                 path=f"{RUN_ROOT}/resolved.yaml",
-                repo_type="dataset",
             ),
         )
         model_pointer = ArtifactPointer(
@@ -2401,13 +2408,53 @@ class StoredInputSelectionTests(unittest.TestCase):
             },
         )
 
-        other_run = run_reference.model_copy(
+        # The producer verifier authenticates each address before this join.
+        assert is_huggingface_file(run_reference.stored_at)
+        moved = run_reference.model_copy(
             update={
-                "stored_at": run_reference.stored_at.model_copy(
-                    update={"commit": "5" * 40}
+                "stored_at": StoredFile(
+                    snapshot=run_reference.stored_at.snapshot.model_copy(
+                        update={"commit": "5" * 40}
+                    ),
+                    path=run_reference.stored_at.path,
                 )
             }
         )
+        relocated = state_pointer.model_copy(update={"run": moved})
+        self.assertNotEqual(moved.stored_at, run_reference.stored_at)
+        self.assertEqual(relocated.occurrence(), state_pointer.occurrence())
+        self.assertNotEqual(relocated.occurrence(), model_pointer.occurrence())
+
+        def check_state(candidate: ArtifactPointer) -> None:
+            verify_stored_input_selections(
+                "train_resume",
+                spec,
+                {
+                    TrainKeys.MODEL: model_pointer,
+                    TrainKeys.RESUME_STATE: candidate,
+                },
+            )
+
+        check_state(relocated)
+        with self.assertRaisesRegex(VerificationError, "select resume_state"):
+            check_state(model_pointer)
+        with self.assertRaisesRegex(VerificationError, "one producer stage"):
+            check_state(
+                relocated.model_copy(
+                    update={
+                        "artifact": relocated.artifact.model_copy(
+                            update={"stage_id": "different"}
+                        )
+                    }
+                )
+            )
+        with self.assertRaisesRegex(VerificationError, "one resolved run"):
+            check_state(
+                relocated.model_copy(
+                    update={"run": moved.model_copy(update={"bytes": 101})}
+                )
+            )
+        other_run = moved.model_copy(update={"sha256": "6" * 64})
         with self.assertRaisesRegex(VerificationError, "one resolved run"):
             verify_stored_input_selections(
                 "train_resume",

@@ -42,8 +42,7 @@ _occurrence.py,ObservationModel,observation,ObservationModel,open,"Test deletion
 _offload.py,PublicationError,failure,,open,Test deletion against callers of PublicationError
 _offload.py,PublicationRetryError,failure,,open,Test deletion against callers of PublicationRetryError
 _offload.py,PublicationStatus,view,PublicationStatus,open,"Test deletion against callers of operation_path, status, completed, total, error"
-_offload.py,_Location,locator,_Location,open,"Test deletion against callers of reference, location"
-_offload.py,Operation,value,Operation,open,"Test deletion against callers of id, root, store, targets, status, refs, locations, jobs, terminals, published, cleaned, attempts, ready_at, error"
+_offload.py,Operation,value,_Location Operation,shared carrier,"One product used by _Location, Operation"
 _offload.py,PublicationJob,execution,PublicationJob,open,"Test deletion against callers of inventory, status, attempts, ready_at, copies, error"
 _offload.py,PublicationSession,execution,,open,"Test deletion against callers of __init__, hold, _remember, has_verified_copies, admit, record_path, record_terminal, note_result, refs, close, _has_backed_selections"
 _offload.py,_PublicationWait,implementation,,open,"Test deletion against callers of __init__, pause"
@@ -147,9 +146,8 @@ _schema.py,ProtocolModel,representation,,open,Test deletion against callers of P
 _source.py,RunFetcher,implementation,,open,"Test deletion against callers of __init__, close, __enter__, __exit__, _reader_hold, _cloud_service, _hold, _record_path, _local_git_file, _actual_git_file, _git_object, _restore_git_payload, _git_file, read_executable_source, _route, __call__, _access, read, path, observe_path, open, remember_path, read_verified_producer, remember_verified_producer, snapshot_files, list_snapshot_files"
 _storage_locks.py,PayloadLocks,implementation,,open,"Test deletion against callers of __init__, _path, reader, exclusive"
 _storage_locks.py,WorkflowReaders,implementation,,open,"Test deletion against callers of __init__, __enter__, hold, close, __exit__"
-_storage_registry.py,_ArtifactVersion,reference,_ArtifactVersion,open,"Test deletion against callers of source, selection"
 _storage_registry.py,StorageRegistryError,failure,,open,Test deletion against callers of StorageRegistryError
-_storage_registry.py,StorageRegistry,implementation,,open,"Test deletion against callers of __init__, _transaction, _location, _inventory, snapshot, references_at, register_frozen_plan, frozen_plan, _prepare, _bind, register_snapshot, record_materialization, register_artifact, retire_materialization, _retention, retention, artifact_policy, set_retention, artifact_files, _artifact_files, offload_permitted, persist_backing, register_backing, _proof_bytes, backings, pin_source, unpin_source, source_is_pending, binding, register_verified_file, register_git_file, _register_file_proof, git_file_proof, git_file_proof_by_key, file_backings, locations"
+_storage_registry.py,StorageRegistry,implementation,_ArtifactVersion,open,"Test deletion against callers of __init__, _transaction, _location, _inventory, snapshot, references_at, register_frozen_plan, frozen_plan, _prepare, _bind, register_snapshot, record_materialization, register_artifact, retire_materialization, _retention, retention, artifact_policy, set_retention, artifact_files, _artifact_files, offload_permitted, persist_backing, register_backing, _proof_bytes, backings, pin_source, unpin_source, source_is_pending, binding, register_verified_file, register_git_file, _register_file_proof, git_file_proof, git_file_proof_by_key, file_backings, locations"
 _subprocess.py,Popen,implementation,,open,Test deletion against callers of __init__
 _terminal.py,RestoreError,failure,,open,Test deletion against callers of RestoreError
 _torch_runtime.py,TorchRuntime,implementation,,open,"Test deletion against callers of version, thread_counts, thread_pools, capture_rng, restore_rng, save_checkpoint, load_checkpoint, observe_controls, initialize, observe_cuda, select_cuda_device, autocast, checkpoint_load_context"
@@ -185,10 +183,9 @@ artifact_loaders.py,ArtifactLoaderError,failure,,open,Test deletion against call
 artifact_loaders.py,ArtifactLoaderWorkerContext,execution,,open,Test deletion against callers of validate_paths
 artifact_loaders.py,ArtifactValidationResult,verification,,open,Test deletion against callers of guarantee
 artifact_loaders.py,ArtifactLoaderWorkerResult,result,,open,Test deletion against callers of validate_outcome
-artifact_values.py,StageArtifactRef,reference,StageArtifactRef,open,"Test deletion against callers of stage_id, artifact_name"
-artifact_values.py,ArtifactPointer,reference,ArtifactPointer,open,"Test deletion against callers of schema_version, run, artifact, benchmark_result"
-artifact_values.py,ResolvedSingleFileArtifact,evidence,ResolvedSingleFileArtifact,open,"Test deletion against callers of kind, relative_path, file"
-artifact_values.py,ResolvedBundleMember,evidence,ResolvedBundleMember,open,"Test deletion against callers of relative_path, file"
+artifact_values.py,StageArtifactRef,reference,StageArtifactRef FutureInputRef,shared carrier,"One product used by StageArtifactRef, FutureInputRef"
+artifact_values.py,ArtifactPointer,reference,ArtifactPointer,open,Test deletion against callers of occurrence
+artifact_values.py,ResolvedSingleFileArtifact,evidence,ResolvedSingleFileArtifact ResolvedBundleMember,shared carrier,"One product used by ResolvedSingleFileArtifact, ResolvedBundleMember"
 artifact_values.py,ResolvedBundleArtifact,evidence,,open,Test deletion against callers of validate_member_paths
 artifact_values.py,FileObject,evidence,,open,"Test deletion against callers of open, read_bytes, read_text"
 artifacts.py,ArtifactLocalCopy,locator,,open,"Test deletion against callers of location, state"
@@ -319,11 +316,9 @@ http.py,HttpDefinition,definition,HttpDefinition,open,"Test deletion against cal
 http.py,HttpCallable,implementation,,open,Test deletion against callers of __call__
 http.py,_BorrowedTransport,implementation,,open,"Test deletion against callers of __init__, handle_request"
 huggingface.py,HuggingFaceProvider,implementation,,open,"Test deletion against callers of __init__, configure_fetch, configure_offload, configure_transfer, _api_repo_type, publish_revision, publication_head, _head, _read_discovery_at, write_discovery, read_discovery, iter_discovery, recover_publication, _download, _member, fetch, file_version, verify_file, _chunks, _transfer, fetch_to_path, read_manifest"
-inputs.py,LocalSource,locator,LocalSource,open,"Test deletion against callers of kind, path"
-inputs.py,ExternalInputRef,locator,ExternalInputRef,open,"Test deletion against callers of kind, source, data_role"
+inputs.py,ExternalInputRef,locator,LocalSource ExternalInputRef,shared carrier,"One product used by LocalSource, ExternalInputRef"
 inputs.py,ResolvedExternalInputRef,locator,ResolvedExternalInputRef,open,"Test deletion against callers of kind, source, file, data_role"
 inputs.py,StoredInputRef,locator,,open,Test deletion against callers of validate_materialization_path
-inputs.py,FutureInputRef,locator,FutureInputRef,open,"Test deletion against callers of kind, producer_stage_id, name"
 inputs.py,ResolvedProducerInputRef,reference,ResolvedProducerInputRef,open,"Test deletion against callers of kind, producer, name, pointer"
 inputs.py,VerifiedDownloadSource,evidence,,open,Test deletion against callers of validate_stage_receipt
 inputs.py,DownloadSourceNode,provenance,DownloadSourceNode,open,"Test deletion against callers of node_id, kind"
@@ -393,17 +388,14 @@ randomness.py,JaxKeyState,value,,independent observation,Restore a four-word key
 randomness.py,MainProcessRNGState,value,NumPyRNGState,independent observation,Check the complete set of named checkpoint streams via numpy_generators
 references.py,GitSource,locator,,open,Test deletion against callers of normalize_ssh_repository
 references.py,GitFileRef,locator,,open,Test deletion against callers of path
-references.py,HuggingFaceFileRef,locator,HuggingFaceFileRef,open,"Test deletion against callers of kind, repository, commit, path, repo_type"
-references.py,LocalFileRef,locator,LocalFileRef,open,"Test deletion against callers of kind, workspace, store, commit, path"
 references.py,LocalStageResultSnapshotRef,locator,LocalStageResultSnapshotRef,open,"Test deletion against callers of kind, workspace, store, commit"
 references.py,HuggingFaceStageResultSnapshotRef,locator,HuggingFaceStageResultSnapshotRef,open,"Test deletion against callers of kind, repository, commit, repo_type"
-references.py,GcsFileRef,locator,GcsFileRef,open,"Test deletion against callers of kind, bucket, prefix, owner, workspace, revision, path"
 references.py,GcsStageResultSnapshotRef,locator,GcsStageResultSnapshotRef,open,"Test deletion against callers of kind, bucket, prefix, owner, workspace, revision"
+references.py,StoredFile,locator,HuggingFaceFileRef LocalFileRef GcsFileRef,shared carrier,"One product used by HuggingFaceFileRef, LocalFileRef, GcsFileRef"
 references.py,FileIdentity,representation,,open,Test deletion against callers of from_bytes
 references.py,CallableRef,reference,CallableRef,open,"Test deletion against callers of path, symbol, sha256, bytes"
-references.py,ResolvedFileRef,locator,,open,Test deletion against callers of snapshot_member
+references.py,ResolvedFileRef,locator,ResolvedGitFileRef,open,Test deletion against callers of snapshot_member
 references.py,SnapshotFileRef,locator,SnapshotFileRef,open,Test deletion against callers of path
-references.py,ResolvedGitFileRef,locator,ResolvedGitFileRef,open,Test deletion against callers of stored_at
 references.py,StageResultRef,reference,StageResultRef,independent observation,Authenticate the snapshot of the published computation via snapshot
 references.py,Document,locator,,open,"Test deletion against callers of at, bind_role, check_path"
 repository.py,InitError,failure,,open,Test deletion against callers of InitError
@@ -486,8 +478,7 @@ stages.py,StageDefinition,definition,StageDefinition,open,"Test deletion against
 stages.py,StageDefinitionError,failure,,open,Test deletion against callers of StageDefinitionError
 storage.py,LocalStoreError,failure,,open,Test deletion against callers of LocalStoreError
 storage.py,StorageConfigurationError,failure,,open,Test deletion against callers of StorageConfigurationError
-storage.py,LocalStorageDestination,locator,LocalStorageDestination,open,Test deletion against callers of kind
-storage.py,StorageSettings,policy,,open,Test deletion against callers of require_matching_repository
+storage.py,StorageSettings,policy,LocalStorageDestination,open,Test deletion against callers of require_matching_repository
 storage.py,RunPromotionPolicy,policy,RunPromotionPolicy,open,Test deletion against callers of hosts
 storage.py,TransferLimits,policy,TransferLimits,open,"Test deletion against callers of staging_bytes, cache_bytes, connections"
 storage.py,ArtifactStore,implementation,,open,"Test deletion against callers of __init__, discovery_clients, discover_terminal, discover_snapshot, _matches_committed_version, _discovered_remotes, _check_remote_member, discover_git, write, _publish, capture, hold, record_path, adopt_verified_reference, _observe, snapshot, resolved_files, _local_snapshot, _register_snapshot, _snapshot_record, snapshot_files, list_snapshot_files, reference, resolve, read, read_resolved, _check_git_reference, cache_verified_bytes, _download, _resolve, _target, _cloud"

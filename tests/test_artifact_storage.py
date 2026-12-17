@@ -24,7 +24,6 @@ from viper._offload import PublicationSession
 from viper._storage_registry import StorageRegistry, StorageRegistryError
 from viper.artifact_values import (
     ResolvedBundleArtifact,
-    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
 )
@@ -89,7 +88,9 @@ def _bundle(root: Path, *, shared: bool = False) -> CatalogArtifact:
         ResolvedBundleArtifact(
             relative_path="bundle",
             members=tuple(
-                ResolvedBundleMember(relative_path=Path(file.path).name, file=file)
+                ResolvedSingleFileArtifact(
+                    relative_path=Path(file.path).name, file=file
+                )
                 for file in files
             ),
         ),

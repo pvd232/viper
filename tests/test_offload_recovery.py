@@ -38,21 +38,21 @@ from viper.execution._offload_worker import drain_once
 from viper.references import (
     CloudFileRef,
     CloudStageResultSnapshotRef,
-    GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
     GitSource,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    is_gcs_file,
+    is_local_file,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from viper.retention import set_artifact_retention
 from viper.storage import (
     ArtifactStore,
-    LocalStorageDestination,
     StorageConfigurationError,
     import_publication_copies,
     publication_status,
@@ -151,9 +151,7 @@ def _services(monkeypatch: pytest.MonkeyPatch, cloud: MemoryCloud) -> None:
 
 def _snapshot(reference: ResolvedFileRef) -> StageResultSnapshotRef:
     """Recover a local raw publication's containing snapshot."""
-    return LocalStageResultSnapshotRef.model_validate(
-        reference.stored_at.model_dump(exclude={"path"})
-    )
+    return LocalStageResultSnapshotRef.model_validate(snapshot_for(reference.stored_at))
 
 
 def test_import_restores_unchanged_references_once(
@@ -434,7 +432,7 @@ def test_ordinary_cloud_read_records_only_its_verified_file(
 def test_only_raw_publications_get_standalone_retention_entries(tmp_path: Path) -> None:
     """Raw files receive overrides without creating extra votes for stage members."""
     reference = ArtifactStore(tmp_path).write(
-        {"ready.json": b"ready"}, destination=LocalStorageDestination()
+        {"ready.json": b"ready"}, destination="local"
     )["ready.json"]
     source = _snapshot(reference)
     registry = ArtifactStore(tmp_path).registry
@@ -484,7 +482,7 @@ def test_cloud_publication_outside_workflow_waits_for_completion(
         assert not pending.done()
         release.set()
         references = pending.result(timeout=5)
-    assert isinstance(references["ready.json"].stored_at, GcsFileRef)
+    assert is_gcs_file(references["ready.json"].stored_at)
 
 
 def test_hardlink_adoption_keeps_foreign_file_observations_current(
@@ -741,9 +739,9 @@ def test_partial_foreign_adoption_preserves_access_to_remaining_original_members
         with PayloadLocks(consumer).exclusive(weights) as acquired:
             assert not acquired
         assert fetcher.path(configuration) == adopted
-    assert isinstance(weights.stored_at, LocalFileRef)
-    assert isinstance(weights.stored_at, LocalFileRef)
-    assert weights.stored_at.workspace == producer
+    assert is_local_file(weights.stored_at)
+    assert is_local_file(weights.stored_at)
+    assert weights.stored_at.snapshot.workspace == producer
 
 
 @pytest.mark.parametrize("raw", [b"", b"value = 1\n"])

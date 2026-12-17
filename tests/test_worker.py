@@ -18,7 +18,7 @@ from viper.journal import DurableJournal, JournalEntry
 from viper.references import GitFileRef, PlanFile
 from viper.reuse import input_identity
 from viper.roles import DataRole
-from viper.storage import ArtifactStore, LocalStorageDestination
+from viper.storage import ArtifactStore
 from viper.worker import (
     ExecutionPolicy,
     WorkerError,
@@ -324,9 +324,7 @@ def test_abandoned_allocation_rejects_changed_evidence(
             terminal.write_bytes(b"new terminal evidence")
         raw = journal.path.read_bytes()
         with pytest.raises(WorkspaceError, match="evidence changed|appeared"):
-            reconcile_abandoned_attempts(
-                tmp_path, run_root, LocalStorageDestination(), plan, abandoned
-            )
+            reconcile_abandoned_attempts(tmp_path, run_root, "local", plan, abandoned)
         assert journal.path.read_bytes() == raw
         if change == "terminal":
             assert terminal.read_bytes() == b"new terminal evidence"

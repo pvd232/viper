@@ -46,13 +46,13 @@ from viper.knowledge import (
 from viper.metrics import RecordedMetric
 from viper.references import (
     GitFileRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     PlanFile,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultRef,
+    StoredFile,
 )
 from viper.reuse import (
     ReusedStageFile,
@@ -472,9 +472,10 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
         ResolvedFileRef(
             sha256=str(i) * 64,
             bytes=42,
-            stored_at=LocalFileRef(
-                workspace=tmp_path,
-                commit="a" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=tmp_path, commit="a" * 64
+                ),
                 path=f"{RUN_ROOT}/attempts/{i}/measurements/train.loss.jsonl",
             ),
         )
@@ -736,18 +737,20 @@ def _reuse_receipt() -> StageReuseReceipt:
         source_run=RunFile.at(
             sha256="1" * 64,
             bytes=1,
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="2" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=Path("/workspace"), commit="2" * 64
+                ),
                 path=f"{RUN_ROOT}/resolved.yaml",
             ),
         ),
         source_attempt=AttemptFile.at(
             sha256="3" * 64,
             bytes=1,
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="4" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=Path("/workspace"), commit="4" * 64
+                ),
                 path=f"{RUN_ROOT}/attempts/1/resolved.yaml",
             ),
         ),
@@ -818,9 +821,10 @@ def test_catalog_returns_an_exact_stage_reuse_candidate(tmp_path: Path) -> None:
         source_attempt=AttemptFile.at(
             sha256="d" * 64,
             bytes=1,
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="e" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=Path("/workspace"), commit="e" * 64
+                ),
                 path="attempt.yaml",
             ),
         ),
@@ -894,9 +898,10 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     run = RunFile.at(
         sha256="a" * 64,
         bytes=10,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit="b" * 64
+            ),
             path="runs/final.yaml",
         ),
     )

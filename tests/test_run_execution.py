@@ -133,8 +133,6 @@ from viper.experiments import (
 from viper.huggingface import HuggingFaceProvider
 from viper.inputs import (
     ExternalInputRef,
-    FutureInputRef,
-    LocalSource,
     ResolvedExternalInputRef,
     StoredInputRef,
 )
@@ -157,20 +155,20 @@ from viper.preflight import preflight_plan
 from viper.references import (
     BenchmarkFile,
     CallableRef,
-    GcsFileRef,
     GitFileRef,
     GitSource,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     PlanFile,
     PointerFile,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultRef,
+    StoredFile,
+    is_gcs_file,
+    is_huggingface_file,
+    is_local_file,
     resolve_snapshot_file_ref,
     snapshot_for,
     snapshot_location,
@@ -208,7 +206,6 @@ from viper.stages import (
 )
 from viper.storage import (
     ArtifactStore,
-    LocalStorageDestination,
     LocalStoreError,
     RunPromotionPolicy,
     TransferLimits,
@@ -359,9 +356,8 @@ def test_failed_attempt_replaces_provisional_document(tmp_path: Path) -> None:
     journal = JournalFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=tmp_path,
-            commit="b" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="b" * 64),
             path=f"{RUN_ROOT}/attempts/1/journal.jsonl",
         ),
     )
@@ -388,7 +384,7 @@ def test_failed_attempt_replaces_provisional_document(tmp_path: Path) -> None:
         tmp_path,
         RUN_ROOT,
         failed,
-        LocalStorageDestination(),
+        "local",
         replace_existing=True,
     )
 
@@ -447,9 +443,10 @@ def freeze_protocol_plan(
         reference=PlanFile.at(
             sha256=hashlib.sha256(run_raw).hexdigest(),
             bytes=len(run_raw),
-            stored_at=LocalFileRef(
-                workspace=store.repository_root,
-                commit=commit,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=store.repository_root, commit=commit
+                ),
                 path=run_path,
             ),
         ),
@@ -539,11 +536,11 @@ def test_local_fetcher_dispatches_hugging_face_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Retrieve a Hugging Face input through its declared remote backend."""
-    reference = HuggingFaceFileRef(
-        repository="example/dataset",
-        commit="a" * 40,
+    reference = StoredFile(
+        snapshot=HuggingFaceStageResultSnapshotRef(
+            repository="example/dataset", commit="a" * 40, repo_type="dataset"
+        ),
         path="data.bin",
-        repo_type="dataset",
     )
 
     class _Remote:
@@ -555,8 +552,8 @@ def test_local_fetcher_dispatches_hugging_face_inputs(
             self, snapshot: HuggingFaceStageResultSnapshotRef
         ) -> tuple[SnapshotFileRef, ...]:
             """Return the complete immutable inventory for this remote snapshot."""
-            assert snapshot.repository == reference.repository
-            assert snapshot.commit == reference.commit
+            assert snapshot.repository == reference.snapshot.repository
+            assert snapshot.commit == reference.snapshot.commit
             return (snapshot_file(reference.path, b"remote bytes"),)
 
         def fetch_to_path(self, resolved: ResolvedFileRef, destination: Path) -> Path:
@@ -837,7 +834,7 @@ def test_train_stage_captures_local_external_input(
         ),
         inputs={
             "prior": ExternalInputRef(
-                source=LocalSource(path="inputs/raw/prior.bin"),
+                source="inputs/raw/prior.bin",
                 data_role=DataRole.TRAIN,
             )
         },
@@ -924,10 +921,12 @@ def test_train_stage_captures_local_external_input(
     verified_capture = verified.inputs["train"]["prior"]
     assert len(verified_capture.references) == 1
     expected_capture = verified_capture.references[0]
-    assert expected_capture.stored_at == LocalFileRef(
-        workspace=root,
-        store=train_stage_ref.snapshot.store,
-        commit=train_stage_ref.snapshot.commit,
+    assert expected_capture.stored_at == StoredFile(
+        snapshot=LocalStageResultSnapshotRef(
+            workspace=root,
+            store=train_stage_ref.snapshot.store,
+            commit=train_stage_ref.snapshot.commit,
+        ),
         path=expected_snapshot_path,
     )
     assert expected_capture.sha256 == resolved_input.file.sha256
@@ -938,10 +937,12 @@ def test_train_stage_captures_local_external_input(
     ) == float(len(b"parameters") + len(b"prior"))
     assert (
         store.read(
-            LocalFileRef(
-                workspace=root,
-                store=train_stage_ref.snapshot.store,
-                commit=train_stage_ref.snapshot.commit,
+            StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=root,
+                    store=train_stage_ref.snapshot.store,
+                    commit=train_stage_ref.snapshot.commit,
+                ),
                 path=expected_snapshot_path,
             )
         )
@@ -973,7 +974,7 @@ def test_local_input_is_captured_by_attempt(tmp_path: Path) -> None:
     source.write_bytes(b"dataset")
     workspace = AttemptWorkspace.create(root / ".viper/workspaces", RUN_ID, 1)
     declared = ExternalInputRef(
-        source=LocalSource(path="inputs/raw/dataset.bin"),
+        source="inputs/raw/dataset.bin",
         data_role=DataRole.TRAIN,
     )
 
@@ -992,7 +993,7 @@ def test_local_input_is_captured_by_attempt(tmp_path: Path) -> None:
         attempt_id=1,
         stage_id="train",
         input_name="dataset",
-        source_path=declared.source.path,
+        source_path=declared.source,
     )
     assert captured == root / expected
     assert captured.read_bytes() == b"dataset"
@@ -1000,7 +1001,7 @@ def test_local_input_is_captured_by_attempt(tmp_path: Path) -> None:
     assert resolved.file.path == captured_input_snapshot_path(
         stage_id="train",
         input_name="dataset",
-        source_path=declared.source.path,
+        source_path=declared.source,
     )
     assert resolved.file.sha256 == hashlib.sha256(b"dataset").hexdigest()
     assert resolved.file.bytes == len(b"dataset")
@@ -1018,7 +1019,7 @@ def test_stored_input_reuses_verified_local_payload(
         kind="artifact_pointer",
         sha256=hashlib.sha256(pointer_raw).hexdigest(),
         bytes=len(pointer_raw),
-        stored_at=LocalFileRef.model_construct(
+        stored_at=StoredFile.model_construct(
             path=(
                 f".viper/pointers/{'a' * 64}/predict/raw_gene_predictions.pointer.yaml"
             )
@@ -1157,7 +1158,7 @@ def test_future_input_materializes_verified_producer_snapshot(
     stage = TrainApplication.model_construct(
         file_access="declared",
         inputs={
-            "data": FutureInputRef(producer_stage_id="build", name="data"),
+            "data": StageArtifactRef(stage_id="build", artifact_name="data"),
         },
     )
     producer_spec = SimpleNamespace(
@@ -1223,7 +1224,8 @@ def test_stage_does_not_materialize_unused_bound_input(
     store.resolve(missing).unlink()
     stage = TrainApplication.model_construct(
         inputs={
-            name: FutureInputRef(producer_stage_id="build", name=name) for name in names
+            name: StageArtifactRef(stage_id="build", artifact_name=name)
+            for name in names
         },
         file_access="unrestricted",
     )
@@ -1292,7 +1294,7 @@ def test_local_input_rejects_symlink_escape(tmp_path: Path) -> None:
             stage_id="train",
             input_name="dataset",
             input_ref=ExternalInputRef(
-                source=LocalSource(path="inputs/raw/dataset.bin"),
+                source="inputs/raw/dataset.bin",
                 data_role=DataRole.TRAIN,
             ),
         )
@@ -1313,7 +1315,7 @@ def test_local_input_mutation_fails_attempt(tmp_path: Path) -> None:
         stage_id="train",
         input_name="dataset",
         input_ref=ExternalInputRef(
-            source=LocalSource(path="inputs/raw/dataset.bin"),
+            source="inputs/raw/dataset.bin",
             data_role=DataRole.TRAIN,
         ),
     )
@@ -1665,7 +1667,7 @@ def test_cloud_native_run_returns_and_persists_one_terminal_reference(
     assert (root / "encode_features_input_sha256.txt").read_text(
         encoding="utf-8"
     ) == hashlib.sha256(b"features").hexdigest()
-    assert isinstance(result.reference.stored_at, LocalFileRef)
+    assert is_local_file(result.reference.stored_at)
     original_reference = result.reference
     assert not provider.uploads
     for stage_id, name, filename in (
@@ -1890,7 +1892,7 @@ def test_cloud_native_retry_replaces_the_verified_terminal_reference(
     failed_raw = ArtifactStore(root).read(failed.reference)
     result = execute_retry(frozen.files[-1], root=root)
     assert result.reference != failed.reference
-    assert isinstance(result.reference.stored_at, LocalFileRef)
+    assert is_local_file(result.reference.stored_at)
     assert ArtifactStore(root).read(failed.reference) == failed_raw
     _drain_native_publication(
         monkeypatch,
@@ -1978,7 +1980,7 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
         encoding="utf-8",
     )
     settings = load_storage_settings(root)
-    assert settings.destination == LocalStorageDestination()
+    assert settings.destination == "local"
 
     provider = InMemoryViperCloudProvider(root)
     cloud = install_in_memory_cloud(monkeypatch, root, provider)
@@ -1992,9 +1994,9 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
         result.path, destination, root=root
     )
 
-    assert isinstance(promoted.stored_at, GcsFileRef)
-    assert promoted.stored_at.owner == destination.owner
-    assert promoted.stored_at.workspace == destination.workspace
+    assert is_gcs_file(promoted.stored_at)
+    assert promoted.stored_at.snapshot.owner == destination.owner
+    assert promoted.stored_at.snapshot.workspace == destination.workspace
     assert execution_module.resolve_run_reference(promoted, root=root) == promoted
     assert (promoted.sha256, promoted.bytes) == (
         result.reference.sha256,
@@ -2085,7 +2087,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
         ViperCloudDestination(owner="machina", workspace="models"),
         root=root,
     )
-    assert isinstance(promoted.stored_at, GcsFileRef)
+    assert is_gcs_file(promoted.stored_at)
     record = RunResult.model_validate(parse_yaml_bytes(cloud.fetch(promoted.stored_at)))
     verified = verify_run_result(
         record,
@@ -2113,7 +2115,7 @@ def test_explicit_cloud_promotion_rejects_missing_source_bytes(
     with pytest.raises(RunError, match="attempt 1 failed"):
         execute_run(frozen.files[-1], root=root)
     result = execute_retry(frozen.files[-1], root=root)
-    assert isinstance(result.reference.stored_at, LocalFileRef)
+    assert is_local_file(result.reference.stored_at)
     ArtifactStore(root).resolve(result.reference.stored_at).unlink()
     (root / "viper.toml").write_text(
         "[workspace]\nschema_version = 2\n"
@@ -2665,7 +2667,7 @@ def test_batch_pins_committed_plan_before_head_changes(
     for original in frozen.files:
         relative = original.relative_to(producer).as_posix()
         raw = (root / relative).read_bytes()
-        reference = ResolvedGitFileRef(
+        reference = ResolvedFileRef[GitFileRef](
             stored_at=GitFileRef(repository=REPOSITORY, commit=commit, path=relative),
             sha256=hashlib.sha256(raw).hexdigest(),
             bytes=len(raw),
@@ -2957,7 +2959,7 @@ def test_retry_setup_failure_releases_run_lock(tmp_path: Path) -> None:
     failed = caught.value.result
     assert failed is not None
     stored_at = failed.record.attempts[-1].stored_at
-    assert isinstance(stored_at, LocalFileRef)
+    assert is_local_file(stored_at)
     stored_attempt = ArtifactStore(root).resolve(stored_at)
     stored_attempt.write_bytes(stored_attempt.read_bytes() + b"\n")
 
@@ -3471,10 +3473,10 @@ def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamesp
         {**first.model_dump(), **first_copy.model_dump()}
     )
     attempt_raw = store.read(attempt)
-    hf_location = HuggingFaceFileRef(
-        repository="owner/attempts",
-        repo_type="dataset",
-        commit="e" * 40,
+    hf_location = StoredFile(
+        snapshot=HuggingFaceStageResultSnapshotRef(
+            repository="owner/attempts", repo_type="dataset", commit="e" * 40
+        ),
         path=attempt.stored_at.path,
     )
     changed = attempt.model_copy(update={"stored_at": hf_location})
@@ -3656,7 +3658,7 @@ def test_republication_preserves_files_and_follows_new_references(
                 journal=journal,
                 trusted_source_repositories=frozenset({REPOSITORY}),
             )
-        assert isinstance(published.stored_at, HuggingFaceFileRef)
+        assert is_huggingface_file(published.stored_at)
         assert published.sha256 == case.selected.sha256
         assert published.bytes == case.selected.bytes
         assert all(copy.source_files == copy.expected.files for copy in copies)
@@ -3777,7 +3779,7 @@ def test_republication_obeys_resource_limits(
                 journal=journal,
                 trusted_source_repositories=frozenset({REPOSITORY}),
             )
-            assert isinstance(published.stored_at, HuggingFaceFileRef)
+            assert is_huggingface_file(published.stored_at)
             assert published.sha256 == case.selected.sha256
             assert all(copy.published is not None for copy in copies)
             assert directory_bytes(fetcher.store.downloads.root) == 0
@@ -4066,7 +4068,7 @@ def test_copy_worker_resumes_and_restores_a_model(
 
     target = ViperCloud(case.root, repository)
     valid_root = RunFile.model_validate(publication["destination_roots"][0])
-    assert isinstance(valid_root.stored_at, HuggingFaceFileRef)
+    assert is_huggingface_file(valid_root.stored_at)
     assert valid_root.sha256 == case.selected.sha256
     assert valid_root.bytes == case.selected.bytes
     copies = discovered_copies(target.provider, request.destination)
@@ -4177,7 +4179,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
         execute_attempt(original, frozen.files[-1], plan=frozen.reference)
     produced = execute_retry(frozen.files[-1], root=original)
     source_raw = (original / "project/retry_pipeline.py").read_bytes()
-    source_reference = ResolvedGitFileRef(
+    source_reference = ResolvedFileRef[GitFileRef](
         stored_at=GitFileRef(
             repository=frozen.run.source.repository,
             commit=frozen.run.source.commit,

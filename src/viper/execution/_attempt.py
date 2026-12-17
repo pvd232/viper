@@ -40,18 +40,19 @@ from ..metrics import is_recomputed_metric
 from ..preflight import preflight_plan
 from ..references import (
     FileIdentity,
-    GcsFileRef,
+    GcsStageResultSnapshotRef,
     GitFileRef,
     GitSource,
     InvocationFile,
-    LocalFileRef,
     PlanFile,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultRef,
+    is_local_file,
     resolve_snapshot_file_ref,
     same_git_repository,
+    snapshot_for,
     storage_file,
 )
 from ..repository import read_source
@@ -458,6 +459,7 @@ def execute_attempt(
         )
         plan = allocation.plan
         plan_location = plan.stored_at
+        plan_snapshot = snapshot_for(plan_location)
         terminal_path = run_path.with_name("resolved.yaml")
         previous_run = allocation.previous_run
         previous_attempts = allocation.previous_attempts
@@ -614,9 +616,9 @@ def execute_attempt(
                 recorded_at=datetime.now(UTC),
                 details={
                     "plan_commit": (
-                        plan_location.revision
-                        if isinstance(plan_location, GcsFileRef)
-                        else plan_location.commit
+                        plan_snapshot.revision
+                        if isinstance(plan_snapshot, GcsStageResultSnapshotRef)
+                        else plan_snapshot.commit
                     ),
                     "report": preflight_path.relative_to(workspace.root).as_posix(),
                 },
@@ -947,7 +949,7 @@ def execute_attempt(
                 published = {file.path: file for file in published_files}
                 for path, source_path in snapshot_paths.items():
                     reference = resolve_snapshot_file_ref(snapshot, published[path])
-                    if isinstance(reference.stored_at, LocalFileRef):
+                    if is_local_file(reference.stored_at):
                         source_path = local_artifact_store(reference.stored_at).resolve(
                             reference.stored_at
                         )

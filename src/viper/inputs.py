@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import Field, field_validator, model_validator
 
 from ._schema import ProtocolModel, RelPath, repo_file_paths_overlap
+from .artifact_values import StageArtifactRef
 from .http import HttpRequestSpec
 from .ids import InputName, OutputName, RunId, StageId
 from .references import (
@@ -17,18 +18,11 @@ from .references import (
 from .roles import DataRole
 
 
-class LocalSource(ProtocolModel):
-    """Identify one repository-local file selected by the user."""
-
-    kind: Literal["local"] = "local"
-    path: RelPath
-
-
 class ExternalInputRef(ProtocolModel):
     """Declare one repository-local value supplied to a stage."""
 
     kind: Literal["external"] = "external"
-    source: LocalSource
+    source: RelPath
     data_role: DataRole
 
 
@@ -36,7 +30,7 @@ class ResolvedExternalInputRef(ProtocolModel):
     """Record one local input captured in its consuming stage snapshot."""
 
     kind: Literal["external"] = "external"
-    source: LocalSource
+    source: RelPath
     file: SnapshotFileRef
     data_role: DataRole
 
@@ -72,18 +66,7 @@ class StoredInputRef(ProtocolModel):
         return self
 
 
-class FutureInputRef(ProtocolModel):
-    """One named artifact produced by an earlier stage in the same run."""
-
-    kind: Literal["future"] = "future"
-    producer_stage_id: StageId
-    name: OutputName
-
-
-InputRef = Annotated[
-    ExternalInputRef | StoredInputRef | FutureInputRef,
-    Field(discriminator="kind"),
-]
+InputRef = ExternalInputRef | StoredInputRef | StageArtifactRef
 
 
 class ResolvedProducerInputRef(ProtocolModel):

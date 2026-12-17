@@ -32,7 +32,7 @@ from ..metrics import (
     is_recomputed_metric,
     recorded_value,
 )
-from ..references import GcsFileRef, HuggingFaceFileRef, LocalFileRef, ResolvedFileRef
+from ..references import ResolvedFileRef, StoredFile
 from ..reuse import ReusedStageCompletion, StageReuseReceipt
 from ..runs import RunAttempt, RunPlan
 from ..runtime import validate_execution_environment
@@ -179,10 +179,7 @@ def verify_recomputed_metrics(
     receipts: dict[tuple[StageId, str], MetricVerificationReceipt] = {}
     root_path = run_root(plan.run)
     for reference in attempt.metric_verification_files:
-        if not isinstance(
-            reference.stored_at,
-            (HuggingFaceFileRef, LocalFileRef, GcsFileRef),
-        ):
+        if not isinstance(reference.stored_at, StoredFile):
             raise VerificationError(
                 "metric verification files must use immutable artifact storage"
             )

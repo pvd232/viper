@@ -30,14 +30,14 @@ from .evidence import VerificationError, VerificationPolicy, VerifiedProducerRun
 from .references import (
     FileIdentity,
     GitFileRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
-    StorageModel,
+    StorageRef,
+    StoredFile,
+    is_local_file,
     same_git_repository,
 )
 from .repository import read_local_git_source, read_source
@@ -175,28 +175,26 @@ class RunFetcher:
         location = reference.stored_at
         if (
             self.store.allow_foreign_local
-            and isinstance(location, LocalFileRef)
+            and is_local_file(location)
             and (
-                location.workspace != self.store.repository_root
-                or location.store != self.store.store
+                location.snapshot.workspace != self.store.repository_root
+                or location.snapshot.store != self.store.store
             )
-            and location.workspace.is_dir()
+            and location.snapshot.workspace.is_dir()
         ):
-            self._reader_hold(reference, location.workspace, location.store)
+            self._reader_hold(
+                reference, location.snapshot.workspace, location.snapshot.store
+            )
 
     def _record_path(self, reference: ResolvedFileRef, path: Path) -> None:
         """Record the checked physical file and its original source workspace."""
-        if self.store.allow_foreign_local and isinstance(
-            reference.stored_at, LocalFileRef
-        ):
-            self._local_git_roots.add(reference.stored_at.workspace)
+        if self.store.allow_foreign_local and is_local_file(reference.stored_at):
+            self._local_git_roots.add(reference.stored_at.snapshot.workspace)
         if current_session() is None:
             return
         if path.is_relative_to(self.store.repository_root):
             self.store.record_path(reference, path)
-        elif self.store.allow_foreign_local and isinstance(
-            reference.stored_at, LocalFileRef
-        ):
+        elif self.store.allow_foreign_local and is_local_file(reference.stored_at):
             local_artifact_store(reference.stored_at).record_path(reference, path)
 
     def _local_git_file(
@@ -288,7 +286,7 @@ class RunFetcher:
                         fetched = self._actual_git_file(location)
             if fetched is not None:
                 root, raw = fetched
-                reference = ResolvedGitFileRef(
+                reference = ResolvedFileRef[GitFileRef](
                     stored_at=location,
                     sha256=hashlib.sha256(raw).hexdigest(),
                     bytes=len(raw),
@@ -336,16 +334,18 @@ class RunFetcher:
         return self(location)
 
     def _route(
-        self, location: StorageModel | StageResultSnapshotRef
+        self, location: StorageRef | StageResultSnapshotRef
     ) -> tuple[ArtifactStore, Callable[[], ViperCloud] | None]:
         """Choose the same local store and deferred cloud service for ordinary reads."""
-        if isinstance(location, (LocalFileRef, LocalStageResultSnapshotRef)):
-            return self.store, None
         if isinstance(location, GitFileRef):
             raise TypeError("Git reads require their membership proof")
+        if isinstance(location, StoredFile):
+            location = location.snapshot
+        if isinstance(location, LocalStageResultSnapshotRef):
+            return self.store, None
         return self.store, lambda: self._cloud_service(location)
 
-    def __call__(self, location: StorageModel) -> bytes:
+    def __call__(self, location: StorageRef) -> bytes:
         """Read a file from the location recorded in its reference."""
         if isinstance(location, GitFileRef):
             return self._git_file(location)[0]
@@ -464,10 +464,10 @@ class RunFetcher:
 def resolve_git_file(
     fetcher: RunFetcher,
     location: GitFileRef,
-) -> ResolvedGitFileRef:
+) -> ResolvedFileRef[GitFileRef]:
     """Read a file at a fixed Git commit and record its byte count and SHA-256."""
     raw = fetcher(location)
-    return ResolvedGitFileRef(
+    return ResolvedFileRef[GitFileRef](
         sha256=hashlib.sha256(raw).hexdigest(),
         bytes=len(raw),
         stored_at=location,

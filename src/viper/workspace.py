@@ -18,10 +18,11 @@ from ._verification.paths import (
     run_root,
 )
 from ._verification.plan import verify_workspace_sources
+from .artifact_values import StageArtifactRef
 from .evidence import StorageFetcher, VerificationPolicy
 from .experiments import ExperimentSpec
 from .ids import InputName, RunId, StageId
-from .inputs import ExternalInputRef, FutureInputRef
+from .inputs import ExternalInputRef
 from .outputs import OutputSpec
 from .references import (
     GitFileRef,
@@ -372,9 +373,9 @@ def stage_context_binding(
     """Derive independently loaded plan declarations into the logical invocation."""
     paths: dict[InputName, RelPath] = {}
     for name, reference in stage.inputs.items():
-        if isinstance(reference, FutureInputRef):
+        if isinstance(reference, StageArtifactRef):
             paths[name] = (
-                predecessors[reference.producer_stage_id].outputs[reference.name].path
+                predecessors[reference.stage_id].outputs[reference.artifact_name].path
             )
         elif isinstance(reference, ExternalInputRef):
             paths[name] = captured_input_path(
@@ -382,7 +383,7 @@ def stage_context_binding(
                 attempt_id=attempt_id,
                 stage_id=stage_id,
                 input_name=name,
-                source_path=reference.source.path,
+                source_path=reference.source,
             )
         else:
             paths[name] = stored_input_path(

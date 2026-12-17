@@ -30,11 +30,7 @@ from viper.journals import JournalSettings, load_journal_settings, parse_journal
 from viper.mcp import call_tool
 from viper.outputs import output
 from viper.roles import DataRole
-from viper.storage import (
-    LocalStorageDestination,
-    ViperCloudDestination,
-    load_storage_settings,
-)
+from viper.storage import ViperCloudDestination, load_storage_settings
 
 
 def _blocks(
@@ -346,7 +342,7 @@ def test_documented_storage_configuration_loads(
         expected = values["storage"]
         assert settings.offload == expected.get("offload", False)
         if expected["destination"] == "local":
-            assert isinstance(settings.destination, LocalStorageDestination)
+            assert settings.destination == "local"
         else:
             owner, workspace = (
                 expected["destination"].removeprefix("viper://").split("/")

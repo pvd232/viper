@@ -9,7 +9,13 @@ from pydantic import ValidationError
 import viper
 import viper.api as api
 from viper import runtime
-from viper.references import GitFileRef, LocalFileRef, ResolvedGitFileRef, RunFile
+from viper.references import (
+    GitFileRef,
+    LocalStageResultSnapshotRef,
+    ResolvedFileRef,
+    RunFile,
+    StoredFile,
+)
 
 
 def test_api_exports_and_registries_are_complete() -> None:
@@ -108,7 +114,9 @@ def test_environment_lock_evidence_remains_distinct() -> None:
         (runtime.GCEEnvSpec, runtime.ResolvedGCEEnv),
     ):
         assert requested.model_fields["lockfile"].annotation is GitFileRef
-        assert resolved.model_fields["lockfile"].annotation is ResolvedGitFileRef
+        assert (
+            resolved.model_fields["lockfile"].annotation is ResolvedFileRef[GitFileRef]
+        )
 
 
 def test_operation_boundary() -> None:
@@ -155,8 +163,9 @@ def test_derived_attempt_path(tmp_path: Path) -> None:
     ref = RunFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=tmp_path, commit="b" * 64, path="resolved.yaml"
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="b" * 64),
+            path="resolved.yaml",
         ),
     )
     fields = dict(

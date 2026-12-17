@@ -35,7 +35,6 @@ from viper.artifact_values import (
     ArtifactPointer,
     FileObject,
     ResolvedBundleArtifact,
-    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
 )
@@ -57,15 +56,16 @@ from viper.experiments import ExperimentSpec, VariantSpec
 from viper.outputs import OutputSpec
 from viper.references import (
     FileIdentity,
-    GcsFileRef,
     GitFileRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     PlanFile,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultRef,
+    StoredFile,
+    is_gcs_file,
+    is_local_file,
     resolve_snapshot_file_ref,
     snapshot_location,
     storage_file,
@@ -75,7 +75,6 @@ from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import ComputationApplication, ComputationResult, TrainApplication
 from viper.storage import (
     ArtifactStore,
-    LocalStorageDestination,
     LocalStoreError,
     ViperCloudDestination,
     load_storage_settings,
@@ -130,7 +129,7 @@ def test_native_freeze_admits_plan_without_constructing_cloud_client(
     monkeypatch.setattr(ViperCloud, "for_target", forbidden)
     with workflow(tmp_path, targets=(_GCS_TARGET,)) as owner:
         frozen = freeze_run_plan(draft, root=tmp_path)
-        assert isinstance(frozen.reference.stored_at, LocalFileRef)
+        assert is_local_file(frozen.reference.stored_at)
         assert frozen.publication_path == owner.operation_path
         assert current_session() is owner
         assert load_operation(owner.operation_path).status == "running"
@@ -381,8 +380,8 @@ def _reference_selection(
         ResolvedBundleArtifact(
             relative_path="model",
             members=(
-                ResolvedBundleMember(relative_path="weights.bin", file=member),
-                ResolvedBundleMember(relative_path="z/config.json", file=other),
+                ResolvedSingleFileArtifact(relative_path="weights.bin", file=member),
+                ResolvedSingleFileArtifact(relative_path="z/config.json", file=other),
             ),
         )
         if bundle
@@ -410,9 +409,8 @@ def _reference_selection(
     run_reference = RunFile.at(
         sha256="c" * 64,
         bytes=20,
-        stored_at=LocalFileRef(
-            workspace=root,
-            commit="d" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=root, commit="d" * 64),
             path=f"experiments/example/runs/baseline/{run.run_id}/resolved.yaml",
         ),
     )
@@ -656,10 +654,7 @@ def test_native_reuse_keeps_the_existing_original_without_another_payload(
         assert record is not None
         assert record.locations["new/model.pt"][0].path == "checkpoint.pt"
         assert (
-            store.resolve(
-                LocalFileRef(**reused.model_dump(exclude={"kind"}), path="new/model.pt")
-            )
-            == original
+            store.resolve(StoredFile(snapshot=reused, path="new/model.pt")) == original
         )
         assert original.read_bytes() == raw
 
@@ -761,13 +756,13 @@ def test_storage_defaults_follow_the_owning_workspace(
     )
     assert ArtifactStore().repository_root == project
     assert ArtifactStore(root=other).repository_root == other
-    assert load_storage_settings(root=other).destination == LocalStorageDestination()
+    assert load_storage_settings(root=other).destination == "local"
 
     # An unowned publication uses the configured destination synchronously.
     direct = ArtifactStore().write({"direct.bin": b"direct"})["direct.bin"]
-    assert isinstance(direct.stored_at, GcsFileRef)
-    assert direct.stored_at.owner == "owner"
-    assert direct.stored_at.workspace == "models"
+    assert is_gcs_file(direct.stored_at)
+    assert direct.stored_at.snapshot.owner == "owner"
+    assert direct.stored_at.snapshot.workspace == "models"
     assert ArtifactStore().read(direct) == b"direct"
 
     with workflow() as publication:
@@ -781,8 +776,8 @@ def test_storage_defaults_follow_the_owning_workspace(
             reference = ArtifactStore().write({"embedding.bin": b"embedding"})[
                 "embedding.bin"
             ]
-            assert isinstance(reference.stored_at, LocalFileRef)
-            assert reference.stored_at.workspace == project
+            assert is_local_file(reference.stored_at)
+            assert reference.stored_at.snapshot.workspace == project
             assert ArtifactStore().read(reference) == b"embedding"
         assert load_operation(publication.operation_path).jobs
         with pytest.raises(PublicationError, match="another workspace"):
@@ -791,9 +786,7 @@ def test_storage_defaults_follow_the_owning_workspace(
         with pytest.raises(PublicationError, match="another workspace"):
             ArtifactStore(other).write({"wrong.bin": b"wrong"})
         with pytest.raises(PublicationError, match="changes publication destinations"):
-            ArtifactStore().write(
-                {"wrong.bin": b"wrong"}, destination=LocalStorageDestination()
-            )
+            ArtifactStore().write({"wrong.bin": b"wrong"}, destination="local")
 
     drain_once(project)
     assert publication_status(publication.operation_path).status == "complete"
@@ -824,7 +817,7 @@ def test_storage_defaults_follow_the_owning_workspace(
         for key in provider.uploads
     )
 
-    with workflow(root=project, destination=LocalStorageDestination()) as local:
+    with workflow(root=project, destination="local") as local:
         reference = ArtifactStore().write({"local.bin": b"local"})["local.bin"]
         assert not local.targets
         assert not load_operation(local.operation_path).jobs

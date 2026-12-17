@@ -35,10 +35,9 @@ from ..references import (
     GitSource,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     RunFile,
     SnapshotFileRef,
-    StorageModel,
+    StorageRef,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -161,7 +160,7 @@ def publish_exact_graph(
         space.release(fetcher)
 
     copies: dict[SourceSnapshot, SnapshotCopy] = {}
-    used: dict[StorageModel, ResolvedFileRef] = {}
+    used: dict[StorageRef, ResolvedFileRef] = {}
     git_groups: dict[GitSource, list[GitFileRef]] = {}
     for location, (size, digest) in sorted(
         reader.source_files.items(), key=lambda item: item[0].model_dump_json()
@@ -197,7 +196,7 @@ def publish_exact_graph(
         for location in locations:
             size, digest = reader.source_files[location]
             identity = SnapshotFileRef(path=location.path, bytes=size, sha256=digest)
-            reference = ResolvedGitFileRef(
+            reference = ResolvedFileRef[GitFileRef](
                 stored_at=location, sha256=identity.sha256, bytes=identity.bytes
             )
             path = fetcher.path(reference)
