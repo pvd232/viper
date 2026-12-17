@@ -2,7 +2,7 @@
 
 [Contract](../contracts/portable-compiler.md) · [User code and compiler diagrams](../docs/explanation/portable-compiler-api.md) · [Language decisions](../docs/explanation/portable-rational-language.md) · [Workspace](portable-compiler.toml)
 
-The owner approved compiler revision `e5bc4457`. [Commit evidence](../evidence/portable-compiler/owner-acceptance/README.md) records the original PB-01 acceptance and the owner’s override for PB-02 through PB-04. Work resumes at PB-05.
+The owner approved compiler revision `e5bc4457`. [Commit evidence](../evidence/portable-compiler/owner-acceptance/README.md) records the original PB-01 acceptance and the owner’s override for PB-02 through PB-04. [PB-05 owner acceptance](../evidence/portable-compiler/W1-PB-05/owner-acceptance.json) covers the exact arithmetic implementation and the [isolated retry](../evidence/portable-compiler/W1-PB-05/README.md). The original timeout remains in the automated receipt. Work resumes at PB-06.
 
 [Compiler decisions, numerical checking and comparison protocol](../docs/explanation/portable-compiler-decisions.md)
 
@@ -93,7 +93,7 @@ selection indicates which block is eligible for planning. Implementation
 requires a separate candidate and verified records.
 
 <!-- contract-protocol:generated:start -->
-**Resume here:** [Resume at W1-PB-05](../contracts/portable-compiler.md#w1-pb-05)
+**Resume here:** [Resume at W1-PB-06](../contracts/portable-compiler.md#w1-pb-06)
 
 
 ### Phase 1: Source interpretation and batch semantics
@@ -123,10 +123,10 @@ requires a separate candidate and verified records.
 
 | Requirement | Status | Contract | PairBlocks | Dependencies |
 |---|---|---|---|---|
-| <nobr><code>RAT-01</code></nobr> | in_progress | [portable-compiler](../contracts/portable-compiler.md#rat-01) | <nobr><code>W1-PB-05</code></nobr> | None |
-| <nobr><code>RAT-02</code></nobr> | in_progress | [portable-compiler](../contracts/portable-compiler.md#rat-02) | <nobr><code>W1-PB-05</code></nobr> | <nobr><code>RAT-01</code></nobr>, <nobr><code>PROJ-01</code></nobr> |
-| <nobr><code>GPU-03</code></nobr> | planned | [portable-compiler](../contracts/portable-compiler.md#gpu-03) | <nobr><code>W1-PB-06</code></nobr> | <nobr><code>GPU-02</code></nobr>, <nobr><code>CSE-05</code></nobr>, <nobr><code>RAT-02</code></nobr> |
-| <nobr><code>RAT-03</code></nobr> | planned | [portable-compiler](../contracts/portable-compiler.md#rat-03) | <nobr><code>W1-PB-06</code></nobr> | <nobr><code>RAT-02</code></nobr>, <nobr><code>CSE-05</code></nobr>, <nobr><code>GPU-03</code></nobr> |
+| <nobr><code>RAT-01</code></nobr> | complete | [portable-compiler](../contracts/portable-compiler.md#rat-01) | <nobr><code>W1-PB-05</code></nobr> | None |
+| <nobr><code>RAT-02</code></nobr> | complete | [portable-compiler](../contracts/portable-compiler.md#rat-02) | <nobr><code>W1-PB-05</code></nobr> | <nobr><code>RAT-01</code></nobr>, <nobr><code>PROJ-01</code></nobr> |
+| <nobr><code>GPU-03</code></nobr> | in_progress | [portable-compiler](../contracts/portable-compiler.md#gpu-03) | <nobr><code>W1-PB-06</code></nobr> | <nobr><code>GPU-02</code></nobr>, <nobr><code>CSE-05</code></nobr>, <nobr><code>RAT-02</code></nobr> |
+| <nobr><code>RAT-03</code></nobr> | in_progress | [portable-compiler](../contracts/portable-compiler.md#rat-03) | <nobr><code>W1-PB-06</code></nobr> | <nobr><code>RAT-02</code></nobr>, <nobr><code>CSE-05</code></nobr>, <nobr><code>GPU-03</code></nobr> |
 
 ### Phase 5: Device execution and evidence
 

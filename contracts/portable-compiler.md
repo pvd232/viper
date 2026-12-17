@@ -404,7 +404,7 @@ application repository.
 The controller marks the two independent starting blocks W1-PB-01 and W1-PB-07 as drafting. Their requirements appear as in progress even before plans exist. The generated prompt applies only after a real candidate plan exists. The generated baseline describes this revision only. New test links are proposed destinations.
 
 <!-- contract-protocol:generated:start -->
-**In progress.** [Jump to current PairBlock](#w1-pb-05)
+**In progress.** [Jump to current PairBlock](#w1-pb-06)
 
 **Checklist:** [Portable metric compiler verification](../checklists/portable-compiler.md)
 
@@ -418,13 +418,75 @@ The controller marks the two independent starting blocks W1-PB-01 and W1-PB-07 a
 
 **Requirement contribution:** W1 defines the batch result and proves the mapping from original rows to typed operands.
 
+**Review handoff**
+
+**What changed**
+
+- GPU-01 and PROJ-01 candidate tree 3ca210c2c0732c1f60ed82558931b0a1750d9c1f.
+- Verify complete ordered batch replies against separate exact calls.
+- Authenticate matrix and tensor occurrences and replay each projection in Lean.
+- Preserve v1 positional axes and reject contradictory projected roles with a VR-MAP verification error.
+- Check declared theorem types before implicit insertion. Preserve binder modes recursively and audit every named target exactly once.
+
+**Plan deviations:** Source authorization and toolchain premises remain subject to review.
+
+**Start work:** [Open current plan](../plans/portable-compiler/W1-PB-01/plan.toml)
+
+**Review these files**
+
+- [Complete diff](../plans/portable-compiler/W1-PB-01/patches/change.patch)
+- [Inspect Batch.lean](../lean/Portable/Certification/Batch.lean)
+- [Inspect Projection.lean](../lean/Portable/Certification/Projection.lean)
+- [Inspect VerifyAxioms.lean](../lean/VerifyAxioms.lean)
+- [Inspect VerifyPortableOutput.lean](../lean/VerifyPortableOutput.lean)
+- [Inspect _portable_checker.py](../src/viper/_portable_checker.py)
+- [Inspect _portable_batch.py](../src/viper/_portable_batch.py)
+- [Inspect _portable_projection.py](../src/viper/_portable_projection.py)
+- [Inspect test_portable_batch.py](../tests/test_portable_batch.py)
+- [Inspect test_portable_projection.py](../tests/test_portable_projection.py)
+- [Inspect conftest.py](../tests/conftest.py)
+
+**Evidence:** No passing gate receipt.
+
+**Decision:** No lifecycle action is required for accepted bootstrap history.
+
+<details>
+<summary>Implementation details</summary>
+
 **Plan:** [plan.toml](../plans/portable-compiler/W1-PB-01/plan.toml)
 
-**Current receipt:** [receipt](../receipts/portable-compiler/history/owner-accepted-w1.json)
+**Retained patch:** [patches/change.patch](../plans/portable-compiler/W1-PB-01/patches/change.patch)
+
+**Implementation roots:** [src](../src) · [lean](../lean) · [pyproject.toml](../pyproject.toml) · [uv.lock](../uv.lock) · [README.md](../README.md) · [setup.py](../setup.py) · [tools](../tools) · [Makefile](../Makefile) · [docs](../docs) · [examples](../examples)
+
+**Test roots:** [tests](../tests)
 
 **Dependencies:** None
 
-**Next action:** No lifecycle action is required for accepted bootstrap history.
+**Gate steps:**
+
+```bash
+# build
+(cd lean && lean --version)
+# build
+(cd . && env LEAN_NUM_THREADS=2 make check-lean)
+# typecheck
+(cd . && pyrefly check --python-interpreter-path /Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python src/viper/_portable_checker.py src/viper/_portable_batch.py src/viper/_portable_projection.py tests/test_portable_batch.py tests/test_portable_projection.py tests/conftest.py)
+# test
+(cd . && env PYTHONPATH=src /Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_portable_batch.py::test_preserve_selection_9_4 tests/test_portable_batch.py::test_invalid_batch tests/test_portable_batch.py::test_swapped_equal_replies tests/test_portable_batch.py::test_changed_bit tests/test_portable_batch.py::test_incompatible_valid_calls tests/test_portable_projection.py::test_matrix_and_tensor_agree tests/test_portable_projection.py::test_substitute_equal_row tests/test_portable_projection.py::test_truncate_group tests/test_portable_projection.py::test_change_alignment)
+# test
+(cd . && env PYTHONPATH=src /Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_portable_batch.py tests/test_portable_projection.py tests/test_portable_expression.py tests/test_portable_plan.py tests/test_portable_verification.py)
+# test
+(cd . && env PYTHONPATH=src /Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_process_startup.py::test_repository_launch_sites_use_spawn_safe_subprocess)
+# documentation
+(cd . && ruff check --select D --ignore D203,D213,D105,D107 src/viper/_portable_checker.py src/viper/_portable_batch.py src/viper/_portable_projection.py tests/test_portable_batch.py tests/test_portable_projection.py tests/conftest.py)
+# lint
+(cd . && ruff check src/viper/_portable_checker.py src/viper/_portable_batch.py src/viper/_portable_projection.py tests/test_portable_batch.py tests/test_portable_projection.py tests/conftest.py)
+# lint
+(cd . && ruff format --check src/viper/_portable_checker.py src/viper/_portable_batch.py src/viper/_portable_projection.py tests/test_portable_batch.py tests/test_portable_projection.py tests/conftest.py)
+```
+
+</details>
 
 <a id="w1-pb-02"></a>
 
@@ -625,7 +687,7 @@ The controller marks the two independent starting blocks W1-PB-01 and W1-PB-07 a
 
 #### <nobr><code>W1-PB-05</code></nobr>
 
-**Status:** drafting
+**Status:** bootstrap-complete
 
 **Requirement contribution:** W1 extends the typed language under the approved v2 domain rules. Preserve the v1 reader.
 
@@ -648,7 +710,7 @@ The controller marks the two independent starting blocks W1-PB-01 and W1-PB-07 a
 
 **Evidence:** No passing gate receipt.
 
-**Decision:** Run the current PairBlock plan.
+**Decision:** No lifecycle action is required for accepted bootstrap history.
 
 <details>
 <summary>Implementation details</summary>
@@ -690,7 +752,7 @@ The controller marks the two independent starting blocks W1-PB-01 and W1-PB-07 a
 
 #### <nobr><code>W1-PB-06</code></nobr>
 
-**Status:** waiting
+**Status:** drafting
 
 **Requirement contribution:** W1 proves general rewrites, derives and prices candidates, demonstrates actual plan execution in both workers, then certifies v2 through fresh replay.
 
@@ -700,7 +762,7 @@ The controller marks the two independent starting blocks W1-PB-01 and W1-PB-07 a
 
 **Dependencies:** <nobr><code>W1-PB-04</code></nobr>, <nobr><code>W1-PB-05</code></nobr>
 
-**Next action:** Wait for the declared dependencies.
+**Next action:** Run the current PairBlock plan.
 
 <a id="w1-pb-07"></a>
 
@@ -1062,7 +1124,7 @@ The controller marks the two independent starting blocks W1-PB-01 and W1-PB-07 a
 | <nobr><code>FE-06</code></nobr> | For every admitted binding, prove equivalence of the checked typed request and the restricted source semantics, including ordered outputs and rejection. | planned | <nobr><code>VR-SOURCE</code></nobr> | <nobr><code>W1-PB-15</code></nobr> |
 | <nobr><code>GPU-01</code></nobr> | Use the original ordered, nonempty list of calls and each complete exact report as the specification. Reject an invalid batch as a unit. | complete | <nobr><code>VR-BATCH</code></nobr> | <nobr><code>W1-PB-01</code></nobr> |
 | <nobr><code>GPU-02</code></nobr> | Prove that regrouping, tiling, padding removal, remapping and shared evaluation preserve every ordered call result, all original uses and the specified failure boundary. | complete | <nobr><code>VR-TILE</code></nobr> | <nobr><code>W1-PB-03</code></nobr> |
-| <nobr><code>GPU-03</code></nobr> | Choose among semantically proved plans for the original request. Integrate plan selection into both workers and retain the exact reference path for unmatched valid formulas. Derive optimized plans automatically from typed expressions, requested outputs and independently proved general transformations. Eligibility must be invariant under application changes and consistent renaming of metrics, roles and output labels that preserve all bindings. Demonstrate equivalent requests from unrelated applications. Select a minimum-cost legal candidate under the declared cost model. | planned | <nobr><code>VR-PLAN</code></nobr> | <nobr><code>W1-PB-06</code></nobr> |
+| <nobr><code>GPU-03</code></nobr> | Choose among semantically proved plans for the original request. Integrate plan selection into both workers and retain the exact reference path for unmatched valid formulas. Derive optimized plans automatically from typed expressions, requested outputs and independently proved general transformations. Eligibility must be invariant under application changes and consistent renaming of metrics, roles and output labels that preserve all bindings. Demonstrate equivalent requests from unrelated applications. Select a minimum-cost legal candidate under the declared cost model. | in_progress | <nobr><code>VR-PLAN</code></nobr> | <nobr><code>W1-PB-06</code></nobr> |
 | <nobr><code>GPU-04</code></nobr> | Force, disable and automatically select each supported optimization independently. Require real device traces, correct reconstruction and comparison against the reference for every enabled combination under test. | planned | <nobr><code>VR-PACK</code></nobr>, <nobr><code>VR-FUSE</code></nobr>, <nobr><code>VR-MEM</code></nobr>, <nobr><code>VR-GRAM</code></nobr> | <nobr><code>W2-PB-01</code></nobr> |
 | <nobr><code>GPU-05</code></nobr> | Require both a custom exact multiword GPU implementation and a certified floating-point GPU path with independently verified bounds and exact fallback. | planned | <nobr><code>VR-WIDE</code></nobr>, <nobr><code>VR-FAST</code></nobr> | <nobr><code>W2-PB-02</code></nobr> |
 | <nobr><code>GPU-06</code></nobr> | Require bitwise parity on supported execution paths, exact failure and identity parity, fresh reload and measured device and end-to-end costs. | planned | <nobr><code>VR-COST</code></nobr> | <nobr><code>W2-PB-03</code></nobr> |
@@ -1074,9 +1136,9 @@ The controller marks the two independent starting blocks W1-PB-01 and W1-PB-07 a
 | <nobr><code>PERF-02</code></nobr> | Rerun the fastest eligible historical verified cosine implementations with matched inputs and publication, independent reload and rendering. Beat first call, repeated service and grouped throughput separately. Check the individual warm p95 too. Beat canonical parent and reload verification independently on the repeated workload. No reuse across unauthorized scopes. | planned | <nobr><code>VR-INCUMBENT</code></nobr> | <nobr><code>W1-PB-20</code></nobr> |
 | <nobr><code>PERF-03</code></nobr> | Require independent wins against all mandatory NumPy, PyTorch and JAX contenders. Measure synchronized arithmetic and user-visible time separately, then same-deliverable studies where applicable. Keep raw native opponents even when answers differ, report bit and decision differences and distinguish timing from equivalence. No framework or workload can offset another loss. | planned | <nobr><code>VR-LIBRARIES</code></nobr> | <nobr><code>W2-PB-07</code></nobr> |
 | <nobr><code>PROJ-01</code></nobr> | Map a keyed matrix or a candidate tensor with a matching assignment matrix to typed values. Preserve each authenticated source occurrence independently of its local position. | complete | <nobr><code>VR-MAP</code></nobr> | <nobr><code>W1-PB-01</code></nobr> |
-| <nobr><code>RAT-01</code></nobr> | Extend the versioned language with rational literals, authenticated scalar inputs, multiplication and partial division. Preserve all seven v1 constructors, decoder behavior and saved results. | in_progress | <nobr><code>VR-SCALAR</code></nobr> | <nobr><code>W1-PB-05</code></nobr> |
-| <nobr><code>RAT-02</code></nobr> | Provide typed selection, indexing, aligned coordinate operations, exact sum, product and count. Derive mean, dot product, integer powers, population variance and squared distance compositionally. | in_progress | <nobr><code>VR-DERIVE</code></nobr> | <nobr><code>W1-PB-05</code></nobr> |
-| <nobr><code>RAT-03</code></nobr> | Run the new formulas through the same worker, sharing, optimization and replay checks as v1. Preserve the exact domain of definition, all input uses and the final rounding rule. | planned | <nobr><code>VR-V2</code></nobr> | <nobr><code>W1-PB-06</code></nobr> |
+| <nobr><code>RAT-01</code></nobr> | Extend the versioned language with rational literals, authenticated scalar inputs, multiplication and partial division. Preserve all seven v1 constructors, decoder behavior and saved results. | complete | <nobr><code>VR-SCALAR</code></nobr> | <nobr><code>W1-PB-05</code></nobr> |
+| <nobr><code>RAT-02</code></nobr> | Provide typed selection, indexing, aligned coordinate operations, exact sum, product and count. Derive mean, dot product, integer powers, population variance and squared distance compositionally. | complete | <nobr><code>VR-DERIVE</code></nobr> | <nobr><code>W1-PB-05</code></nobr> |
+| <nobr><code>RAT-03</code></nobr> | Run the new formulas through the same worker, sharing, optimization and replay checks as v1. Preserve the exact domain of definition, all input uses and the final rounding rule. | in_progress | <nobr><code>VR-V2</code></nobr> | <nobr><code>W1-PB-06</code></nobr> |
 | <nobr><code>ROUTE-01</code></nobr> | Before certification, classify each complete metric call as portable or native. For valid unsupported code, run the whole original callable on its original framework under the existing lifecycle and disclose the reason. | in_progress | <nobr><code>VR-NATIVE</code></nobr> | <nobr><code>W1-PB-07</code></nobr> |
 | <nobr><code>ROUTE-02</code></nobr> | Keep admitted calculations on verified paths. An explicit capability miss can select an exact CPU implementation. Invalid inputs, failed verification or a broken compiler can never authorize native fallback. | planned | <nobr><code>VR-STOP</code></nobr> | <nobr><code>W1-PB-08</code></nobr> |
 | <nobr><code>ROUTE-03</code></nobr> | Save and surface the actual route, guarantee, reason, runtime, revision and measured outputs in the measurement, report and exported evidence. Keep native provenance without claiming portable bits. | planned | <nobr><code>VR-STATUS</code></nobr> | <nobr><code>W1-PB-08</code></nobr> |

@@ -1,0 +1,27 @@
+{
+  "block": "W1-PB-05",
+  "decision": "accepted by owner with isolated retry",
+  "approval": {
+    "kind": "user_approval",
+    "task_id": "6b2331ca-8b0c-83ea-a289-c90d6d24b0dd",
+    "message_id": "sha256:1fc79516d22cdee26585fa72af8297dac3b094443dd45bcdac33ce8e3bc8d0a4"
+  },
+  "reference_method": "SHA-256 of the exact UTF-8 decision in the referenced thread",
+  "implementation": "e151ff5045dfd4569d0ffb354eae310d078e73bd",
+  "test_only_followup": "d0f8d65c218ee934f456ae89473902d6856c06e3",
+  "automated_gate": {
+    "path": "receipts/portable-compiler/W1-PB-05/20261217T042713Z.json",
+    "sha256": "94c0c0db7c3c949c67aaa04fd97ec344d50f2ba52f90da390651fc2399b62c9e",
+    "result": "failed"
+  },
+  "previous_history": {
+    "path": "receipts/portable-compiler/history/owner-accepted-w1.json",
+    "sha256": "7318a47ee0226e434d616c3367faae643514999021dc201007e0d95da47bf103"
+  },
+  "current_history": "receipts/portable-compiler/history/owner-accepted-through-pb05.json",
+  "verification": [
+    "SHA256SUMS",
+    "reader-timeout/SHA256SUMS"
+  ],
+  "scope": "RAT-01 and RAT-02. Separate observations cover the Mac timeout and retry. No claim of a single passing gate, merge or release."
+}
