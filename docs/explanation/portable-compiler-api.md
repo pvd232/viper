@@ -149,7 +149,7 @@ One call to a metric produces one `MetricResult`. A metric can return a single s
 
 | Object | Responsibility | Restart example |
 |---|---|---|
-| `Metric` | Define the mathematical quantity and requested fields. | Four products, two averages and their difference. |
+| Metric function | Define the calculation and output order in the function. Use `@metric` and `measure(fn)` for a managed study. | Four products, two averages and their difference. |
 | `MetricResult` | Bind one application to its inputs, ordered values and evidence. | One comparison of programs 13 and 9 across restarts r and s. |
 | `Diagnostic` | Specify a question, subjects, comparisons, grouping, validity policy and interpretation. | How often do the programs exchange identities across restarts? |
 | `DiagnosticResult` | Retain the selected observation references, exclusions, summary references and findings. | Which comparisons reversed, with references to the mean separation and reversal fraction. |
@@ -219,8 +219,11 @@ def restart_separation_fields(a_r, b_r, a_s, b_s):
         "swapped": swapped,
         "same_minus_swapped": same - swapped,
     }
+```
 
+The proposed standalone evaluator accepts the function and its bound inputs directly.
 
+```text
 result = portable.evaluate(restart_separation_fields, **groups)
 ```
 

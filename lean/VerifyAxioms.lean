@@ -5,6 +5,19 @@ import Ontology.Inventory
 import Ontology.Relations
 import Ontology.Wire
 import Ontology
+import Portable.Certification.DeviceBounds
+import Portable.Certification.Admission
+import Portable.Certification.Source
+import Portable.Certification.Fallback
+import Portable.Certification.ColumnAudit
+import Portable.Certification.Screen
+import Portable.Certification.ColumnPlans
+import Portable.Certification.Scientific
+import Portable.Certification.RationalReplay
+import Portable.Certification.VectorPlanes
+import Portable.Certification.ExactColumns
+import Portable.Certification.AdaptivePrecision
+import Portable.Certification.Planning
 import Portable.Certification.Radix
 import Portable.Certification.PackedDiagnostic
 import Portable.Certification.SparseResidual
@@ -33,7 +46,6 @@ import Portable.Certification.Versioned
 import Portable.Certification.ScalarInputs
 import Portable.Certification.Expansions
 import Portable.Certification.Rational
-import Portable.Certification.Scientific
 import Portable.Certification.Replay
 import Portable.Certification.Scheduling
 import Portable.Certification.Sharing
@@ -140,6 +152,152 @@ run_cmd do
     ``Ontology.Citation.target_recovers_slot,
     ``Ontology.Citation.two_uses,
 
+    ``Portable.Certification.Translation.reconcile_iff,
+    ``Portable.Certification.Translation.agree_iff,
+    ``Portable.Certification.Translation.source_equivalence,
+    ``Portable.Certification.Translation.release_iff,
+    ``Portable.Certification.Translation.accepted_iff,
+    ``Portable.Certification.Translation.admission_before_capture,
+    ``Portable.Certification.Translation.literal_nearest,
+    ``Portable.Certification.Translation.unroll_iff,
+    ``Portable.Certification.Translation.numpy_translation_correct,
+    ``Portable.Certification.Translation.fx_translation_correct,
+    ``Portable.Certification.Translation.jax_translation_correct,
+    ``Portable.Certification.Translation.frontend_agreement,
+    ``Portable.Certification.Translation.all_occurrences,
+    ``Portable.Certification.Translation.reject_changed,
+    ``Portable.Certification.Translation.checked_lowering,
+    ``Portable.Certification.Interface.select_iff,
+    ``Portable.Certification.Interface.ordinary_entry_preserved,
+    ``Portable.Certification.Interface.standalone_matches_managed,
+    ``Portable.Certification.Interface.boundaries,
+    ``Portable.Certification.Routing.retry_authorized,
+    ``Portable.Certification.Routing.safe_step,
+    ``Portable.Certification.Routing.no_downgrade,
+    ``Portable.Certification.Routing.fail_closed,
+    ``Portable.Certification.Routing.fallback_only_before_launch,
+    ``Portable.Certification.Routing.ambiguous_requires_exact,
+    ``Portable.Certification.Routing.only_checked,
+    ``Portable.Certification.Routing.zero_native_events,
+    ``Portable.Certification.Routing.classify_iff,
+    ``Portable.Certification.Routing.native_once,
+    ``Portable.Certification.Routing.event_count,
+    ``Portable.Certification.Routing.routing_boundaries,
+    ``Portable.Certification.Interface.invocation_witnesses,
+    ``Portable.Certification.Interface.legacy_witnesses,
+    ``Portable.Certification.Routing.event_order,
+    ``Portable.Certification.Routing.rejection_iff,
+    ``Portable.Certification.Routing.portable_iff,
+    ``Portable.Certification.Routing.repeated_failure,
+    ``Portable.Certification.Screen.grid_decode,
+    ``Portable.Certification.Screen.virtual_successor,
+    ``Portable.Certification.Screen.grid_strict,
+    ``Portable.Certification.VectorPlanes.orderedFusion,
+    ``Portable.Certification.VectorPlanes.plane,
+    ``Portable.Certification.VectorPlanes.reconstruct,
+    ``Portable.Certification.VectorPlanes.reduceAndRound,
+    ``Portable.Certification.VectorPlanes.anyPlanes,
+    ``Portable.Certification.VectorPlanes.planeLimits,
+    ``Portable.Certification.VectorPlanes.splitBounds,
+    ``Portable.Certification.VectorPlanes.admitted64,
+    ``Portable.Certification.VectorPlanes.scaleOnce,
+    ``Portable.Certification.VectorPlanes.unbias,
+    ``Portable.Certification.VectorPlanes.vectorProgram,
+    ``Portable.Certification.VectorPlanes.maskedProjection,
+    ``Portable.Certification.VectorPlanes.checkedReduction,
+    ``Portable.Certification.ExactColumns.affine,
+    ``Portable.Certification.ExactColumns.cancel,
+    ``Portable.Certification.ExactColumns.guardPreserved,
+    ``Portable.Certification.ExactColumns.enclosure,
+    ``Portable.Certification.ExactColumns.screened,
+    ``Portable.Certification.ExactColumns.budget,
+    ``Portable.Certification.ExactColumns.diagonal,
+    ``Portable.Certification.ExactColumns.cell,
+    ``Portable.Certification.ExactColumns.mirror,
+    ``Portable.Certification.ExactColumns.reconstruct,
+    ``Portable.Certification.ExactColumns.diagonalWeight,
+    ``Portable.Certification.ExactColumns.outer,
+    ``Portable.Certification.ExactColumns.fused,
+    ``Portable.Certification.ExactColumns.compose,
+    ``Portable.Certification.AdaptivePrecision.small.plus,
+    ``Portable.Certification.AdaptivePrecision.small.flip,
+    ``Portable.Certification.AdaptivePrecision.small.widen,
+    ``Portable.Certification.AdaptivePrecision.small.times,
+    ``Portable.Certification.AdaptivePrecision.residual,
+    ``Portable.Certification.AdaptivePrecision.sound,
+    ``Portable.Certification.AdaptivePrecision.endpoints,
+    ``Portable.Certification.AdaptivePrecision.adaptive,
+    ``Portable.Certification.AdaptivePrecision.rejectUndefined,
+    ``Portable.Certification.AdaptivePrecision.Limbs.exactPass,
+    ``Portable.Certification.AdaptivePrecision.Limbs.carry,
+    ``Portable.Certification.AdaptivePrecision.Limbs.bounded,
+    ``Portable.Certification.AdaptivePrecision.Limbs.machineStep,
+    ``Portable.Certification.AdaptivePrecision.Limbs.capacity,
+    ``Portable.Certification.AdaptivePrecision.Limbs.trim,
+    ``Portable.Certification.AdaptivePrecision.Limbs.nearest,
+    ``Portable.Certification.AdaptivePrecision.init,
+    ``Portable.Certification.AdaptivePrecision.next,
+    ``Portable.Certification.AdaptivePrecision.chain,
+    ``Portable.Certification.AdaptivePrecision.screenedProduct,
+    ``Portable.Certification.AdaptivePrecision.productWindow,
+    ``Portable.Certification.AdaptivePrecision.corrected,
+    ``Portable.Certification.AdaptivePrecision.fromGrid,
+    ``Portable.Certification.AdaptivePrecision.contract,
+    ``Portable.Certification.AdaptivePrecision.lattice,
+    ``Portable.Certification.AdaptivePrecision.apart,
+    ``Portable.Certification.AdaptivePrecision.translation,
+    ``Portable.Certification.AdaptivePrecision.skipScreen,
+    ``Portable.Certification.AdaptivePrecision.shift,
+    ``Portable.Certification.AdaptivePrecision.negativeResidual,
+    ``Portable.Certification.AdaptivePrecision.plain,
+    ``Portable.Certification.AdaptivePrecision.selected,
+    ``Portable.Certification.AdaptivePrecision.quotientTrace,
+    ``Portable.Certification.AdaptivePrecision.quotientWindow,
+    ``Portable.Certification.Screen.cell_between,
+    ``Portable.Certification.Screen.global_nearest,
+    ``Portable.Certification.Screen.unique,
+    ``Portable.Certification.Screen.trace_sound,
+    ``Portable.Certification.Screen.bounds_sound,
+    ``Portable.Certification.Screen.proposal_sound,
+    ``Portable.Certification.Screen.row_sound,
+    ``Portable.Certification.Screen.variance_value,
+    ``Portable.Certification.Screen.distance_value,
+    ``Portable.Certification.Screen.source_decode,
+    ``Portable.Certification.ColumnAudit.accept_sound,
+    ``Portable.Certification.ColumnAudit.packet_correct,
+    ``Portable.Certification.Screen.width_eq,
+    ``Portable.Certification.Screen.packet_sound,
+    ``Portable.Certification.Screen.stable,
+    ``Portable.Certification.Screen.clear_scale,
+    ``Portable.Certification.Screen.word_correct,
+    ``Portable.Certification.Screen.packet_rounding,
+    ``Portable.Certification.ColumnPlans.square,
+    ``Portable.Certification.ColumnPlans.positiveProduct,
+    ``Portable.Certification.ColumnPlans.normalize,
+    ``Portable.Certification.ColumnPlans.distanceDigits,
+    ``Portable.Certification.ColumnPlans.zipDot,
+    ``Portable.Certification.ColumnPlans.mapSquare,
+    ``Portable.Certification.ColumnPlans.sumShift,
+    ``Portable.Certification.ColumnPlans.rowBound,
+    ``Portable.Certification.ColumnPlans.moment,
+    ``Portable.Certification.ColumnPlans.stepBound,
+    ``Portable.Certification.ColumnPlans.roundInterval,
+    ``Portable.Certification.ColumnPlans.digitTree,
+    ``Portable.Certification.ColumnPlans.triangularExact,
+    ``Portable.Certification.ColumnPlans.positiveSum,
+    ``Portable.Certification.ColumnPlans.scaledVariance,
+    ``Portable.Certification.ColumnPlans.diffBound,
+    ``Portable.Certification.Scientific.certified_iff,
+    ``Portable.Certification.Scientific.ambiguous,
+    ``Portable.Certification.Scientific.selected_member,
+    ``Portable.Certification.Scientific.undefined_iff,
+    ``Portable.Certification.Scientific.exact_summary,
+    ``Portable.Certification.Scientific.report_lineage,
+    ``Portable.Certification.Scientific.ordered_identity,
+    ``Portable.Certification.Scientific.group_spec,
+    ``Portable.Certification.Scientific.projection_iff,
+    ``Portable.Certification.Rational.memo_occurrences,
+    ``Portable.Certification.Rational.version_two_replay,
     ``Portable.Certification.SparseResidual.support_mono,
     ``Portable.Certification.SparseResidual.shift_guard,
     ``Portable.Certification.SparseResidual.minimal_shift,
@@ -252,6 +410,9 @@ run_cmd do
     ``Portable.Certification.Prepared.sub_exact,
     ``Portable.Certification.Prepared.dot_exact,
     ``Portable.Certification.Prepared.restore_scale,
+    ``Portable.Certification.Planning.derivation_sound,
+    ``Portable.Certification.Planning.roots_sound,
+    ``Portable.Certification.Planning.selected_plan_correct,
     ``Portable.Certification.Planning.first_minimum,
     ``Portable.Certification.Planning.selection_preserves,
     ``Portable.Certification.Rational.power_iff,
@@ -292,15 +453,6 @@ run_cmd do
     ``Portable.Certification.Rational.evaluate_iff,
     ``Portable.Certification.Rational.zero_preserves_failure,
     ``Portable.Certification.Rational.exact_sign,
-    ``Portable.Certification.Scientific.certified_iff,
-    ``Portable.Certification.Scientific.ambiguous,
-    ``Portable.Certification.Scientific.selected_member,
-    ``Portable.Certification.Scientific.undefined_iff,
-    ``Portable.Certification.Scientific.exact_summary,
-    ``Portable.Certification.Scientific.report_lineage,
-    ``Portable.Certification.Scientific.ordered_identity,
-    ``Portable.Certification.Scientific.group_spec,
-    ``Portable.Certification.Scientific.projection_iff,
     ``Portable.Certification.Sharing.matching_results_iff,
     ``Portable.Certification.Sharing.metric_result_reuse_iff,
     ``Portable.Certification.Sharing.load_preserves_verified_result,
@@ -460,6 +612,107 @@ run_cmd do
     ``Portable.total
   ]
   let required := #[
+    ``Portable.Certification.Interface.ordinary_entry_preserved,
+    ``Portable.Certification.Interface.standalone_matches_managed,
+    ``Portable.Certification.Routing.native_once,
+    ``Portable.Certification.Screen.grid_decode,
+    ``Portable.Certification.Screen.virtual_successor,
+    ``Portable.Certification.Screen.grid_strict,
+    ``Portable.Certification.VectorPlanes.orderedFusion,
+    ``Portable.Certification.VectorPlanes.plane,
+    ``Portable.Certification.VectorPlanes.reconstruct,
+    ``Portable.Certification.VectorPlanes.reduceAndRound,
+    ``Portable.Certification.VectorPlanes.anyPlanes,
+    ``Portable.Certification.VectorPlanes.planeLimits,
+    ``Portable.Certification.VectorPlanes.splitBounds,
+    ``Portable.Certification.VectorPlanes.admitted64,
+    ``Portable.Certification.VectorPlanes.scaleOnce,
+    ``Portable.Certification.VectorPlanes.unbias,
+    ``Portable.Certification.VectorPlanes.vectorProgram,
+    ``Portable.Certification.VectorPlanes.maskedProjection,
+    ``Portable.Certification.VectorPlanes.checkedReduction,
+    ``Portable.Certification.ExactColumns.affine,
+    ``Portable.Certification.ExactColumns.cancel,
+    ``Portable.Certification.ExactColumns.guardPreserved,
+    ``Portable.Certification.ExactColumns.enclosure,
+    ``Portable.Certification.ExactColumns.screened,
+    ``Portable.Certification.ExactColumns.budget,
+    ``Portable.Certification.ExactColumns.diagonal,
+    ``Portable.Certification.ExactColumns.cell,
+    ``Portable.Certification.ExactColumns.mirror,
+    ``Portable.Certification.ExactColumns.reconstruct,
+    ``Portable.Certification.ExactColumns.diagonalWeight,
+    ``Portable.Certification.ExactColumns.outer,
+    ``Portable.Certification.ExactColumns.fused,
+    ``Portable.Certification.ExactColumns.compose,
+    ``Portable.Certification.AdaptivePrecision.small.plus,
+    ``Portable.Certification.AdaptivePrecision.small.flip,
+    ``Portable.Certification.AdaptivePrecision.small.widen,
+    ``Portable.Certification.AdaptivePrecision.small.times,
+    ``Portable.Certification.AdaptivePrecision.residual,
+    ``Portable.Certification.AdaptivePrecision.sound,
+    ``Portable.Certification.AdaptivePrecision.endpoints,
+    ``Portable.Certification.AdaptivePrecision.adaptive,
+    ``Portable.Certification.AdaptivePrecision.rejectUndefined,
+    ``Portable.Certification.AdaptivePrecision.Limbs.exactPass,
+    ``Portable.Certification.AdaptivePrecision.Limbs.carry,
+    ``Portable.Certification.AdaptivePrecision.Limbs.bounded,
+    ``Portable.Certification.AdaptivePrecision.Limbs.machineStep,
+    ``Portable.Certification.AdaptivePrecision.Limbs.capacity,
+    ``Portable.Certification.AdaptivePrecision.Limbs.trim,
+    ``Portable.Certification.AdaptivePrecision.Limbs.nearest,
+    ``Portable.Certification.AdaptivePrecision.init,
+    ``Portable.Certification.AdaptivePrecision.next,
+    ``Portable.Certification.AdaptivePrecision.chain,
+    ``Portable.Certification.AdaptivePrecision.screenedProduct,
+    ``Portable.Certification.AdaptivePrecision.productWindow,
+    ``Portable.Certification.AdaptivePrecision.corrected,
+    ``Portable.Certification.AdaptivePrecision.fromGrid,
+    ``Portable.Certification.AdaptivePrecision.contract,
+    ``Portable.Certification.AdaptivePrecision.lattice,
+    ``Portable.Certification.AdaptivePrecision.apart,
+    ``Portable.Certification.AdaptivePrecision.translation,
+    ``Portable.Certification.AdaptivePrecision.skipScreen,
+    ``Portable.Certification.AdaptivePrecision.shift,
+    ``Portable.Certification.AdaptivePrecision.negativeResidual,
+    ``Portable.Certification.AdaptivePrecision.plain,
+    ``Portable.Certification.AdaptivePrecision.selected,
+    ``Portable.Certification.AdaptivePrecision.quotientTrace,
+    ``Portable.Certification.AdaptivePrecision.quotientWindow,
+    ``Portable.Certification.Screen.cell_between,
+    ``Portable.Certification.Screen.global_nearest,
+    ``Portable.Certification.Screen.unique,
+    ``Portable.Certification.Screen.trace_sound,
+    ``Portable.Certification.Screen.bounds_sound,
+    ``Portable.Certification.Screen.proposal_sound,
+    ``Portable.Certification.Screen.row_sound,
+    ``Portable.Certification.Screen.variance_value,
+    ``Portable.Certification.Screen.distance_value,
+    ``Portable.Certification.Screen.source_decode,
+    ``Portable.Certification.ColumnAudit.accept_sound,
+    ``Portable.Certification.ColumnAudit.packet_correct,
+    ``Portable.Certification.Screen.width_eq,
+    ``Portable.Certification.Screen.packet_sound,
+    ``Portable.Certification.Screen.stable,
+    ``Portable.Certification.Screen.clear_scale,
+    ``Portable.Certification.Screen.word_correct,
+    ``Portable.Certification.Screen.packet_rounding,
+    ``Portable.Certification.ColumnPlans.square,
+    ``Portable.Certification.ColumnPlans.positiveProduct,
+    ``Portable.Certification.ColumnPlans.normalize,
+    ``Portable.Certification.ColumnPlans.distanceDigits,
+    ``Portable.Certification.ColumnPlans.zipDot,
+    ``Portable.Certification.ColumnPlans.mapSquare,
+    ``Portable.Certification.ColumnPlans.sumShift,
+    ``Portable.Certification.ColumnPlans.rowBound,
+    ``Portable.Certification.ColumnPlans.moment,
+    ``Portable.Certification.ColumnPlans.stepBound,
+    ``Portable.Certification.ColumnPlans.roundInterval,
+    ``Portable.Certification.ColumnPlans.digitTree,
+    ``Portable.Certification.ColumnPlans.triangularExact,
+    ``Portable.Certification.ColumnPlans.positiveSum,
+    ``Portable.Certification.ColumnPlans.scaledVariance,
+    ``Portable.Certification.ColumnPlans.diffBound,
     ``Portable.Certification.Rational.power_iff,
     ``Portable.Certification.Rational.mean_iff,
     ``Portable.Certification.Rational.meanRows_iff,
@@ -795,4 +1048,80 @@ run_cmd do
     let actual ← getConstInfo target
     unless !ty.hasMVar && actual.levelParams.isEmpty &&
         (batchStatement actual.type).equal (batchStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+-- A theorem name and its dependency list alone cannot rule out a weaker type.
+-- Keep these signatures independent of the implementation declarations.
+-- Ignore bound names, including syntax hygiene. Preserve every binder mode,
+-- including quantifiers below applications, lambda terms and local definitions.
+private def entryStatement : Lean.Expr → Lean.Expr
+  | .forallE _ t b i => .forallE .anonymous (entryStatement t) (entryStatement b) i
+  | .lam _ t b i => .lam .anonymous (entryStatement t) (entryStatement b) i
+  | .letE _ t v b i =>
+    .letE .anonymous (entryStatement t) (entryStatement v) (entryStatement b) i
+  | .app f a => .app (entryStatement f) (entryStatement a)
+  | .proj n i e => .proj n i (entryStatement e)
+  | .mdata m e => .mdata m (entryStatement e)
+  | e => e
+
+-- Compare declaration types before Lean can insert implicit arguments.
+open Lean Elab Command Portable.Certification.Interface in
+run_cmd do
+  let target := ``Portable.Certification.Interface.ordinary_entry_preserved
+  let expected ← `(∀ (e : Entry) (f : List Nat → Outcome) (metadata : String) (args : List Nat),
+      decorate f metadata = f ∧ decorate f metadata args = f args ∧
+      (∀ k, selectCall e = some k ↔ Valid e k) ∧
+      (∀ k, Valid e k → record e (decorate f metadata) =
+        some (k, e.epoch, e.step, f (if k = .context then e.context :: e.arguments else e.arguments))) ∧
+      (record e f = none ↔ ¬ ∃ k, Valid e k))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (entryStatement actual.type).equal (entryStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Certification.Interface in
+run_cmd do
+  let target := ``Portable.Certification.Interface.standalone_matches_managed
+  let expected ← `(∀ (planner : List String → Option Plan) (run : Plan → Except String Evidence)
+      (inputs : List String) (saved : Option Plan) (a b : Nat) (replace : Bool),
+      inspectPlan planner inputs = planner inputs ∧
+      (evaluate run a saved (planner inputs) replace = none ↔
+        saved = none ∨ replace = true ∨ saved ≠ planner inputs) ∧
+      (∀ p, saved = some p → planner inputs = some p →
+        evaluate run a saved (planner inputs) false = some (a, p.route, run p) ∧
+        evaluate run b (inspectPlan planner inputs) (planner inputs) false =
+          some (b, p.route, run p) ∧
+        (a ≠ b → (a, p.route, run p) ≠ (b, p.route, run p))))
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (entryStatement actual.type).equal (entryStatement ty) do
+      throwError "{target} type changed: {actual.type}"
+
+open Lean Elab Command Portable.Certification.Routing in
+run_cmd do
+  let target := ``Portable.Certification.Routing.native_once
+  let expected ← `(∀ (runtime : Runtime) (s : Nat) (c : Call) (cs : List Call),
+      (∀ r op, classify c = .native r op →
+        schedule runtime s (c :: cs) =
+          have answer := runtime s c
+          have rest := schedule runtime answer.1 cs
+          (rest.1, (c,r,op,answer.2) :: rest.2)) ∧
+      ((classify c = .reject ∨ classify c = .portable) →
+        schedule runtime s (c :: cs) = schedule runtime s cs) ∧
+      (c :: cs).map classify = classify c :: cs.map classify)
+  liftTermElabM do
+    let ty ← Term.elabType expected
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let actual ← getConstInfo target
+    unless !ty.hasMVar && actual.levelParams.isEmpty &&
+        (entryStatement actual.type).equal (entryStatement ty) do
       throwError "{target} type changed: {actual.type}"

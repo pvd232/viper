@@ -265,3 +265,30 @@ def test_leaf_replacement():
     object.__setattr__(a, "axis", (1, 2))
     with pytest.raises(VerificationError):
         cs.validate_formula(f, known)
+
+
+def test_composite_parameters_expire(monkeypatch):
+    """A resident pass shares immutable parameters while each rebind starts fresh."""
+    scope, calls, batches, packets = _open(repeated())
+    a, b = p.mean("g", AX, (0, 1)), p.input("u", AX)
+    dot = p.dot(a, b)
+    expr = p.sub(dot, dot)
+    fields = ((Formula(name="a", expression=expr), Formula(name="b", expression=expr)),)
+    prior = cs.validate_formula
+    tables = []
+
+    def check(formula, known=None):
+        assert known is not None
+        tables.append(known)
+        return prior(formula, known)
+
+    with resident.session(scope, calls, batches, packets) as run:
+        monkeypatch.setattr(cs, "validate_formula", check)
+        for _ in range(2):
+            assert [v for _, v in run(scope, fields)] == [0, 0]
+        assert tables[0] is tables[1] and tables[2] is tables[3]
+        assert tables[0] is not tables[2]
+        assert set(tables[0]) == {id(a), id(b)}
+        object.__setattr__(a, "expected_positions", (0, False))
+        with pytest.raises(VerificationError, match="VR-USE"):
+            run(scope, fields)

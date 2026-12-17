@@ -1,0 +1,24 @@
+8102 313 7243009 ok
+8103 313 7243009 ok
+8104 313 7243009 ok
+exhaustive 8102 elapsed seconds 41.21
+exhaustive 8103 elapsed seconds 41.28
+exhaustive 8104 elapsed seconds 41.3
+8101 313 7243009 ok
+exhaustive 8101 elapsed seconds 41.54
+adversarial 1747 4998
+adversarial 1723 4998
+stress 1747 elapsed seconds 8.74
+stress 1723 elapsed seconds 8.81
+adversarial 3529 4998
+stress 3529 elapsed seconds 8.79
+edges 44 []
+boundaries None elapsed seconds 2.14
+sign controls 96
+immutable snapshots 12/12
+guards None elapsed seconds 4.08
+adversarial 4931 4998
+stress 4931 elapsed seconds 9.82
+8105 313 7243009 ok
+exhaustive 8105 elapsed seconds 40.09
+validate wall seconds 81.3

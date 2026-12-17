@@ -1,0 +1,2 @@
+101528 values with exact and rounded checks 392 expressions 62160 screened {'single-binary32': 69, 'screen-circuit-binary32': 124, 'fma-binary32': 2, 'lattice32': 1, 'single-binary64': 69, 'screen-circuit-binary64': 116, 'fma-binary64': 4, 'integer': 7}
+5188 native results validated

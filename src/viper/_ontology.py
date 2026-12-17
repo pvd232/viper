@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Generic, Literal
 
-from pydantic import AwareDatetime, ConfigDict, Field, StrictStr
+from pydantic import AwareDatetime, ConfigDict, Field, StrictStr, model_validator
 from typing_extensions import TypeVar
 
 from ._portable_types import Binary64
@@ -103,6 +103,9 @@ class Recording(ProtocolModel):
     measured_at: AwareDatetime
     epoch: Position | None = None
     step: Position | None = None
+    evidence: NonEmptyStr | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class Result(ProtocolModel, Generic[Producer, Fields]):
@@ -110,6 +113,15 @@ class Result(ProtocolModel, Generic[Producer, Fields]):
 
     producer: Producer
     fields: Fields
+
+
+    @model_validator(mode="after")
+    def validate_recording(self) -> Result[Producer, Fields]:
+        if isinstance(self.producer, Recording) and self.producer.evidence is not None:
+            from .metrics import check_recording  # noqa: PLC0415
+
+            check_recording(self)
+        return self
 
 
 MetricFields = tuple[tuple[NonEmptyStr, Binary64 | None], ...]

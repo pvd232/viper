@@ -17,6 +17,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 from . import ontology as o
 from ._discovery import terminal_records
 from ._measurement import citations, display, observations
+from ._metric_call import Observation, PortableObservation
 from ._projections import CATALOG
 from ._schema import (
     SHA256,
@@ -142,6 +143,14 @@ class CatalogMeasurement(BaseModel):
     step: int | None = Field(default=None, ge=0)
     origin: MeasurementOrigin
     measured_at: AwareDatetime
+    observation: Observation | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    def model_post_init(self, context: object) -> None:
+        """Reject a numeric reading detached from a portable result."""
+        if isinstance(self.observation, PortableObservation):
+            self.observation.check_scalar(self.value)
 
 
 class CatalogBenchmark(BaseModel):

@@ -13,14 +13,18 @@ from .references import FileIdentity
 
 
 def _run(
-    rule: Literal["VR-BATCH", "VR-MAP", "VR-SCALAR"],
+    rule: Literal["VR-BATCH", "VR-MAP", "VR-SCALAR", "VR-V2", "VR-SOURCE"],
     checker: Path,
     expected: FileIdentity,
     request: object,
     reply: bytes | None,
 ) -> bytes:
     """Send separate request and wire text without accepting partial stdout."""
-    if rule == "VR-SCALAR":
+    if rule == "VR-SOURCE":
+        mode = "--check-source"
+    elif rule == "VR-V2":
+        mode = "--evaluate-exact"
+    elif rule == "VR-SCALAR":
         mode = "--evaluate-scalar"
     elif rule == "VR-MAP":
         mode = "--projection"
@@ -41,9 +45,13 @@ def _run(
             raise VerificationError(f"{rule} checker changed during replay")
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         raise VerificationError(f"{rule} cannot replay request") from exc
-    if rule == "VR-SCALAR" and result.returncode == 2 and not result.stdout:
+    if (
+        rule in ("VR-SCALAR", "VR-V2", "VR-SOURCE")
+        and result.returncode == 2
+        and not result.stdout
+    ):
         reason = result.stderr.decode("utf-8", errors="replace").strip()
-        raise VerificationError(f"VR-SCALAR {reason or 'invalid request'}")
+        raise VerificationError(f"{rule} {reason or 'invalid request'}")
     if result.returncode == 1 and result.stdout == b"false\n":
         raise VerificationError(f"{rule} rejected by Lean")
     if (
@@ -77,3 +85,10 @@ def evaluate(checker: Path, expected: FileIdentity, request: object) -> bytes:
 def evaluate_scalar(checker: Path, expected: FileIdentity, request: object) -> bytes:
     """Run the scalar evaluator under the same executable identity checks."""
     return _run("VR-SCALAR", checker, expected, request, None)
+
+
+def evaluate_exact(
+    checker: Path, expected: FileIdentity, request: object, *, source: bool = False
+) -> bytes:
+    """Evaluate one V2 root or check all roots against the original source."""
+    return _run("VR-SOURCE" if source else "VR-V2", checker, expected, request, None)

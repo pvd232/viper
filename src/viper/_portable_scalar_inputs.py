@@ -8,7 +8,7 @@ from pydantic import ConfigDict, Field, StrictBool, TypeAdapter
 from . import _portable_checker as checker
 from ._cloud import canonical_json_bytes
 from ._occurrence import Natural
-from ._portable_projection import Pin, Selection, project
+from ._portable_projection import Pin, Projection, Selection, project
 from ._portable_tree import Node
 from ._portable_types import Binary64
 from ._schema import NonEmptyStr, ProtocolModel
@@ -121,15 +121,15 @@ _request = TypeAdapter(ExpressionPlan)
 _answer = TypeAdapter(tuple[Binary64, StrictBool])
 
 
-def evaluate(
+def resolve(
     wire: bytes,
     *,
     expected: FileIdentity,
     binary: Path,
     artifact: bytes | None = None,
     inventory: bytes | None = None,
-) -> tuple[int, bool]:
-    """Return the rounded bits and exact negativity under the owning run's plan."""
+) -> tuple[ExpressionPlan, Projection | None, list[object]]:
+    """Bind both arithmetic routes to one authenticated source interpretation."""
     if FileIdentity.from_bytes(wire) != expected:
         raise VerificationError("VR-SCALAR plan identity mismatch")
     plan = _request.validate_json(wire)
@@ -154,9 +154,25 @@ def evaluate(
             tuple(q for b in plan.bindings for q in _selections(b)),
             inventory=inventory,
             checker=binary,
-        ).model_dump(mode="json")
+        )
 
     formula = plan.model_dump(mode="json", include={"version", "expression"})
     names = [_binding_fields(b) for b in plan.bindings]
-    reply = checker.evaluate_scalar(binary, plan.checker, [formula, names, projection])
+    data = projection.model_dump(mode="json") if projection is not None else None
+    return plan, projection, [formula, names, data]
+
+
+def evaluate(
+    wire: bytes,
+    *,
+    expected: FileIdentity,
+    binary: Path,
+    artifact: bytes | None = None,
+    inventory: bytes | None = None,
+) -> tuple[int, bool]:
+    """Return the rounded bits and exact negativity under the owning run's plan."""
+    plan, _, request = resolve(
+        wire, expected=expected, binary=binary, artifact=artifact, inventory=inventory
+    )
+    reply = checker.evaluate_scalar(binary, plan.checker, request)
     return _answer.validate_json(reply, strict=True)
