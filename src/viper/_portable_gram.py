@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 
 from . import _portable_energy as energy
 from . import _portable_sharing as cs
+from ._portable_bank import Demand
 from ._portable_prepared import source_rows
 from ._portable_wide import LIMIT
 
@@ -545,7 +546,11 @@ def _fixed(
 
 def _match(request: cs.Request) -> cs.Graph | None:
     """Authenticate first. Leave other expressions to the ordinary evaluator."""
-    graph = cs.discover(request)
+    return _eligible(cs.discover(request))
+
+
+def _eligible(graph: cs.Graph) -> cs.Graph | None:
+    """Recognize the same ordered dot shape for both input transports."""
     if any(
         node.op.schema != 1
         or node.op.policy != "exact/binary64-nearest-even"
@@ -563,6 +568,19 @@ def _match(request: cs.Request) -> cs.Graph | None:
 def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
     """Retain the full ordered output interface."""
     graph = _match(request)
+    return None if graph is None else _full(graph, prices)
+
+
+def prepare_bank(
+    scope: cs.Scope,
+    calls: tuple[Demand, ...],
+    batches: tuple[str, ...],
+    packets: tuple[bytes, ...],
+    *,
+    prices: Prices = Prices(),
+) -> Gram | None:
+    """Use the existing exact optimizer after separate bank verification."""
+    graph = _eligible(cs.discover_bank(scope, calls, batches, packets))
     return None if graph is None else _full(graph, prices)
 
 

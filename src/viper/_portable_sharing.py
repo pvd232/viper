@@ -10,6 +10,7 @@ from typing import TypeAlias
 
 from pydantic import BaseModel, TypeAdapter
 
+from . import _portable_bank as bank
 from . import _portable_expression as ex
 from ._portable_batch import ProjectedCall
 from ._portable_plan import Formula, Plan, Rows
@@ -147,7 +148,7 @@ def _children(x: Expr) -> tuple[Expr, ...]:
     raise VerificationError("VR-USE unknown or unsafe expression")
 
 
-def _check_bindings(c: ProjectedCall, p: Projection) -> None:
+def _check_bindings(c: ProjectedCall | bank.Demand, p: Projection) -> None:
     """Resolve declarations before field validation, even across calls."""
     names = tuple(n for n, _ in c.bindings)
     if len(set(names)) != len(names):
@@ -260,13 +261,23 @@ def authenticate(request: Request) -> tuple[Use, ...]:
         _check_bindings(c, p)
         projections.append(p)
 
-    if any(type(c.ordinal) is not int or c.ordinal < 0 for c in request.calls) or len(
-        {c.ordinal for c in request.calls}
-    ) != len(request.calls):
+    return _uses(request.scope, request.calls, request.batches, projections)
+
+
+def _uses(
+    scope: Scope,
+    calls: tuple[ProjectedCall | bank.Demand, ...],
+    batches: tuple[str, ...],
+    projections: list[Projection],
+) -> tuple[Use, ...]:
+    """Check every ordinal, field and original path after all source checks."""
+    if any(type(c.ordinal) is not int or c.ordinal < 0 for c in calls) or len(
+        {c.ordinal for c in calls}
+    ) != len(calls):
         raise VerificationError("VR-USE invalid ordinal")
 
     uses: list[Use] = []
-    for i, (c, p) in enumerate(zip(request.calls, projections, strict=True)):
+    for i, (c, p) in enumerate(zip(calls, projections, strict=True)):
         if (
             type(c.fields) is not tuple
             or not c.fields
@@ -277,7 +288,11 @@ def authenticate(request: Request) -> tuple[Use, ...]:
             raise VerificationError("VR-USE missing or duplicate field")
 
         sources = {
-            role: Source(c.pin.pin, selection, p.groups[j])
+            role: Source(
+                c.pin.pin if isinstance(c, ProjectedCall) else c.pin,
+                selection,
+                p.groups[j],
+            )
             for j, (role, selection) in enumerate(c.bindings)
         }
         for j, f in enumerate(c.fields):
@@ -287,9 +302,7 @@ def authenticate(request: Request) -> tuple[Use, ...]:
                 raise VerificationError("VR-USE invalid typed field") from exc
             if not same(checked, f):
                 raise VerificationError("VR-USE noncanonical field")
-            address = Address(
-                request.scope, i, c.ordinal, request.batches[i], j, f.name
-            )
+            address = Address(scope, i, c.ordinal, batches[i], j, f.name)
             uses.extend(_field_uses(f.expression, address, p.axis, sources))
     return tuple(uses)
 
@@ -381,6 +394,56 @@ def discover(
 ) -> Graph:
     """Intern only after all reads succeed. A digest selects a candidate list."""
     return _intern(authenticate(request), sharing, digest)
+
+
+def discover_bank(
+    scope: Scope,
+    calls: tuple[bank.Demand, ...],
+    batches: tuple[str, ...],
+    packets: tuple[bytes, ...],
+) -> Graph:
+    """Independently derive a new graph from trusted demands and untrusted openings."""
+    if (
+        type(scope) is not Scope
+        or type(calls) is not tuple
+        or not calls
+        or type(batches) is not tuple
+        or type(packets) is not tuple
+        or not len(calls) == len(batches) == len(packets)
+        or any(type(s) is not str or not s for s in (*vars(scope).values(), *batches))
+    ):
+        raise VerificationError("VR-USE invalid bank scope")
+    projections = []
+    for c, packet in zip(calls, packets, strict=True):
+        if (
+            type(c) is not bank.Demand
+            or type(c.bindings) is not tuple
+            or any(
+                type(b) is not tuple
+                or len(b) != 2
+                or type(b[0]) is not str
+                or not b[0]
+                or type(b[1]) is not Selection
+                for b in c.bindings
+            )
+        ):
+            raise VerificationError("VR-MAP invalid bank binding")
+        try:
+            if type(c.pin) is not Pin or not same(
+                c.pin, Pin.model_validate(_data(c.pin), strict=True)
+            ):
+                raise ValueError("invalid pin")
+            if any(
+                not same(q, Selection.model_validate(_data(q), strict=True))
+                for _, q in c.bindings
+            ):
+                raise ValueError("invalid selection")
+        except (AttributeError, ValueError, TypeError) as exc:
+            raise VerificationError("VR-MAP invalid bank input") from exc
+        p = bank.verify(c.pin, c.root, tuple(q for _, q in c.bindings), packet)
+        _check_bindings(c, p)
+        projections.append(p)
+    return _intern(_uses(scope, calls, batches, projections), True, hash)
 
 
 def _intern(
@@ -591,6 +654,21 @@ def evaluate(
 ) -> tuple[tuple[Address, Fraction], ...]:
     """Evaluate each checked node exactly once in topological order."""
     expand(request, g, sharing=sharing)
+    return _values(g)
+
+
+def evaluate_bank(
+    scope: Scope,
+    calls: tuple[bank.Demand, ...],
+    batches: tuple[str, ...],
+    packets: tuple[bytes, ...],
+) -> tuple[tuple[Address, Fraction], ...]:
+    """Compute the full ordered answer from a freshly constructed private graph."""
+    return _values(discover_bank(scope, calls, batches, packets))
+
+
+def _values(g: Graph) -> tuple[tuple[Address, Fraction], ...]:
+    """Compute only after original replay or independent local construction."""
     values: list[Value] = []
     for n in g.nodes:
         values.append(compute(n.op, tuple(values[k] for k in n.children)))

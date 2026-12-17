@@ -1,3 +1,4 @@
+import Portable.Certification.Bank
 import Portable.Certification.Reuse
 import Portable.Certification.Direct
 import Portable.Certification.Energy
@@ -39,6 +40,12 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Bank.keyed_eq,
+    ``Portable.Certification.Bank.keyed_accepted,
+    ``Portable.Certification.Bank.root_sound,
+    ``Portable.Certification.Bank.achievable,
+    ``Portable.Certification.Bank.minimum,
+    ``Portable.Certification.Bank.join_count,
     ``Portable.Certification.Reuse.reuse_exact,
     ``Portable.Certification.Reuse.reject_changed,
     ``Portable.Certification.Reuse.run_again,

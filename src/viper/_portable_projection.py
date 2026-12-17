@@ -216,7 +216,7 @@ def _checked(
     reply: bytes | None,
     inventory: bytes | None = None,
     checker: Path | None = None,
-) -> Projection:
+) -> tuple[Projection, _Source]:
     """Compare Python enumeration and the independent Lean source-order scan."""
     try:
         publication = (
@@ -284,7 +284,12 @@ def _checked(
     )
     if proposal != expected:
         raise VerificationError("VR-MAP divergent source interpretation")
-    return expected
+    return expected, source
+
+
+def checked_source(pin: BoundPin, artifact: bytes) -> _Source:
+    """Run the original source checks in Lean with an empty selection list."""
+    return _checked(pin, artifact, (), None)[1]
 
 
 def project(
@@ -296,7 +301,7 @@ def project(
     checker: Path | None = None,
 ) -> Projection:
     """Return complete checked groups for an independently authorized selection."""
-    return _checked(pin, artifact, selection, None, inventory, checker)
+    return _checked(pin, artifact, selection, None, inventory, checker)[0]
 
 
 def verify_projection(
@@ -311,4 +316,4 @@ def verify_projection(
     """Reload a canonical wire reply from untrusted storage before any reuse."""
     if type(reply) is not bytes:
         raise VerificationError("VR-MAP missing projection")
-    return _checked(pin, artifact, selection, reply, inventory, checker)
+    return _checked(pin, artifact, selection, reply, inventory, checker)[0]
